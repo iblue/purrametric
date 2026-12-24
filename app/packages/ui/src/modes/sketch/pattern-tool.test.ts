@@ -77,6 +77,17 @@ describe('the tools of the patterns', () => {
     expect(effects(press(curve(LINE_1)), open(NEW, null))).toEqual([]);
   });
 
+  it('mean what the active field takes: a line along a direction, any curve to repeat, the origin as a centre', () => {
+    const tool = instantiate(LINEAR);
+    const meant = (field: string | null) =>
+      [LINE_1, CIRCLE, 1].filter((name) => tool.prefers(open(NEW, field))?.(name));
+    expect(meant('patternFirst')).toEqual([LINE_1]);
+    expect(meant('patternSeeds')).toEqual([LINE_1, CIRCLE]);
+    expect(tool.prefers(open(NEW, null))).toBeNull();
+    const about = newPattern('circular', [CIRCLE], TEST_LOOKUP);
+    expect(instantiate(patternTool('circular')).prefers(open(about, 'patternCenter'))).toBeNull();
+  });
+
   it('skip the instance whose marker is clicked, in front of what lies under it, and bring it back', () => {
     const second = { first: 2, second: 1 };
     const [skipped] = effects(press(curve(LINE_1), second), open(NEW, 'patternSeeds'));

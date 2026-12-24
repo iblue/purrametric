@@ -1,11 +1,12 @@
 //! Tests of the mirror: the image of every kind of entity against the reflection of its curve, what is shared and what
 //! is not made again, how the image follows, and what has no image.
 
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{CubicEnds, CurveEval, Ellipse, Frame};
 use pm_naming::{Name, Token};
-use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Vec3, sqrt};
+use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Vec3, sin_cos, sqrt};
 
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::edit::{SketchEdit, SketchRef};
@@ -331,6 +332,31 @@ fn a_half_circle_on_the_axis_has_the_other_half_as_its_image() {
 }
 
 #[test]
+fn an_arc_that_nearly_closes_about_the_axis_has_an_image_of_its_own() {
+    // Arcs of radius 40 about a point of the axis with a gap of 0.07 rad, turned beside the axis step by step: the
+    // image of each covers its gap, wherever that lies.
+    let gap = 0.07;
+    for turned in (2..20).map(|k| 0.07 * f64::from(k)) {
+        let mut s = empty();
+        let line = upright(&mut s);
+        let at = |a: f64| {
+            let (y, x) = sin_cos(a);
+            (40.0 * x, 5.0 + 40.0 * y)
+        };
+        let places = [(0.0, 5.0), at(turned), at(turned + (TAU - gap) / 2.0), at(turned - gap)];
+        let [center, start, mid, end] = places.map(|(x, y)| point(&mut s, x, y));
+        let source = arc(&mut s, center, start, mid, end);
+        let before = s.edit(&[]).expect("the sketch solves").0;
+        let (after, created) = before
+            .edit(&[mirror(&before, &[source], line)])
+            .unwrap_or_else(|e| panic!("the arc turned by {turned} has an image: {e:?}"));
+        let image = entities(&after, &created[0]);
+        assert_eq!(image.len(), 1, "turned by {turned}");
+        assert_mirrored(&after, source, image[0], SOLVED);
+    }
+}
+
+#[test]
 fn mirrored_again_nothing_is_made_and_what_was_added_hangs_on_the_image_that_is_there() {
     let mut s = empty();
     let axis = upright(&mut s);
@@ -528,6 +554,47 @@ fn a_trimmed_image_keeps_following_its_source() {
         at_x(source).cross(piece).length() < 1e-6,
         "{source:?} against {piece:?}"
     );
+}
+
+#[test]
+fn an_image_goes_along_when_the_end_of_its_source_is_extended_and_the_axis_stays() {
+    let mut s = empty();
+    // An axis at x = 0 that nothing holds, a line and an arc with their images.
+    let ends = [point(&mut s, 0.0, -30.0), point(&mut s, 0.0, 30.0)];
+    let mirrored_at = line(&mut s, ends[0], ends[1]);
+    let [a, b, c, start, mid, end] = [
+        (5.0, 0.0),
+        (15.0, 4.0),
+        (10.0, 20.0),
+        (18.0, 20.0),
+        (10.0 + 4.0 * sqrt(2.0), 20.0 + 4.0 * sqrt(2.0)),
+        (10.0, 28.0),
+    ]
+    .map(|(x, y)| point(&mut s, x, y));
+    let source = line(&mut s, a, b);
+    let round = arc(&mut s, c, start, mid, end);
+    let ends = [point(&mut s, 26.0, -10.0), point(&mut s, 12.0, 14.0)];
+    let target = line(&mut s, ends[0], ends[1]);
+    let (_, both, names) = mirrored(&s, &[source, round], mirrored_at);
+    let images = entities(&both, &names);
+    // The start of the arc runs clockwise into the target, or the end of the line runs on into it.
+    for (entity, image, moved) in [(source, images[0], b), (round, images[1], start)] {
+        let extended = both
+            .extend(
+                &both.entity(entity).name,
+                &both.point(moved).name,
+                &both.entity(target).name,
+            )
+            .expect("extends");
+        let far = both.point(moved).position.dist(extended.point(moved).position);
+        assert!(far > 1.0, "the end moves: {far}");
+        assert_mirrored(&extended, entity, image, 1e-6);
+        let went = [entity, image].map(|e| both.entity(e).geometry.points()).concat();
+        for (id, p) in both.points().filter(|(id, _)| !went.contains(id)) {
+            let now = extended.point(id).position;
+            assert!(p.position.dist(now) < 1e-6, "{:?} went to {now:?}", p.name);
+        }
+    }
 }
 
 #[test]

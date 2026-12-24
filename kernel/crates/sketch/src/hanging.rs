@@ -4,9 +4,13 @@
 //! direction where the seed it starts at turns. And a spline bends: where its one end stays, only the half next to the
 //! other one goes along with that ([`EntityGeometry::halves`]). The legs of a spline connect nothing the spline does
 //! not.
+//!
+//! The sharp corner a chamfer or a fillet left behind is a point of its segments still: it lies on their curves beyond
+//! the ends they were cut back to ([`Sketch::cut_corners`]) and connects as those do.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::cut_corner::CutCorner;
 use crate::entity::{Entity, EntityGeometry};
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
@@ -16,13 +20,15 @@ pub(crate) struct Hanging<'a> {
     sketch: &'a Sketch,
     /// The entities that connect a point, for every point that has some.
     on: BTreeMap<SketchPointId, Vec<EntityId>>,
+    /// The sharp corners of the segments that were cut back.
+    corners: BTreeMap<EntityId, Vec<SketchPointId>>,
 }
 
 impl<'a> Hanging<'a> {
     /// The connections of `sketch`.
     ///
     /// # Cost
-    /// O(points of the entities · log points + entities · patterns).
+    /// O(points of the entities · log points + entities · patterns), and that of [`Sketch::cut_corners`].
     pub fn of(sketch: &'a Sketch) -> Hanging<'a> {
         let pair = |a: SketchPointId, b: SketchPointId| (a.min(b), a.max(b));
         let pairs = sketch.entities().flat_map(|(_, entity)| entity.geometry.leg_pairs());
@@ -39,7 +45,15 @@ impl<'a> Hanging<'a> {
                 }
             }
         }
-        Hanging { sketch, on }
+        let mut corners: BTreeMap<EntityId, Vec<SketchPointId>> = BTreeMap::new();
+        for (corner, segment) in sketch.cut_corners().iter().flat_map(CutCorner::on_segments) {
+            let connecting = on.entry(corner).or_default();
+            if let Err(at) = connecting.binary_search(&segment) {
+                connecting.insert(at, segment);
+                corners.entry(segment).or_default().push(corner);
+            }
+        }
+        Hanging { sketch, on, corners }
     }
 
     /// The entities that connect `point` with others, ascending.
@@ -47,8 +61,8 @@ impl<'a> Hanging<'a> {
         self.on.get(&point).map_or(&[], Vec::as_slice)
     }
 
-    /// The points of `entity` that go along with `point`: all, but of a spline whose other end `stays` the half next to
-    /// `point`.
+    /// The points of `entity` that go along with `point`: all, with the sharp corners it was cut back from, but of a
+    /// spline whose other end `stays` the half next to `point`.
     ///
     /// # Cost
     /// O(points of the entity).
@@ -64,7 +78,10 @@ impl<'a> Hanging<'a> {
                 let (near, far) = if a.contains(&point) { (a, b) } else { (b, a) };
                 if stays(far[0]) { near } else { geometry.points() }
             }
-            _ => geometry.points(),
+            _ => {
+                let corners = self.corners.get(&entity).into_iter().flatten();
+                geometry.points().into_iter().chain(corners.copied()).collect()
+            }
         }
     }
 
@@ -123,8 +140,11 @@ impl<'a> Hanging<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chamfer::ChamferSize;
+    use crate::constraint::GeometricConstraint;
+    use crate::edit::SketchEdit;
     use crate::entity::ControlPointSplineEntity;
-    use crate::test_support::{empty, entity, line, point};
+    use crate::test_support::{condition, empty, entity, line, named, point};
 
     /// Points at 0 to `count` − 1 along x.
     fn points(s: &mut Sketch, count: u32) -> Vec<SketchPointId> {
@@ -168,6 +188,32 @@ mod tests {
         // From the end 1 on the points are reached one after the other: at most two of them.
         let first_two = hanging.with([points[1]], |_, reached| reached.len() < 2, |_| false);
         assert_eq!(first_two, BTreeSet::from([points[1], points[4]]));
+    }
+
+    #[test]
+    fn the_sharp_corner_a_chamfer_left_hangs_together_with_its_segments() {
+        let mut s = empty();
+        let [corner, right, up, beside] =
+            [(0.0, 0.0), (20.0, 0.0), (0.0, 20.0), (-5.0, 0.0)].map(|(x, y)| point(&mut s, x, y));
+        let segments = [right, up].map(|far| line(&mut s, corner, far));
+        let cut = SketchEdit::Chamfer {
+            corner: named(&s.point(corner).name),
+            first: named(&s.entity(segments[0]).name),
+            size: ChamferSize::Equal { distance: 2.0 },
+        };
+        // A point the user puts on the extension of a line is none of the line.
+        let on_the_extension = condition(GeometricConstraint::PointOnCurve {
+            point: named(&s.point(beside).name),
+            curve: named(&s.entity(segments[0]).name),
+        });
+        let (s, _) = s.edit(&[cut, on_the_extension]).expect("the corner is cut");
+        let hanging = Hanging::of(&s);
+        assert_eq!(hanging.on(corner), segments);
+        let ends = segments.map(|segment| s.entity(segment).geometry.line().start);
+        let all = BTreeSet::from([corner, right, up, ends[0], ends[1]]);
+        assert_eq!(hanging.with([corner], |_, _| true, |_| false), all);
+        assert_eq!(hanging.with([up], |_, _| true, |_| false), all);
+        assert!(hanging.on(beside).is_empty());
     }
 
     #[test]

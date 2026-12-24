@@ -36,12 +36,12 @@ use pm_protocol::sketch::{
     TurnView, TurnedRef, UnwrapStageView,
 };
 use pm_sketch::{
-    ArcEntity, BridgeContact, BridgeEnd, CHAMFER_CREATES, ChamferSize, CircleEntity, Constraint,
-    ControlPointSplineEntity, CopyLoss, CurveOnFaces, Derivation, DerivationId, DerivationKind, Derived, DerivedPoint,
-    DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED,
-    FramePlane, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity,
-    Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace,
-    TextContent, TextEntity, ValueConstraint as V, snap_points,
+    ArcEntity, BridgeContact, BridgeEnd, ChamferSize, CircleEntity, Constraint, ControlPointSplineEntity, CopyLoss,
+    CurveOnFaces, Derivation, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry, EllipseEntity,
+    EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
+    InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
+    SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
+    ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -1180,9 +1180,9 @@ pub fn snap_point_views(
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions but that
 /// of a spline, as many as its kind says for a shape, none for the operations that only change or remove;
-/// `Fillet`, `Mirror`, `AddPattern`, `SetPattern`, `Split`, `Trim`, `Extend` and `Derive` depend on the geometry,
-/// `ShowHandle` creates two or none, a spline added the legs it lacks after itself, and the edits of a spline's form
-/// the points and legs its new form takes.
+/// `Chamfer`, `Fillet`, `Mirror`, `AddPattern`, `SetPattern`, `Split`, `Trim`, `Extend` and `Derive` depend on the
+/// geometry, `ShowHandle` creates two or none, a spline added the legs it lacks after itself, and the edits of a
+/// spline's form the points and legs its new form takes.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
         SketchOp::AddEntity {
@@ -1190,8 +1190,8 @@ fn creates(op: &SketchOp) -> Option<u32> {
             ..
         } => None,
         SketchOp::AddPoint { .. } | SketchOp::AddEntity { .. } | SketchOp::AddConstraint { .. } => Some(1),
-        SketchOp::Chamfer { .. } => Some(CHAMFER_CREATES as u32),
-        SketchOp::Fillet { .. }
+        SketchOp::Chamfer { .. }
+        | SketchOp::Fillet { .. }
         | SketchOp::Mirror { .. }
         | SketchOp::AddPattern { .. }
         | SketchOp::SetPattern { .. } => None,

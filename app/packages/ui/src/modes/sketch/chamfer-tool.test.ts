@@ -11,16 +11,16 @@ import { instantiate, type ToolContext, type ToolEvent } from './tools';
 const CORNER = 2;
 const LINE_UP = 1001;
 
-/** The test sketch with one more entity at point 2, or two. */
-function sketchWith(...geometries: readonly ViewGeometry[]) {
+/** The test sketch with entities more, drawn ones or `construction` ones, named from `LINE_UP` on. */
+function sketchWith(...geometries: readonly (ViewGeometry & { readonly construction?: boolean })[]) {
   return lookupSketch({
     ...TEST_SKETCH,
     entities: [
       ...TEST_SKETCH.entities,
-      ...geometries.map((geometry, index) => ({
+      ...geometries.map(({ construction = false, ...geometry }, index) => ({
         name: LINE_UP + index,
         geometry,
-        construction: false,
+        construction,
         defined: false,
         polylines: [],
         derivation: null,
@@ -179,16 +179,16 @@ describe('CHAMFER_TOOL', () => {
   it('prefers corners it can cut, and the one it points at while its preview cuts the lines back', () => {
     const tool = instantiate(CHAMFER_TOOL);
     const open = sketchWith(UP);
-    expect(tool.prefers(open)?.(CORNER)).toBe(true);
-    expect(tool.prefers(open)?.(1)).toBe(false);
+    expect(tool.prefers(context({}, open))?.(CORNER)).toBe(true);
+    expect(tool.prefers(context({}, open))?.(1)).toBe(false);
     const fixed = lookupSketch({
       ...open.sketch,
       entities: open.sketch.entities.map((entity) => Object.assign({}, entity, { derivation: 90 })),
     });
-    expect(tool.prefers(fixed)?.(CORNER)).toBe(false);
+    expect(tool.prefers(context({}, fixed))?.(CORNER)).toBe(false);
     tool.handle(onPoint('move', CORNER, [10, 0, 0]), context());
     // In the preview only one of the lines still ends at the corner.
-    expect(tool.prefers(sketchWith())?.(CORNER)).toBe(true);
+    expect(tool.prefers(context({}, sketchWith()))?.(CORNER)).toBe(true);
   });
 
   it('takes no end alone and no branch', () => {
@@ -197,6 +197,28 @@ describe('CHAMFER_TOOL', () => {
       expect(tool.handle(onPoint('down', CORNER, [9.8, 0, 0]), context({}, lookup))).toEqual([]);
       expect(tool.marksSnap()).toBe(false);
     }
+  });
+
+  it('cuts a corner at which construction geometry or the step of a pattern ends as well', () => {
+    const diagonal = { type: 'line', start: CORNER, end: 7 } as const;
+    const { sketch } = sketchWith(UP, { ...diagonal, construction: true });
+    expect(click([9.8, 0, 0], context({}, lookupSketch(sketch)))).toEqual(cuts(LINE_1));
+    // All three construction geometry: the third is the step of a pattern, or a branch.
+    const all = {
+      ...sketch,
+      entities: sketch.entities.map((entity) => Object.assign({}, entity, { construction: true })),
+    };
+    expect(click([9.8, 0, 0], context({}, lookupSketch(all)))).toEqual([]);
+    const step = { entity: LINE_UP + 1, dimension: null, spacing: 'step' } as const;
+    const first = { step, count: 2 };
+    const pattern = {
+      name: 90,
+      seeds: [LINE_1],
+      layout: { type: 'linear', first, second: null },
+      skipped: [],
+      instances: [],
+    } as const;
+    expect(click([9.8, 0, 0], context({}, lookupSketch({ ...all, patterns: [pattern] })))).toEqual(cuts(LINE_1));
   });
 
   it('forgets the corner after an undo until the pointer is taken again', () => {

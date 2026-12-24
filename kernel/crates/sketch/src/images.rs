@@ -11,27 +11,32 @@ use crate::sketch::Sketch;
 
 impl Sketch {
     /// The original of an image, with the motion that takes it to the image where the points of the motion lie now;
-    /// none for what is no image, and for a copy on another turn where the sketch does not go around any more.
+    /// none for what is no image, and for a copy on another turn where the sketch does not go around any more. The
+    /// sense of a step is taken from `signs` ([`Sketch::instance_motion`]).
     fn original_and_motion<T>(
         &self,
         copy: Option<TurnCopy<T>>,
         instance: Option<InstanceOf<T>>,
+        signs: &Sketch,
     ) -> Option<(T, Motion2)> {
         if let Some(copy) = copy {
             return Some((copy.of, self.turn_motion()?.power(copy.turn)));
         }
         let instance = instance?;
-        let motion = self.instance_motion(self.pattern(instance.pattern), instance.steps);
+        let motion = self.instance_motion(self.pattern(instance.pattern), instance.steps, signs);
         Some((instance.of, motion.motion(|p| self.point(p).position.xy())))
     }
 
     /// The entity whose image `entity` is, with the motion that takes it there; none for an entity that is no image.
     ///
+    /// # Parameters
+    /// - `signs`: where the sense of a step is taken from ([`Sketch::instance_motion`]).
+    ///
     /// # Preconditions
     /// The entity exists in this sketch.
-    pub(crate) fn motion_of_image(&self, entity: EntityId) -> Option<(EntityId, Motion2)> {
+    pub(crate) fn motion_of_image(&self, entity: EntityId, signs: &Sketch) -> Option<(EntityId, Motion2)> {
         let entity = self.entity(entity);
-        self.original_and_motion(entity.copy, entity.instance)
+        self.original_and_motion(entity.copy, entity.instance, signs)
     }
 
     /// The point whose image `point` is; none for a point that is no image.
@@ -50,7 +55,7 @@ impl Sketch {
     /// # Preconditions
     /// The point exists in this sketch.
     pub(crate) fn followed_by_image(&self, image: SketchPointId) -> Vec<SketchPointId> {
-        let of_motion = self.motion_of_instance(image);
+        let of_motion = self.motion_of_instance(image, self);
         let of_motion = of_motion.iter().flat_map(|motion| motion.points());
         self.original_of_image(image).into_iter().chain(of_motion).collect()
     }
@@ -59,12 +64,15 @@ impl Sketch {
     /// points of the motions are taken as they stand then, so what one follows from comes before it. A point that is no
     /// image stays.
     ///
+    /// # Parameters
+    /// - `signs`: where the sense of a step is taken from ([`Sketch::instance_motion`]).
+    ///
     /// # Cost
     /// O(points), with a motion for each.
-    pub(crate) fn place_images(&mut self, images: impl IntoIterator<Item = SketchPointId>) {
+    pub(crate) fn place_images(&mut self, images: impl IntoIterator<Item = SketchPointId>, signs: &Sketch) {
         for id in images {
             let point = self.point(id);
-            let Some((of, motion)) = self.original_and_motion(point.copy, point.instance) else {
+            let Some((of, motion)) = self.original_and_motion(point.copy, point.instance, signs) else {
                 continue;
             };
             let place = motion.apply(self.point(of).position.xy()).with_z(0.0);
@@ -105,7 +113,7 @@ mod tests {
         assert!(motion.apply(at(s, original)).coincides(at(s, image), SOLVED));
         let mut away = s.clone();
         away.set_position(image, Vec3::new(-7.0, 9.0, 0.0));
-        away.place_images([original, image]);
+        away.place_images([original, image], s);
         assert!(at(&away, image).coincides(at(s, image), SOLVED));
         assert_eq!(at(&away, original), at(s, original), "no image stays");
     }
@@ -133,7 +141,7 @@ mod tests {
         let (s, made) = s.edit(&[edit]).expect("repeated");
         let third: Name = Sketch::instance_name(&made[0][0], &s.entity(seed).name, (3, 1));
         let third = s.entity_id(&third).expect("the third");
-        let (of, motion) = s.motion_of_image(third).expect("an image");
+        let (of, motion) = s.motion_of_image(third, &s).expect("an image");
         assert_eq!(of, seed);
         let image = s.entity(third).geometry.line().end;
         assert_placed(&s, [b, image], &motion);
@@ -142,7 +150,7 @@ mod tests {
         let ends = s.entity(step).geometry.line();
         assert_eq!(s.followed_by_image(image), [b, ends.start, ends.end]);
         // Neither the seed nor the step is an image.
-        assert_eq!(s.motion_of_image(seed), None);
+        assert_eq!(s.motion_of_image(seed, &s), None);
         assert_eq!(s.original_of_image(b), None);
         assert!(s.followed_by_image(b).is_empty());
     }

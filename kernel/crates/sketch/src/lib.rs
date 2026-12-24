@@ -60,6 +60,7 @@ mod corner;
 mod curve;
 mod curve_on_faces;
 mod cut;
+mod cut_corner;
 mod cut_off;
 mod derivation;
 mod detach;
@@ -99,6 +100,9 @@ mod taken;
 mod text;
 mod tracking;
 mod wall;
+
+#[cfg(test)]
+mod sequence_tests;
 
 #[cfg(test)]
 mod test_support;

@@ -142,6 +142,14 @@ const model: ModelPick = (at) =>
 /** A model with nothing but the construction plane 208 under every screen point. */
 const planeModel: ModelPick = (at) => inPlane('plane', MODEL.plane, [at.x, -at.y]);
 
+/** A model with nothing but a line under every screen point, at the place (0, 20) of the sketch. */
+const UPRIGHT_EDGE: ModelPick = () => inPlane('curve', MODEL.line, [0, 20]);
+
+/** What a click means that means only the object `name`. */
+function only(name: NameId): (object: NameId) => boolean {
+  return (object) => object === name;
+}
+
 /** A horizontal curve 200 at the screen row y = 40 from x = -100 to 300, with the sketch's coordinates of that view. */
 const ROW: ScreenCurve = {
   name: 200,
@@ -834,6 +842,43 @@ describe('hitTest', () => {
       kind: 'point',
       name: 80,
     });
+  });
+
+  it('takes a curve the click prefers before a point it has no use for, and a point it prefers before that', () => {
+    // The end of a line of the sketch and one of the model in reach of both.
+    const line = { name: 71, turn: 0, screen: [0, 60].map((x) => ({ x, y: 0 })) };
+    const index: ScreenIndex = { ...EMPTY_INDEX, curves: [line], points: [pointAt(80, 0)] };
+    const at = { x: 3, y: 1 };
+    const end = { kind: 'point', name: 80, turn: 0 };
+    expect(hitTest(at, index, toSketch)).toEqual(end);
+    expect(hitTest(at, index, toSketch, undefined, only(71))).toMatchObject({ kind: 'curve', name: 71 });
+    expect(hitTest(at, index, toSketch, undefined, only(80))).toEqual(end);
+    // The point again where the click can use nothing that is there.
+    expect(hitTest(at, index, toSketch, undefined, only(72))).toEqual(end);
+    // Of points at one place the nearest it prefers.
+    const both = { ...index, points: [pointAt(82, 0), pointAt(80, 1), pointAt(81, 2)] };
+    const several = hitTest(at, both, toSketch, undefined, (name) => name > 80);
+    expect(several).toEqual({ kind: 'point', name: 81, turn: 0 });
+  });
+
+  it("takes a curve the click prefers where the origin's axis is drawn on it", () => {
+    // The axis of the origin goes up from (0, 0) to (0, -26), and a line of the sketch and one of the model along it.
+    const line = { name: 71, turn: 0, screen: [-60, 60].map((y) => ({ x: 0, y })) };
+    const drawn: ScreenIndex = { ...EMPTY_INDEX, origin: INDEX.origin, curves: [line] };
+    const at = { x: 0, y: -20 };
+    const origin = { kind: 'point', name: 50, turn: 0 };
+    expect(hitTest(at, drawn, toSketch)).toEqual(origin);
+    expect(hitTest(at, drawn, toSketch, undefined, only(71))).toMatchObject({ kind: 'curve', name: 71 });
+    expect(hitTest(at, drawn, toSketch, undefined, only(72))).toEqual(origin);
+    const bare = { ...drawn, curves: [] };
+    expect(hitTest(at, bare, toSketch, UPRIGHT_EDGE)).toEqual(origin);
+    expect(hitTest(at, bare, toSketch, UPRIGHT_EDGE, only(MODEL.line))).toMatchObject({
+      kind: 'curve',
+      name: MODEL.line,
+    });
+    const point = { ...drawn, points: [pointAt(50, 0)] };
+    expect(hitTest({ x: 1, y: -1 }, point, toSketch)).toEqual(origin);
+    expect(hitTest({ x: 1, y: -1 }, point, toSketch, undefined, only(71))).toMatchObject({ kind: 'curve', name: 71 });
   });
 
   it('finds labels before points and points before curves', () => {
