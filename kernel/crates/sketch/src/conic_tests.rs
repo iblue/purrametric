@@ -432,7 +432,6 @@ fn a_shape_draws_the_conic_with_its_legs_and_takes_those_that_are_there() {
 fn a_shape_whose_shoulder_is_set_at_a_point_runs_through_it() {
     // Every place inside the triangle lies on one conic of it; the point is where the pointer sets the shoulder.
     let [start, end, apex] = [(3.0, 1.0), (13.0, 4.0), (6.0, 9.0)].map(|(x, y)| Vec2::new(x, y));
-    let size = (end - start).length();
     for i in 1..9 {
         for j in 1..9 - i {
             let (a, c) = (f64::from(i) / 9.0, f64::from(j) / 9.0);

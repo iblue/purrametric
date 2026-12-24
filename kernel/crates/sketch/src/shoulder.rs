@@ -20,8 +20,8 @@
 //! **Where something asks for another fullness, the shoulder gives way and not the triangle:** a move of a shoulder in
 //! its triangle weighs little against one of a corner ([`SHOULDER_WEIGHT`]). So a dimension of the fullness that is
 //! changed, or a point that the curve has to pass, changes how full the conic is and leaves its triangle, as far as the
-//! equations allow. What little the triangle gives way by it gets back: the shoulder is let go where it has come to lie,
-//! and the solve goes on from there ([`Shoulders::let_go`]).
+//! equations allow. What little the triangle gives way by it gets back: the shoulder is let go where it has come to
+//! lie, and the solve goes on from there ([`Shoulders::let_go`]).
 //!
 //! A shoulder may be a corner of another conic. Each goes with its corners as these come to lie, so a conic is carried
 //! after those whose shoulders are its corners; around a ring of such conics the first takes the last as it was.

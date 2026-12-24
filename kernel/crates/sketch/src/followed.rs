@@ -364,7 +364,8 @@ pub(crate) fn followed(
     if least.as_ref().is_some_and(Vec::is_empty) {
         return None;
     }
-    // Asked where the direct solve started: there the conditions of the model hold, against which one of the user is told.
+    // Asked where the direct solve started: there the conditions of the model hold, against which one of the user is
+    // told.
     if direct.is_none() && contradicts_itself(sketch, system, &system.start()) {
         return None;
     }

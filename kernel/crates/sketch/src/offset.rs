@@ -69,8 +69,8 @@ struct MovedChain {
     rounded: Vec<bool>,
 }
 
-/// The keys of what the corners at which one point becomes several bring into a yield: the ends of the pieces there, and
-/// the arcs that join two of them with their points, each with the rank of what it is taken from.
+/// The keys of what the corners at which one point becomes several bring into a yield: the ends of the pieces there,
+/// and the arcs that join two of them with their points, each with the rank of what it is taken from.
 ///
 /// Invariant: every key occurs once. Established by [`Derived::join_keys`]: the corners of a yield have different keys,
 /// and so have its pieces.
@@ -784,6 +784,37 @@ mod tests {
                     assert!((off - distance).abs() < 1e-9, "{:?} runs at {off} from its side", e.key);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_line_in_two_pieces_ends_with_each_where_more_than_two_lines_meet() {
+        // Each piece has two more lines at both of its ends, so that each is a chain of its own.
+        let mut d = Derived::default();
+        let piece = |rank| DerivedKey::ranked(Token::Projected, vec![model(101)], rank);
+        let mut numbers = 1..;
+        let mut next = || key(numbers.next().expect("a number"));
+        for (rank, [from, to]) in [(1, [0.0, 4.0]), (2, [6.0, 10.0])] {
+            let [start, end] = [from, to].map(|x| d.point(next(), Vec3::new(x, 0.0, 0.0)));
+            d.entity(piece(rank), G::Line(LineEntity { start, end }));
+            for (at, x) in [(start, from), (end, to)] {
+                for y in [-3.0, 3.0] {
+                    let end = d.point(next(), Vec3::new(x, y, 0.0));
+                    d.entity(next(), G::Line(LineEntity { start: at, end }));
+                }
+            }
+        }
+        let offset = d.offset(0.5).expect("offsets");
+        for (role, rank, x) in [
+            (Token::Start, 1, 0.0),
+            (Token::End, 1, 4.0),
+            (Token::Start, 2, 6.0),
+            (Token::End, 2, 10.0),
+        ] {
+            assert!(near(
+                position(&offset, &piece(rank).in_role(role)),
+                Vec3::new(x, 0.5, 0.0)
+            ));
         }
     }
 
