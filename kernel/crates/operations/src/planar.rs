@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CurveIntersection, CurveOverlap, CurvePoint, PlanarLoop, PlanarPiece};
-use pm_geometry::{Curve, CurveEval, CurvePart, CurvesPlane, Frame, PCurve, Plane, Surface};
+use pm_geometry::{Curve, CurveEval, CurvePart, CurvesPlane, Frame, Line, PCurve, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_with_tolerance, larger_tolerance,
@@ -36,7 +36,6 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpe
 
 use crate::chains::{Corner, Corners, PieceEnd};
 use crate::profile::ProfileLoop;
-use crate::ruled::line_between;
 
 /// Straight Edges shared by polygonal Faces of a single Shell. Each unordered pair of Vertices has
 /// one Edge, oriented as first given. Its two Lanes, if both requested, have opposite directions.
@@ -84,8 +83,8 @@ impl PolygonEdges {
                 (edge, direction)
             }
             None => {
-                let (curve, length) = line_between(from.point(), to.point())?;
-                let edge = world.add_edge(curve, 0.0, length, Some(a), Some(b), None, None);
+                let (line, length) = Line::from_to(from.point(), to.point())?;
+                let edge = world.add_edge(Curve::Line(line), 0.0, length, Some(a), Some(b), None, None);
                 self.edges.insert(key, edge);
                 (edge, direction)
             }

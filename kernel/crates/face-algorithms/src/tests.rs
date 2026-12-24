@@ -1,7 +1,7 @@
 //! Tests of the face algorithms on bodies built by hand: boxes with exact planes and lines, and a cylinder with ring
 //! edges.
 
-use std::f64::consts::{FRAC_PI_2, PI, SQRT_2, TAU};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, SQRT_2, TAU};
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
@@ -1006,6 +1006,34 @@ fn strip_that_rises_by(heights: [f64; 3]) -> Surface {
         .collect();
     let strip = NurbsSurface::new(knots(1), knots(2), points, Vec::new()).expect("regular");
     Surface::Nurbs(Arc::new(strip))
+}
+
+#[test]
+fn the_opening_in_the_middle_of_an_edge_speaks_for_the_whole_only_where_the_edge_does_not_change() {
+    let mut world = World::new();
+    // The heights over y: (1 − y)² − 6 y (1 − y) + y², which is 1 at both ends and −1 in the middle.
+    let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([1.0, -3.0, 1.0]), 1.0);
+    let edge = world.edge(edge);
+    for t in [0.0, 1.0] {
+        assert!(edge.convexity(t).is_concave(), "{:?}", edge.convexity(t));
+    }
+    let middle = edge.middle_convexity();
+    assert_eq!(middle, edge.convexity(0.5));
+    assert!((middle.signed_angle() - FRAC_PI_4).abs() < 1e-12, "{middle:?}");
+    assert!(middle.is_convex() && !middle.is_concave() && !middle.is_smooth());
+    // 1 − 2 y, which passes 0 in the middle.
+    let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([1.0, 0.0, -1.0]), 1.0);
+    let middle = world.edge(edge).middle_convexity();
+    assert!(
+        middle.is_smooth() && !middle.is_convex() && !middle.is_concave(),
+        "{middle:?}"
+    );
+    // The edges of a box and the rims of a cylinder open everywhere alike.
+    for body in [unit(&mut world), cylinder(&mut world)] {
+        for edge in world.body(body).edges() {
+            assert!(edge.middle_convexity().is_convex());
+        }
+    }
 }
 
 #[test]

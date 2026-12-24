@@ -47,7 +47,7 @@ use pm_topology::{
 };
 
 use crate::align::chained;
-use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, ruled_side};
+use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, ruled_side};
 use crate::skin::{self, FaceImage, Plan, Skin, SkinCell, SkinError, SkinFace};
 
 mod centres;
@@ -178,7 +178,7 @@ impl SidePlan {
     fn build(self, world: &mut World, shell: ShellId, name: Name, images: [EdgeId; 2], lines: &[EdgeId]) -> FaceId {
         let (direction, reversed) = (self.direction, self.reversed);
         // In its skin the image runs as the lane does, turned where its curve runs against the old one.
-        let in_skin = |k: usize| if reversed[k] { opposite(direction) } else { direction };
+        let in_skin = |k: usize| if reversed[k] { direction.reversed() } else { direction };
         let [in_front, at_back] = self.images;
         let loops = match (lines, self.lines) {
             // Against the lane in front, down at the vertex the lane starts at, with the lane behind, up at the
@@ -187,7 +187,7 @@ impl SidePlan {
                 lanes: vec![
                     LaneSpec {
                         edge: images[0],
-                        direction: opposite(in_skin(0)),
+                        direction: in_skin(0).reversed(),
                         pcurve: in_front,
                     },
                     LaneSpec {
@@ -212,7 +212,7 @@ impl SidePlan {
                 LoopSpec {
                     lanes: vec![LaneSpec {
                         edge: images[0],
-                        direction: opposite(in_skin(0)),
+                        direction: in_skin(0).reversed(),
                         pcurve: in_front,
                     }],
                 },
@@ -285,8 +285,8 @@ fn side_plan(
         };
         for (vertex, end) in ordered {
             let [(front, high), (back, low)] = points(vertex);
-            let line = line_between(low, high).ok_or(ThickenError::SidesDoNotClose(vertex))?;
-            lines.push(((vertex, [front, back]), line, end));
+            let (line, length) = pm_geometry::Line::from_to(low, high).ok_or(ThickenError::SidesDoNotClose(vertex))?;
+            lines.push(((vertex, [front, back]), (Curve::Line(line), length), end));
         }
     }
     // The range of the edge the side has to hold: that of the edge and of both images, which share its parameter
@@ -439,14 +439,6 @@ fn cone_over(apex: Vec3, curve: &Curve, (r0, r1): (f64, f64)) -> Option<(Surface
     let weights: Vec<f64> = nurbs.weights().iter().flat_map(|&w| [w, w]).collect();
     let surface = NurbsSurface::new(nurbs.knots().clone(), across, points, weights).ok()?;
     Some((Surface::Nurbs(Arc::new(surface)), deviation))
-}
-
-/// The other direction.
-fn opposite(direction: Direction) -> Direction {
-    match direction {
-        Direction::Along => Direction::Against,
-        Direction::Against => Direction::Along,
-    }
 }
 
 /// See [`crate::OperationsWorld::thicken`].
@@ -622,9 +614,9 @@ fn between(
         }
         let (vertex, [front, back]) = key;
         let (low, high) = (vertex_in(&skins, 1, vertex, back), vertex_in(&skins, 0, vertex, front));
-        let (curve, length) = line_between(world.vertex(low).point(), world.vertex(high).point())
+        let (line, length) = pm_geometry::Line::from_to(world.vertex(low).point(), world.vertex(high).point())
             .expect("planned between two images apart");
-        let edge = world.add_edge(curve, 0.0, length, Some(low), Some(high), Some(tol), None);
+        let edge = world.add_edge(Curve::Line(line), 0.0, length, Some(low), Some(high), Some(tol), None);
         between.push((key, edge));
         edge
     };
@@ -691,7 +683,7 @@ fn between(
                 },
                 LaneSpec {
                     edge: second,
-                    direction: opposite(up),
+                    direction: up.reversed(),
                     pcurve: on_second,
                 },
             ]
@@ -709,7 +701,7 @@ fn between(
                 },
                 LaneSpec {
                     edge: first,
-                    direction: opposite(up),
+                    direction: up.reversed(),
                     pcurve: on_first,
                 },
             ]

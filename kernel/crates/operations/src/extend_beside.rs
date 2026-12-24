@@ -110,15 +110,11 @@ fn frame(lane: LaneRef<'_>, t: f64) -> Result<Frame, ExtendError> {
     let out = (-lane.inward(t)).normalized().ok_or(pole)?;
     let across = d.parameters_of(out).ok_or(pole)?;
     // The forms are those of S_u × S_v, which the normal of the face is for `Outward` and against for `Inward`.
-    let facing = match face.facing() {
-        Facing::Outward => 1.0,
-        Facing::Inward => -1.0,
-    };
     Ok(Frame {
         point: lane.edge().curve().eval(t),
         out,
         normal: OrientedLaneRef::normal(lane, t),
-        curvature: facing * forms.normal_curvature(across),
+        curvature: face.facing().normal_sign() * forms.normal_curvature(across),
     })
 }
 

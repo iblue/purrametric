@@ -359,7 +359,7 @@ impl LoopFront {
         }
         let (curve, range) = match &track.bend {
             Some(_) => rail_curve(track, rise, draft.tol),
-            None => line_between(track.origin.point, point),
+            None => straight_rail(track.origin.point, point),
         };
         self.rails.push(Rail {
             edges,
@@ -733,11 +733,13 @@ fn corner_track(
     }
 }
 
-/// The line from `start` to `end` over its length.
-fn line_between(start: Vec3, end: Vec3) -> (Curve, (f64, f64)) {
-    let chord = end - start;
-    let length = chord.length();
-    (Curve::Line(Line::new(start, chord * (1.0 / length))), (0.0, length))
+/// The side edge that runs straight from `start` to `end`, over its length.
+///
+/// # Preconditions
+/// The two points lie apart, as the ends of a side edge do, which is longer than the least feature.
+fn straight_rail(start: Vec3, end: Vec3) -> (Curve, (f64, f64)) {
+    let (line, length) = Line::from_to(start, end).expect("the ends of a side edge lie apart");
+    (Curve::Line(line), (0.0, length))
 }
 
 /// The side edge of `track` over the rise `h` from its origin: a line to the corner there where the corner moves straight
@@ -755,13 +757,13 @@ fn rail_curve(track: &Track, h: f64, tol: f64) -> (Curve, (f64, f64)) {
     let base = track.origin.height;
     let (start, end) = (track.point(base), track.point(base + h));
     let Some(bend) = track.bend else {
-        return line_between(start, end);
+        return straight_rail(start, end);
     };
     let chord = end - start;
     let middle = track.point(base + 0.5 * h);
     let sagitta = (middle - start).cross(chord).length() / chord.length();
     match classify(sagitta, tol) {
-        Comparison::Less | Comparison::Within => return line_between(start, end),
+        Comparison::Less | Comparison::Within => return straight_rail(start, end),
         Comparison::Greater => {}
     }
     let (rise, s0, s2) = (bend.moved(h), bend.slope(0.0), bend.slope(h));

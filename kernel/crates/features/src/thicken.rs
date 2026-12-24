@@ -5,7 +5,7 @@
 use pm_naming::{Name, Reference, Token};
 use pm_operations::prelude::*;
 use pm_operations::{ThickenCell, ThickenError};
-use pm_topology::{BodyId, BodyKind};
+use pm_topology::{BodyId, BodyKind, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
@@ -155,22 +155,25 @@ impl ThickenFeature {
                 Ok(done) => {
                     ctx.operation(OperationKind::MergeFaces, |world| world.merge_faces_along(&done.edges));
                 }
-                Err(error) => {
-                    let world = ctx.state().world();
-                    let objects = match error {
-                        ThickenError::Skin(error) => skin_objects(world, error),
-                        ThickenError::SideFails(edge) => world.edge_name(edge).into_iter().collect(),
-                        ThickenError::SidesDoNotClose(vertex) => world.vertex_name(vertex).into_iter().collect(),
-                    };
-                    return Err(FeatureError::Operation(OperationFailure {
-                        operation: OperationKind::Thicken,
-                        error: OperationError::Thicken(error),
-                        objects,
-                        position: None,
-                    }));
-                }
+                Err(error) => return Err(thicken_failure(ctx.state().world(), error)),
             }
         }
         Ok(())
     }
+}
+
+/// The failure of the operation Thicken with `error` in `world`, with the objects it names there ([`skin_objects`]): of
+/// this feature and of an extrusion with walls.
+pub(crate) fn thicken_failure(world: &World, error: ThickenError) -> FeatureError {
+    let objects = match error {
+        ThickenError::Skin(error) => skin_objects(world, error),
+        ThickenError::SideFails(edge) => world.edge_name(edge).into_iter().collect(),
+        ThickenError::SidesDoNotClose(vertex) => world.vertex_name(vertex).into_iter().collect(),
+    };
+    FeatureError::Operation(OperationFailure {
+        operation: OperationKind::Thicken,
+        error: OperationError::Thicken(error),
+        objects,
+        position: None,
+    })
 }

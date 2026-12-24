@@ -19,7 +19,7 @@ use pm_geometry::{
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, clamp_exact, classify as classify_value,
     compare_exact, compare_parameters, compare_with_tolerance, first_order_reach, larger_exact, larger_tolerance,
-    parameter_step, same_parameter, second_order_reach, sin, smaller_exact,
+    parameter_step, same_parameter, second_order_reach, sin, smaller_exact, zone_side,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
@@ -214,12 +214,10 @@ fn end_in_zone(
     other_tol: f64,
 ) -> bool {
     edge.vertices().any(|v| {
-        let zone = reach(meeting_width(tol, v));
-        let in_zone = zone.is_infinite()
-            || match classify_value(v.point().dist(position), zone) {
-                Comparison::Less | Comparison::Within => true,
-                Comparison::Greater => false,
-            };
+        let in_zone = match zone_side(v.point().dist(position), reach(meeting_width(tol, v))) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
         in_zone
             && match classify_value(distance_to_other(v.point()), v.tolerance() + other_tol) {
                 Comparison::Less | Comparison::Within => true,

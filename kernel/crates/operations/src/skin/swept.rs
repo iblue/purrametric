@@ -25,7 +25,6 @@
 
 use std::collections::BTreeMap;
 
-use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{CurveEval, Surface, SurfaceEval};
 use pm_numerics::{
@@ -103,7 +102,7 @@ fn passed(face: FaceRef<'_>, moving: &[Moving], index: &BTreeMap<FaceId, usize>)
         if other.identity {
             continue;
         }
-        if !(other.on_own && matches!(other.surface, Surface::Plane(_))) || edge_is_smooth(lane) {
+        if !(other.on_own && matches!(other.surface, Surface::Plane(_))) || edge.middle_convexity().is_smooth() {
             return None;
         }
         plane = match plane {
@@ -121,16 +120,6 @@ fn passed(face: FaceRef<'_>, moving: &[Moving], index: &BTreeMap<FaceId, usize>)
     let between = classify(near - start, tol) != Comparison::Less
         && compare_with_tolerance(far - start, distance, tol) == Comparison::Less;
     between.then_some(Sweep { edge, motion, distance })
-}
-
-/// Whether the two faces at the edge of `lane` are tangent in its middle: a step stands there between a moved face and
-/// one at rest.
-fn edge_is_smooth(lane: LaneRef<'_>) -> bool {
-    let edge = lane.edge();
-    match edge.convexity((edge.t0() + edge.t1()) / 2.0) {
-        Convexity::Smooth => true,
-        Convexity::Convex(_) | Convexity::Concave(_) => false,
-    }
 }
 
 /// The least and the largest p · `d` over the points p of `face`: those of its edges, where its surface is nowhere

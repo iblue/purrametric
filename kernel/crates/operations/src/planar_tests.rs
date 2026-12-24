@@ -307,10 +307,7 @@ fn the_plane_through_the_edges_of_a_rim_is_found_and_the_face_continues_the_face
         assert!(world.body(sheets[0]).edges().any(|e| e.name() == Some(&copy)));
     }
     // With the lane, it faces into the box.
-    let with = match lane {
-        Direction::Along => Direction::Against,
-        Direction::Against => Direction::Along,
-    };
+    let with = lane.reversed();
     let mut world = World::new();
     let (_, rim) = open_box(&mut world);
     let curves: Vec<BoundaryCurve> = rim.iter().map(|&e| of_edge(&world, e)).collect();
