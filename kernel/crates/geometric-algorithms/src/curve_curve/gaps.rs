@@ -128,14 +128,17 @@ impl Gap {
 /// # Cost
 /// O(1).
 fn bend(ends: [Vec3; 2], tangents: [Vec3; 2], dt: f64) -> Option<f64> {
-    const ONLY_A_SEARCH: &str = "a limit of what counts as running along the chord; beyond it the stretch is only \
-                                 searched once more";
     let chord = ends[1] - ends[0];
     let way = (tangents[0].length() + tangents[1].length()) / 2.0 * dt.abs();
     if classify(way, PROJECTION_TARGET) == Comparison::Within {
         return Some(0.0);
     }
-    if compare_exact(way, WAY_LIMIT * chord.length(), ONLY_A_SEARCH) == Ordering::Greater {
+    let is_detour = compare_exact(
+        way,
+        WAY_LIMIT * chord.length(),
+        "a limit of what counts as running along the chord; beyond it the stretch is only searched once more",
+    ) == Ordering::Greater;
+    if is_detour {
         return None;
     }
     let sense = if compare_exact(dt, 0.0, "the sense of a stretch longer than the target") == Ordering::Less {
@@ -146,7 +149,12 @@ fn bend(ends: [Vec3; 2], tangents: [Vec3; 2], dt: f64) -> Option<f64> {
     let mut worst = 0.0;
     for tangent in tangents {
         let (along, across) = (tangent.dot(chord) * sense, tangent.cross(chord).length());
-        if compare_exact(across, BEND_LIMIT * along, ONLY_A_SEARCH) == Ordering::Greater
+        let is_steep = compare_exact(
+            across,
+            BEND_LIMIT * along,
+            "a limit of what counts as running along the chord; beyond it the stretch is only searched once more",
+        ) == Ordering::Greater;
+        if is_steep
             || compare_exact(along, 0.0, "a tangent that vanishes has no angle; it is the divisor") != Ordering::Greater
         {
             return None;
