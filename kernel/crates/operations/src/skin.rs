@@ -1168,11 +1168,6 @@ impl Plan {
     }
 }
 
-/// The normal of `face` at the place (u, v) of its surface, on the side the face faces.
-fn normal_at(face: FaceRef<'_>, uv: Vec2) -> Vec3 {
-    face.surface().normal(uv.x, uv.y) * face.facing().normal_sign()
-}
-
 /// The lanes of `edge` in the faces of the plan, in the order of the lanes of the edge.
 fn lanes_in<'w>(edge: EdgeRef<'w>, faces: &BTreeMap<FaceId, usize>) -> Vec<LaneRef<'w>> {
     edge.lanes()
@@ -2489,7 +2484,7 @@ fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<B
                 let across = plane_across(
                     point,
                     ring.curve().derivatives(t, 1).at(1),
-                    normal_at(lanes[k].face(), uv[k]),
+                    lanes[k].face().normal(uv[k]),
                 )?;
                 let in_plane = AtDistance {
                     surface: &across,
@@ -3022,7 +3017,7 @@ fn corner_point(
                 } else {
                     into + lanes[1].tangent(at_vertex(1)).normalized()?
                 };
-                let across = plane_across(vertex.point(), along, normal_at(lanes[0].face(), here))?;
+                let across = plane_across(vertex.point(), along, lanes[0].face().normal(here))?;
                 let in_plane = AtDistance {
                     surface: &across,
                     distance: 0.0,
@@ -3586,7 +3581,7 @@ fn edge_plan(
         let both_here = first.edge().id() == edge.id() && second.edge().id() == edge.id();
         both_here
             .then(|| {
-                let before = [first, second].map(|lane| normal_at(lane.face(), lane.pcurve().eval(t)));
+                let before = [first, second].map(|lane| OrientedLaneRef::normal(lane, t));
                 let images = [a.normal(from.uv[0] + a.shift), b.normal(from.uv[1] + b.shift)];
                 kept_direction(old, before, images)
             })
