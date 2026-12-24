@@ -49,7 +49,7 @@ use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
 use pm_geometry::{Curve, CurveEval, PlaneMetric, unroll};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::entity::{EntityGeometry, FixedCurveEntity, MIDDLE_SHARE, RoundEntity};
+use crate::entity::{EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::lengths::Lengths;
 use crate::quantity::{
@@ -410,8 +410,9 @@ enum Equation {
     },
     /// cross(ca − p, cb − p) / |cb − p|, in the plane: two arcs tangent at their common point p.
     CentersAligned { point: usize, a: usize, b: usize },
-    /// The coordinates of a − b: the same centre, and two arcs curvature continuous at a common point.
-    SameCenter { a: usize, b: usize },
+    /// The coordinates of a − b: the same centre, two arcs curvature continuous at a common point, and a point in the
+    /// middle of an arc.
+    SamePlace { a: usize, b: usize },
     /// The length of a − the length of b ([`Lengths::segment`]).
     EqualLength { a: LineColumns, b: LineColumns },
     /// The radius of a − the radius of b, as a dimension holds them ([`RoundColumns::held_radius`]).
@@ -516,7 +517,7 @@ impl Equation {
             | Equation::EndContinuity { across, .. } => across.count(),
             Equation::Symmetric { across, .. } => across.count() + 1,
             Equation::ArcsTangentInSpace { across_radius, .. } => 1 + usize::from(*across_radius),
-            Equation::SameCenter { .. }
+            Equation::SamePlace { .. }
             | Equation::Midpoint { .. }
             | Equation::Fix { .. }
             | Equation::OnTurn { .. }
@@ -738,7 +739,7 @@ impl Equation {
                     .grad(-rotation.y, &Grad::unit(original))
                     .grad(-rotation.x, &Grad::unit(original + 1));
             }
-            Equation::SameCenter { a, b } => {
+            Equation::SamePlace { a, b } => {
                 for k in 0..at.dimension {
                     rows.row(at.x[a + k] - at.x[b + k])
                         .grad(1.0, &Grad::unit(a + k))
@@ -1720,7 +1721,7 @@ impl Builder<'_> {
         let equation = if self.is_line(a) {
             self.parallel(a, b, None)
         } else {
-            Equation::SameCenter {
+            Equation::SamePlace {
                 a: self.round(a).center_column(),
                 b: self.round(b).center_column(),
             }
@@ -1975,7 +1976,7 @@ impl Builder<'_> {
                 G::Tangent { curve_a, curve_b } => return self.tangent(id, curve_a, curve_b),
                 G::CurvatureContinuous { curve_a, curve_b } => return self.continuous(id, curve_a, curve_b, 2),
                 G::G3 { curve_a, curve_b } => return self.continuous(id, curve_a, curve_b, 3),
-                G::Concentric { a, b } => Equation::SameCenter {
+                G::Concentric { a, b } => Equation::SamePlace {
                     a: self.center(a),
                     b: self.center(b),
                 },
@@ -1994,7 +1995,11 @@ impl Builder<'_> {
                             point: column,
                             line: self.line(curve),
                         },
-                        EntityGeometry::Arc(_) => self.at_arc_fraction(owner, column, curve, MIDDLE_SHARE),
+                        // An arc has the point in its middle.
+                        EntityGeometry::Arc(arc) => Equation::SamePlace {
+                            a: column,
+                            b: self.column(arc.mid),
+                        },
                         EntityGeometry::FixedCurve(f) => {
                             let middle = f.middle().expect(
                                 "a fixed curve with a midpoint has a middle, as the constraint is checked when it is \

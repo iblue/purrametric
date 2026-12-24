@@ -3,13 +3,18 @@
 
 use std::sync::Arc;
 
-use pm_geometry::{Circle, Curve, Frame};
+use pm_geometry::{Circle, Curve, CurveEval, Frame};
 use pm_numerics::Vec3;
 
 use crate::constraint::{Constraint, GeometricConstraint as G};
+use crate::edit::SketchEdit;
 use crate::entity::{EntityGeometry, FixedCurveEntity};
+use crate::shape::Shape;
 use crate::sketch::Sketch;
-use crate::test_support::{constrain, entity, ground, sketch_name};
+use crate::test_support::{build, condition, constrain, created, entity, ground, sketch_name};
+
+/// How far a relation may be off where it is measured, in mm: above what the solver leaves over the extent of a case.
+const HELD: f64 = 1e-6;
 
 #[test]
 fn a_point_far_below_a_circle_in_space_comes_to_lie_on_it() {
@@ -45,5 +50,39 @@ fn a_point_far_below_a_circle_in_space_comes_to_lie_on_it() {
                 assert_eq!(solved.analysis().degrees_of_freedom, 1);
             }
         }
+    }
+}
+
+#[test]
+fn the_middle_of_a_free_arc_goes_to_a_held_point_wherever_that_is() {
+    for (x, y) in [(30.0, 20.0), (24.0, -10.0), (0.0, 0.0), (-400.0, 300.0)] {
+        let at = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+        let (s, names) = build(&[
+            SketchEdit::AddPoint {
+                position: at(20.0, -8.0),
+            },
+            SketchEdit::AddPoint {
+                position: at(26.0, -10.0),
+            },
+            SketchEdit::AddShape {
+                shape: Shape::ArcThrough {
+                    start: created(0, 0),
+                    end: created(1, 0),
+                    through: at(23.0, -14.0),
+                },
+                construction: false,
+            },
+            SketchEdit::AddPoint { position: at(x, y) },
+            condition(G::Fix { point: created(3, 0) }),
+            condition(G::Midpoint {
+                point: created(3, 0),
+                curve: created(2, 0),
+            }),
+        ]);
+        let arc = s.entity_id(&names[2][0]).expect("the arc");
+        let c = s.entity_curve(arc).expect("a valid arc").expect("an arc");
+        let middle = c.curve.eval((c.t0 + c.t1) / 2.0);
+        assert!(middle.dist(at(x, y)) < HELD, "at ({x}, {y}): {middle:?}");
+        assert_eq!(s.analysis().degrees_of_freedom, 3, "at ({x}, {y})");
     }
 }
