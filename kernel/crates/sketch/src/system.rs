@@ -7,8 +7,8 @@
 //!
 //! **Dimensions:** a condition at a point (fix, midpoint, the same centre) has one row per coordinate; a condition
 //! across a direction (parallel, a point on a line, along an axis) one row per component across it: in the plane the
-//! one along z of the cross product, in space two components, those along the axes other than the one the direction is
-//! most aligned with where signs are taken from (see [`Builder::across`]); a scalar condition one row. In space a
+//! one along z of the cross product, in space two, along directions that turn with it ([`Across`]); a scalar condition
+//! one row. In space a
 //! distance from a line and an angle have no side or sense, and the distance of two lines makes them parallel by its
 //! own rows. A planar sketch has no z column, so its rows are those of the plane exactly.
 //!
@@ -53,9 +53,10 @@ use crate::entity::{EntityGeometry, FixedCurveEntity, MIDDLE_SHARE, RoundEntity}
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::lengths::Lengths;
 use crate::quantity::{
-    Axis, Grad, RowRef, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space,
-    arc_counterclockwise, binormal_curvature_along, binormal_curvature_change_along, cross_over_length,
-    distance_from_line, dot_over_length, on_ellipse, opening, sine_along,
+    Across, Axis, Grad, RowRef, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space,
+    arc_counterclockwise, binormal_curvature, binormal_curvature_along, binormal_curvature_change,
+    binormal_curvature_change_along, cross_over_length, distance_from_line, dot_over_length, on_ellipse, opening, sine,
+    sine_along,
 };
 use crate::sketch::Sketch;
 
@@ -85,29 +86,6 @@ impl At<'_> {
     /// The unknown in `column` itself, e.g. the radius of a circle.
     fn scalar(&self, column: usize) -> Scalar {
         Scalar::column(self.x, column)
-    }
-}
-
-/// The components across a direction that a condition across it has: in the plane the one along z (the cross product
-/// of two vectors in the plane has only z), in space two of the three axes, chosen when the system is built.
-///
-/// Invariant: `count` is 1 or 2, and the first `count` axes differ.
-#[derive(Clone, Copy, Debug)]
-struct Across {
-    axes: [Axis; 2],
-    count: usize,
-}
-
-impl Across {
-    /// The one component of the plane.
-    const PLANE: Across = Across {
-        axes: [Axis::Z, Axis::Z],
-        count: 1,
-    };
-
-    /// The axes, `count` of them.
-    fn axes(&self) -> &[Axis] {
-        &self.axes[..self.count]
     }
 }
 
@@ -514,8 +492,8 @@ enum Equation {
         value: f64,
     },
     /// Continuity of `order` (1, 2 or 3) of two curves at their common point, by their jets there (`a` and `b` index
-    /// the jets of the system), both running to the sides their curves come from: the components across their tangent
-    /// (along the axes of `across`) of T_a × T_b (order 1), of κB_a + κB_b (order 2; κB changes its sign with the sense
+    /// the jets of the system), both running to the sides their curves come from: the components across the tangent
+    /// of the first of T_a × T_b (order 1), of κB_a + κB_b (order 2; κB changes its sign with the sense
     /// of travel) or of d(κB_a)/ds − d(κB_b)/ds (order 3), times `scale`, the Taylor factor L^order / order! of a
     /// length L, so that a row is the length by which the curves part over L.
     EndContinuity {
@@ -535,8 +513,8 @@ impl Equation {
             Equation::Parallel { across, .. }
             | Equation::OnLine { across, .. }
             | Equation::OnFixedCurve { across, .. }
-            | Equation::EndContinuity { across, .. } => across.count,
-            Equation::Symmetric { across, .. } => across.count + 1,
+            | Equation::EndContinuity { across, .. } => across.count(),
+            Equation::Symmetric { across, .. } => across.count() + 1,
             Equation::ArcsTangentInSpace { across_radius, .. } => 1 + usize::from(*across_radius),
             Equation::SameCenter { .. }
             | Equation::Midpoint { .. }
@@ -617,8 +595,7 @@ impl Equation {
             }
             Equation::Parallel { a, b, across } => {
                 let (da, db) = (a.direction(at, curves), b.direction(at, curves));
-                for &axis in across.axes() {
-                    let (r, ga, gb) = cross_over_length(da.value, db.value, axis);
+                for (r, ga, gb) in across.offset(da.value, db.value) {
                     rows.row(r).spatial(ga, &da).spatial(gb, &db);
                 }
             }
@@ -630,8 +607,7 @@ impl Equation {
             Equation::OnLine { line, point, across } => {
                 let (s, d) = (line.start(at), line.direction(at));
                 let q = at.point(point).minus(&s);
-                for &axis in across.axes() {
-                    let (r, gq, gd) = cross_over_length(q.value, d.value, axis);
+                for (r, gq, gd) in across.offset(q.value, d.value) {
                     rows.row(r).spatial(gq, &q).spatial(gd, &d);
                 }
             }
@@ -641,10 +617,10 @@ impl Equation {
                 let (p, foot) = foot.foot(at, curves);
                 let w = p.value - foot.at;
                 let (t, turn) = unit_tangent(&foot);
-                let (r, bend) = (w.cross(t), w.cross(turn));
-                for &axis in across.axes() {
-                    let i = axis.index();
-                    rows.row(r[i]).spatial(t.cross(axis.unit()) + foot.rate * bend[i], &p);
+                let bend = w.cross(turn);
+                for (r, gr, gt) in across.turn(w.cross(t), t) {
+                    rows.row(r)
+                        .spatial(t.cross(gr) + foot.rate * (bend.dot(gr) + turn.dot(gt)), &p);
                 }
             }
             Equation::LineDistance {
@@ -793,8 +769,7 @@ impl Equation {
                 let (pa, pb) = (at.point(a), at.point(b));
                 let (s, d) = (line.start(at), line.direction(at));
                 let q = pa.midpoint(&pb).minus(&s);
-                for &axis in across.axes() {
-                    let (r, gq, gd) = cross_over_length(q.value, d.value, axis);
+                for (r, gq, gd) in across.offset(q.value, d.value) {
                     rows.row(r).spatial(gq, &q).spatial(gd, &d);
                 }
                 let w = pb.minus(&pa);
@@ -946,11 +921,17 @@ impl Equation {
             } => {
                 let (a, b) = (&jets[a], &jets[b]);
                 let (ca, cb) = (a.derivatives(at), b.derivatives(at));
-                for &axis in across.axes() {
-                    let e = axis.unit();
+                let parting = match order {
+                    1 => sine(ca[0], cb[0]),
+                    2 => binormal_curvature(ca[0], ca[1]) + binormal_curvature(cb[0], cb[1]),
+                    _ => {
+                        binormal_curvature_change(ca[0], ca[1], ca[2]) - binormal_curvature_change(cb[0], cb[1], cb[2])
+                    }
+                };
+                for (_, e, by_tangent) in across.turn(parting, ca[0]) {
                     let zero = Vec3::ZERO;
-                    // The residual and its derivatives by the derivatives of both jets.
-                    let (value, ga, gb) = match order {
+                    // The residual and its derivatives by the derivatives of both jets, e held.
+                    let (value, mut ga, gb) = match order {
                         1 => {
                             let (r, da, db) = sine_along(ca[0], cb[0], e);
                             (r, [da, zero, zero], [db, zero, zero])
@@ -966,6 +947,7 @@ impl Equation {
                             (ra - rb, [a1, a2, a3], [b1 * -1.0, b2 * -1.0, b3 * -1.0])
                         }
                     };
+                    ga[0] = ga[0] + by_tangent;
                     let mut row = rows.row(scale * value);
                     a.spread(at, ga.map(|g| g * scale), &mut row);
                     b.spread(at, gb.map(|g| g * scale), &mut row);
@@ -1123,7 +1105,7 @@ impl System {
                 }
             }
         }
-        // The directions that select independent rows must see the same leg as the first iteration.
+        // Signs see the leg the solve starts from.
         for (handle, position) in sketch.tangent_starts(before) {
             let column = points[&handle];
             for k in 0..dimension {
@@ -1143,6 +1125,7 @@ impl System {
             before,
             points: &points,
             radii: &radii,
+            start: &start,
             signs: &signs,
             equations: Vec::new(),
             owners: Vec::new(),
@@ -1346,6 +1329,8 @@ struct Builder<'a> {
     before: &'a Sketch,
     points: &'a BTreeMap<SketchPointId, usize>,
     radii: &'a BTreeMap<EntityId, usize>,
+    /// The values the solve starts from.
+    start: &'a [f64],
     /// The values signs are taken from: the start, with the positions and radii of `before` where the objects existed
     /// there.
     signs: &'a [f64],
@@ -1421,6 +1406,15 @@ impl Builder<'_> {
         }
     }
 
+    /// The unknowns where the solve starts.
+    fn starts(&self) -> At<'_> {
+        At {
+            x: self.start,
+            dimension: self.dimension,
+            metric: self.metric,
+        }
+    }
+
     /// The point whose x coordinate is in `column`, where signs are taken from.
     fn at(&self, column: usize) -> Vec3 {
         self.signs().point(column).value
@@ -1466,39 +1460,18 @@ impl Builder<'_> {
         }
     }
 
-    /// The components a condition across `line` has (see [`Across`]): in space the two axes other than the one its
-    /// direction is most aligned with where signs are taken from, so that the cross product with the direction, which
-    /// is perpendicular to it, keeps its full length in them while the solve turns the line by less than about 45°.
+    /// The directions a condition across `line` is measured along ([`Across`]).
     fn across(&self, line: LineColumns) -> Across {
-        self.across_direction(self.at(line.end) - self.at(line.start))
+        self.across_direction(line.direction(self.starts()).value)
     }
 
-    /// The components a condition across the direction `d` has, `d` where signs are taken from (see
-    /// [`Builder::across`]).
+    /// The directions a condition across a direction is measured along, `d` where the solve starts ([`Across`]): near
+    /// that direction the two hardly turn, so that where a solve moves little, as most do, its last Jacobian is that of
+    /// fixed directions.
     fn across_direction(&self, d: Vec3) -> Across {
-        if self.dimension == 2 {
-            return Across::PLANE;
-        }
-        let along = Axis::ALL
-            .into_iter()
-            .reduce(|a, b| {
-                match compare_exact(
-                    d[b.index()].abs(),
-                    d[a.index()].abs(),
-                    "the axis a stored direction is most aligned with, choosing the basis across it: at a tie either \
-                     keeps the cross product in the other two",
-                ) {
-                    Ordering::Greater => b,
-                    Ordering::Less | Ordering::Equal => a,
-                }
-            })
-            .expect("three axes");
-        let mut others = Axis::ALL.into_iter().filter(|&a| a != along);
-        let first = others.next().expect("two axes besides one of three");
-        let second = others.next().expect("two axes besides one of three");
-        Across {
-            axes: [first, second],
-            count: 2,
+        match self.dimension {
+            2 => Across::Plane,
+            _ => Across::in_space(d),
         }
     }
 
@@ -1715,7 +1688,7 @@ impl Builder<'_> {
         let spline = |e: EntityId| matches!(self.geometry(e), EntityGeometry::ControlPointSpline(_));
         if spline(a) || spline(b) {
             let (ja, jb) = self.jets_at(a, b);
-            let across = self.across_direction(ja.derivatives(self.signs())[0]);
+            let across = self.across_direction(ja.derivatives(self.starts())[0]);
             self.jets.extend([ja, jb]);
             let (ja, jb) = (self.jets.len() - 2, self.jets.len() - 1);
             let length = smaller_exact(

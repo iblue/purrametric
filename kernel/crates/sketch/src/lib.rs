@@ -129,6 +129,8 @@ mod spatial_tests;
 mod spline_tests;
 
 #[cfg(test)]
+mod far_start_tests;
+#[cfg(test)]
 mod taken_tests;
 #[cfg(test)]
 mod text_tests;
