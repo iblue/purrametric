@@ -22,16 +22,15 @@ use pm_numerics::{
     compare_parameters, compare_with_tolerance, larger_exact, larger_tolerance, smaller_exact, tan,
 };
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, BooleanError, ThickenCell, ThickenError, enclosed_area};
+use pm_operations::{BoolOp, BooleanError, ThickenCell, enclosed_area};
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{SketchContour, SketchError, SketchProfile, SketchSegment, SketchSpace};
-use pm_topology::{BodyId, BodyKind, FaceId, Facing, World};
+use pm_topology::{BodyId, BodyKind, FaceId, Facing};
 
 use crate::axis_choice::AxisChoice;
-use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::error::{FeatureError, OperationError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::held_references::{feature_accessors, holds_references};
-use crate::offset_surface::skin_objects;
 use crate::parameter::{FeatureParameter, NumberSlot, OfTwo, ParameterGeometry, ParameterLocation};
 use crate::plane_choice::{ChosenPlane, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need, ReferenceError};
@@ -39,6 +38,7 @@ use crate::regeneration::Regeneration;
 use crate::sketch_feature::faces_in_input;
 use crate::state::State;
 use crate::surface_regions::PiecesUnderRegions;
+use crate::thicken::thicken_failure;
 use crate::tool::{
     CoursePlane, CurveSource, OnFaces, ProfileNames, ProfileResult, SideFaces, SpaceContour, SurfaceProfile,
     THROUGH_ALL_MARGIN, Tool, ToolMotion, ToolOperation, bodies_box, course_plane, marker, named_copy, outside_solids,
@@ -2566,19 +2566,4 @@ fn not_dividing(error: &OperationError) -> bool {
         OperationError::Boolean(boolean) => matches!(**boolean, BooleanError::NotDividing(_)),
         _ => false,
     }
-}
-
-/// The failure of Thicken `error` in `world`, with the objects it names there ([`skin_objects`]).
-fn thicken_failure(world: &World, error: ThickenError) -> FeatureError {
-    let objects = match error {
-        ThickenError::Skin(error) => skin_objects(world, error),
-        ThickenError::SideFails(edge) => world.edge_name(edge).into_iter().collect(),
-        ThickenError::SidesDoNotClose(vertex) => world.vertex_name(vertex).into_iter().collect(),
-    };
-    FeatureError::Operation(OperationFailure {
-        operation: OperationKind::Thicken,
-        error: OperationError::Thicken(error),
-        objects,
-        position: None,
-    })
 }
