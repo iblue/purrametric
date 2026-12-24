@@ -239,7 +239,8 @@ impl Sketch {
     /// every point that has a place on the Faces of the last solve carried to its place on `faces` with the taken
     /// curves between them (module doc), as the start value of the next solve, which the caller runs with the
     /// derivations brought up to date. A point whose place lies where the point does, within [`LINEAR_RESOLUTION`],
-    /// stays as it is: every one where the Faces did not change.
+    /// stays as it is: every one where the Faces did not change. The step of a pattern is carried by its start and keeps
+    /// its direction and its length ([`Sketch::lay_out_steps`]).
     ///
     /// # Preconditions
     /// The sketch is a Surface Sketch; `frame` is right-handed.
@@ -252,7 +253,8 @@ impl Sketch {
         let turns = faces.turns();
         let (was, counts_the_other_way) = self.kept_turns().counted(&turns);
         let mut moved = Vec::new();
-        for (id, point) in self.points() {
+        let led = self.led_by_steps();
+        for (id, point) in self.points().filter(|(id, _)| !led.contains(id)) {
             let place = self.place_of_point(id);
             if let Some(on_main_turn) = place.and_then(|place| faces.point_at(&place.place)) {
                 let at = point.position.xy();
@@ -268,6 +270,7 @@ impl Sketch {
             sketch.set_position(id, position);
         }
         sketch.carry_taken_curves(self);
+        sketch.lay_out_steps(self);
         if counts_the_other_way {
             sketch.count_turns_the_other_way();
         }

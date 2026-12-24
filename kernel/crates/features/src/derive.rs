@@ -37,7 +37,9 @@
 //! ([`pm_geometric_algorithms::Flattening::image_of`]): an Edge through a lane on one of the Faces, at its middle as
 //! the boundary lays its lanes, a Vertex at the end of such a lane, an entity of another Surface Sketch through the
 //! pieces of its image on Faces of both sketches, the first where it starts, a point of one through its place. A piece
-//! goes on where the piece before it ends, on the turn whose copy of it starts there. Whatever does not lie on the
+//! goes on where the piece before it ends, on the turn whose copy of it starts there. What the sketch has already lies
+//! on the turn nearest to where the sketch has it ([`Sketch::turned_sources`], [`Flat`]), so that it does not jump by
+//! a turn where its middle comes to lie beyond an end of the main turn. Whatever does not lie on the
 //! Faces (an object of other Faces, a sketch in a plane or in space, a region, a construction curve) is refused with
 //! `NotOnFaces`; an entity of another Surface Sketch whose image leaves its Faces with `LeavesFaces`. A point of a
 //! source lies once on every turn its curves are laid on, so one source point can lie at several places of the flat:
@@ -87,10 +89,10 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
-    ArcEntity, CircleEntity, CurveOnFaces, DerivationKind, Derived, DerivedAlias, DerivedKey, EllipseEntity,
-    EllipticalArcEntity, EntityGeometry, EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity, PointEntity, Region,
-    Sketch, SketchError, SketchPointId, SketchSegment, SketchSpace, SnapCurve, SnapKind, SnapPoint, SourceInUse,
-    Wholes,
+    ArcEntity, CircleEntity, CurveOnFaces, DerivationId, DerivationKind, Derived, DerivedAlias, DerivedKey,
+    EllipseEntity, EllipticalArcEntity, EntityGeometry, EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity,
+    PointEntity, Region, Sketch, SketchError, SketchPointId, SketchSegment, SketchSpace, SnapCurve, SnapKind,
+    SnapPoint, SourceInUse, Wholes,
 };
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId, VertexRef};
 
@@ -637,7 +639,7 @@ fn role(role: Token, curve: &Name) -> DerivedKey {
 /// ([`Flattening::boundary_in_reach`]) as its Edge laid into the flat, keeping the Edge on its Face as its image
 /// ([`laid_from`]), the parts of one lane one chain ([`State::edge_sources`]), the points of its ends named after their
 /// Vertices; a Vertex, and an Edge that bounds the flat on both its sides, ranked where it lies at several places
-/// ([`ranked_by_place`]).
+/// ([`ranked_by_place`]). An Edge among `turned` lies that many turns farther along ([`turned_in_reach`]).
 ///
 /// # Errors
 /// [`ParameterError::FlatteningFails`] naming the Face of a curve of the boundary no kind of Curve holds and whose fit
@@ -650,28 +652,34 @@ pub(crate) fn boundary_derived(
     state: &State,
     faces: &[FaceRef<'_>],
     flattening: &Flattening,
+    turned: &[(Name, i32)],
 ) -> Result<Derived, FeatureError> {
     let mut sources: Vec<Source> = Vec::new();
     let boundary = flattening.boundary_in_reach();
     for parts in boundary.chunk_by(|a, b| a.lane == b.lane) {
         let (f, l, i) = parts[0].lane;
         let lane = faces[f].loop_at(l).lanes().nth(i).expect("a lane of its loop");
-        let laid = parts
-            .iter()
-            .map(|part| in_sketch(&part.curve, (part.scale, part.shift), part.range))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| {
-                FeatureError::Parameter(ParameterError::FlatteningFails {
-                    face: faces[f].name().clone(),
-                })
-            })?;
-        sources.extend(state.edge_sources(
-            lane.edge(),
-            laid_from(
-                &state.curve_on_face(lane, &flattening.patches()[f].loops[l][i].pcurve),
-                laid,
-            ),
-        ));
+        let edge = lane.edge();
+        let pcurve = &flattening.patches()[f].loops[l][i].pcurve;
+        let failed = || {
+            FeatureError::Parameter(ParameterError::FlatteningFails {
+                face: faces[f].name().clone(),
+            })
+        };
+        let laid = match turn_of(turned, &state.name_of(Located::Edge(edge.id()))) {
+            0 => parts
+                .iter()
+                .map(|part| in_sketch(&part.curve, (part.scale, part.shift), part.range))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(failed)?,
+            turn => {
+                let range = (edge.t0(), edge.t1());
+                let middle = (range.0 + range.1) / 2.0;
+                let image = flattening.image_of(f, pcurve, range, middle).map_err(|_| failed())?;
+                turned_in_reach(flattening.turns(), turn, &image, range, middle, failed)?
+            }
+        };
+        sources.extend(state.edge_sources(edge, laid_from(&state.curve_on_face(lane, pcurve), laid)));
     }
     ranked_by_place(&mut sources);
     projection(sources, &Frame::WORLD).map_err(FeatureError::Parameter)
@@ -792,6 +800,42 @@ fn laid_in_reach(
         .collect()
 }
 
+/// The turn on which `turned` has the source named `source`: 0, the main turn, for one that is not in it.
+fn turn_of(turned: &[(Name, i32)], source: &Name) -> i32 {
+    turned
+        .iter()
+        .find(|(name, _)| name == source)
+        .map_or(0, |&(_, turn)| turn)
+}
+
+/// The image `image` of a curve of a patch, laid on the main turn at its parameter `from`, `turn` turns farther along
+/// and within the reach, as [`laid_in_reach`] lays it.
+///
+/// # Errors
+/// Those of [`laid_in_reach`], and `failed()` where the image moved by a rotation cannot be fitted.
+///
+/// # Preconditions
+/// Those of [`laid_in_reach`]; the point at `from` lies within the reach that many turns on as well.
+///
+/// # Cost
+/// That of [`laid_in_reach`], and off the main turn that of [`FlatImage::moved`].
+fn turned_in_reach(
+    turns: Turns,
+    turn: i32,
+    image: &FlatImage,
+    (u0, u1): (f64, f64),
+    from: f64,
+    failed: impl Fn() -> FeatureError,
+) -> Result<Vec<MappedCurve>, FeatureError> {
+    if turn == 0 {
+        return laid_in_reach(turns, image, (u0, u1), from, failed);
+    }
+    let along = compare_exact(u0, u1, "the ends of a range of a curve, distinct") == Ordering::Less;
+    let range = if along { (u0, u1) } else { (u1, u0) };
+    let moved = image.moved(&turns.power(turn), range).ok_or_else(&failed)?;
+    laid_in_reach(turns, &moved, (u0, u1), from, failed)
+}
+
 /// Gives every point and every curve of `sources` that lies at several places one at each: in the flat of a Surface
 /// Sketch a Vertex or a point of another sketch lies once on every turn the curves through it are laid on, and an Edge
 /// that bounds the flat on both its sides (a sharp Edge between two of its Faces) lies there twice. A point or a
@@ -882,11 +926,54 @@ enum Source {
 }
 
 /// Where a derivation lays the objects it takes: into space (and from there into the plane of its sketch), or into the
-/// flat of the Surface Sketch on these Faces (see the module).
+/// flat of a Surface Sketch (see the module).
 #[derive(Clone, Copy)]
 enum Target<'a> {
     Space,
-    Flat(&'a SurfacePlacement),
+    Flat(Flat<'a>),
+}
+
+impl<'a> Target<'a> {
+    /// The flat of the Faces `faces` with the sources among `turned` on their turns ([`Flat`]); space without Faces.
+    fn on(faces: Option<&'a SurfacePlacement>, turned: &'a [(Name, i32)]) -> Target<'a> {
+        faces.map_or(Target::Space, |faces| Target::Flat(Flat { faces, turned }))
+    }
+}
+
+/// The flat of a Surface Sketch with the turns on which the sketch has what a derivation takes.
+#[derive(Clone, Copy)]
+struct Flat<'a> {
+    /// The Faces of the sketch.
+    faces: &'a SurfacePlacement,
+    /// The sources that lie on another turn than the main one, each with its turn ([`Sketch::turned_sources`]).
+    turned: &'a [(Name, i32)],
+}
+
+impl Flat<'_> {
+    /// The point `at` of the main turn, taken from the object named `source`, on the turn of that object.
+    fn point(&self, source: &Name, at: Vec3) -> Vec3 {
+        match turn_of(self.turned, source) {
+            0 => at,
+            turn => {
+                let turns = self.faces.flattening().turns();
+                turns.power(turn).apply(at.xy()).with_z(at.z)
+            }
+        }
+    }
+
+    /// The image `image` of a curve of patch `f` taken from the object named `source`, laid on the main turn at its
+    /// parameter `from`, on the turn of that object and within the reach ([`turned_in_reach`]).
+    fn image(
+        &self,
+        source: &Name,
+        f: usize,
+        image: &FlatImage,
+        ends: (f64, f64),
+        from: f64,
+    ) -> Result<Vec<MappedCurve>, FeatureError> {
+        let (turns, turn) = (self.faces.flattening().turns(), turn_of(self.turned, source));
+        turned_in_reach(turns, turn, image, ends, from, || self.faces.flattening_fails(f))
+    }
 }
 
 /// The key of the centre or the middle (`role`) of an entity of a sketch: the image of the point the entity is built
@@ -951,40 +1038,70 @@ impl State {
         space: SketchSpace,
         faces: Option<&SurfacePlacement>,
     ) -> Result<Derived, FeatureError> {
-        self.derived_again(kind, hits, frame, space, faces, &[])
+        self.derived_into(kind, hits, frame, space, Target::on(faces, &[]), &[])
     }
 
-    /// What a derivation that a sketch has already yields from the objects `hits` now, as [`State::derived`], with the
-    /// wholes of the curves the sketch uses that are in several pieces now ([`Derived::wholes`]). An offset, which is
-    /// made of the pieces as they meet, and a sketch on Faces have none.
+    /// What a derivation yields for the sketch `sketch` from the objects `hits` now, as [`State::derived`]: for one the
+    /// sketch has already with the wholes of the curves the sketch uses that are in several pieces now
+    /// ([`Derived::wholes`]), and in a Surface Sketch with what the sketch has of the objects on the turn nearest to
+    /// where the sketch has it ([`Sketch::turned_sources`]). An offset, which is made of the pieces as they meet, and a
+    /// sketch on Faces have no wholes.
     ///
     /// # Parameters
-    /// - `kind`, `hits`, `frame`, `space`, `faces`: as for [`State::derived`].
-    /// - `in_use`: the objects the sketch uses something of, by the names it knows them by
-    ///   ([`pm_sketch::Sketch::sources_in_use`]).
+    /// - `kind`, `hits`: as for [`State::derived`].
+    /// - `sketch`: the sketch as it was solved last.
+    /// - `frame`, `faces`: the frame of the sketch and its Faces laid flat, as they are now.
+    /// - `derivation`: the derivation; none for one the sketch has not yet.
     ///
     /// # Returns
     /// The yield with its wholes.
     ///
     /// # Preconditions
-    /// Those of [`State::derived`]; `in_use` is sorted.
+    /// Those of [`State::derived`]; the derivation exists in the sketch.
     ///
     /// # Errors
     /// Those of [`State::derived`]; a whole that has no image is left out.
     ///
     /// # Cost
-    /// That of [`State::derived`], and per object in use that is in pieces its relations to the objects of today and
-    /// the image of the whole.
-    pub fn derived_again(
+    /// That of [`State::derived`], twice where something of a Surface Sketch lies on another turn than the main one;
+    /// per object the sketch uses something of ([`Sketch::sources_in_use`]) that is in pieces its relations to the
+    /// objects of today and the image of the whole.
+    pub fn derived_for(
+        &self,
+        kind: DerivationKind,
+        hits: &[Located],
+        sketch: &Sketch,
+        frame: &Frame,
+        faces: Option<&SurfacePlacement>,
+        derivation: Option<DerivationId>,
+    ) -> Result<Derived, FeatureError> {
+        let in_use = derivation.map_or(Vec::new(), |id| sketch.sources_in_use(id));
+        let derived = |turned: &[(Name, i32)]| {
+            let target = Target::on(faces, turned);
+            self.derived_into(kind, hits, frame, sketch.space(), target, &in_use)
+        };
+        let on_main_turn = derived(&[])?;
+        let Some(faces) = faces else {
+            return Ok(on_main_turn);
+        };
+        let turned = sketch.turned_sources(derivation, &on_main_turn, &faces.flattening().turns(), self);
+        match turned.is_empty() {
+            true => Ok(on_main_turn),
+            false => derived(&turned),
+        }
+    }
+
+    /// What a derivation yields laid into `target` ([`State::derived`]), with the wholes of the objects `in_use`, by the
+    /// names the sketch knows them by and sorted ([`State::derived_for`]).
+    fn derived_into(
         &self,
         kind: DerivationKind,
         hits: &[Located],
         frame: &Frame,
         space: SketchSpace,
-        faces: Option<&SurfacePlacement>,
+        target: Target<'_>,
         in_use: &[SourceInUse],
     ) -> Result<Derived, FeatureError> {
-        let target = faces.map_or(Target::Space, Target::Flat);
         // What the objects offer; with `cuts`, a face also the curves in which it meets the plane of the sketch.
         let sources_with = |cuts: bool| -> Result<Vec<Source>, FeatureError> {
             let mut sources = Vec::new();
@@ -997,7 +1114,7 @@ impl State {
             Ok(sources)
         };
         let sources = || sources_with(false);
-        if faces.is_some() {
+        if matches!(target, Target::Flat(_)) {
             let laid = || -> Result<Derived, FeatureError> {
                 let mut sources = sources()?;
                 ranked_by_place(&mut sources);
@@ -1345,24 +1462,25 @@ impl State {
                 .into_iter()
                 .map(|e| Source::Curve(Box::new(self.edge_source(e))))
                 .collect(),
-            (Located::Face(f), Target::Flat(faces)) => {
+            (Located::Face(f), Target::Flat(flat)) => {
                 let mut sources = Vec::new();
                 for e in self.face_edges(f) {
-                    sources.extend(self.edge_in_flat(e, faces)?.ok_or_else(not_on_faces)?);
+                    sources.extend(self.edge_in_flat(e, flat)?.ok_or_else(not_on_faces)?);
                 }
                 sources
             }
             (Located::Edge(e), Target::Space) => vec![Source::Curve(Box::new(self.edge_source(e)))],
-            (Located::Edge(e), Target::Flat(faces)) => self.edge_in_flat(e, faces)?.ok_or_else(not_on_faces)?,
+            (Located::Edge(e), Target::Flat(flat)) => self.edge_in_flat(e, flat)?.ok_or_else(not_on_faces)?,
             (Located::Vertex(v), Target::Space) => {
                 vec![Source::Point(
                     projected(&self.name_of(hit)),
                     self.world().vertex(v).point(),
                 )]
             }
-            (Located::Vertex(v), Target::Flat(faces)) => {
-                let at = self.vertex_in_flat(v, faces).ok_or_else(not_on_faces)?;
-                vec![Source::Point(projected(&self.name_of(hit)), at)]
+            (Located::Vertex(v), Target::Flat(flat)) => {
+                let at = self.vertex_in_flat(v, flat.faces).ok_or_else(not_on_faces)?;
+                let name = self.name_of(hit);
+                vec![Source::Point(projected(&name), flat.point(&name, at))]
             }
             (Located::SketchEntity(s, e), _) => self.entity_sources(s, e, target)?,
             (Located::SketchPoint(s, p), _) => vec![Source::Point(
@@ -1399,15 +1517,15 @@ impl State {
     }
 
     /// The point `p` of the sketch at `s` laid into `target`: in space where its sketch puts it
-    /// ([`State::point_of`]); into the flat of a Surface Sketch on the Faces `faces` at its place on the Faces of its
-    /// own Surface Sketch, on the main turn ([`SurfacePlacement::laid_point`]).
+    /// ([`State::point_of`]); into a flat at its place on the Faces of its own Surface Sketch
+    /// ([`SurfacePlacement::laid_point`]), on its turn ([`Flat::point`]).
     ///
     /// # Errors
     /// [`SketchError::LeavesFaces`] for a point of a Surface Sketch beyond its Faces; into a flat
     /// [`SketchError::NotOnFaces`] for a point of a sketch that is no Surface Sketch or lies on another Face.
     fn sketch_point(&self, s: u32, p: SketchPointId, target: Target<'_>) -> Result<Vec3, FeatureError> {
         let located = Located::SketchPoint(s, p);
-        let Target::Flat(faces) = target else {
+        let Target::Flat(flat) = target else {
             return Ok(self.point_of(located)?.expect("a point of a sketch has a place"));
         };
         let entry = self.sketch_at(s);
@@ -1417,17 +1535,23 @@ impl State {
         let (_, place) = theirs
             .point(point.position.xy())
             .ok_or_else(|| FeatureError::Sketch(SketchError::LeavesFaces(point.name.clone())))?;
-        faces.laid_point(theirs, place.patch, place.uv).ok_or_else(not_on_faces)
+        let at = flat
+            .faces
+            .laid_point(theirs, place.patch, place.uv)
+            .ok_or_else(not_on_faces)?;
+        Ok(flat.point(&point.name, at))
     }
 
-    /// The Edge `edge` laid into the flat of the Surface Sketch on `faces` through its first lane on one of the Faces,
-    /// over the range of the Edge from its start, as the boundary lays its lanes ([`Flattening::boundary_in_reach`]):
-    /// on the main turn at its middle and within the reach from there ([`laid_in_reach`], [`State::edge_sources`]),
-    /// keeping the Edge on that Face as its image ([`laid_from`]); none where no lane of it lies on the Faces.
+    /// The Edge `edge` laid into `flat` through its first lane on one of the Faces, over the range of the Edge from its
+    /// start, as the boundary lays its lanes ([`boundary_derived`]): on the main turn at its middle, or on its own turn
+    /// ([`Flat::image`]), and within the reach from there ([`State::edge_sources`]), keeping the Edge on that Face as
+    /// its image ([`laid_from`]); none where no lane of it lies on the Faces.
     ///
     /// # Errors
     /// [`ParameterError::FlatteningFails`] naming the Face where its image cannot be fitted.
-    fn edge_in_flat(&self, edge: EdgeId, faces: &SurfacePlacement) -> Result<Option<Vec<Source>>, FeatureError> {
+    fn edge_in_flat(&self, edge: EdgeId, flat: Flat<'_>) -> Result<Option<Vec<Source>>, FeatureError> {
+        let faces = flat.faces;
+        let name = self.name_of(Located::Edge(edge));
         let edge = self.world().edge(edge);
         for lane in edge.lanes() {
             let face = lane.face();
@@ -1438,8 +1562,7 @@ impl State {
             let middle = (range.0 + range.1) / 2.0;
             let pcurve = faces.lane_curve(f, lane);
             let image = faces.laid_image(f, pcurve, range, middle)?;
-            let turns = faces.flattening().turns();
-            let laid = laid_in_reach(turns, &image, range, middle, || faces.flattening_fails(f))?;
+            let laid = flat.image(&name, f, &image, range, middle)?;
             return Ok(Some(
                 self.edge_sources(edge, laid_from(&self.curve_on_face(lane, pcurve), laid)),
             ));
@@ -1566,7 +1689,7 @@ impl State {
             let (a, b) = entry.ends_of(k);
             let (center, mid) = (role(Token::Center, name), role(Token::Mid, name));
             let ends = [self.curve_point_key(c, a), self.curve_point_key(c, b)];
-            let Target::Flat(faces) = target else {
+            let Target::Flat(flat) = target else {
                 sources.push(Source::Curve(Box::new(CurveSource {
                     key: projected(name),
                     ends: Some([(ends[0].clone(), piece.start()), (ends[1].clone(), piece.end())]),
@@ -1584,13 +1707,11 @@ impl State {
             };
             let not_on_faces = || FeatureError::Sketch(SketchError::NotOnFaces(entry.name().clone()));
             let on = entry.on(k).ok_or_else(not_on_faces)?;
-            let f = faces.patch_of(&on.face, &on.surface).ok_or_else(not_on_faces)?;
+            let f = flat.faces.patch_of(&on.face, &on.surface).ok_or_else(not_on_faces)?;
             let range = (piece.t0, piece.t1);
             let middle = (range.0 + range.1) / 2.0;
-            let image = faces.laid_image(f, &on.pcurve, range, middle)?;
-            let laid = laid_in_reach(faces.flattening().turns(), &image, range, middle, || {
-                faces.flattening_fails(f)
-            })?;
+            let image = flat.faces.laid_image(f, &on.pcurve, range, middle)?;
+            let laid = flat.image(name, f, &image, range, middle)?;
             let kept = CurveOnFaces {
                 face: on.face.clone(),
                 surface: on.surface.clone(),
@@ -1652,7 +1773,7 @@ impl State {
     /// }
     /// ```
     pub fn point_key_in_role(&self, object: Located, role: Token, faces: Option<&SurfacePlacement>) -> DerivedKey {
-        let target = faces.map_or(Target::Space, Target::Flat);
+        let target = Target::on(faces, &[]);
         match object {
             Located::SketchEntity(s, e) => entity_point_key(&self.sketch_at(s).sketch, e, role, target),
             _ => DerivedKey::new(role, vec![self.name_of(object)]),
@@ -1758,8 +1879,8 @@ impl State {
                     .into_iter()
                     .map(|image| (image, None))
                     .collect()),
-                Target::Flat(faces) => match entry.faces() {
-                    Some(theirs) => laid_into(faces, theirs, (curve, on_faces, t0, t1), name),
+                Target::Flat(flat) => match entry.faces() {
+                    Some(theirs) => laid_into(flat, theirs, (curve, on_faces, t0, t1), name),
                     None => Err(FeatureError::Sketch(SketchError::NotOnFaces(entity.name.clone()))),
                 },
             }
@@ -1807,13 +1928,14 @@ impl State {
 }
 
 /// The curve `curve` over [t0, t1] of the Surface Sketch on the Faces `theirs`, named `name`, with the Curve on their
-/// Faces `on_faces` it was converted from, laid into the flat of the Surface Sketch on the Faces `ours`: the pieces of
+/// Faces `on_faces` it was converted from, laid into the flat `flat` of another Surface Sketch: the pieces of
 /// its image on their Faces ([`SurfacePlacement::pieces`]), each laid through its curve in the parameter plane of its
 /// Face into our flat ([`SurfacePlacement::laid_image`]) keeping the piece of the image as its own
 /// ([`SurfacePlacement::converted_from`], [`laid_from`]), in the order along the curve and each running along it.
-/// The first lies on the main turn where it starts; every further one goes on where the one before it ends, on the
-/// turn whose copy of it starts there ([`pm_geometric_algorithms::Turns::turn_onto`] within [`CUT_TOLERANCE`]), and
-/// on the main turn where none does; each within the reach from its start ([`laid_in_reach`]).
+/// The first lies on the main turn where it starts, or on the turn of the curve ([`Flat::image`]); every further one
+/// goes on where the one before it ends, on the turn whose copy of it starts there
+/// ([`pm_geometric_algorithms::Turns::turn_onto`] within [`CUT_TOLERANCE`]), and on the main turn where none does; each
+/// within the reach from its start ([`laid_in_reach`]).
 ///
 /// # Errors
 /// Those of [`SurfacePlacement::pieces`] and [`SurfacePlacement::laid_image`]; [`SketchError::LeavesFaces`] with
@@ -1823,7 +1945,7 @@ impl State {
 /// # Cost
 /// That of the pieces, and per piece its image in our flat, a few motions and the piece of the image it keeps.
 fn laid_into(
-    ours: &SurfacePlacement,
+    flat: Flat<'_>,
     theirs: &SurfacePlacement,
     (curve, on_faces, t0, t1): (&Curve, Option<&CurveOnFaces>, f64, f64),
     name: &Name,
@@ -1832,6 +1954,7 @@ fn laid_into(
     if !Range::new(t0, t1).covered_by(pieces.iter().map(|p| p.flat.range)) {
         return Err(FeatureError::Sketch(SketchError::LeavesFaces(name.clone())));
     }
+    let ours = flat.faces;
     let turns = ours.flattening().turns();
     let mut laid: Vec<LaidCurve> = Vec::new();
     let mut last_end: Option<Vec2> = None;
@@ -1863,7 +1986,10 @@ fn laid_into(
                 .moved(&turns.power(k), range)
                 .ok_or_else(|| ours.flattening_fails(f))?;
         }
-        let parts = laid_in_reach(turns, &image, (u0, u1), u0, || ours.flattening_fails(f))?;
+        let parts = match last_end {
+            None => flat.image(name, f, &image, (u0, u1), u0)?,
+            Some(_) => laid_in_reach(turns, &image, (u0, u1), u0, || ours.flattening_fails(f))?,
+        };
         if let Some(((curve, _, t1), _)) = parts.last() {
             last_end = Some(curve.eval(*t1).xy());
         }

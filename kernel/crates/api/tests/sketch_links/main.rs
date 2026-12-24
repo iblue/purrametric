@@ -52,7 +52,7 @@ use pm_naming::Name;
 use pm_numerics::{Vec2, Vec3};
 use pm_sketch::{ContentPoint, SketchContent};
 
-use bench::{Bench, has_face_in, pt, said};
+use bench::{Bench, FOUND, has_face_in, pt, said};
 use derived::DERIVED_LINKS;
 use event::{EVENTS, Event};
 use link::{Check, LINKS, Link, Target, View};
@@ -117,6 +117,16 @@ fn linked(scene: &Scene, place: &Place, source: &Source, link: &Link) -> Option<
     if !(link.fits)(&image) {
         return None;
     }
+    // On Faces a vertex can lie at a place of its own on every turn its curves are laid on: the user picks the end of
+    // the image.
+    let end = end.map(|vertex| {
+        let start = image.at(image.range().0);
+        let drawn = model.bench.solved(&sketch);
+        let there = drawn
+            .points()
+            .find(|(_, p)| p.is_taken() && (p.position.xy() - start).length() < FOUND);
+        there.map_or(vertex, |(_, p)| p.name.clone())
+    });
     let mut target = Target {
         bench: &mut model.bench,
         sketch: sketch.clone(),
@@ -240,10 +250,16 @@ fn report(count: usize, wrong: &BTreeMap<String, Vec<String>>) {
 
 /// Links a sketch in every plane of a scene to every object by every link, and changes the numbers of the part.
 fn holds_through_the_steps(scene: &Scene) {
+    holds_by_the_links(scene, |_| true);
+}
+
+/// Links a sketch in every plane of a scene to every object by the links `is_asked` takes, and changes the numbers of
+/// the part.
+fn holds_by_the_links(scene: &Scene, is_asked: impl Fn(&Link) -> bool) {
     let (mut count, mut wrong) = (0, BTreeMap::new());
     for place in &scene.places {
         for source in &scene.sources {
-            for link in links(place) {
+            for link in links(place).filter(|link| is_asked(link)) {
                 let found = match linked(scene, place, source, link) {
                     None => continue,
                     Some(Ok(mut linked)) => walk(scene, source, link, &mut linked),

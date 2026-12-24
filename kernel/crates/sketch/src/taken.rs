@@ -38,9 +38,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pm_geometric_algorithms::Turns;
 use pm_geometry::CurveEval;
 use pm_naming::{FIRST_NUMBER, Locator, NO_RANK, Name, NameBody, Reference, Relation, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 
 use crate::analysis::analyze;
 use crate::before::Before;
@@ -105,8 +106,9 @@ impl Sketch {
 
     /// This sketch, which is `solved` laid on its Faces as they are now ([`Sketch::laid_on`]), with its derivations
     /// brought up to date and solved, as [`Sketch::with_derived`]; but the sides are those of `solved`: on which side
-    /// of a line a point lay, in which sense an arc ran, whether a curve ran on from another one. Two points of
-    /// different Faces may lie the other way round here before the solve, where a Face between them became shorter.
+    /// of a line a point lay, in which sense an arc ran, whether a curve ran on from another one, which way the step of
+    /// a pattern went. Two points of different Faces may lie the other way round here before the solve, where a Face
+    /// between them became shorter.
     ///
     /// # Parameters
     /// - `solved`: the sketch as it was solved last, from which this one was laid.
@@ -139,7 +141,7 @@ impl Sketch {
         let yields: Vec<(DerivationId, &Derived)> = ids.into_iter().zip(derived).collect();
         let relate = |had: &Name, now: &Name| had.relate(now, locator).relation;
         let (_, mut changed) = work.bring_up_to_date(&yields, &relate)?;
-        work.lay_out_steps(self);
+        work.lay_out_steps(solved);
         if work.settle_patterns()? {
             work.release_relations();
             changed = true;
@@ -196,6 +198,96 @@ impl Sketch {
         found.sort();
         found.dedup();
         found
+    }
+
+    /// The sources of a yield that lie on another turn of the flat of this Surface Sketch than the main one, each with
+    /// its turn: the turn nearest to where the sketch has what it took from the source, counted in turns
+    /// ([`Turns::turn_nearest`]). A derivation lays an object on the main turn, the one its middle lies on, and an
+    /// object near an end of that turn would jump by a whole turn when the model moves its middle across. So whoever
+    /// derives for a sketch lays these sources on their turns.
+    ///
+    /// The turn follows from the sketch as it is stored and from the yield alone. What the sketch has of a source is
+    /// what the derivation yielded from it alone before, else its image, which is there for a first offset too, else
+    /// what is there from an object the source is now or is a piece of. A source several things are yielded from or
+    /// the sketch has several things of, one the sketch knows nothing of, and one whose copy there would lie beyond the
+    /// reach stay on the main turn.
+    ///
+    /// # Parameters
+    /// - `derivation`: the derivation that yields; none for one the sketch has not yet.
+    /// - `derived`: what it yields with every source on the main turn.
+    /// - `turns`: the turns of the flat it is laid in.
+    /// - `locator`: the state the derivation yields from, to relate the names the sketch knows to those of today.
+    ///
+    /// # Returns
+    /// The sources that do not lie on the main turn, each once, with their turns; none where the flat does not go
+    /// around.
+    ///
+    /// # Cost
+    /// O(yielded objects · objects of the derivations), with a relation of names for a source the sketch does not know
+    /// by its name.
+    ///
+    /// # Preconditions
+    /// The derivation exists in this sketch.
+    pub fn turned_sources(
+        &self,
+        derivation: Option<DerivationId>,
+        derived: &Derived,
+        turns: &Turns,
+        locator: &impl Locator,
+    ) -> Vec<(Name, i32)> {
+        if turns.motion().is_none() {
+            return Vec::new();
+        }
+        let (was, _) = self.kept_turns().counted(turns);
+        let own = derivation.map_or(Vec::new(), |id| self.taken_alone(|d| d == id));
+        let images = self.taken_alone(|d| {
+            let of = self.derivation(d);
+            of.kind.shares() && !of.held
+        });
+        let mut turned: Vec<(Name, i32)> = Vec::new();
+        for (role, source, middle) in yielded_alone(derived) {
+            let it = |r: Token, name: &Name| r == role && *name == source;
+            let it_or_whole = |r: Token, name: &Name| {
+                r == role
+                    && matches!(
+                        name.relate(&source, locator).relation,
+                        Relation::Same | Relation::Inside | Relation::Overlaps
+                    )
+            };
+            let lay = only(&own, it)
+                .or_else(|| only(&images, it))
+                .or_else(|| only(&own, it_or_whole))
+                .or_else(|| only(&images, it_or_whole));
+            let Some(lay) = lay else { continue };
+            let turn = turns.turn_nearest(middle, was.coordinate(lay));
+            if turn != 0 && turns.copy_reaches(middle, turn) && turned.iter().all(|(name, _)| *name != source) {
+                turned.push((source, turn));
+            }
+        }
+        turned
+    }
+
+    /// The entities of the derivations `of` takes that are named after one source alone, and the points that are the
+    /// image of one, with their role, that source and the point in their middle; of several in one role from one source
+    /// none.
+    fn taken_alone(&self, of: impl Fn(DerivationId) -> bool) -> Vec<(Token, Name, Vec2)> {
+        let entities = self
+            .entities()
+            .filter(|(_, entity)| entity.derivations.iter().any(|&d| of(d)))
+            .map(|(_, entity)| (&entity.name, place(&entity.geometry, |&p| self.point(p).position)));
+        let points = self
+            .points()
+            .filter(|(_, point)| {
+                let is_image = TakenName::of(&point.name).is_some_and(|had| had.role == Token::Projected);
+                is_image && point.derivations.iter().any(|&d| of(d))
+            })
+            .map(|(_, point)| (&point.name, Place([point.position; 3])));
+        let named = entities.chain(points).filter_map(|(name, place)| {
+            let TakenName { role, sources, .. } = TakenName::of(name)?;
+            let [source] = <[Name; 1]>::try_from(sources).ok()?;
+            Some((role, source, place.0[1].xy()))
+        });
+        alone(named)
     }
 
     /// The object of the sketch the derivation `id` yields in the role `role` from `source` alone, whichever derivation
@@ -564,6 +656,46 @@ fn is_named_after(name: &Name, key: &DerivedKey) -> bool {
 /// The rank of `name` among those of one stem.
 fn rank_of(name: &Name) -> u32 {
     name.links().last().map_or(NO_RANK, |link| link.key().rank)
+}
+
+/// The entities of a yield that are named after one source alone, and the points that are the image of one, with their
+/// role, that source and the point in their middle; of several in one role from one source none. A point on a curve in
+/// another role, e.g. its centre, says nothing of where the curve lies: that of a ring on a cone is the point the flat
+/// turns about.
+fn yielded_alone(derived: &Derived) -> Vec<(Token, Name, Vec2)> {
+    let entities = derived
+        .entities
+        .iter()
+        .map(|entity| (&entity.key, place(&entity.geometry, |&p| derived.points[p].position)));
+    let points = derived
+        .points
+        .iter()
+        .filter(|point| point.key.role == Token::Projected)
+        .map(|point| (&point.key, Place([point.position; 3])));
+    let named = entities
+        .chain(points)
+        .filter_map(|(key, place)| match &key.sources[..] {
+            [source] => Some((key.role, source.clone(), place.0[1].xy())),
+            _ => None,
+        });
+    alone(named)
+}
+
+/// `named` without those that share their role and their source with another one.
+fn alone(named: impl Iterator<Item = (Token, Name, Vec2)>) -> Vec<(Token, Name, Vec2)> {
+    let named: Vec<(Token, Name, Vec2)> = named.collect();
+    let is_alone = |(role, source, _): &&(Token, Name, Vec2)| {
+        let same = |(r, s, _): &&(Token, Name, Vec2)| r == role && s == source;
+        named.iter().filter(same).count() == 1
+    };
+    named.iter().filter(is_alone).cloned().collect()
+}
+
+/// The place of the one object of `had` whose role and source are `asked` for; none where it is none or several.
+fn only(had: &[(Token, Name, Vec2)], asked: impl Fn(Token, &Name) -> bool) -> Option<Vec2> {
+    let mut found = had.iter().filter(|(role, source, _)| asked(*role, source));
+    let (_, _, at) = found.next()?;
+    found.next().is_none().then_some(*at)
 }
 
 /// Where a geometry lies whose points lie where `at` says.

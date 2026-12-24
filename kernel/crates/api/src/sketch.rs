@@ -576,7 +576,7 @@ impl<'a> Translation<'a> {
                 SketchEdit::SetDerivationKind {
                     derivation: SketchRef::Name(name),
                     kind,
-                    derived: yielded(kind, &old.sources, self.scope)?,
+                    derived: yielded(kind, &old.sources, Some(id), self.scope)?,
                 }
             }
         })
@@ -823,7 +823,7 @@ fn derivation_edit(
         .iter()
         .map(|name| Reference::new(scope.input, name.clone()).map_err(Refusal::Reference))
         .collect::<Result<Vec<_>, _>>()?;
-    let derived = yielded(kind, &references, scope)?;
+    let derived = yielded(kind, &references, None, scope)?;
     Ok(SketchEdit::AddDerivation {
         kind,
         sources: references,
@@ -833,7 +833,8 @@ fn derivation_edit(
 }
 
 /// What a derivation of `kind` from `sources` yields in the plane of the sketch now, in the flat of a Surface Sketch
-/// ([`State::derived`]).
+/// where the sketch has it already ([`State::derived_for`]); `derivation` is the one of the sketch it is, none for a new
+/// one.
 ///
 /// # Errors
 /// [`Refusal::Reference`] if a source cannot be resolved or is of a kind the derivation does not take;
@@ -841,7 +842,12 @@ fn derivation_edit(
 /// degenerates (e.g. an offset too large for a curve), with [`SketchError::LeavesFaces`] for an object of a Surface
 /// Sketch whose image leaves its Faces, and in a Surface Sketch with [`SketchError::NotOnFaces`] for a source that does
 /// not lie on its Faces and [`SketchError::PlanarOnly`] for an Intersection or a Silhouette.
-fn yielded(kind: DerivationKind, sources: &[Reference], scope: SketchScope<'_>) -> Result<Derived, Refusal> {
+fn yielded(
+    kind: DerivationKind,
+    sources: &[Reference],
+    derivation: Option<DerivationId>,
+    scope: SketchScope<'_>,
+) -> Result<Derived, Refusal> {
     let mut hits = Vec::new();
     for reference in sources {
         if !kind.accepts(reference.kind()) {
@@ -855,7 +861,7 @@ fn yielded(kind: DerivationKind, sources: &[Reference], scope: SketchScope<'_>) 
     }
     scope
         .input
-        .derived(kind, &hits, scope.sketch.frame(), scope.sketch.space(), scope.faces)
+        .derived_for(kind, &hits, scope.sketch, scope.sketch.frame(), scope.faces, derivation)
         .map_err(|error| match error {
             FeatureError::Parameter(e) => Refusal::Parameter(e),
             FeatureError::Sketch(e) => Refusal::Sketch(e),

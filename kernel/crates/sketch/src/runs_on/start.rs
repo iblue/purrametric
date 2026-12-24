@@ -91,7 +91,7 @@ impl<'a> Start<'a> {
         }
         let steps = sketch.patterns().flat_map(|(_, pattern)| pattern.layout.steps());
         let ends_of_steps = steps.filter_map(|&step| sketch.entity(step).geometry.ends());
-        let laid_out = sketch.steps_laid_out(before.laid).into_iter().map(|(point, _)| point);
+        let laid_out = sketch.steps_laid_out(before.solved).into_iter().map(|(point, _)| point);
         // One that is new to the sketch has not moved.
         let has_moved = |point: SketchPointId| {
             let is_known = sketch.point(point).is_taken() && before.laid.has_point(point);

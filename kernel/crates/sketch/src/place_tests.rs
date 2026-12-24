@@ -13,6 +13,7 @@ use crate::derivation::{DerivationKind, Derived, DerivedEntity, DerivedKey, Deri
 use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef};
 use crate::entity::{EntityGeometry, FixedCurveEntity};
 use crate::id::SketchPointId;
+use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec};
 use crate::place::{FacesLaidFlat, KeptTurns, PointPlace, SurfacePlace};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{
@@ -446,4 +447,86 @@ fn what_lies_beyond_an_edge_stays_beyond_it_where_the_face_before_it_becomes_sho
         let beyond = position(&solved, &names[1][0]).x - joint;
         assert!((beyond - DISTANCE).abs() < 1e-6, "{first}: {beyond}");
     }
+}
+
+#[test]
+fn the_step_of_a_pattern_keeps_its_direction_where_the_face_before_its_end_becomes_shorter() {
+    // The step runs from the first wall to the second one.
+    let walls = Walls { first: 40.0 };
+    let (sketch, _) = on(Arc::new(Walls { first: 40.0 }), &[]);
+    let mut edits = circle_edits(0, walls.joint() - DISTANCE, 3.0, 1.0);
+    edits.push(SketchEdit::AddPattern {
+        seeds: vec![created(1, 0)],
+        layout: PatternSpec::Linear {
+            first: PatternDirection {
+                step: StepSpec::New(LinearStep {
+                    along: None,
+                    reverse: false,
+                    distance: 2.0 * DISTANCE,
+                }),
+                spacing: Spacing::Step,
+                count: 3,
+            },
+            second: None,
+        },
+        skipped: Vec::new(),
+    });
+    let (sketch, names) = sketch.edit(&edits).expect("solves");
+    let yields = [Derived::in_space(SketchSpace::Planar)];
+    for first in [100.0, 38.0, 10.0] {
+        let laid = sketch.laid_on(Frame::WORLD, Arc::new(Walls { first }));
+        let solved = laid.with_derived_after(&sketch, &yields, &Nowhere).expect("solves");
+        let seed = position(&solved, &names[0][0]);
+        let last = solved
+            .points()
+            .filter(|(_, p)| p.instance.is_some())
+            .map(|(_, p)| p.position.x);
+        let last = last.fold(f64::NEG_INFINITY, f64::max);
+        assert!((last - seed.x - 4.0 * DISTANCE).abs() < 1e-6, "{first}: {last}");
+    }
+}
+
+/// What a derivation yields of the line named `source` upright at `x`, 10 long.
+fn projected_upright(source: &Name, x: f64) -> Derived {
+    let mut derived = upright(x);
+    derived.entities[0].key = DerivedKey::new(Token::Projected, vec![source.clone()]);
+    derived
+}
+
+#[test]
+fn what_a_sketch_has_taken_lies_on_the_turn_nearest_to_where_the_sketch_has_it() {
+    let (edge, other) = (model(7), model(8));
+    // The mantle goes around in 80; the line lies just within the end of the main turn.
+    let (sketch, _) = on(Mantle::of(40.0 / PI), &[]);
+    let (sketch, _) = sketch.edit(&[taking(projected_upright(&edge, 39.0))]).expect("solves");
+    let narrower = Turns::Beside(Motion2::translation(Vec2::new(40.0, 0.0)));
+    let turned =
+        |source: &Name, x: f64| sketch.turned_sources(None, &projected_upright(source, x), &narrower, &Nowhere);
+    assert_eq!(turned(&edge, 19.0), vec![], "it lies on the main turn still");
+    assert_eq!(turned(&edge, -19.0), vec![(edge.clone(), 1)], "it passed the end");
+    assert_eq!(turned(&other, -19.0), vec![], "the sketch has nothing of it");
+    assert_eq!(
+        sketch.turned_sources(None, &projected_upright(&edge, -19.0), &Turns::None, &Nowhere),
+        vec![],
+        "nothing goes around"
+    );
+    // Of a source that lies at two places now none says where it goes on.
+    let mut twice = projected_upright(&edge, -19.0);
+    twice.entities.push(twice.entities[0].clone());
+    assert_eq!(sketch.turned_sources(None, &twice, &narrower, &Nowhere), vec![]);
+    // An offset goes on where it is, which may be on another turn than the image, and a first one goes with the image.
+    let offset = |x: f64| SketchEdit::AddDerivation {
+        kind: DerivationKind::offset(1.0).expect("an offset"),
+        sources: vec![Reference::restore(EntityKind::Edge, model(1))],
+        construction: true,
+        derived: projected_upright(&edge, x),
+    };
+    let (both, names) = sketch.edit(&[offset(-39.0)]).expect("solves");
+    let (id, _) = both
+        .derivations()
+        .find(|(_, d)| d.name == names[0][0])
+        .expect("the offset");
+    let turned = |of| both.turned_sources(of, &projected_upright(&edge, 19.0), &narrower, &Nowhere);
+    assert_eq!(turned(Some(id)), vec![(edge.clone(), -1)]);
+    assert_eq!(turned(None), vec![]);
 }

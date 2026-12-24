@@ -219,6 +219,19 @@ The **ends** of the main turn are straight in the flat: the two lines across R h
 
 An entity is split where it crosses an end of the main turn or the cut inside its range; an end of the entity that lies on them is no crossing. An Edge is laid onto the turn on which its middle lies, the same for the boundary of the Faces (section 9) and for an Edge converted into the sketch (section 10), so that both lie on each other.
 
+**What the sketch has already stays on the turn nearest to where the sketch has it.** When the model moves the middle of an Edge across an end of the main turn, the Edge would jump by a whole turn, and what hangs on it would stay behind or be torn along: a slot opposite the origin does so at the smallest change. So a source of which the sketch has something goes onto the copy whose turn coordinate is nearest to that of what the sketch has, as a place is carried (section 6). This holds for the boundary, for Convert and for an offset alike, and for a second derivation of an Edge the sketch has already.
+
+| The source | Its turn |
+|---|---|
+| the derivation yielded one thing from it before | the turn nearest to that thing; an offset by more than half a turn stays where it is |
+| new for this derivation, but the sketch has its image | the turn nearest to the image |
+| a piece of an Edge that was whole before, or the same Edge under a new name | the turn nearest to the Edge as it was |
+| the sketch knows nothing of it | the main turn, by its middle |
+| the sketch has several things of it, or it gives several (an Edge that bounds the flat on both its sides, an image split at the cut) | the main turn, by its middle |
+| the nearest copy lies beyond the reach | the main turn, by its middle |
+
+The turn follows from the stored sketch and the model alone. A sketch is not replaced by its regeneration, so the stored one is that of the last edit, in the session and in the file alike: a file that is opened and rebuilt gives the sketch of the session that wrote it.
+
 **Terms.** A **turn** is a copy of the Faces under R^k; a **revolution** is the angle 2π about c; the main turn has two **ends**; the **cut** is the ray beyond the reach of turns about a point; an entity is **split** where it meets another, its copy, an Edge, an end or the cut.
 
 #### The flat does not lie over itself
@@ -370,7 +383,7 @@ What takes an image as a whole (a path, a guide, Convert) refuses an entity that
 
 ### 10. Convert in a Surface Sketch
 
-**A Surface Sketch converts what lies on its Faces: a Curve on one of their Surfaces is flattened through its PCurve**, by the same map that lays the boundary, on the turn on which its middle lies (section 4). That covers an Edge inside the Faces, or a Curve of another Surface Sketch or of a Projected Curve on the same Faces. Its image is the source itself (section 8). A source that does not lie on the Faces is refused (`NotOnFaces`): putting it onto them is a projection, which is the Projected Curve (later). An Edge of the boundary is in the sketch already (section 9): a Convert of it takes that very curve with its Points instead of laying a second one on it, because a sketch takes every object once ([sketch-outside.md](sketch-outside.md), Linked to the model).
+**A Surface Sketch converts what lies on its Faces: a Curve on one of their Surfaces is flattened through its PCurve**, by the same map that lays the boundary, on the turn on which its middle lies, or nearest to where the sketch has it (section 4). That covers an Edge inside the Faces, or a Curve of another Surface Sketch or of a Projected Curve on the same Faces. Its image is the source itself (section 8). A source that does not lie on the Faces is refused (`NotOnFaces`): putting it onto them is a projection, which is the Projected Curve (later). An Edge of the boundary is in the sketch already (section 9): a Convert of it takes that very curve with its Points instead of laying a second one on it, because a sketch takes every object once ([sketch-outside.md](sketch-outside.md), Linked to the model).
 
 Offset works in the flat. On developable Faces it gives the offset along the Faces. On a strained chart the distance is the planar distance in that chart. Intersection and Silhouette require a plane (`PlanarOnly`).
 

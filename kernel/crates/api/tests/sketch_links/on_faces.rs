@@ -13,9 +13,9 @@ use pm_naming::{Name, Reference};
 use pm_numerics::{Box2, Vec2, Vec3, asin, cos, sin, tan};
 
 use crate::bench::{Bench, FOUND, Ground, edge, rectangle, vertex};
-use crate::holds_through_the_steps;
 use crate::scene::{Model, Place, Scene, Source, round_corner, round_sketch};
 use crate::shape::{Shape, segment};
+use crate::{holds_by_the_links, holds_through_the_steps, linked, links};
 
 /// The height of the origin of the sketches above the Top plane, in mm.
 pub const LEVEL: f64 = 4.0;
@@ -26,9 +26,13 @@ const SLOT: [f64; 2] = [7.0, 60.0];
 /// The slot runs through the column along the x axis between these places on the y axis.
 const SLOT_SIDES: [f64; 2] = [9.0, 15.0];
 
-/// The angles about the axis of the column at which the sketches have their origin, counted from its seam: opposite the
-/// seam, and so that the edge of the slot at the seam lies across an end of the main turn.
-const ORIGINS: [f64; 2] = [PI, PI - 0.5];
+/// The numbers of the column at first: the two coordinates of its axis, its radius and its height.
+pub const COLUMN: [f64; 4] = [30.0, 12.0, 8.0, 10.0];
+
+/// The angles about the axis of the column at which the sketches have their origin, counted from its seam: so that the
+/// middle of the edge of the slot at the seam lies just within an end of the main turn at first and passes it in the
+/// steps, and so that this edge lies across the end.
+const ORIGINS: [f64; 2] = [PI - 0.02, PI - 0.5];
 
 /// How far the origin of the sketch on three walls lies from where the first of them begins, in mm: beyond that wall in
 /// the last step of its scene.
@@ -67,25 +71,29 @@ fn across(n: &[f64], y: f64) -> [f64; 2] {
     [angle, PI - angle]
 }
 
-/// The segment of a column between two places, each an angle and a height, rolled off onto the tangent plane at the
-/// origin `ORIGINS[K]`, on the turn on which its middle lies.
-fn rolled<const K: usize>(n: &[f64], a: (f64, f64), b: (f64, f64)) -> Shape {
+/// The segment of a column between the two places `ends` gives, each an angle and a height, rolled off onto the tangent
+/// plane at the origin `ORIGINS[K]`: at first on the turn on which its middle lies, and then where it was.
+fn rolled<const K: usize>(n: &[f64], ends: impl Fn(&[f64]) -> [(f64, f64); 2]) -> Shape {
     let origin = ORIGINS[K];
-    let middle = (a.0 + b.0) / 2.0 - origin;
-    let turn = (middle / TAU).round() * TAU;
+    let middle = |n: &[f64]| {
+        let [a, b] = ends(n);
+        (a.0 + b.0) / 2.0 - origin
+    };
+    let first = middle(&COLUMN) - (middle(&COLUMN) / TAU).round() * TAU;
+    let turn = ((middle(n) - first) / TAU).round() * TAU;
     let around = Vec3::new(-sin(origin), cos(origin), 0.0);
     let from = on_column(n, origin, LEVEL);
     let [a, b] =
-        [a, b].map(|(angle, height)| from + around * (n[2] * (angle - origin - turn)) + Vec3::Z * (height - LEVEL));
+        ends(n).map(|(angle, height)| from + around * (n[2] * (angle - origin - turn)) + Vec3::Z * (height - LEVEL));
     segment(a, b)
 }
 
 /// A column with a slot across its top, which leaves an edge at the seam of its mantle and one opposite; its numbers are
 /// the two coordinates of its axis, its radius and its height.
-fn slotted_column<const K: usize>() -> Scene {
+pub fn slotted_column<const K: usize>() -> Scene {
     Scene {
         name: ["slotted column", "slotted column, its slot across the end of the turn"][K],
-        start: &[30.0, 12.0, 8.0, 10.0],
+        start: &COLUMN,
         steps: &[
             &[31.0, 12.5, 8.2, 10.0],
             &[33.0, 13.0, 7.0, 11.0],
@@ -124,7 +132,7 @@ fn slotted_column<const K: usize>() -> Scene {
             Source {
                 name: "rim below",
                 find: |s, n| (edge(s, on_column(n, 1.0, 0.0)), None),
-                shape: |_, n| rolled::<K>(n, (0.0, 0.0), (TAU, 0.0)),
+                shape: |_, n| rolled::<K>(n, |_| [(0.0, 0.0), (TAU, 0.0)]),
                 drawn: false,
             },
             Source {
@@ -134,10 +142,7 @@ fn slotted_column<const K: usize>() -> Scene {
                     let start = vertex(s, on_column(n, near, n[3]));
                     (edge(s, on_column(n, (near + far) / 2.0, n[3])), Some(start))
                 },
-                shape: |_, n| {
-                    let [near, far] = across(n, SLOT_SIDES[1]);
-                    rolled::<K>(n, (near, n[3]), (far, n[3]))
-                },
+                shape: |_, n| rolled::<K>(n, |n| across(n, SLOT_SIDES[1]).map(|angle| (angle, n[3]))),
                 drawn: false,
             },
             Source {
@@ -148,8 +153,9 @@ fn slotted_column<const K: usize>() -> Scene {
                     (edge(s, on_column(n, (from + to) / 2.0, SLOT[0])), Some(start))
                 },
                 shape: |_, n| {
-                    let [from, to] = [SLOT_SIDES[1], SLOT_SIDES[0]].map(|y| across(n, y)[1]);
-                    rolled::<K>(n, (from, SLOT[0]), (to, SLOT[0]))
+                    rolled::<K>(n, |n| {
+                        [SLOT_SIDES[1], SLOT_SIDES[0]].map(|y| (across(n, y)[1], SLOT[0]))
+                    })
                 },
                 drawn: false,
             },
@@ -160,10 +166,7 @@ fn slotted_column<const K: usize>() -> Scene {
                     let start = vertex(s, on_column(n, from, SLOT[0]));
                     (edge(s, on_column(n, (from + to) / 2.0, SLOT[0])), Some(start))
                 },
-                shape: |_, n| {
-                    let [from, to] = SLOT_SIDES.map(|y| across(n, y)[0]);
-                    rolled::<K>(n, (from, SLOT[0]), (to, SLOT[0]))
-                },
+                shape: |_, n| rolled::<K>(n, |n| SLOT_SIDES.map(|y| (across(n, y)[0], SLOT[0]))),
                 drawn: false,
             },
             Source {
@@ -174,8 +177,9 @@ fn slotted_column<const K: usize>() -> Scene {
                     (edge(s, on_column(n, angle, (SLOT[0] + n[3]) / 2.0)), Some(start))
                 },
                 shape: |_, n| {
-                    let angle = across(n, SLOT_SIDES[1])[1];
-                    rolled::<K>(n, (angle, SLOT[0]), (angle, n[3]))
+                    rolled::<K>(n, |n| {
+                        [SLOT[0], n[3]].map(|height| (across(n, SLOT_SIDES[1])[1], height))
+                    })
                 },
                 drawn: false,
             },
@@ -372,72 +376,27 @@ fn every_link_across_the_end_of_the_turn_of_a_column_holds_while_it_changes_its_
     holds_through_the_steps(&slotted_column::<1>());
 }
 
+/// The link that needs a circle about the centre of a rim. On a cone that is its tip, about which the flat goes around
+/// in less than a revolution, so that a whole circle overlaps itself.
+const ABOUT_THE_TIP: &str = "concentric";
+
 #[test]
 fn every_link_on_a_cone_holds_while_it_changes_its_sizes() {
-    holds_through_the_steps(&cone());
+    holds_by_the_links(&cone(), |link| link.name != ABOUT_THE_TIP);
+}
+
+#[test]
+fn a_circle_about_the_tip_of_a_cone_overlaps_itself() {
+    let scene = cone();
+    let link = links(&scene.places[0]).find(|link| link.name == ABOUT_THE_TIP);
+    for source in &scene.sources {
+        let made = linked(&scene, &scene.places[0], source, link.expect("the link")).expect("it fits a rim");
+        let error = made.err().expect("no such circle");
+        assert!(error.contains("OverlapsItself"), "{error}");
+    }
 }
 
 #[test]
 fn every_link_on_three_walls_holds_while_they_change_their_sizes() {
     holds_through_the_steps(&three_walls());
-}
-
-#[test]
-fn zz_debug() {
-    let var = |name: &str| std::env::var(name).unwrap_or_default();
-    let scene = match var("SCENE").as_str() {
-        "0" => slotted_column::<0>(),
-        "1" => slotted_column::<1>(),
-        "c" => cone(),
-        _ => three_walls(),
-    };
-    let place = &scene.places[0];
-    let source = scene
-        .sources
-        .iter()
-        .find(|s| s.name == var("SOURCE"))
-        .expect("a source");
-    let link = crate::links(place).find(|l| l.name == var("LINK")).expect("a link");
-    let show = |linked: &crate::Linked, n: &[f64]| {
-        let sketch = linked.model.bench.solved(&linked.sketch);
-        let input = linked.model.bench.input(&linked.sketch);
-        let frame = linked.frame();
-        let image = crate::shape::Image {
-            shape: (source.shape)(input, n),
-            frame,
-        };
-        println!(
-            "--- {n:?}: image {:?} .. {:?}",
-            image.at(image.range().0),
-            image.at(image.range().1)
-        );
-        for (id, entity) in sketch.entities() {
-            let at: Vec<String> = entity
-                .geometry
-                .points()
-                .iter()
-                .map(|&p| {
-                    let q = sketch.point(p).position;
-                    format!("({:.3} {:.3})", q.x, q.y)
-                })
-                .collect();
-            println!(
-                "  {id:?} {} {} {}",
-                if entity.construction { "c" } else { " " },
-                entity.name.to_text().chars().take(90).collect::<String>(),
-                at.join(" ")
-            );
-        }
-        for (_, c) in sketch.constraints() {
-            println!("  {:?}", c.constraint);
-        }
-    };
-    let mut linked = crate::linked(&scene, place, source, link)
-        .expect("it fits")
-        .expect("it is made");
-    show(&linked, scene.start);
-    for step in scene.steps {
-        println!("{:?}", linked.model.set(step).map_err(|e| crate::said(&e.error)));
-        show(&linked, step);
-    }
 }

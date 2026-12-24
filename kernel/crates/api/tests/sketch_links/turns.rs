@@ -1,6 +1,7 @@
 //! What lies on another turn of a Surface Sketch stays on it while the turn becomes wider and narrower: on a cylinder
 //! whose radius changes, and on a cone whose turn is wider than half a revolution of its flat at times. A file that
-//! keeps the way around by its motion alone opens to the same sketch.
+//! keeps the way around by its motion alone opens to the same sketch. What a sketch has taken from the model stays
+//! where it has it as well when the model moves it past an end of the turn, in the session and from its file alike.
 
 use std::f64::consts::{PI, TAU};
 
@@ -8,11 +9,12 @@ use pm_api::file::write_part;
 use pm_features::Draft;
 use pm_naming::{Name, Reference};
 use pm_numerics::{Vec2, atan2, cos, sin};
-use pm_protocol::sketch::{SketchRef as R, TurnedRef};
+use pm_protocol::sketch::{DerivationKindSpec as K, SketchOp as O, SketchRef as R, TurnedRef};
+use pm_sketch::{ContentPoint, SketchContent};
 use serde_json::{Value, json};
 
-use crate::bench::{Bench, Ground, created, line, position, pt};
-use crate::on_faces::{cone, drafted, face_at, on_column};
+use crate::bench::{Bench, Ground, created, derive, line, position, pt};
+use crate::on_faces::{COLUMN, cone, drafted, face_at, on_column, slotted_column};
 use crate::scene::Model;
 
 /// The numbers of the column: the two coordinates of the axis, the radius below and the height.
@@ -203,4 +205,89 @@ fn a_file_that_keeps_the_way_around_by_its_motion_alone_opens_to_the_same_sketch
         let saved = write_part(&opened.part);
         assert_eq!(write_part(&Bench::opened(&saved).part), saved, "{lean}");
     }
+}
+
+/// The heights of the axis of the slotted column on the y axis, one after the other: the edge of the slot at the seam
+/// passes an end of the turn of the sketch back and forth.
+const PASSING: [f64; 7] = [12.5, 13.2, 12.2, 11.0, 10.6, 13.4, 12.0];
+
+/// Further than this nothing on the mantle moves from one of [`PASSING`] to another, in mm; around it are 50.
+const MOVES: f64 = 4.0;
+
+/// The point that moved the farthest from `was` to `is`, two states of a sketch with the same points, and how far.
+fn farthest(was: &SketchContent, is: &SketchContent) -> (Name, f64) {
+    let at = |name: &Name| is.points.iter().find(|p| p.name == *name).map(|p| p.position);
+    let moved = |p: &ContentPoint| {
+        let now = at(&p.name).unwrap_or_else(|| panic!("{:?} is gone", p.name));
+        (p.name.clone(), p.position.dist(now))
+    };
+    let farther = |a: (Name, f64), b: (Name, f64)| if b.1 > a.1 { b } else { a };
+    was.points.iter().map(moved).reduce(farther).expect("a point")
+}
+
+/// Takes the axis of the slotted column through [`PASSING`]: nothing in the sketch jumps, and the file says the same.
+fn passes_the_end(model: &mut Model, sketch: &Name) {
+    let mut was = model.bench.solved(sketch).content();
+    for y in PASSING {
+        model
+            .set(&[COLUMN[0], y, COLUMN[2], COLUMN[3]])
+            .unwrap_or_else(|e| panic!("{y}: {:?}", e.error));
+        let is = model.bench.solved(sketch).content();
+        let (point, moved) = farthest(&was, &is);
+        assert!(moved < MOVES, "at {y} {point:?} moved by {moved}");
+        let mut opened = model.bench.reopened();
+        opened.update().unwrap_or_else(|e| panic!("{y}, opened: {:?}", e.error));
+        let (point, moved) = farthest(&is, &opened.solved(sketch).content());
+        assert!(moved < SAME_PLACE, "at {y} {point:?} of the file lies {moved} away");
+        was = is;
+    }
+}
+
+#[test]
+fn what_is_taken_near_an_end_of_the_turn_stays_where_the_sketch_has_it() {
+    let scene = slotted_column::<0>();
+    let mut model = (scene.build)(scene.start);
+    let ground = (scene.places[0].lay)(&mut model, scene.start);
+    let sketch = model.bench.sketch_at(ground);
+    let source = |name: &str| scene.sources.iter().find(|s| s.name == name).expect("a source");
+    let input = model.bench.input(&sketch).clone();
+    let (edge, end) = (source("bottom of the slot at the seam").find)(&input, scene.start);
+    let [edge, end] = [edge, end.expect("an edge with ends")].map(|name| model.bench.id(&name));
+    let offset = |distance: f64| K::Offset { distance };
+    let made = model.bench.edited(
+        &sketch,
+        &[
+            derive(K::Convert, &[edge], false),
+            derive(offset(0.5), &[edge], true),
+            derive(K::Convert, &[end], true),
+        ],
+    );
+    let parallel = made[1][0].clone();
+    model.bench.update().expect("regenerates");
+    passes_the_end(&mut model, &sketch);
+
+    // What is taken or set while the edge lies beyond the end lies where the edge is.
+    model
+        .set(&[COLUMN[0], PASSING[1], COLUMN[2], COLUMN[3]])
+        .expect("the edge beyond the end");
+    let was = model.bench.solved(&sketch).content();
+    let derivation = model.bench.n(&parallel);
+    let set = O::SetDerivationKind {
+        derivation,
+        kind: offset(1.5),
+    };
+    let made = model.bench.edited(&sketch, &[set, derive(offset(-1.0), &[edge], true)]);
+    model.bench.update().expect("regenerates");
+    let is = model.bench.solved(&sketch);
+    let (point, moved) = farthest(&was, &is.content());
+    assert!(moved < MOVES, "{point:?} moved by {moved}");
+    let line = |derivation: &Name| {
+        let of = |d: &pm_sketch::DerivationId| is.derivation(*d).name == *derivation;
+        let taken = is.entities().find(|(_, e)| e.derivations.iter().any(of));
+        let (start, _) = taken.expect("a line").1.geometry.ends().expect("open");
+        is.point(start).position
+    };
+    let apart = line(&parallel).dist(line(&made[1][0]));
+    assert!(apart < MOVES, "the two offsets lie {apart} from each other");
+    passes_the_end(&mut model, &sketch);
 }
