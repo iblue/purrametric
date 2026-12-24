@@ -98,6 +98,66 @@ pub struct OtherCurve {
     pub same: bool,
 }
 
+impl ArrangementEdge {
+    /// The same edge as a piece of another curve that lies on it: over the range of that curve and in its direction,
+    /// with the curve it was given by among the others.
+    ///
+    /// # Parameters
+    /// - `k`: the position of the curve in [`ArrangementEdge::others`].
+    ///
+    /// # Preconditions
+    /// `k` is a position in `others`.
+    ///
+    /// # Cost
+    /// O(`others`), with an allocation for them.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::{ArrangementEdge, OtherCurve};
+    ///
+    /// // A piece of curve 0 from node 5 to node 6, on which curve 3 runs the other way.
+    /// let back = OtherCurve { curve: 3, t0: 7.0, t1: 9.0, same: false };
+    /// let edge = ArrangementEdge { curve: 0, t0: 0.0, t1: 2.0, from: Some(5), to: Some(6), others: vec![back] };
+    /// let on = edge.on_other(0);
+    /// assert_eq!((on.curve, on.t0, on.t1, on.from, on.to), (3, 7.0, 9.0, Some(6), Some(5)));
+    /// assert_eq!(on.others, [OtherCurve { curve: 0, t0: 0.0, t1: 2.0, same: false }]);
+    /// ```
+    pub fn on_other(&self, k: usize) -> ArrangementEdge {
+        let to = self.others[k];
+        let (from, end) = if to.same {
+            (self.from, self.to)
+        } else {
+            (self.to, self.from)
+        };
+        // Two curves run the same way where both run along the edge or both against it.
+        let mut others: Vec<OtherCurve> = self
+            .others
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| i != k)
+            .map(|(_, other)| OtherCurve {
+                same: other.same == to.same,
+                ..*other
+            })
+            .collect();
+        others.push(OtherCurve {
+            curve: self.curve,
+            t0: self.t0,
+            t1: self.t1,
+            same: to.same,
+        });
+        others.sort_by_key(|other| other.curve);
+        ArrangementEdge {
+            curve: to.curve,
+            t0: to.t0,
+            t1: to.t1,
+            from,
+            to: end,
+            others,
+        }
+    }
+}
+
 /// The graph of the curves of a sketch (see the module, steps 1 to 4): its curves, its nodes and its edges, the
 /// pieces lying on each other one edge.
 ///

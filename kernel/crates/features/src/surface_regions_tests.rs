@@ -165,6 +165,50 @@ fn a_circle_in_a_face_is_a_region_and_the_rest_of_the_faces_another() {
 }
 
 #[test]
+fn an_arc_from_a_corner_of_the_faces_tangent_to_their_boundary_lies_on_it_there() {
+    // A flat wall and half a cylinder, each with an arc from a corner that runs out of the edge below within the
+    // resolution at first, and ends on the upright edge above the corner.
+    const ARC: f64 = 1.0;
+    let (mut part, at, faces) = slot();
+    for face in &faces[..2] {
+        let origin = middle_of(&part, at, face, 0);
+        let laid = placement(&part, at, std::slice::from_ref(face), &origin);
+        let corners = laid.boundary().points.iter().map(|p| p.position.xy());
+        let nearest = |a: Vec2, b: Vec2| if a.x + a.y < b.x + b.y { a } else { b };
+        let corner = corners.reduce(nearest).expect("a wall has corners");
+        // From an arc that leaves the edge at once to one that lies on it for 0.01 mm and dips below it by 5e-5 mm.
+        for off in [0.0, 1e-7, 1.3e-4, 1e-3, 2e-3] {
+            let center = corner + Vec2::new(pm_numerics::sin(off), pm_numerics::cos(off)) * ARC;
+            let end = Vec2::new(corner.x, 2.0 * center.y - corner.y);
+            let places = [center, corner, center + Vec2::X * ARC, end];
+            let mut edits: Vec<SketchEdit> = (places.iter())
+                .map(|p| SketchEdit::AddPoint {
+                    position: p.with_z(0.0),
+                })
+                .collect();
+            edits.push(SketchEdit::AddEntity {
+                geometry: EntityGeometry::Arc(ArcEntity {
+                    center: created(0),
+                    start: created(1),
+                    mid: created(2),
+                    end: created(3),
+                }),
+                construction: false,
+            });
+            let sketch = surface_sketch(&mut part, vec![face.clone()], origin.clone(), &edits);
+            let (sketch, _) = sketch.unwrap_or_else(|e| panic!("{off} off the corner: {e:?}"));
+            let found = regions(&part, sketch);
+            assert_eq!(
+                found.regions().len(),
+                2,
+                "{off} off the corner: the segment and the rest"
+            );
+            part.remove(sketch);
+        }
+    }
+}
+
+#[test]
 fn a_curve_with_an_end_inside_the_faces_bounds_nothing() {
     // A cross of two lines inside the mantle, one of them from the lower rim, and a line apart: slits, which leave the
     // mantle one region bounded by its rims.

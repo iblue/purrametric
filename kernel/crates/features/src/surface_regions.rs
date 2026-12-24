@@ -118,7 +118,7 @@ use pm_trace::Module;
 use crate::error::{FeatureError, ParameterError};
 use crate::reference::Located;
 use crate::state::State;
-use crate::surface_placement::{SurfacePlacement, patches_of};
+use crate::surface_placement::{FacesPiece, SurfacePlacement, patches_of};
 
 /// The owner of the Vertices of the Faces among the points grouped into the vertices of the imprint: two of them in one
 /// group are a detail of the Faces below the minimum size.
@@ -841,27 +841,31 @@ fn shift_to_patch(face: FaceRef<'_>, winds: Option<usize>, on_new: &BTreeMap<Edg
 /// `placement` (step 1 of the module doc, [`SurfacePlacement::pieces`]: a fixed curve converted from a Curve on the
 /// Faces is that Curve), each with the index of its edge in the arrangement, in the order of the edges and along each.
 /// A closed curve without nodes that is cut is taken over one period from the end of its first piece, so that its
-/// pieces lie between its cuts. With `as_they_are`, the Faces of a feature after the sketch in the World before it, the
-/// pieces are cut by those Faces ([`cut_by_faces`], step 2 of the module doc, Faces as they are), but those on a Face
-/// unchanged since the sketch, which stay as the sketch cut them, on the same loops and lanes; a piece whose curves
-/// repeat over its range is cut with its ends as one place, and the one piece of a closed curve without nodes that
-/// crosses no Edge and lies whole along a lane ends on no lane. Each end of such a piece at an end of the piece it was
-/// cut from keeps the place on a join it lay at; after them come the pieces of the boundary of the Faces of the sketch
-/// along joins between two Surfaces ([`boundary_pieces`]).
+/// pieces lie between its cuts. An edge several curves lie on is a piece of each of them: where it is found to run
+/// through a Face or past the Faces by the curve that gives it, but along lanes all the way by another, as an arc that
+/// starts at a corner of the Faces tangent to their boundary is within the resolution, it is given by that one. With
+/// `as_they_are`, the Faces of a feature after the sketch in the World before it, the pieces are cut by those Faces
+/// ([`cut_by_faces`], step 2 of the module doc, Faces as they are), but those on a Face unchanged since the sketch,
+/// which stay as the sketch cut them, on the same loops and lanes; a piece whose curves repeat over its range is cut
+/// with its ends as one place, and the one piece of a closed curve without nodes that crosses no Edge and lies whole
+/// along a lane ends on no lane. Each end of such a piece at an end of the piece it was cut from keeps the place on a
+/// join it lay at; after them come the pieces of the boundary of the Faces of the sketch along joins between two
+/// Surfaces ([`boundary_pieces`]).
 ///
 /// # Errors
 /// [`FeatureError::Sketch`] with the error of the arrangement; that of [`SurfacePlacement::pieces`]; that of
 /// [`cut_by_faces`].
 ///
 /// # Cost
-/// The arrangement; per curve of it a lookup of its entity; per edge its pieces, and with `as_they_are` the cuts of
+/// The arrangement; per curve of it a lookup of its entity; per edge its pieces, by further curves on it where one
+/// lies on no lane; and with `as_they_are` the cuts of
 /// each and the pieces of the boundary.
 fn pieces_on_faces(
     placement: &SurfacePlacement,
     sketch: &Sketch,
     as_they_are: Option<&AsTheyAre<'_>>,
 ) -> Result<(Arrangement, Vec<Piece>), FeatureError> {
-    let arrangement = sketch.arrangement().map_err(FeatureError::Sketch)?;
+    let mut arrangement = sketch.arrangement().map_err(FeatureError::Sketch)?;
     let kept: Vec<_> = arrangement
         .curves
         .iter()
@@ -878,11 +882,27 @@ fn pieces_on_faces(
     };
     let mut crossed: Vec<JoinPlace> = Vec::new();
     let mut pieces: Vec<Piece> = Vec::new();
-    for (e, edge) in arrangement.edges.iter().enumerate() {
-        let curve = &arrangement.curves[edge.curve].curve.curve;
+    let Arrangement { curves, edges, .. } = &mut arrangement;
+    let pieces_of =
+        |edge: &ArrangementEdge| placement.pieces(&curves[edge.curve].curve.curve, kept[edge.curve], edge.t0, edge.t1);
+    // A curve that passes the Faces by, within the resolution of their boundary, has no piece on them.
+    let along_lanes =
+        |found: &[FacesPiece]| !found.is_empty() && found.iter().all(|piece| piece.flat.lies_on.is_some());
+    for (e, edge) in edges.iter_mut().enumerate() {
+        let mut found = pieces_of(edge)?;
+        for k in 0..edge.others.len() {
+            if along_lanes(&found) {
+                break;
+            }
+            let on_other = edge.on_other(k);
+            let by_other = pieces_of(&on_other)?;
+            if along_lanes(&by_other) {
+                (*edge, found) = (on_other, by_other);
+            }
+        }
+        let curve = &curves[edge.curve].curve.curve;
         let on_faces = kept[edge.curve];
         let period = edge.t1 - edge.t0;
-        let mut found = placement.pieces(curve, on_faces, edge.t0, edge.t1)?;
         let closed = edge.from.is_none() && edge.to.is_none();
         if closed && found.len() > 1 {
             // The range is one period of the curve; taken again from the end of its first piece, the curve is cut
