@@ -333,8 +333,8 @@ fn a_half_circle_on_the_axis_has_the_other_half_as_its_image() {
 
 #[test]
 fn an_arc_that_nearly_closes_about_the_axis_has_an_image_of_its_own() {
-    // Arcs of radius 40 about a point of the axis with a gap of 0.07 rad, turned beside the axis step by step: the image
-    // of each covers its gap, wherever that lies.
+    // Arcs of radius 40 about a point of the axis with a gap of 0.07 rad, turned beside the axis step by step: the
+    // image of each covers its gap, wherever that lies.
     let gap = 0.07;
     for turned in (2..20).map(|k| 0.07 * f64::from(k)) {
         let mut s = empty();

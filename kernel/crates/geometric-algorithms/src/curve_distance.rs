@@ -1590,10 +1590,10 @@ fn maximum_from_meeting(a: &Curve, b: &impl DistanceTarget, meet: f64, falls: f6
     }
 }
 
-/// The largest distance of `a` over [t0, t1] from `b` over [s0, s1]: [`max_distance_between`] with one start value more,
-/// the middle between the places of `a` nearest to the ends of `b`. Where `b` nearly closes, `a` can run on over the
-/// gap between its ends, and a gap narrower than the spacing of the start values lies between two at which the curves
-/// meet.
+/// The largest distance of `a` over [t0, t1] from `b` over [s0, s1]: [`max_distance_between`] with one start value
+/// more, the middle between the places of `a` nearest to the ends of `b`. Where `b` nearly closes, `a` can run on over
+/// the gap between its ends, and a gap narrower than the spacing of the start values lies between two at which the
+/// curves meet.
 ///
 /// # Cost
 /// That of [`max_distance_between`] and three projections.

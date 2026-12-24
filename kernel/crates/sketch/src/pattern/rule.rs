@@ -28,8 +28,8 @@ use super::{InstanceOf, Steps};
 
 impl Sketch {
     /// The entity an edit of its extent changes: the entity itself, or in the place of one of an instance a new one of
-    /// the user on the same points (module doc), with its relations; a circle keeps the radius of its seed by
-    /// `EqualRadius`. What later patterns repeat of the one it replaces repeats the new one, with its relations as well.
+    /// the user on the same points (module doc), with its relations; a circle keeps the radius of its seed by an
+    /// `EqualRadius`. What repeats the replaced one in a later pattern repeats the new one, with the relations on it.
     ///
     /// # Errors
     /// [`SketchError::StepOfPattern`] with a step.

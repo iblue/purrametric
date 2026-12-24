@@ -21,7 +21,7 @@
 //! | Relation on the segment | After the cut |
 //! |---|---|
 //! | `EqualLength` | `EqualDistance` of the ends both Lines had, under the name of the relation |
-//! | `Midpoint` | the point as far from the one end as from the other (`EqualDistance`, under the name), and on the curve |
+//! | `Midpoint` | the point as far from the one end as from the other (`EqualDistance`, its name), and on the curve |
 //! | `ArcAngle` | goes |
 
 use std::collections::BTreeMap;
@@ -297,8 +297,8 @@ impl Sketch {
     }
 
     /// Those of the entities on a point that can be segments of a corner there, in their order: the two that are no
-    /// construction geometry where there are just two of them, else all. The steps of patterns are none: they start at a
-    /// corner of their seeds and shape nothing.
+    /// construction geometry where there are just two of them, else all. The steps of patterns are none: they start at
+    /// a corner of their seeds and shape nothing.
     ///
     /// # Cost
     /// O(entities · steps).

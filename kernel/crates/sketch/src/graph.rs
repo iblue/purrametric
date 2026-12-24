@@ -516,9 +516,9 @@ pub(crate) fn joined_points(positions: &[Vec3]) -> JoinedPoints {
 /// longer describes a plane graph: tracing gives a cycle that runs along both sides of every edge.
 ///
 /// # Cost
-/// O(occurrences) for the lists of the curves through each node. A query of a tree over the boxes of the curves per node
-/// and a projection (closed form for lines and circles) per curve whose box contains the node and which does not pass
-/// it yet: of circles that overlap closely all those around the node.
+/// O(occurrences) for the lists of the curves through each node. A query of a tree over the boxes of the curves per
+/// node and a projection (closed form for lines and circles) per curve whose box contains the node and which does not
+/// pass it yet: of circles that overlap closely all those around the node.
 fn passes_through_nodes(curves: &[NamedCurve], nodes: &[Vec3], occurrences: &mut [Vec<Occurrence>]) {
     let tree = BoxTree::new(curve_boxes(curves));
     // The curves through each node, ascending.

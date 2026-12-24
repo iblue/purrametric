@@ -58,10 +58,10 @@ struct FreeBlock {
 impl Matrix {
     /// The directions in which the unknowns of a solved system can still move, from its Jacobian (this matrix, one row
     /// per equation and one column per unknown): per block ([`Matrix::blocks`]) a basis of its null space by QR with
-    /// the threshold [`ANALYSIS_RATIO`] times the largest column norm of the whole matrix, no row longer than 1. Each direction is scaled so
-    /// that its largest component has the magnitude 1, and a component within [`ANALYSIS_RATIO`] of that counts as
-    /// zero: the unknown does not move along the direction. An unknown that no equation touches is a block of its own
-    /// and moves.
+    /// the threshold [`ANALYSIS_RATIO`] times the largest column norm of the whole matrix, no row longer than 1. Each
+    /// direction is scaled so that its largest component has the magnitude 1, and a component within [`ANALYSIS_RATIO`]
+    /// of that counts as zero: the unknown does not move along the direction. An unknown that no equation touches is a
+    /// block of its own and moves.
     ///
     /// # Cost
     /// O(m · n) for the blocks and a copy of the matrix, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)) for its QR

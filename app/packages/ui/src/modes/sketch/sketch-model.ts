@@ -372,8 +372,8 @@ export function stepsOf({ layout }: Revived<SketchPatternView>): readonly NameId
 /**
  * The two lines or arcs that meet at a point with an end of each, in the order of the sketch, where nothing else is built
  * on the point; none if they are none or others. Construction geometry on the point counts only where it is one of the
- * two (the diagonals of a rectangle about its centre end at its corners), the step of a pattern never. Two separate ends
- * that lie on each other are one such point as well, where the kernel pairs them (`cornerPartner`).
+ * two (the diagonals of a rectangle about its centre end at its corners), the step of a pattern never. Two separate
+ * ends that lie on each other are one such point as well, where the kernel pairs them (`cornerPartner`).
  *
  * # Cost
  * O(entities with their points).

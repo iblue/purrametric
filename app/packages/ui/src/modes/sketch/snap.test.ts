@@ -844,7 +844,7 @@ describe('hitTest', () => {
     });
   });
 
-  it('takes a curve the click prefers before a point it has no use for, and a point it prefers before the curve', () => {
+  it('takes a curve the click prefers before a point it has no use for, and a point it prefers before that', () => {
     // The end of a line of the sketch and one of the model in reach of both.
     const line = { name: 71, turn: 0, screen: [0, 60].map((x) => ({ x, y: 0 })) };
     const index: ScreenIndex = { ...EMPTY_INDEX, curves: [line], points: [pointAt(80, 0)] };

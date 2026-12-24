@@ -1538,8 +1538,8 @@ impl Sketch {
         Ok(())
     }
 
-    /// Refuses a point on the curve whose centre it is, with the points of both as `renamed` names them: only a curve of
-    /// no size runs through its own centre, so the solve could do nothing but take its size from it.
+    /// Refuses a point on the curve whose centre it is, with the points of both as `renamed` names them: only a curve
+    /// of no size runs through its own centre, so the solve could do nothing but take its size from it.
     ///
     /// Asked where a user relates or merges points, not where a sketch is read: one that has such a relation opens.
     ///

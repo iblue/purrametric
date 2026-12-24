@@ -744,7 +744,10 @@ fn a_seed_that_is_cut_where_its_own_instance_begins_ends_there() {
         panic!("one piece is left")
     };
     let segment = after.entity(left).geometry.line();
-    assert!(after.point(segment.start).instance.is_none(), "what it repeated is gone");
+    assert!(
+        after.point(segment.start).instance.is_none(),
+        "what it repeated is gone"
+    );
     assert!(at(&after, segment.start).coincides(Vec2::new(0.0, 10.0), SOLVED));
     assert!(at(&after, segment.end).coincides(Vec2::new(-5.0, 15.0), SOLVED));
     let next = instance(&after, left, (2, 1)).expect("the next one");

@@ -205,12 +205,12 @@ function CircularSection({ draft, change, layout }: PartProps & { readonly layou
   );
 }
 
-/** What says that an entry of a field on a page has no value the page took: a wrong one, or one the kernel evaluates. */
+/** What says that the page has not taken the entry of a field: a wrong one, or one the kernel still evaluates. */
 const UNSETTLED_ENTRY = 'input[aria-invalid="true"], input[aria-busy="true"]';
 
 /**
- * The page of the pattern `draft`. The view shows the kernel's preview of it; why there is none the page says. Enter and
- * Escape act as in the view while a field of the page has the keys, Enter only once every entry has a value.
+ * The page of the pattern `draft`. The view shows the kernel's preview of it; why there is none the page says. Enter
+ * and Escape act as in the view while a field of the page has the keys, Enter only once every entry has a value.
  */
 export function PatternPage({ draft }: { readonly draft: PatternDraft }) {
   const t = useTranslate();

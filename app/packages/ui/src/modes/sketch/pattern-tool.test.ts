@@ -77,7 +77,7 @@ describe('the tools of the patterns', () => {
     expect(effects(press(curve(LINE_1)), open(NEW, null))).toEqual([]);
   });
 
-  it('mean what the active field takes: a line along a direction, any curve to repeat, and the origin as a centre', () => {
+  it('mean what the active field takes: a line along a direction, any curve to repeat, the origin as a centre', () => {
     const tool = instantiate(LINEAR);
     const meant = (field: string | null) =>
       [LINE_1, CIRCLE, 1].filter((name) => tool.prefers(open(NEW, field))?.(name));

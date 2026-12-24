@@ -12,9 +12,9 @@
 //! 3. A point that a cut took off a seed and that lies on its curve since (`PointOnCurve`, the sharp corner of a fillet
 //!    or a chamfer) keeps its image in an instance as long as something hangs on it there or on an image of that in a
 //!    later pattern, as it stays itself.
-//! 4. A point of an instance at which a seed ends, where a chain runs on from one instance to the next, stays as long as
-//!    what it repeats is there, also where its instance is skipped or lies beyond the number: the images of the seed run
-//!    on over it. Where what it repeats is gone, it becomes a point of the user before the instances are made.
+//! 4. A point of an instance at which a seed ends, where a chain runs on from one instance to the next, stays as long
+//!    as what it repeats is there, also where its instance is skipped or lies beyond the number: the images of the seed
+//!    run on over it. Where what it repeats is gone, it becomes a point of the user before the instances are made.
 //! 5. What is left over goes with the relations on it. A point on which an entity of the user ends, or which something
 //!    else than a relation uses, becomes a point of the user where it is, with a new name.
 //!

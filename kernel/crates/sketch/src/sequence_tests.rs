@@ -1,7 +1,7 @@
 //! Random sequences of edits with the tools that cut corners, mirror and repeat entities, in between what a user does
 //! to a sketch anyway: drawing, relating, dimensioning, dragging, trimming, removing. After every edit the sketch is
-//! measured from the places of its points alone, without the equations the solver uses. A sequence depends on its number
-//! only, so that one that fails is found again.
+//! measured from the places of its points alone, without the equations the solver uses. A sequence depends on its
+//! number only, so that one that fails is found again.
 
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;

@@ -343,7 +343,8 @@ impl Sketch {
     /// Puts the images of a point that an edit put elsewhere where the point is mirrored now: the partners of its
     /// `Symmetric` relations and theirs, each once, as far as nothing holds them; and the middle of an arc that ends at
     /// such a partner and is the image of an arc at the point, whose middle has its place already. So the images go
-    /// along with the point, and the lines they are mirrored at stay, where a solve would share the way among all three.
+    /// along with the point, and the lines they are mirrored at stay, where a solve would share the way among all
+    /// three.
     ///
     /// # Cost
     /// O(constraints + entities) per image.
@@ -375,8 +376,8 @@ impl Sketch {
     }
 
     /// The middles of the arcs that end at `image` and are images of arcs that end at `source`, each with the middle of
-    /// its source: their centres and both ends lie mirrored at the axis within the linear resolution. Without those that
-    /// are held or used by anything else.
+    /// its source: their centres and both ends lie mirrored at the axis within the linear resolution. Without those
+    /// that are held or used by anything else.
     ///
     /// # Cost
     /// O(constraints + entities), and O(1) per pair of arcs at the two points.
