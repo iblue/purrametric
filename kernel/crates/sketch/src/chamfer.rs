@@ -25,8 +25,8 @@ use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 
-/// The number of objects every chamfer creates: the Line, its two ends, and four constraints (the corner on both Lines,
-/// the first distance and what holds the second end).
+/// The number of objects every chamfer creates first: the Line, its two ends, and four constraints (the corner on both
+/// Lines, the first distance and what holds the second end).
 pub const CHAMFER_CREATES: usize = 7;
 
 /// How a chamfer is measured. The first distance is that from the sharp corner to the end on the first Line.
@@ -57,7 +57,7 @@ impl Sketch {
     /// Cuts the corner `corner` (see the module) in this working copy, `first` being the Line the first distance lies
     /// on. Returns the names it created: the Line, from its end on the first Line to that on the second, these two
     /// ends, the `PointOnCurve` of the corner on both Lines in the order of their IDs, the first distance and what
-    /// holds the second end.
+    /// holds the second end. What keeps the middles of the Lines on them follows ([`Sketch::cut_back`]).
     ///
     /// # Errors
     /// [`SketchError::OutOfRange`] for a distance or an angle out of its range or not finite. Those of
@@ -104,7 +104,6 @@ impl Sketch {
         let (end, end_name) = self.insert_point(places[1 - side]);
         let ends = if side == 0 { [start, end] } else { [end, start] };
         let extra = self.cut_back(&corner, ends, at)?;
-        assert!(extra.is_empty(), "a Line needs nothing beyond its new end");
         let geometry = EntityGeometry::Line(LineEntity { start, end });
         let name = self.new_entity_name(geometry.token());
         let chamfer = self.insert_checked_entity(name.clone(), geometry, construction)?;
@@ -147,6 +146,7 @@ impl Sketch {
             CHAMFER_CREATES,
             "a chamfer creates its Line, two ends and four constraints"
         );
+        created.extend(extra);
         Ok(created)
     }
 

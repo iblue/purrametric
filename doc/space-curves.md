@@ -163,6 +163,8 @@ Traverse the first segment toward the corner and the second away from it, in ent
 | Two Lines, one Line and one Arc, or two Arcs with admissible contacts | Shorten both segments and add two tangencies, two relations of the sharp corner to the supporting curves, and a radius constraint. |
 | A shortened Arc whose midpoint has no other use | Move the midpoint to the middle of the retained angle. |
 | A shortened Arc with a referenced midpoint | Keep the old Point and its constraints on the supporting circle. Create a new midpoint for the retained Arc. |
+| A segment with an equal length, or with a Point held in its middle | The relation stays, under its name, that of the sharp segment: `EqualDistance` between the ends it had, and for a middle the Point on the curve. The drawing does not move. |
+| An opening angle of a shortened Arc | It goes, as when the Arc is trimmed. |
 | A branch, a single end, an unsupported entity or a Point inside a segment | Return `WrongEntityKind`. |
 | A derived segment | Return `Derived`. |
 | A nonpositive or nonfinite radius | Return `OutOfRange(Positive)`. |

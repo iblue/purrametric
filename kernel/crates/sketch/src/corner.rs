@@ -11,6 +11,16 @@
 //! point on both supporting curves, with everything the user hung on it. A shortened Arc keeps its centre. Its middle
 //! moves to the new halfway angle if nothing else uses it; otherwise it stays on the supporting circle with its
 //! constraints, and the Arc gets a new one.
+//!
+//! **What was said of a whole segment** stays true of the sharp one, from its far end to the sharp corner, on every
+//! turn of a Surface Sketch and in every instance of a pattern: otherwise the relation would hold the shortened segment
+//! and move the drawing. An opening angle, which only an Arc of the sketch has, goes, as it does when an Arc is cut.
+//!
+//! | Relation on the segment | After the cut |
+//! |---|---|
+//! | `EqualLength` | `EqualDistance` of the ends both Lines had, under the name of the relation |
+//! | `Midpoint` | the point as far from the one end as from the other (`EqualDistance`, under the name), and on the curve |
+//! | `ArcAngle` | goes |
 
 use std::collections::BTreeMap;
 
@@ -19,7 +29,7 @@ use pm_geometry::{ChainPiece, CurveChain, CurveEval, Frame, JointKind, Plane};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
-use crate::constraint::{Constraint, GeometricConstraint};
+use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
@@ -172,8 +182,9 @@ impl Sketch {
     }
 
     /// Cuts both segments of the corner back to the points `ends`, which lie on them at the parameters `at`, in the
-    /// order of the segments (see the module). Returns the names of what a shortened Arc needs beyond its new end, in
-    /// the order of the segments: its new middle and the constraint of the old one on its circle.
+    /// order of the segments (see the module). Returns the names of what it creates: the constraints that keep the
+    /// middles of the segments on their curves, in the order of the relations; then what a shortened Arc needs beyond
+    /// its new end, in the order of the segments: its new middle and the constraint of the old one on its circle.
     ///
     /// The sharp corner then lies on no segment; [`Corner::on_supports`] keeps it on their curves.
     ///
@@ -184,17 +195,20 @@ impl Sketch {
     /// Those of [`Sketch::check_constraint`].
     ///
     /// # Cost
-    /// O(entities + constraints), to find what uses the middle of an Arc.
+    /// O(entities + constraints) per turn and instance of a segment, to find what is said of it.
     pub(crate) fn cut_back(
         &mut self,
         corner: &Corner,
         ends: [SketchPointId; 2],
         at: [f64; 2],
     ) -> Result<Vec<Name>, SketchError> {
+        let mut created = Vec::new();
+        for curve in corner.curves {
+            self.hold_sharp(curve, &mut created)?;
+        }
         for (curve, end) in corner.curves.into_iter().zip(ends) {
             self.replace_in(curve, corner.point, end);
         }
-        let mut created = Vec::new();
         for (side, curve) in corner.curves.into_iter().enumerate() {
             let EntityGeometry::Arc(arc) = &self.entity(curve).geometry else {
                 continue;
@@ -219,6 +233,58 @@ impl Sketch {
             created.push(self.insert_constraint(on_support).1);
         }
         Ok(created)
+    }
+
+    /// Lets what is said of the whole of `segment`, on every turn and in every instance, hold between the ends it has
+    /// now, before it is cut back (see the module). Appends the names of the constraints it creates to `created`.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::check_constraint`].
+    ///
+    /// # Cost
+    /// O(entities + constraints) per turn and instance.
+    fn hold_sharp(&mut self, segment: EntityId, created: &mut Vec<Name>) -> Result<(), SketchError> {
+        let mut shown = vec![segment];
+        let mut next = 0;
+        while let Some(&entity) = shown.get(next) {
+            next += 1;
+            shown.extend(self.copies_of_entity(entity));
+            shown.extend(
+                self.instances_of_entity(entity)
+                    .into_iter()
+                    .map(|(instance, _)| instance),
+            );
+        }
+        for entity in shown {
+            for c in self.constraints_on_entity(entity) {
+                let ends = |e: EntityId| self.entity(e).geometry.ends().expect("a Line and an Arc have two ends");
+                let between = |(a, b): (SketchPointId, SketchPointId), (c, d): (SketchPointId, SketchPointId)| {
+                    Constraint::Geometric(GeometricConstraint::EqualDistance { a, b, c, d })
+                };
+                let (held, on_curve) = match self.constraint(c).constraint {
+                    Constraint::Geometric(GeometricConstraint::EqualLength { line_a, line_b }) => {
+                        (between(ends(line_a), ends(line_b)), None)
+                    }
+                    Constraint::Geometric(GeometricConstraint::Midpoint { point, curve }) => {
+                        let (start, end) = ends(curve);
+                        let on_curve = Constraint::Geometric(GeometricConstraint::PointOnCurve { point, curve });
+                        (between((point, start), (point, end)), Some(on_curve))
+                    }
+                    Constraint::Value(ValueConstraint::ArcAngle { .. }) => {
+                        self.delete_constraint(c);
+                        continue;
+                    }
+                    _ => continue,
+                };
+                self.check_constraint(&held)?;
+                self.set_constraint(c, held);
+                if let Some(on_curve) = on_curve {
+                    self.check_constraint(&on_curve)?;
+                    created.push(self.insert_constraint(on_curve).1);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Puts the point `new` in the place of `old` in the geometry of one entity.

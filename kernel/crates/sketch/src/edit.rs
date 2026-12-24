@@ -236,8 +236,9 @@ pub enum SketchEdit {
     /// unbranched corner merge at the selected Point. The corner stays on the supporting curves.
     /// Creates the Arc, its centre, its start (on the curve with the
     /// smaller ID), its middle and its end, then the two `Tangent`, the two `PointOnCurve` of the corner and the
-    /// `Radius`. A shortened Arc with a referenced midpoint adds a new midpoint and a relation of the
-    /// original Point to its circle.
+    /// `Radius`. What was said of a whole segment (`EqualLength`, `Midpoint`) stays true of the sharp one: a Point held
+    /// in the middle of a segment adds its relation to the curve. A shortened Arc with a referenced midpoint adds a new
+    /// midpoint and a relation of the original Point to its circle.
     Fillet {
         /// The corner point.
         corner: SketchRef,
@@ -247,7 +248,8 @@ pub enum SketchEdit {
     /// Cut the corner of two lines straight. Distinct coincident ends of an unbranched corner merge at the selected
     /// point. The corner stays on the supporting lines, and the ends of the chamfer are held at their distances from
     /// it. Creates the line, its end on `first`, its end on the other line, then the two `PointOnCurve` of the corner,
-    /// the first distance, and what holds the second end: `EqualDistance`, the second distance or the angle.
+    /// the first distance, and what holds the second end: `EqualDistance`, the second distance or the angle. What was
+    /// said of a whole line stays true of the sharp one, as for `Fillet`.
     Chamfer {
         /// The corner point.
         corner: SketchRef,
