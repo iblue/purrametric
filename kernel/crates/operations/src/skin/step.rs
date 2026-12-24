@@ -190,10 +190,10 @@ pub(super) struct Section {
     pub(super) tol: f64,
 }
 
-/// The new edge from `from` to `to`, two points of a vertex, on the offset `plan` of a face, on which the vertex has the
-/// parameters `near` ([`Corner::place`]), and on the surface `side` beside it, sought in its region `region`: the line
-/// between them where both hold it within `tol`, else the section of the two surfaces between them ([`step_corner`]).
-/// None where the points coincide, or the offset and the side have no section between them.
+/// The new edge from `from` to `to`, two points of a vertex, on the offset `plan` of a face, on which the vertex has
+/// the parameters `near` ([`Corner::place`]), and on the surface `side` beside it, sought in its region `region`: the
+/// line between them where both hold it within `tol`, else the section of the two surfaces between them
+/// ([`step_corner`]). None where the points coincide, or the offset and the side have no section between them.
 ///
 /// # Preconditions
 /// Both points lie on the offset and on the side, there in `region`, within `tol`.

@@ -419,8 +419,8 @@ pub trait GeometricAlgorithmsCurve {
     fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError>;
 
     /// The curve in the parameter plane of `surface` as [`GeometricAlgorithmsCurve::pcurve_on`] gives it over an open
-    /// range, begun at a place that is known: the point at `t0` is sought from `near` instead of over the whole surface.
-    /// A periodic coordinate begins in the turn nearest to `near`.
+    /// range, begun at a place that is known: the point at `t0` is sought from `near` instead of over the whole
+    /// surface. A periodic coordinate begins in the turn nearest to `near`.
     ///
     /// # Parameters
     /// - `surface`: the surface the curve lies on.
