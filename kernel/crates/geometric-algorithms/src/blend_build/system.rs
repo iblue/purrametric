@@ -1000,14 +1000,18 @@ impl Build<'_> {
     }
 
     /// The first cross section, at the start ([`BlendStart`], [`RunOutStart`]): at a known cross section solved there
-    /// with the full radius; at the edge by continuation in the radius ([`Self::grown`]): at radius 0 both contact
+    /// with the full radius; at the edge by continuation in the radius ([`Self::grown_at`]): at radius 0 both contact
     /// points are edge(u), at the seeds.
     pub(crate) fn first(&self) -> Result<SectionSolution, SolveError> {
         let mut grown = Vec::new();
         let first = self.first_of(&mut grown)?;
         Trace::step(Module::GeometricAlgorithms, "procedural.first", || {
             let mut values = self.drawn_solution(&first);
-            values.push(Tagged::value("centre.grown", TracedPoints::new(grown)));
+            let on_the_way = match self.definition.section().edge_chord() {
+                Some(_) => "contact.grown",
+                None => "centre.grown",
+            };
+            values.push(Tagged::value(on_the_way, TracedPoints::new(grown)));
             (
                 format!("start {:?}, radius {}", self.definition.start(), first.radius),
                 values,
@@ -1016,7 +1020,8 @@ impl Build<'_> {
         Ok(first)
     }
 
-    /// The solution of [`Self::first`]; while a recording runs, `grown` receives the centre at each radius on the way.
+    /// The solution of [`Self::first`]; while a recording runs, `grown` receives what [`Self::grown_at`] passes on the
+    /// way.
     fn first_of(&self, grown: &mut Vec<Vec3>) -> Result<SectionSolution, SolveError> {
         let (at, seeds) = match *self.definition.start() {
             BlendStart::Section(u, [a, b])
@@ -1038,7 +1043,8 @@ impl Build<'_> {
     /// The cross section at `at` by continuation in the radius ([`Self::grown`]), with the centre held in the plane of
     /// the cross section there: at radius 0 both contact points are edge(at), at `seeds`, the parameters on the left
     /// and the right support of a point near it; while a recording runs, `grown` receives the centre at each radius on
-    /// the way.
+    /// the way. A chord measured from its edge has no ball to grow: its contact points come out of the edge on their own
+    /// ([`Self::edge_chord_grown_at`]).
     ///
     /// # Errors
     /// The error of the continuation, or of the solve at the full radius ([`Self::solve`]).
@@ -1080,14 +1086,25 @@ impl Build<'_> {
         self.solve(at, x)
     }
 
+    /// [`Self::grown_within`] of the ball of a cross section, within the bounds about `x` ([`Self::bounds`]).
+    pub(super) fn grown(
+        &self,
+        x: [f64; 4],
+        from: f64,
+        system: impl Fn(&[f64; 4], f64) -> Option<([f64; 4], [[f64; 4]; 4])>,
+        solved: impl FnMut(&[f64; 4], f64),
+    ) -> Result<[f64; 4], SolveError> {
+        self.grown_within(x, self.bounds(&x), from, system, solved)
+    }
+
     /// The unknowns of a ball of the full radius by continuation in the radius from `x`, the unknowns of a ball at the
     /// scale `from` of it, 0 for the ball of radius 0: the system `system` at the unknowns and the scale of the radius
     /// gives its equations and their Jacobian. The scale grows from `from` by steps from [`FIRST_SCALE`], 2⁻ᴷ, to 1
-    /// ([`BLEND_MARCH_HALVINGS`]), each solve started at the solution before, within the bounds about `x`
-    /// ([`Self::bounds`]). A step doubles; a step that Newton does not solve is halved and tried again, and the step
-    /// after a solved one is doubled again, up to doubling the scale, as a march halves a step that does not follow.
-    /// Where every step from 0 is solved the scales are 2⁻ᴷ, 2⁻ᴷ⁺¹, …, 1. `solved` receives each solution on the way
-    /// with its scale.
+    /// ([`BLEND_MARCH_HALVINGS`]), each solve started at the solution before, within `bounds`, the bounds about `x`. A
+    /// step doubles; a step that Newton does not solve is halved and tried again, and the step after a solved one is
+    /// doubled again, up to doubling the scale, as a march halves a step that does not follow. Where every step from 0
+    /// is solved the scales are 2⁻ᴷ, 2⁻ᴷ⁺¹, …, 1. `solved` receives each solution on the way with its scale. A single
+    /// contact point at a length from the edge grows the same way, its length in place of the radius.
     ///
     /// # Preconditions
     /// `from` is a whole multiple of 2⁻ᴷ in [0, 1], so that every scale on the way is a sum of powers of two. At 1, `x`
@@ -1104,14 +1121,14 @@ impl Build<'_> {
     /// before it tried again, both refused, and the halved one. That is at most about 4 K from 0, and at most about
     /// 4 j + 1 from a scale less than 2ʲ⁻ᴷ below the one where the ball stops. Where Newton fails here and there on the
     /// way, a halving and a doubling each time; at most [`BLEND_MARCH_STEPS`].
-    pub(super) fn grown(
+    pub(super) fn grown_within<const N: usize>(
         &self,
-        x: [f64; 4],
+        x: [f64; N],
+        bounds: ([f64; N], [f64; N]),
         from: f64,
-        system: impl Fn(&[f64; 4], f64) -> Option<([f64; 4], [[f64; 4]; 4])>,
-        mut solved: impl FnMut(&[f64; 4], f64),
-    ) -> Result<[f64; 4], SolveError> {
-        let bounds = self.bounds(&x);
+        system: impl Fn(&[f64; N], f64) -> Option<([f64; N], [[f64; N]; N])>,
+        mut solved: impl FnMut(&[f64; N], f64),
+    ) -> Result<[f64; N], SolveError> {
         let first = FIRST_SCALE;
         let (mut x, mut scale, mut step) = (x, from, first);
         for _ in 0..BLEND_MARCH_STEPS {

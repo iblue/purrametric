@@ -12,7 +12,7 @@ use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Curve, CurveEval, Cylinder,
     EdgeChord, Ellipse, Frame, Line, NormalSide, Sphere, SupportSide, Surface, SurfaceEval,
 };
-use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, Vec2, Vec3, asin, atan2, cos, sin, sqrt};
+use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, Vec2, Vec3, asin, atan2, cos, part_bounds, sin, sqrt};
 
 use super::super::tests::counted;
 use super::*;
@@ -155,7 +155,7 @@ fn the_derivatives_of_the_system_are_those_of_differences() {
         let at = |u: f64, x: &[f64; 4]| {
             let plane = build.section_plane(u);
             build
-                .edge_chord_in(&plane, x, chord, [plane.point; 2], &Orientation::default())
+                .edge_chord_in(&plane, x, chord, &Orientation::default())
                 .expect("a regular place")
         };
         let (here, h) = (at(u, &x), 1e-6);
@@ -352,7 +352,7 @@ fn assert_as_folded((left, right, edge): &(Surface, Surface, Curve), chord: Edge
             folds,
             start,
         )
-        .expect("both supports reach")
+        .unwrap_or_else(|why| panic!("{chord:?}, folded {folds}: {why:?}"))
     };
     let (folded, general) = (blend(true), blend(false));
     assert!(folded.symmetry.is_some() && general.symmetry.is_none());
@@ -403,10 +403,197 @@ fn the_procedural_chord_is_the_folded_one_where_it_folds() {
         assert_as_folded(&box_parts(), chord, (0.0, 5.0), &[0.0, 1.3, 5.0]);
         assert_as_folded(&under_the_slope, chord, (0.0, 5.0), &[0.0, 2.5]);
         assert_as_folded(&rim_parts(), chord, (0.0, TAU), &[0.0, 1.0, 3.0, TAU]);
-        // The round opens by 36.9° against the top: a chord at 60° meets it nowhere.
-        if chord.lengths_at(opening(&under_the_top, 0.0)).is_some() {
-            assert_as_folded(&under_the_top, chord, (0.0, 5.0), &[0.0, 2.5]);
-        }
+        // The round opens by 36.9° against the top and bends towards a chord from there, which meets it at 60° as well.
+        assert_as_folded(&under_the_top, chord, (0.0, 5.0), &[0.0, 2.5]);
+    }
+}
+
+#[test]
+fn a_chord_meets_a_support_that_bends_towards_it_however_little_the_edge_opens() {
+    // A ball of radius 20 with a flat of radius 10, from which it opens by 30° all around: from the point 2 inside the
+    // edge of the flat a chord runs through the ball and leaves it at every angle. Its length s is the positive root of
+    // s² + 2 b s − ℓ (2 a − ℓ) = 0 with b = (a − ℓ) cos α − h sin α, a the radius and h the height of the flat.
+    let (radius, opens) = (20.0, 30.0f64.to_radians());
+    let (a, h, length) = (radius * sin(opens), radius * cos(opens), 2.0);
+    let ball = Surface::Sphere(Sphere::new(
+        Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"),
+        radius,
+    ));
+    let flat = Frame::new(Vec3::Z * h, Vec3::Z, Vec3::X).expect("a frame");
+    let parts = (
+        ball,
+        Surface::Plane(pm_geometry::Plane::new(flat)),
+        Curve::Circle(pm_geometry::Circle::new(flat, a)),
+    );
+    for degrees in [1.0, 20.0, 29.9, 30.0, 30.1, 40.0, 60.0, 89.0] {
+        let chord = at_angle(SupportSide::Right, length, degrees);
+        assert_as_folded(&parts, chord, (0.0, 1.0), &[0.0, 0.6]);
+        let (sin, cos) = pm_numerics::sin_cos(degrees.to_radians());
+        let b = (a - length) * cos - h * sin;
+        let s = sqrt(b * b + length * (2.0 * a - length)) - b;
+        let expected = Vec3::new(a - length + s * cos, 0.0, h - s * sin);
+        let found = blended(&parts, chord, (0.0, 1.0), false)
+            .contact_at(SupportSide::Left, 0.0)
+            .expect("the chord leaves the ball");
+        assert!(
+            found.dist(expected) < SECTION_MATCH,
+            "{degrees}: {found:?} against {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn along_an_edge_that_opens_by_less_than_the_angle_the_chord_keeps_its_length_and_its_angle() {
+    // A rod of radius 20 with a flat that runs at 3° to its axis: over this stretch of its edge both open by 25.2° to
+    // 40.1°, and across the edge the rod is nearly a circle.
+    let parts = inclined_cylinder(20.0, 400.0, 87.0f64.to_radians());
+    let range = (25.0f64.to_radians(), 40.0f64.to_radians());
+    let (least, most) = (opening(&parts, range.0), opening(&parts, range.1));
+    assert!(
+        least < 26.0f64.to_radians() && most > 40.0f64.to_radians(),
+        "{least} to {most}"
+    );
+    for degrees in [20.0, 33.0, 40.0, 70.0] {
+        let chord = at_angle(SupportSide::Right, 2.0, degrees);
+        let surface = from_edge(&parts, chord, range).expect("the rod bends towards the chord");
+        assert_keeps(&surface, chord, 20);
+    }
+}
+
+/// What the plane across the edge of `parts` at `u` tells about `chord`, the centre on the side `sides` of each support,
+/// in a body that reaches as far as `reach` from there.
+fn verdict_at(
+    (left, right, edge): &(Surface, Surface, Curve),
+    sides: [NormalSide; 2],
+    chord: EdgeChord,
+    u: f64,
+    reach: f64,
+) -> ChordVerdict {
+    BlendSurface::chord_verdict(
+        [support(left, sides[0]), support(right, sides[1])],
+        Arc::new(BlendSection::EdgeChord(chord)),
+        edge.clone(),
+        (u - 0.5, u + 0.5),
+        (u, seeds(left, right, edge, u)),
+        reach,
+    )
+}
+
+#[test]
+fn a_chord_that_a_support_leaves_behind_has_no_contact_point_there_whatever_its_far_side_does() {
+    // Where the plane cuts the rod lowest both open by 38.4°, and across the edge the mantle is a straight line there. A
+    // chord at 40° leaves it behind; 365 away it meets the far side of the rod, which another line of the mantle is.
+    let parts = inclined_cylinder(5.0, 3.0, 0.9);
+    let both = [NormalSide::Negative; 2];
+    for (from, missed) in [
+        (SupportSide::Right, SupportSide::Left),
+        (SupportSide::Left, SupportSide::Right),
+    ] {
+        let of = |degrees: f64| verdict_at(&parts, both, at_angle(from, 0.2, degrees), 0.0, 1000.0);
+        assert!(matches!(of(35.0), ChordVerdict::CutsOff(_)), "{from:?}");
+        let ChordVerdict::Misses(side, locus) = of(40.0) else {
+            panic!("no contact point beside the angle from {from:?}");
+        };
+        assert_eq!(side, missed);
+        // The point would lie on the chord: a line at the angle to the way back from the contact point of the length.
+        let on_edge = parts.2.eval(0.0);
+        let start = locus.curve.eval(locus.range.0);
+        assert!((start.dist(on_edge) - 0.2).abs() < SECTION_MATCH && locus.range.1 >= 1000.0);
+        let (chord, back) = (locus.curve.eval(1.0) - start, (on_edge - start) * 5.0);
+        assert!((chord.dot(back) - cos(40.0f64.to_radians())).abs() < 1e-6);
+        assert!(chord.dot(parts.2.derivative(0.0)).abs() < 1e-6);
+    }
+    // Where the edge opens by more the same chord meets both.
+    let beside = verdict_at(&parts, both, at_angle(SupportSide::Right, 0.2, 40.0), 1.0, 1000.0);
+    let ChordVerdict::CutsOff([on_mantle, on_cut]) = beside else {
+        panic!("a cross section, got {beside:?}");
+    };
+    let contacts = [parts.0.eval(on_mantle.x, on_mantle.y), parts.1.eval(on_cut.x, on_cut.y)];
+    let (lengths, off, angles) = measured(&parts.2, 1.0, contacts);
+    assert!((lengths[1] - 0.2).abs() < SECTION_MATCH && off < SECTION_MATCH);
+    assert!((angles[1] - 40.0f64.to_radians()).abs() < 1e-6, "{angles:?}");
+}
+
+#[test]
+fn a_support_that_bends_away_from_the_chord_misses_it_from_a_length_on() {
+    // The material below z = 6 and outside a bore of radius 10 about x, its edge at y = 8. Both open by 126.9° there, and
+    // the bore bulges out to y = 10 on its way down. From a point of the top at y = 10.5 the bore ends at 85.5° to the
+    // way back: a chord at 100° passes it, one from near the edge meets it.
+    let bore = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"),
+        10.0,
+    ));
+    let top = plane(Vec3::new(0.0, 0.0, 6.0), Vec3::Z);
+    let parts = (bore, top, Curve::Line(Line::new(Vec3::new(0.0, 8.0, 6.0), Vec3::X)));
+    let of = |length: f64, degrees: f64| {
+        let sides = [NormalSide::Positive, NormalSide::Negative];
+        verdict_at(&parts, sides, at_angle(SupportSide::Right, length, degrees), 1.0, 100.0)
+    };
+    assert!(matches!(of(0.1, 100.0), ChordVerdict::CutsOff(_)));
+    assert!(matches!(of(2.5, 80.0), ChordVerdict::CutsOff(_)));
+    assert!(matches!(of(2.5, 100.0), ChordVerdict::Misses(SupportSide::Left, _)));
+}
+
+#[test]
+fn a_length_no_point_of_a_support_reaches_has_no_contact_point_and_a_section_without_a_chord_no_verdict() {
+    let rod = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"),
+        1.0,
+    ));
+    let inner = 100.0f64.to_radians();
+    let wall = plane(Vec3::Z, -Vec3::new(0.0, sin(inner), cos(inner)));
+    let parts = (wall, rod, Curve::Line(Line::new(Vec3::Z, Vec3::X)));
+    let of = |on_rod: f64, reach: f64| {
+        let chord = EdgeChord::Lengths([0.5, on_rod]);
+        verdict_at(&parts, [NormalSide::Negative; 2], chord, 1.0, reach)
+    };
+    assert!(matches!(of(1.9, 10.0), ChordVerdict::CutsOff(_)));
+    // Around the rod back to the edge, farther than its diameter from no point of it.
+    let ChordVerdict::Misses(SupportSide::Right, locus) = of(2.1, 10.0) else {
+        panic!("the rod has no point so far from the edge");
+    };
+    // The point would lie on the circle of the length around the edge, across it.
+    let on_edge = parts.2.eval(1.0);
+    for part in part_bounds(locus.range.0, locus.range.1, 7) {
+        let at = locus.curve.eval(part);
+        assert!((at.dist(on_edge) - 2.1).abs() < SECTION_MATCH && (at.x - on_edge.x).abs() < SECTION_MATCH);
+    }
+    let (left, right, edge) = &parts;
+    let round = BlendSurface::chord_verdict(
+        [inside(left), inside(right)],
+        section(0.2),
+        edge.clone(),
+        (0.0, 2.0),
+        (1.0, seeds(left, right, edge, 1.0)),
+        10.0,
+    );
+    assert!(matches!(round, ChordVerdict::Undecided));
+}
+
+#[test]
+fn a_single_cross_section_across_the_pole_of_a_ball_is_that_of_a_ball_with_its_poles_elsewhere() {
+    // The ball and the plate of the test above, the contact point beyond a pole of the frame the ball is given in.
+    let from_top = 53.13f64.to_radians() + 0.08;
+    let circle = pm_geometry::Circle::new(Frame::new(Vec3::Z * 3.0, Vec3::Z, Vec3::X).expect("a frame"), 4.0);
+    let (plate, edge) = (plane(Vec3::Z * 3.0, Vec3::Z), Curve::Circle(circle));
+    let points = [Vec3::new(sin(from_top), 0.0, cos(from_top)), Vec3::Z].map(|axis| {
+        let ball = Surface::Sphere(Sphere::new(
+            Frame::new(Vec3::ZERO, axis, Vec3::Y).expect("a frame"),
+            5.0,
+        ));
+        BlendSurface::contact_points(
+            inside(&ball),
+            inside(&plate),
+            Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 0.6]))),
+            edge.clone(),
+            (-0.3, 0.3),
+            0.1,
+            seeds(&ball, &plate, &edge, 0.1),
+        )
+        .expect("a chord")
+    });
+    for (a, b) in points[0].into_iter().zip(points[1]) {
+        assert!(a.dist(b) < SECTION_MATCH, "{a:?} against {b:?}");
     }
 }
 

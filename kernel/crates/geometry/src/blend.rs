@@ -643,8 +643,9 @@ pub enum EdgeChord {
     Lengths([f64; 2]),
     /// The length of one contact point and the angle in it between the chord and the line to the point of the edge.
     /// The other contact point is the first point in which the chord at this angle meets the other support, on the way
-    /// over it from the edge. The supports turn by more than the angle at every place of the edge: only there do both
-    /// contact points come to the edge as the length gets shorter.
+    /// over it from the edge. Where the supports turn by more than the angle there is one for every short length, and it
+    /// comes to the edge as the length gets shorter. Where they turn by no more, the chord starts along the other
+    /// support or away from it and meets it only if it bends back to the chord, as a ball does.
     LengthAngle {
         /// The support with the contact point of the given length.
         side: SupportSide,
@@ -700,7 +701,7 @@ impl EdgeChord {
     /// use pm_geometry::{EdgeChord, SupportSide};
     ///
     /// let chord = EdgeChord::LengthAngle { side: SupportSide::Right, length: 2.0, angle: FRAC_PI_4 };
-    /// // At a right angle a chord at 45° makes both lengths equal; it never meets a plane that opens by 45°.
+    /// // At a right angle a chord at 45° makes both lengths equal, and it never meets a plane that opens by 45°.
     /// let [left, right] = chord.lengths_at(FRAC_PI_2).expect("the chord meets the left plane");
     /// assert!((left - 2.0).abs() < 1e-12 && right == 2.0);
     /// assert_eq!(chord.lengths_at(FRAC_PI_4), None);
