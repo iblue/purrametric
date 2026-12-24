@@ -2235,6 +2235,70 @@ fn the_instances_about_a_centre_keep_their_sense_where_another_step_moves_the_st
 }
 
 #[test]
+fn the_instances_about_a_centre_keep_their_sense_where_their_step_loses_the_instance_it_starts_at() {
+    // A grid of a line, and a turn about one of its instances whose step starts at another one, on the left of it.
+    let mut s = empty();
+    let ends = [(0.0, 0.0), (12.0, -24.0)].map(|(x, y)| point(&mut s, x, y));
+    let seed = line(&mut s, ends[0], ends[1]);
+    let grid = PatternSpec::Linear {
+        first: PatternDirection {
+            step: StepSpec::New(LinearStep {
+                along: None,
+                reverse: true,
+                distance: 6.0,
+            }),
+            spacing: Spacing::Step,
+            count: 2,
+        },
+        second: Some(direction(28.0, 4)),
+    };
+    let (s, _) = repeated(&s, &[seed], grid);
+    let there = |index| instance(&s, seed, index).expect("an instance");
+    let (goes, stays) = (there((2, 3)), there((1, 2)));
+    let center = s.entity(there((1, 3))).geometry.line().start;
+    for reverse in [false, true] {
+        let turn = PatternSpec::Circular {
+            center: named(&s.point(center).name),
+            count: 4,
+            turn: Some(PatternAngle {
+                step: StepSpec::New(AngularStep { reverse, angle: 2.7 }),
+                spacing: Spacing::Whole,
+            }),
+        };
+        let (s, id) = repeated(&s, &[goes, stays], turn);
+        // One column is left of the grid, over a third of its height: the centre moves far, and the step starts at a
+        // point of the user where the instance was.
+        let kept = |spacing, count| PatternDirection {
+            step: StepSpec::Kept,
+            spacing,
+            count,
+        };
+        let column = PatternSpec::Linear {
+            first: kept(Spacing::Step, 1),
+            second: Some(kept(Spacing::Whole, 4)),
+        };
+        let after = edited(&s, change(&s, column, &[]));
+        assert!(!after.has_entity(goes) && after.has_entity(stays));
+        let arc = after.entity(arc_of_step(after.pattern(id))).geometry.arc();
+        assert!(arc.start != s.entity(arc_of_step(s.pattern(id))).geometry.arc().start);
+        let sense = if reverse { -1.0 } else { 1.0 };
+        let center = at(&after, center);
+        let turned = |angle: f64| Motion2::rotation_about(center, sense * angle);
+        for (point, angle) in [(arc.mid, 1.35), (arc.end, 2.7)] {
+            let place = turned(angle).apply(at(&after, arc.start));
+            assert!(
+                at(&after, point).coincides(place, SOLVED),
+                "reverse {reverse}: the step"
+            );
+        }
+        for k in 1..4 {
+            let copy = instance(&after, stays, (k + 1, 1)).expect("an instance");
+            assert_moved(&after, stays, copy, &turned(0.9 * f64::from(k)));
+        }
+    }
+}
+
+#[test]
 fn the_instances_about_a_centre_go_along_with_an_arc_whose_middle_is_dragged_to_the_other_part_of_the_circle() {
     let mut s = empty();
     let center = point(&mut s, 30.0, 0.0);

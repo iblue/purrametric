@@ -665,8 +665,8 @@ impl Sketch {
     ///
     /// # Parameters
     /// - `signs`: the sketch before the change that is made, whose positions say in which sense the arc of a step runs,
-    ///   as they do for every sign of a solve ([`crate::system`]); points it does not have are taken as they stand
-    ///   here. In a change the points of the step may be moved one after the other, and the sense they have between is
+    ///   as they do for every sign of a solve ([`crate::system`]); an arc it does not have is taken as it stands here.
+    ///   In a change the points of the step may be moved one after the other, and the sense they have between is
     ///   none of the step. This sketch itself where nothing changes.
     pub(crate) fn instance_motion(
         &self,
@@ -693,13 +693,13 @@ impl Sketch {
                 ..
             } => {
                 let arc = self.entity(turn.step).geometry.arc();
-                let at = |p: SketchPointId| signs.try_point(p).unwrap_or(self.point(p)).position.xy();
+                let [_, start, mid, end] = self.arc_as_in(turn.step, signs);
                 InstanceMotion::Turn {
                     center: arc.center,
                     start: arc.start,
                     end: arc.end,
                     times: times(steps.first, turn.spacing, *count),
-                    sense: match arc_counterclockwise(at(arc.start), at(arc.mid), at(arc.end)) {
+                    sense: match arc_counterclockwise(start, mid, end) {
                         true => 1.0,
                         false => -1.0,
                     },
@@ -718,6 +718,18 @@ impl Sketch {
                 }
             }
         }
+    }
+
+    /// The centre, the start, the middle and the end of an arc in the plane where it lies in `signs`, on the points it
+    /// has there: a change can give it another end, e.g. where the instance it started at is gone. As it stands here
+    /// where `signs` has no such arc.
+    ///
+    /// # Preconditions
+    /// The entity is an arc of this sketch.
+    pub(crate) fn arc_as_in(&self, arc: EntityId, signs: &Sketch) -> [Vec2; 4] {
+        let there = if signs.has_entity(arc) { signs } else { self };
+        let arc = there.entity(arc).geometry.arc();
+        [arc.center, arc.start, arc.mid, arc.end].map(|p| there.point(p).position.xy())
     }
 
     /// The motion that holds a point of an instance at its original; none for every other point.

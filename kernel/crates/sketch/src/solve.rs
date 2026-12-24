@@ -503,12 +503,10 @@ fn written(sketch: &Sketch, before: &Sketch, system: &System, x: &Vector) -> Ske
 
 impl Sketch {
     /// The angle by which an arc in the plane turns from its start through its middle to its end, with the sense it
-    /// runs in ([`turn_through`]), its points where `positions` has them, one it does not have as it stands here.
+    /// runs in ([`turn_through`]), where it lies in `positions` ([`Sketch::arc_as_in`]).
     fn turn_of(&self, arc: EntityId, positions: &Sketch) -> f64 {
-        let arc = self.entity(arc).geometry.arc();
-        let at = |p: SketchPointId| positions.try_point(p).unwrap_or(self.point(p)).position.xy();
-        let [start, middle, end] = [arc.start, arc.mid, arc.end].map(|p| at(p) - at(arc.center));
-        turn_through(start, middle, end)
+        let [center, start, middle, end] = self.arc_as_in(arc, positions);
+        turn_through(start - center, middle - center, end - center)
     }
 
     /// The first opening angle of an arc in the plane that is the one of the rest of the circle: the arc through its
