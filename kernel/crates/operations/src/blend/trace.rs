@@ -6209,7 +6209,8 @@ fn change_supports(
             }
         }
         let Changes { changes, crossings } = events;
-        let Some(change) = first_change(&changes) else {
+        let beside = traced[i].edge_range(world);
+        let Some(change) = first_change(&changes, traced[i].range, beside) else {
             // A piece that has yet to reach the end of its edge and leaves none of its supports before does not fit
             // there: its blend has no cross section beyond.
             if let Some(end) = &traced[i].unreached {
@@ -6347,44 +6348,97 @@ fn change_supports(
     Ok(None)
 }
 
-/// The change of support a piece is split at first ([`change_supports`]): of the changes where a contact curve enters
-/// its support going up (below it the curve lies on the face beyond), the highest, and of those where it leaves it,
-/// the lowest; the lower of the two. Between them both contact curves lie on the supports of the piece, the part the
-/// split keeps; each walk beyond goes away from that part and meets the other changes on its side. None without a
-/// change. Where the highest entering lies above the lowest leaving, no part of the piece holds both supports, and the
-/// lower of the two begins.
-fn first_change(changes: &[Change]) -> Option<Change> {
-    let highest_entering = changes
-        .iter()
-        .filter(|c| c.kind == Transition::Entering)
-        .max_by(|a, b| {
-            compare_exact(
-                a.t,
-                b.t,
-                "parameters of changes along one piece, of which the extreme one is the choice; changes on a tie \
-                 split the piece at the same place",
-            )
-        });
-    let lowest_leaving = changes.iter().filter(|c| c.kind == Transition::Leaving).min_by(|a, b| {
+/// The change of support a piece over `range` is split at first ([`change_supports`]), none without a change: an end of
+/// the part the split keeps. It is its upper end where a contact curve comes back onto its support above it, so that the
+/// walk upwards passes the other parts first; else its lower end where a change lies there, and else its upper one. Each
+/// walk beyond goes away from that part and meets the other changes on its side.
+///
+/// Of the parts in which both contact curves lie on the supports of the piece ([`held_between`]), the split keeps the
+/// lowest that lies beside the edge, over `beside`, by more than the parameter resolution; where none does, the one
+/// nearest to the edge. Beyond an end of the edge a contact curve may come back onto the support it left. The walk
+/// from there would go towards the edge, through a range in which the blend need not have a cross section, since
+/// nothing beyond the end of the chain asks for the part behind it.
+///
+/// Where no part of the piece holds both supports, of the changes where a contact curve enters its support going up
+/// the highest, and of those where it leaves it the lowest; the lower of the two.
+///
+/// # Cost
+/// The changes sorted, and per part between two of them a scan of all: O(n²) of n changes, of which a piece has a
+/// few.
+fn first_change(changes: &[Change], range: (f64, f64), beside: (f64, f64)) -> Option<Change> {
+    let along = |a: &Change, b: &Change| {
         compare_exact(
             a.t,
             b.t,
-            "parameters of changes along one piece, of which the extreme one is the choice; changes on a tie \
-                 split the piece at the same place",
+            "parameters of changes along one piece, in whose order it is split; changes on a tie split it at the same \
+             place",
         )
-    });
-    highest_entering
-        .into_iter()
-        .chain(lowest_leaving)
-        .min_by(|a, b| {
-            compare_exact(
-                a.t,
-                b.t,
-                "parameters of changes along one piece, of which the extreme one is the choice; changes on a tie \
-                 split the piece at the same place",
-            )
+    };
+    let mut order = changes.to_vec();
+    order.sort_by(along);
+    let held: Vec<((f64, f64), Change)> = (0..=order.len())
+        .filter_map(|k| {
+            let (below, above) = order.split_at(k);
+            let (lower, upper) = (below.last(), above.first());
+            let part = (lower.map_or(range.0, |c| c.t), upper.map_or(range.1, |c| c.t));
+            if is_sliver(part.0, part.1) || !held_between(below, above) {
+                return None;
+            }
+            let comes_back = above.iter().any(|c| c.kind == Transition::Entering);
+            let end = if comes_back { upper } else { lower.or(upper) };
+            end.map(|&end| (part, end))
         })
-        .copied()
+        .collect();
+    let lies_beside = |&&((lo, hi), _): &&((f64, f64), Change)| {
+        compare_parameters(hi, beside.0) == Comparison::Greater && compare_parameters(lo, beside.1) == Comparison::Less
+    };
+    let away = |(lo, hi): (f64, f64)| {
+        larger_exact(
+            beside.0 - hi,
+            lo - beside.1,
+            "how far a part lies below and above the edge, of which one is negative; a tie is either",
+        )
+    };
+    held.iter()
+        .find(lies_beside)
+        .or_else(|| {
+            held.iter().min_by(|(p, _), (q, _)| {
+                compare_exact(
+                    away(*p),
+                    away(*q),
+                    "how far the parts of a piece lie from its edge, of which the nearest is kept; of two as far the \
+                     lower",
+                )
+            })
+        })
+        .map(|&(_, change)| change)
+        .or_else(|| {
+            let of = |kind: Transition| order.iter().filter(move |c| c.kind == kind);
+            of(Transition::Entering)
+                .next_back()
+                .into_iter()
+                .chain(of(Transition::Leaving).next())
+                .min_by(|a, b| along(a, b))
+                .copied()
+        })
+}
+
+/// Whether both contact curves lie on the supports of a piece between two neighbouring changes, `below` those up to
+/// the lower one and `above` those from the upper one on, in the order of u: on each side the last change below the
+/// place, if there is one, is one where the curve enters its support, and the first above it one where it leaves it.
+fn held_between(below: &[Change], above: &[Change]) -> bool {
+    (0..2).all(|side| {
+        let of_the_side = |c: &&Change| c.side == side;
+        below
+            .iter()
+            .rev()
+            .find(of_the_side)
+            .is_none_or(|c| c.kind == Transition::Entering)
+            && above
+                .iter()
+                .find(of_the_side)
+                .is_none_or(|c| c.kind == Transition::Leaving)
+    })
 }
 
 /// The open end of `piece` (0 at the start of its range, 1 at its end; see `ends`) at which a contact curve lies along
@@ -18427,7 +18481,9 @@ mod tests {
             beyond,
             uv_beyond: Vec2::ZERO,
         };
-        let first = |changes: &[Change]| first_change(changes).map(|c| (c.side, c.t));
+        // A piece that lies beside its edge over its whole range.
+        let over = (0.0, 60.0);
+        let first = |changes: &[Change]| first_change(changes, over, over).map(|c| (c.side, c.t));
         assert_eq!(first(&[]), None);
         // Both sides enter their supports going up: the supports hold above the higher, the lowest change is the
         // place where the other side lies beyond its support already.
@@ -18449,12 +18505,85 @@ mod tests {
             change(0, 20.0, Transition::Leaving),
         ];
         assert_eq!(first(&both), Some((1, 10.0)));
+        // The curve leaves its support beside the edge and comes back: the supports hold below 20 and above 40, the
+        // lower part is kept.
+        let twice = [
+            change(0, 40.0, Transition::Entering),
+            change(0, 20.0, Transition::Leaving),
+        ];
+        assert_eq!(first(&twice), Some((0, 20.0)));
+        // They hold from 10 to 20 as well as above 40: the lower part is kept, and since the curve comes back above it,
+        // the walk begins at its upper end.
+        let lower = [change(1, 10.0, Transition::Entering)];
+        assert_eq!(first(&[&lower[..], &twice].concat()), Some((0, 20.0)));
         // No part holds both supports: the lower of the highest entering and the lowest leaving.
         let crossed = [
             change(0, 20.0, Transition::Entering),
             change(1, 10.0, Transition::Leaving),
         ];
         assert_eq!(first(&crossed), Some((1, 10.0)));
+    }
+
+    #[test]
+    fn a_piece_keeps_the_part_beside_its_edge_where_a_contact_curve_comes_back_onto_its_support_beyond_the_end() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let beyond = world.body(body).faces().next().expect("a face").id();
+        let change = |side: usize, t: f64, kind: Transition| Change {
+            rolls_on: None,
+            comes_back: None,
+            side,
+            t,
+            kind,
+            beyond,
+            uv_beyond: Vec2::ZERO,
+        };
+        // The edge spans [0, 10], the piece reaches 20 beyond each end. Both contact curves leave their supports just
+        // inside an end, the first at 0.5 from it, and are back on them 12 beyond it: the piece keeps the part beside
+        // the edge at either end, the walk goes away from it.
+        let (range, beside) = ((-20.0, 30.0), (0.0, 10.0));
+        let first = |changes: &[Change]| first_change(changes, range, beside).map(|c| (c.side, c.t));
+        let below = [
+            change(1, -12.0, Transition::Leaving),
+            change(0, -10.0, Transition::Leaving),
+            change(0, -4.0, Transition::Entering),
+            change(1, 0.5, Transition::Entering),
+        ];
+        assert_eq!(first(&below), Some((1, 0.5)));
+        let above = [
+            change(1, 9.5, Transition::Leaving),
+            change(0, 14.0, Transition::Leaving),
+            change(0, 20.0, Transition::Entering),
+            change(1, 22.0, Transition::Entering),
+        ];
+        assert_eq!(first(&above), Some((1, 9.5)));
+        // At both ends: the curves come back above the part beside the edge, whose upper end begins.
+        assert_eq!(first(&[below, above].concat()), Some((1, 9.5)));
+        // A curve off its support beside the whole edge: the part nearest to the edge is kept, at its end towards it.
+        let off = [
+            change(0, -3.0, Transition::Leaving),
+            change(0, 11.0, Transition::Entering),
+        ];
+        assert_eq!(first(&off), Some((0, 11.0)));
+        // Of two parts beyond the lower end the upper one is nearer, beyond the upper end the lower one.
+        let far = [
+            change(0, -12.0, Transition::Leaving),
+            change(0, -9.0, Transition::Entering),
+            change(0, -5.0, Transition::Leaving),
+        ];
+        assert_eq!(first(&far), Some((0, -9.0)));
+        let far = [
+            change(0, 15.0, Transition::Entering),
+            change(0, 19.0, Transition::Leaving),
+            change(0, 22.0, Transition::Entering),
+        ];
+        assert_eq!(first(&far), Some((0, 19.0)));
+        // A part that ends at the end of the edge within the parameter resolution does not lie beside it.
+        let touching = [
+            change(0, 0.0, Transition::Leaving),
+            change(0, 6.0, Transition::Entering),
+        ];
+        assert_eq!(first(&touching), Some((0, 6.0)));
     }
 
     /// The parts of a range on which a contact curve of the round of the cube edge lies on its support, a face of the
