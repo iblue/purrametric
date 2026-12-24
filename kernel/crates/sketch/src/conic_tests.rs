@@ -623,6 +623,29 @@ fn between_fixed_ends(apex: Vec2, rho: f64) -> (Sketch, EntityId) {
 }
 
 #[test]
+fn a_conic_whose_corners_are_fixed_comes_to_a_point_by_its_fullness() {
+    // The fullness alone can change. The distance of the point changes unevenly with it, so that the closest solution
+    // may have the shoulder beyond the chord, where the same equation holds for the other part of the same curve.
+    for apex in [(-40.0, 20.0), (15.0, 30.0), (60.0, 8.0)] {
+        for rho in [0.1, 0.4, 0.8] {
+            // Each lies in all three triangles.
+            for (x, height) in [(18.0, 2.0), (18.0, 1.0), (18.0, 0.1), (30.0, 0.5), (8.0, 0.2)] {
+                let (mut s, id) = between_fixed_ends(Vec2::new(apex.0, apex.1), rho);
+                let corner = points(&s, id).apex;
+                fix(&mut s, corner);
+                let on = point(&mut s, x, height);
+                fix(&mut s, on);
+                constrain(&mut s, geometric(G::PointOnCurve { point: on, curve: id }));
+                let what = format!("{apex:?}, {rho}, ({x}, {height})");
+                let (after, _) = s.edit(&[]).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                let left = placed(&after, id).distance_from_whole(Vec3::new(x, height, 0.0));
+                assert!(left < 1e-7 && after.entity_curve(id).is_ok(), "{what}: {left}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_solve_that_would_leave_a_conic_without_a_curve_is_refused() {
     // Its apex is pulled down just before the start, where the conic turns back from its leg at once: a shoulder
     // between the chord and the apex is not enough for a curve.
