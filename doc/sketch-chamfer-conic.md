@@ -91,7 +91,7 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 
 **8. The shoulder goes with its triangle.** The solve moves every point as little as it can, and the equation of a conic keeps the shoulder on the median, not at a fraction of it. Moved by themselves, the ends and the apex would therefore change the fullness with every edit, and an apex that comes near the chord would pass the shoulder. So what is kept small for a shoulder is its way from its place in the triangle (`shoulder.rs`): the solutions are the same, the closest one is that with the fullness the conic had. Where something asks for another fullness (its dimension, a point the curve has to pass), the shoulder gives way and the triangle stays: a move of the shoulder weighs a thousandth of one of a corner.
 
-**9. It stays a conic of the same side.** In a solution a conic vanishes where one of the sides of its triangle does, where its apex comes to lie on the chord or on its other side, or where its shoulder leaves the way between the two. Such a solution is not taken if there is another ([sketch-solver.md](sketch-solver.md)).
+**9. It stays a conic of the same side.** In a solution a conic vanishes where one of the sides of its triangle does, where its apex comes to lie on the chord or on its other side, or where its shoulder leaves the way between the two. Such a solution is not taken if there is another ([sketch-solver.md](sketch-solver.md)). Where every one leaves the shoulder outside, the change is refused with `Degenerate` and the name of the conic, a step of a drag as well: four points that give no curve would fail at the next regeneration.
 
 ### What the sketch does with it
 
@@ -108,7 +108,7 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 | `Midpoint` | refused | the middle by length has no closed form; as for the arc of an ellipse |
 | `Rho` | yes | principle 3 |
 | radius, equal radius, concentric, arc angle | refused | it has none |
-| split, trim | yes | principle 5; two pieces that meet stay tangent there; `Rho` measures the extent of the original and goes, as `ArcAngle` does |
+| split, trim | yes | principle 5; two pieces that meet stay tangent there; `Rho` measures the extent of the original and goes, as `ArcAngle` does. A cut that would leave a piece without a curve, a few micrometres that are straight within the resolution, is refused with `Degenerate`, as of an arc |
 | extend | refused | as for ellipses and splines; only lines and arcs grow |
 | fillet, chamfer at its end | refused | corners of lines and arcs, of lines |
 | Offset | yes | a derivation, as of a spline |
@@ -123,9 +123,10 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 |---|---|
 | its points are linked to the model, and the model moves them | the conic goes along with its fullness, also where the chord passes the place the apex had: the solution is followed from where the model held the points before |
 | the model draws the point of its shoulder out of the triangle | the triangle comes along; it does not turn over |
+| one of its points is merged into a point far away, e.g. the shoulder into a vertex of the model | the conic goes there with its other points, on the side of the chord it had |
 | the image of a mirror | a conic with its own legs, held by its four points; mirrored again with its legs selected, nothing comes twice |
 | the instances of a pattern | conics with legs of their own; a `Rho` on any of them holds all, and a second one of another value is refused (`Overconstrained`) |
-| a piece is trimmed off, and something held the apex or the shoulder that is cut off | a point that did not lie on the curve is not put on the piece: its relations go, unless another entity or the model holds the point. What held an end or a point of the curve stays as `PointOnCurve`, as for an arc |
+| a piece is trimmed off, and something held the apex or the shoulder that is cut off | a point that did not lie on the curve is not put on the piece: its relations go, unless another entity or the model holds the point. What held an end or a point of the curve stays as `PointOnCurve`, as for an arc, unless the piece is so short that its points do not say any more how the conic runs there: of one of 14 micrometres the start of the whole, 64 mm away, lay 8 mm beside the curve through its points |
 | its fullness is changed from one end of the range to the other | the triangle stays, and so does the side of the chord it lies on |
 | the last click takes a point of the sketch | the conic passes through it, by `PointOnCurve`, as an arc by three points and a circle do; the corners stay within a thousandth of the size |
 | places offered in the view | its four points, and its intersections with other curves; no middle and no centre, for which there is no relation |
