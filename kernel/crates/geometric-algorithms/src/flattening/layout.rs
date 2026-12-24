@@ -443,10 +443,10 @@ fn tree_path(
 
 /// The turns the ways around agree on: none if every motion comes back within [`LINEAR_RESOLUTION`] over `extent`;
 /// otherwise R from the first that does not, directed so that the way around sets out from the origin towards +x
-/// (towards +y where it sets out across x), and every other one R, R⁻¹ or the identity. The way that gives R runs across
-/// the layout from one side of where it closes to the other: about the centre of a rotation, the layout spans the angle
-/// of R from where that way starts, and its angles unroll about the middle of that span. The middle of the turns is the
-/// angle of the origin, unrolled there.
+/// (towards +y where it sets out across x), and every other one R, R⁻¹ or the identity. The way that gives R runs
+/// across the layout from one side of where it closes to the other: about the centre of a rotation, the layout spans
+/// the angle of R from where that way starts, and its angles unroll about the middle of that span. The middle of the
+/// turns is the angle of the origin, unrolled there.
 ///
 /// # Returns
 /// The turns; per way the power of R its motion is: 1, −1 or 0; and the angle about which the angles of the layout

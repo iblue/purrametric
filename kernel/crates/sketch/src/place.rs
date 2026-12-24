@@ -239,8 +239,8 @@ impl Sketch {
     /// every point that has a place on the Faces of the last solve carried to its place on `faces` with the taken
     /// curves between them (module doc), as the start value of the next solve, which the caller runs with the
     /// derivations brought up to date. A point whose place lies where the point does, within [`LINEAR_RESOLUTION`],
-    /// stays as it is: every one where the Faces did not change. The step of a pattern is carried by its start and keeps
-    /// its direction and its length ([`Sketch::lay_out_steps`]).
+    /// stays as it is: every one where the Faces did not change. The step of a pattern is carried by its start and
+    /// keeps its direction and its length ([`Sketch::lay_out_steps`]).
     ///
     /// # Preconditions
     /// The sketch is a Surface Sketch; `frame` is right-handed.

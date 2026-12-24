@@ -117,8 +117,8 @@ impl Derived {
     /// text also gives this error.
     ///
     /// # Cost
-    /// O(entities · (points + `beside`)) for the chains, the keys and the areas, an intersection per inner corner, a fit
-    /// per general Curve, and per area beside a curve a projection onto it and its length.
+    /// O(entities · (points + `beside`)) for the chains, the keys and the areas, an intersection per inner corner, a
+    /// fit per general Curve, and per area beside a curve a projection onto it and its length.
     ///
     /// # Examples
     /// ```

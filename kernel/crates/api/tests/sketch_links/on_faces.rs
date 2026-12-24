@@ -65,7 +65,8 @@ pub fn on_column(n: &[f64], angle: f64, height: f64) -> Vec3 {
     Vec3::new(n[0] + n[2] * cos(angle), n[1] + n[2] * sin(angle), height)
 }
 
-/// The angles at which the plane across the y axis at `y` cuts the column: the one at the seam, and the one away from it.
+/// The angles at which the plane across the y axis at `y` cuts the column: the one at the seam, and the one away from
+/// it.
 fn across(n: &[f64], y: f64) -> [f64; 2] {
     let angle = asin((y - n[1]) / n[2]);
     [angle, PI - angle]
@@ -88,8 +89,8 @@ fn rolled<const K: usize>(n: &[f64], ends: impl Fn(&[f64]) -> [(f64, f64); 2]) -
     segment(a, b)
 }
 
-/// A column with a slot across its top, which leaves an edge at the seam of its mantle and one opposite; its numbers are
-/// the two coordinates of its axis, its radius and its height.
+/// A column with a slot across its top, which leaves an edge at the seam of its mantle and one opposite; its numbers
+/// are the two coordinates of its axis, its radius and its height.
 pub fn slotted_column<const K: usize>() -> Scene {
     Scene {
         name: ["slotted column", "slotted column, its slot across the end of the turn"][K],
@@ -279,8 +280,8 @@ pub fn drafted(bench: &mut Bench, extrude: &Name, draft: Option<Draft>) {
         .replace(at, Feature::Extrude(feature.with_drafts(draft, None)));
 }
 
-/// The three walls at the round corner of the block, joined smoothly: the sketch has its origin on the first, the one on
-/// the right.
+/// The three walls at the round corner of the block, joined smoothly: the sketch has its origin on the first, the one
+/// on the right.
 pub fn three_walls() -> Scene {
     /// Where the walls begin and end along the outline, from the origin.
     fn joints(n: &[f64]) -> [f64; 4] {

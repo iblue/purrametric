@@ -8,9 +8,9 @@
 //! loop on one side of the point runs one way along the period, the loop on the other side the other way). A patch
 //! against its surface has its loops the other way around in the parameter plane, so its points count −1.
 //!
-//! The crossings are decided exactly, half open at the vertices, which counts each loop once where it is closed exactly.
-//! The last lane of a loop ends where the first starts only up to rounding, one that winds a period away: the way from
-//! the one to the other belongs to the loop, and is counted like a segment of it.
+//! The crossings are decided exactly, half open at the vertices, which counts each loop once where it is closed
+//! exactly. The last lane of a loop ends where the first starts only up to rounding, one that winds a period away: the
+//! way from the one to the other belongs to the loop, and is counted like a segment of it.
 //!
 //! Boxes are told by the region near a box that holds them ([`RegionNear`]): the segments of the loops that meet it,
 //! for whether the boundary passes through a box, and the closed polygons of the region clipped to it, whose winding
@@ -336,8 +336,8 @@ impl PatchRegion {
         let shift = Vec2::ZERO.with_component(axis, period);
         let seen = [q - shift, q, q + shift];
         let along: i32 = seen.iter().map(|&point| count_at(point)).sum();
-        // The end of a copy is the start of the next one the way the loop winds. Both are taken relative to the point as
-        // their own copy sees it, a difference whose sign is that of the comparison the segments are counted by.
+        // The end of a copy is the start of the next one the way the loop winds. Both are taken relative to the point
+        // as their own copy sees it, a difference whose sign is that of the comparison the segments are counted by.
         let between = |polyline: &Vec<Vec2>| -> i32 {
             let (first, last) = (polyline[0], polyline[polyline.len() - 1]);
             let pairs: &[(usize, usize)] = match turns_of(polyline, self.periods).cmp(&0) {
@@ -671,9 +671,9 @@ mod tests {
 
     #[test]
     fn a_loop_that_closes_up_to_rounding_is_crossed_once_beside_its_start() {
-        // A rectangle whose loop starts inside its lower side, and a band whose upper loop has a notch and starts beside
-        // it: the end of the loop misses its start by some rounding either way. Straight below and above the start, and a
-        // period from it, what lies on the patch and what lies beyond it is told as everywhere else.
+        // A rectangle whose loop starts inside its lower side, and a band whose upper loop has a notch and starts
+        // beside it: the end of the loop misses its start by some rounding either way. Straight below and above the
+        // start, and a period from it, what lies on the patch and what lies beyond it is told as everywhere else.
         let steps = [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0].map(|ulps| ulps * f64::EPSILON);
         for gap in steps {
             let start = Vec2::new(0.3, 0.0);

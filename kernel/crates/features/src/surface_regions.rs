@@ -21,10 +21,11 @@
 //!    other turns become one vertex. Two pieces of an edge that meet across a join end at the same point of its Edge.
 //!    Pieces that meet at the cut of turns about a point, of one edge or at a node on it, are linked only where they
 //!    come from the same side of it, since the image jumps there. A group keeps the Vertex of the Faces among its
-//!    members, or is a new one where an Edge ends there; every Edge is split where a piece crosses it. The one piece of a closed curve without nodes that crosses no Edge has no start where its Curve and its curve
-//!    in the parameter plane repeat over its range: it is a ring Edge, and its ends are no Vertex. Where they do not
-//!    (the piece starts on a pole, across which the parameters jump), its two ends are one group, and its Edge runs
-//!    from that Vertex around to it.
+//!    members, or is a new one where an Edge ends there; every Edge is split where a piece crosses it. The one piece of
+//!    a closed curve without nodes that crosses no Edge has no start where its Curve and its curve in the parameter
+//!    plane repeat over its range: it is a ring Edge, and its ends are no Vertex. Where they do not (the piece starts
+//!    on a pole, across which the parameters jump), its two ends are one group, and its Edge runs from that Vertex
+//!    around to it.
 //! 3. **Edges.** Every piece that lies on no lane is a new Edge on its Face, its Curve the analytic one of its curve in
 //!    the parameter plane wherever one exists ([`PCurve::lane_on`]); pieces of several edges lying on each other on the
 //!    Faces (a curve and the copy of another on another turn) are one Edge. A piece that lies on the image of a lane

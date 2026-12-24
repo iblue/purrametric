@@ -69,8 +69,8 @@ const FACES: [(Token, usize); 6] = [
     (Token::End, 0),
 ];
 
-/// The block with a sketch that has the edges of two of its faces and their offset outward by [`MOVED`], in a plane from
-/// which every edge of the block is seen on its own; its name and the corners of the two faces in it.
+/// The block with a sketch that has the edges of two of its faces and their offset outward by [`MOVED`], in a plane
+/// from which every edge of the block is seen on its own; its name and the corners of the two faces in it.
 fn outline(taken: [usize; 2]) -> (Model, Name, [Vec<Vec3>; 2]) {
     let scene = block();
     let mut model = (scene.build)(scene.start);
@@ -135,8 +135,8 @@ fn moved(s: &SketchContent, distance: f64) -> Vec<Moved> {
     lines("Offset 1 · ").into_iter().map(beside).collect()
 }
 
-/// The names of the lines of `now` that lie on the other side of their edge than in `first`; an edge that is new or gone
-/// has no other side.
+/// The names of the lines of `now` that lie on the other side of their edge than in `first`; an edge that is new or
+/// gone has no other side.
 fn turned_over(first: &[Moved], now: &[Moved]) -> Vec<String> {
     let turned = now.iter().filter(|m| {
         let had = first.iter().find(|f| f.name == m.name);
@@ -236,7 +236,8 @@ fn an_offset_of_a_file_from_before_the_rule_keeps_the_side_it_had() {
             "the file says which rule the offset follows"
         );
         let mut opened = Bench::opened(&new.replace(RULE, ""));
-        // To the left of its order the outline can go into a face that is too narrow for it: no part has such an offset.
+        // To the left of its order the outline can go into a face that is too narrow for it: no part has such an
+        // offset.
         if opened.update().is_err() {
             continue;
         }

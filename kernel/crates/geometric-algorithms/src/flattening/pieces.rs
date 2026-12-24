@@ -488,9 +488,9 @@ impl Flattening {
         self.joins[j].sides.into_iter().find(|side| side.0 == f)
     }
 
-    /// The crossing of an edge among `lanes`, met at one point of the flat, on patch `f` at the parameters `uv`: the one
-    /// whose lane belongs to `f`, or, for a lane of a join whose other side belongs to `f`, that other side at the same
-    /// parameter of the edge. Of several the nearest to the point of the surface at `uv`, those within
+    /// The crossing of an edge among `lanes`, met at one point of the flat, on patch `f` at the parameters `uv`: the
+    /// one whose lane belongs to `f`, or, for a lane of a join whose other side belongs to `f`, that other side at the
+    /// same parameter of the edge. Of several the nearest to the point of the surface at `uv`, those within
     /// [`CUT_TOLERANCE`] of the nearest being at one place, of which the first is taken, a lane of `f` before the other
     /// side of one.
     ///

@@ -54,8 +54,8 @@
 //! offset is the offset of what Convert yields, in the flat, and keeps nothing. Intersection and Silhouette need a
 //! plane in space and are refused with `PlanarOnly`.
 //!
-//! **Offset**: the offset of what `Convert` yields ([`Derived::offset`]). It moves an open chain away from the faces and
-//! regions it was taken by, so the yield comes with the direction into each of them along its curves
+//! **Offset**: the offset of what `Convert` yields ([`Derived::offset`]). It moves an open chain away from the faces
+//! and regions it was taken by, so the yield comes with the direction into each of them along its curves
 //! ([`State::areas_beside`]).
 //!
 //! **Pieces.** A curve that comes as several pieces (the image of a curve of a Surface Sketch across the Edges of its
@@ -1108,8 +1108,8 @@ impl State {
         }
     }
 
-    /// What a derivation yields laid into `target` ([`State::derived`]), with the wholes of the objects `in_use`, by the
-    /// names the sketch knows them by and sorted ([`State::derived_for`]).
+    /// What a derivation yields laid into `target` ([`State::derived`]), with the wholes of the objects `in_use`, by
+    /// the names the sketch knows them by and sorted ([`State::derived_for`]).
     fn derived_into(
         &self,
         kind: DerivationKind,
@@ -1189,8 +1189,8 @@ impl State {
     }
 
     /// The faces and regions among `hits` along the curves that `Convert` takes from them for a sketch in `frame`, in
-    /// the plane of the sketch, numbered by their places in `hits` ([`Derived::offset`]): per curve of a region, and per
-    /// lane of a face along an Edge (two where the face lies on both sides of it, as at a seam), the middle of the
+    /// the plane of the sketch, numbered by their places in `hits` ([`Derived::offset`]): per curve of a region, and
+    /// per lane of a face along an Edge (two where the face lies on both sides of it, as at a seam), the middle of the
     /// curve and the direction into the area there. An Edge, an entity and a construction curve among `hits` bound no
     /// area.
     ///

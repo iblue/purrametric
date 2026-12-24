@@ -9,10 +9,11 @@
 //! faces, and moved by the rigid motion M_f. Its inverse Ψ_f takes a point of the plane back to the parameters.
 //!
 //! **The layout.** The patch of the origin is moved so that the origin goes to (0, 0) and the direction of S_u there to
-//! +x. The origin may lie beyond its patch, where a closed form of the development goes on; a computed one ends with the
-//! box of its patch and is continued from the nearest place of the box by its derivatives there. The others are laid out across the joins of a spanning tree, breadth first from the origin: the motion that
-//! takes the points of the join on the new patch onto those on the placed one. A join that does not fit within the sum
-//! of the tolerances of the two sides means that the two developments of its edge differ.
+//! +x. The origin may lie beyond its patch, where a closed form of the development goes on; a computed one ends with
+//! the box of its patch and is continued from the nearest place of the box by its derivatives there. The others are
+//! laid out across the joins of a spanning tree, breadth first from the origin: the motion that takes the points of the
+//! join on the new patch onto those on the placed one. A join that does not fit within the sum of the tolerances of the
+//! two sides means that the two developments of its edge differ.
 //!
 //! **Going around.** Every way around the patches gives a motion: a join outside the tree compares the placement its
 //! patch has with the one the join would give it, and a patch that winds around its surface compares its development

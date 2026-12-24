@@ -833,8 +833,8 @@ fn derivation_edit(
 }
 
 /// What a derivation of `kind` from `sources` yields in the plane of the sketch now, in the flat of a Surface Sketch
-/// where the sketch has it already ([`State::derived_for`]); `derivation` is the one of the sketch it is, none for a new
-/// one.
+/// where the sketch has it already ([`State::derived_for`]); `derivation` is the one of the sketch it is, none for a
+/// new one.
 ///
 /// # Errors
 /// [`Refusal::Reference`] if a source cannot be resolved or is of a kind the derivation does not take;

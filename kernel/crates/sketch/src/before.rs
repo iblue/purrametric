@@ -3,8 +3,8 @@
 //! Both are the same but for a Surface Sketch whose Faces changed. Its points are carried to the Faces as they are now,
 //! each by its own place ([`Sketch::laid_on`]), and that keeps where a point lies but not always which of two points of
 //! different Faces lies farther along: on Faces that became shorter, one that stood behind an Edge may come to stand
-//! before it. So the sides are asked of the sketch as it was solved, in the flat of the Faces as they were, where all of
-//! it lies as it was; and the places of the sketch as it is laid, in the flat in which the solve runs.
+//! before it. So the sides are asked of the sketch as it was solved, in the flat of the Faces as they were, where all
+//! of it lies as it was; and the places of the sketch as it is laid, in the flat in which the solve runs.
 
 use crate::sketch::Sketch;
 

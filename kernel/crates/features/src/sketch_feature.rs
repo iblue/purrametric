@@ -346,8 +346,9 @@ pub(crate) fn solved_entry(
 }
 
 /// What every live derivation of `sketch` yields now from the input of `ctx`, in the plane of `frame`, in the order of
-/// [`Sketch::live_derivations`], with the wholes of what the sketch uses that is in pieces now, and what it has on Faces
-/// on the turn it has it on ([`State::derived_for`]); the boundary from the Faces `faces`. The sources are the references of the feature from `first` on.
+/// [`Sketch::live_derivations`], with the wholes of what the sketch uses that is in pieces now, and what it has on
+/// Faces on the turn it has it on ([`State::derived_for`]); the boundary from the Faces `faces`. The sources are the
+/// references of the feature from `first` on.
 fn derive(
     ctx: &mut Regeneration<'_>,
     sketch: &Sketch,
