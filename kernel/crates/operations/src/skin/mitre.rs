@@ -137,6 +137,8 @@ pub(super) enum Joint {
     /// the one across goes on beyond the plane.
     InPlane {
         point: Vec3,
+        /// The parameter of the tip on that image.
+        at: f64,
         /// The plane across the edge that is cut; its normal points away from that edge.
         across: Plane,
     },
@@ -183,8 +185,13 @@ enum Beyond {
     Stops,
     /// It goes on from its image of the vertex; between that and the tip the plane cuts it.
     GoesOn,
-    /// It ends in the plane at its other edge, of this index in the fan, and the face across goes on with its normal.
-    HandsOn(usize),
+    /// It ends in the plane at its other edge, and the face across that goes on with its normal.
+    HandsOn {
+        /// The index of that edge in the fan.
+        next: usize,
+        /// The parameter of the tip on its image.
+        at: f64,
+    },
     /// Neither: its other edge at the vertex leans out of the plane into it.
     Leans,
 }
@@ -358,13 +365,14 @@ pub(super) fn rim_ends<'w>(
             // The edge between two faces with one normal, seen from either.
             let across_it = &corners[next + side];
             let sides = [(lane, side == 0), ([across_it.out, across_it.into][side], side == 1)];
-            let holds = |(lane, entering): (LaneRef<'_>, bool)| {
+            let within = |(lane, entering): (LaneRef<'_>, bool)| {
                 let of = &moving[index[&lane.face().id()]];
-                let found = way_to(node, (lane, entering), of, across, tip);
-                found.is_some_and(|Flat { at, runs_on }| !runs_on && is_past_end(lane, !entering, at) == Some(false))
+                let Flat { at, runs_on } = way_to(node, (lane, entering), of, across, tip)?;
+                (!runs_on && is_past_end(lane, !entering, at) == Some(false)).then_some(at)
             };
-            if sides.into_iter().all(holds) {
-                return Beyond::HandsOn(next);
+            // Both faces lift the edge at the same parameters.
+            if let [Some(at), Some(_)] = sides.map(within) {
+                return Beyond::HandsOn { next, at };
             }
         }
         let of = &moving[index[&corner.face]];
@@ -374,7 +382,7 @@ pub(super) fn rim_ends<'w>(
             Beyond::Leans
         }
     };
-    let mut handed: Vec<(usize, Vec3, Plane)> = Vec::new();
+    let mut handed: Vec<(usize, Joint)> = Vec::new();
     for (k, joint) in joints.iter().enumerate() {
         let Joint::Tip { point: tip, across, .. } = joint else {
             continue;
@@ -384,24 +392,30 @@ pub(super) fn rim_ends<'w>(
         }
         let ends = [0, 1].map(|side| match beyond(k, side, *tip, across) {
             // The face across the edge the plane runs along goes on, or the wall ends beside a side that leans.
-            Beyond::HandsOn(next) => match beyond(next, side, *tip, across) {
-                Beyond::GoesOn => Beyond::HandsOn(next),
-                Beyond::Stops | Beyond::HandsOn(_) | Beyond::Leans => Beyond::Leans,
+            hands_on @ Beyond::HandsOn { next, .. } => match beyond(next, side, *tip, across) {
+                Beyond::GoesOn => hands_on,
+                Beyond::Stops | Beyond::HandsOn { .. } | Beyond::Leans => Beyond::Leans,
             },
             end => end,
         });
         match ends {
             [Beyond::Stops, Beyond::Stops | Beyond::GoesOn] | [Beyond::GoesOn, Beyond::Stops] => {}
-            [Beyond::Stops, Beyond::HandsOn(next)] | [Beyond::HandsOn(next), Beyond::Stops] => {
-                handed.push((next, *tip, *across));
+            [Beyond::Stops, Beyond::HandsOn { next, at }] | [Beyond::HandsOn { next, at }, Beyond::Stops] => {
+                let (point, across) = (*tip, *across);
+                handed.push((next, Joint::InPlane { point, at, across }));
             }
             [Beyond::Leans, _]
             | [_, Beyond::Leans]
-            | [Beyond::GoesOn | Beyond::HandsOn(_), Beyond::GoesOn | Beyond::HandsOn(_)] => return Ends::Overlapping,
+            | [
+                Beyond::GoesOn | Beyond::HandsOn { .. },
+                Beyond::GoesOn | Beyond::HandsOn { .. },
+            ] => {
+                return Ends::Overlapping;
+            }
         }
     }
-    for (k, point, across) in handed {
-        joints[k] = Joint::InPlane { point, across };
+    for (k, joint) in handed {
+        joints[k] = joint;
     }
     let flat = [(beside[0], joints.first()), (beside[1], joints.last())].map(|(found, joint)| {
         let Flat { at, runs_on } = found?;
@@ -852,7 +866,8 @@ pub(super) fn mitred_plan(
     for (i, joint) in ends.joints.iter().enumerate() {
         let key = corners[i].ends(steps, gaps)[1];
         match joint {
-            Joint::Tip { point, .. } | Joint::InPlane { point, .. } => end_at(key, *point, None)?,
+            Joint::Tip { point, .. } => end_at(key, *point, None)?,
+            Joint::InPlane { point, at, .. } => end_at(key, *point, Some(*at))?,
             Joint::Shared => end_at(key, ends.images[i], edges[&key.0].own_end(key.1))?,
         }
     }
