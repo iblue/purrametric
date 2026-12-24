@@ -178,14 +178,12 @@ pub(super) fn corner_images(
     corners
         .iter()
         .map(|corner| {
-            let edge = corner.into.edge();
-            let t = [edge.t0(), edge.t1()][own_end(corner.into, true)];
             let at = corner
                 .into
                 .end_vertex()
                 .expect("a corner at a node has a lane that ends at a vertex of the node")
                 .point();
-            let uv = corner.into.pcurve().eval(t);
+            let uv = corner.place();
             let face = &moving[index[&corner.face]];
             (at + face.displacement(uv), face.moves(uv))
         })

@@ -2,8 +2,11 @@
 //! a lane may be that of another edge, drawn into it or taken the place of; every question for the lanes of a new edge,
 //! for the end at which a lane meets a vertex, and for the corners of the faces at a node is answered here.
 
-use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, LaneRef, LoopId, VertexId, VertexRef, World};
 use std::collections::{BTreeMap, BTreeSet};
+
+use pm_geometry::PCurveEval;
+use pm_numerics::Vec2;
+use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, LaneRef, LoopId, VertexId, VertexRef, World};
 
 use super::gap::{Gaps, Node};
 use super::plan::Image;
@@ -89,6 +92,14 @@ pub(super) struct Corner<'w> {
 }
 
 impl Corner<'_> {
+    /// The parameters of the vertex on the face, at the end of the lane that arrives.
+    pub(super) fn place(&self) -> Vec2 {
+        let edge = self.into.edge();
+        self.into
+            .pcurve()
+            .eval([edge.t0(), edge.t1()][own_end(self.into, true)])
+    }
+
     /// The image ends joined by the corner, in the order the lanes run through it.
     pub(super) fn ends(&self, steps: &BTreeSet<EdgeId>, gaps: &Gaps) -> [(Image, usize); 2] {
         [

@@ -896,7 +896,8 @@ pub(super) fn mitred_plan(
             let offset = &faces[index[&corner.face]].1;
             let plane = Surface::Plane(*across);
             let everywhere = whole_domain(&plane);
-            let section = section_between(offset, &plane, everywhere, points[a].0, points[b].0, tol).ok_or(splits)?;
+            let joined = [points[a].0, points[b].0];
+            let section = section_between((offset, corner.place()), &plane, everywhere, joined, tol).ok_or(splits)?;
             new.push(CornerPlan {
                 ends: if section.reversed { [b, a] } else { [a, b] },
                 curve: section.curve,

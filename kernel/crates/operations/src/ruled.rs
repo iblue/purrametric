@@ -292,13 +292,42 @@ fn candidate(
 /// where it has none. In a plane only a curve with a closed form there has one, and a curve on another surface that is
 /// straight at its parameter within the linear resolution (the image of a ruling).
 pub(crate) fn on_side(surface: &Surface, curve: &Curve, (t0, t1): (f64, f64), closed: bool) -> Option<(PCurve, f64)> {
+    placed(surface, curve, (t0, t1), || {
+        curve.pcurve_on(surface, t0, t1, closed).ok()
+    })
+}
+
+/// [`on_side`] over an open range from a place of the surface that is known: its first point is sought from the
+/// parameters `near` of a place beside it.
+///
+/// # Cost
+/// That of [`GeometricAlgorithmsCurve::pcurve_on_from`] where the curve has no closed form in the surface.
+pub(crate) fn on_side_from(
+    surface: &Surface,
+    curve: &Curve,
+    (t0, t1): (f64, f64),
+    near: Vec2,
+) -> Option<(PCurve, f64)> {
+    placed(surface, curve, (t0, t1), || {
+        curve.pcurve_on_from(surface, t0, t1, near).ok()
+    })
+}
+
+/// The curve of `curve` over [t0, t1] in a plane as [`on_side`] tells, in another surface the one `fitted` gives, and
+/// how far the curve lies from it.
+fn placed(
+    surface: &Surface,
+    curve: &Curve,
+    (t0, t1): (f64, f64),
+    fitted: impl FnOnce() -> Option<(PCurve, f64)>,
+) -> Option<(PCurve, f64)> {
     let pcurve = match (surface, curve) {
         (Surface::Plane(plane), Curve::Surface(_)) => {
             let ends = [t0, t1].map(|t| plane.frame().local(curve.eval(t)).xy());
             return straight_on(surface, curve, (t0, t1), ends, LINEAR_RESOLUTION);
         }
         (Surface::Plane(plane), _) => curve.in_plane(plane, t0, t1)?.0,
-        _ => curve.pcurve_on(surface, t0, t1, closed).ok()?.0,
+        _ => fitted()?.0,
     };
     let off = curve.deviation_on_surface(surface, &pcurve, t0, t1);
     Some((pcurve, off))

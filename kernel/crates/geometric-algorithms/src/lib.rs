@@ -418,6 +418,55 @@ pub trait GeometricAlgorithmsCurve {
     /// turns fast, and the fit: a few rounds of least squares with the inverse at twice as many places per span.
     fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError>;
 
+    /// The curve in the parameter plane of `surface` as [`GeometricAlgorithmsCurve::pcurve_on`] gives it over an open
+    /// range, begun at a place that is known: the point at `t0` is sought from `near` instead of over the whole surface.
+    /// A periodic coordinate begins in the turn nearest to `near`.
+    ///
+    /// # Parameters
+    /// - `surface`: the surface the curve lies on.
+    /// - `t0`: the start of the range of the curve.
+    /// - `t1`: the end of that range.
+    /// - `near`: the (u, v) of a place of the surface near the point at `t0`, such as that of a vertex the curve
+    ///   begins at or beside.
+    ///
+    /// # Returns
+    /// The curve with the parameter of this one, and the largest deviation of the fit in mm.
+    ///
+    /// # Preconditions
+    /// Those of [`GeometricAlgorithmsCurve::pcurve_on`]; the nearest point of the surface to the point at `t0` is the
+    /// one Newton reaches from `near`.
+    ///
+    /// # Errors
+    /// Those of [`GeometricAlgorithmsCurve::pcurve_on`].
+    ///
+    /// # Cost
+    /// That of [`GeometricAlgorithmsCurve::pcurve_on`] without the search for the first point, which on a surface
+    /// without an inverse in closed form asks the boxes of all its span areas. Only where Newton does not converge from
+    /// `near` the surface is searched all the same.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, Cylinder, Frame, Line, PCurveEval, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use std::f64::consts::TAU;
+    ///
+    /// // A ruling of a cylinder about z at u = 0, begun at a place in its second turn.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let around = Surface::Cylinder(Cylinder::new(frame, 2.0));
+    /// let ruling = Curve::Line(Line::new(Vec3::new(2.0, 0.0, 0.0), Vec3::Z));
+    /// let near = Vec2::new(TAU + 0.1, 0.0);
+    /// let (on_it, deviation) = ruling.pcurve_on_from(&around, 0.0, 5.0, near).expect("it lies on the cylinder");
+    /// assert!((on_it.eval(5.0) - Vec2::new(TAU, 5.0)).length() < 1e-9 && deviation < 1e-9);
+    /// ```
+    fn pcurve_on_from(
+        &self,
+        surface: &Surface,
+        t0: f64,
+        t1: f64,
+        near: Vec2,
+    ) -> Result<(PCurve, f64), IntersectionError>;
+
     /// The curve over [t0, t1] as a cubic NURBS curve with the same parameter, fitted until it lies within
     /// [`pm_numerics::FIT_ACCURACY`] of the curve in space ([`pm_geometry::Nurbs::fit`]); with `closed` periodic over
     /// the range ([`pm_geometry::Nurbs::fit_closed`]). With the largest deviation measured. For a curve that has no
@@ -2914,6 +2963,16 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError> {
         create::pcurve_on(self, surface, t0, t1, closed)
+    }
+
+    fn pcurve_on_from(
+        &self,
+        surface: &Surface,
+        t0: f64,
+        t1: f64,
+        near: Vec2,
+    ) -> Result<(PCurve, f64), IntersectionError> {
+        create::pcurve_on_from(self, surface, (t0, t1), near)
     }
 
     fn fitted(&self, t0: f64, t1: f64, closed: bool) -> Result<(NurbsCurve, f64), IntersectionError> {
