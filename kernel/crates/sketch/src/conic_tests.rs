@@ -611,6 +611,39 @@ fn a_conic_keeps_its_fullness_where_nothing_holds_it() {
     }
 }
 
+/// A conic from (0, 0) to (40, 0), its ends fixed.
+fn between_fixed_ends(apex: Vec2, rho: f64) -> (Sketch, EntityId) {
+    let mut s = empty();
+    let id = conic(&mut s, Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), apex, rho);
+    let of = points(&s, id);
+    for end in [of.start, of.end] {
+        fix(&mut s, end);
+    }
+    (s, id)
+}
+
+#[test]
+fn a_solve_that_would_leave_a_conic_without_a_curve_is_refused() {
+    // Its apex is pulled down just before the start, where the conic turns back from its leg at once: a shoulder
+    // between the chord and the apex is not enough for a curve.
+    let refused = [3.0, 1.0, 0.1, 0.01, 1e-3].map(|height| {
+        let (s, id) = between_fixed_ends(Vec2::new(15.0, 30.0), 0.02);
+        let s = solved(&s);
+        let apex = s.point(points(&s, id).apex).name.clone();
+        match s.drag(&apex, Vec3::new(-0.5, height, 0.0)) {
+            Ok(after) => {
+                assert!(after.entity_curve(id).is_ok(), "{height}: {:?}", placed(&after, id));
+                false
+            }
+            Err(refusal) => {
+                assert_eq!(refusal, SketchError::Degenerate(s.entity(id).name.clone()), "{height}");
+                true
+            }
+        }
+    });
+    assert_eq!((refused[0], refused[4]), (false, true));
+}
+
 #[test]
 fn a_conic_that_has_to_turn_from_a_right_angle_keeps_its_fullness() {
     // At a right angle nothing tells the side to turn to: the way is sought from a place beside the start, where every

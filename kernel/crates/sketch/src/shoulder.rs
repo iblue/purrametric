@@ -351,16 +351,20 @@ impl Sketch {
         overturned.map(|(id, ..)| id).collect()
     }
 
-    /// The first conic that is none, as its shoulder does not lie between the chord and the apex, though it was one in
-    /// `before` or is new since. Without images and without those the model holds.
+    /// The first conic whose points give no curve ([`ConicEntity::has_curve`]), e.g. as its shoulder does not lie
+    /// between the chord and the apex, though they did in `before` or it is new since. Without images and without those
+    /// the model holds.
     ///
     /// # Cost
-    /// O(entities).
+    /// O(entities), and the curve of every conic.
     pub(crate) fn lost_conic(&self, before: &Sketch) -> Option<EntityId> {
-        let lost = self.own_conics().find(|(id, conic)| {
-            let was_none = before.try_entity(*id).is_some() && before.conic_as_it_was(*id).is_none();
-            !conic.has_shoulder_between() && !was_none
-        });
+        let was_none = |id: EntityId| match before.try_entity(id).map(|e| &e.geometry) {
+            Some(EntityGeometry::Conic(was)) => !was.map(|&p| before.point(p).position).has_curve(),
+            _ => false,
+        };
+        let lost = self
+            .own_conics()
+            .find(|(id, conic)| !conic.has_curve() && !was_none(*id));
         lost.map(|(id, _)| id)
     }
 

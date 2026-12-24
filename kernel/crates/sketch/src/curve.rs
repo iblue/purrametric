@@ -234,7 +234,9 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
 /// # Errors
 /// [`Degenerate`] where two corners of its triangle lie within the linear resolution of each other, the three on a
 /// straight line ([`arc_normal`]), or the shoulder not between the chord and the apex
-/// ([`ConicEntity::has_shoulder_between`]): there the curve is not told from its chord or from its legs.
+/// ([`ConicEntity::has_shoulder_between`]): there the curve is not told from its chord or from its legs. Also where it
+/// turns by more than about a right angle within a thousandth of its parameter, so that it is not proven regular
+/// ([`NurbsCurve::conic`]): with an apex beyond an end, a triangle close to flat or a fullness close to 0.
 fn conic_curve(conic: &ConicEntity<Vec3>) -> Result<PlacedCurve, Degenerate> {
     let &ConicEntity { start, end, apex, .. } = conic;
     let meets = |a: Vec3, b: Vec3| a.coincides(b, LINEAR_RESOLUTION);
@@ -252,6 +254,16 @@ fn conic_curve(conic: &ConicEntity<Vec3>) -> Result<PlacedCurve, Degenerate> {
         t1: 1.0,
         closed: false,
     })
+}
+
+impl ConicEntity<Vec3> {
+    /// Whether the places of its points give the conic a curve, by the table of the module.
+    ///
+    /// # Cost
+    /// That of the curve.
+    pub(crate) fn has_curve(&self) -> bool {
+        conic_curve(self).is_ok()
+    }
 }
 
 /// The parameters at the fit points of a spline that lie at the given positions: its own nodes, or the centripetal ones;

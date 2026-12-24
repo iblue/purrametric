@@ -95,7 +95,7 @@ Where a corner is turned over, it is cut anew where the solution has it, by as m
 | finds a solution, of a drag as well | the opening angle of an arc is that of the rest of the circle: its middle lies on the other part | the solution from the same start with the arc run the other way, else from the solution itself; if the angle does not hold on the arc as drawn there either, `NotConverged` with the angle |
 | finds a solution, of a drag as well | the arc of the step of a circular pattern runs the other way than before the change (a point of the arc that is new in it is taken where the solve starts): its middle lies on the other part of the circle, and the instances lie in the sense it had | the solution from there with the instances in the sense the arc has now, else from the same start; if the arc turns once more, `NotConverged` with the step |
 | finds one of a drag | cut corners are turned over | the same, with the starts of 8 alone |
-| finds a solution, of a drag as well, and none of the starts a better one | a conic whose shoulder lies on the chord, on the apex or beyond | none: the conic would degenerate, also one that is new in the edit; a drag stops there |
+| finds a solution, of a drag as well, and none of the starts a better one | a conic without a curve: its shoulder lies on the chord, on the apex or beyond, its triangle is flat, or it turns back from a leg within a thousandth of its parameter | none: the conic would degenerate, also one that is new in the edit; a drag stops there |
 
 ## At the bound
 
