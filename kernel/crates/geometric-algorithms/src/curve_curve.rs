@@ -2938,7 +2938,9 @@ fn scan_values(
                 candidate(t, found.s);
                 if let Some(normal) = plane {
                     for end in [i, i + 1] {
-                        if let Some(t) = crossing_beside(a, separation, normal, (t, &found), (at(end), &seps[end]))? {
+                        if let Some(t) =
+                            crossing_beside(a, separation, (tol, normal), (t, &found), (at(end), &seps[end]))?
+                        {
                             candidate(t, separation(t).s);
                         }
                     }
@@ -3011,22 +3013,24 @@ fn signed_distance(a: &Curve, x: f64, s: &Separation, normal: Vec3) -> (f64, f64
 ///
 /// On which side `a` leaves t tells its way across the other curve where they meet there, else the side it lies on.
 /// None where the sides fit, where one is not told (the curves touch at t, or meet at the value) and where no place on
-/// the side `a` leaves to is found on the way. Two crossings more on the way fit to the sides as none do.
+/// the side `a` leaves to is found on the way farther than `tol` from the extremum: a crossing nearer to it is the same
+/// point. Two crossings more on the way fit to the sides as none do.
 ///
 /// # Parameters
 /// - `separation`: that of `a` from the other curve.
+/// - `tol`: how close two points are one.
 /// - `t`, `end`: the two places, each with its separation.
 ///
 /// # Errors
 /// [`IntersectionError::NotConverged`] if the root search fails (only for values that are not numbers).
 ///
 /// # Cost
-/// O(1) where the sides fit, with two derivatives of `a`; else a separation per halving of the way, at most log₂ of it
-/// over the parameter resolution, and a root search.
+/// O(1) where the sides fit, with two derivatives of `a`; else a separation per halving of the way, at most log₂ of its
+/// length over `tol`, and a root search.
 fn crossing_beside(
     a: &Curve,
     separation: &impl Fn(f64) -> Separation,
-    normal: Vec3,
+    (tol, normal): (f64, Vec3),
     (t, found): (f64, &Separation),
     (end, there): (f64, &Separation),
 ) -> Result<Option<f64>, IntersectionError> {
@@ -3044,15 +3048,16 @@ fn crossing_beside(
     }
     // From the value towards t up to a place on the side `a` leaves to: the crossing lies between it and the last place
     // on the side of the value. A place where the curves meet has no side and bounds nothing.
+    let at = a.eval(t);
     let (mut near, mut last) = (t + (end - t) / 2.0, end);
     loop {
+        if a.eval(near).coincides(at, tol) {
+            return Ok(None);
+        }
         match side(signed(near).0) {
             Comparison::Within => {}
             here if here.is_opposite(reaches) => break,
             Comparison::Less | Comparison::Greater => last = near,
-        }
-        if same_parameter(near, t) {
-            return Ok(None);
         }
         near = t + (near - t) / 2.0;
     }
@@ -3062,7 +3067,7 @@ fn crossing_beside(
     };
     Roots::find_in(signed, lo, hi, PROJECTION_TARGET)
         .map(Some)
-        .map_err(|_| IntersectionError::NotConverged(a.eval(t)))
+        .map_err(|_| IntersectionError::NotConverged(at))
 }
 
 /// Where a curve over its range lies near another, for telling which spans of the other come near it: a line as its
