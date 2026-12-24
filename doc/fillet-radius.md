@@ -287,9 +287,13 @@ An Edge can continue tangentially beyond the end of its chain because the select
 | A Face at the Vertex caps the strip, with its contacts on the Faces of the last Edge | The strip runs on to the cap. |
 | No cap, and the next Edge continues tangentially and was left out | A flat end Face at the cross section of the end. |
 | As before, but the end Face cannot be built | Refuse with the failure of the search for a cap, `NoCap`. |
-| No cap, and the next Edge was refused or does not continue tangentially | Refuse, or use one of the other ends described here. |
+| No cap, and the next Edge continues tangentially and was taken up, but its own check refused it: the blend does not exist along it | The chain ends at the joint, with the same flat end Face. |
+| As before, but the end Face cannot be built | Refuse with the reason the next Edge was refused for. |
+| No cap, and no Edge continues tangentially | Refuse, or use one of the other ends described here. |
 
 A contact that leaves its Face across the smooth Edge at the end does so on its own Curve, a rounding away from the Vertex. The crossing counts as at the end where the blended Edge covers no more from there to the Vertex than the tolerances of the Vertex and of the contact together. Taken before the end, it would leave a strip of that length on the next Face, on which no end can stand.
+
+An Edge taken up is refused e.g. where its Faces become tangent at its far end, or where it bends more tightly than the contact points are far, so that they would run backwards along it. The flat end Face can then stand free: a chamfer on the upright inner Edge of a hollow box ends where the inner rounds of the floor begin, whose crease goes on from that Edge, and its end Face faces the floor at some height above it.
 
 The [corner arcs of a plate](../kernel/parts/bugs/round-and-chamfer-of-a-corner-arc-without-the-edges-beside-it.test.toml) show both a round and a chamfer that end this way, and the [rim of a hole through a concave round](../kernel/parts/bugs/round-the-rim-of-a-hole-in-a-round-without-the-edges-that-go-on.test.toml) a round between two smooth Edges.
 
