@@ -56,10 +56,19 @@ The equal chamfer keeps its offsets because they are its definition, and with th
 | The Faces become tangent at an end of the Edge | Refused, `Blend.CannotRunOut`: the chamfer keeps its lengths there and has no depth. |
 | A chosen Edge goes on tangentially in an Edge that cannot carry the chamfer, e.g. since the Faces become tangent at its far end, or since the chamfer would move away from it ([Where a chain ends](#where-a-chain-ends)) | The chain ends at the joint, [as for every blend](#how-the-chamfer-ends-there): a wall there that reaches both contact Curves ends it, and only where none does a flat end Face. Where neither can, it is refused with the reason of that Edge. |
 | A contact point goes on over a Face that rises beyond the rim, e.g. an older inner round, and the chord leaves the Body | Refused, `Blend.TooBig`: under a part of the chord there is nothing to take away. |
+| The chord leaves the Body only beyond the end of the Edge, before the contact points come to the Face that ends the chamfer | Refused, `Blend.CannotExtend`: along the Edge the lengths hold, but the band cannot go on as far as it has to. |
 
 A limit is a proof about the size: a chamfer a little smaller is built, unless something else stops it.
 
 An example of the last row is a flat Face that runs out between its Edge and the hollow round at the foot of a wall, as beside a countersink that reaches a rib. Towards the end of the Edge the flat Face gets narrower than the length, and the point at the length lies on the round. Once it has come about to the bottom of the round, the chord from there to the other contact point bridges the hollow and runs outside the Body, for 1.5 and 0.6 beside a round of 0.5 by up to 0.065. No chamfer has these lengths there. Before, one was built whose contact points came ever closer to the Edge, down to 0.16 instead of 0.6 and 1.43 instead of 1.5.
+
+The last two rows are told apart on the ridge between two bores of radius 7 that cross at 30°. It opens towards the crossing, and with it the chord of a chamfer of 3 by 1.2 comes to lie flatter on the walls, until it leaves the Body 13.33 from the crossing. A hole around the crossing ends the ridge, and the contact points reach the wall of the hole up to 0.3 closer to the crossing than the Edge does.
+
+| Radius of the hole | The chord leaves the Body | |
+|---|---|---|
+| [14](../kernel/parts/bugs/chamfer-3-by-1-2-of-the-ridge-between-two-crossing-bores-up-to-a-hole-r-14.test.toml) | nowhere: the contact points reach the hole 13.71 from the crossing | built |
+| [13.3](../kernel/parts/bugs/chamfer-3-by-1-2-of-the-ridge-between-two-crossing-bores-up-to-a-hole-r-13-3.test.toml) | beyond the end of the Edge, between 13.3 and 12.99 from the crossing | `Blend.CannotExtend` |
+| [12](../kernel/parts/bugs/chamfer-3-by-1-2-of-the-ridge-between-two-crossing-bores-up-to-a-hole-r-12.test.toml) | on the Edge, at its end by 0.0033 | `Blend.TooBig` |
 
 ### What one place of the Edge proves
 
