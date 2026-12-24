@@ -15,16 +15,14 @@ use std::sync::Arc;
 use pm_expression::{Expression, ExpressionError, Number, Value};
 use pm_geometry::{CubicEnds, CurveEval};
 
-use crate::curve::beyond_resolution;
-use pm_naming::{Name, Token};
+use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{Vec3, compare_exact};
-
-use pm_naming::Reference;
 
 use crate::analysis::analyze;
 use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
+use crate::curve::beyond_resolution;
 use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
@@ -386,12 +384,35 @@ impl Sketch {
     ///
     /// # Errors
     /// The first error of an edit (see the single methods), or of the solve: [`SketchError::Overconstrained`] with
-    /// the contradicting constraints, [`SketchError::NotConverged`]. Underdetermined is no error.
+    /// the contradicting constraints, [`SketchError::NotConverged`]. Underdetermined is no error. A piece the batch cut
+    /// off an entity of this sketch is not there after a refusal: the error names the entity.
     ///
     /// # Cost
     /// The edits (each O(1) to O(entities + constraints)), one solve and one QR decomposition of the Jacobian,
     /// O(m · n²).
     pub fn edit(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
+        self.edited(edits)
+            .map_err(|refusal| refusal.map_names(|name| self.uncut(name)))
+    }
+
+    /// The object of this sketch that a piece named `piece` was cut off, through pieces of pieces; the name itself for
+    /// an object of this sketch and for one that no object of it was cut into.
+    ///
+    /// # Cost
+    /// O(log n) per piece of a piece.
+    fn uncut(&self, piece: Name) -> Name {
+        let mut whole = &piece;
+        while self.object(whole).is_err() {
+            match whole.body() {
+                NameBody::Linked { base, .. } => whole = base,
+                _ => return piece,
+            }
+        }
+        whole.clone()
+    }
+
+    /// [`Sketch::edit`], an error naming the objects of the working copy.
+    fn edited(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let mut work = self.clone();
         let mut created: Vec<Vec<Name>> = Vec::with_capacity(edits.len());
         for edit in edits {

@@ -8,6 +8,7 @@ use pm_geometry::CurveEval;
 use pm_naming::Name;
 use pm_numerics::{CONSTRAINT_RESOLUTION, Motion2, Vec2, Vec3, sin_cos};
 
+use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::EntityGeometry;
@@ -20,8 +21,8 @@ use crate::pattern::{
 use crate::sketch::Sketch;
 use crate::system::System;
 use crate::test_support::{
-    Mantle, Nowhere, SOLVED, arc, assert_rows_match_quotients, circle, condition, constrain, dimension, empty, entity,
-    fix, ground, line, named, of_every_kind, point, projected, sketch_name, with_model,
+    Mantle, Nowhere, SOLVED, arc, assert_rows_match_quotients, circle, condition, constrain, created, dimension, empty,
+    entity, fix, ground, line, named, of_every_kind, point, projected, sketch_name, with_model,
 };
 
 /// A direction with a new step.
@@ -883,6 +884,52 @@ fn a_corner_where_the_chain_runs_on_is_refused_at_the_seed_and_rounded_between_i
     let there = edited(&after, round(seam));
     assert_eq!(there.pattern(id).taken.len(), 2);
     assert_eq!(instances(&there).len(), 4);
+}
+
+#[test]
+fn a_refused_edit_of_an_instance_names_the_instance_and_no_piece_of_it() {
+    let mut s = empty();
+    let [far, corner, center, mid, end] =
+        [(0.0, 0.0), (5.0, 0.0), (8.0, 0.0), (8.0, 3.0), (11.0, 0.0)].map(|(x, y)| point(&mut s, x, y));
+    let side = line(&mut s, far, corner);
+    let bow = arc(&mut s, center, corner, mid, end);
+    let (after, _) = repeated(&s, &[side, bow], row(20.0, 3));
+    let second = [side, bow].map(|seed| instance(&after, seed, (2, 1)).expect("the second"));
+    let [line_there, arc_there] = second.map(|e| after.entity(e).name.clone());
+    let corner_there = named(&after.point(after.entity(second[0]).geometry.line().end).name);
+    let refused = |edits: &[SketchEdit]| after.edit(edits).expect_err("refused");
+    let cut = SketchEdit::Chamfer {
+        corner: corner_there.clone(),
+        first: named(&line_there),
+        size: ChamferSize::Equal { distance: 1.0 },
+    };
+    assert_eq!(refused(&[cut]), SketchError::WrongEntityKind(arc_there));
+    let extend = SketchEdit::Extend {
+        entity: named(&line_there),
+        end: corner_there,
+        target: named(&after.entity(side).name),
+    };
+    assert_eq!(
+        refused(std::slice::from_ref(&extend)),
+        SketchError::NoIntersection(line_there.clone())
+    );
+    // Also when an earlier edit of the batch cut the instance.
+    let split = SketchEdit::Split {
+        entity: named(&line_there),
+        at: SplitPlace::Nearest(Vec3::new(22.0, 0.0, 0.0)),
+    };
+    let away = after.point(far).name.clone();
+    let beside = SketchEdit::Split {
+        entity: created(0, 0),
+        at: SplitPlace::At(named(&away)),
+    };
+    assert_eq!(
+        refused(&[split, beside]),
+        SketchError::NotOnEntity {
+            point: away,
+            entity: line_there
+        }
+    );
 }
 
 #[test]
