@@ -24,7 +24,7 @@ use crate::sketch::Sketch;
 use crate::test_support::{created, empty, named};
 
 /// How many sequences run: enough for every edit with every other, and few enough for a test of every build.
-const SEQUENCES: u64 = 60;
+const SEQUENCES: u64 = 100;
 
 /// The edits of a sequence: with fewer the images and instances of what is an image or an instance itself are rare,
 /// with more a sketch is so constrained that most edits are refused.
@@ -605,12 +605,14 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
         SketchEdit::Mirror { .. } => false,
         _ => return,
     };
+    let mut has_joined = false;
     for (id, p) in before.points() {
         let Ok(now) = after.point_id(&p.name) else {
             // The corner of an instance goes where no curve ends any more, and of two ends that lie on each other at a
             // corner that is cut one stays.
             let there = after.points().any(|(_, q)| q.position.coincides(p.position, OFF));
             assert!(p.instance.is_some() || there, "{case}: {:?} is gone", p.name);
+            has_joined |= p.instance.is_none();
             continue;
         };
         let moved = apart(place(after, now), place(before, id));
@@ -625,7 +627,8 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
             c.constraint
         );
     }
-    if keeps_freedom {
+    // Two ends that became one could go apart before.
+    if keeps_freedom && !has_joined {
         let [was, is] = [before, after].map(|s| s.analysis().degrees_of_freedom);
         assert_eq!(is, was, "{case}: the degrees of freedom");
     }
