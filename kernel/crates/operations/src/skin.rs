@@ -84,12 +84,15 @@ use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, on_side, ruled_sid
 mod gap;
 #[cfg(test)]
 mod met_tests;
+mod rim;
 #[cfg(test)]
 mod rule_tests;
 mod split;
 mod swept;
 
 use gap::{Gaps, Node, keeps_no_region};
+pub(crate) use rim::Mitre;
+use rim::{RimEnds, rim_ends, rim_plan};
 use split::split_vertex_plan;
 use swept::swept_faces;
 
@@ -951,6 +954,9 @@ struct VertexPlan {
     points: Vec<(Vec3, f64)>,
     on: BTreeMap<(Image, usize), (usize, f64)>,
     corners: Vec<CornerPlan>,
+    /// At a vertex of the boundary the mitres over the edges between faces that part there, in the order of the fan of
+    /// its corners ([`rim`]).
+    mitres: Vec<Mitre>,
 }
 
 impl VertexPlan {
@@ -1102,29 +1108,34 @@ impl Plan {
         (k, plan.points[k].0)
     }
 
-    /// The new edges between two points of the vertex `vertex` that bound one face only (free edges at the boundary of
-    /// the faces): per edge its index in the plan of the vertex and its two points, by their indices, in the direction
-    /// of its curve.
+    /// The mitres at the vertex `vertex` of the boundary of the faces, over the edges between faces that part there, in
+    /// the order of the faces around it from the one whose lane along the boundary ends at the vertex; none where the
+    /// sides over its two boundary edges meet in a line.
     ///
     /// # Preconditions
     /// The vertex is one of the faces the plan was made for.
-    pub(crate) fn free_corners(&self, vertex: VertexId) -> Vec<(usize, [usize; 2])> {
-        let plan = self.vertex_plan(vertex);
-        plan.corners
-            .iter()
-            .enumerate()
-            .filter(|(_, corner)| corner.faces.len() == 1 && corner.steps.is_empty())
-            .map(|(k, corner)| (k, corner.ends))
-            .collect()
+    pub(crate) fn mitres(&self, vertex: VertexId) -> &[Mitre] {
+        &self.vertex_plan(vertex).mitres
     }
 
-    /// The new edge `corner` between two points of the vertex `vertex`: its curve, its range and its tolerance.
+    /// Whether the plan splits the vertex `vertex` of the boundary other than by its mitres: into points with new edges
+    /// that bound no mitre.
+    ///
+    /// # Preconditions
+    /// The vertex is one of the faces the plan was made for.
+    pub(crate) fn splits(&self, vertex: VertexId) -> bool {
+        let plan = self.vertex_plan(vertex);
+        plan.mitres.is_empty() && plan.points.len() > 1
+    }
+
+    /// The new edge `corner` between two points of the vertex `vertex`: its two points, by their indices, in the
+    /// direction of its curve, the curve and its range.
     ///
     /// # Preconditions
     /// The vertex is one of the faces the plan was made for, and the edge one of its new edges.
-    pub(crate) fn corner(&self, vertex: VertexId, corner: usize) -> (&Curve, (f64, f64), f64) {
+    pub(crate) fn corner(&self, vertex: VertexId, corner: usize) -> ([usize; 2], &Curve, (f64, f64)) {
         let corner = &self.vertex_plan(vertex).corners[corner];
-        (&corner.curve, corner.range, corner.tol)
+        (corner.ends, &corner.curve, corner.range)
     }
 
     /// The point `point` of the vertex `vertex`.
@@ -4012,7 +4023,10 @@ struct VertexPoints<'w> {
     corners: Vec<Corner<'w>>,
     /// The faces around the vertex as its split reads them: a fan or an annulus; none where they are neither.
     around: Option<split::Around<'w>>,
-    /// Per corner the point it ends at ([`corner_point`]); none where it has none.
+    /// At a vertex of the boundary, whose corners are an open fan without a step, where the offsets of the faces end;
+    /// none where the rule of [`rim`] gives no end.
+    rim: Option<RimEnds>,
+    /// Per corner the point it ends at ([`corner_point`]); none where it has none or the vertex has a rim.
     points: Vec<Option<CornerPoint>>,
     /// Where the corners end at different points around a closed fan, or one of them has no point, and around an
     /// annulus: the points three of its faces meet in ([`split::triples`]).
@@ -4178,9 +4192,25 @@ fn vertex_points<'w>(
     {
         return VertexPoints {
             image: Some(image),
+            rim: None,
             points: corners.iter().map(|_| None).collect(),
             corners,
             around: None,
+            triples: split::Triples::new(),
+            ones: BTreeSet::new(),
+        };
+    }
+    let around = split::around(node, index, gaps);
+    if let Some(split::Around::Fan(fan, false)) = &around
+        && !node.is_drawn()
+        && let Some(rim) = rim_ends(node, fan, gaps, index, moving, known)
+    {
+        return VertexPoints {
+            image: None,
+            rim: Some(rim),
+            points: corners.iter().map(|_| None).collect(),
+            corners,
+            around,
             triples: split::Triples::new(),
             ones: BTreeSet::new(),
         };
@@ -4242,7 +4272,6 @@ fn vertex_points<'w>(
         place(&mut ends, found.position, node.tolerance());
     }
     let undecided = points.iter().any(Option::is_none);
-    let around = split::around(node, index, gaps);
     let annulus = matches!(around, Some(split::Around::Annulus(_)));
     let mut triples = match (&around, (ends.len() > 1 || undecided || annulus) && !at_step) {
         (Some(around), true) => {
@@ -4268,6 +4297,7 @@ fn vertex_points<'w>(
         .collect();
     VertexPoints {
         image: None,
+        rim: None,
         corners,
         around,
         points,
@@ -4306,9 +4336,9 @@ fn met_with(
     let no_point = |id: VertexId| {
         !gaps.is_met(id)
             && !gaps.node(world, id).is_drawn()
-            && points
-                .get(&id)
-                .is_some_and(|at| at.image.is_none() && at.points.iter().all(Option::is_none) && at.triples.is_empty())
+            && points.get(&id).is_some_and(|at| {
+                at.image.is_none() && at.rim.is_none() && at.points.iter().all(Option::is_none) && at.triples.is_empty()
+            })
     };
     if !no_point(vertex.id()) {
         return None;
@@ -4462,6 +4492,65 @@ fn step_corner(side: &Surface, plan: &FacePlan, from: Vec3, to: Vec3, tol: f64) 
         curve: branch.curve.clone(),
         range,
         reversed,
+        tol,
+    })
+}
+
+/// A new edge between two points of a vertex in the offset of a face ([`section_between`]).
+struct Section {
+    curve: Curve,
+    range: (f64, f64),
+    /// Whether the curve runs from the second point to the first.
+    reversed: bool,
+    /// The curve on the offset of the face.
+    pcurve: PCurve,
+    tol: f64,
+}
+
+/// The new edge from `from` to `to`, two points of a vertex, on the offset `plan` of a face and on the surface `side`
+/// beside it: the line between them where the offset holds it within `tol`, else the section of the two surfaces between
+/// them ([`step_corner`]). `side` is asked for only where the line does not do; a line between two of its points has to
+/// lie on it, as in a plane or along a ruling. None where the points coincide, or the offset and the side have no
+/// section between them.
+///
+/// # Preconditions
+/// Both points lie on the offset and on the side within `tol`; the side is analytic.
+///
+/// # Cost
+/// The line on the offset; where that does not hold it, the side and [`step_corner`].
+fn section_between(
+    plan: &FacePlan,
+    side: impl FnOnce() -> Option<Surface>,
+    from: Vec3,
+    to: Vec3,
+    tol: f64,
+) -> Option<Section> {
+    let on_offset = |curve: &Curve, range: (f64, f64), tol: f64| {
+        let (pcurve, off) = on_side(&plan.surface, curve, range, false)?;
+        match classify(off, tol) {
+            Comparison::Less | Comparison::Within => Some(pcurve),
+            Comparison::Greater => None,
+        }
+    };
+    let tol = floored_tolerance(tol);
+    let (line, length) = Line::from_to(from, to)?;
+    let line = Curve::Line(line);
+    if let Some(pcurve) = on_offset(&line, (0.0, length), tol) {
+        return Some(Section {
+            curve: line,
+            range: (0.0, length),
+            reversed: false,
+            pcurve,
+            tol,
+        });
+    }
+    let found = step_corner(&side()?, plan, from, to, tol)?;
+    let tol = floored_tolerance(larger_tolerance(tol, found.tol));
+    Some(Section {
+        pcurve: on_offset(&found.curve, found.range, tol)?,
+        curve: found.curve,
+        range: found.range,
+        reversed: found.reversed,
         tol,
     })
 }
@@ -4647,50 +4736,37 @@ fn step_vertex_plan(
             return Err(failed);
         }
         let (from, to) = (points[ends[0]].0, points[ends[1]].0);
-        let (line, length) = pm_geometry::Line::from_to(from, to).ok_or(failed)?;
-        let line = Curve::Line(line);
         let tol = floored_tolerance(larger_tolerance(points[ends[0]].1, points[ends[1]].1));
-        // The curves of a corner on the offsets of its faces, where it lies on each within `tol`.
-        let on_offsets = |curve: &Curve, range: (f64, f64), tol: f64| -> Option<Vec<(FaceId, Hang, PCurve)>> {
-            on_faces
-                .iter()
-                .map(|&(face, lane)| {
-                    let (pcurve, off) = on_side(&faces[index[&face]].1.surface, curve, range, false)?;
-                    match classify(off, tol) {
-                        Comparison::Less | Comparison::Within => Some((face, Hang::After(lane), pcurve)),
-                        Comparison::Greater => None,
-                    }
-                })
-                .collect()
-        };
-        let corner = match on_offsets(&line, (0.0, length), tol) {
-            Some(on) => CornerPlan {
-                ends,
-                curve: line,
-                range: (0.0, length),
-                faces: on,
-                steps: on_steps,
-                tol,
-            },
-            None => {
-                let (&[step], &[(face, _)]) = (on_steps.as_slice(), on_faces.as_slice()) else {
-                    return Err(failed);
+        let corner = match on_faces.first() {
+            // Between a face and a step.
+            Some(&(face, lane)) => {
+                let side = || {
+                    let edge = corners
+                        .iter()
+                        .flat_map(|corner| [corner.into, corner.out])
+                        .map(|lane| lane.edge())
+                        .find(|edge| edge.id() == on_steps[0])
+                        .expect("a step closed at the vertex is an edge of a corner there");
+                    step_side(edge, index, edges)
                 };
-                let edge = corners
-                    .iter()
-                    .flat_map(|corner| [corner.into, corner.out])
-                    .map(|lane| lane.edge())
-                    .find(|edge| edge.id() == step)
-                    .expect("a step closed at the vertex is an edge of a corner there");
-                let side = step_side(edge, index, edges).ok_or(failed)?;
-                let section = step_corner(&side, &faces[index[&face]].1, from, to, tol).ok_or(failed)?;
-                let tol = floored_tolerance(larger_tolerance(tol, section.tol));
-                let on = on_offsets(&section.curve, section.range, tol).ok_or(failed)?;
+                let section = section_between(&faces[index[&face]].1, side, from, to, tol).ok_or(failed)?;
                 CornerPlan {
                     ends: if section.reversed { [ends[1], ends[0]] } else { ends },
                     curve: section.curve,
                     range: section.range,
-                    faces: on,
+                    faces: vec![(face, Hang::After(lane), section.pcurve)],
+                    steps: on_steps,
+                    tol: section.tol,
+                }
+            }
+            // Between two steps, which end in one ruling.
+            None => {
+                let (line, length) = pm_geometry::Line::from_to(from, to).ok_or(failed)?;
+                CornerPlan {
+                    ends,
+                    curve: Curve::Line(line),
+                    range: (0.0, length),
+                    faces: Vec::new(),
                     steps: on_steps,
                     tol,
                 }
@@ -4702,6 +4778,7 @@ fn step_vertex_plan(
         points,
         on,
         corners: planned,
+        mitres: Vec::new(),
     })
 }
 
@@ -4777,7 +4854,11 @@ fn vertex_plan(
             points: vec![(image, tol)],
             on,
             corners: Vec::new(),
+            mitres: Vec::new(),
         });
+    }
+    if let (Some(rim), Some(split::Around::Fan(corners, false))) = (&at.rim, &at.around) {
+        return rim_plan(vertex, rim, corners, gaps, index, faces, edges);
     }
     // Around an annulus the new edges run between the points of its two cycles.
     if !matches!(at.around, Some(split::Around::Annulus(_))) {
@@ -4919,6 +5000,7 @@ fn one_point(
         points: vec![(point, tol)],
         on,
         corners: Vec::new(),
+        mitres: Vec::new(),
     })
 }
 

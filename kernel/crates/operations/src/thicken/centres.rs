@@ -22,7 +22,7 @@ use pm_topology::{
     BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World,
 };
 
-use super::{ThickenCell, Thickened, between, side_plan};
+use super::{Link, Run, ThickenCell, ThickenError, Thickened, between, side_plan};
 use crate::planar::PolygonEdges;
 use crate::ruled::{ImagePlaces, SideImage, on_side};
 use crate::{OperationsWorld, SkinCell};
@@ -441,14 +441,18 @@ pub(super) fn through(
                     },
                 },
             ];
-            let side = side_plan(lane, images, |v| {
-                [
-                    (0, work.vertex(v).point()),
-                    (0, work.vertex(centres.vertices[&v]).point()),
-                ]
+            let side = side_plan(lane, images, |v, _| {
+                let (low, high) = (work.vertex(centres.vertices[&v]).point(), work.vertex(v).point());
+                let (line, length) = Line::from_to(low, high).ok_or(ThickenError::SidesDoNotClose(v))?;
+                Ok(vec![Run {
+                    link: Link::Line(v, [0, 0]),
+                    direction: Direction::Along,
+                    curve: Curve::Line(line),
+                    range: (0.0, length),
+                }])
             })
             .ok()?;
-            ruled.push((side.ends?.map(|e| e.0), side));
+            ruled.push((lane.start_vertex()?.id(), side));
         }
     } else {
         for edge in work.body(sheet).edges().filter(|e| e.lanes().count() == 1) {
@@ -471,7 +475,7 @@ pub(super) fn through(
     for v in sides
         .iter()
         .map(|s| s.from)
-        .chain(ruled.iter().map(|(ends, _)| ends[0]))
+        .chain(ruled.iter().map(|(start, _)| *start))
     {
         let start = centres.vertices[&v];
         let (line, length) = Line::from_to(work.vertex(start).point(), work.vertex(v).point())?;
@@ -494,15 +498,17 @@ pub(super) fn through(
             vec![boundary],
         );
     }
-    for (ends, side) in ruled {
+    for (_, side) in ruled {
         let edges = [side.edge, centres.boundary[&side.edge]];
-        let lines = ends.map(|v| links[&v]);
         let name = named(ThickenCell::Side {
             edge: Some(side.edge),
             name: work.edge(side.edge).name(),
         });
         seams.push(side.edge);
-        side.build(&mut work, shell, name, edges, &lines);
+        side.build(&mut work, shell, name, edges, |_, link| match link {
+            Link::Line(vertex, _) => links[&vertex],
+            Link::Skin(..) => unreachable!("a side up to the centres is closed by a line at each vertex"),
+        });
     }
     seams.extend(links.into_values());
     seams.extend(centres.boundary.values().copied());

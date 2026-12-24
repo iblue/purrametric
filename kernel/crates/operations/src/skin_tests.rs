@@ -516,13 +516,13 @@ fn side_and_caps(world: &World, body: BodyId, about: Vec3, normal: Vec3) -> Vec<
 }
 
 #[test]
-fn the_rim_of_a_sheet_runs_on_past_the_end_of_the_data_of_its_curve() {
+fn a_rim_ends_above_its_vertex_and_a_new_edge_in_the_plane_across_the_old_one() {
     // A column of radius 5 up to z = 20 with a groove of radius 4 about the line y = 0, z = 18 from the axis outwards.
-    // The rim between the side of the column and the groove is an intersection of two cylinders whose data end at the
-    // top. By 1 outwards the side has the radius 6 and the top lies at z = 21: the image of the rim ends at z = 20 and
-    // has to run on along the intersection up to z = 21, where the groove is √7 wide to either side, so that the rim
-    // ends at y = √7 · 6 / 5. The edge of the top along the groove, y = √12, meets the grown side beside it, and the
-    // rest of the circle between the two is a free edge of the side.
+    // The rim of its side is an intersection of two cylinders whose data end at the top, at the points V = (√13, ±√12,
+    // 20) of the edge between the side and the top. By 1 outwards the side has the radius 6 and the top lies at z = 21.
+    // The new edge between the two is the arc of radius 6 over the old one and ends beside V in the plane through the
+    // axis; neither the rim of the side nor that of the top runs on: they end at the ends of the normals at V, 6/5 V at
+    // the height 20 and V at the height 21, and a free edge joins each to the new edge.
     let mut world = World::new();
     let post = column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 20.0);
     let across = Frame::new(Vec3::new(0.0, 0.0, 18.0), Vec3::X, Vec3::Y).expect("not parallel");
@@ -532,14 +532,17 @@ fn the_rim_of_a_sheet_runs_on_past_the_end_of_the_data_of_its_curve() {
     assert_eq!(faces.len(), 2, "the side and the top");
     let skins = world
         .offset_faces(&faces, 1.0, |_| name(Token::Body, 9))
-        .expect("the rim goes on along the groove");
+        .expect("the rim ends above its vertex");
     let [skin] = skins.as_slice() else {
         panic!("one sheet, not {}", skins.len());
     };
     for sign in [-1.0, 1.0] {
-        let end = Vec3::new(sqrt(18.0), sign * sqrt(7.0), 0.0) * 1.2 + Vec3::Z * 21.0;
-        let corner = Vec3::new(sqrt(24.0), sign * sqrt(12.0), 21.0);
-        for point in [end, corner] {
+        let out = Vec3::new(sqrt(13.0), sign * sqrt(12.0), 0.0);
+        for point in [
+            out * 1.2 + Vec3::Z * 21.0,
+            out * 1.2 + Vec3::Z * 20.0,
+            out + Vec3::Z * 21.0,
+        ] {
             assert!(
                 world
                     .body(skin.body)

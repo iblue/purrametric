@@ -1020,6 +1020,7 @@ pub(super) fn split_vertex_plan(
         points,
         on,
         corners: free,
+        mitres: Vec::new(),
     })
 }
 
@@ -1629,7 +1630,13 @@ impl Closure<'_> {
                 }
             })
             .collect();
-        Some((pairs, VertexPlan { points, on, corners }))
+        let plan = VertexPlan {
+            points,
+            on,
+            corners,
+            mitres: Vec::new(),
+        };
+        Some((pairs, plan))
     }
 
     /// The walk of the face `i` around the vertex through `triangles`: from the triangle at its side that arrives,

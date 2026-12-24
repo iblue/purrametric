@@ -12,7 +12,7 @@
 //! | a vertex of the boundary | an edge between its two images: the line between them, which has to lie on both side faces beside it |
 //! | a vertex of the boundary that only one edge passes, which starts and ends at it and runs on across it: its curves repeat over its range ([`EdgeRef::repeats_over_range`]) | nothing of its own: it marks no place of the edge and lies inside the one side face of that edge, a band between its two images as for a ring |
 //! | a vertex of the boundary that only one edge passes, which starts and ends at it and does not run on across it (a corner, or a curve in the parameter plane that jumps at a pole) | not built: the side face would be closed at both ends by the one line between the images of the vertex |
-//! | a vertex of the boundary that splits in one skin | a line to each of its points, a cone per new edge of them |
+//! | a vertex of the boundary at which an edge between two faces ends that part on the side of a skin | the mitre over that edge ([`Mitre`]), in the plane across it: a face of its own, or part of the side in that plane |
 //! | an edge or a vertex inside | nothing of its own: both skins have it |
 //!
 //! **The side face** is in general a fit of that ruled surface. Special cases, each taken only where its boundary lies
@@ -24,31 +24,33 @@
 //! | a circle whose normal turns with it about its axis | the cylinder or the cone about that axis |
 //! | the normal is the same along it: any edge of a flat face | the extrusion of the edge along the normal |
 //!
-//! **A vertex that splits** in one skin into points with new edges between them keeps one image in the other layer.
-//! The line to a point lies on the side face of the edge whose image ends there; each new edge at the boundary is
-//! closed by the face on the cone from that image over the edge, between the edge and the lines to its two points.
+//! **The end of an edge between two faces that part.** Every point of the wall lies on a normal of the sheet, or over
+//! an edge between two faces that part on that side of it, between their normals out to where the two skins meet. At a
+//! vertex of the boundary the wall over such an edge ends in the plane across it, in its mitre: between the vertex, the
+//! ends of the two normals and the end of the new edge. A line runs from the vertex to the end of each normal, which
+//! the side over a boundary edge or the next mitre shares.
 //!
 //! Plan the skins and sides before assembly. Check the completed boundary for crossings before
 //! committing it. A failure leaves the World as it was.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use pm_face_algorithms::FaceAlgorithmsBodyRef;
-use pm_geometry::{
-    Curve, CurveEval, KnotVector, Line2, NurbsCurve, NurbsSurface, PCurve, PCurveEval, Surface, SurfaceEval,
-};
+use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{Vec2, Vec3, compare_exact, floored_tolerance, larger_tolerance, part_bounds};
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, floored_tolerance, larger_tolerance,
+    part_bounds,
+};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneRef, LaneSpec, LoopSpec, ShellId, VertexId, World,
 };
 
 use crate::align::chained;
-use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, ruled_side};
-use crate::skin::{self, FaceImage, Plan, Skin, SkinCell, SkinError, SkinFace};
+use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, on_side, ruled_side};
+use crate::skin::{self, FaceImage, Mitre, Plan, Skin, SkinCell, SkinError, SkinFace};
 
 mod centres;
 mod turns;
@@ -77,9 +79,10 @@ pub enum ThickenCell<'a> {
     /// The face behind the face of this name.
     Behind(&'a Name),
     /// A side face: at the boundary edge `edge` of the sheet, with its name if it has one; where no boundary edge
-    /// carries it (a step in a skin, the cone at a vertex that splits), at the edge of this name if there is one.
+    /// carries it (a step in a skin, the mitre over an edge between two faces at a vertex of the boundary), at the edge
+    /// of this name if there is one.
     Side {
-        /// The boundary edge of the sheet the side stands on; none for a step or a cone.
+        /// The boundary edge of the sheet the side stands on; none for a step or a mitre.
         edge: Option<EdgeId>,
         /// The name of the edge, if it has one.
         name: Option<&'a Name>,
@@ -102,7 +105,7 @@ struct Layer<'p> {
     plan: Option<&'p Plan>,
 }
 
-impl Layer<'_> {
+impl<'p> Layer<'p> {
     /// The image of the boundary edge `edge`: its curve, which keeps the parameter of the edge, and the range of the
     /// image on it.
     ///
@@ -124,17 +127,14 @@ impl Layer<'_> {
         }
     }
 
-    /// Where the image of `edge` ends at its vertex `vertex`: the index of the point among the images of the vertex
-    /// and the point. The sheet itself has one image of each vertex, the vertex.
+    /// Where the image of `edge` ends at its vertex `vertex`: the index of the point among the images of the vertex.
+    /// The sheet itself has one image of each vertex, the vertex.
     ///
     /// # Preconditions
     /// The edge ends at the vertex, and starts and ends at different vertices.
-    fn end(&self, world: &World, vertex: VertexId, edge: EdgeRef<'_>) -> (usize, Vec3) {
+    fn end(&self, vertex: VertexId, edge: EdgeRef<'_>) -> usize {
         let end = usize::from(edge.start().map(|v| v.id()) != Some(vertex));
-        match self.plan {
-            Some(plan) => plan.end_point(vertex, edge.id(), end),
-            None => (0, world.vertex(vertex).point()),
-        }
+        self.plan.map_or(0, |plan| plan.end_point(vertex, edge.id(), end).0)
     }
 
     /// The point `point` of the images of `vertex`.
@@ -145,10 +145,153 @@ impl Layer<'_> {
         }
     }
 
-    /// The new edges of the skin between two images of `vertex` at the boundary, each with its index and its two
-    /// points ([`Plan::free_corners`]); none for the sheet itself.
-    fn corners(&self, vertex: VertexId) -> Vec<(usize, [usize; 2])> {
-        self.plan.map_or_else(Vec::new, |plan| plan.free_corners(vertex))
+    /// The mitres of the skin at `vertex` ([`Plan::mitres`]); none for the sheet itself.
+    fn mitres(&self, vertex: VertexId) -> &'p [Mitre] {
+        self.plan.map_or(&[], |plan| plan.mitres(vertex))
+    }
+}
+
+/// An edge of the wall between two images of a vertex of the boundary of the sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Link {
+    /// The line from an image of the vertex behind to one in front, by their indices in front and behind.
+    Line(VertexId, [usize; 2]),
+    /// A new edge of the skin of a layer (0 in front, 1 behind), by its index among those of the vertex.
+    Skin(VertexId, usize, usize),
+}
+
+/// A link as a face of the wall runs it: with its direction in the loop of the face, its curve and the range of that.
+struct Run {
+    link: Link,
+    direction: Direction,
+    curve: Curve,
+    range: (f64, f64),
+}
+
+/// The two skins of the sheet, the one in front and the one behind.
+struct Layers<'p>([Layer<'p>; 2]);
+
+impl Layers<'_> {
+    /// The layer whose skin has mitres at the vertex `vertex` of the boundary (0 in front, 1 behind), over the vertex
+    /// itself in the other layer; none where the two sides at the vertex meet in one line.
+    ///
+    /// # Errors
+    /// [`SkinError::VertexSplits`] where a skin splits the vertex without mitres, or has mitres while the other layer
+    /// is a skin too: over the vertex the wall in front and the one behind it end in different planes then.
+    fn mitred(&self, vertex: VertexId) -> Result<Option<usize>, ThickenError> {
+        let splits = Err(ThickenError::Skin(SkinError::VertexSplits(vertex)));
+        let Layers(layers) = self;
+        if layers
+            .iter()
+            .any(|layer| layer.plan.is_some_and(|plan| plan.splits(vertex)))
+        {
+            return splits;
+        }
+        let mitred = layers.each_ref().map(|layer| !layer.mitres(vertex).is_empty());
+        match mitred.iter().position(|&has| has) {
+            Some(layer) if layers[1 - layer].plan.is_some() => splits,
+            found => Ok(found),
+        }
+    }
+
+    /// The links around the mitre `mitre` of the layer `layer` at `vertex`, each with its direction on the way: from
+    /// the vertex along the line to the first point of the mitre, over its points, and back along the line from the
+    /// last.
+    fn around(&self, vertex: VertexId, layer: usize, mitre: &Mitre) -> Vec<(Link, Direction)> {
+        let plan = self.0[layer].plan.expect("a layer with a mitre is a skin");
+        // A line runs from the layer behind to the one in front.
+        let (line, away): (fn(usize) -> [usize; 2], Direction) = match layer {
+            0 => (|point| [point, 0], Direction::Along),
+            _ => (|point| [0, point], Direction::Against),
+        };
+        let mut at = mitre.points[0];
+        let mut links = vec![(Link::Line(vertex, line(at)), away)];
+        for &corner in &mitre.edges {
+            let (ends, ..) = plan.corner(vertex, corner);
+            let (direction, next) = if ends[0] == at {
+                (Direction::Along, ends[1])
+            } else {
+                (Direction::Against, ends[0])
+            };
+            links.push((Link::Skin(vertex, layer, corner), direction));
+            at = next;
+        }
+        links.push((Link::Line(vertex, line(at)), away.reversed()));
+        links
+    }
+
+    /// The links that close the side over the boundary edge `edge` at its vertex `vertex`, from the image of the edge
+    /// behind to the one in front, each with its direction on that way: the line between the ends of the two images,
+    /// or, where the side takes the mitre beside it ([`Mitre::side`]), the way around the mitre. `arrives` tells whether
+    /// the lane of the edge in the sheet ends at the vertex or starts there.
+    ///
+    /// # Errors
+    /// Those of [`Layers::mitred`].
+    fn closing(
+        &self,
+        vertex: VertexId,
+        edge: EdgeRef<'_>,
+        arrives: bool,
+    ) -> Result<Vec<(Link, Direction)>, ThickenError> {
+        let line = || {
+            let ends = self.0.each_ref().map(|layer| layer.end(vertex, edge));
+            vec![(Link::Line(vertex, ends), Direction::Along)]
+        };
+        let Some(layer) = self.mitred(vertex)? else {
+            return Ok(line());
+        };
+        // The faces of the sheet around the vertex run from the boundary edge whose lane arrives to the other.
+        let mitres = self.0[layer].mitres(vertex);
+        let (mitre, side) = if arrives {
+            (mitres.first(), 0)
+        } else {
+            (mitres.last(), 1)
+        };
+        let Some(mitre) = mitre.filter(|mitre| mitre.side == Some(side)) else {
+            return Ok(line());
+        };
+        // The image of the edge ends at the tip, the first point of the mitre at the edge that arrives and the last at
+        // the other: the way around the mitre is the one over its other points.
+        let mut way = self.around(vertex, layer, mitre);
+        if arrives {
+            way.remove(0);
+        } else {
+            way.pop();
+        }
+        // It runs from the vertex to the image where the lane leaves; the image lies in front of the vertex or behind.
+        if arrives == (layer == 0) {
+            way.reverse();
+            for (_, direction) in &mut way {
+                *direction = direction.reversed();
+            }
+        }
+        Ok(way)
+    }
+
+    /// The link `link` with its direction, its curve and the range of that; none where the two images it joins by a
+    /// line coincide.
+    fn run(&self, world: &World, (link, direction): (Link, Direction)) -> Option<Run> {
+        let (curve, range) = match link {
+            Link::Line(vertex, [front, back]) => {
+                let (low, high) = (
+                    self.0[1].point(world, vertex, back),
+                    self.0[0].point(world, vertex, front),
+                );
+                let (line, length) = Line::from_to(low, high)?;
+                (Curve::Line(line), (0.0, length))
+            }
+            Link::Skin(vertex, layer, corner) => {
+                let plan = self.0[layer].plan.expect("a layer with a new edge is a skin");
+                let (_, curve, range) = plan.corner(vertex, corner);
+                (curve.clone(), range)
+            }
+        };
+        Some(Run {
+            link,
+            direction,
+            curve,
+            range,
+        })
     }
 }
 
@@ -163,69 +306,64 @@ struct SidePlan {
     facing: Facing,
     /// The curves of the image in front and of the image behind on the surface.
     images: [PCurve; 2],
-    /// The curves on the surface of the lines between the images of the vertex the lane of the edge starts at and of
-    /// the one it ends at, each from behind to the front; none for a ring.
-    lines: Option<[PCurve; 2]>,
-    /// The lines, as the vertex and the points of its images in front and behind, in the order of `lines`.
-    ends: Option<[Line; 2]>,
+    /// What closes the side at the vertex the lane of the edge starts at and at the one it ends at: the links from
+    /// the image behind to the one in front, with their directions on that way and their curves on the surface; none
+    /// for a ring.
+    closing: Option<[Vec<(Link, Direction, PCurve)>; 2]>,
     /// How far the boundary of the face may lie from the surface.
     deviation: f64,
 }
 
 impl SidePlan {
     /// Close the two images with the links from back to front, in the order
-    /// the original Lane meets their Vertices. The back skin is reversed.
-    fn build(self, world: &mut World, shell: ShellId, name: Name, images: [EdgeId; 2], lines: &[EdgeId]) -> FaceId {
+    /// the original Lane meets their Vertices. The back skin is reversed. `edge_of` gives the Edge of a link.
+    fn build(
+        self,
+        world: &mut World,
+        shell: ShellId,
+        name: Name,
+        images: [EdgeId; 2],
+        mut edge_of: impl FnMut(&mut World, Link) -> EdgeId,
+    ) -> FaceId {
         let (direction, reversed) = (self.direction, self.reversed);
         // In its skin the image runs as the lane does, turned where its curve runs against the old one.
         let in_skin = |k: usize| if reversed[k] { direction.reversed() } else { direction };
         let [in_front, at_back] = self.images;
-        let loops = match (lines, self.lines) {
+        let front = LaneSpec {
+            edge: images[0],
+            direction: in_skin(0).reversed(),
+            pcurve: in_front,
+        };
+        let back = LaneSpec {
+            edge: images[1],
+            direction: in_skin(1),
+            pcurve: at_back,
+        };
+        let loops = match self.closing {
             // Against the lane in front, down at the vertex the lane starts at, with the lane behind, up at the
             // vertex it ends at.
-            ([from, to], Some([down, up])) => vec![LoopSpec {
-                lanes: vec![
-                    LaneSpec {
-                        edge: images[0],
-                        direction: in_skin(0).reversed(),
-                        pcurve: in_front,
-                    },
-                    LaneSpec {
-                        edge: *from,
-                        direction: Direction::Against,
-                        pcurve: down,
-                    },
-                    LaneSpec {
-                        edge: images[1],
-                        direction: in_skin(1),
-                        pcurve: at_back,
-                    },
-                    LaneSpec {
-                        edge: *to,
-                        direction: Direction::Along,
-                        pcurve: up,
-                    },
-                ],
-            }],
+            Some([from, to]) => {
+                let mut lanes = vec![front];
+                for (link, direction, pcurve) in from.into_iter().rev() {
+                    lanes.push(LaneSpec {
+                        edge: edge_of(world, link),
+                        direction: direction.reversed(),
+                        pcurve,
+                    });
+                }
+                lanes.push(back);
+                for (link, direction, pcurve) in to {
+                    lanes.push(LaneSpec {
+                        edge: edge_of(world, link),
+                        direction,
+                        pcurve,
+                    });
+                }
+                vec![LoopSpec { lanes }]
+            }
             // A ring: the band between its two images, each a loop of its own.
-            _ => vec![
-                LoopSpec {
-                    lanes: vec![LaneSpec {
-                        edge: images[0],
-                        direction: in_skin(0).reversed(),
-                        pcurve: in_front,
-                    }],
-                },
-                LoopSpec {
-                    lanes: vec![LaneSpec {
-                        edge: images[1],
-                        direction: in_skin(1),
-                        pcurve: at_back,
-                    }],
-                },
-            ],
+            None => [front, back].map(|lane| LoopSpec { lanes: vec![lane] }).to_vec(),
         };
-
         let loops = loops
             .into_iter()
             .map(|LoopSpec { lanes }| LoopSpec {
@@ -236,17 +374,13 @@ impl SidePlan {
     }
 }
 
-/// A line between the images of a vertex of the boundary: the vertex, and the index of the point among its images in
-/// front and behind.
-type Line = (VertexId, [usize; 2]);
-
 /// The side face at the boundary edge of `lane` between the two layers ([`SidePlan`]): the ruled side ([`ruled_side`])
-/// between `images` of the edge, the one in front and the one behind, closed by the lines between the images of its
-/// vertices (`points`, in front and behind). Where a vertex splits in a skin, the line runs to the point at which the
-/// image of this edge ends.
+/// between `images` of the edge, the one in front and the one behind, closed at each of its vertices by the runs of
+/// `closing` from the image behind to the one in front ([`Layers::closing`]), asked with the vertex and whether the lane
+/// ends there.
 ///
 /// # Errors
-/// [`ThickenError::SidesDoNotClose`] where a line between the images of a vertex lies off the side by more than the
+/// Those of `closing`; [`ThickenError::SidesDoNotClose`] where a link at a vertex lies off the side by more than the
 /// tolerance; [`SkinError::SideLeans`] where the side leans out of the normals of the sheet;
 /// [`ThickenError::SideFails`] where the side faces no side of the sheet, or the edge starts and ends at one
 /// vertex that marks a place of it: another edge of the boundary passes it as well, or the edge does not run on across
@@ -254,7 +388,7 @@ type Line = (VertexId, [usize; 2]);
 fn side_plan(
     lane: LaneRef<'_>,
     images: [SideImage<'_>; 2],
-    points: impl Fn(VertexId) -> [(usize, Vec3); 2],
+    closing: impl Fn(VertexId, bool) -> Result<Vec<Run>, ThickenError>,
 ) -> Result<SidePlan, ThickenError> {
     let edge = lane.edge();
     let fails = ThickenError::SideFails(edge.id());
@@ -275,18 +409,15 @@ fn side_plan(
         _ => None,
     };
     let tol = floored_tolerance(edge.tolerance());
-    // The lines between the images of the vertices, in the order the lane runs through them, each with the end of the
-    // edge it closes.
-    let mut lines: Vec<(Line, (Curve, f64), SideEnd)> = Vec::with_capacity(2);
-    if let Some(ends) = ends {
+    // What closes the side at the vertex the lane starts at and at the one it ends at, with the end of the edge there.
+    let mut closed: Vec<(VertexId, SideEnd, Vec<Run>)> = Vec::with_capacity(2);
+    if let Some([start, end]) = ends {
         let ordered = match lane.direction() {
-            Direction::Along => [(ends[0], SideEnd::Start), (ends[1], SideEnd::End)],
-            Direction::Against => [(ends[1], SideEnd::End), (ends[0], SideEnd::Start)],
+            Direction::Along => [(start, SideEnd::Start), (end, SideEnd::End)],
+            Direction::Against => [(end, SideEnd::End), (start, SideEnd::Start)],
         };
-        for (vertex, end) in ordered {
-            let [(front, high), (back, low)] = points(vertex);
-            let (line, length) = pm_geometry::Line::from_to(low, high).ok_or(ThickenError::SidesDoNotClose(vertex))?;
-            lines.push(((vertex, [front, back]), (Curve::Line(line), length), end));
+        for (k, (vertex, end)) in ordered.into_iter().enumerate() {
+            closed.push((vertex, end, closing(vertex, k == 1)?));
         }
     }
     // The range of the edge the side has to hold: that of the edge and of both images, which share its parameter
@@ -294,13 +425,16 @@ fn side_plan(
     let range = (edge.t0(), edge.t1());
     // From the image behind to the one in front.
     let on_images = [images[1], images[0]];
-    // Each from the image behind, the first, to the one in front.
-    let closing: Vec<SideClosing<'_>> = lines
-        .iter()
-        .map(|(_, (line, length), end)| SideClosing {
-            curve: line,
-            range: (0.0, *length),
-            end: *end,
+    let runs = || {
+        closed
+            .iter()
+            .flat_map(|(vertex, end, runs)| runs.iter().map(move |run| (*vertex, *end, run)))
+    };
+    let links: Vec<SideClosing<'_>> = runs()
+        .map(|(_, end, run)| SideClosing {
+            curve: &run.curve,
+            range: run.range,
+            end,
             from: 0,
         })
         .collect();
@@ -318,12 +452,27 @@ fn side_plan(
             Ordering::Equal => None,
         }
     };
-    let side = ruled_side(lane, range, &on_images, &closing, tol, facing).map_err(|miss| match miss {
+    let side = ruled_side(lane, range, &on_images, &links, tol, facing).map_err(|miss| match miss {
         SideMiss::Leans => ThickenError::Skin(SkinError::SideLeans(edge.id())),
         SideMiss::Facing => fails,
-        SideMiss::Closing(k) => ThickenError::SidesDoNotClose(lines[k].0.0),
+        SideMiss::Closing(k) => {
+            let (vertex, ..) = runs().nth(k).expect("one of the links given");
+            ThickenError::SidesDoNotClose(vertex)
+        }
     })?;
     let [at_back, in_front] = <[PCurve; 2]>::try_from(side.images).expect("two images");
+    let mut on_surface = side.closing.into_iter();
+    let closing: Vec<Vec<(Link, Direction, PCurve)>> = closed
+        .iter()
+        .map(|(_, _, runs)| {
+            runs.iter()
+                .map(|run| {
+                    let pcurve = on_surface.next().expect("a curve on the side per link given");
+                    (run.link, run.direction, pcurve)
+                })
+                .collect()
+        })
+        .collect();
     Ok(SidePlan {
         edge: edge.id(),
         direction: lane.direction(),
@@ -331,114 +480,72 @@ fn side_plan(
         surface: side.surface,
         facing: side.facing,
         images: [in_front, at_back],
-        lines: <[PCurve; 2]>::try_from(side.closing).ok(),
-        ends: <[Line; 2]>::try_from(lines.iter().map(|(line, _, _)| *line).collect::<Vec<_>>()).ok(),
+        closing: <[_; 2]>::try_from(closing).ok(),
         deviation: side.deviation,
     })
 }
 
-/// The face between a new edge of a skin at a vertex of the boundary that splits there, and the image of the vertex in
-/// the other layer: the cone from that image, its apex, over the edge, bounded by the edge and the lines from the apex
-/// to its two points.
-struct ConePlan {
-    vertex: VertexId,
-    /// The layer whose skin has the edge (0 in front, 1 behind).
-    layer: usize,
-    /// The index of the edge among those of the vertex in the plan of that skin.
-    corner: usize,
+/// The face of a mitre that no side takes ([`Mitre::side`]), in the plane across the edge it stands at.
+struct MitrePlan {
+    /// The edge between two faces of the sheet it stands at.
+    edge: EdgeId,
+    /// The plane; its normal is that of the face, out of the wall.
     surface: Surface,
-    /// The curves of the edge and of the lines to its first and to its second point on the surface.
-    pcurves: [PCurve; 3],
-    /// The lines to its first and its second point.
-    lines: [Line; 2],
-    /// Whether the triangle of the apex, the first and the second point turns about the normal of the surface.
-    turns: bool,
-    deviation: f64,
+    /// Its loop, with the curves in the plane.
+    lanes: Vec<(Link, Direction, PCurve)>,
 }
 
-/// The cones at the vertex `vertex` of the boundary ([`ConePlan`]), one per new edge of a skin between two of its
-/// images. None where the vertex has one image in each layer.
+/// The faces of the mitres at the vertex `vertex` of the boundary that no side takes ([`MitrePlan`]).
 ///
 /// # Errors
-/// [`SkinError::VertexSplits`] where it splits in both layers, whose new edges would have to be joined by faces
-/// between them; [`ThickenError::SideFails`] with an edge of the vertex where the cone has no regular surface, as where
-/// the apex lies on the line of the edge.
-fn cone_plans(world: &World, vertex: VertexId, layers: &[Layer<'_>; 2]) -> Result<Vec<ConePlan>, ThickenError> {
-    let corners = [layers[0].corners(vertex), layers[1].corners(vertex)];
-    let layer = match (corners[0].is_empty(), corners[1].is_empty()) {
-        (true, true) => return Ok(Vec::new()),
-        (false, true) => 0,
-        (true, false) => 1,
-        (false, false) => return Err(ThickenError::Skin(SkinError::VertexSplits(vertex))),
+/// Those of [`Layers::mitred`]; [`ThickenError::SideFails`] with the edge of a mitre whose boundary does not lie in its
+/// plane or encloses no area there.
+fn mitre_plans(world: &World, vertex: VertexId, layers: &Layers<'_>) -> Result<Vec<MitrePlan>, ThickenError> {
+    let Some(layer) = layers.mitred(vertex)? else {
+        return Ok(Vec::new());
     };
-    let plan = layers[layer].plan.expect("a layer with new edges is a skin");
-    let apex = layers[1 - layer].point(world, vertex, 0);
-    let fails = ThickenError::SideFails(world.vertex(vertex).edges().next().expect("a vertex of an edge").id());
-    let mut out = Vec::with_capacity(corners[layer].len());
-    for &(corner, ends) in &corners[layer] {
-        let (curve, (r0, r1), tol) = plan.corner(vertex, corner);
-        let (cone, deviation) = cone_over(apex, curve, (r0, r1)).ok_or(fails)?;
-        // The surface is regular, so its normal stands off the plane of the triangle, on one side of it.
-        let normal = cone.normal((r0 + r1) / 2.0, 1.0 / 2.0);
-        let (first, second) = (plan.point(vertex, ends[0]), plan.point(vertex, ends[1]));
-        let turns = compare_exact(
-            (first - apex).cross(second - apex).dot(normal),
-            0.0,
-            "the turn of a triangle against the normal of a regular surface through it, along or against it",
-        ) == Ordering::Greater;
-        // On the cone (u the parameter of the curve, v the share from the apex) the edge is the line v = 1 and the
-        // lines from the apex those of its ends, each run from the layer behind to the one in front.
-        let along = |at: f64, to: Vec3| {
-            let length = to.dist(apex);
-            if layer == 0 {
-                PCurve::Line2(Line2::new(Vec2::new(at, 0.0), Vec2::new(0.0, 1.0 / length)))
-            } else {
-                PCurve::Line2(Line2::new(Vec2::new(at, 1.0), Vec2::new(0.0, -1.0 / length)))
+    let apex = world.vertex(vertex).point();
+    layers.0[layer]
+        .mitres(vertex)
+        .iter()
+        .filter(|mitre| mitre.side.is_none())
+        .map(|mitre| {
+            let fails = ThickenError::SideFails(mitre.edge);
+            let to = |point: usize| layers.0[layer].point(world, vertex, point) - apex;
+            // Twice the signed area of the polygon of the vertex and the points, about the normal of the plane, and the
+            // length of the rays from the vertex, along which a point off by the resolution changes it.
+            let turns = mitre.points.windows(2).fold(0.0, |sum, pair| {
+                sum + to(pair[0]).cross(to(pair[1])).dot(mitre.across.frame().z())
+            });
+            let rays: f64 = mitre.points.iter().map(|&point| to(point).length()).sum();
+            let mut links = layers.around(vertex, layer, mitre);
+            match classify(turns, LINEAR_RESOLUTION * rays) {
+                // Around the normal: the face lies left of its lanes.
+                Comparison::Greater => {}
+                Comparison::Less => {
+                    links.reverse();
+                    for (_, direction) in &mut links {
+                        *direction = direction.reversed();
+                    }
+                }
+                Comparison::Within => return Err(fails),
             }
-        };
-        let key = |point: usize| -> Line {
-            if layer == 0 {
-                (vertex, [point, 0])
-            } else {
-                (vertex, [0, point])
-            }
-        };
-        out.push(ConePlan {
-            vertex,
-            layer,
-            corner,
-            surface: cone,
-            pcurves: [
-                PCurve::Line2(Line2::new(Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0))),
-                along(r0, first),
-                along(r1, second),
-            ],
-            lines: [key(ends[0]), key(ends[1])],
-            turns,
-            deviation: larger_tolerance(tol, deviation),
-        });
-    }
-    Ok(out)
-}
-
-/// The cone from `apex` over `curve` on [r0, r1]: the NURBS surface of degree 1 from a row of control points at the
-/// apex to those of the curve, its parameters (t, v) with the point apex + v · (curve(t) − apex). Exact over a NURBS
-/// curve; over any other the cone over its fit, with the deviation of the fit. None where the surface is not regular.
-fn cone_over(apex: Vec3, curve: &Curve, (r0, r1): (f64, f64)) -> Option<(Surface, f64)> {
-    let (nurbs, deviation) = match curve {
-        Curve::Nurbs(nurbs) => (nurbs.as_ref().clone(), 0.0),
-        _ => NurbsCurve::fit(
-            curve.spans(r0, r1),
-            |t| Ok(curve.eval(t)),
-            |_, a: Vec3, b: Vec3| a.dist(b),
-        )
-        .ok()?,
-    };
-    let across = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).ok()?);
-    let points: Vec<Vec3> = nurbs.points().iter().flat_map(|&p| [apex, p]).collect();
-    let weights: Vec<f64> = nurbs.weights().iter().flat_map(|&w| [w, w]).collect();
-    let surface = NurbsSurface::new(nurbs.knots().clone(), across, points, weights).ok()?;
-    Some((Surface::Nurbs(Arc::new(surface)), deviation))
+            let surface = Surface::Plane(mitre.across);
+            let lanes = links
+                .into_iter()
+                .map(|link| {
+                    let run = layers.run(world, link).ok_or(fails)?;
+                    let (pcurve, _) = on_side(&surface, &run.curve, run.range, false).ok_or(fails)?;
+                    Ok((run.link, run.direction, pcurve))
+                })
+                .collect::<Result<_, ThickenError>>()?;
+            Ok(MitrePlan {
+                edge: mitre.edge,
+                surface,
+                lanes,
+            })
+        })
+        .collect()
 }
 
 /// See [`crate::OperationsWorld::thicken`].
@@ -523,14 +630,7 @@ fn between(
         }
     };
     let plans = [plan_of(front)?, plan_of(-behind)?];
-    let layers = [
-        Layer {
-            plan: plans[0].as_ref(),
-        },
-        Layer {
-            plan: plans[1].as_ref(),
-        },
-    ];
+    let layers = Layers(plans.each_ref().map(|plan| Layer { plan: plan.as_ref() }));
     let mut boundary: Vec<EdgeId> = Vec::new();
     let mut sides = Vec::new();
     let mut rim: BTreeSet<VertexId> = BTreeSet::new();
@@ -539,20 +639,24 @@ fn between(
             let edge = lane.edge();
             if edge.lanes().count() == 1 && !boundary.contains(&edge.id()) {
                 boundary.push(edge.id());
-                let images = [layers[0].edge(edge)?, layers[1].edge(edge)?];
+                let images = [layers.0[0].edge(edge)?, layers.0[1].edge(edge)?];
                 let images = images
                     .each_ref()
                     .map(|(curve, range)| SideImage::keeping(curve, *range));
-                sides.push(side_plan(lane, images, |v| {
-                    layers.each_ref().map(|l| l.end(world, v, edge))
+                sides.push(side_plan(lane, images, |vertex, arrives| {
+                    layers
+                        .closing(vertex, edge, arrives)?
+                        .into_iter()
+                        .map(|link| layers.run(world, link).ok_or(ThickenError::SidesDoNotClose(vertex)))
+                        .collect()
                 })?);
                 rim.extend([edge.start(), edge.end()].into_iter().flatten().map(|v| v.id()));
             }
         }
     }
-    let mut cones = Vec::new();
+    let mut mitres = Vec::new();
     for &vertex in &rim {
-        cones.extend(cone_plans(world, vertex, &layers)?);
+        mitres.extend(mitre_plans(world, vertex, &layers)?);
     }
     // Keep the sheet until the complete boundary, including the sides, passes the crossing test.
     let before = world.clone();
@@ -606,21 +710,32 @@ fn between(
                 .1
         })
     };
-    // The edges between the images of the vertices of the boundary, each made once.
-    let mut between: Vec<(Line, EdgeId)> = Vec::new();
-    let mut line = |world: &mut World, key: Line, tol: f64| {
-        if let Some(&(_, edge)) = between.iter().find(|(k, _)| *k == key) {
+    // The edges between the images of the vertices of the boundary: the lines between the two layers, each made once,
+    // and the new edges of the skins.
+    let mut between: Vec<(Link, EdgeId)> = Vec::new();
+    let mut edge_of = |world: &mut World, link: Link, tol: f64| {
+        if let Some(&(_, edge)) = between.iter().find(|(known, _)| *known == link) {
             return edge;
         }
-        let (vertex, [front, back]) = key;
-        let (low, high) = (vertex_in(&skins, 1, vertex, back), vertex_in(&skins, 0, vertex, front));
-        let (line, length) = pm_geometry::Line::from_to(world.vertex(low).point(), world.vertex(high).point())
-            .expect("planned between two images apart");
-        let edge = world.add_edge(Curve::Line(line), 0.0, length, Some(low), Some(high), Some(tol), None);
-        between.push((key, edge));
-        edge
+        match link {
+            Link::Line(vertex, [front, back]) => {
+                let (low, high) = (vertex_in(&skins, 1, vertex, back), vertex_in(&skins, 0, vertex, front));
+                let (line, length) = Line::from_to(world.vertex(low).point(), world.vertex(high).point())
+                    .expect("planned between two images apart");
+                let edge = world.add_edge(Curve::Line(line), 0.0, length, Some(low), Some(high), Some(tol), None);
+                between.push((link, edge));
+                edge
+            }
+            Link::Skin(vertex, layer, corner) => {
+                skins[layer]
+                    .as_ref()
+                    .and_then(|skin| skin.corners.iter().find(|(key, _)| *key == (vertex, corner)))
+                    .expect("a new edge of the vertex in the plan of the skin")
+                    .1
+            }
+        }
     };
-    let mut made = Vec::with_capacity(sides.len() + cones.len());
+    let mut made = Vec::with_capacity(sides.len() + mitres.len());
     for side in sides {
         let old = world.edge(side.edge);
         let side_name = name(ThickenCell::Side {
@@ -629,103 +744,31 @@ fn between(
         });
         let tol = floored_tolerance(larger_tolerance(old.tolerance(), side.deviation));
         let images = [0, 1].map(|k| edge_in(&skins, k, side.edge));
-        let lines: Vec<EdgeId> = side
-            .ends
-            .into_iter()
-            .flatten()
-            .map(|key| line(world, key, tol))
-            .collect();
         let edge = side.edge;
-        let face = side.build(world, shell, side_name, images, &lines);
+        let face = side.build(world, shell, side_name, images, |world, link| edge_of(world, link, tol));
         made.push((face, SkinFace::Step(edge)));
     }
     debug_assert_eq!(made.len(), boundary.len(), "a side face per boundary edge");
-    for cone in cones {
-        let corner = skins[cone.layer]
-            .as_ref()
-            .and_then(|skin| skin.corners.iter().find(|(key, _)| *key == (cone.vertex, cone.corner)))
-            .expect("a new edge of a skin that splits")
-            .1;
-        let tol = floored_tolerance(cone.deviation);
-        let [first, second] = cone.lines.map(|key| line(world, key, tol));
-        let [on_corner, on_first, on_second] = cone.pcurves;
-        // The face runs the edge against the face of the skin that has it: up the line to its first point, along it,
-        // and back down the other line where the skin runs it against its curve; else the other way round. The face
-        // faces the side about which that loop turns. A line runs from the layer behind to the one in front.
-        let in_skin = world
-            .edge(corner)
-            .lanes()
-            .next()
-            .expect("an edge of a face of the skin")
-            .direction();
-        let ahead = in_skin == Direction::Against;
-        let facing = if ahead == cone.turns {
-            Facing::Outward
-        } else {
-            Facing::Inward
-        };
-        let up = if cone.layer == 0 {
-            Direction::Along
-        } else {
-            Direction::Against
-        };
-        let lanes = if ahead {
-            vec![
-                LaneSpec {
-                    edge: first,
-                    direction: up,
-                    pcurve: on_first,
-                },
-                LaneSpec {
-                    edge: corner,
-                    direction: Direction::Along,
-                    pcurve: on_corner,
-                },
-                LaneSpec {
-                    edge: second,
-                    direction: up.reversed(),
-                    pcurve: on_second,
-                },
-            ]
-        } else {
-            vec![
-                LaneSpec {
-                    edge: second,
-                    direction: up,
-                    pcurve: on_second,
-                },
-                LaneSpec {
-                    edge: corner,
-                    direction: Direction::Against,
-                    pcurve: on_corner,
-                },
-                LaneSpec {
-                    edge: first,
-                    direction: up.reversed(),
-                    pcurve: on_first,
-                },
-            ]
-        };
-        let adjacent = world
-            .edge(corner)
-            .faces()
-            .next()
-            .expect("a corner belongs to the split skin")
-            .id();
-        let source = skins[cone.layer]
-            .as_ref()
-            .and_then(|skin| skin.source(adjacent))
-            .expect("a cone continues the Face at the split");
-        let lanes = chained(world, &cone.surface, facing, lanes);
-        let face = world.add_face(
-            shell,
-            cone.surface,
-            facing,
-            name(ThickenCell::Side { edge: None, name: None }),
-            None,
-            vec![LoopSpec { lanes }],
-        );
-        made.push((face, source));
+    for mitre in mitres {
+        let old = world.edge(mitre.edge);
+        let mitre_name = name(ThickenCell::Side {
+            edge: None,
+            name: old.name(),
+        });
+        let tol = floored_tolerance(old.tolerance());
+        let lanes = mitre
+            .lanes
+            .into_iter()
+            .map(|(link, direction, pcurve)| LaneSpec {
+                edge: edge_of(world, link, tol),
+                direction,
+                pcurve,
+            })
+            .collect();
+        let lanes = chained(world, &mitre.surface, Facing::Outward, lanes);
+        let loops = vec![LoopSpec { lanes }];
+        let face = world.add_face(shell, mitre.surface, Facing::Outward, mitre_name, None, loops);
+        made.push((face, SkinFace::Step(mitre.edge)));
     }
     let folded = || between.iter().find_map(|&(_, edge)| folded_faces(world.edge(edge)));
     let crossing = world.body(solid).crossing_faces().or_else(folded).map(|(a, b)| {
