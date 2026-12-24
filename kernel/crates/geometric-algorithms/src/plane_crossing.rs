@@ -3,14 +3,15 @@
 //!
 //! A curve that lies in the plane, or in a parallel one, crosses it nowhere: whether it does is decided with the rule
 //! for directions of the tolerance model, its direction (or the normal of its plane) against the normal of the plane
-//! times the size of the piece. An intersection curve, whose height has no closed form, crosses where the general way
+//! times the size of the piece. A piece that ends in the plane, e.g. an edge at the plane of a face it ends at, crosses
+//! it at that end, however little the computed end falls short of it within the tolerance. An intersection curve, whose height has no closed form, crosses where the general way
 //! of a curve against a surface finds it piercing or touching the plane.
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_geometry::{Curve, CurveEval, Frame, Plane, Surface, Wave, WaveZeros, representative_from};
-use pm_numerics::{Box2, Placement, Range, clamp_exact, compare_exact};
+use pm_numerics::{Box2, Comparison, Placement, Range, clamp_exact, classify, compare_exact};
 
 use crate::curve_surface::intersect_surface;
 use crate::{Contact, IntersectionError};
@@ -88,6 +89,21 @@ impl Height {
             Height::Conic(wave) => wave.range(t0, t1),
         }
     }
+
+    /// Whether the height stays within `tol` of 0 between the parameters `a` and `b`, given in any order; on a conic
+    /// the shorter way around.
+    ///
+    /// # Cost
+    /// O(1).
+    fn stays_within(&self, a: f64, b: f64, tol: f64) -> bool {
+        let b = match self {
+            Height::Linear { .. } => b,
+            Height::Conic(_) => representative_from(b, a - 0.5 * TAU, TAU),
+        };
+        let (from, to) = Range::spanning(a, b).ends();
+        let (lowest, highest) = self.range(from, to).ends();
+        [lowest, highest].map(|h| classify(h, tol)) == [Comparison::Within; 2]
+    }
 }
 
 /// True if the piece of `curve` of size `size` (the diagonal of its box) lies parallel to the plane z = 0 of `frame`
@@ -156,6 +172,13 @@ pub(crate) fn plane_crossings(
             t1,
             "a parameter within the range by its resolution, moved onto it",
         );
+    }
+    // An end in the plane whose crossing the closed form puts beyond it: the height decides, not the parameter.
+    for end in [t0, t1] {
+        let is_in_plane = classify(height.at(end), tol) == Comparison::Within;
+        if is_in_plane && !crossings.iter().any(|&t| height.stays_within(end, t, tol)) {
+            crossings.push(end);
+        }
     }
     crossings.sort_by(|a, b| {
         compare_exact(
@@ -263,6 +286,35 @@ mod tests {
         let crossings = plane_crossings(&line, 0.0, end, &ground(), LINEAR_RESOLUTION)
             .expect("a line or a conic crosses in closed form");
         assert_eq!(crossings, vec![end]);
+    }
+
+    #[test]
+    fn a_piece_that_ends_in_the_plane_within_the_tolerance_crosses_it_there_once() {
+        let tol = LINEAR_RESOLUTION;
+        let crossings = |curve: &Curve, t0: f64, t1: f64| {
+            plane_crossings(curve, t0, t1, &ground(), tol).expect("a line or a conic crosses in closed form")
+        };
+        // Upright from −3 to just short of the plane, and past it.
+        let line = Curve::Line(Line::new(Vec3::new(1.0, 2.0, -3.0), Vec3::Z));
+        for off in [0.9, 1e-3, 0.0, -1e-3, -0.9] {
+            let end = 3.0 - off * tol;
+            let found = crossings(&line, 0.0, end);
+            assert!(found.len() == 1 && (found[0] - 3.0).abs() <= tol, "{off}: {found:?}");
+            // The same from the other side: the piece that starts there.
+            assert_eq!(crossings(&line, end, 10.0).len(), 1, "{off}");
+        }
+        assert!(crossings(&line, 0.0, 3.0 - 1.1 * tol).is_empty());
+        // The height of the half circle of radius 2 about the origin is −2·sin t: both ends lie in the plane.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, 2.0));
+        let short = 0.25 * tol;
+        assert_eq!(crossings(&circle, short, PI - short), [short, PI - short]);
+        // The whole circle from just behind its crossing on: the crossing at the seam counts once.
+        assert_eq!(crossings(&circle, short, short + TAU).len(), 2);
+        // Near its lowest point 1e-7 below the plane a circle touches it over a piece, which is one contact.
+        let low = Frame::new(Vec3::new(0.0, 0.0, 2.0 - 0.1 * tol), Vec3::Y, Vec3::X).expect("not parallel");
+        let low = Curve::Circle(Circle::new(low, 2.0));
+        assert_eq!(crossings(&low, 0.0, FRAC_PI_2 - 1e-5).len(), 1);
     }
 
     #[test]
