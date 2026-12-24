@@ -2483,6 +2483,7 @@ export const en = {
     'The axis of a hole cannot be intersected with {o0} yet.',
   'error.Sketch.Overconstrained.one': 'The sketch is over constrained: {o0} contradicts what already holds.',
   'error.Sketch.Overconstrained.other': 'The sketch is over constrained: {objects} contradict each other.',
+  'error.Sketch.Against': 'The sketch would be over constrained: the change contradicts {objects}.',
   'error.Sketch.ArcDiameterTooSmall':
     'The fixed endpoints of {o0} are farther apart than its diameter. Increase the radius or release an endpoint.',
   'error.Sketch.NotConverged': 'The sketch could not be solved.',

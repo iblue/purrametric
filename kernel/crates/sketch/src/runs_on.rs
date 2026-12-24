@@ -38,8 +38,8 @@ struct Leaving {
     at: Vec3,
     /// The direction there, a unit vector: into the curve where it ends at the point, else along it.
     along: Vec3,
-    /// Whether the curve ends there.
-    is_end: bool,
+    /// The end the curve has there: 1 if it starts there, −1 if it ends there; none for a place inside or beyond.
+    end: Option<f64>,
     /// The fraction of the range of the curve at which the point lies ([`EntityCurve::fraction_at`]).
     fraction: f64,
 }
@@ -51,7 +51,8 @@ pub(crate) struct Hinge {
     /// The side before; never `Within`.
     side: Comparison,
     was: [Leaving; 2],
-    /// None where a curve has no direction there any more, as one that vanished.
+    /// In the sense of `was` ([`Leaving::in_the_sense_of`]). None where a curve has no direction there any more, as one
+    /// that vanished.
     now: Option<[Leaving; 2]>,
     /// The one of the curves that turned less, the first where neither did.
     turned_less: usize,
@@ -99,14 +100,25 @@ impl Leaving {
     /// How `curve` leaves the point at the parameter `t`, which lies `at`; none where it has no direction there.
     ///
     /// # Parameters
-    /// - `end`: 1 if the curve starts there, −1 if it ends there; none for a place inside.
+    /// - `end`: as the field.
     fn of(curve: &EntityCurve, t: f64, at: Vec3, end: Option<f64>) -> Option<Leaving> {
         Some(Leaving {
             at,
             along: (curve.curve.derivative(t) * end.unwrap_or(1.0)).normalized()?,
-            is_end: end.is_some(),
+            end,
             fraction: curve.fraction_at(t),
         })
+    }
+
+    /// The same with its direction told in the sense in which `was` tells it, how the curve left the point before a
+    /// change. The change may have cut the curve back from the point, or have let it end there: then it runs through
+    /// the point as before, but one of the two is told into the curve and the other along it.
+    fn in_the_sense_of(self, was: &Leaving) -> Leaving {
+        let along_the_curve = |leaving: &Leaving| leaving.end.unwrap_or(1.0);
+        Leaving {
+            along: self.along * (along_the_curve(&self) * along_the_curve(was)),
+            ..self
+        }
     }
 }
 
@@ -161,12 +173,11 @@ impl Sketch {
         Leaving::of(&curve, t, at, None)
     }
 
-    /// How the curves of `joint` leave its point in this sketch; none where neither ends there, or where one of them
-    /// has no curve or no direction there.
+    /// How the curves of `joint` leave its point in this sketch; none where one of them has no curve or no direction
+    /// there.
     fn leavings(&self, joint: Joint) -> Option<[Leaving; 2]> {
         let [a, b] = joint.curves;
-        let both = [self.leaving(a, joint.point)?, self.leaving(b, joint.point)?];
-        both.iter().any(|leaving| leaving.is_end).then_some(both)
+        Some([self.leaving(a, joint.point)?, self.leaving(b, joint.point)?])
     }
 
     /// The joint as `before`, which has its curves, has it: at the same point; where that was made since, at the point
@@ -210,8 +221,9 @@ impl Sketch {
     }
 
     /// The joints of this sketch where a curve left the other to a side in `before`, held there by the same constraint
-    /// at the same point ([`Sketch::joint_before`]), in the order of the constraints. Two curves that end there and are
-    /// held in one direction have a side only where they run on in one another, not folded back.
+    /// at the same point ([`Sketch::joint_before`]), at which one of the two ended, in the order of the constraints. A
+    /// curve cut back from the point since, as by a fillet or a chamfer, still leaves it. Two curves that end there and
+    /// are held in one direction have a side only where they run on in one another, not folded back.
     ///
     /// # Parameters
     /// - `among`: all of them, or those where one of the two curves moved.
@@ -226,14 +238,18 @@ impl Sketch {
                 return None;
             }
             let joint = self.joint(constraint)?;
-            let now = self.leavings(joint);
             let was = before.leavings(self.joint_before(joint, before)?)?;
+            if was.iter().all(|leaving| leaving.end.is_none()) {
+                return None;
+            }
+            let now = self.leavings(joint);
+            let now = now.map(|now| [0, 1].map(|k| now[k].in_the_sense_of(&was[k])));
             let side_of = |leavings: [Leaving; 2]| joint.side(leavings.map(|leaving| leaving.along));
             let was_side = side_of(was);
             let had_side = match was_side {
                 Comparison::Less => true,
                 Comparison::Within => false,
-                Comparison::Greater => joint.across || !was.iter().all(|leaving| leaving.is_end),
+                Comparison::Greater => joint.across || !was.iter().all(|leaving| leaving.end.is_some()),
             };
             had_side.then_some(Hinge {
                 joint,

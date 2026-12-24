@@ -167,8 +167,9 @@ use pm_numerics::{
 /// every basin. Analytic types have spans of a quarter period (angles) or one span (lengths), on which the distance
 /// has at most one extremum of each kind. A spline that turns sharply has basins between two start values: the
 /// projections onto a curve and onto a polynomial or rational surface find them by a check of the whole span
-/// ([`GeometricAlgorithmsCurve::project`], [`GeometricAlgorithmsSurface::project`]), every other search over start
-/// values misses them.
+/// ([`GeometricAlgorithmsCurve::project`], [`GeometricAlgorithmsSurface::project`]), and the intersection of two curves
+/// finds the crossings in them by the stretches between start values that it scans against each other alone
+/// ([`GeometricAlgorithmsCurve::intersect_curve`]); every other search over start values misses them.
 pub const DISTANCE_SAMPLES: usize = 8;
 
 /// Target of Newton when projecting a point: the residual (C − p) · C′ (or its two components on a surface) below

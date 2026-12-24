@@ -32,16 +32,18 @@
 //! it is sought once more with the first part starting beside it, which tells the side on which it leaves, while what
 //! would vanish keeps its shape.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, Comparison, DRAG_WEIGHT, GaussNewton, GaussNewtonResult,
-    LINEAR_RESOLUTION, Matrix, SolveError, Vec3, Vector, classify, compare_with_tolerance, cos, larger_exact, sin,
+    ANGULAR_RESOLUTION, Box3, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, DRAG_WEIGHT, GaussNewton,
+    GaussNewtonResult, LINEAR_RESOLUTION, Matrix, SolveError, Vec3, Vector, classify, compare_with_tolerance, cos,
+    larger_exact, second_order_reach, sin,
 };
 
 use crate::entity::{ConicEntity, EntityGeometry};
 use crate::hanging::Hanging;
-use crate::id::{EntityId, SketchPointId};
+use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::quantity::{self, Axis};
 use crate::shoulder::Shoulders;
 use crate::sketch::Sketch;
@@ -78,6 +80,12 @@ const ASIDE: f64 = 0.05;
 /// The angle between the directions in which neighbouring points are moved beside their places, in rad: the golden
 /// angle, π · (3 − √5), whose multiples lie along no direction twice, so that no two points of a line move alike.
 const ASIDE_TURN: f64 = 2.399_963_229_728_653;
+
+/// How many times farther apart than a double root at nothing leaves them two points are placed to ask whether their
+/// distance is free ([`is_rest_of_nothing`]): ten times, where the equation of the square is off by a hundred times the
+/// resolution. That is far more than a solve can hide in the other equations, and still short, half a millimetre in a
+/// sketch of a metre.
+const WELL_BEYOND: f64 = 10.0;
 
 /// A size an entity cannot do without: one of size 0 is degenerate. By the columns of the unknowns, those of a point by
 /// that of its first coordinate.
@@ -200,6 +208,27 @@ impl Size {
             false => Fate::Stays,
         }
     }
+
+    /// How the size changes with the unknowns, at `x`, in a sketch of `dimension` coordinates per point. A distance of
+    /// nothing changes in no direction, and what makes the triangle of a conic one is no length: nothing is told of it.
+    fn gradient(self, x: &Vector, dimension: usize) -> Vector {
+        let mut gradient = Vector::zeros(x.len());
+        match self {
+            Size::Radius(column) => gradient[column] = 1.0,
+            Size::Distance(a, b) => {
+                let way = way(x, dimension, a, b);
+                if exceeds(way.length(), LINEAR_RESOLUTION) {
+                    let along = way * (1.0 / way.length());
+                    for k in 0..dimension {
+                        gradient[a + k] = -along[k];
+                        gradient[b + k] = along[k];
+                    }
+                }
+            }
+            Size::Side(_) | Size::Between(_) => {}
+        }
+        gradient
+    }
 }
 
 /// Where the point at column `c` lies, the unknowns at `x`, in a sketch of `dimension` coordinates per point.
@@ -263,6 +292,214 @@ fn free_along(system: &System, x: &Vector, sizes: &[(usize, usize, Vec3)]) -> Ve
     free(&held, &gradients)
 }
 
+/// The sizes of the entities of the user, each with its entity. An entity of an instance has the size of its original.
+///
+/// # Cost
+/// O(entities).
+fn own_sizes(sketch: &Sketch, system: &System) -> Vec<(EntityId, Size)> {
+    sketch
+        .entities()
+        .filter(|(_, e)| !e.is_taken() && e.copy.is_none() && e.instance.is_none())
+        .flat_map(|(id, e)| {
+            Size::of(&e.geometry, id, system)
+                .into_iter()
+                .map(move |size| (id, size))
+        })
+        .collect()
+}
+
+/// The entities of `sizes` that vanish from `start` to `x` (see the module), one per size that does.
+///
+/// # Cost
+/// O(sizes) where enough is left of each; else that of [`free_along`].
+fn vanishing(system: &System, sizes: &[(EntityId, Size)], start: &Vector, x: &Vector) -> Vec<EntityId> {
+    let (mut vanishing, mut little, mut of) = (Vec::new(), Vec::new(), Vec::new());
+    for &(entity, size) in sizes {
+        match (size.fate(start, x, system.dimension()), size) {
+            (Fate::Stays, _) => {}
+            (Fate::Dwindles(along), Size::Distance(a, b)) => {
+                little.push((a, b, along));
+                of.push(entity);
+            }
+            (Fate::Vanishes | Fate::Dwindles(_), _) => vanishing.push(entity),
+        }
+    }
+    if !little.is_empty() {
+        let is_free = free_along(system, x, &little);
+        let left = of.into_iter().zip(&little).zip(is_free);
+        vanishing.extend(left.filter_map(|((entity, &distance), is_free)| {
+            (is_free || is_rest_of_nothing(system, x, distance)).then_some(entity)
+        }));
+    }
+    vanishing
+}
+
+/// Whether what is left at `x`, a solution, of the distance of the points at the columns `a` and `b` along the unit
+/// vector `along` is nothing up to the accuracy of a solve.
+///
+/// An equation can hold for a distance of nothing alone and change by its square, e.g. that of the middle of an arc on
+/// the middle of a side whose corner is one end of the arc: how far the arc is high over its chord. A solve stops where
+/// the square is within its target, by the root of that before nothing ([`second_order_reach`]). So the constraints
+/// hold as well with both points at one place, and do not with the points well farther apart ([`WELL_BEYOND`]). A
+/// distance they determine otherwise, however short, does not become nothing without breaking one, and one that is free
+/// can as well be longer.
+///
+/// # Cost
+/// O(points); for a distance within that reach one or two solves of the system with an equation more per coordinate.
+fn is_rest_of_nothing(system: &System, x: &Vector, (a, b, along): (usize, usize, Vec3)) -> bool {
+    let dimension = system.dimension();
+    let points = Box3::from_points(system.point_columns().map(|(_, column)| place(x, dimension, column)));
+    let reach = second_order_reach(1.0 / points.diagonal(), CONSTRAINT_RESOLUTION);
+    if exceeds(way(x, dimension, a, b).length(), reach) {
+        return false;
+    }
+    let weights = Vector::from_values(vec![1.0; system.unknowns()]);
+    // Whether the constraints hold with the points apart by this length, near to where they are.
+    let holds_with = |length: f64| {
+        let evaluate = |x: &Vector| {
+            let (residuals, jacobian) = system.evaluate(x);
+            let (mut r, mut rows) = (residuals.values().to_vec(), jacobian.values().to_vec());
+            for k in 0..dimension {
+                r.push(x[b + k] - x[a + k] - length * along[k]);
+                let mut row = Vector::zeros(system.unknowns());
+                (row[a + k], row[b + k]) = (-1.0, 1.0);
+                rows.extend(row.values());
+            }
+            let rows = Matrix::from_rows(r.len(), system.unknowns(), rows);
+            (Vector::from_values(r), rows)
+        };
+        let found = GaussNewton::solve(
+            evaluate,
+            x.clone(),
+            x,
+            &weights,
+            CONSTRAINT_TARGET,
+            CONSTRAINT_RESOLUTION,
+        );
+        found.is_ok_and(|found| {
+            let moved = (0..x.len()).map(|i| (found.x[i] - x[i]).abs());
+            moved.into_iter().all(|moved| !exceeds(moved, WELL_BEYOND * reach))
+        })
+    };
+    holds_with(0.0) && !holds_with(WELL_BEYOND * reach)
+}
+
+/// The entities of the user that vanish from `before` to `after` (see the module), one per size that does.
+///
+/// # Preconditions
+/// Both have the same points, entities and constraints.
+///
+/// # Cost
+/// That of the system; where little is left of a size, that of [`free_along`] more.
+pub(crate) fn vanished(before: &Sketch, after: &Sketch) -> Vec<EntityId> {
+    let system = System::new(after, before);
+    let (was, is) = (system.state_of(before), system.state_of(after));
+    vanishing(&system, &own_sizes(after, &system), &was, &is)
+}
+
+/// An entity of which nothing is left in a solution.
+pub(crate) struct Collapse {
+    /// The entity.
+    pub(crate) entity: EntityId,
+    /// The constraints that hold its size at nothing, ascending; empty where none are found.
+    pub(crate) held_by: Vec<ConstraintId>,
+}
+
+/// The first entity of the user that has a size in `before`, or where it is new in `sketch`, and none in `solution`, a
+/// solution of `sketch`, with the constraints that let it have none. One a point of which was merged into another point
+/// has the size it had with its own. A conic whose apex lies on the other side of its chord is there; one whose
+/// shoulder does not lie between the chord and the apex is not.
+///
+/// Constraints that contradict each other for every line of some length hold for one of none. So its length depends on
+/// them, as a condition does on those it contradicts: asked beside the start, where nothing is at a right angle by
+/// chance ([`moved_beside`]). Of constraints that say the same, the earlier ones are named.
+///
+/// # Parameters
+/// - `sketch`: `before` with the change, not solved.
+/// - `system`: the system `solution` was found with.
+///
+/// # Preconditions
+/// `solution` has the points, entities and constraints of `sketch`.
+///
+/// # Cost
+/// O(entities · log entities), and O(points) per entity with another point than before; where little is left of a size
+/// that of [`is_rest_of_nothing`] more; for an entity that collapses, two evaluations and that of
+/// [`Matrix::rows_giving`].
+pub(crate) fn collapse(sketch: &Sketch, before: &Sketch, solution: &Sketch, system: &System) -> Option<Collapse> {
+    let (start, x) = (system.state_of(sketch), system.state_of(solution));
+    let start_of = |entity: EntityId| {
+        let was = before.try_entity(entity).map(|e| e.geometry.points());
+        let is = sketch.entity(entity).geometry.points();
+        match was.filter(|was| was.len() == is.len() && *was != is) {
+            Some(was) => {
+                let mut own = start.clone();
+                system.put_where_replaced(&mut own, is.into_iter().zip(was), before);
+                Cow::Owned(own)
+            }
+            None => Cow::Borrowed(&start),
+        }
+    };
+    let is_lost = |start: &Vector, size: Size| match (size, size.fate(start, &x, system.dimension())) {
+        (Size::Side(_), _) | (_, Fate::Stays) => false,
+        (_, Fate::Vanishes) => true,
+        (Size::Distance(a, b), Fate::Dwindles(along)) => is_rest_of_nothing(system, &x, (a, b, along)),
+        (Size::Radius(_) | Size::Between(_), Fate::Dwindles(_)) => unreachable!("only a distance dwindles"),
+    };
+    let (entity, size, start) = own_sizes(sketch, system).into_iter().find_map(|(entity, size)| {
+        let start = start_of(entity);
+        is_lost(&start, size).then_some((entity, size, start))
+    })?;
+    let beside = moved_beside(system, &Group::all(sketch, system, &start), &start);
+    let gradient = size.gradient(&beside, system.dimension());
+    let rows = system.evaluate(&beside).1.rows_giving(&gradient);
+    let held_by = owners(system, rows.into_iter().flatten());
+    Some(Collapse { entity, held_by })
+}
+
+/// The constraints the rows `rows` of `system` belong to, ascending, each once.
+fn owners(system: &System, rows: impl Iterator<Item = usize>) -> Vec<ConstraintId> {
+    let mut owners: Vec<ConstraintId> = rows.filter_map(|row| system.owner(row)).collect();
+    owners.sort_unstable();
+    owners.dedup();
+    owners
+}
+
+/// The other constraints of `sketch` that the constraints `of` contradict where no solution is found: those a row of
+/// one of them depends on, beside the start (as [`collapse`] asks) or, if none does there, at the start itself. Of
+/// constraints that say the same, the earlier ones are named.
+///
+/// # Parameters
+/// - `before`: the sketch before the change, from which the signs and the places of fixed points are taken.
+///
+/// # Returns
+/// The constraints, ascending; none if the rows depend on others only elsewhere.
+///
+/// # Cost
+/// The system, up to three evaluations and that of [`Matrix::rows_giving`] per row of `of`.
+pub(crate) fn contradicted(sketch: &Sketch, before: &Sketch, of: &[ConstraintId]) -> Vec<ConstraintId> {
+    let system = System::new(sketch, before);
+    let start = system.start();
+    let beside = moved_beside(&system, &Group::all(sketch, &system, &start), &start);
+    let columns: Vec<usize> = (0..system.unknowns()).collect();
+    for place in [&beside, &start] {
+        let (_, jacobian) = system.evaluate(place);
+        let mut rows = Vec::new();
+        for &constraint in of {
+            let (own, others): (Vec<usize>, Vec<usize>) =
+                (0..jacobian.rows()).partition(|&row| system.owner(row) == Some(constraint));
+            let held = jacobian.submatrix(&others, &columns);
+            for row in own {
+                let row = Vector::from_values(jacobian.row(row).to_vec());
+                rows.extend(held.rows_giving(&row).into_iter().flatten().map(|k| others[k]));
+            }
+        }
+        if !rows.is_empty() {
+            return owners(&system, rows.into_iter());
+        }
+    }
+    Vec::new()
+}
+
 /// Where the way of [`followed`] starts: the start of `system`, or the start as it lay in `was`
 /// ([`System::start_as_it_lay`]) if that has a point of one of the conics among `sizes` elsewhere. Then the change tore
 /// that conic: some of its points are where they went and the others where they were.
@@ -324,42 +561,9 @@ pub(crate) fn followed(
     direct: Option<&Vector>,
     bounds: (f64, f64),
 ) -> Option<GaussNewtonResult> {
-    let dimension = system.dimension();
-    // An entity of an instance has the size of its original.
-    let own = sketch
-        .entities()
-        .filter(|(_, e)| !e.is_taken() && e.copy.is_none() && e.instance.is_none());
-    let sizes: Vec<(EntityId, Size)> = own
-        .flat_map(|(id, e)| {
-            Size::of(&e.geometry, id, system)
-                .into_iter()
-                .map(move |size| (id, size))
-        })
-        .collect();
+    let sizes = own_sizes(sketch, system);
     let start = &beginning(sketch, was, system, &sizes);
-    // The entities that vanish in a solution, one per size that does.
-    let vanishing = |x: &Vector| -> Vec<EntityId> {
-        let (mut vanishing, mut little, mut of) = (Vec::new(), Vec::new(), Vec::new());
-        for &(entity, size) in &sizes {
-            match (size.fate(start, x, dimension), size) {
-                (Fate::Stays, _) => {}
-                (Fate::Dwindles(along), Size::Distance(a, b)) => {
-                    little.push((a, b, along));
-                    of.push(entity);
-                }
-                (Fate::Vanishes | Fate::Dwindles(_), _) => vanishing.push(entity),
-            }
-        }
-        if !little.is_empty() {
-            let is_free = free_along(system, x, &little);
-            vanishing.extend(
-                of.into_iter()
-                    .zip(is_free)
-                    .filter_map(|(entity, free)| free.then_some(entity)),
-            );
-        }
-        vanishing
-    };
+    let vanishing = |x: &Vector| vanishing(system, &sizes, start, x);
     let mut least = direct.map(vanishing);
     if least.as_ref().is_some_and(Vec::is_empty) {
         return None;
@@ -383,7 +587,7 @@ pub(crate) fn followed(
         // triangle, where it is drawn past the chord or the apex: held, it takes the triangle along.
         for &entity in &vanishes {
             for size in Size::shape(&sketch.entity(entity).geometry, entity, system) {
-                for column in size.own_unknowns(dimension) {
+                for column in size.own_unknowns(system.dimension()) {
                     weights[column] = DRAG_WEIGHT;
                 }
             }
@@ -571,8 +775,9 @@ impl<'a> Carried<'a> {
         let evaluate = |y: &Vector| self.evaluate(y);
         let followed = GaussNewton::follow(evaluate, &start, &from, &weights, target, accepted)?;
         let x = self.positions(&followed.x);
-        let (_, jacobian) = self.system.evaluate(&x);
-        Ok(GaussNewtonResult { x, jacobian })
+        let (residuals, jacobian) = self.system.evaluate(&x);
+        let residual = residuals.max_abs();
+        Ok(GaussNewtonResult { x, jacobian, residual })
     }
 
     /// The unknowns of `system` with those of the groups of `sketch`, which stand still at `start`.

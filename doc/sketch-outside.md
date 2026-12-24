@@ -20,7 +20,7 @@ A point of the sketch lies where a curve outside the sketch starts or ends, e.g.
 | on a circle | circle, arc, ellipse or segment, depending on position | like a circle or arc |
 | on an ellipse | ellipse or segment | point on curve |
 | B-spline (an edge) | a point or a line where its image lies within the tolerance of one (a curve seen edge-on, as a conic), else a fixed curve of its image, or one per arc where its image folds (below) | like a point or a line, or, of the fixed curve, point on curve, a point in its middle (where it halves its length) and tangency of a line, an arc or the end of a spline at a point held on it (see [space-curves.md](space-curves.md), principles 12 and 13); their points count according to the first row |
-| intersection curve (a curve on a surface) | a fixed curve of its fit; none (`ProjectionUnsupported`) where the fit fails | as the fixed curve of a B-spline; their points count according to the first row |
+| intersection curve (a curve on a surface) | that of the B-spline fitted to it in space (the row above); none (`ProjectionUnsupported`) where the fit fails | like that image; their points count according to the first row |
 | text | none (`ProjectionUnsupported`) | none on the projection; its points count according to the first row |
 | face | its edges | none, derivable only as a whole |
 
@@ -72,15 +72,13 @@ A face or an edge whose curves turn back in the image converts into the curves t
 
 **Which arcs stay.** An arc A covers an arc B if B lies on A, its ends included: at places along B the distance of B from A times the sine of the angle at which the two faces of the edge cross there is at most the sum of the tolerances of the two parts, which are one edge. The sine is there because the faces fix an edge only across each of them, within the tolerance of the edge: where two faces meet at a shallow angle, the place of their edge along them is known to the tolerance over that sine, and the two halves of such an edge can lie further apart than its tolerance (the tubes of the report meet at about 0.6°, and their halves lie 9 · 10⁻⁵ apart, nine times the tolerance, within 10⁻⁶ of each face). An edge that is not an edge between two faces has the sine 1. An arc goes where another covers it and it does not cover that one in turn (a part of an arc: the stretch cut off by the start of a ring), or where both cover one another and the other comes first along the edge, so that the choice between the halves of a symmetric edge does not depend on rounding.
 
+**Intersection curves.** An edge that is a curve on a surface (an intersection curve of two surfaces that has no B-spline) has no hull its image could be decided from. It is fitted by a B-spline in space, within the accuracy of the fits, and has the image of that one, whether that is a point, a segment, one arc or several.
+
 **Points.** The ends of the arcs that stay are the points of the vertices at the ends of the edge, which exist whether their arc stays or not, for the edges that end there; the folds are points keyed `Corner` by the edge and ranked along it; an edge without vertices (a ring) has `Start` and `End` only where an arc that stays begins or ends at its start. The entities carry the key of the edge, ranked along it where several stay.
 
 #### Cost
 
 The folds are found with the proof of the regularity of the pieces of the range, halving down to `REGULARITY_MAX_DEPTH` halvings where it stays unproven; a fit per arc by the arc length (accuracy a tenth of the linear resolution), with a quadrature of the length per span and a root of it per place of the fit; per pair of arcs a projection at `COVER_PLACES` places and at the two ends. A face pays one fit more per arc.
-
-#### Not included
-
-An edge that is a curve on a surface (an intersection curve of two surfaces that has no B-spline) is fitted whole and fails with `ProjectionUnsupported` where its image folds; the rule asks for the arcs of such a curve from a bound of its pieces that it has not got.
 
 ### The cut of a face with the plane
 

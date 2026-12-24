@@ -2611,6 +2611,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Achse einer Bohrung lässt sich noch nicht mit {o0} schneiden.',
   'error.Sketch.Overconstrained.one': 'Die Skizze ist überbestimmt: {o0} widerspricht dem, was schon gilt.',
   'error.Sketch.Overconstrained.other': 'Die Skizze ist überbestimmt: {objects} widersprechen sich.',
+  'error.Sketch.Against': 'Die Skizze wäre überbestimmt: Die Änderung widerspricht {objects}.',
   'error.Sketch.ArcDiameterTooSmall':
     'Die festen Endpunkte von {o0} liegen weiter auseinander als der Durchmesser. Den Radius vergrößern oder einen Endpunkt lösen.',
   'error.Sketch.NotConverged': 'Die Skizze ließ sich nicht lösen.',

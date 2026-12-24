@@ -161,6 +161,11 @@ impl Matrix {
         &self.values[i * self.columns..(i + 1) * self.columns]
     }
 
+    /// Row `i`, to be changed in place.
+    pub(crate) fn row_mut(&mut self, i: usize) -> &mut [f64] {
+        &mut self.values[i * self.columns..(i + 1) * self.columns]
+    }
+
     /// The transposed matrix.
     pub fn transposed(&self) -> Matrix {
         let mut t = Matrix::zeros(self.columns, self.rows);
