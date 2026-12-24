@@ -36,8 +36,9 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, Comparison, DRAG_WEIGHT, GaussNewton, GaussNewtonResult,
-    LINEAR_RESOLUTION, Matrix, SolveError, Vec3, Vector, classify, compare_with_tolerance, cos, larger_exact, sin,
+    ANGULAR_RESOLUTION, Box3, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, DRAG_WEIGHT, GaussNewton,
+    GaussNewtonResult, LINEAR_RESOLUTION, Matrix, SolveError, Vec3, Vector, classify, compare_with_tolerance, cos,
+    larger_exact, second_order_reach, sin,
 };
 
 use crate::entity::{ConicEntity, EntityGeometry};
@@ -79,6 +80,12 @@ const ASIDE: f64 = 0.05;
 /// The angle between the directions in which neighbouring points are moved beside their places, in rad: the golden
 /// angle, π · (3 − √5), whose multiples lie along no direction twice, so that no two points of a line move alike.
 const ASIDE_TURN: f64 = 2.399_963_229_728_653;
+
+/// How many times farther apart than a double root at nothing leaves them two points are placed to ask whether their
+/// distance is free ([`is_rest_of_nothing`]): ten times, where the equation of the square is off by a hundred times the
+/// resolution. That is far more than a solve can hide in the other equations, and still short, half a millimetre in a
+/// sketch of a metre.
+const WELL_BEYOND: f64 = 10.0;
 
 /// A size an entity cannot do without: one of size 0 is degenerate. By the columns of the unknowns, those of a point by
 /// that of its first coordinate.
@@ -319,13 +326,62 @@ fn vanishing(system: &System, sizes: &[(EntityId, Size)], start: &Vector, x: &Ve
     }
     if !little.is_empty() {
         let is_free = free_along(system, x, &little);
-        vanishing.extend(
-            of.into_iter()
-                .zip(is_free)
-                .filter_map(|(entity, free)| free.then_some(entity)),
-        );
+        let left = of.into_iter().zip(&little).zip(is_free);
+        vanishing.extend(left.filter_map(|((entity, &distance), is_free)| {
+            (is_free || is_rest_of_nothing(system, x, distance)).then_some(entity)
+        }));
     }
     vanishing
+}
+
+/// Whether what is left at `x`, a solution, of the distance of the points at the columns `a` and `b` along the unit
+/// vector `along` is nothing up to the accuracy of a solve.
+///
+/// An equation can hold for a distance of nothing alone and change by its square, e.g. that of the middle of an arc on
+/// the middle of a side whose corner is one end of the arc: how far the arc is high over its chord. A solve stops where
+/// the square is within its target, by the root of that before nothing ([`second_order_reach`]). So the constraints
+/// hold as well with both points at one place, and do not with the points well farther apart ([`WELL_BEYOND`]). A
+/// distance they determine otherwise, however short, does not become nothing without breaking one, and one that is free
+/// can as well be longer.
+///
+/// # Cost
+/// O(points); for a distance within that reach one or two solves of the system with an equation more per coordinate.
+fn is_rest_of_nothing(system: &System, x: &Vector, (a, b, along): (usize, usize, Vec3)) -> bool {
+    let dimension = system.dimension();
+    let points = Box3::from_points(system.point_columns().map(|(_, column)| place(x, dimension, column)));
+    let reach = second_order_reach(1.0 / points.diagonal(), CONSTRAINT_RESOLUTION);
+    if exceeds(way(x, dimension, a, b).length(), reach) {
+        return false;
+    }
+    let weights = Vector::from_values(vec![1.0; system.unknowns()]);
+    // Whether the constraints hold with the points apart by this length, near to where they are.
+    let holds_with = |length: f64| {
+        let evaluate = |x: &Vector| {
+            let (residuals, jacobian) = system.evaluate(x);
+            let (mut r, mut rows) = (residuals.values().to_vec(), jacobian.values().to_vec());
+            for k in 0..dimension {
+                r.push(x[b + k] - x[a + k] - length * along[k]);
+                let mut row = Vector::zeros(system.unknowns());
+                (row[a + k], row[b + k]) = (-1.0, 1.0);
+                rows.extend(row.values());
+            }
+            let rows = Matrix::from_rows(r.len(), system.unknowns(), rows);
+            (Vector::from_values(r), rows)
+        };
+        let found = GaussNewton::solve(
+            evaluate,
+            x.clone(),
+            x,
+            &weights,
+            CONSTRAINT_TARGET,
+            CONSTRAINT_RESOLUTION,
+        );
+        found.is_ok_and(|found| {
+            let moved = (0..x.len()).map(|i| (found.x[i] - x[i]).abs());
+            moved.into_iter().all(|moved| !exceeds(moved, WELL_BEYOND * reach))
+        })
+    };
+    holds_with(0.0) && !holds_with(WELL_BEYOND * reach)
 }
 
 /// The entities of the user that vanish from `before` to `after` (see the module), one per size that does.
@@ -366,8 +422,9 @@ pub(crate) struct Collapse {
 /// `solution` has the points, entities and constraints of `sketch`.
 ///
 /// # Cost
-/// O(entities · log entities), and O(points) per entity with another point than before; for an entity that collapses,
-/// two evaluations and that of [`Matrix::rows_giving`] more.
+/// O(entities · log entities), and O(points) per entity with another point than before; where little is left of a size
+/// that of [`is_rest_of_nothing`] more; for an entity that collapses, two evaluations and that of
+/// [`Matrix::rows_giving`].
 pub(crate) fn collapse(sketch: &Sketch, before: &Sketch, solution: &Sketch, system: &System) -> Option<Collapse> {
     let (start, x) = (system.state_of(sketch), system.state_of(solution));
     let start_of = |entity: EntityId| {
@@ -382,11 +439,11 @@ pub(crate) fn collapse(sketch: &Sketch, before: &Sketch, solution: &Sketch, syst
             None => Cow::Borrowed(&start),
         }
     };
-    let is_lost = |start: &Vector, size: Size| match size {
-        Size::Side(_) => false,
-        Size::Radius(_) | Size::Distance(..) | Size::Between(_) => {
-            size.fate(start, &x, system.dimension()) == Fate::Vanishes
-        }
+    let is_lost = |start: &Vector, size: Size| match (size, size.fate(start, &x, system.dimension())) {
+        (Size::Side(_), _) | (_, Fate::Stays) => false,
+        (_, Fate::Vanishes) => true,
+        (Size::Distance(a, b), Fate::Dwindles(along)) => is_rest_of_nothing(system, &x, (a, b, along)),
+        (Size::Radius(_) | Size::Between(_), Fate::Dwindles(_)) => unreachable!("only a distance dwindles"),
     };
     let (entity, size, start) = own_sizes(sketch, system).into_iter().find_map(|(entity, size)| {
         let start = start_of(entity);

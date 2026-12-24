@@ -1,11 +1,12 @@
 //! An edit that can only take an entity to nothing is refused; what the pointer or the model does goes on.
 
 use pm_naming::Name;
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, sqrt};
 
 use crate::chamfer::ChamferSize;
 use crate::constraint::{GeometricConstraint as Relation, ValueConstraint as Value};
 use crate::edit::SketchEdit;
+use crate::entity::{ArcEntity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::SketchObject;
 use crate::sketch::Sketch;
@@ -86,6 +87,52 @@ fn an_end_merged_into_a_point_that_lies_on_the_other_end_is_refused_with_the_lin
         Some(SketchError::Degenerate(c[2][0].clone()))
     );
     assert!(s.edit(&[merge(1)]).is_ok(), "the point is the end then");
+}
+
+#[test]
+fn an_edit_that_only_a_height_of_nothing_meets_as_a_double_root_is_refused() {
+    // A rectangle with an arc from corner to corner of its right side, far around a centre beyond that, whose middle is
+    // put on the middle of the lower side. By the rectangle the middle of the arc lies half the height below its chord,
+    // by the arc not at all: an equation of the square of the height, whose solution the solver comes to only by its
+    // root. The center lies at (91, 5).
+    let mut edits = rectangle(-50.0, 0.0, 20.0, 10.0);
+    let center = edits.len();
+    for x in [91.0, 91.0 + sqrt(71.0 * 71.0 + 5.0 * 5.0)] {
+        edits.push(SketchEdit::AddPoint {
+            position: Vec3::new(x, 5.0, 0.0),
+        });
+    }
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(center, 0),
+            start: created(1, 0),
+            mid: created(center + 1, 0),
+            end: created(2, 0),
+        }),
+        construction: false,
+    });
+    let (s, c) = build(&edits);
+    let refused = s.edit(&[condition(Relation::Midpoint {
+        point: named(&c[center + 1][0]),
+        curve: named(&c[4][0]),
+    })]);
+    assert!(
+        matches!(
+            refused,
+            Err(SketchError::Overconstrained(_) | SketchError::Degenerate(_))
+        ),
+        "{:?}",
+        refused.map(|(s, _)| [1, 2].map(|corner: usize| position(&s, &c[corner][0])))
+    );
+    // A height as small is taken where the constraints ask for it.
+    let small = dimension(Value::PointPointDistance {
+        a: named(&c[1][0]),
+        b: named(&c[2][0]),
+        value: 0.001,
+    });
+    let (s, _) = s.edit(&[small]).expect("a flat rectangle");
+    let height = position(&s, &c[2][0]).dist(position(&s, &c[1][0]));
+    assert!((height - 0.001).abs() < 1e-5, "{height}");
 }
 
 #[test]
