@@ -4,7 +4,7 @@
 
 use pm_geometry::{Continuity, CubicEnds, Curve, CurveEval};
 use pm_naming::Name;
-use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos, sqrt};
+use pm_numerics::{CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos, sqrt};
 
 use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V, ValueRange};
@@ -15,6 +15,7 @@ use crate::id::{EntityId, SketchPointId};
 use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::solve::DragPull;
+use crate::system::System;
 use crate::test_support::{
     SOLVED, arc, assert_rows_match_quotients, circle, constrain, empty, entity, fix, ground, line, named, point,
 };
@@ -33,7 +34,7 @@ pub(crate) struct Implicit {
 
 impl Implicit {
     /// The conic the points of the entity give, after checking that the shoulder lies on the way from the middle of the
-    /// chord to the apex.
+    /// chord to the apex, within what a solve accepts.
     pub(crate) fn of(s: &Sketch, conic: EntityId) -> Implicit {
         let c = placed(s, conic);
         let (start, end, apex) = (c.start.xy(), c.end.xy(), c.apex.xy());
@@ -41,7 +42,7 @@ impl Implicit {
         let way = c.shoulder.xy() - (start + end) * 0.5;
         let size = median.length();
         let off = way.cross(median).abs() / size;
-        assert!(off < SOLVED, "the shoulder lies {off} beside the median");
+        assert!(off < CONSTRAINT_RESOLUTION, "the shoulder lies {off} beside the median");
         Implicit {
             start,
             end,
@@ -1587,6 +1588,23 @@ fn a_solved_conic_stays_as_it_is() {
     let twice = solved(&once);
     assert!(once.point(c.shoulder).position.dist(place) < LINEAR_RESOLUTION);
     assert_eq!(placed(&once, id), placed(&twice, id));
+}
+
+#[test]
+fn two_points_close_together_on_a_conic_are_met_as_closely_as_one() {
+    // Both ask for nearly the same fullness: what tells their equations apart is a thousandth of a millimetre.
+    let mut s = empty();
+    let [start, end, apex] = [(-30.0, 0.0), (30.0, 0.0), (-26.0, 38.0)].map(|(x, y)| Vec2::new(x, y));
+    let id = conic(&mut s, start, end, apex, 0.5);
+    let on = [(7.0, 9.0), (7.001, 8.9998)].map(|(x, y)| point(&mut s, x, y));
+    for p in on {
+        fix(&mut s, p);
+    }
+    let edits = on.map(|point| by_name(&s, Constraint::Geometric(G::PointOnCurve { point, curve: id })));
+    let after = s.edit(&edits).expect("a conic passes both").0;
+    let system = System::new(&after, &after);
+    let residual = system.evaluate(&system.start()).0.max_abs();
+    assert!(residual < CONSTRAINT_TARGET, "off by {residual}");
 }
 
 #[test]

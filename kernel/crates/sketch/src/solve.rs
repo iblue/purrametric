@@ -22,8 +22,8 @@ use std::f64::consts::TAU;
 use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, DRAG_WEIGHT, GaussNewton,
-    GaussNewtonResult, LINEAR_RESOLUTION, Matrix, SKETCH_METRIC_TARGET, Vec3, Vector, classify, compare_exact,
-    equal_exact,
+    GaussNewtonResult, LINEAR_RESOLUTION, Matrix, SKETCH_METRIC_TARGET, SolveError, Vec3, Vector, classify,
+    compare_exact, equal_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -405,23 +405,36 @@ fn solve_with_signs(
             shoulders.by_own(&mut j, rows);
             (r, j)
         };
-        let mut closest = |start: Vector, anchor: &Vector| {
-            GaussNewton::solve(&mut evaluate, start, anchor, &weights, target, CONSTRAINT_RESOLUTION)
+        let mut closest = |start: Vector, anchor: &Vector, weights: &Vector| {
+            GaussNewton::solve(&mut evaluate, start, anchor, weights, target, CONSTRAINT_RESOLUTION)
         };
-        let mut result = closest(start.clone(), &anchor);
+        let is_reached = |result: &Result<GaussNewtonResult, SolveError>| {
+            result.as_ref().is_ok_and(|solution| {
+                compare_exact(
+                    solution.residual,
+                    target,
+                    "the largest residual of a solution against the target of its solve, as the solver compares them",
+                ) == Ordering::Less
+            })
+        };
+        let mut result = closest(start.clone(), &anchor, &weights);
         if let Ok(solution) = &result
             && let Some(anchor) = shoulders.let_go(&anchor, &solution.x)
-            && let Ok(closer) = closest(solution.x.clone(), &anchor)
+            && let Ok(closer) = closest(solution.x.clone(), &anchor, &weights)
         {
             result = Ok(closer);
         }
-        let is_reached = result.as_ref().is_ok_and(|solution| {
-            compare_exact(
-                solution.residual,
-                target,
-                "the largest residual of a solution against the target of its solve, as the solver compares them",
-            ) == Ordering::Less
-        });
+        if !is_reached(&result)
+            && let Ok(solution) = &result
+            && let Some(even) = shoulders.as_heavy_as_corners(&weights)
+        {
+            // What the damping of the steps left with light shoulders, taken from the solution, as near to it as can be.
+            let closer = closest(solution.x.clone(), &solution.x, &even);
+            if is_reached(&closer) {
+                result = closer;
+            }
+        }
+        let is_reached = is_reached(&result);
         if drag.is_empty() && !is_reached {
             // Where the solve starts, with the shoulders in their triangles.
             let x = shoulders.carried(&start);

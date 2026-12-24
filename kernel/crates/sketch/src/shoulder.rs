@@ -58,6 +58,8 @@ const DRAGGED_FULLNESS: f64 = 0.01;
 /// shoulder, e.g. a dimension of the fullness and a point on the curve, are nearly the same for a light one: what tells
 /// them apart is what they ask of the triangle, whose share is about this weight. A step then leaves the damping over
 /// this weight of a residual: 10⁻⁵ here, but a hundredth where the weight is 10⁻⁸, and such a solve ends too early.
+/// Where the two are nearly the same for the corners too, it does so here as well, and the last steps are taken with
+/// heavy shoulders ([`Shoulders::as_heavy_as_corners`]).
 const SHOULDER_WEIGHT: f64 = 1e-5;
 
 /// A shoulder that goes with its triangle, by the columns of the first coordinates of its points.
@@ -163,6 +165,24 @@ impl Shoulders {
                 weights[shoulder.points.shoulder + k] = SHOULDER_WEIGHT;
             }
         }
+    }
+
+    /// `weights`, those of the unknowns of the solve, with every shoulder as heavy as a corner. Near a solution the way
+    /// of a shoulder is short, and these weights leave less of the residuals to the damping than light ones.
+    ///
+    /// # Returns
+    /// None without a shoulder.
+    pub(crate) fn as_heavy_as_corners(&self, weights: &Vector) -> Option<Vector> {
+        if self.is_empty() {
+            return None;
+        }
+        let mut even = weights.clone();
+        for shoulder in &self.shoulders {
+            for k in 0..self.dimension {
+                even[shoulder.points.shoulder + k] = 1.0;
+            }
+        }
+        Some(even)
     }
 
     /// Lets the shoulders go that gave way in their triangles in a solution `y` of the solve towards `anchor`: a solve
