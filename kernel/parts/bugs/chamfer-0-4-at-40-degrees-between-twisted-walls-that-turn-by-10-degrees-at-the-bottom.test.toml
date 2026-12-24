@@ -1,0 +1,12 @@
+description = "A chamfer of 0.4 at 40° up the Edge between two twisted walls of a loft, which turn by 10.4° at the bottom and by 84.7° at the top. At the bottom the chord meets the second wall, 5 wide, only on its continuation 31.6 from the Edge, far outside the Body, whose other Faces cut the chamfer off long before."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 1111.7696096485463
+area = 631.9294655470632
+centroid = [5.652707014938742, 5.071386936541207, 5.2491239583112765]

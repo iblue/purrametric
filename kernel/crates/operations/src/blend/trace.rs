@@ -56,7 +56,7 @@
 
 mod rim;
 
-use pm_geometry::SectionStop;
+use pm_geometry::{SectionRejection, SectionStop};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
@@ -66,7 +66,7 @@ use std::ops::Bound;
 use std::sync::Arc;
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Convexity, Crossing, FaceExtent, LaneSpan, Transition, settle_uncertain};
+use pm_face_algorithms::{Containment, Convexity, Crossing, LaneSpan, Transition, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BLEND_MARCH_HALVINGS, BlendRidge, BranchEnds, Contact, CurveOverlap, CurvePoint, Hints, IntersectionBranch,
@@ -79,11 +79,11 @@ use pm_geometry::{
     SurfaceEval, Symmetry, Touch, circle_across, covers_period, periods_between, representative_from, rest_of_period,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
-    Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters,
-    compare_with_tolerance, equal_exact, exceeds_local_tolerance, floored_tolerance, is_sliver, larger_exact,
-    larger_tolerance, largest_exact, parameter_step, part_bound, part_bounds, same_parameter, second_order_reach,
-    smaller_exact, smallest_exact, touch_zone,
+    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_CUT_SINE,
+    MIN_FEATURE_FACTOR, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, equal_exact, exceeds_local_tolerance, floored_tolerance, is_sliver,
+    larger_exact, larger_tolerance, largest_exact, parameter_step, part_bound, part_bounds, same_parameter,
+    second_order_reach, smaller_exact, smallest_exact, touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -96,6 +96,7 @@ use super::cap::{
     BlendAtEnd, CapAgainst, CapCut, CapEnd, CapPoint, CapPointOn, CapSeam, CapSegment, EdgeCrossing, MitreEnd,
     PieceCap, SideWay, UnitedFaces, cap_points, side_way, walks_to_contacts,
 };
+use super::chord::{leads_out, refusal};
 use super::definition::{Chain, End, RunOut, ends_in_a_crease, smooth_for_ball};
 use super::sheet::{
     AcrossTheData, CornerOn, Proof, RimUses, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse,
@@ -530,8 +531,8 @@ pub(super) fn edge_blend(
                     at,
                     rejection:
                         Some(
-                            pm_geometry::SectionRejection::Spine { settled: true, .. }
-                            | pm_geometry::SectionRejection::March { settled: true, .. },
+                            SectionRejection::Spine { settled: true, .. }
+                            | SectionRejection::March { settled: true, .. },
                         ),
                 }),
             ) => (why, at),
@@ -1189,7 +1190,7 @@ impl TracedPiece {
                 distance,
             )
             .map_err(|miss| {
-                let why = pm_geometry::SectionRejection::Departure {
+                let why = SectionRejection::Departure {
                     side,
                     region: miss.region,
                     bounds: miss.bounds,
@@ -3071,13 +3072,6 @@ fn uncapped_failure(failure: BlendError, edge: EdgeId, range: (f64, f64), k: usi
     }
 }
 
-/// The smallest sine of the angle at which the edge of a support at the end of a chain (or its continuation) may meet
-/// the contact curve beyond the end, below which that edge caps nothing there ([`CapReach::tangent`]). The face through
-/// that edge cuts the sheet at about that angle, and an error of the linear resolution in either surface moves the cut
-/// by it divided by the sine; a vertex there could hold at most [`MAX_LOCAL_TOL`]. So the sine must reach the linear
-/// resolution over the largest local tolerance, a hundredth: an angle of about 0.57°. Depends on both.
-pub const CAP_MIN_SINE: f64 = LINEAR_RESOLUTION / MAX_LOCAL_TOL;
-
 /// Distances beyond a chain end, in model units. The search along both contacts covers at least the
 /// required distance and at most the reach of the sheet. Set by [`trace_reaching`], zero at a joined end.
 #[derive(Clone, Copy, Default)]
@@ -3099,7 +3093,7 @@ struct CapReach {
     /// The reach of the sheet: one width beyond `need`, at least [`BLEND_EXTENSION_LIMIT`] widths.
     reach: f64,
     /// The edges x of the supports at the vertex whose line lies almost along the extension of the chain, the sine of
-    /// their angle to it below [`CAP_MIN_SINE`]: neither they nor their continuations cap the blend.
+    /// their angle to it below [`MIN_CUT_SINE`]: neither they nor their continuations cap the blend.
     tangent: Vec<EdgeId>,
 }
 
@@ -3130,7 +3124,7 @@ struct CapReach {
 /// (the arc of a D-shaped boss: the contact curve on its top, the arc moved inwards, turns away from the line), and
 /// then no face caps the blend, which the segments find ([`BlendError::NoCap`]).
 ///
-/// An edge x whose line lies almost along d (the sine of its angle to d below [`CAP_MIN_SINE`], whichever way x
+/// An edge x whose line lies almost along d (the sine of its angle to d below [`MIN_CUT_SINE`], whichever way x
 /// points) caps nothing through x: the estimate has no answer there, and the end is left to the segments, which see
 /// where the contact curve leaves its support before the end of the chain (an overflow, B2), where the other side is
 /// capped, or, failing both, the end at the cross section; only then `NoCap`. Neither x nor its continuation is asked
@@ -3185,11 +3179,11 @@ fn cap_reach<'w>(
         let (_, Some(tangent)) = x.edge().direction_at(v) else {
             continue;
         };
-        // The side of x against the contact curve, in three values: within the sine CAP_MIN_SINE of its angle to d
+        // The side of x against the contact curve, in three values: within the sine MIN_CUT_SINE of its angle to d
         // the line of x lies along d, x caps nothing and the segments decide the end; outside it the sign of x · c is
         // far from the noise and says whether x itself or its continuation points to the contact curve.
         let towards = tangent.dot(c);
-        let on_edge = match classify(towards, CAP_MIN_SINE * Vec2::new(tangent.dot(d), towards).length()) {
+        let on_edge = match classify(towards, MIN_CUT_SINE * Vec2::new(tangent.dot(d), towards).length()) {
             Comparison::Within => {
                 tangent_edges.push(x.edge().id());
                 if let Some(a) = tangent_edge_reach(world, x, forward, (blend.faces, origin, d), (c, w)) {
@@ -4861,6 +4855,72 @@ fn verify_springs(pieces: &mut [TracedPiece], world: &World) -> Result<(), Blend
     Ok(())
 }
 
+/// Into how many parts a stretch between two contact curves is divided to ask where its chords lead
+/// ([`verify_chords`]). They leave the body first at an end of the stretch, which is asked itself, or where a support
+/// bends the most; what a part between two places hides is left to the check of the material.
+const CHORD_PARTS: usize = 16;
+
+/// Checks that the chord of every chamfer measured from its edge leads from both contact points into the material, on a
+/// concave edge into the air, wherever both lie on their faces. The lengths determine the two points there, one on
+/// each face, and with them the chord. So where it leads out over a face, as over a hollow round whose bottom the
+/// contact point has passed, there is no chamfer of these lengths: a proof, which asks nothing of the rest of the band.
+///
+/// # Errors
+/// [`BlendError::NoSection`] as a geometric limit at the place where a chord leads out ([`leads_out`]) the farthest,
+/// measured at the other contact point from the tangent plane of the face.
+///
+/// # Cost
+/// Per stretch between two contact curves `CHORD_PARTS` + 1 evaluations of both and of the normals of both faces; where
+/// a chord rises over a tangent plane by more than at the places before, [`leads_out`].
+fn verify_chords(traced: &Traced, world: &World) -> Result<(), BlendError> {
+    let mut farthest: Option<(f64, EdgeId, f64)> = None;
+    for (piece, rim) in traced.pieces.iter().zip(&traced.sheet.pieces) {
+        if piece.blended.edge_chord().is_none() {
+            continue;
+        }
+        let into = if piece.convex { -1.0 } else { 1.0 };
+        let on_faces = |side: BlendSide| {
+            rim.contacts.iter().filter_map(move |&(c, of)| {
+                let curve = &traced.sheet.curves[c];
+                match &curve.kind {
+                    SheetCurveKind::Contact(face, place) if of == side => Some((curve, *face, place)),
+                    _ => None,
+                }
+            })
+        };
+        for left in on_faces(BlendSide::Left) {
+            for right in on_faces(BlendSide::Right) {
+                let Some(stretch) = Range::new(left.0.t0, left.0.t1).overlap(Range::new(right.0.t0, right.0.t1)) else {
+                    continue;
+                };
+                let tol = left.0.tol + right.0.tol;
+                for u in part_bounds(stretch.lo(), stretch.hi(), CHORD_PARTS) {
+                    let points = [left, right].map(|(curve, ..)| curve.curve.eval(u));
+                    for (own, (_, face, place)) in [left, right].into_iter().enumerate() {
+                        let face = world.face(face);
+                        let chord = (points[own], points[1 - own]);
+                        let depth = (chord.1 - chord.0).dot(face.normal(place.eval(u))) * into;
+                        let farther = farthest.is_none_or(|(most, ..)| {
+                            compare_exact(
+                                depth,
+                                most,
+                                "how far two chords lead out, of which the farther is reported; a tie keeps the first",
+                            ) == Ordering::Less
+                        });
+                        if farther && leads_out(face, chord, (depth, into), tol) {
+                            farthest = Some((depth, piece.edge, u));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    match farthest {
+        Some((_, edge, u)) => Err(BlendError::NoSection(edge, SectionStop::limit(u))),
+        None => Ok(()),
+    }
+}
+
 /// The phase B of the chains in general, see the module; stops where strips of different convexity overlap. `along`
 /// holds the continuations of the edges for this trace, a new one per round, and tells afterwards what it met. `later`
 /// are the edges the call rounds in later rounds, on the body as it is now: an end of a chain where such an edge ends or
@@ -4890,6 +4950,7 @@ pub(super) fn trace(
             Ok(Attempt::Done(mut tracing)) => {
                 if let Tracing::Traced(traced) = &mut tracing {
                     verify_springs(&mut traced.pieces, world)?;
+                    verify_chords(traced, world)?;
                     traced.first_rejection = first;
                 }
                 return Ok(tracing);
@@ -4932,20 +4993,28 @@ pub(super) fn trace(
 /// the chain. Any other failure is reported as it is: on any other chain an end, a run-out or a neighbour may end the
 /// band before such a place, so there the unresolved calculation stays.
 ///
+/// A chamfer measured from its Edge has its contact points at every place of it, on any chain. So the places at which
+/// its construction failed may prove that there is none ([`refusal`]), wherever the band ends.
+///
 /// # Cost
-/// O(edges of the chains), and for an unresolved [`BlendError::NoSection`] on a closed chain the proofs of its Edges
-/// up to the first that proves a limit.
+/// O(edges of the chains), and for an unresolved [`BlendError::NoSection`] the refusal at the failing places and on a
+/// closed chain the proofs of its Edges up to the first that proves a limit.
 fn reported(world: &World, chains: &[Chain], failure: BlendError) -> BlendError {
     let BlendError::NoSection(edge, stop) = &failure else {
         return failure;
     };
-    let Some(chain) = chains.iter().find(|c| c.closed && c.edges.contains(edge)) else {
-        return failure;
-    };
-    if chain.run_outs.values().flatten().any(Option::is_some) {
+    if stop.rejection.is_none() {
         return failure;
     }
-    if stop.rejection.is_none() {
+    let Some(chain) = chains.iter().find(|c| c.edges.contains(edge)) else {
+        return failure;
+    };
+    let section = chain.section_along(*edge);
+    let places = failing_places(world.edge(*edge), stop);
+    if let Some(refusal) = refusal(world, (*edge, chain.convex), &section, places) {
+        return refusal;
+    }
+    if !chain.closed || chain.run_outs.values().flatten().any(Option::is_some) {
         return failure;
     }
     let first = chain
@@ -4958,6 +5027,38 @@ fn reported(world: &World, chains: &[Chain], failure: BlendError) -> BlendError 
         .chain(before)
         .find_map(|&e| proved_limit(world, e, chain).map(|place| BlendError::NoSection(e, SectionStop::limit(place))))
         .unwrap_or(failure)
+}
+
+/// The places in the range of `edge` at which the construction that ended at `stop` failed: the one the failed
+/// calculation sought, then half the way back to the last one it had, then that one. Where the calculation names no
+/// place, only the one where the cross sections ended.
+///
+/// # Cost
+/// O(1), no allocation.
+fn failing_places(edge: EdgeRef<'_>, stop: &SectionStop) -> impl Iterator<Item = f64> {
+    let (had, sought) = match stop.rejection {
+        Some(SectionRejection::Solve { at, .. } | SectionRejection::Layout { at, .. }) => (stop.at, at),
+        Some(SectionRejection::March { from, to, .. }) => (from, to),
+        Some(SectionRejection::Fit { interval, .. }) => interval,
+        Some(
+            SectionRejection::Inverse { .. }
+            | SectionRejection::Spring { .. }
+            | SectionRejection::Departure { .. }
+            | SectionRejection::Spine { .. }
+            | SectionRejection::Domain(_)
+            | SectionRejection::Guide
+            | SectionRejection::Interpolation(_)
+            | SectionRejection::Contact(_),
+        )
+        | None => (stop.at, stop.at),
+    };
+    let range = Range::new(edge.t0(), edge.t1());
+    [sought, (had + sought) / 2.0, had]
+        .into_iter()
+        .filter(move |&t| match range.holds(t) {
+            Placement::Within => true,
+            Placement::Before | Placement::Beyond => false,
+        })
 }
 
 /// The place of `edge` at which the supports of its blend in `chain` alone prove that the blend has no cross section
@@ -5953,15 +6054,17 @@ fn beyond_joints(
 
 /// B2, the changes of support: every piece whose contact curve crosses a smooth edge of its support inside its range,
 /// on its edge or in the extension beyond the end of its chain, is split there into pieces joined at cross sections,
-/// those beyond the edge rolling on the faces the ball rolls onto ([`walk_beyond`]): the contact point runs on, and
-/// the pieces meet G1 because their supports do. A piece is split again as long as one of its contact curves crosses
-/// a smooth edge; the lowest part keeps the index of the piece, the others are appended in the order of u, and the
-/// joints at its ends are carried over ([`replace_piece`]). The joint between two parts is one like those between the
-/// edges of a chain: its cross curve has its corner on the smooth edge ([`support_change`]). A change in the extension
-/// matters where the faces at the end of the chain cut the sheet only beyond it: the contact curve of a round along
-/// the foot of a slanted wall standing on a prism with rounded edges, where the prism ends under the wall, runs over
-/// the smooth edge below a round onto the side before the end face of the prism caps the blend, and that face cuts
-/// the parts on both sides of the change.
+/// those beyond the edge rolling on the faces the ball rolls onto ([`walk_beyond`]): the contact point runs on, and the
+/// pieces meet G1 because their supports do. The contact of a chord measured from the edge also passes over an edge
+/// that opens, from one support of its chain to the next ([`support_beyond`]); its pieces share the chord there and
+/// open as their supports do. A piece is split again as long as one of its contact curves passes over an edge; the
+/// lowest part keeps the index of the piece, the others are appended in the order of u, and the joints at its ends are
+/// carried over ([`replace_piece`]). The joint between two parts is one like those between the edges of a chain: its
+/// cross curve has its corner on the edge between ([`support_change`]). A change in the extension matters where the
+/// faces at the end of the chain cut the sheet only beyond it: the contact curve of a round along the foot of a slanted
+/// wall standing on a prism with rounded edges, where the prism ends under the wall, runs over the smooth edge below a
+/// round onto the side before the end face of the prism caps the blend, and that face cuts the parts on both sides of
+/// the change.
 ///
 /// A crossing through a vertex of the support changes the support onto the face its continuation enters there if every
 /// edge crossed on the way is smooth ([`through_vertex`]); otherwise the segments resolve it as an overflow over the
@@ -6102,7 +6205,8 @@ fn change_supports(
             }
         }
         let Changes { changes, crossings } = events;
-        let Some(change) = first_change(&changes) else {
+        let beside = traced[i].edge_range(world);
+        let Some(change) = first_change(&changes, traced[i].range, beside) else {
             // A piece that has yet to reach the end of its edge and leaves none of its supports before does not fit
             // there: its blend has no cross section beyond.
             if let Some(end) = &traced[i].unreached {
@@ -6240,44 +6344,97 @@ fn change_supports(
     Ok(None)
 }
 
-/// The change of support a piece is split at first ([`change_supports`]): of the changes where a contact curve enters
-/// its support going up (below it the curve lies on the face beyond), the highest, and of those where it leaves it,
-/// the lowest; the lower of the two. Between them both contact curves lie on the supports of the piece, the part the
-/// split keeps; each walk beyond goes away from that part and meets the other changes on its side. None without a
-/// change. Where the highest entering lies above the lowest leaving, no part of the piece holds both supports, and the
-/// lower of the two begins.
-fn first_change(changes: &[Change]) -> Option<Change> {
-    let highest_entering = changes
-        .iter()
-        .filter(|c| c.kind == Transition::Entering)
-        .max_by(|a, b| {
-            compare_exact(
-                a.t,
-                b.t,
-                "parameters of changes along one piece, of which the extreme one is the choice; changes on a tie \
-                 split the piece at the same place",
-            )
-        });
-    let lowest_leaving = changes.iter().filter(|c| c.kind == Transition::Leaving).min_by(|a, b| {
+/// The change of support a piece over `range` is split at first ([`change_supports`]), none without a change: an end of
+/// the part the split keeps. It is its upper end where a contact curve comes back onto its support above it, so that the
+/// walk upwards passes the other parts first; else its lower end where a change lies there, and else its upper one. Each
+/// walk beyond goes away from that part and meets the other changes on its side.
+///
+/// Of the parts in which both contact curves lie on the supports of the piece ([`held_between`]), the split keeps the
+/// lowest that lies beside the edge, over `beside`, by more than the parameter resolution; where none does, the one
+/// nearest to the edge. Beyond an end of the edge a contact curve may come back onto the support it left. The walk
+/// from there would go towards the edge, through a range in which the blend need not have a cross section, since
+/// nothing beyond the end of the chain asks for the part behind it.
+///
+/// Where no part of the piece holds both supports, of the changes where a contact curve enters its support going up
+/// the highest, and of those where it leaves it the lowest; the lower of the two.
+///
+/// # Cost
+/// The changes sorted, and per part between two of them a scan of all: O(n²) of n changes, of which a piece has a
+/// few.
+fn first_change(changes: &[Change], range: (f64, f64), beside: (f64, f64)) -> Option<Change> {
+    let along = |a: &Change, b: &Change| {
         compare_exact(
             a.t,
             b.t,
-            "parameters of changes along one piece, of which the extreme one is the choice; changes on a tie \
-                 split the piece at the same place",
+            "parameters of changes along one piece, in whose order it is split; changes on a tie split it at the same \
+             place",
         )
-    });
-    highest_entering
-        .into_iter()
-        .chain(lowest_leaving)
-        .min_by(|a, b| {
-            compare_exact(
-                a.t,
-                b.t,
-                "parameters of changes along one piece, of which the extreme one is the choice; changes on a tie \
-                 split the piece at the same place",
-            )
+    };
+    let mut order = changes.to_vec();
+    order.sort_by(along);
+    let held: Vec<((f64, f64), Change)> = (0..=order.len())
+        .filter_map(|k| {
+            let (below, above) = order.split_at(k);
+            let (lower, upper) = (below.last(), above.first());
+            let part = (lower.map_or(range.0, |c| c.t), upper.map_or(range.1, |c| c.t));
+            if is_sliver(part.0, part.1) || !held_between(below, above) {
+                return None;
+            }
+            let comes_back = above.iter().any(|c| c.kind == Transition::Entering);
+            let end = if comes_back { upper } else { lower.or(upper) };
+            end.map(|&end| (part, end))
         })
-        .copied()
+        .collect();
+    let lies_beside = |&&((lo, hi), _): &&((f64, f64), Change)| {
+        compare_parameters(hi, beside.0) == Comparison::Greater && compare_parameters(lo, beside.1) == Comparison::Less
+    };
+    let away = |(lo, hi): (f64, f64)| {
+        larger_exact(
+            beside.0 - hi,
+            lo - beside.1,
+            "how far a part lies below and above the edge, of which one is negative; a tie is either",
+        )
+    };
+    held.iter()
+        .find(lies_beside)
+        .or_else(|| {
+            held.iter().min_by(|(p, _), (q, _)| {
+                compare_exact(
+                    away(*p),
+                    away(*q),
+                    "how far the parts of a piece lie from its edge, of which the nearest is kept; of two as far the \
+                     lower",
+                )
+            })
+        })
+        .map(|&(_, change)| change)
+        .or_else(|| {
+            let of = |kind: Transition| order.iter().filter(move |c| c.kind == kind);
+            of(Transition::Entering)
+                .next_back()
+                .into_iter()
+                .chain(of(Transition::Leaving).next())
+                .min_by(|a, b| along(a, b))
+                .copied()
+        })
+}
+
+/// Whether both contact curves lie on the supports of a piece between two neighbouring changes, `below` those up to
+/// the lower one and `above` those from the upper one on, in the order of u: on each side the last change below the
+/// place, if there is one, is one where the curve enters its support, and the first above it one where it leaves it.
+fn held_between(below: &[Change], above: &[Change]) -> bool {
+    (0..2).all(|side| {
+        let of_the_side = |c: &&Change| c.side == side;
+        below
+            .iter()
+            .rev()
+            .find(of_the_side)
+            .is_none_or(|c| c.kind == Transition::Entering)
+            && above
+                .iter()
+                .find(of_the_side)
+                .is_none_or(|c| c.kind == Transition::Leaving)
+    })
 }
 
 /// The open end of `piece` (0 at the start of its range, 1 at its end; see `ends`) at which a contact curve lies along
@@ -6592,27 +6749,32 @@ fn rounds_between(
 /// first: the first piece rolls on the supports every change of the group gives its side, and none is built between
 /// them. The same holds for the group that a later change begins in the walk.
 ///
-/// Where a blend has no cross section before the end of the range, its contact curve has to leave its support before
-/// over another smooth edge, back onto the face it came from or on to a third one: the contact curve of a round along
-/// the rim of a hole that cuts deep into an earlier round runs over the smooth edge onto the side face beyond it and
-/// back. Beyond that edge the ball on the continuation of the support has nothing to touch, and its blend may well
-/// end there, where the supports part and the ball no longer fits between them. The piece then ends at the nearest
-/// such crossing, and the walk goes on from there as from the first change, until a blend reaches the end of the range.
+/// Where a blend has no cross section before the end of the range, or its band folds before it, its contact curve has
+/// to leave its support before over another smooth edge, back onto the face it came from or on to a third one: the
+/// contact curve of a round along the rim of a hole that cuts deep into an earlier round runs over the smooth edge onto
+/// the side face beyond it and back. Beyond that edge the ball on the continuation of the support has nothing to touch,
+/// and its blend may well end there, where the supports part and the ball no longer fits between them. The piece then
+/// ends at the nearest such crossing, and the walk goes on from there as from the first change, until a blend reaches
+/// the end of the range.
 ///
 /// # Preconditions
 /// `group` is not empty; its first change is the change the piece is split at, the others follow it in the order of the
 /// walk, each within the minimum size of the one before, and plain ([`Change::is_plain`]) where there are others.
 ///
 /// # Errors
-/// [`BlendError::NoSection`] where a blend has no cross section on the edge and its contact curve does not leave its
-/// support before, or its band folds; [`BlendError::CannotExtend`] where a blend ends on the edge
-/// beyond the change or no part of it can be fitted; [`BlendError::IntersectionFailed`] where the crossings of a
-/// contact curve fail.
+/// [`BlendError::NoSection`] where a blend has no cross section on the edge, or its band folds there, and its contact
+/// curve does not leave its support before; [`BlendError::CannotExtend`] where a blend ends on the edge beyond the
+/// change or no part of it can be fitted; [`BlendError::IntersectionFailed`] where the crossings of a contact curve
+/// fail.
 ///
-/// Where a blend ends in the extension beyond the end of the chain before the end of the range, the walk ends there
-/// too, its end kept in `bounded`: the sheet need not reach farther than where its contact curves are ended, which the
-/// segments decide ([`Builder::bounded`]); only a contact curve not ended there fails, with
-/// [`BlendError::CannotExtend`].
+/// Where the band of a blend folds or its data end in the extension beyond the end of the chain, before the end of the
+/// range, the walk ends there too, and so it does where its cross sections end without a change of support before.
+/// Where no part of that blend can be built behind a change beyond the end of the chain, it ends at the change; behind
+/// one on the edge that fails, and a ball the table of overflows sent along a sharp edge there gets the notch over it
+/// ([`change_supports`]). The end is kept in `bounded`: the sheet need not reach farther than where its contact curves
+/// are ended, which the segments decide ([`Builder::bounded`]); only a contact curve not ended there fails, with
+/// [`BlendError::CannotExtend`]. The changes of support of such a last piece are left to the next call for it
+/// ([`Beyond::last`]).
 ///
 /// # Cost
 /// Per piece the fit of a blend surface over its part of the edge; where its cross sections end before the end of the
@@ -6690,9 +6852,9 @@ fn walk_beyond(
         let on_cliff = rolls_on.iter().any(Option::is_some);
         let run_out = cliff_run_out(world, piece, supports, rolls_on, edge_end, along);
         let reaches_run_out = |far: f64| run_out.is_some() && same_parameter(far, edge_end);
-        // The blend over [lo, hi], with the course of the section over that part of the edge; an error where the course
-        // has no place there.
-        let blend = |(lo, hi): (f64, f64)| -> Result<Result<Blended, BlendSurfaceError>, BlendError> {
+        // The blend over [lo, hi] with its data from `from` to `to`, and with the course of the section over that part of
+        // the edge; an error where the course has no place there.
+        let blend = |(lo, hi): (f64, f64), (from, to)| -> Result<Result<Blended, BlendSurfaceError>, BlendError> {
             let section = chain.section_over(world, piece.edge, (lo, hi), along.of(e).as_deref())?;
             let start = match run_out {
                 Some((_, touch)) if reaches_run_out(if upper { hi } else { lo }) => {
@@ -6717,7 +6879,7 @@ fn walk_beyond(
                     start,
                     along.of(e),
                 )
-                .map(|b| b.extended(window.0, window.1)))
+                .map(|b| b.extended(from, to)))
         };
         let on_edge = compare_parameters(edge_end, at.t) == ahead;
         // Within the parameter resolution of the end of the edge, the end of the piece is that end: never past it.
@@ -6729,7 +6891,7 @@ fn walk_beyond(
         // A ball that comes back over the edge stands on its support at the crossing there, and past it has no cross
         // section to rest on: the piece reaches exactly there, and the walk goes on from the support.
         if let Some((back, on_support)) = at.comes_back {
-            let blended = blend(toward(back))?.map_err(|why| surface_failure(piece.edge, why))?;
+            let blended = blend(toward(back), window)?.map_err(|why| surface_failure(piece.edge, why))?;
             let rolled = rolled_piece(piece, blended, toward(back), supports, rolls_on)?;
             kept_seed = support_place(world, &rolled, 1 - at.side, back, along);
             out.push(rolled);
@@ -6754,7 +6916,7 @@ fn walk_beyond(
             loop {
                 let end = reaches.next().expect("the last reach is the target");
                 let range = toward(end);
-                let trial = blend(range);
+                let trial = blend(range, window);
                 // Only a resolved change can shorten the reach. Keep the
                 // final solve, including its failure, for the extent check.
                 if let Ok(Ok(blended)) = &trial
@@ -6775,12 +6937,21 @@ fn walk_beyond(
                 }
             }
         } else {
-            blend(toward(target))?
+            blend(toward(target), window)?
         };
-        let stop = match reached {
+        let past_the_edge = |t: f64| compare_parameters(t, edge_end) == ahead;
+        // Without a cross section on the edge, or where the band folds there, the ball does not fit; beyond the end of
+        // the chain the sheet may end there.
+        let ends_at = |stop: SectionStop, goes_on: bool| SheetEnd {
+            at: stop.at,
+            limit: DomainLimit::NoSection,
+            failure: (!past_the_edge(stop.at)).then_some(BlendError::NoSection(piece.edge, stop)),
+            goes_on,
+        };
+        let folds_at = |fold: f64| ends_at(SectionStop::limit(fold), !past_the_edge(fold));
+        // Where the sheet ends before the end of the range, with the blend over the whole range where there is one.
+        let (end, whole) = match reached {
             Ok(blended) => {
-                // Beyond the end of the chain the blend may end before the range: the sheet reaches as far as it
-                // does, and the segments decide whether the faces at the vertex cap it before.
                 let ends = blended.ends_within((
                     smaller_exact(
                         range_end,
@@ -6793,104 +6964,118 @@ fn walk_beyond(
                         "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
                     ),
                 ));
-                let Some((limit, ended)) = ends[usize::from(upper)] else {
-                    out.push(rolled_piece(piece, blended, toward(range_end), supports, rolls_on)?);
-                    return Ok(Beyond {
-                        pieces: out,
-                        last: None,
-                        runs_out: run_out.filter(|_| reaches_run_out(piece_end)).map(|(v, _)| v),
-                    });
-                };
-                // The blend ends before the range: beyond the end of the chain the sheet reaches as far as it does;
-                // on the edge, up to its end within the parameter resolution, it cannot extend.
-                if compare_parameters(range_end, edge_end) != ahead {
-                    return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
-                }
-                let mut last = None;
-                for depth in (1..=BLEND_MARCH_HALVINGS).rev() {
-                    let end = ended + (at.t - ended) / f64::from(1u32 << depth);
-                    match rolled_piece(piece, blended.clone(), toward(end), supports, rolls_on) {
-                        Ok(rolled) => {
-                            bounded.insert((piece.edge, usize::from(upper)), limit);
-                            out.push(rolled);
+                match ends[usize::from(upper)] {
+                    // Beyond the end of the chain the blend may end before the range: the sheet reaches as far as it
+                    // does, and the segments decide whether the faces at the vertex cap it before. On the edge, up to
+                    // its end within the parameter resolution, it cannot extend.
+                    Some((limit, ended)) if past_the_edge(range_end) => {
+                        let end = SheetEnd {
+                            at: ended,
+                            limit,
+                            failure: None,
+                            goes_on: false,
+                        };
+                        (end, Some(blended))
+                    }
+                    Some((limit, _)) => {
+                        return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
+                    }
+                    None => match blended.band_folds(at.t, range_end) {
+                        Some(fold) => (folds_at(fold), Some(blended)),
+                        None => {
+                            out.push(rolled_part(piece, blended, toward(range_end), supports, rolls_on)?);
                             return Ok(Beyond {
                                 pieces: out,
                                 last: None,
-                                runs_out: None,
+                                runs_out: run_out.filter(|_| reaches_run_out(piece_end)).map(|(v, _)| v),
                             });
                         }
-                        Err(e) => last = Some(e),
-                    }
+                    },
                 }
-                return Err(last.expect("the halvings tried at least one end"));
             }
-            Err(BlendSurfaceError::NoSection(t)) => t,
+            Err(BlendSurfaceError::NoSection(stop)) => (ends_at(stop, true), None),
             Err(why) => return Err(surface_failure(piece.edge, why)),
         };
-        // Without a cross section on the edge the ball does not fit; beyond the end of the chain the blend does not
-        // reach as far as its extension asks, as where the blend of a whole piece ends early.
-        let ended = stop.at;
-        let failed = if compare_parameters(ended, edge_end) == ahead {
-            BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), DomainLimit::NoSection)
-        } else {
-            BlendError::NoSection(piece.edge, stop)
+        // The part up to there: of the blend over the range, or of the longest one that can be fitted short of the
+        // place, which ends in turn where its band folds. Only past the place where it reaches the face beyond its
+        // cliff edge does the band of a ball on that edge fold; the piece is asked for that place first.
+        let part_of = |blended: &Blended, ended: f64| {
+            ends_short_of(at.t, ended)
+                .find_map(|to| rolled_piece(piece, blended.clone(), toward(to), supports, rolls_on).ok())
         };
-        // The blend over the part up to where its cross sections end: the fit near that end may fail where the
-        // surface degenerates, so the end is moved back towards the change in steps that double, from the depth of
-        // the bisection that found it to half the way.
-        let mut reaching = None;
-        for depth in (1..=BLEND_MARCH_HALVINGS).rev() {
-            let end = ended + (at.t - ended) / f64::from(1u32 << depth);
-            let reach = toward(end);
-            match compare_parameters(reach.0, reach.1) {
-                Comparison::Less => {}
-                // A range not longer than the parameter resolution is a sliver (`is_sliver`), no blend of its own.
-                Comparison::Within | Comparison::Greater => break,
+        let (reaching, end) = match whole {
+            Some(blended) => (part_of(&blended, end.at), end),
+            None => {
+                let fitted = ends_short_of(at.t, end.at).find_map(|to| {
+                    // Its data end with the part: the cross sections end right behind it.
+                    let data = if upper { (window.0, to) } else { (to, window.1) };
+                    match blend(toward(to), data) {
+                        Ok(blended) => blended.ok().map(|b| Ok((b, to))),
+                        Err(why) => Some(Err(why)),
+                    }
+                });
+                match fitted.transpose()? {
+                    None => (None, end),
+                    Some((blended, to)) => match blended.band_folds(at.t, to) {
+                        Some(fold) if !on_cliff => (part_of(&blended, fold), folds_at(fold)),
+                        Some(_) | None => (Some(rolled_part(piece, blended, toward(to), supports, rolls_on)?), end),
+                    },
+                }
             }
-            if let Ok(blended) = blend(reach)? {
-                let part = if on_cliff { rolled_part } else { rolled_piece };
-                reaching = Some(part(piece, blended, reach, supports, rolls_on)?);
-                break;
+        };
+        let asked = reaching
+            .as_ref()
+            .filter(|_| end.goes_on)
+            .map(|part| changes(world, rules, (part, part_joined), false, along))
+            .transpose()?;
+        let next = asked
+            .as_ref()
+            .and_then(|asked| next_change(asked, at.t, leaving, ahead));
+        let (Some(reaching), Some(asked), Some(next)) = (&reaching, &asked, next) else {
+            // The sheet ends on the edge, and its contact curves lie on their supports up to there: the ball fits on no
+            // support it could go on to.
+            if let Some(failure) = end.failure {
+                return Err(failure);
             }
-        }
-        // Beyond the end of the chain, where no cross section stands right behind the change (the rim of a top beyond
-        // the cap of the round, whose contact curve would run onto the round of that rim, which the ball does not fit):
-        // the sheet ends at the change, and the segments decide whether the faces at the vertex cap it before.
-        let Some(reaching) = reaching else {
-            if !matches!(failed, BlendError::CannotExtend(..)) {
-                return Err(failed);
+            // Behind a change on the edge nothing can be built, and the band has to reach the end of that edge.
+            if reaching.is_none() && on_edge {
+                return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), end.limit));
             }
-            bounded.insert((piece.edge, usize::from(upper)), DomainLimit::NoSection);
+            // Beyond the end of the chain the sheet need not reach farther than where its contact curves are ended: it
+            // reaches as far as the blend does, or to the change where no cross section stands right behind it (the
+            // rim of a top beyond the cap of the round, whose contact curve would run onto the round of that rim, which
+            // the ball does not fit). The segments decide whether the faces at the vertex cap it before, or the blend
+            // cannot extend ([`Builder::bounded`]).
+            bounded.insert((piece.edge, usize::from(upper)), end.limit);
+            out.extend(reaching);
             return Ok(Beyond {
                 pieces: out,
-                last: None,
+                last: asked,
                 runs_out: None,
             });
         };
-        let asked = changes(world, rules, (&reaching, part_joined), false, along)?;
-        let next = next_change(&asked, at.t, leaving, ahead);
-        let Some(next) = next else {
-            // Beyond the end of the chain the sheet need not reach farther than where its contact curves are ended:
-            // it reaches as far as the blend does, and the segments decide whether the faces at the vertex cap it
-            // before, or the blend cannot extend ([`Builder::bounded`]).
-            if !matches!(failed, BlendError::CannotExtend(..)) {
-                return Err(failed);
-            }
-            bounded.insert((piece.edge, usize::from(upper)), DomainLimit::NoSection);
-            out.push(reaching);
-            return Ok(Beyond {
-                pieces: out,
-                last: Some(asked),
-                runs_out: None,
-            });
-        };
-        let group = changes_at_one_cross_section(&reaching, &asked.changes, next, ahead);
-        let rolled = rolled_piece(piece, reaching.blended, toward(next.t), supports, rolls_on)?;
+        let group = changes_at_one_cross_section(reaching, &asked.changes, next, ahead);
+        let rolled = rolled_piece(piece, reaching.blended.clone(), toward(next.t), supports, rolls_on)?;
         kept_seed = support_place(world, &rolled, 1 - next.side, next.t, along);
         out.push(rolled);
         at = next;
         with = group[1..].to_vec();
     }
+}
+
+/// Where the sheet of a blend beyond a change of support ends before the end of the range ([`walk_beyond`]).
+struct SheetEnd {
+    /// The place: where the blend has no cross section beyond, or its band folds.
+    at: f64,
+    /// What ends the sheet there, for a contact curve that would have to go on ([`ReachLimits`]).
+    limit: DomainLimit,
+    /// What the blend fails with where its sheet must not end there; none beyond the end of the chain.
+    failure: Option<BlendError>,
+    /// Whether the walk goes on over the changes of support before the place: on the edge, which the band has to
+    /// reach the end of, and where the cross sections end. Beyond the end of the chain a sheet whose band folds or
+    /// whose data end is long enough; one that went on from a change before that on other supports to the end of the
+    /// range could run into the band itself.
+    goes_on: bool,
 }
 
 /// The piece of the edge of `piece` over `range` that rolls on `supports` on the blend `blended`, with its contact
@@ -7271,9 +7456,8 @@ fn seeded_at(
 /// contact points still lie on their supports there, since then the ball does not fit on any support the piece could
 /// change to before, and where no part of the blend can be fitted.
 ///
-/// The fit near the end of the cross sections may fail where the surface degenerates: the end is moved back towards
-/// `from` in steps that double, from the depth of the bisection that found it to half the way, as for a blend beyond a
-/// change of support ([`walk_beyond`]). A part not longer than the parameter resolution is no blend of its own.
+/// The fit near the end of the cross sections may fail where the surface degenerates: the blend ends short of it
+/// ([`ends_short_of`]).
 ///
 /// `blend` is called with an end and gives the blend from `from` to that end, none where it cannot be fitted.
 ///
@@ -7284,11 +7468,7 @@ fn up_to_the_last_section(
     blend: impl Fn(f64) -> Option<Blended>,
     left: impl Fn([Vec2; 2]) -> bool,
 ) -> Option<(Blended, SectionStop)> {
-    let (blended, end) = (1..=BLEND_MARCH_HALVINGS)
-        .rev()
-        .map(|depth| stop.at + (from - stop.at) / f64::from(1u32 << depth))
-        .take_while(|&end| !same_parameter(end, from))
-        .find_map(|end| Some((blend(end)?, end)))?;
+    let (blended, end) = ends_short_of(from, stop.at).find_map(|end| Some((blend(end)?, end)))?;
     left(blended.start_places(end)?).then_some((blended, SectionStop { at: end, ..stop }))
 }
 
@@ -7535,8 +7715,8 @@ struct WholeOverflow {
 }
 
 /// Find the contacts wholly beyond a support on both sides before changing either. Register the walls: a Face beyond a
-/// smooth rim that no ball of the size touches, by the offset geometry, and one on which the chord of a chamfer does not
-/// stand ([`stands_beyond`]). Each of the remaining contacts can start a roll at its station.
+/// smooth rim that no ball of the size touches, by the offset geometry, and one through which the chord of a chamfer
+/// passes ([`stands_beyond`]). Each of the remaining contacts can start a roll at its station.
 ///
 /// # Errors
 /// Returns the intersection failure of a strip or contact, or [`BlendError::Overflow`] when trimming is forbidden.
@@ -7633,9 +7813,11 @@ fn whole_overflows(
         if beyond.is_none() && !chain.section.is_ball_arc() {
             continue;
         }
-        // A chord that does not stand on the face beyond stays on the continuation of its support, and that face trims
-        // it.
-        let runs_past = beyond.is_some_and(|face| !stands_beyond(world, options, chain, piece.edge, (support, face)));
+        // A chord that passes through the face beyond stays on the continuation of its support, and that face trims it.
+        let runs_past = beyond.is_some_and(|face| {
+            let at = (piece.contact_point(side, u), piece.contact_tolerance(side));
+            !stands_beyond(world, (options, chain), (piece.edge, u), (support, face), at)
+        });
         // A contact curve that crosses the boundary of its support anywhere in the range, on the edge or in the
         // extension beyond the end of the chain, stood on it there, and over a smooth edge the support changes at that
         // crossing ([`change_supports`]); only a ball that never stood on it stands beyond from the start.
@@ -7898,7 +8080,7 @@ fn cliff_from_start(
                     break;
                 };
                 if !goes_over_smooth_edge(world, options, piece.convex, (over, over.is_smooth()), on, along)
-                    || !stands_beyond(world, options, chain, piece.edge, (on, next))
+                    || !stands_beyond(world, (options, chain), (piece.edge, u), (on, next), aim)
                 {
                     break;
                 }
@@ -8023,6 +8205,17 @@ fn reaches_towards(from: f64, target: f64, first: f64) -> impl Iterator<Item = f
     reaches
         .map(move |d| from + (target - from) * (d / span))
         .chain(std::iter::once(target))
+}
+
+/// The ends of a part from `from` that stays short of the place `ended` where a blend ends, the farthest first: moved
+/// back towards `from` in steps that double, from the depth of the bisection that found the place
+/// ([`BLEND_MARCH_HALVINGS`]) to half the way. An end that leaves no more than a sliver ([`is_sliver`]) is none, nor is
+/// any nearer to `from`: a range that short carries no blend of its own.
+fn ends_short_of(from: f64, ended: f64) -> impl Iterator<Item = f64> {
+    (1..=BLEND_MARCH_HALVINGS)
+        .rev()
+        .map(move |depth| ended + (from - ended) / f64::from(1u32 << depth))
+        .take_while(move |&end| !is_sliver(end, from))
 }
 
 /// The side of a parameter, as the comparison of parameters answers it, that a walk beyond a change goes to: towards
@@ -8603,7 +8796,7 @@ fn crosses_its_support(world: &World, piece: &TracedPiece, side: usize) -> Resul
 /// over it onto the face beyond: over a smooth edge, unless the options keep edges ([`super::OverflowPolicy::keep`]);
 /// then only onto an older round of the opposite convexity ([`rolls_onto_opposite_round`]), and the ball rolls along
 /// every other smooth edge as along a cliff edge. The one answer for a contact curve that crosses the edge, whose
-/// support changes there ([`cliff_at`] leaves the crossing to [`smooth_beyond`]), and for a ball that stands beyond the
+/// support changes there ([`cliff_at`] leaves the crossing to [`support_beyond`]), and for a ball that stands beyond the
 /// edge from the start ([`cliff_from_start`]). At a crossing, smoothness is local to the ball at the measured
 /// parameter. Without a crossing the Edge must be smooth along its length.
 ///
@@ -8620,30 +8813,49 @@ fn goes_over_smooth_edge(
     smooth && (!options.overflow.keep || rolls_onto_opposite_round(world, options, convex, edge, support, along))
 }
 
-/// Whether the section of `edge` stands on the face `beyond` a smooth edge of the face `from` where its contact lies
-/// there. The ball of a section stands on any face ([`BlendSection::has_contacts_of_a_ball`]). The chord of a chamfer
-/// with two sizes belongs to the two sides of its chain: it goes on from a support of the chain to the next one on the
-/// same side ([`Chain::on_one_side`]), on which the blend of the edge beyond the joint stands with the same section,
-/// and to a face that continues the surface of `from`. On any other face a new one stands nowhere and keeps its chord,
-/// one that is built again ([`BlendOptions::rebuilds`]) keeps its sizes on whatever face its contact has moved to.
-/// Where the comparison of the surfaces fails, it does not stand there.
+/// Whether the section of `edge` at u stands on the face `beyond` a smooth edge of the face `from` where its contact
+/// lies there, `contact` its contact point on the continuation of `from` with the tolerance of that point. The ball of a
+/// section stands on any face ([`BlendSection::has_contacts_of_a_ball`]). The chord of a chamfer with two sizes belongs
+/// to the two sides of its chain: it goes on from a support of the chain to the next one on the same side
+/// ([`Chain::on_one_side`]), on which the blend of the edge beyond the joint stands with the same section. Any other
+/// face trims the chord where the chord passes through it ([`passes_through`]); where the chord ends before it reaches
+/// that face, nothing trims it, and it stands there with its sizes. One that is built again
+/// ([`BlendOptions::rebuilds`]) keeps its sizes on whatever face its contact has moved to.
 ///
 /// # Cost
-/// O(1) for the contacts of a ball and for a blend built again; otherwise O(edges) of the chain, the extents of both
-/// faces and one comparison of their surfaces.
+/// O(1) for the contacts of a ball and for a blend built again; otherwise O(edges) of the chain and a projection onto
+/// the surface beyond.
 fn stands_beyond(
     world: &World,
-    options: &BlendOptions,
-    chain: &Chain,
-    edge: EdgeId,
+    (options, chain): (&BlendOptions, &Chain),
+    (edge, u): (EdgeId, f64),
     (from, beyond): (FaceId, FaceId),
+    contact: (Vec3, f64),
 ) -> bool {
-    options.rebuilds || chain.sections[&edge].has_contacts_of_a_ball() || chain.on_one_side(world, [from, beyond]) || {
-        let [a, b] = [from, beyond].map(|f| world.face(f));
-        matches!(
-            a.shares_surface_with(b, [&FaceExtent::new(a), &FaceExtent::new(b)]),
-            Ok(true)
-        )
+    options.rebuilds
+        || chain.sections[&edge].has_contacts_of_a_ball()
+        || chain.on_one_side(world, [from, beyond])
+        || !passes_through(world, chain.convex, beyond, contact, world.edge(edge).curve().eval(u))
+}
+
+/// Whether the chord of a blend of the convexity `convex` passes through the face `beyond` before it ends at `point`, its
+/// contact point on the continuation of the face it comes from, known to `tol`: `point` lies behind the surface of
+/// `beyond` as seen from the centre. The chord of a convex edge runs in the material: it ends in the air behind a face
+/// that falls away beyond the rim (an older outer round), and still in the material under one that rises there (an inner
+/// round). For the chord of a concave edge, which runs in the air, it is the other way round. A point on the surface, as
+/// on a face that continues the one before it, is not behind it. `origin` is the point of the edge whose section it is.
+///
+/// # Cost
+/// A projection onto the surface of the face, grown by the distance of the point from the edge: the rim between the
+/// two faces lies no farther from it.
+fn passes_through(world: &World, convex: bool, beyond: FaceId, (point, tol): (Vec3, f64), origin: Vec3) -> bool {
+    let face = world.face(beyond);
+    let surface = face.surface();
+    let (uv, _) = surface.project(point, surface.grown_range(face.uv_box(), point.dist(origin)));
+    let towards_the_centre = surface.normal(uv.x, uv.y) * centre_side(face.facing(), convex).sign();
+    match classify((point - surface.eval(uv.x, uv.y)).dot(towards_the_centre), tol) {
+        Comparison::Less => true,
+        Comparison::Within | Comparison::Greater => false,
     }
 }
 
@@ -9050,7 +9262,7 @@ impl Changes {
     }
 }
 
-/// Where a contact curve of a piece crosses a smooth edge of its support.
+/// Where the contact of a piece passes over an edge of its support ([`support_beyond`]) or onto a cliff edge.
 #[derive(Clone, Copy, PartialEq)]
 struct Change {
     /// The side of the contact curve.
@@ -9059,7 +9271,7 @@ struct Change {
     t: f64,
     /// Whether the contact curve enters the support there or leaves it.
     kind: Transition,
-    /// The face beyond the smooth edge.
+    /// The face beyond the edge.
     beyond: FaceId,
     /// The parameters of the crossing on that face: on an edge the ball rolls along, (s, φ) on it.
     uv_beyond: Vec2,
@@ -9073,18 +9285,18 @@ struct Change {
 }
 
 impl Change {
-    /// Whether the change is a plain crossing of a smooth edge: the ball neither rolls on a cliff edge beyond it nor
+    /// Whether the change is a plain crossing of an edge: the ball neither rolls on a cliff edge beyond it nor
     /// returns over one. Only plain changes form a group ([`changes_at_one_cross_section`]).
     fn is_plain(&self) -> bool {
         self.rolls_on.is_none() && self.comes_back.is_none()
     }
 }
 
-/// The changes of support of a piece along its edge ([`change_supports`]): the crossings of its contact curves with
-/// the loops of their supports inside the range of the piece that meet a single smooth edge in its interior, across
-/// it ([`change_place`]), or a vertex whose edges on the way are smooth ([`smooth_beyond`]), unless the face beyond
-/// caps the blend ([`caps_beyond_end`]). A hit belonging to an end of the range ([`is_own_end`]) is
-/// already a corner and cannot change support inside the piece. A ring has only its seam.
+/// The changes of support of a piece along its edge ([`change_supports`]): the crossings of its contact curves with the
+/// loops of their supports inside the range of the piece at which the contact passes over a single edge in its
+/// interior, across it ([`change_place`]), or over the edges at a vertex ([`support_beyond`]), unless the face beyond
+/// caps the blend ([`caps_beyond_end`]). A hit belonging to an end of the range ([`is_own_end`]) is already a corner
+/// and cannot change support inside the piece. A ring has only its seam.
 ///
 /// A crossing lies on its edge from an end of the range where the contact curve lies on the edge it crosses
 /// ([`on_edge_within`]) from that end up to the crossing: for a crossing in a point at the end and halfway to the
@@ -9220,7 +9432,8 @@ fn changes(
                 out.push(change);
                 continue;
             }
-            let Some((beyond, uv_beyond)) = smooth_beyond(world, piece, side, crossing, lane_t) else {
+            let Some((beyond, uv_beyond)) = support_beyond(world, &rules.1[piece.chain], piece, side, crossing, lane_t)
+            else {
                 continue;
             };
             if caps_beyond_end(world, piece, side, crossing, (t, lane_t), (beyond, uv_beyond))? {
@@ -9355,34 +9568,41 @@ fn covered_edge(
         })
 }
 
-/// The face a contact curve enters where it crosses the loop of its support `support` across smooth edges only, with
-/// the parameters of the crossing on it: across a single smooth edge the face beyond it (`lane_t` the parameter of the
-/// crossing on that edge), through a vertex the face its continuation enters if every edge it crosses on the way there
-/// is smooth ([`through_vertex`]). None where it crosses a sharp edge (an overflow, which the segments resolve) or
-/// enters no face.
+/// The face that becomes the support of `piece`, a piece of `chain`, where its contact curve crosses the loop of its
+/// support across edges it passes over, with the parameters of the crossing on it: across a single edge the face beyond
+/// it (`lane_t` the parameter of the crossing on that edge), through a vertex the face its continuation enters if it
+/// passes over every edge it crosses on the way there ([`through_vertex`]). It passes over an edge that is smooth for
+/// the ball at the crossing ([`smooth_for_ball`]), and the contact of a chord measured from the edge over one between
+/// the supports of two edges at a joint of the chain ([`Chain::passes_between_supports`]). None where it crosses any
+/// other edge (an overflow, which the segments resolve) or enters no face.
 ///
 /// # Cost
-/// Across an edge one point of a pcurve; through a vertex that of [`through_vertex`].
-fn smooth_beyond(
+/// Across an edge one point of a pcurve and the joints of the chain; through a vertex that of [`through_vertex`].
+fn support_beyond(
     world: &World,
+    chain: &Chain,
     piece: &TracedPiece,
     side: usize,
     crossing: &Crossing,
     lane_t: f64,
 ) -> Option<(FaceId, Vec2)> {
     let face = world.face(piece.supports[side]);
+    let passes = |edge: EdgeRef<'_>, t: f64| {
+        smooth_for_ball(edge, t, piece.radius)
+            || (chain.section.edge_chord().is_some() && chain.passes_between_supports(world, edge))
+    };
     match &crossing.lanes[..] {
         [span] => {
             let edge = face.lane_at(span.lane).edge();
-            if !smooth_for_ball(edge, lane_t, piece.radius) {
+            if !passes(edge, lane_t) {
                 return None;
             }
             let beyond = edge.lanes().find(|l| l.face().id() != piece.supports[side])?;
             Some((beyond.face().id(), beyond.pcurve().eval(lane_t)))
         }
         _ => {
-            // Through a vertex of the support: onto the face its continuation enters, if every edge it crosses on
-            // the way there is smooth; otherwise an overflow.
+            // Through a vertex of the support: onto the face its continuation enters, if it passes over every edge on
+            // the way there; otherwise an overflow.
             let through = through_vertex(world, piece, side, crossing)?;
             let entered = through.entered?;
             through
@@ -9390,20 +9610,20 @@ fn smooth_beyond(
                 .iter()
                 .all(|&e| {
                     let edge = world.edge(e);
-                    smooth_for_ball(edge, edge.leaving(through.vertex).0, piece.radius)
+                    passes(edge, edge.leaving(through.vertex).0)
                 })
                 .then_some(entered)
         }
     }
 }
 
-/// Whether the face `beyond` that the contact curve on `side` of `piece` enters across smooth edges at `crossing`
-/// ([`smooth_beyond`]), at the parameter `t` of the contact curve and `lane_t` of the edge it crosses, caps the blend
-/// there instead of becoming its support: the crossing lies at an end of the edge or wholly beyond it, so that the
-/// piece beyond it would lie in the extension beyond the end of the chain; `beyond` is a face at the vertex where the
-/// chain ends that is no support of the piece; and the extension of the blend meets it ([`meets_the_extension`]). The
-/// contact curve then leaves its support there as across a sharp edge at the end of the chain (B2), and the face beyond
-/// is cut against the sheet in phase C like every face that caps it.
+/// Whether the face `beyond` that the contact curve on `side` of `piece` enters across edges it passes over at
+/// `crossing` ([`support_beyond`]), at the parameter `t` of the contact curve and `lane_t` of the edge it crosses, caps
+/// the blend there instead of becoming its support: the crossing lies at an end of the edge or wholly beyond it, so
+/// that the piece beyond it would lie in the extension beyond the end of the chain; `beyond` is a face at the vertex
+/// where the chain ends that is no support of the piece; and the extension of the blend meets it
+/// ([`meets_the_extension`]). The contact curve then leaves its support there as across a sharp edge at the end of the
+/// chain (B2), and the face beyond is cut against the sheet in phase C like every face that caps it.
 ///
 /// A change of support in the extension onto any other face stays a change, and so does one before the end. A face
 /// that the extension does not meet caps nothing: the contact curve changes its support onto it as before the end, and
@@ -12054,7 +12274,7 @@ impl<'w> Builder<'w> {
             let crossed = self.crossed_edge(piece, side, crossing);
             let caps = || {
                 let lane_t = crossing.lanes[0].lane_t0;
-                match smooth_beyond(self.world, piece, side, crossing, lane_t) {
+                match support_beyond(self.world, chain, piece, side, crossing, lane_t) {
                     Some(beyond) => caps_beyond_end(self.world, piece, side, crossing, (crossing.t0, lane_t), beyond),
                     None => Ok(false),
                 }
@@ -16948,7 +17168,7 @@ fn unjoined(world: &World, (piece, k): (&TracedPiece, usize), (other, l): (&Trac
     let u = [piece.range.0, piece.range.1][k];
     let t = [other.range.0, other.range.1][l];
     let unsupported = BlendError::Unsupported(BlendUnsupported::Support(piece.edge, other.edge));
-    if piece.blended.measured_from_edge() {
+    if piece.blended.edge_chord().is_some() {
         return unsupported;
     }
     let touches_twice = (0..2).any(|side| {
@@ -17070,11 +17290,12 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{
-        BlendSection, Curve, CurveEval, DomainLimit, Law, Line2, PCurve, PCurveEval, SectionRejection, SectionStop,
-        Surface, SurfaceCurve, SurfaceEval,
+        BlendSection, Curve, CurveEval, DomainLimit, EdgeChord, Law, Line2, PCurve, PCurveEval, SectionRejection,
+        SectionStop, Surface, SurfaceCurve, SurfaceEval,
     };
     use pm_numerics::{
-        Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2, Vec3, same_parameter,
+        Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, SolveError, Vec2, Vec3,
+        same_parameter,
     };
     use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
@@ -18023,6 +18244,59 @@ mod tests {
         assert_eq!(reported(&world, &too_big, limit.clone()), limit);
     }
 
+    /// A chamfer measured from its Edge has its contact points at every place of it, so an open chain, too, has the limit
+    /// that a place of the failure proves: the one sought, or where that lies beyond the Edge the place half the way back
+    /// from it to the last one had, or where that lies beyond it as well the last one. At an end of the Edge the flat end
+    /// of the rod stands across it, and the place just inside is named. On half a rod of radius 1 no point of the round
+    /// side is 2.1 from the Edge, and one is 1.9 from it.
+    #[test]
+    fn a_place_at_which_a_chamfer_failed_proves_its_limit_on_an_open_chain() {
+        let mut world = World::new();
+        let (body, edge) = crate::blend_tests::halved_rod(&mut world, 1.0, 10.0);
+        let options = BlendOptions::default();
+        let chained = |length: f64| {
+            let spec = BlendChainSpec {
+                edges: vec![edge],
+                section: Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([length; 2]))),
+                skip_unblendable: false,
+                courses: SectionCourses::default(),
+            };
+            let propagate = (|_| options.propagation.follows_tangents(), options.propagation.kink());
+            chains(&world, body, &[spec], propagate).expect("the edge is a chain")
+        };
+        let failed = |had: f64, sought: f64| {
+            let error = SolveError::NotConverged;
+            BlendError::NoSection(
+                edge,
+                SectionStop::unresolved(had, SectionRejection::Solve { at: sought, error }),
+            )
+        };
+        let e = world.edge(edge);
+        let (start, inside, end) = (e.t0(), e.t0() + (e.t1() - e.t0()) / 4.0, e.t1());
+        let too_long = chained(2.1);
+        assert!(!too_long[0].closed);
+        for (had, sought, named) in [
+            (start, inside, inside),
+            (end, end + 1.0, end),
+            (inside, start - 1.0, (inside + start - 1.0) / 2.0),
+            (inside, 2.0 * start - 1.0 - inside, inside),
+            (end, 2.0 * start - end, start),
+        ] {
+            let BlendError::NoSection(of, stop) = reported(&world, &too_long, failed(had, sought)) else {
+                panic!("a limit of the round side");
+            };
+            assert!(of == edge && stop.rejection.is_none(), "{stop:?}");
+            assert!((stop.at - named).abs() < 1e-3, "had {had}, sought {sought}: {stop:?}");
+        }
+        // No place on the Edge, and a length that the round side has.
+        let beyond = failed(end + 1.0, end + 2.0);
+        assert_eq!(reported(&world, &too_long, beyond.clone()), beyond);
+        assert_eq!(
+            reported(&world, &chained(1.9), failed(start, inside)),
+            failed(start, inside)
+        );
+    }
+
     #[test]
     fn the_range_beside_the_edge_is_that_of_an_open_edge_and_the_own_one_on_a_ring_edge() {
         let mut world = World::new();
@@ -18282,7 +18556,9 @@ mod tests {
             beyond,
             uv_beyond: Vec2::ZERO,
         };
-        let first = |changes: &[Change]| first_change(changes).map(|c| (c.side, c.t));
+        // A piece that lies beside its edge over its whole range.
+        let over = (0.0, 60.0);
+        let first = |changes: &[Change]| first_change(changes, over, over).map(|c| (c.side, c.t));
         assert_eq!(first(&[]), None);
         // Both sides enter their supports going up: the supports hold above the higher, the lowest change is the
         // place where the other side lies beyond its support already.
@@ -18304,12 +18580,85 @@ mod tests {
             change(0, 20.0, Transition::Leaving),
         ];
         assert_eq!(first(&both), Some((1, 10.0)));
+        // The curve leaves its support beside the edge and comes back: the supports hold below 20 and above 40, the
+        // lower part is kept.
+        let twice = [
+            change(0, 40.0, Transition::Entering),
+            change(0, 20.0, Transition::Leaving),
+        ];
+        assert_eq!(first(&twice), Some((0, 20.0)));
+        // They hold from 10 to 20 as well as above 40: the lower part is kept, and since the curve comes back above it,
+        // the walk begins at its upper end.
+        let lower = [change(1, 10.0, Transition::Entering)];
+        assert_eq!(first(&[&lower[..], &twice].concat()), Some((0, 20.0)));
         // No part holds both supports: the lower of the highest entering and the lowest leaving.
         let crossed = [
             change(0, 20.0, Transition::Entering),
             change(1, 10.0, Transition::Leaving),
         ];
         assert_eq!(first(&crossed), Some((1, 10.0)));
+    }
+
+    #[test]
+    fn a_piece_keeps_the_part_beside_its_edge_where_a_contact_curve_comes_back_onto_its_support_beyond_the_end() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let beyond = world.body(body).faces().next().expect("a face").id();
+        let change = |side: usize, t: f64, kind: Transition| Change {
+            rolls_on: None,
+            comes_back: None,
+            side,
+            t,
+            kind,
+            beyond,
+            uv_beyond: Vec2::ZERO,
+        };
+        // The edge spans [0, 10], the piece reaches 20 beyond each end. Both contact curves leave their supports just
+        // inside an end, the first at 0.5 from it, and are back on them 12 beyond it: the piece keeps the part beside
+        // the edge at either end, the walk goes away from it.
+        let (range, beside) = ((-20.0, 30.0), (0.0, 10.0));
+        let first = |changes: &[Change]| first_change(changes, range, beside).map(|c| (c.side, c.t));
+        let below = [
+            change(1, -12.0, Transition::Leaving),
+            change(0, -10.0, Transition::Leaving),
+            change(0, -4.0, Transition::Entering),
+            change(1, 0.5, Transition::Entering),
+        ];
+        assert_eq!(first(&below), Some((1, 0.5)));
+        let above = [
+            change(1, 9.5, Transition::Leaving),
+            change(0, 14.0, Transition::Leaving),
+            change(0, 20.0, Transition::Entering),
+            change(1, 22.0, Transition::Entering),
+        ];
+        assert_eq!(first(&above), Some((1, 9.5)));
+        // At both ends: the curves come back above the part beside the edge, whose upper end begins.
+        assert_eq!(first(&[below, above].concat()), Some((1, 9.5)));
+        // A curve off its support beside the whole edge: the part nearest to the edge is kept, at its end towards it.
+        let off = [
+            change(0, -3.0, Transition::Leaving),
+            change(0, 11.0, Transition::Entering),
+        ];
+        assert_eq!(first(&off), Some((0, 11.0)));
+        // Of two parts beyond the lower end the upper one is nearer, beyond the upper end the lower one.
+        let far = [
+            change(0, -12.0, Transition::Leaving),
+            change(0, -9.0, Transition::Entering),
+            change(0, -5.0, Transition::Leaving),
+        ];
+        assert_eq!(first(&far), Some((0, -9.0)));
+        let far = [
+            change(0, 15.0, Transition::Entering),
+            change(0, 19.0, Transition::Leaving),
+            change(0, 22.0, Transition::Entering),
+        ];
+        assert_eq!(first(&far), Some((0, 19.0)));
+        // A part that ends at the end of the edge within the parameter resolution does not lie beside it.
+        let touching = [
+            change(0, 0.0, Transition::Leaving),
+            change(0, 6.0, Transition::Entering),
+        ];
+        assert_eq!(first(&touching), Some((0, 6.0)));
     }
 
     /// The parts of a range on which a contact curve of the round of the cube edge lies on its support, a face of the
@@ -18988,7 +19337,7 @@ mod tests {
                 upper,
                 stop: SectionStop::unresolved(
                     middle,
-                    pm_geometry::SectionRejection::Solve {
+                    SectionRejection::Solve {
                         at: if upper { e.t1() } else { e.t0() },
                         error: pm_numerics::SolveError::NotConverged,
                     },

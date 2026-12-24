@@ -15,7 +15,7 @@ The measures are taken from the Edge. In the plane across the Edge at each of it
 - A **length** is the straight distance of the contact point from E. The contact point is the first point of its Face at that distance, on the way over the Face away from the Edge. The continuation of the Face behind the Edge holds a second point at that distance; it is never taken, however short the length is.
 - The **chamfer** is the chord between the two contact points.
 - An **angle** is that of the triangle of E and both contact points, in the contact point of the given length. The other contact point is the first in which the chord at that angle meets the other Face, on the way over that Face from the Edge.
-- The Faces have to turn by more than the angle at every place of the Edge. Only then does the chord meet the other Face however short the length is, so that the chamfer comes to its Edge as its length gets shorter. A curved Face that turns by less can bend back and meet the chord farther away, but what it meets there is no chamfer of this Edge: on a rod cut obliquely, whose Faces turn by 38.4° at the lowest place of the rim, a chord that leaves the cut at 40° runs down inside the rod and meets the wall on its other side. A chamfer of 1 mm would take the rod apart down to its base.
+- Whether an angle can be had is asked of that chord alone, and not of the angle between the Faces at the Edge. A plane other Face that turns by no more than the angle is missed at every length, and so is one that bends away from the chord. One that bends towards the chord meets it all the same: from a flat on a ball of radius 20, which opens by 30° against the ball, a chord of 40° that starts 2 inside the Edge leaves the ball 11.36 beyond it. The way over the other Face stays in the plane across the Edge: at the lowest place of the rim of a rod cut obliquely, whose Faces turn there by 38.4°, a chord of 40° runs down inside the rod and meets the wall on its other side. That is no contact of this Edge, and the chamfer would take the rod apart down to its base.
 
 Nothing else decides: no ball, no centre and no offset. On a plane a length is the length along the Face, so a caliper laid on the Face reads it. On a curved Face the straight distance and the length along the arc differ in the third order of the length over the radius of curvature; the straight one is what a cut at a set distance has, and it needs no integration along the Face.
 
@@ -48,17 +48,66 @@ The equal chamfer keeps its offsets because they are its definition, and with th
 | The angle changes from Edge to Edge of a chain | One chain with one cross section; at the joints both bands have the same contact points. |
 | The Faces turn by an angle that is constant along the Edge, both plane | The chamfer is the one of the two offsets, up to rounding. |
 | The Faces turn by a constant angle, one of them curved | The lengths hold on the curved Face. The former offsets were those of the tangent planes at the Edge, which misses them in the second order of the length over the radius of curvature. |
-| An angle, and the Faces turn by no more than it at a place | Refused, `Blend.AngleMisses`, whatever the length: from its contact point the chord starts along the other Face or away from it. The place where the Faces turn least is named. |
+| An angle, and at a place where the Faces turn by no more than it the chord does not meet the other Face | Refused, `Blend.AngleMisses`: a smaller angle is needed. The place is named, and it is asked first where the Faces turn least. |
+| An angle, and the other Face bends towards the chord until it meets it | The chamfer is built, however little the Faces turn. Where the Face ends before that at a sharp Edge and only its continuation meets the chord, the Face after it trims the chamfer. |
 | An angle, the Faces turn by more, and a curved other Face bends away before the chord at the asked length meets it | Refused, `Blend.TooBig`: a shorter length meets it. |
 | A Face bends back before the length is reached, or the two Faces cross before it | Refused, `Blend.TooBig`: no point lies so far, or the contact points pass each other. |
 | The Edge bends more tightly than a contact point is far, on its inner side | Refused, `Blend.TooBig`: the band folds over itself. |
 | The Faces become tangent at an end of the Edge | Refused, `Blend.CannotRunOut`: the chamfer keeps its lengths there and has no depth. |
-| A chosen Edge goes on tangentially in an Edge that cannot carry the chamfer, e.g. since the Faces turn there by less than the angle or become tangent at its far end | The chain ends at the joint, as for every blend: a Face there caps it, or a flat end Face in the plane across the Edge closes it. Where neither can, it is refused with the reason of that Edge. |
-| A contact point goes on over a Face that rises beyond the rim, e.g. an older inner round, and the chord leaves the Body | Refused, `Blend.WrongMaterial`: under a part of the chord there is nothing to take away. |
+| A chosen Edge goes on tangentially in an Edge that cannot carry the chamfer, e.g. since the Faces become tangent at its far end, or since the chamfer would move away from it ([Where a chain ends](#where-a-chain-ends)) | The chain ends at the joint, as for every blend: a Face there caps it, or a flat end Face in the plane across the Edge closes it. Where neither can, it is refused with the reason of that Edge. |
+| A contact point goes on over a Face that rises beyond the rim, e.g. an older inner round, and the chord leaves the Body | Refused, `Blend.TooBig`: under a part of the chord there is nothing to take away. |
 
 A limit is a proof about the size: a chamfer a little smaller is built, unless something else stops it.
 
 An example of the last row is a flat Face that runs out between its Edge and the hollow round at the foot of a wall, as beside a countersink that reaches a rib. Towards the end of the Edge the flat Face gets narrower than the length, and the point at the length lies on the round. Once it has come about to the bottom of the round, the chord from there to the other contact point bridges the hollow and runs outside the Body, for 1.5 and 0.6 beside a round of 0.5 by up to 0.065. No chamfer has these lengths there. Before, one was built whose contact points came ever closer to the Edge, down to 0.16 instead of 0.6 and 1.43 instead of 1.5.
+
+### What one place of the Edge proves
+
+The measures determine both contact points in the plane across the Edge, and with them the chord. So a single place where there is no such chord proves that the chamfer does not exist, whatever the rest of its band does and however far its construction came. The places asked are the one where the Faces turn least, before anything is built, and those at which a construction failed. At an end of the Edge a Face can stand across it, and the plane there would run along the rims of the Faces beside the Edge, so the place just inside is asked.
+
+The proof is the definition itself, walked: on each side of the Edge a way leads over the Body in the plane across the Edge, and the first point of it at the length, or on the chord at the angle, is the contact point. The way is the curve in which the plane cuts one Face after the other.
+
+| Where the way comes to | It goes on |
+|---|---|
+| a smooth Edge | over the next Face. The continuation of the Face it leaves counts for nothing there, even if the chord met it: the Body does not go on along it. |
+| a sharp Edge | over the continuation of the Face it leaves, as the band takes it, for an angle as for a length. The Face after it trims the chamfer, so it does not matter how far beyond the Body the continuation meets the chord. |
+| the Edge of the chamfer | not at all: it has come around the Body. |
+
+| In the plane across the Edge | What it proves |
+|---|---|
+| Both contact points lie on their Faces, and the chord cuts the Edge off | Nothing: here is a cross section. |
+| Both lie on their Faces, and the chord runs through the Edge or over it | `Blend.TooBig` |
+| Both lie on their Faces, and from one of them the chord leaves the material, or the air at an inner Edge | `Blend.TooBig` |
+| A way never comes to its contact point: it leads back to the Edge, or closes on the continuation of a Face, or runs on there straight, along the chord or away from it | `Blend.AngleMisses` for the way beside the angle where the Faces turn by no more than the angle, otherwise `Blend.TooBig` |
+| A way cannot be followed: it runs along an Edge or through a Vertex, or on the continuation of a Face it ends with the data of the surface, or leaves the size of the Body in a bend that may come back to the chord | Nothing. |
+
+So a chord is proven to miss in three ways. Each has a plain shape with an angle on either side of its limit, and between the two the angles for which the chamfer is refused with another reason:
+
+| The way on the side beside the angle | Builds | In between | Proven to miss |
+|---|---|---|---|
+| runs on straight, along the chord or away from it: two plane walls that turn by 30° | [at 29°](../kernel/parts/bugs/chamfer-0-2-at-29-degrees-of-an-edge-whose-faces-turn-by-30-degrees.test.toml), 5.56 from the Edge | – | [at 30°](../kernel/parts/bugs/chamfer-0-2-at-30-degrees-of-an-edge-whose-faces-turn-by-30-degrees.test.toml): both are parallel |
+| leads back to the Edge: a flat of radius 10 on a ball, the length on the ball | [at 27°](../kernel/parts/bugs/chamfer-2-at-27-degrees-on-a-ball-beside-its-flat.test.toml), 8.88 from the Edge | from 27.6° on the contact points lie beyond the middle of the flat: `Blend.TooBig` | [at 31°](../kernel/parts/bugs/chamfer-2-at-31-degrees-on-a-ball-beside-its-flat.test.toml): the chord comes to the plane of the flat 31.6 from the Edge, and after 20 the flat has ended at the other side of the same Edge |
+| closes on the continuation of the Face: a groove that falls off by 30° | [at 25°](../kernel/parts/bugs/chamfer-0-04-at-25-degrees-beside-a-groove-that-falls-off-by-30-degrees.test.toml), up to 25.2° | from 25.3° on the chord passes the groove by, and a smaller length would meet it: `Blend.TooBig` | [at 31°](../kernel/parts/bugs/chamfer-0-04-at-31-degrees-beside-a-groove-that-falls-off-by-30-degrees.test.toml): no length does |
+
+A length has a second place where the first Face ends at a smooth Edge: the point of its continuation, which the chamfer keeps if the next Face trims it ([below](#a-contact-point-beyond-the-rim-of-its-face)). Then the refusal has to hold for both. An angle has none: a chord trimmed by the next Face runs through that Face, so the way over it meets the chord there.
+
+The chord leaves the material where one of its points lies over the Face of the contact point by more than the tolerances. That it rises over the tangent plane there is not enough: the Face may bend up to it, or end at a smooth Edge beyond which the next one does.
+
+Between the twisted walls of a [loft](../kernel/parts/bugs/chamfer-0-4-at-11-degrees-between-twisted-walls-that-turn-by-10-degrees-at-the-bottom.test.toml) that turn by 10.4° at the bottom and by 84.7° at the top, a chamfer of 0.4 at 11° is built: at the bottom the second wall, 5 wide, goes on beyond its end until it meets the chord 5.8 from the Edge, and the wall after it trims the chamfer there, as it does beside a plane Face narrower than the second length. At [40°](../kernel/parts/bugs/chamfer-0-4-at-40-degrees-between-twisted-walls-that-turn-by-10-degrees-at-the-bottom.test.toml) they meet 31.6 from the Edge, farther than any point of the Body, and the chamfer exists all the same.
+
+An Edge where nothing is proven and no band is found stays `Blend.UnresolvedSection`, which says of the size nothing.
+
+### Where a chain ends
+
+A chamfer given by a length and an angle stands beside its Edge where the Faces turn by more than the angle: with the length both contact points come to the Edge. Where they turn by no more, the chord meets only a second Face that bends back to it, at a distance that has nothing to do with the length. Such a chamfer is built on an Edge that is asked for. The propagation takes up the next Edge of a chain only as long as the chamfer stays what it is:
+
+| At the joint the Faces turn | Along the next Edge they turn | The chain |
+|---|---|---|
+| by more than the angle | by more everywhere | goes on |
+| by more than the angle | somewhere by no more | ends at the joint: farther along the next Edge the chamfer would move away from it and cut off something else |
+| by no more | in any way | goes on, unless the chord is proven to miss: the contact point is far from the Edge already |
+
+On the rim of a [counterbore sunk into a narrow chamfer](../kernel/parts/bugs/chamfer-0-1-at-60-degrees-on-the-rim-of-a-counterbore-sunk-into-a-narrow-chamfer.test.toml), whose Faces turn along the next Edge from 90° to 45°, a chamfer of 0.1 at 60° so ends at the joint, although its chord would meet the continuation of the other Face 0.7 farther. If nothing closes the chain there, it is refused with the reason of the next Edge where that is proven, `Blend.AngleMisses`, and otherwise with `Blend.NoCap`.
 
 ### Which Face has which length
 
@@ -81,10 +130,10 @@ Where the contact point lies beyond the rim along the whole Edge, there is no su
 | The Face beyond | What happens |
 |---|---|
 | is the next support of the chain on the same side | The contact point lies on it: the band of the next Edge stands there with the same lengths, and the two bands meet at the joint. |
-| continues the surface of the Face | It lies on it. |
-| is any other Face | The chamfer keeps the chord it has on the two Faces of its Edge, and the Face beyond trims it. |
+| is any other Face, and the chord on the two Faces of the Edge passes through it before it ends (an older outer round beside an outer Edge) | The chamfer keeps that chord, and the Face beyond trims it. |
+| is any other Face, and that chord ends before it reaches it, or on it (an older inner round beside an outer Edge, or a Face that continues the surface) | The contact point lies on it, at its length from the Edge. |
 
-The last row is what the two lengths mean to whoever sets them: they are set on the two Faces of the Edge. Going on over any smooth skin would hold the distances from the Edge as well, but it can take away more than was asked: on a plate 0.5 thick with a small round at its lower rim, a chamfer of 1.0 down and 0.4 across would find its lower contact point on the underside, 0.87 inside the side, and cut the whole side off along a chord that leans the other way.
+The second row is what the two lengths mean to whoever sets them: they are set on the two Faces of the Edge. Going on over any smooth skin would hold the distances from the Edge as well, but it can take away more than was asked: on a plate 0.5 thick with a small round at its lower rim, a chamfer of 1.0 down and 0.4 across would find its lower contact point on the underside, 0.87 inside the side, and cut the whole side off along a chord that leans the other way. In the third row there is no such choice: the chord on the two Faces of the Edge ends inside the Body under the round, and nothing could trim it. The rule holds at an inner Edge as well, with the material and the air exchanged.
 
 A chamfer that is built again after a change of the Body keeps its lengths on whatever Face its contact has moved to ([local-face-operations.md](local-face-operations.md)).
 
@@ -98,6 +147,5 @@ A chamfer measured from its Edge is recorded with its lengths, or its length and
 
 ## Open
 
-1. **The reason at a chain that ends at an Edge whose Faces turn by less than the angle.** Beyond the joint the Faces go on towards the place where they turn by just the angle, and there the length beside the angle grows without bound: the band folds or ends before a cap is found, and the chamfer says `Blend.TooBig` although no smaller length builds, where it should give the reason of the Edge beyond. The search for the first contact point there also takes many steps, up to seconds at a hundredth of the size.
-2. **A crease that begins at a joint of the chain,** as between two walls of a loft from a circle to a square: at the joint the walls are tangent, above it they turn against each other. Where the crease rises in the plane across the Edge, both bands have the same cross section at the joint, and their contact curves lie on each other instead of crossing there, so that no mitre is found: `Blend.IntersectionFailed`. Where it leaves that plane to one side, the contact point of one band has to pass over the crease beside the joint, and `Blend.NoCap` comes out. Such a chamfer is refused at any size at which the walls have turned against each other by more than the tolerance at its contact points. An equal chamfer meets in a mitre there, since its ball touches the two walls in two points.
-3. **The reason where the chord leaves the Body.** Whether the chord leads into the Body can be read off the Face at each contact point, and whether it cuts the Edge off, off the point of the Edge. The first is not asked: that such a chamfer is refused comes from what the pieces of its band meet, so that beside `Blend.WrongMaterial` it is `Check.LoopsCross` on some parts. The second is asked, but the refusal is `Blend.UnresolvedSection` and not a limit of the size.
+1. **A crease that leans along the Edge, at very small lengths.** Where the Edge between two walls leaves a joint of the chain to one side, as on a loft from a circle to a square, the contact point of one band passes over it beside the joint, and the band has a piece on the next wall that is about as long as the length times the lean. Once that piece is shorter than the shortest Edge allowed the chamfer is refused, `Check.EdgeTooShort`: on the lofts tried, for lengths of 0.003 and less.
+2. **A miss found late on an Edge that was taken up.** Whether the next Edge of a chain carries the chamfer is asked before the band is built, at the place where its Faces turn least and at eight parts of it. A miss that only the construction finds there refuses the whole chamfer, although the chain could end at the joint before that Edge. This concerns lengths, and angles where the contact point is far from the Edge at the joint already.

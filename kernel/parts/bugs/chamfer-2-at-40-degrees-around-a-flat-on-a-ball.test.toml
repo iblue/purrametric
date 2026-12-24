@@ -1,0 +1,12 @@
+description = "A chamfer of 2 on a flat at 40° beside a ball r = 20, against which the flat turns by 30° only. The chord leaves the tangent plane of the ball at the Edge, and the ball bends to it: they meet 11.36 from the Edge."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 31904.522431518235
+area = 4895.247138287253
+centroid = [-0.0000000000000021267842779189903, -0.000000000000001196316156329432, -0.752321670477544]

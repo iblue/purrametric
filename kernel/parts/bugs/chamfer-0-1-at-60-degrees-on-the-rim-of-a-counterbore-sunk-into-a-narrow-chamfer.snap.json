@@ -1,0 +1,174 @@
+{
+  "test": "bugs/chamfer-0-1-at-60-degrees-on-the-rim-of-a-counterbore-sunk-into-a-narrow-chamfer",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 30,
+      "edges": 75,
+      "vertices": 46,
+      "genus": 1,
+      "volume": 6340.584635891342,
+      "area": 8832.230778665633,
+      "centroid": [
+        -10.369094655164266,
+        0.017459418987058602,
+        5.415006479750616
+      ],
+      "min": [
+        -32.75000000000001,
+        -22.75,
+        -1.386396103068044
+      ],
+      "max": [
+        32.0,
+        22.500000000000004,
+        32.0
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Arc 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1)))))",
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Arc 1)), Merged(Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Arc 1)))))",
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Line 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1)))))",
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Line 1)), Merged(Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Arc 1)))))",
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Line 2)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1)))))",
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Line 2)), Merged(Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Arc 1)))))",
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Arc 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1)))))",
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Arc 1)), Merged(Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Arc 1)))))",
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Line 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1)))))",
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Line 1)), Merged(Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Arc 1)))))",
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Line 2)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))) ‹Hole 2: Piece, Around(Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Arc 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))))›",
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Line 2)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))) ‹Hole 2: Piece, Around(Thicken 1 · Side(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 6)))›",
+        "Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Line 2)), Merged(Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Arc 1)))))",
+        "Chamfer 2 · Blend(Edge(Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Line 2)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))) ‹Hole 2: Piece, Around(Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Arc 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))))›, Hole 2 · Counterbore(Sketch 6 / SketchPoint 1) ‹Hole 2: Twin, Rank 1›))",
+        "Fillet 1 · Blend(Edge(Hole 2 · Counterbore(Sketch 6 / SketchPoint 1) ‹Hole 2: Twin, Rank 1›, Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))) ‹Hole 2: Twin, Around(Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Line 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))), Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Arc 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))), Chamfer 1 · Blend(Edge(Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Line 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))), Chamfer 1 · Blend(Edge(Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Arc 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))), Thicken 1 · Side(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 1)))›))",
+        "Hole 2 · Bore(Sketch 6 / SketchPoint 1)",
+        "Hole 2 · Counterbore(Sketch 6 / SketchPoint 1) ‹Hole 2: Twin, Rank 1›",
+        "Hole 2 · Counterbore(Sketch 6 / SketchPoint 1) ‹Hole 2: Twin, Rank 2›",
+        "Hole 2 · Shoulder(Sketch 6 / SketchPoint 1)",
+        "Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1)))",
+        "Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))) ‹Hole 2: Twin, Around(Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Line 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))), Chamfer 1 · Blend(Edge(Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Arc 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))), Chamfer 1 · Blend(Edge(Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Line 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))), Chamfer 1 · Blend(Edge(Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Arc 1)), Merged(Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · EndEdge(Sketch 1 / Arc 1))))), Thicken 1 · Side(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 1)))›",
+        "Merged(Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 1)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Line 2)), Thicken 1 · Side(Extrude 1 · StartEdge(Sketch 1 / Arc 1)))",
+        "Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Arc 1))",
+        "Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Line 1))",
+        "Thicken 1 · Back(Extrude 1 · Side(Sketch 1 / Line 2))",
+        "Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Arc 1))",
+        "Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Line 1))",
+        "Thicken 1 · Front(Extrude 1 · Side(Sketch 1 / Line 2))",
+        "Thicken 1 · Side(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 1))",
+        "Thicken 1 · Side(Extrude 1 · SideEdge(Sketch 1 / SketchPoint 6))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 10
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 233,
+        "CurveSurfaceIntersections": 8,
+        "Projections": 8,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "CurveEvaluations": 1850,
+        "CurveSurfaceIntersections": 74,
+        "FaceIntersections": 6,
+        "LeafCopies": 10,
+        "Projections": 292,
+        "SurfaceEvaluations": 1256,
+        "SurfaceIntersections": 6
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 128,
+        "CurveEvaluations": 6810,
+        "CurveSurfaceIntersections": 430,
+        "FaceIntersections": 42,
+        "IsolationParts": 3812,
+        "LeafCopies": 76,
+        "Projections": 1410,
+        "RootSteps": 328,
+        "SurfaceEvaluations": 3328,
+        "SurfaceIntersections": 50
+      }
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {}
+    },
+    {
+      "feature": "Hole 2",
+      "counters": {
+        "CandidatePairs": 37,
+        "Classifications": 59,
+        "CurveEvaluations": 2223,
+        "CurveSurfaceIntersections": 157,
+        "FaceIntersections": 23,
+        "IsolationParts": 1548,
+        "LeafCopies": 44,
+        "Projections": 401,
+        "RootSteps": 386,
+        "SurfaceEvaluations": 988,
+        "SurfaceIntersections": 23
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 83,
+        "BlendSections": 149,
+        "Classifications": 17,
+        "CurveEvaluations": 8641,
+        "CurveSurfaceIntersections": 115,
+        "FaceIntersections": 10,
+        "Fits": 8,
+        "IsolationParts": 1030,
+        "LeafCopies": 43,
+        "MarchingSteps": 214,
+        "MatrixRounds": 50,
+        "NewtonSolves": 1383,
+        "NewtonSteps": 1207,
+        "Projections": 1191,
+        "RootSteps": 1096,
+        "SurfaceEvaluations": 10570,
+        "SurfaceIntersections": 12
+      }
+    },
+    {
+      "feature": "Chamfer 2",
+      "counters": {
+        "BandParts": 64,
+        "BlendSections": 3,
+        "Classifications": 42,
+        "CurveEvaluations": 6137,
+        "CurveSurfaceIntersections": 98,
+        "FaceIntersections": 2,
+        "Fits": 2,
+        "IsolationParts": 388,
+        "LeafCopies": 49,
+        "MarchingSteps": 168,
+        "MatrixRounds": 25,
+        "NewtonSolves": 666,
+        "NewtonSteps": 643,
+        "Projections": 1045,
+        "RootSteps": 1526,
+        "SurfaceEvaluations": 9355,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}

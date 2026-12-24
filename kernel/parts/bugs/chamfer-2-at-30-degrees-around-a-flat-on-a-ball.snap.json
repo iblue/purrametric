@@ -1,0 +1,70 @@
+{
+  "test": "bugs/chamfer-2-at-30-degrees-around-a-flat-on-a-ball",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 32720.918415657317,
+      "area": 4963.779817525136,
+      "centroid": [
+        2.8792597752971507e-16,
+        -2.372306773772754e-15,
+        -0.4125007319132745
+      ],
+      "min": [
+        -20.0,
+        -20.0,
+        -20.0
+      ],
+      "max": [
+        20.0,
+        20.0,
+        17.320508075688775
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Arc 1)))",
+        "Revolve 1 · Side(Sketch 1 / Arc 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 41,
+        "Projections": 5
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 105,
+        "Projections": 5,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 38,
+        "CurveEvaluations": 1205,
+        "IsolationParts": 3320,
+        "LeafCopies": 10,
+        "NewtonSolves": 20,
+        "Projections": 198,
+        "RootSteps": 14,
+        "SurfaceEvaluations": 387,
+        "SurfaceIntersections": 20
+      }
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "test": "bugs/chamfer-2-at-29-9-degrees-around-a-flat-on-a-ball",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 32725.289886025417,
+      "area": 4964.160996642355,
+      "centroid": [
+        -7.297036384785998e-16,
+        -1.4964212296336504e-15,
+        -0.41050179423220534
+      ],
+      "min": [
+        -20.0,
+        -20.0,
+        -20.0
+      ],
+      "max": [
+        20.0,
+        20.0,
+        17.320508075688775
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Arc 1)))",
+        "Revolve 1 · Side(Sketch 1 / Arc 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 41,
+        "Projections": 5
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 105,
+        "Projections": 5,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 193,
+        "LeafCopies": 10,
+        "Projections": 14,
+        "SurfaceEvaluations": 157
+      }
+    }
+  ]
+}

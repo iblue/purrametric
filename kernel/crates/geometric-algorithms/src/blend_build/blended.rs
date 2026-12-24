@@ -136,22 +136,23 @@ pub trait GeometricAlgorithmsBlended {
     /// of [`BlendSurface::extended`].
     fn extended(&self, w0: f64, w1: f64) -> Blended;
 
-    /// The first u in [u0, u1] at which the band between the contact curves folds over itself (a swallowtail): a point
-    /// of its cross section moves backwards against the motion of the cross section, 1 − r · κ · cos θ ≤ 0 for a
-    /// constant radius r, κ the curvature of the path of the centre and θ the angle of the point from its principal
-    /// normal. At a contact point it is a contact curve that runs backwards and forms a loop on its support; between
-    /// them the shoulder of a full round of a tightly curved wall. A blend surface is checked at the knots of its fit
-    /// ([`BlendSurface::band_folds`]); a cylinder never folds; a torus or a sphere folds along its whole length where
-    /// the band crosses the axis, R + r · cos w < 0 over its arc (R the radius of the path of the centre, w the place
-    /// on the circle of the torus), and touches it in a pole where that is 0 within the linear resolution, no fold. A
-    /// folded chord never folds: its contact points lie on one side of the axis, and a line between them stays there.
+    /// The first u from `from` towards `to`, in either direction, at which the band between the contact curves folds
+    /// over itself (a swallowtail): a point of its cross section moves backwards against the motion of the cross
+    /// section, 1 − r · κ · cos θ ≤ 0 for a constant radius r, κ the curvature of the path of the centre and θ the
+    /// angle of the point from its principal normal. At a contact point it is a contact curve that runs backwards and
+    /// forms a loop on its support; between them the shoulder of a full round of a tightly curved wall. A blend surface
+    /// is checked at the knots of its fit ([`BlendSurface::band_folds`]); a cylinder never folds; a torus or a sphere
+    /// folds along its whole length where the band crosses the axis, R + r · cos w < 0 over its arc (R the radius of
+    /// the path of the centre, w the place on the circle of the torus), and touches it in a pole where that is 0 within
+    /// the linear resolution, no fold. A folded chord never folds: its contact points lie on one side of the axis, and
+    /// a line between them stays there.
     ///
     /// A curvature strip must already have passed the inverse check
     /// over its complete represented domain.
     ///
     /// # Cost
     /// A blend surface: an exact cross section and the first derivatives of its fit per knot. Folded: O(1).
-    fn band_folds(&self, u0: f64, u1: f64) -> Option<f64>;
+    fn band_folds(&self, from: f64, to: f64) -> Option<f64>;
 
     /// Returns the rolling centre and both contact points in world coordinates
     /// at one station, ordered left then right. All three share one cross section.
@@ -203,7 +204,7 @@ pub trait GeometricAlgorithmsBlended {
     ///
     /// Where the ball is, e.g. for the centre of a sphere at a corner where three blends meet. A chord has it too: the
     /// point at the offsets from both supports, not on the surface, or the point of the edge where the chord is
-    /// measured from it ([`Blended::measured_from_edge`]).
+    /// measured from it ([`Blended::edge_chord`]).
     fn centre_at(&self, u: f64) -> Vec3;
 
     /// The parameters of both contact points of a blend at u on the surfaces of its supports as their callers gave them
@@ -215,7 +216,7 @@ pub trait GeometricAlgorithmsBlended {
     /// cross section leaves it, the side of the centre of a ball: the other contact point lies there.
     ///
     /// Where the centre says it, as for a ball, that side is the way to the centre. A chamfer measured from its edge
-    /// has no such centre ([`Blended::measured_from_edge`]).
+    /// has no such centre ([`Blended::edge_chord`]).
     ///
     /// # Returns
     /// The normals; empty where there is no cross section, where a support has no place or no normal there, or where a
@@ -282,24 +283,27 @@ pub trait GeometricAlgorithmsBlended {
     /// a curvature strip is not proven there.
     fn contact(&self, side: SupportSide, u0: f64, u1: f64) -> Result<ContactCurve, BlendSurfaceError>;
 
-    /// How far the point `p` of the support `side` lies beyond the contact point of this chamfer measured from its edge
-    /// ([`pm_geometry::BlendSection::EdgeChord`]), in the cross section in whose plane across the edge it lies: its
-    /// distance from the point of the edge less that of the contact point. Below zero between the edge and the contact
-    /// curve; on the other side of the edge, where the support does not run, the distance counts negative.
+    /// How far the point `p` of the support `side` lies beyond the contact curve of this chamfer measured from its edge
+    /// ([`pm_geometry::BlendSection::EdgeChord`]), told in the plane across the edge that holds it: below zero between
+    /// the edge and the contact curve. Where a length is given for this support, that is the distance of `p` from the
+    /// point of the edge less the length; on the other side of the edge, where the support does not run, the distance
+    /// counts negative. Beside an angle it is the distance of `p` from the line of the chord, which starts at the other
+    /// contact point.
     ///
     /// # Parameters
-    /// - `near`: a place along the edge near that cross section, from which it is sought.
+    /// - `near`: a place along the edge near that plane, from which it is sought.
     ///
     /// # Preconditions
     /// The section of the blend is one measured from its edge; `p` and `near` are finite.
     ///
     /// # Errors
-    /// Those of the search for the place along the edge; [`SolveError::Unheld`] where the blend has no cross section
-    /// there, or the edge does not reach so far.
+    /// Those of the search for the place along the edge and of the contact point of the given length there, which a
+    /// support may not reach; [`SolveError::Unheld`] where the edge is not defined there. No error where the chord at an
+    /// angle does not meet this support: the line of the chord still tells its side.
     ///
     /// # Cost
-    /// O(1) folded; otherwise a search along the edge and an exact cross section
-    /// ([`GeometricAlgorithmsBlendSurface::section_at`]), beyond the end of the data a march to it.
+    /// O(1) folded; otherwise a search along the edge and a contact point on one support, solved at the nearest place
+    /// with data and marched from there.
     ///
     /// # Examples
     /// ```
@@ -342,10 +346,12 @@ pub trait GeometricAlgorithmsBlended {
     ///
     /// # Errors
     /// Those of [`Self::beyond_contact`]; [`SolveError::Singular`] where the curve stands still, or passes the line in
-    /// which the planes across a bent edge meet.
+    /// which the planes across a bent edge meet; [`SolveError::Unheld`] where it meets the line of the chord of an angle
+    /// behind the contact point the chord starts at.
     ///
     /// # Cost
-    /// One [`Self::beyond_contact`] per step, few where the curve runs across the contact curve.
+    /// One [`Self::beyond_contact`] per step, each marched from the one before: few where the curve runs across the
+    /// contact curve, and none more where the supports come to turn by no more than the angle.
     ///
     /// # Examples
     /// ```
@@ -451,13 +457,13 @@ impl GeometricAlgorithmsBlended for Blended {
         }
     }
 
-    fn band_folds(&self, u0: f64, u1: f64) -> Option<f64> {
+    fn band_folds(&self, from: f64, to: f64) -> Option<f64> {
         if let Surface::Blend(b) = &self.surface {
-            return b.band_folds(u0, u1);
+            return b.band_folds(from, to);
         }
         // The inverse of a fitted curvature strip has already been
         // certified over the complete net including its extensions.
-        self.symmetry.and_then(|_| self.folded_band_folds(u0))
+        self.symmetry.and_then(|_| self.folded_band_folds(from))
     }
 
     fn ball_and_contacts(&self, u: f64) -> Result<(Vec3, [Vec3; 2]), BlendSurfaceError> {
