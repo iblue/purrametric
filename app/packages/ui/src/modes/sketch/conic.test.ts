@@ -5,11 +5,13 @@ import { named, type Op } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { constraintSymbol } from './badges';
+import { CHAMFER_TOOL } from './chamfer-tool';
 import { type ConstraintKind, constraintOps } from './constraints';
 import { type Candidate, chooseCandidate, existingDimension, rangeOf, unitOf } from './dimensions';
 import { CONIC_TOOL } from './drawing-tools';
-import { BRIDGE_TOOL } from './editing-tools';
+import { BRIDGE_TOOL, EXTEND_TOOL, FILLET_TOOL, SPLIT_TOOL, TRIM_TOOL } from './editing-tools';
 import { constraintKindKey, sketchLabels } from './labels';
+import { isSource } from './picks';
 import { deletionOps } from './selection-ops';
 import { LINE_1, TEST_LOOKUP, TEST_SKETCH, TOOL_CONTEXT } from './sketch.fixture';
 import {
@@ -25,7 +27,7 @@ import {
   type SketchLookup,
 } from './sketch-model';
 import type { SketchHit, Snap, SnapTarget } from './snap';
-import { instantiate, type ToolEffect, type ToolEvent } from './tools';
+import { instantiate, type SketchTool, type ToolEffect, type ToolEvent } from './tools';
 
 /**
  * The names of the conic: from the end of `LINE_1`, the point 2 at (10, 0), to (18, 0), where the circle 6 may hold its
@@ -372,5 +374,30 @@ describe('a bridge at a conic', () => {
     const single = instantiate(BRIDGE_TOOL);
     single.handle(click(snap(18, 0), { kind: 'point', name: CONIC.end, turn: 0 }), { ...context, lookup: alone });
     expect(single.preview(null).picked).toEqual([CONIC.conic, CONIC.end]);
+  });
+});
+
+describe('a click near the end of a conic', () => {
+  const context = { ...TOOL_CONTEXT, lookup: LOOKUP };
+  const points = [CONIC.start, CONIC.end, CONIC.apex, CONIC.shoulder];
+  const objects = [...points, CONIC.conic, CONIC.legA, LINE_1];
+  const preferred = <S>(tool: SketchTool<S>) => objects.filter((name) => instantiate(tool).prefers(context)?.(name));
+
+  it('means the conic to a tool that cuts curves, before the point it ends on where that says nothing', () => {
+    expect(preferred(TRIM_TOOL)).toEqual([CONIC.conic, CONIC.legA, LINE_1]);
+    expect(preferred(SPLIT_TOOL)).toEqual(objects);
+  });
+
+  it('means the line that ends there to one that extends curves, and no corner to one that cuts corners', () => {
+    // The start is the end of a line as well, which can be extended; at the end only curves meet that cannot.
+    expect(preferred(EXTEND_TOOL)).toEqual([CONIC.start, CONIC.legA, LINE_1]);
+    expect(preferred(FILLET_TOOL)).toEqual([]);
+    expect(preferred(CHAMFER_TOOL)).toEqual([]);
+  });
+
+  it('means it as a curve to repeat and to mirror, and nothing in particular to the tool that draws one', () => {
+    expect(objects.filter((name) => isSource(name, LOOKUP))).toEqual([CONIC.conic, CONIC.legA, LINE_1]);
+    // Its clicks place points, which snap: they take no object that is hit.
+    expect(instantiate(CONIC_TOOL).prefers(context)).toBeNull();
   });
 });
