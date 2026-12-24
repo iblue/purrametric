@@ -633,6 +633,42 @@ fn the_main_turn_and_the_reach_of_turns_about_a_point_are_centred_on_the_origin(
     }
 }
 
+#[test]
+fn a_piece_along_the_cut_ends_on_the_edges_of_the_side_it_lies_on() {
+    // A line along the cut from the centre out beyond the far ring, on it and up to rounding on either side: both rings
+    // cross it twice at one point of the flat, on the turns on both sides of the cut. The line passes both rings at the
+    // places its own curve in the parameter plane passes them.
+    let flat = cone_band(0.0);
+    let (center, out) = flat.turns().cut().expect("a cone turns about its apex");
+    let surface = &flat.patches()[0].surface;
+    let mut sides = Vec::new();
+    for off in [-1e-9, 0.0, 1e-9] {
+        let start = center + out.perpendicular() * off;
+        let pieces = flat
+            .pieces(&PCurve::Line2(Line2::new(start, out)), (0.1, 10.0))
+            .expect("pieces");
+        let [piece] = &pieces[..] else {
+            panic!("{off}: one piece between the rings: {pieces:?}")
+        };
+        for (crossing, s) in piece.ends.iter().zip([piece.range.0, piece.range.1]) {
+            let crossing = crossing.expect("the line crosses the ring");
+            let (_, l, k) = crossing.lane;
+            let on_ring = flat.patches()[0].loops[l][k].pcurve.eval(crossing.t);
+            let on_line = piece.pcurve.eval(piece.scale * s + piece.shift);
+            let (ring, line) = (surface.eval(on_ring.x, on_ring.y), surface.eval(on_line.x, on_line.y));
+            assert!(ring.coincides(line, CUT_TOLERANCE), "{off}: {ring:?} and {line:?}");
+        }
+        let middle = piece
+            .pcurve
+            .eval(piece.scale * (piece.range.0 + piece.range.1) / 2.0 + piece.shift);
+        sides.push(surface.eval(middle.x, middle.y));
+    }
+    assert!(
+        sides[0].dist(sides[2]) > 0.1,
+        "the two sides of the cut are two places: {sides:?}"
+    );
+}
+
 /// A piece of the cone of [`cone`] bounded by the parallel v = 0 from u = 0 to 1 and two lines in (u, v) that are no
 /// parameter lines, meeting at (0.5, 1.5); flattened from (0.5, 0.5).
 pub(super) fn oblique_cone() -> Flattening {
