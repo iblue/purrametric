@@ -1,6 +1,7 @@
 //! Tests of what a sketch takes from outside: an object of the model is taken once, and what the sketch has of it goes
 //! on however it is called and whatever becomes of it.
 
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line};
@@ -18,7 +19,9 @@ use crate::id::{EntityId, SketchObject};
 use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec};
 use crate::sketch::Sketch;
 use crate::taken::SourceInUse;
-use crate::test_support::{Nowhere, SOLVED, build, condition, created, dimension, line_edits, named, position};
+use crate::test_support::{
+    Mantle, Nowhere, SOLVED, build, condition, created, dimension, line_edits, named, position, sketch_name,
+};
 
 /// Face `number` of the model.
 fn face(number: u32) -> Name {
@@ -738,6 +741,43 @@ fn two_curves_that_became_one_both_go_on() {
     // And back.
     let back = now.with_derived(&[pieces], &Nowhere).expect("both pieces");
     assert_eq!(back.entities().filter(|(_, e)| !e.construction).count(), 2);
+}
+
+#[test]
+fn the_ends_that_copies_of_two_curves_stood_on_go_where_these_became_one() {
+    // The pieces of the edge on a mantle, a point dimensioned to the copy of each one turn on; then the slot goes.
+    const RADIUS: f64 = 20.0;
+    let mantle = Mantle::of(RADIUS);
+    let mut pieces = slotted(false);
+    pieces.wholes = None;
+    let empty = Sketch::new_on_faces(sketch_name(), Frame::WORLD, mantle, &Derived::default()).expect("empty");
+    let mut edits = vec![convert(EntityKind::Face, &face(2), false, pieces)];
+    for (k, at) in [(0, 5.0), (1, 30.0)] {
+        edits.push(SketchEdit::AddPoint {
+            position: Vec3::new(TAU * RADIUS + at, 4.0, 0.0),
+        });
+        edits.push(dimension(V::PointLineDistance {
+            point: created(1 + 2 * k, 0),
+            line: SketchRef::OnTurn {
+                of: Box::new(created(0, FIRST_YIELDED + k)),
+                turn: 1,
+            },
+            value: 4.0,
+        }));
+    }
+    let (s, _) = empty.edit(&edits).expect("solves");
+    let (_, _, _, one) = front();
+    // The boundary of the sketch, which is empty, comes first.
+    let yields = [Derived::default(), one];
+    let now = s.with_derived(&yields, &Nowhere).expect("both are parts of the edge");
+    let counted = |s: &Sketch| {
+        let taken = s.points().filter(|(_, p)| p.is_taken()).count();
+        let copied = s.points().filter(|(_, p)| p.copy.is_some()).count();
+        (taken, copied)
+    };
+    assert_eq!(counted(&now), (2, 2), "the ends of the edge and their copies");
+    let (edited, _) = now.edit(&[]).expect("solves");
+    assert_eq!(counted(&edited), (2, 2), "an edit clears nothing away");
 }
 
 /// A line of the user's from the vertex of the front edge at the slot, which goes: the vertex is the end of a piece,

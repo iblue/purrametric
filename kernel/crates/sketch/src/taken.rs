@@ -140,13 +140,15 @@ impl Sketch {
         let mut work = self.clone();
         let yields: Vec<(DerivationId, &Derived)> = ids.into_iter().zip(derived).collect();
         let relate = |had: &Name, now: &Name| had.relate(now, locator).relation;
-        let (_, mut changed) = work.bring_up_to_date(&yields, &relate)?;
+        let (_, update) = work.bring_up_to_date(&yields, &relate)?;
+        let mut changed = update.changed;
         work.lay_out_steps(solved);
         if work.settle_patterns()? {
             work.release_relations();
             changed = true;
         }
         changed |= work.settle_copies()?;
+        changed |= work.let_go_unused(&update.accompanying);
         let before = Before { solved, laid: self };
         let solved = solve(&work, before, &[], Diagnosis::Conflicts)?;
         let mut sketch = solved.sketch;
@@ -526,6 +528,8 @@ struct Update {
     renamed: BTreeMap<SketchObject, Name>,
     /// The names of what is lost.
     lost: Vec<Name>,
+    /// What no derivation yields any more and is there only for what uses it, next to the object it goes on with.
+    accompanying: Vec<SketchObject>,
     /// Whether an object was added or removed.
     changed: bool,
 }
@@ -779,7 +783,7 @@ impl Sketch {
     /// - `relate`: how the object of today with the second name relates to the one the sketch knows by the first.
     ///
     /// # Returns
-    /// Per derivation the objects of the sketch that are what it yields, and whether an object was added or removed.
+    /// Per derivation the objects of the sketch that are what it yields, and what the update has done.
     ///
     /// # Errors
     /// [`SketchError::Lost`] with what is lost; [`SketchError::Degenerate`] for a yielded entity that is degenerate;
@@ -788,7 +792,7 @@ impl Sketch {
         &mut self,
         yields: &[(DerivationId, &Derived)],
         relate: &impl Fn(&Name, &Name) -> Relation,
-    ) -> Result<(Vec<Taken>, bool), SketchError> {
+    ) -> Result<(Vec<Taken>, Update), SketchError> {
         let mut update = Update::default();
         let mut plans: Vec<Plan<'_>> = yields
             .iter()
@@ -819,7 +823,7 @@ impl Sketch {
             update.lost.dedup();
             return Err(SketchError::Lost(update.lost));
         }
-        for (entity, yielded) in update.entities {
+        for (&entity, &yielded) in &update.entities {
             let derivations = self.entity(entity).derivations.clone();
             let construction = !yielded || self.is_construction_of(&derivations);
             self.set_entity_derivations(entity, derivations, construction);
@@ -827,7 +831,28 @@ impl Sketch {
                 self.check_constraint(&self.constraint(c).constraint)?;
             }
         }
-        Ok((taken, update.changed))
+        Ok((taken, update))
+    }
+
+    /// Removes those of `accompanying` ([`Update::accompanying`]) that nothing uses any more, once the copies on other
+    /// turns that used them stand on what they go on with.
+    ///
+    /// # Returns
+    /// True if one went.
+    ///
+    /// # Cost
+    /// O(`accompanying` · (entities + constraints + points)).
+    fn let_go_unused(&mut self, accompanying: &[SketchObject]) -> bool {
+        let mut changed = false;
+        for &object in accompanying {
+            match object {
+                SketchObject::Entity(entity) if !self.is_entity_used(entity) => self.remove_entity_only(entity),
+                SketchObject::Point(point) if !self.is_point_used(point) => self.remove_point(point),
+                _ => continue,
+            }
+            changed = true;
+        }
+        changed
     }
 
     /// What the derivation `id`, which yields `derived` now, has in the sketch, and which of it goes on in the wholes
@@ -1352,6 +1377,7 @@ impl Sketch {
                 let geometry = self.entity(taken.entities[at]).geometry.clone();
                 self.set_geometry(entity, geometry);
                 update.brought(entity, false);
+                update.accompanying.push(SketchObject::Entity(entity));
             } else {
                 update.lost.push(self.entity(entity).name.clone());
             }
@@ -1372,6 +1398,7 @@ impl Sketch {
                 self.remove_point(point);
             } else if let Some(&(_, at)) = with {
                 self.set_position(point, plan.derived.points[at].position);
+                update.accompanying.push(SketchObject::Point(point));
             } else {
                 update.lost.push(self.point(point).name.clone());
             }
