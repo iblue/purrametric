@@ -1,11 +1,12 @@
 //! Tests of the mirror: the image of every kind of entity against the reflection of its curve, what is shared and what
 //! is not made again, how the image follows, and what has no image.
 
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{CubicEnds, CurveEval, Ellipse, Frame};
 use pm_naming::{Name, Token};
-use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Vec3, sqrt};
+use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Vec3, sin_cos, sqrt};
 
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::edit::{SketchEdit, SketchRef};
@@ -328,6 +329,31 @@ fn a_half_circle_on_the_axis_has_the_other_half_as_its_image() {
     let middle = after.entity(made[0]).geometry.arc().mid;
     assert!(after.point(middle).position.dist(Vec3::new(-10.0, 0.0, 0.0)) < SOLVED);
     assert_eq!(after.regions().expect("a disc").len(), 1);
+}
+
+#[test]
+fn an_arc_that_nearly_closes_about_the_axis_has_an_image_of_its_own() {
+    // Arcs of radius 40 about a point of the axis with a gap of 0.07 rad, turned beside the axis step by step: the image
+    // of each covers its gap, wherever that lies.
+    let gap = 0.07;
+    for turned in (2..20).map(|k| 0.07 * f64::from(k)) {
+        let mut s = empty();
+        let line = upright(&mut s);
+        let at = |a: f64| {
+            let (y, x) = sin_cos(a);
+            (40.0 * x, 5.0 + 40.0 * y)
+        };
+        let places = [(0.0, 5.0), at(turned), at(turned + (TAU - gap) / 2.0), at(turned - gap)];
+        let [center, start, mid, end] = places.map(|(x, y)| point(&mut s, x, y));
+        let source = arc(&mut s, center, start, mid, end);
+        let before = s.edit(&[]).expect("the sketch solves").0;
+        let (after, created) = before
+            .edit(&[mirror(&before, &[source], line)])
+            .unwrap_or_else(|e| panic!("the arc turned by {turned} has an image: {e:?}"));
+        let image = entities(&after, &created[0]);
+        assert_eq!(image.len(), 1, "turned by {turned}");
+        assert_mirrored(&after, source, image[0], SOLVED);
+    }
 }
 
 #[test]

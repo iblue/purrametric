@@ -1466,13 +1466,17 @@ pub(crate) fn max_distance_between(
     t1: f64,
     limit: Option<f64>,
 ) -> DistanceCheck {
+    max_distance_from(a, b, &samples(a, t0, t1), limit)
+}
+
+/// [`max_distance_between`] over the range of the ascending start values `ts`.
+fn max_distance_from(a: &Curve, b: &impl DistanceTarget, ts: &[f64], limit: Option<f64>) -> DistanceCheck {
     if let Some(tol) = limit {
         assert!(
             compare_exact(tol, 0.0, "a tolerance as given, a precondition") == Ordering::Greater,
             "a tolerance is positive, got {tol}"
         );
     }
-    let ts = samples(a, t0, t1);
     let mut largest: f64 = 0.0;
     let mut previous: Option<(f64, Separation)> = None;
     // A distance, not negative, against the tolerance: within it the curves meet there. Without one, no point is
@@ -1492,7 +1496,7 @@ pub(crate) fn max_distance_between(
         Comparison::Less | Comparison::Within => true,
         Comparison::Greater => false,
     };
-    for &t in &ts {
+    for &t in ts {
         let here = separation(a, b, t);
         if beyond(here.distance) {
             return DistanceCheck::Exceeds(a.eval(t), here.distance);
@@ -1586,7 +1590,13 @@ fn maximum_from_meeting(a: &Curve, b: &impl DistanceTarget, meet: f64, falls: f6
     }
 }
 
-/// The largest distance of `a` over [t0, t1] from `b` over [s0, s1].
+/// The largest distance of `a` over [t0, t1] from `b` over [s0, s1]: [`max_distance_between`] with one start value more,
+/// the middle between the places of `a` nearest to the ends of `b`. Where `b` nearly closes, `a` can run on over the
+/// gap between its ends, and a gap narrower than the spacing of the start values lies between two at which the curves
+/// meet.
+///
+/// # Cost
+/// That of [`max_distance_between`] and three projections.
 pub(crate) fn max_distance_to_piece(
     a: &Curve,
     b: &Curve,
@@ -1600,7 +1610,19 @@ pub(crate) fn max_distance_to_piece(
         is_finite_range(t0, t1) && is_finite_range(s0, s1),
         "the largest distance needs finite ranges, got [{t0}, {t1}] and [{s0}, {s1}]"
     );
-    max_distance_between(a, &PreparedCurve::new(b, s0, s1), t0, t1, Some(tol))
+    let onto_a = PreparedCurve::new(a, t0, t1);
+    let [from, to] = [s0, s1].map(|s| onto_a.project(b.eval(s)).0);
+    let gap = (from + to) / 2.0;
+    let mut starts = samples(a, t0, t1);
+    let before = starts.partition_point(|&t| {
+        compare_exact(t, gap, "start values in ascending order; a tie leaves the order") == Ordering::Less
+    });
+    // The first and the last start value are the ends of the range, which hold every foot between them.
+    let is_new = |t: Option<&f64>| t.is_some_and(|&t| !same_parameter(t, gap));
+    if is_new(starts.get(before)) && before > 0 && is_new(starts.get(before - 1)) {
+        starts.insert(before, gap);
+    }
+    max_distance_from(a, &PreparedCurve::new(b, s0, s1), &starts, Some(tol))
 }
 
 /// The largest distance of `a` over [t0, t1] from the whole of `b`.
@@ -2540,6 +2562,33 @@ mod tests {
             panic!("within 1");
         };
         assert!((d - e).abs() < 1e-12, "the piece of the line holds the feet of the arc");
+    }
+
+    #[test]
+    fn a_turn_does_not_lie_on_another_whose_gap_it_covers() {
+        // Two arcs of one circle, each a turn without a gap somewhere else, from a hundredth of a degree to a quarter
+        // turn wide: each covers the gap of the other, half of whose chord is the largest distance.
+        let circle = Curve::Circle(Circle::new(frame(), 40.0));
+        for gap in [PI / 18_000.0, 0.01, 0.07, 0.3, PI / 2.0] {
+            for at in [0.8, 1.7, 2.9, 4.1] {
+                let (t0, t1) = (0.0, TAU - gap);
+                let (s0, s1) = (at + gap, at + TAU);
+                match max_distance_to_piece(&circle, &circle, t0, t1, s0, s1, LINEAR_RESOLUTION) {
+                    DistanceCheck::Exceeds(p, d) => {
+                        assert!(d <= 80.0 * sin(gap / 4.0) + 1e-9, "{gap} at {at}: {d}");
+                        assert!(project(&circle, p, s0, s1).1 > LINEAR_RESOLUTION, "{gap} at {at}");
+                    }
+                    other => panic!("{gap} at {at}: the gap is covered, got {other:?}"),
+                }
+                // The same turn lies on itself, and its part on it.
+                for (from, to) in [(t0, t1), (at, at + 0.5)] {
+                    match max_distance_to_piece(&circle, &circle, from, to, t0, t1, LINEAR_RESOLUTION) {
+                        DistanceCheck::Within(d) => assert!(d < 1e-9, "{gap} at {at}: {d}"),
+                        other => panic!("{gap} at {at}: a part lies on its whole, got {other:?}"),
+                    }
+                }
+            }
+        }
     }
 
     /// A cubic NURBS in the plane of `frame()` through the control points `points` on uniform clamped knots: one span
