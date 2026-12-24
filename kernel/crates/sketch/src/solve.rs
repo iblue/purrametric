@@ -85,14 +85,14 @@ pub enum DragPull {
 ///
 /// A solution may turn something over against `before`:
 /// - a curve leaves another one to another side ([`Sketch::hinges`]; not asked in a drag);
-/// - a conic lies on the other side of its chord ([`Sketch::overturned_conics`]; not asked in a drag, as the pointer may
-///   take its apex across);
+/// - a conic lies on the other side of its chord ([`Sketch::overturned_conics`]; not asked in a drag, as the pointer
+///   may take its apex across);
 /// - a segment of a corner that was cut lies on the other side of the sharp corner, or its cut is gone
 ///   ([`Sketch::overturned_corners`]).
 ///
-/// Then, and without a drag also where nothing was found or the solution had to be followed, the solve starts again from
-/// one start after the other ([`Again::ALL`]) until nothing is turned over in a solution that is the closest to its
-/// start. The solution of the lowest rank is taken ([`TurnedOver::rank`]), of equal ones the first.
+/// Then, and without a drag also where nothing was found or the solution had to be followed, the solve starts again
+/// from one start after the other ([`Again::ALL`]) until nothing is turned over in a solution that is the closest to
+/// its start. The solution of the lowest rank is taken ([`TurnedOver::rank`]), of equal ones the first.
 ///
 /// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
 /// resolution is still solved.
@@ -127,7 +127,7 @@ pub(crate) fn solve(
         },
         conics: match drag {
             [] => sketch.overturned_conics(before),
-            _ => 0,
+            _ => Vec::new(),
         },
         corners: sketch.overturned_corners(before),
     };
@@ -142,12 +142,12 @@ pub(crate) fn solve(
         Err(error) if drag.is_empty() => Err(error),
         Err(error) => return Err(error),
     };
-    let hinges = match drag {
+    let (hinges, conics) = match drag {
         [] => {
             let found = first.as_ref().map_or(sketch, |(solved, _)| &solved.sketch);
-            found.hinges(before, Among::All)
+            (found.hinges(before, Among::All), found.overturned_conics(before))
         }
-        _ => Vec::new(),
+        _ => (Vec::new(), Vec::new()),
     };
     // The best solution with what it turned over, and the start it was found from, with whether what the change moved
     // had taken along there what hangs on it.
@@ -155,8 +155,11 @@ pub(crate) fn solve(
     let (mut best_start, mut had_gone_along) = (sketch.pulled(drag), false);
     for again in Again::ALL {
         let start = match (again, &best) {
-            (Again::Turned(_), _) if hinges.is_empty() => None,
-            (Again::Turned(turning), _) => sketch.turned(before, &hinges, turning),
+            // A conic alone hangs on no curve it could be turned with.
+            (Again::Turned(turning), _) if hinges.is_empty() && (conics.is_empty() || turning != Turning::Along) => {
+                None
+            }
+            (Again::Turned(turning), _) => sketch.turned(before, &hinges, &conics, turning),
             (_, Err(_)) => None,
             (_, Ok((_, turned_over))) if turned_over.corners.is_empty() => None,
             (Again::CutFromItsStart, Ok((solved, turned_over))) => {
@@ -191,8 +194,8 @@ pub(crate) fn solve(
 struct TurnedOver {
     /// The hinges at which a curve moved.
     moved: Vec<Hinge>,
-    /// The number of conics that lie on the other side of their chord.
-    conics: usize,
+    /// The conics that lie on the other side of their chord.
+    conics: Vec<EntityId>,
     /// The corners that were cut and are not on the side they were.
     corners: Vec<CutCorner>,
 }
@@ -206,11 +209,11 @@ impl TurnedOver {
     /// The rank of a solution of which nothing is turned over, and which is the closest to its start.
     const NOTHING: (usize, usize, bool) = (0, 0, false);
 
-    /// What `solved` turned over as a rank, a lower one first: the hinges and the corners, then the conics, as one has to
-    /// lie on the other side of its chord where the leg that a hinge holds turned past that; then whether it had to be
-    /// followed, which deforms something on the way.
+    /// What `solved` turned over as a rank, a lower one first: the hinges and the corners, then the conics, as one has
+    /// to lie on the other side of its chord where the leg that a hinge holds turned past that; then whether it had to
+    /// be followed, which deforms something on the way.
     fn rank(&self, solved: &Solved) -> (usize, usize, bool) {
-        (self.flips() + self.corners.len(), self.conics, solved.is_followed)
+        (self.flips() + self.corners.len(), self.conics.len(), solved.is_followed)
     }
 }
 
@@ -244,8 +247,8 @@ impl Again {
 
 /// Solves `sketch` from its stored state as [`solve`] says, without a second start for what was turned over.
 ///
-/// `was` is the sketch in which what hangs together in `sketch` lay together: `before` where the change moved some of it
-/// and the rest is where it was, `sketch` itself where all of it has gone along.
+/// `was` is the sketch in which what hangs together in `sketch` lay together: `before` where the change moved some of
+/// it and the rest is where it was, `sketch` itself where all of it has gone along.
 ///
 /// The opening angle of an arc in the plane is measured in the sense in which the arc runs as signs are taken
 /// ([`System::new`]), and the instances of a pattern about a centre lie in the sense of the arc of its step. The
@@ -272,7 +275,7 @@ fn solve_from(
     let first = solve_with_signs(sketch, was, before, drag, diagnosis)?;
     let (against, starts) = if let Some(opening) = first.sketch.opening_not_held() {
         (opening, [(sketch, was), (&first.sketch, &first.sketch)])
-    } else if let Some(step) = first.sketch.step_run_back(before) {
+    } else if let Some(step) = first.sketch.step_run_back(&sketch.signs_since(before)) {
         (step, [(&first.sketch, &first.sketch), (sketch, was)])
     } else {
         return Ok(first);
@@ -428,8 +431,8 @@ fn solve_with_signs(
 /// system of the sketch as solved replaces `system` then, and is asked whether it holds there.
 ///
 /// # Errors
-/// [`SketchError::Degenerate`] with the first circle of a radius below 0 where it does not, and with the first conic that
-/// is lost ([`Sketch::lost_conic`]).
+/// [`SketchError::Degenerate`] with the first circle of a radius below 0 where it does not, and with the first conic
+/// that is lost ([`Sketch::lost_conic`]).
 ///
 /// # Cost
 /// O(what changed + entities); with a radius below 0 the system is built and evaluated once more.
@@ -508,16 +511,16 @@ fn written(sketch: &Sketch, before: &Sketch, system: &System, x: &Vector) -> Ske
             out.set_radius(id, radius);
         }
     }
-    out.place_images(system.followers(), before);
+    out.place_images(system.followers(), &sketch.signs_since(before));
     out
 }
 
 impl Sketch {
     /// The angle by which an arc in the plane turns from its start through its middle to its end, with the sense it
-    /// runs in ([`turn_through`]), its points where `positions` has them, one it does not have as it stands here.
-    fn turn_of(&self, arc: EntityId, positions: &Sketch) -> f64 {
+    /// runs in ([`turn_through`]).
+    fn turn_of(&self, arc: EntityId) -> f64 {
         let arc = self.entity(arc).geometry.arc();
-        let at = |p: SketchPointId| positions.try_point(p).unwrap_or(self.point(p)).position.xy();
+        let at = |p: SketchPointId| self.point(p).position.xy();
         let [start, middle, end] = [arc.start, arc.mid, arc.end].map(|p| at(p) - at(arc.center));
         turn_through(start, middle, end)
     }
@@ -535,7 +538,7 @@ impl Sketch {
             let Constraint::Value(ValueConstraint::ArcAngle { arc, value }) = held.constraint else {
                 return None;
             };
-            let opening = self.turn_of(arc, self).abs();
+            let opening = self.turn_of(arc).abs();
             let is_the_rest = compare_exact(
                 (opening - value).abs(),
                 (opening - (TAU - value)).abs(),
@@ -549,6 +552,9 @@ impl Sketch {
     /// The first step of a pattern about a centre whose arc runs the other way than in `signs`, from where the sense of
     /// its instances was taken ([`Sketch::instance_motion`]).
     ///
+    /// # Preconditions
+    /// `signs` has the points of the steps.
+    ///
     /// # Cost
     /// O(patterns).
     fn step_run_back(&self, signs: &Sketch) -> Option<&Name> {
@@ -557,11 +563,12 @@ impl Sketch {
             PatternLayout::Linear { .. } => None,
         });
         let mut run_back = steps.filter(|&step| {
-            match [self, signs].map(|positions| classify(self.turn_of(step, positions), ANGULAR_RESOLUTION)) {
-                [Comparison::Less, Comparison::Greater] | [Comparison::Greater, Comparison::Less] => true,
-                [Comparison::Less, Comparison::Less] | [Comparison::Greater, Comparison::Greater] => false,
+            let was_counterclockwise = signs.runs_counterclockwise(self.entity(step).geometry.arc());
+            match classify(self.turn_of(step), ANGULAR_RESOLUTION) {
+                Comparison::Less => was_counterclockwise,
+                Comparison::Greater => !was_counterclockwise,
                 // An arc that opens by nothing runs in neither sense.
-                [Comparison::Within, _] | [_, Comparison::Within] => false,
+                Comparison::Within => false,
             }
         });
         run_back.next().map(|step| &self.entity(step).name)
@@ -604,8 +611,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if `point` is no point of this sketch;
-    /// [`SketchError::Degenerate`] with a circle or a conic that would be none there, [`SketchError::NotConverged`] if the
-    /// solver finds no solution.
+    /// [`SketchError::Degenerate`] with a circle or a conic that would be none there, [`SketchError::NotConverged`] if
+    /// the solver finds no solution.
     ///
     /// # Cost
     /// As [`Sketch::solve`], without a decomposition for the analysis.
@@ -624,8 +631,8 @@ impl Sketch {
     /// The points and circles of `pulls` exist in this sketch.
     ///
     /// # Errors
-    /// [`SketchError::Degenerate`] with a circle or a conic that would be none there, [`SketchError::NotConverged`] if the
-    /// solver finds no solution.
+    /// [`SketchError::Degenerate`] with a circle or a conic that would be none there, [`SketchError::NotConverged`] if
+    /// the solver finds no solution.
     ///
     /// # Cost
     /// As [`Sketch::drag`].

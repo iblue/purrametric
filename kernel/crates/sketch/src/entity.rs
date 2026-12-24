@@ -19,7 +19,7 @@ use crate::curve::beyond_resolution;
 use crate::curve_on_faces::CurveOnFaces;
 use crate::id::{DerivationId, EntityId, SketchPointId};
 use crate::pattern::InstanceOf;
-use crate::quantity::{Axis, cross_over_length, foot_fraction};
+use crate::quantity::{Axis, apex_weight, cross_over_length, foot_fraction, on_conic};
 use crate::text::TextEntity;
 
 /// The copy of a point or an entity of a Surface Sketch on another turn: the original moved by Rᵗᵘʳⁿ, R the motion by
@@ -332,6 +332,13 @@ impl<P> ConicEntity<P> {
     }
 }
 
+impl<P: Copy> ConicEntity<P> {
+    /// Its points: the start, the end, the apex and the shoulder.
+    pub(crate) fn to_array(self) -> [P; 4] {
+        [self.start, self.end, self.apex, self.shoulder]
+    }
+}
+
 impl ConicEntity<Vec3> {
     /// The fullness ρ of a placed conic: the fraction of the way from the middle of the chord to the apex at which the
     /// foot of the shoulder on it lies. Outside (0, 1) the points give no conic; 0 where the apex lies in the middle of
@@ -369,8 +376,8 @@ impl ConicEntity<Vec3> {
         cross_over_length(self.apex - self.start, self.end - self.start, Axis::Z).0
     }
 
-    /// Whether the apex lies on the side of the chord on which it lies in `was`, farther than the linear resolution from
-    /// it. True where it lies on none in `was`.
+    /// Whether the apex lies on the side of the chord on which it lies in `was`, farther than the linear resolution
+    /// from it. True where it lies on none in `was`.
     pub(crate) fn is_on_the_side_of(&self, was: &ConicEntity<Vec3>) -> bool {
         match classify(was.height(), LINEAR_RESOLUTION) {
             Comparison::Within => true,
@@ -387,6 +394,22 @@ impl ConicEntity<Vec3> {
             Comparison::Less | Comparison::Within => false,
         };
         is_off(fullness * median) && is_off((1.0 - fullness) * median)
+    }
+
+    /// The distance of `q` from the ellipse, parabola or hyperbola of the conic, all of it ([`on_conic`]), in the plane
+    /// z = 0.
+    ///
+    /// # Preconditions
+    /// The points give a conic ([`ConicEntity::has_shoulder_between`]).
+    ///
+    /// # Cost
+    /// The roots of two polynomials of degree 5.
+    pub(crate) fn distance_from_whole(&self, q: Vec3) -> f64 {
+        let middle = self.middle();
+        let (weight, ..) = apex_weight(self.shoulder - middle, self.apex - middle);
+        on_conic(q.xy(), [self.start, self.apex, self.end].map(Vec3::xy), weight)
+            .0
+            .abs()
     }
 
     /// The place at the fraction `rho` of the way from the middle of the chord to the apex: that of the shoulder at

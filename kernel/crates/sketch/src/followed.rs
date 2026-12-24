@@ -14,10 +14,11 @@
 //! hang together by entities has a rigid motion as a whole among the unknowns, at a small part of the cost of its
 //! points: what is free moves and turns first, and deforms only as far as the equations ask for it.
 //!
-//! **Where it starts.** Where the solve does: points the model moved lie at their new places there, and what hangs on them
-//! does not. A chord moved past the apex of its conic has the apex on its other side by then, so the conic is lost before
-//! anything is solved. Then the way starts with all that the model holds where it was, and what the conic was is taken
-//! from there ([`beginning`]).
+//! **Where it starts.** Where the solve does: points the model moved lie at their new places there, and what hangs on
+//! them does not. That tears a conic: a chord moved past the apex has it on its other side by then, so the conic is
+//! lost before anything is solved. Then the way starts with all that the model holds where it was, and what the conic
+//! was is taken from there ([`beginning`]). The same tears it where one of its points was merged into another one: that
+//! starts where the conic had the point it replaced.
 //!
 //! A point of a group lies at x + t + R(q) · v − v: x its own unknowns, t and q the motion of the group and v its place
 //! at the start seen from the middle of the group. R(q) is the rotation of the quaternion q = (a, b) of any length,
@@ -262,22 +263,33 @@ fn free_along(system: &System, x: &Vector, sizes: &[(usize, usize, Vec3)]) -> Ve
     free(&held, &gradients)
 }
 
-/// Where the way of [`followed`] starts: the start of `system`, or that with all the model holds where it is in `was`
-/// ([`System::start_as_it_lay`]) if one of `sizes` that is there is lost at the start already. A conic alone loses one
-/// that way, the side of its chord or the place of its shoulder: a distance that a move of the model took to nothing has
-/// none to keep.
+/// Where the way of [`followed`] starts: the start of `system`, or the start as it lay in `was`
+/// ([`System::start_as_it_lay`]) if that has a point of one of the conics among `sizes` elsewhere. Then the change tore
+/// that conic: some of its points are where they went and the others where they were.
 ///
 /// # Cost
 /// O(points + entities) where there are conics among `sizes`, else that of a copy of the start.
 fn beginning(sketch: &Sketch, was: &Sketch, system: &System, sizes: &[(EntityId, Size)]) -> Vector {
     let start = system.start();
-    let of_conics = |size: &Size| matches!(size, Size::Side(_) | Size::Between(_));
-    let mut of_conics = sizes.iter().map(|&(_, size)| size).filter(of_conics).peekable();
-    if of_conics.peek().is_none() {
+    let conics: Vec<ConicEntity<usize>> = sizes
+        .iter()
+        .filter_map(|&(_, size)| match size {
+            Size::Side(conic) => Some(conic),
+            Size::Radius(_) | Size::Distance(..) | Size::Between(_) => None,
+        })
+        .collect();
+    if conics.is_empty() {
         return start;
     }
     let as_it_lay = system.start_as_it_lay(sketch, was);
-    match of_conics.any(|size| size.fate(&as_it_lay, &start, system.dimension()) != Fate::Stays) {
+    let is_elsewhere = |column: usize| {
+        let [a, b] = [&start, &as_it_lay].map(|x| place(x, system.dimension(), column));
+        !a.coincides(b, CONSTRAINT_RESOLUTION)
+    };
+    match conics
+        .iter()
+        .any(|conic| conic.to_array().into_iter().any(is_elsewhere))
+    {
         true => as_it_lay,
         false => start,
     }

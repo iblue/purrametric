@@ -31,6 +31,9 @@
 //! apex of a conic or a control point of a spline: it has no place along the carrier, and what held the curve through
 //! it goes with it.
 //!
+//! Nor does a point stay on the carrier of a piece of a conic that is so short that its points do not say any more
+//! where the conic runs at the point.
+//!
 //! The relations of the copies of a point on other turns of a Surface Sketch count as its own.
 
 use pm_geometry::CurveEval;
@@ -137,7 +140,7 @@ impl Sketch {
         end: Option<SketchPointId>,
     ) -> Result<Option<Name>, SketchError> {
         if self.is_held(point) {
-            return Ok(self.hold_on(point, piece));
+            return Ok(self.hold_on_carrier(point, piece));
         }
         let turns = self.on_every_turn(point);
         let ends_another = self.ends_another(&turns);
@@ -153,7 +156,7 @@ impl Sketch {
         }
         let equations: usize = holds.iter().map(|h| h.equations).sum();
         let holds_carrier = equations > FREEDOM_ON_CARRIER || holds.iter().any(|h| h.along);
-        let on = holds_carrier.then(|| self.hold_on(point, piece)).flatten();
+        let on = holds_carrier.then(|| self.hold_on_carrier(point, piece)).flatten();
         if on.is_none() && !ends_another {
             for hold in holds {
                 self.delete_constraint(hold.relation);
@@ -163,11 +166,26 @@ impl Sketch {
         Ok(on)
     }
 
+    /// [`Sketch::hold_on`] for a point that was cut off the entity of `piece`; none if the piece does not say any more
+    /// where its carrier runs there. The four points of a conic give all of it, but where they lie much closer to each
+    /// other than to the point, what they are rounded by puts it elsewhere.
+    fn hold_on_carrier(&mut self, point: SketchPointId, piece: EntityId) -> Option<Name> {
+        if let EntityGeometry::Conic(conic) = &self.entity(piece).geometry {
+            let conic = conic.map(|&p| self.point(p).position);
+            let away = conic.distance_from_whole(self.point(point).position);
+            match classify(away, CONSTRAINT_RESOLUTION) {
+                Comparison::Greater => return None,
+                Comparison::Less | Comparison::Within => {}
+            }
+        }
+        self.hold_on(point, piece)
+    }
+
     /// The relations on the point `turns` lists on every turn it has a copy on, ascending by ID, each with its
     /// equations and whether they are met along the carrier of `piece`: at [`PLACES_ALONG`] places inside it,
     /// everything else where it is. Asked of the sketch with its patterns up to date, as they are after the edit: what
-    /// went with the entity may have been a seed. A relation that goes with the instances of one, or with a pattern left
-    /// without a seed, holds nothing.
+    /// went with the entity may have been a seed. A relation that goes with the instances of one, or with a pattern
+    /// left without a seed, holds nothing.
     ///
     /// # Errors
     /// As for [`Sketch::settle_cut_off`].

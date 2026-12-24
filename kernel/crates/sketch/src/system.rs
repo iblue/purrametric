@@ -1351,8 +1351,9 @@ impl System {
             }
         }
         // A point of an instance lies at its original moved to the instance, owned by no constraint either.
+        let of_steps = sketch.signs_since(before);
         for &id in points.keys() {
-            if let Some(motion) = sketch.motion_of_instance(id, before) {
+            if let Some(motion) = sketch.motion_of_instance(id, &of_steps) {
                 let of = sketch
                     .point(id)
                     .instance
@@ -1439,8 +1440,8 @@ impl System {
     }
 
     /// The start with every point and radius that the model holds in `sketch`, the sketch of the system, where it is in
-    /// `was`, the one in which what hangs on them lay with them. The start itself where `was` is that sketch, or the
-    /// model holds nothing.
+    /// `was`, the one in which what hangs on them lay with them; and with a point that a conic has got in the place of
+    /// another one, as the two were merged, where that one is there. The start itself where `was` is that sketch.
     ///
     /// # Cost
     /// O(points + entities).
@@ -1456,6 +1457,19 @@ impl System {
         for (&id, &c) in self.radii.iter().filter(|&(&id, _)| sketch.entity(id).is_taken()) {
             if let Some(EntityGeometry::Circle(circle)) = was.try_entity(id).map(|e| &e.geometry) {
                 start[c] = circle.radius;
+            }
+        }
+        for (id, entity) in sketch.entities() {
+            let there = was.try_entity(id).map(|e| &e.geometry);
+            let (EntityGeometry::Conic(now), Some(EntityGeometry::Conic(there))) = (&entity.geometry, there) else {
+                continue;
+            };
+            let replaced = now.to_array().into_iter().zip(there.to_array()).filter(|(a, b)| a != b);
+            for (point, old) in replaced.filter(|&(point, _)| self.has_unknowns(point)) {
+                let (c, place) = (self.point_column(point), was.point(old).position);
+                for k in 0..self.dimension {
+                    start[c + k] = place[k];
+                }
             }
         }
         start

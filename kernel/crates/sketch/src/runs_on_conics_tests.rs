@@ -57,8 +57,8 @@ fn sides(s: &Sketch, conic: &Name) -> [f64; 3] {
     [c.start.dist(c.apex), c.apex.dist(c.end), c.end.dist(c.start)]
 }
 
-/// Moves the edge by every motion: every pair of curves of the drawing keeps its sides, and every conic its fullness and
-/// the side of its chord.
+/// Moves the edge by every motion: every pair of curves of the drawing keeps its sides, and every conic its fullness
+/// and the side of its chord.
 fn check(d: &Drawing, edge: Edge, conics: &[&Name], case: &str) {
     d.check_moved(edge, case);
     for (k, motion) in every_motion().iter().enumerate() {

@@ -4,7 +4,7 @@
 use pm_geometric_algorithms::Turns;
 use pm_geometry::CurveEval;
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Vec2, Vec3, sqrt};
 
 use crate::conic_tests::{
     Implicit, again, by_name, conic, curve_of, fullness, geometric, placed, points, slanted, solved, triangles,
@@ -19,7 +19,8 @@ use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::snap_points::{SnapKind, snap_points};
 use crate::test_support::{
-    Nowhere, SOLVED, constrain, empty, entities, entity, fix, line, model, named, point, projected, with_model,
+    Nowhere, SOLVED, arc, circle, constrain, created, empty, entities, entity, fix, line, model, named, point,
+    projected, with_model,
 };
 
 /// The area between the conic and its chord by the trapezoids of many points of its rational quadratic, extrapolated
@@ -346,7 +347,10 @@ fn a_cut_conic_takes_a_pattern_of_its_leg_along_with_the_points_only_that_one_ha
     let seed = slanted(&mut s, 0.4);
     let s = solved(&s);
     let c = points(&s, seed);
-    let is_first_leg = |e: &EntityGeometry<SketchPointId>| matches!(e, EntityGeometry::Line(l) if [l.start, l.end].iter().all(|p| [c.start, c.apex].contains(p)));
+    let is_first_leg = |e: &EntityGeometry<SketchPointId>| match e {
+        EntityGeometry::Line(l) => [l.start, l.end].iter().all(|p| [c.start, c.apex].contains(p)),
+        _ => false,
+    };
     let leg = s
         .own_entities()
         .find(|(_, e)| is_first_leg(&e.geometry))
@@ -678,4 +682,151 @@ fn a_conic_and_a_line_that_passes_both_its_ends_part_with_the_ends_of_neither() 
         );
         assert!(constrained.edit(&[]).is_ok());
     }
+}
+
+#[test]
+fn a_point_of_a_conic_put_onto_a_point_of_the_model_takes_the_conic_along_and_keeps_it_there() {
+    // The vertex under test is the end of an edge at the origin, away from the conic, below its chord.
+    let edge = |to: Vec3| [(1, Vec3::new(50.0, 50.0, 0.0), to)];
+    let ways = [
+        (10.0, 0.0),
+        (-10.0, 0.0),
+        (0.0, 12.0),
+        (0.0, -12.0),
+        (-20.0, 15.0),
+        (20.0, 30.0),
+    ];
+    for role in 0..4 {
+        let (mut s, taken) = with_model(&edge(Vec3::ZERO));
+        let held = s.entity(taken[0]).geometry.line().end;
+        let corners = [(3.0, 2.0), (18.0, 4.0), (8.0, 15.0)].map(|(x, y)| point(&mut s, x, y));
+        let (s, id) = drawn(&s, corners, 0.6);
+        let side = placed(&s, id).height();
+        let put = SketchEdit::MergePoints {
+            keep: named(&s.point(held).name),
+            remove: named(&s.point(points(&s, id).to_array()[role]).name),
+        };
+        let (merged, _) = s.edit(&[put]).expect("put onto the vertex");
+        let check = |s: &Sketch, at: Vec3, what: &str| {
+            let c = placed(s, id);
+            assert!(c.to_array()[role].dist(at) < SOLVED, "point {role}, {what}: {c:?}");
+            assert!(c.has_shoulder_between(), "point {role}, {what}: {c:?}");
+            assert!(c.height() * side > 0.0, "point {role}, {what}: turned over, {c:?}");
+        };
+        check(&merged, Vec3::ZERO, "merged");
+        for (x, y) in ways {
+            let to = Vec3::new(x, y, 0.0);
+            let moved = merged.with_derived(&[projected(&edge(to))], &Nowhere);
+            check(&moved.expect("follows the vertex"), to, &format!("moved to {to:?}"));
+        }
+    }
+}
+
+#[test]
+fn a_start_in_the_origin_that_is_cut_off_stays_on_the_conic_where_the_piece_still_gives_it() {
+    // The conic starts in the origin and ends beyond the circle by a length: where that is a tenth of a millimetre, its
+    // points do not say well enough how it runs to the origin, which is four hundred times as far.
+    for (beyond, stays) in [(10.0, true), (1.0, true), (0.1, false)] {
+        let mut s = empty();
+        let origin = s.origin();
+        let corners = [(40.0, 0.0), (15.0, 30.0)].map(|(x, y)| point(&mut s, x, y));
+        let (drawn, id) = drawn(&s, [origin, corners[0], corners[1]], 0.6);
+        s = drawn;
+        // A circle about the end, which leaves a piece of that length.
+        circle(&mut s, corners[0], beyond);
+        let whole = placed(&s, id);
+        let trim = SketchEdit::Trim {
+            entity: named(&s.entity(id).name),
+            pick: curve_of(&s, id).eval(0.3),
+        };
+        let (after, _) = s.edit(&[trim]).expect("it is trimmed");
+        let (piece, is) = after
+            .own_entities()
+            .find_map(|(id, e)| match &e.geometry {
+                EntityGeometry::Conic(_) => Some((id, placed(&after, id))),
+                _ => None,
+            })
+            .expect("a piece is left");
+        assert!(is.end.dist(whole.end) < SOLVED, "{beyond}: {is:?}");
+        assert!((is.start.dist(is.end) - beyond).abs() < SOLVED, "{beyond}: {is:?}");
+        assert!(is.has_shoulder_between(), "{beyond}: {is:?}");
+        let on = Constraint::Geometric(G::PointOnCurve {
+            point: origin,
+            curve: piece,
+        });
+        assert_eq!(after.constraints().any(|(_, c)| c.constraint == on), stays, "{beyond}");
+    }
+}
+
+#[test]
+fn a_cut_that_leaves_a_piece_without_a_curve_is_refused() {
+    // A piece of a micrometre is straight within the resolution, whether it is one of an arc or of a conic.
+    for (is_conic, pick) in [(true, 0.3), (false, 1.5)] {
+        let mut s = empty();
+        let [start, end, apex] = [(0.0, 0.0), (40.0, 0.0), (15.0, 30.0)].map(|(x, y)| point(&mut s, x, y));
+        let id = match is_conic {
+            true => {
+                let (drawn, id) = drawn(&s, [start, end, apex], 0.6);
+                s = drawn;
+                id
+            }
+            false => {
+                let center = point(&mut s, 20.0, -10.0);
+                let mid = point(&mut s, 20.0, sqrt(500.0) - 10.0);
+                arc(&mut s, center, end, mid, start)
+            }
+        };
+        circle(&mut s, end, 1e-3);
+        let s = solved(&s);
+        let name = s.entity(id).name.clone();
+        let at = curve_of(&s, id).eval(pick);
+        let near = curve_of(&s, id).eval(if is_conic { 1.0 - 1e-6 } else { 1e-6 });
+        for cut in [
+            SketchEdit::Trim {
+                entity: named(&name),
+                pick: at,
+            },
+            SketchEdit::Split {
+                entity: named(&name),
+                at: SplitPlace::Nearest(near),
+            },
+        ] {
+            assert_eq!(
+                s.edit(&[cut]).err(),
+                Some(SketchError::Degenerate(name.clone())),
+                "{is_conic}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_conic_that_comes_out_as_none_in_the_edit_that_draws_it_is_refused() {
+    // Its shoulder is put onto a fixed point beyond the chord in the same edit, on the straight line of the median, so
+    // that every equation holds.
+    let mut s = empty();
+    let corners = [(3.0, 2.0), (18.0, 4.0), (8.0, 15.0)].map(|(x, y)| point(&mut s, x, y));
+    for corner in corners {
+        fix(&mut s, corner);
+    }
+    let far = point(&mut s, 13.0, -9.0);
+    fix(&mut s, far);
+    let s = solved(&s);
+    let [start, end, apex] = corners.map(|p| named(&s.point(p).name));
+    let draw = SketchEdit::AddShape {
+        shape: Shape::Conic {
+            start,
+            end,
+            apex,
+            shoulder: Vec3::new(9.0, 9.0, 0.0),
+        },
+        construction: false,
+    };
+    let put = SketchEdit::MergePoints {
+        keep: named(&s.point(far).name),
+        remove: created(0, 1),
+    };
+    let (_, names) = s.edit(std::slice::from_ref(&draw)).expect("it is drawn");
+    let refused = s.edit(&[draw, put]).err();
+    assert_eq!(refused, Some(SketchError::Degenerate(names[0][0].clone())));
 }

@@ -439,7 +439,7 @@ impl Hand {
     /// Any of these; none if the sketch has not what it needs.
     fn any(&mut self, s: &Sketch) -> Option<Act> {
         let is_line = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(_));
-        let edit = match self.below(16) {
+        let edit = match self.below(17) {
             0 => return Some(Act::Edit(self.draw(s))),
             1..4 => self.relate(s)?,
             4 => self.value(s)?,
@@ -453,6 +453,10 @@ impl Hand {
             13 => self.cut(s)?,
             14 => SketchEdit::RemoveEntity {
                 entity: self.entity(s, |_| true)?,
+            },
+            15 => SketchEdit::MergePoints {
+                keep: self.point(s),
+                remove: self.point(s),
             },
             _ => {
                 let free: Vec<Name> = s
@@ -751,8 +755,8 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     }
 }
 
-/// Whether the edit cuts a conic one of whose legs a pattern repeats: the legs go with the conic, and with the last seed
-/// the pattern does, and what repeats that.
+/// Whether the edit cuts a conic one of whose legs a pattern repeats: the legs go with the conic, and with the last
+/// seed the pattern does, and what repeats that.
 fn cuts_the_leg_of_a_seed(s: &Sketch, edit: &SketchEdit) -> bool {
     let (SketchEdit::Trim { entity, .. } | SketchEdit::Split { entity, .. }) = edit else {
         return false;

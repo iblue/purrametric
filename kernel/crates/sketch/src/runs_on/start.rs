@@ -29,8 +29,8 @@ pub(crate) enum Turning {
     /// What hangs at a hinge on what moved before the solve: on the model, or on an instance of a pattern whose step
     /// was laid out anew ([`Sketch::lay_out_steps`]).
     OnTheModel,
-    /// What hangs together with a curve that flipped and is on a point of the model that moved: it goes along with the
-    /// point and is not turned.
+    /// What hangs together with a curve that flipped or a conic that turned over and is on a point of the model that
+    /// moved: it goes along with the point and is not turned.
     Along,
     /// At every hinge that flipped the curve that turned less, which gave way where the other one was made to turn; the
     /// other one where nothing hangs on that.
@@ -68,6 +68,8 @@ struct Start<'a> {
     laid_out: BTreeSet<SketchPointId>,
     /// The sketch with what was carried so far.
     laid: Sketch,
+    /// Where the sense of a step is taken from ([`Sketch::signs_since`]).
+    signs: Sketch,
     /// The points that are where they go.
     carried: BTreeSet<SketchPointId>,
 }
@@ -108,6 +110,7 @@ impl<'a> Start<'a> {
             ends_of_steps: ends_of_steps.map(|(_, end)| end).collect(),
             laid_out: laid_out.collect(),
             laid: sketch.clone(),
+            signs: sketch.signs_since(before),
             carried: points.filter(|&point| from_the_model && has_moved(point)).collect(),
         };
         start.follow();
@@ -242,7 +245,7 @@ impl<'a> Start<'a> {
     ) -> (EntityId, Option<SketchPointId>, Transform) {
         while let (Some((of, was)), Some((_, now))) = (
             self.before.motion_of_image(curve, self.before),
-            self.laid.motion_of_image(curve, self.before),
+            self.laid.motion_of_image(curve, &self.signs),
         ) {
             let [image, original] = [curve, of].map(|e| self.sketch.entity(e).geometry.points());
             let place = pivot.and_then(|pivot| image.iter().position(|&p| p == pivot));
@@ -265,7 +268,7 @@ impl<'a> Start<'a> {
             }
             for (point, _) in self.sketch.points() {
                 if self.follows_carried(point) {
-                    self.laid.place_images([point], self.before);
+                    self.laid.place_images([point], &self.signs);
                     if self
                         .sketch
                         .original_of_image(point)
@@ -300,17 +303,18 @@ impl<'a> Start<'a> {
         follows.iter().any(|p| self.carried.contains(p))
     }
 
-    /// Carries what hangs together with a curve that flipped, or with the original of one that is an image, along with
-    /// the points of the model it is on, where these moved. Where no curve flipped, as there is no solution, that is
-    /// any curve of a hinge.
+    /// Carries what hangs together with a curve that flipped or a conic of `overturned`, or with the original of one
+    /// that is an image, along with the points of the model it is on, where these moved. Where nothing did, as there is
+    /// no solution, that is any curve of a hinge.
     ///
     /// # Returns
     /// False if nothing can be moved.
-    fn carry_along(&mut self) -> bool {
-        let any_flipped = self.hinges.iter().any(|hinge| hinge.has_flipped);
+    fn carry_along(&mut self, overturned: &[EntityId]) -> bool {
+        let any_flipped = !overturned.is_empty() || self.hinges.iter().any(|hinge| hinge.has_flipped);
         let flipped = self.hinges.iter().filter(|hinge| hinge.has_flipped || !any_flipped);
         let points: BTreeSet<SketchPointId> = flipped
             .flat_map(|hinge| hinge.joint.curves)
+            .chain(overturned.iter().copied())
             .map(|curve| self.original(curve, None, Transform::IDENTITY).0)
             .flat_map(|curve| self.sketch.entity(curve).geometry.points())
             .collect();
@@ -395,6 +399,7 @@ impl Sketch {
     /// # Parameters
     /// - `before`: the sketch before the change.
     /// - `hinges`: all those of the solution of this sketch, or of this sketch itself if it has none.
+    /// - `overturned`: the conics that turned over there ([`Sketch::overturned_conics`]).
     /// - `turning`: where it begins.
     ///
     /// # Returns
@@ -402,7 +407,13 @@ impl Sketch {
     ///
     /// # Cost
     /// O(hinges · (points · log points + constraints)) for every hinge at which something is carried.
-    pub(crate) fn turned(&self, before: &Sketch, hinges: &[Hinge], turning: Turning) -> Option<Sketch> {
+    pub(crate) fn turned(
+        &self,
+        before: &Sketch,
+        hinges: &[Hinge],
+        overturned: &[EntityId],
+        turning: Turning,
+    ) -> Option<Sketch> {
         let from_the_model = matches!(turning, Turning::OnTheModel | Turning::Along);
         let mut start = Start::new(self, before, hinges, from_the_model);
         let turned_first = |hinge: &Hinge| match turning {
@@ -410,7 +421,7 @@ impl Sketch {
             Turning::GaveWay => Some(hinge.turned_less),
             Turning::TurnedMore => Some(1 - hinge.turned_less),
         };
-        let mut has_moved = turning == Turning::Along && start.carry_along();
+        let mut has_moved = turning == Turning::Along && start.carry_along(overturned);
         for hinge in hinges.iter().filter(|hinge| hinge.has_flipped) {
             if let Some(first) = turned_first(hinge)
                 && ![0, 1].iter().any(|&k| start.is_carried(hinge, k))
@@ -419,7 +430,7 @@ impl Sketch {
             }
         }
         has_moved |= start.go_on();
-        start.laid.put_shoulders_in_their_triangles(before);
+        start.laid.put_shoulders_in_their_triangles(before, &start.signs);
         has_moved.then_some(start.laid)
     }
 }

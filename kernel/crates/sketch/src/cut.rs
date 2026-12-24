@@ -390,6 +390,16 @@ impl Sketch {
             .ok_or_else(|| SketchError::WrongEntityKind(self.entity(entity).name.clone()))
     }
 
+    /// Whether the points of an entity give a curve of its kind as they lie: one that is not degenerate, and of a conic
+    /// one whose shoulder lies between the chord and the apex.
+    fn has_curve_of_its_kind(&self, entity: EntityId) -> bool {
+        let is_whole = match &self.entity(entity).geometry {
+            EntityGeometry::Conic(conic) => conic.map(|&p| self.point(p).position).has_shoulder_between(),
+            _ => true,
+        };
+        is_whole && self.entity_curve(entity).is_ok()
+    }
+
     /// The two ends of a curve; none for a closed one.
     fn curve_ends(&self, geometry: &EntityGeometry<SketchPointId>, curve: &EntityCurve) -> Option<[PieceEnd; 2]> {
         let (start, end) = geometry.ends()?;
@@ -763,7 +773,8 @@ impl Sketch {
     /// The pieces lie on the carrier of the original; there are one or two.
     ///
     /// # Errors
-    /// [`SketchError::Degenerate`] with the original if a piece uses one point twice where it needs two;
+    /// [`SketchError::Degenerate`] with the original if a piece uses one point twice where it needs two, or is so short
+    /// that its points give no curve of its kind: an arc or a conic that is straight within the resolution;
     /// [`SketchError::Lost`] if the sketch has copies on other turns and does not go around any more.
     fn replace_with_pieces(
         &mut self,
@@ -782,6 +793,9 @@ impl Sketch {
         for geometry in pieces.iter().cloned() {
             let name = self.piece_name(&e.name);
             let id = self.insert_entity(name.clone(), geometry, e.construction);
+            if !self.has_curve_of_its_kind(id) {
+                return Err(SketchError::Degenerate(e.name));
+            }
             legs.extend(self.add_legs(id));
             ids.push(id);
             names.push(name);
