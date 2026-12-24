@@ -179,16 +179,16 @@ describe('CHAMFER_TOOL', () => {
   it('prefers corners it can cut, and the one it points at while its preview cuts the lines back', () => {
     const tool = instantiate(CHAMFER_TOOL);
     const open = sketchWith(UP);
-    expect(tool.prefers(open)?.(CORNER)).toBe(true);
-    expect(tool.prefers(open)?.(1)).toBe(false);
+    expect(tool.prefers(context({}, open))?.(CORNER)).toBe(true);
+    expect(tool.prefers(context({}, open))?.(1)).toBe(false);
     const fixed = lookupSketch({
       ...open.sketch,
       entities: open.sketch.entities.map((entity) => Object.assign({}, entity, { derivation: 90 })),
     });
-    expect(tool.prefers(fixed)?.(CORNER)).toBe(false);
+    expect(tool.prefers(context({}, fixed))?.(CORNER)).toBe(false);
     tool.handle(onPoint('move', CORNER, [10, 0, 0]), context());
     // In the preview only one of the lines still ends at the corner.
-    expect(tool.prefers(sketchWith())?.(CORNER)).toBe(true);
+    expect(tool.prefers(context({}, sketchWith()))?.(CORNER)).toBe(true);
   });
 
   it('takes no end alone and no branch', () => {
@@ -204,7 +204,10 @@ describe('CHAMFER_TOOL', () => {
     const { sketch } = sketchWith(UP, { ...diagonal, construction: true });
     expect(click([9.8, 0, 0], context({}, lookupSketch(sketch)))).toEqual(cuts(LINE_1));
     // All three construction geometry: the third is the step of a pattern, or a branch.
-    const all = { ...sketch, entities: sketch.entities.map((entity) => ({ ...entity, construction: true })) };
+    const all = {
+      ...sketch,
+      entities: sketch.entities.map((entity) => Object.assign({}, entity, { construction: true })),
+    };
     expect(click([9.8, 0, 0], context({}, lookupSketch(all)))).toEqual([]);
     const step = { entity: LINE_UP + 1, dimension: null, spacing: 'step' } as const;
     const first = { step, count: 2 };

@@ -1215,7 +1215,7 @@ function bridgeContext(): ToolContext {
 /** Which of a line of the user, a line taken from the model, a circle and an arc a click with the tool means. */
 function preferredBy(tool: ToolInstance): readonly number[] {
   const entities = TEST_SKETCH.entities.map((entity) => (entity.name === 4 ? { ...entity, derivation: 90 } : entity));
-  const prefers = tool.prefers(lookupSketch({ ...TEST_SKETCH, entities }));
+  const prefers = tool.prefers({ ...context(), lookup: lookupSketch({ ...TEST_SKETCH, entities }) });
   return [LINE_1, 4, 6, 8].filter((entity) => prefers?.(entity) === true);
 }
 
@@ -1227,8 +1227,8 @@ describe('the tools that change a curve', () => {
     expect(preferredBy(extending)).toEqual([LINE_1, 8]);
     // Once the end is picked, the curve to extend to may be any.
     extending.handle(onLine(free(9, 0)), context());
-    expect(extending.prefers(TEST_LOOKUP)).toBeNull();
-    expect(instantiate(DIMENSION_TOOL).prefers(TEST_LOOKUP)).toBeNull();
+    expect(preferredBy(extending)).toEqual([LINE_1, 4, 6, 8]);
+    expect(instantiate(DIMENSION_TOOL).prefers(context())).toBeNull();
   });
 });
 

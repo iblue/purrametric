@@ -1007,7 +1007,8 @@ type FoundPoint = Found & { readonly name: NameId; readonly turn: number };
  * on it would cover), else a curve, else a face or a plane of the model. Of points and of curves the one meant is found
  * as `snap` finds it: the nearest, and of those that cannot be aimed apart one of the sketch before one of the model.
  * Of several curves in reach, and of several points of the sketch that cannot be aimed apart, the click means one that
- * it `prefers`, if one is among them, e.g. one the tool can change.
+ * it `prefers`, if one is among them, e.g. one the tool can change; such a curve is also found where an axis of the
+ * origin is drawn on it, as on a line through the origin.
  *
  * # Cost
  * O(labels + points + segments of the drawn sketch), and one pick in the model.
@@ -1039,13 +1040,22 @@ export function hitTest(
   if (point) {
     return { kind: 'point', name: point.name, turn: point.turn };
   }
+  const preferred =
+    prefers &&
+    curveMeant(
+      at,
+      { ...index, curves: index.curves.filter(({ name }) => prefers(name)) },
+      picked?.kind === 'curve' && prefers(picked.name) ? picked : null,
+    );
   // The origin's mark is drawn on the main turn.
   const { origin } = index;
-  if (origin && origin.ends.some((end) => nearestOnSegment(at, origin.screen, end).distance <= CURVE_PICK_RADIUS)) {
+  if (
+    !preferred &&
+    origin?.ends.some((end) => nearestOnSegment(at, origin.screen, end).distance <= CURVE_PICK_RADIUS)
+  ) {
     return { kind: 'point', name: origin.name, turn: 0 };
   }
-  const preferred = prefers && { ...index, curves: index.curves.filter(({ name }) => prefers(name)) };
-  const curve = (preferred && curveMeant(at, preferred, null)) ?? curveMeant(at, index, picked);
+  const curve = preferred ?? curveMeant(at, index, picked);
   if (curve?.of === 'model') {
     return { kind: 'curve', name: curve.picked.name, turn: 0, position: curve.picked.position };
   }

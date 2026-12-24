@@ -16,6 +16,7 @@ import {
 } from './dimensions';
 import { offTurn } from './flat';
 import { patternMadeOf } from './pattern-draft';
+import { isSource } from './picks';
 import {
   canBeCutBack,
   curveEnds,
@@ -309,7 +310,7 @@ function pickTool(
     preview: () => NO_PREVIEW,
     anchor: () => null,
     marksSnap: () => false,
-    prefers: (_, lookup) => changeable(takes, lookup),
+    prefers: (_, { lookup }) => changeable(takes, lookup),
   };
 }
 
@@ -394,7 +395,7 @@ export const SPLIT_TOOL: SketchTool<SplitState> = {
   preview: () => NO_PREVIEW,
   anchor: () => null,
   marksSnap: ({ splits }) => splits,
-  prefers: (_, lookup) => changeable(hasTwoEnds, lookup),
+  prefers: (_, { lookup }) => changeable(hasTwoEnds, lookup),
 };
 
 /** The batch that rounds the corner `point` with the radius of the context. */
@@ -436,7 +437,7 @@ export const FILLET_TOOL: SketchTool<FilletState> = {
   preview: () => NO_PREVIEW,
   anchor: () => null,
   marksSnap: ({ pointed }) => pointed !== null,
-  prefers: ({ pointed }, lookup) => cornersToCut(pointed, lookup, canBeCutBack),
+  prefers: ({ pointed }, { lookup }) => cornersToCut(pointed, lookup, canBeCutBack),
   revised: () => ({ pointed: null }),
 };
 
@@ -562,7 +563,8 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
   anchor: () => null,
   marksSnap: () => false,
   // The curve to extend to may be any.
-  prefers: ({ picked }, lookup) => (picked === null ? changeable(isExtendable, lookup) : null),
+  prefers: ({ picked }, { lookup }) =>
+    picked === null ? changeable(isExtendable, lookup) : (name) => isSource(name, lookup),
   revised: (state, lookup) =>
     state.picked && lookup.entity(state.picked.entity) && lookup.point(state.picked.end) ? state : NO_END,
 };

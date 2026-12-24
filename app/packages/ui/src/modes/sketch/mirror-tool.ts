@@ -4,7 +4,7 @@
 import type { NameId } from '@purrametric/protocol';
 import { named, SketchBatch, turned } from '@purrametric/store';
 
-import { imageSources, lineUnder } from './picks';
+import { imageSources, isLine, isSource, lineUnder } from './picks';
 import { isLeg, type Seen, type SketchLookup } from './sketch-model';
 import { NO_PREVIEW, send, type SketchTool, type ToolContext, type ToolStep } from './tools';
 
@@ -116,6 +116,10 @@ export const MIRROR_TOOL: SketchTool<MirrorState> = {
   preview: ({ line }) => (line ? { ...NO_PREVIEW, picked: [line.name] } : NO_PREVIEW),
   anchor: () => null,
   marksSnap: () => false,
+  prefers: (_, context) => {
+    const takes = picksIn(context) === 'line' ? isLine : isSource;
+    return (name) => takes(name, context.lookup);
+  },
   // The pointer that rests is taken again in the sketch as it is now.
   revised: () => NO_LINE,
 };

@@ -142,6 +142,14 @@ const model: ModelPick = (at) =>
 /** A model with nothing but the construction plane 208 under every screen point. */
 const planeModel: ModelPick = (at) => inPlane('plane', MODEL.plane, [at.x, -at.y]);
 
+/** A model with nothing but a line under every screen point, at the place (0, 20) of the sketch. */
+const UPRIGHT_EDGE: ModelPick = () => inPlane('curve', MODEL.line, [0, 20]);
+
+/** What a click means that means only the object `name`. */
+function only(name: NameId): (object: NameId) => boolean {
+  return (object) => object === name;
+}
+
 /** A horizontal curve 200 at the screen row y = 40 from x = -100 to 300, with the sketch's coordinates of that view. */
 const ROW: ScreenCurve = {
   name: 200,
@@ -834,6 +842,25 @@ describe('hitTest', () => {
       kind: 'point',
       name: 80,
     });
+  });
+
+  it("takes a curve the click prefers where the origin's axis is drawn on it, but not before the origin itself", () => {
+    // The axis of the origin goes up from (0, 0) to (0, -26), and a line of the sketch and one of the model along it.
+    const line = { name: 71, turn: 0, screen: [-60, 60].map((y) => ({ x: 0, y })) };
+    const drawn: ScreenIndex = { ...EMPTY_INDEX, origin: INDEX.origin, curves: [line] };
+    const at = { x: 0, y: -20 };
+    const origin = { kind: 'point', name: 50, turn: 0 };
+    expect(hitTest(at, drawn, toSketch)).toEqual(origin);
+    expect(hitTest(at, drawn, toSketch, undefined, only(71))).toMatchObject({ kind: 'curve', name: 71 });
+    expect(hitTest(at, drawn, toSketch, undefined, only(72))).toEqual(origin);
+    const bare = { ...drawn, curves: [] };
+    expect(hitTest(at, bare, toSketch, UPRIGHT_EDGE)).toEqual(origin);
+    expect(hitTest(at, bare, toSketch, UPRIGHT_EDGE, only(MODEL.line))).toMatchObject({
+      kind: 'curve',
+      name: MODEL.line,
+    });
+    const point = { ...drawn, points: [pointAt(50, 0)] };
+    expect(hitTest({ x: 1, y: -1 }, point, toSketch, undefined, only(71))).toEqual(origin);
   });
 
   it('finds labels before points and points before curves', () => {
