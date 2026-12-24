@@ -10,7 +10,7 @@
 use std::f64::consts::PI;
 use std::ops::{Add, Mul, Sub};
 
-use crate::jet::JetScalar;
+use crate::jet::{Bounded, JetScalar};
 use crate::linalg::Matrix;
 use crate::places::with_places;
 use crate::range::Range;
@@ -857,10 +857,10 @@ pub fn power_derivatives<P: VectorSpace, const N: usize, const M: usize>(
     })
 }
 
-/// The most coefficients of a polynomial that [`bernstein_within`] bounds:
-/// a quadratic substituted in a quartic has degree eight. Its halves
-/// live on the stack, including the enclosures of the rounding.
-pub const BERNSTEIN_BOUND_CAPACITY: usize = 2 * 4 + 1;
+/// The most coefficients of a polynomial that [`bernstein_within`] bounds: the squared distance of a point from a NURBS
+/// curve of the highest degree, 11, has the degree 22. The halves live on the stack, including the enclosures of the
+/// rounding.
+pub const BERNSTEIN_BOUND_CAPACITY: usize = 2 * 11 + 1;
 
 /// The most halvings of [`bernstein_within`] down one way: 52, after which a part of [0, 1] is 2⁻⁵² wide, the spacing
 /// of `f64` at 1, and has no width left to halve near 1. A maximum that touches the bound within the rounding is
@@ -893,8 +893,17 @@ pub enum BernsteinBound {
 /// `c` has 1 to [`BERNSTEIN_BOUND_CAPACITY`] coefficients, all finite; `bound` is finite.
 ///
 /// # Cost
-/// O(n) where the hull lies within; otherwise O(n²) per part halved, the parts depth first on the stack (at most
-/// [`BERNSTEIN_BOUND_HALVINGS`] + 1 of [`BERNSTEIN_BOUND_CAPACITY`] coefficients), no allocation.
+/// O(n) where the hull lies within; otherwise O(n²) per part halved, the parts depth first on the stack (two of n
+/// enclosed coefficients per halving on the way down, at most [`BERNSTEIN_BOUND_HALVINGS`] of them), no allocation.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{BernsteinBound, bernstein_within};
+///
+/// // 2 (1 − x) x has its largest value 0.5 at the middle, though its middle coefficient is 1.
+/// assert_eq!(bernstein_within(&[0.0, 1.0, 0.0], 0.6), BernsteinBound::Within);
+/// assert_eq!(bernstein_within(&[0.0, 1.0, 0.0], 0.4), BernsteinBound::Beyond(0.5));
+/// ```
 pub fn bernstein_within(c: &[f64], bound: f64) -> BernsteinBound {
     assert!(
         !c.is_empty() && c.len() <= BERNSTEIN_BOUND_CAPACITY,
@@ -905,44 +914,73 @@ pub fn bernstein_within(c: &[f64], bound: f64) -> BernsteinBound {
         c.iter().all(|x| x.is_finite()) && bound.is_finite(),
         "a polynomial is bounded with finite coefficients against a finite bound, got {c:?} against {bound}"
     );
-    if c.iter().all(|&x| x <= bound) {
+    with_places::<BERNSTEIN_BOUND_CAPACITY, _, _>(c.len(), Range::point(0.0), |ranges| {
+        for (slot, &value) in ranges.iter_mut().zip(c) {
+            *slot = Range::point(value);
+        }
+        bernstein_within_of(ranges, bound)
+    })
+}
+
+/// [`bernstein_within`] in the arithmetic of the coefficients ([`Bounded`]): over ranges, which hold the rounding of the
+/// cuts, the proof of [`bernstein_within`] for every polynomial with coefficients in them; over numbers for a caller
+/// whose `bound` carries the rounding of its coefficients, to which every halving adds at most half a unit of the last
+/// place of the largest coefficient per degree, for a fraction of the operations.
+///
+/// # Preconditions
+/// `c` has 1 to [`BERNSTEIN_BOUND_CAPACITY`] coefficients, none of them NaN; `bound` is finite.
+///
+/// # Cost
+/// As for [`bernstein_within`].
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{BernsteinBound, Range, bernstein_within_of};
+///
+/// assert_eq!(bernstein_within_of(&[0.0, 1.0, 0.0], 0.4), BernsteinBound::Beyond(0.5));
+/// // Coefficients known up to 0.1: none of the polynomials reaches beyond 0.65.
+/// let c = [0.0, 1.0, 0.0].map(|x| Range::new(x - 0.1, x + 0.1));
+/// assert_eq!(bernstein_within_of(&c, 0.65), BernsteinBound::Within);
+/// ```
+pub fn bernstein_within_of<S: Bounded>(c: &[S], bound: f64) -> BernsteinBound {
+    assert!(
+        !c.is_empty() && c.len() <= BERNSTEIN_BOUND_CAPACITY,
+        "a bounded polynomial has 1 to {BERNSTEIN_BOUND_CAPACITY} coefficients, got {}",
+        c.len()
+    );
+    part_within(c, bound, (0.0, 1.0), 0)
+}
+
+/// [`bernstein_within_of`] of the part (a, b) of [0, 1] with the coefficients `part`, after `depth` halvings. The half
+/// towards 0 is decided first.
+fn part_within<S: Bounded>(part: &[S], bound: f64, (a, b): (f64, f64), depth: usize) -> BernsteinBound {
+    let n = part.len();
+    if part.iter().all(|c| c.greatest() <= bound) {
         return BernsteinBound::Within;
     }
-    let n = c.len();
-    let half = |a: Range, b: Range| a.scaled(0.5).plus(b.scaled(0.5));
-    // The rounding in a cut can move an extremum to either side of the
-    // requested level. Hold both possibilities until the bounds decide.
-    let mut stack = [([Range::point(0.0); BERNSTEIN_BOUND_CAPACITY], 0.0, 1.0, 0usize); BERNSTEIN_BOUND_HALVINGS + 1];
-    for (slot, &value) in stack[0].0.iter_mut().zip(c) {
-        *slot = Range::point(value);
+    if part[0].least() > bound {
+        return BernsteinBound::Beyond(a);
     }
-    let mut top = 1;
-    while top > 0 {
-        top -= 1;
-        let (coefficients, a, b, depth) = stack[top];
-        let part = &coefficients[..n];
-        if part[0].lo() > bound {
-            return BernsteinBound::Beyond(a);
-        }
-        if part[n - 1].lo() > bound {
-            return BernsteinBound::Beyond(b);
-        }
-        if part.iter().all(|c| c.hi() <= bound) {
-            continue;
-        }
-        let middle = (a + b) / 2.0;
-        if depth == BERNSTEIN_BOUND_HALVINGS {
-            return BernsteinBound::Undecided(middle);
-        }
-        let (mut left, mut right) = (coefficients, coefficients);
-        left_part(&mut left[..n], 1, half);
-        right_part(&mut right[..n], 1, half);
-        // The left part on top, so that the parts are visited from 0 to 1.
-        stack[top] = (right, middle, b, depth + 1);
-        stack[top + 1] = (left, a, middle, depth + 1);
-        top += 2;
+    if part[n - 1].least() > bound {
+        return BernsteinBound::Beyond(b);
     }
-    BernsteinBound::Within
+    let middle = (a + b) / 2.0;
+    if depth == BERNSTEIN_BOUND_HALVINGS {
+        return BernsteinBound::Undecided(middle);
+    }
+    let half = |a: S, b: S| a.scaled(0.5).plus(b.scaled(0.5));
+    with_places::<BERNSTEIN_BOUND_CAPACITY, _, _>(n, part[0], |cut| {
+        cut.copy_from_slice(part);
+        left_part(cut, 1, half);
+        match part_within(cut, bound, (a, middle), depth + 1) {
+            BernsteinBound::Within => {
+                cut.copy_from_slice(part);
+                right_part(cut, 1, half);
+                part_within(cut, bound, (middle, b), depth + 1)
+            }
+            decided @ (BernsteinBound::Beyond(_) | BernsteinBound::Undecided(_)) => decided,
+        }
+    })
 }
 
 #[cfg(test)]

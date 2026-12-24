@@ -3026,6 +3026,10 @@ mod tests {
             self.hi
         }
 
+        fn greatest(self) -> f64 {
+            self.hi
+        }
+
         /// The Taylor series to well below the last place of a double-double, for |angle| < π / 2.
         fn sine_cosine(angle: f64) -> (Dd, Dd) {
             let x = Dd::constant(angle);

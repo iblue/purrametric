@@ -49,6 +49,7 @@ use crate::nurbs_axis::{Axis, End, Kind, Piece, Place};
 use crate::pcurve::PCurve;
 use crate::periodic::{covers_period, periods_between};
 use crate::pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, hermite_points};
+use crate::squared_distance::SquaredDistance;
 
 /// The length ℓ of the transition of the extension, in widths of the last knot interval. The transition fades the
 /// curvature over the same stretch over which the geometry fixes its shape at the end. Shorter would mean fast
@@ -1574,8 +1575,20 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// `part` is finite and has a width.
     ///
     /// # Cost
-    /// One extraction of a knot interval and its cut, O(degree²), no allocation.
+    /// As [`Nurbs::single_piece`].
     pub(crate) fn single_polynomial(&self, part: Range) -> Option<Segment<P>> {
+        self.single_piece(part).filter(|segment| !segment.is_rational())
+    }
+
+    /// The one polynomial or rational piece that the curve is over `part`, in Bernstein form there, homogeneous where it
+    /// is rational (over a period beyond the knots with the parameter range of its piece); none over a knot.
+    ///
+    /// # Preconditions
+    /// `part` is finite and has a width.
+    ///
+    /// # Cost
+    /// One extraction of a knot interval and its cut, O(degree²), no allocation.
+    pub(crate) fn single_piece(&self, part: Range) -> Option<Segment<P>> {
         let mut only = None;
         let mut count = 0;
         self.pieces(part.lo(), part.hi(), |segment, shift| {
@@ -1583,13 +1596,14 @@ impl<P: InnerProductSpace> Nurbs<P> {
             if compare_exact(a, b, "the ends of a piece as cut from the range") == Ordering::Less {
                 count += 1;
                 let mut piece = *segment;
-                for point in &mut piece.points[..=segment.degree] {
-                    *point = *point + shift;
+                let coefficients = piece.points.iter_mut().zip(&segment.weights);
+                for (point, &weight) in coefficients.take(segment.degree + 1) {
+                    *point = *point + shift * weight;
                 }
                 only = Some(piece);
             }
         });
-        only.filter(|segment| count == 1 && !segment.is_rational())
+        only.filter(|_| count == 1)
     }
 
     /// Visits the pieces of the curve over [t0, t1] in Bernstein form (see [`Axis::pieces`]), each with the shift by
@@ -2203,6 +2217,34 @@ impl NurbsCurve2 {
 }
 
 impl NurbsCurve {
+    /// The squared distance from the curve over `part` as a polynomial of its parameter ([`SquaredDistance`]), the
+    /// fraction s of which is the parameter lo + (hi − lo) · s; none where `part` crosses a knot, over which it is no
+    /// single polynomial.
+    ///
+    /// # Parameters
+    /// - `part`: a part of the range of the curve, usually one of its spans ([`Nurbs::spans`]).
+    ///
+    /// # Preconditions
+    /// `part` is finite and has a width.
+    ///
+    /// # Cost
+    /// One extraction of a knot interval and its cut, then O(degree²); one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NurbsCurve;
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// let line = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X * 4.0]).expect("regular");
+    /// let onto = line.squared_distance_over(Range::new(0.0, 0.5)).expect("one piece");
+    /// // The point (3, 1, 0) lies √2 from the end of the half and 1 from the line beyond it.
+    /// assert_eq!(onto.nearer_than(Vec3::new(3.0, 1.0, 0.0), 1.4, None), None);
+    /// assert!(onto.nearer_than(Vec3::new(3.0, 1.0, 0.0), 1.5, None).is_some());
+    /// ```
+    pub fn squared_distance_over(&self, part: Range) -> Option<SquaredDistance> {
+        self.single_piece(part).map(|piece| SquaredDistance::of(&piece))
+    }
+
     /// The derivatives at t as [`CurveDerivatives`].
     fn curve_derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
         let values = self.derivatives_at(t, order);

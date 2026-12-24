@@ -164,7 +164,9 @@ use pm_numerics::{
 ///
 /// Assumption: the distance of two smooth shapes has only few local extrema on a cubic span, and 8 start values hit
 /// every basin. Analytic types have spans of a quarter period (angles) or one span (lengths), on which the distance
-/// has at most one extremum of each kind. To be checked with the tests.
+/// has at most one extremum of each kind. A spline that turns sharply has basins between two start values: the
+/// projection onto a curve finds them by a check of the whole span ([`GeometricAlgorithmsCurve::project`]), every
+/// other search over start values misses them.
 pub const DISTANCE_SAMPLES: usize = 8;
 
 /// Target of Newton when projecting a point: the residual (C − p) · C′ (or its two components on a surface) below
@@ -175,6 +177,12 @@ pub const DISTANCE_SAMPLES: usize = 8;
 /// of `f64` numbers at the edge of the model space (about 10⁻¹⁰ mm), so that Newton reaches it surely. Depends on the
 /// linear resolution and on the model space.
 pub const PROJECTION_TARGET: f64 = LINEAR_RESOLUTION / TENTH / TARGET_DIVISOR;
+
+/// By how much nearer than the foot a projection found another place must be for the projection to go on to it, in mm: a
+/// tenth ([`TENTH`]) of the linear resolution, below which two places are equally far. A point within it of the curve
+/// has its foot. Above the target of the feet themselves ([`PROJECTION_TARGET`]) by two orders, so that what Newton
+/// leaves of a foot is no nearer place.
+pub const NEARER_FOOT_MARGIN: f64 = LINEAR_RESOLUTION / TENTH;
 
 /// Distance, in tolerances, at which two curves count as separated when the contact at a common point is
 /// classified: on each side of the point the curves are followed until they lie this far apart, and the sides of
@@ -621,8 +629,12 @@ pub trait GeometricAlgorithmsCurve {
 
     /// The nearest point of the curve over [t0, t1] to `point`: (t, distance). Analytic types in closed form; in
     /// general [`DISTANCE_SAMPLES`] start values per span and Newton on the derivative of the squared distance from
-    /// each, the ends as candidates. The result is the smallest minimum, on equal distances the one with the smallest
-    /// parameter, so that it does not depend on any order. On a circle the foot of a point off its axis is the
+    /// the local minima among them, the ends as candidates. The result is the smallest minimum, on equal distances the
+    /// one with the smallest parameter, so that it does not depend on any order. The spans near the point are then asked
+    /// for a place nearer by more than [`NEARER_FOOT_MARGIN`], which leads to its foot: on a NURBS curve the hull of the
+    /// squared distance proves that there is none, so that a point of the curve is its own foot however the curve turns;
+    /// on a curve on a surface the cubic pieces through the start values show it, up to what they stray from the curve
+    /// (by the fourth power of the step between two start values). On a circle the foot of a point off its axis is the
     /// direction of the point about the centre, also for a point outside the plane of the circle.
     ///
     /// The one public way to project a point onto a curve; the closed forms, the general way and the projection
@@ -640,8 +652,9 @@ pub trait GeometricAlgorithmsCurve {
     /// t0 ≤ t1; the range is finite unless the curve is a line.
     ///
     /// # Cost
-    /// O(1) for line and circle; otherwise O(spans · [`DISTANCE_SAMPLES`]) Newton solves, no allocation besides the
-    /// spans.
+    /// O(1) for line and circle; otherwise a box per span, and for the spans whose box comes within the distance
+    /// [`DISTANCE_SAMPLES`] evaluations, usually one Newton solve and the check, a few operations per coefficient of the
+    /// squared distance; the allocations of the spans and of what the visited ones keep.
     ///
     /// # Examples
     /// ```
