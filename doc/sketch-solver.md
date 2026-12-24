@@ -29,6 +29,8 @@ An entity of the user vanishes if both hold for one of its sizes:
 
 **A radius has no sign.** For the solve it is an unknown that may pass 0: a line that touches a circle is dragged across its centre, and the circle shrinks to nothing and grows again on the other side. What is written is its size, and the side is the one the line lies on now.
 
+**No curve runs through its own centre.** The relation of a centre with its own circle, arc or ellipse, and merging a point of the curve with it, are refused: only a curve of no size fulfils them.
+
 **What gets short with what it hangs on is what the user asked for.** When the width of a rectangle goes from 100 to 5, everything between its sides gets shorter, whether the constraints determine its length or not. A line between the sides whose ends only lie on them could keep its length by standing at an angle; it does not turn, a twentieth is left of it along what it was, and it stays as the closest solution has it.
 
 **3. Then the solution is followed.** What the constraints are off by at the start is taken back in parts, a sixteenth at a time, each solved from the solution of the part before (`GaussNewton::follow`); a part that is not found is halved, down to a sixty-fourth of that. So what holds at the start holds all the way. On that way every group of points that hang together by entities has a rigid motion as a whole, at a ten-thousandth of the cost of moving its points one by one: what is free moves and turns first, and is deformed only as far as the constraints ask for it.

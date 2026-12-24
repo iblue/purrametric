@@ -1506,3 +1506,35 @@ fn a_line_dragged_across_the_centre_of_the_circle_it_touches_touches_it_from_the
         }
     }
 }
+
+#[test]
+fn a_curve_does_not_run_through_its_own_centre() {
+    let mut s = empty();
+    let [c, start, mid, end, rim] =
+        [(0.0, 0.0), (5.0, 0.0), (0.0, 5.0), (-5.0, 0.0), (0.0, -8.0)].map(|(x, y)| point(&mut s, x, y));
+    let round = arc(&mut s, c, start, mid, end);
+    let ring = circle(&mut s, c, 8.0);
+    constrain(
+        &mut s,
+        Constraint::Geometric(G::PointOnCurve {
+            point: rim,
+            curve: ring,
+        }),
+    );
+    let name = |p| s.point(p).name.clone();
+    for curve in [round, ring] {
+        let curve = s.entity(curve).name.clone();
+        let own = G::PointOnCurve {
+            point: name(c),
+            curve: curve.clone(),
+        };
+        assert_eq!(
+            s.add_constraint(Constraint::Geometric(own)).err(),
+            Some(SketchError::Degenerate(curve))
+        );
+    }
+    // The point on the circle is merged with its centre, either way around.
+    let refused = Some(SketchError::Degenerate(s.entity(ring).name.clone()));
+    assert_eq!(s.merge_points(&name(c), &name(rim)).err(), refused);
+    assert_eq!(s.merge_points(&name(rim), &name(c)).err(), refused);
+}

@@ -933,6 +933,7 @@ impl Sketch {
                     return Ok(made);
                 }
                 self.check_constraint(&constraint)?;
+                self.refuse_own_center(&constraint, |p| p)?;
                 let raised = self.start_continuity(&constraint);
                 let mut made = vec![self.insert_constraint(constraint).1];
                 made.extend(raised);
@@ -1505,8 +1506,9 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Derived`] for two held points, [`SketchError::FollowsSeed`] if the one that would go is of an
-    /// instance of a pattern; [`SketchError::Degenerate`] for an entity whose points would coincide, and with `remove`
-    /// for a point and its own copy on another turn or its own image in an instance, which never lie at one place.
+    /// instance of a pattern; [`SketchError::Degenerate`] for an entity whose points would coincide or that would run
+    /// through its own centre ([`Sketch::refuse_own_center`]), and with `remove` for a point and its own copy on
+    /// another turn or its own image in an instance, which never lie at one place.
     pub(crate) fn merge(&mut self, keep: SketchPointId, remove: SketchPointId) -> Result<(), SketchError> {
         if keep == remove {
             return Ok(());
@@ -1529,7 +1531,31 @@ impl Sketch {
                 return Err(SketchError::Degenerate(self.entity(e).name.clone()));
             }
         }
+        for c in [keep, remove].into_iter().flat_map(|p| self.constraints_on_point(p)) {
+            self.refuse_own_center(&self.constraint(c).constraint, |p| swap(&p))?;
+        }
         self.replace_point(keep, remove);
+        Ok(())
+    }
+
+    /// Refuses a point on the curve whose centre it is, with the points of both as `renamed` names them: only a curve of
+    /// no size runs through its own centre, so the solve could do nothing but take its size from it.
+    ///
+    /// Asked where a user relates or merges points, not where a sketch is read: one that has such a relation opens.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] with the curve.
+    fn refuse_own_center(
+        &self,
+        constraint: &Constraint<SketchPointId, EntityId>,
+        renamed: impl Fn(SketchPointId) -> SketchPointId,
+    ) -> Result<(), SketchError> {
+        if let Constraint::Geometric(GeometricConstraint::PointOnCurve { point, curve }) = *constraint {
+            let e = self.entity(curve);
+            if e.geometry.center().is_some_and(|&c| renamed(c) == renamed(point)) {
+                return Err(SketchError::Degenerate(e.name.clone()));
+            }
+        }
         Ok(())
     }
 
