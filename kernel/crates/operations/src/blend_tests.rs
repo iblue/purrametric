@@ -1329,6 +1329,15 @@ fn the_place_of_a_failure_on_its_edge_is_given_where_the_curve_of_the_edge_is_de
     );
     assert_eq!(BlendError::CannotRunOut(edge, t).place_on_edge(&world), Some(at));
     assert_eq!(BlendError::NoCap(vertex).place_on_edge(&world), None);
+    for error in [
+        BlendError::NoSection(edge, SectionStop::limit(t)),
+        BlendError::CannotRunOut(edge, t),
+        BlendError::AngleMisses(edge, t),
+    ] {
+        assert_eq!(error.sectionless_place(), Some((edge, t)));
+    }
+    assert_eq!(BlendError::NoCap(vertex).sectionless_place(), None);
+    assert_eq!(BlendError::Consumed(edge).sectionless_place(), None);
     let (min, max) = (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0));
     let (_, cut) = crate::sweep_tests::square_ring_cut_by(&mut world, min, max);
     let data = world.edge(cut[0]);
@@ -3166,6 +3175,77 @@ fn a_round_wider_than_the_face_beside_it_notches_where_no_cliff_edge_is_allowed(
     assert_eq!(world.body(body).faces().count(), 6);
     let lost = above_the_arc_of_r12(18.0);
     assert_valid_with_volume(&mut world, body, (300.0 - lost) * 10.0);
+}
+
+/// The frame of walls 5 thick and 30 high around a square bore 30 wide about the z axis, and the four rims of the bore
+/// at its top. With `rounded` the outer rim of the wall at y = 20 carries a round of r = 2, so the top of that wall ends
+/// in a smooth edge.
+fn frame_around_a_bore(world: &mut World, rounded: bool) -> (BodyId, Vec<EdgeId>) {
+    let body = block(world, 1, Vec3::new(-20.0, -20.0, 0.0), Vec3::new(20.0, 20.0, 30.0));
+    let bore = block(world, 2, Vec3::new(-15.0, -15.0, -1.0), Vec3::new(15.0, 15.0, 31.0));
+    world.boolean(body, &[bore], BoolOp::Subtract).expect("the bore");
+    name_all(world);
+    if rounded {
+        let outer = edge_between(world, body, Vec3::new(-20.0, 20.0, 30.0), Vec3::new(20.0, 20.0, 30.0));
+        fillet(world, body, &[(vec![outer], 2.0)]).expect("the round of the outer rim");
+        name_all(world);
+    }
+    let corners = [(-15.0, -15.0), (15.0, -15.0), (15.0, 15.0), (-15.0, 15.0)].map(|(x, y)| Vec3::new(x, y, 30.0));
+    let rims = (0..4).map(|k| edge_between(world, body, corners[k], corners[(k + 1) % 4]));
+    (body, rims.collect())
+}
+
+/// How far the arc of radius `r` lies from the wall it touches, `depth` above the touch, for 0 ≤ `depth` ≤ r.
+fn off_the_wall(r: f64, depth: f64) -> f64 {
+    r - sqrt(r * r - depth * depth)
+}
+
+#[test]
+fn the_rounds_of_a_bore_in_walls_thinner_than_them_keep_the_outer_rims_together() {
+    // r = 8 against walls 5 thick: each ball touches the wall of the bore and rolls along the outer rim, its centre 8
+    // from the wall and √(8² − 3²) below the top. The section at the height u above the touches is the square of the
+    // outside less one that has grown by the distance of the arc from the wall.
+    let mut world = World::new();
+    let (body, rims) = frame_around_a_bore(&mut world, false);
+    fillet(&mut world, body, &[(rims, 8.0)]).expect("the rounds along the outer rims");
+    let lost = integral(
+        |u| {
+            let bore = 30.0 + 2.0 * off_the_wall(8.0, u);
+            bore * bore - 900.0
+        },
+        0.0,
+        sqrt(55.0),
+    );
+    assert_valid_with_volume(&mut world, body, 700.0 * 30.0 - lost);
+}
+
+#[test]
+fn the_rounds_of_a_bore_notch_together_where_the_top_of_one_wall_has_no_sharp_far_edge() {
+    // The frame above with its outer rim at y = 20 rounded with r = 2: no ball rolls along the smooth end of the top
+    // there, and that round of the bore notches. The three beside it could keep their outer rims, with centres
+    // 8 − √55 higher: all four notch, their centres 8 below the top. At the depth d the square bore has grown by the
+    // distance of the arc from the wall, through the outer walls as long as that is more than 5.
+    let mut world = World::new();
+    let (body, rims) = frame_around_a_bore(&mut world, true);
+    fillet(&mut world, body, &[(rims, 8.0)]).expect("the rounds through the walls");
+    let through = 8.0 - sqrt(55.0);
+    let section = |d: f64| {
+        let grown = off_the_wall(8.0, 8.0 - d);
+        let outer = 20.0 - if d < 2.0 { off_the_wall(2.0, 2.0 - d) } else { 0.0 };
+        40.0 * (20.0 + outer) - (30.0 + 2.0 * grown) * (15.0 + grown + outer.min(15.0 + grown))
+    };
+    // The depth at which the arc leaves the wall at y = 20 through its round.
+    let (mut lo, mut hi) = (through, 2.0);
+    for _ in 0..60 {
+        let d = (lo + hi) / 2.0;
+        if off_the_wall(8.0, 8.0 - d) + off_the_wall(2.0, 2.0 - d) > 5.0 {
+            lo = d;
+        } else {
+            hi = d;
+        }
+    }
+    let kept = integral(section, through, lo) + integral(section, lo, 2.0) + integral(section, 2.0, 8.0);
+    assert_valid_with_volume(&mut world, body, kept + 700.0 * 22.0);
 }
 
 #[test]
@@ -5263,6 +5343,115 @@ pub(crate) fn chamfer(
 ) -> Result<BlendResult, BlendError> {
     let section = Arc::new(BlendSection::Chamfer(Law::Constant(left), Law::Constant(right)));
     blend_sections(world, body, &[(edges, section)], BlendOptions::default())
+}
+
+/// What two chamfers take away at the top of a prism where its outline has an inner corner of the opening `opens`, or
+/// give at the foot of a boss at an outer one, each along a wall of the length `along` up to a face across it: `on_top`
+/// and `on_wall` are the lengths of each. At the depth t a chamfer has moved its wall by d = on_top · (1 − t / on_wall)
+/// inwards, and between the two moved lines and the corner lies the area (d₁ d₂ + (d₁² + d₂²) cos(opens) / 2) /
+/// sin(opens) besides the strips along the walls. Below the shallower chamfer the deeper one ends at the plane of the
+/// other wall.
+fn between_two_chamfers(opens: f64, along: f64, chamfers: [(f64, f64); 2]) -> f64 {
+    let [(a1, b1), (a2, b2)] = chamfers;
+    let common = b1.min(b2);
+    let mixed = common * (1.0 - common * ((1.0 / b1 + 1.0 / b2) / 2.0 - common / (3.0 * b1 * b2)));
+    let squares = (a1 * a1 * b1 + a2 * a2 * b2) / 3.0;
+    along * (a1 * b1 + a2 * b2) / 2.0 + (a1 * a2 * mixed + squares * cos(opens) / 2.0) / sin(opens)
+}
+
+#[test]
+fn chamfers_of_any_two_lengths_meet_at_a_corner_of_every_opening_in_the_material_and_in_the_air() {
+    // At an inner corner of the outline of a prism the third edge is concave, and two chamfers of its top that differ
+    // in their lengths on the top and on the walls meet in a mitre that passes the third edge inside the material: from
+    // an opening of about 120° on it runs past the end of both contact curves of one of them there. The foot of a boss
+    // with an outer corner of that angle is the same with material and air exchanged.
+    const ALONG: f64 = 8.0;
+    let (long, short) = (1.0, 0.7);
+    for degrees in (60..=170).step_by(10) {
+        let opens = f64::from(degrees).to_radians();
+        let (sin, cos) = sin_cos(opens);
+        // The second wall runs from the origin at this angle from the first, which runs along +y; `out` points from it
+        // into the opening. The next sides stand square to both, so that they end the chamfers in their planes; of the
+        // boss they meet each other up to a right angle.
+        let (end, out) = ((ALONG * sin, ALONG * cos), (-cos, sin));
+        let far = (end.0 - ALONG * out.0, end.1 - ALONG * out.1);
+        let around = [
+            (0.0, 0.0),
+            (0.0, ALONG),
+            (-3.0 * ALONG, ALONG),
+            (-3.0 * ALONG, far.1.min(-ALONG)),
+            far,
+            end,
+        ];
+        let side = ALONG * (sin / (1.0 + cos)).min(1.0);
+        let mut within = vec![(0.0, 0.0), end, (end.0 + side * out.0, end.1 + side * out.1)];
+        if degrees > 90 {
+            within.push((side, ALONG));
+        }
+        within.push((0.0, ALONG));
+        for outer in [false, true] {
+            let blended = |sections: [BlendSection; 2]| {
+                let mut world = World::new();
+                let body = if outer {
+                    let plate = block(&mut world, 1, Vec3::new(-40.0, -40.0, -5.0), Vec3::new(40.0, 40.0, 0.0));
+                    let boss = prism_at(&mut world, 2, &within, 0.0, 10.0);
+                    world.boolean(plate, &[boss], BoolOp::Unite).expect("a boss on a plate");
+                    plate
+                } else {
+                    prism_at(&mut world, 1, &around, -10.0, 10.0)
+                };
+                name_all(&mut world);
+                let volume = |world: &World| {
+                    let measured = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
+                    measured.volume
+                };
+                let before = volume(&world);
+                let ends = [Vec3::new(0.0, ALONG, 0.0), Vec3::new(end.0, end.1, 0.0)];
+                let edges = ends.map(|end| edge_between(&world, body, Vec3::ZERO, end));
+                let chains: Vec<_> = edges
+                    .into_iter()
+                    .zip(sections.clone())
+                    .map(|(edge, section)| (vec![edge], Arc::new(section)))
+                    .collect();
+                blend_sections(&mut world, body, &chains, BlendOptions::default())
+                    .unwrap_or_else(|failure| panic!("{degrees}°, outer {outer}, {sections:?}: {failure:?}"));
+                name_all(&mut world);
+                assert_eq!(
+                    world.deep_check(Some(body)),
+                    vec![],
+                    "{degrees}°, outer {outer}: {sections:?}"
+                );
+                (volume(&world) - before) * if outer { 1.0 } else { -1.0 }
+            };
+            let expected = |chamfers| between_two_chamfers(opens, ALONG, chamfers);
+            let close = |got: f64, want: f64| {
+                assert!(
+                    (got - want).abs() < 1e-6,
+                    "{degrees}°, outer {outer}: {got} against {want}"
+                );
+            };
+            // Of the four ways to lay the lengths on the sides of both edges, two give both walls the same length.
+            let ways = [[long, short], [short, long]];
+            let mut got: Vec<f64> = ways
+                .iter()
+                .flat_map(|&first| ways.iter().map(move |&second| [first, second]))
+                .map(|lengths| blended(lengths.map(|both| BlendSection::EdgeChord(EdgeChord::Lengths(both)))))
+                .collect();
+            let (top, wall) = ((long, short), (short, long));
+            let mut want = [[top, top], [wall, wall], [top, wall], [wall, top]].map(expected);
+            got.sort_by(f64::total_cmp);
+            want.sort_by(f64::total_cmp);
+            got.into_iter().zip(want).for_each(|(got, want)| close(got, want));
+            // Equal chamfers, of one width and of two.
+            let equal = |width: f64| BlendSection::Chamfer(Law::Constant(width), Law::Constant(width));
+            for (first, second) in [(long, long), (long, short), (short, long)] {
+                close(
+                    blended([equal(first), equal(second)]),
+                    expected([(first, first), (second, second)]),
+                );
+            }
+        }
+    }
 }
 
 /// The block 40 × 40 × 20 with a through hole of radius 5 about the vertical axis through (20, 20), whose rim at the

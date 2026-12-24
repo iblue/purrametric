@@ -1,0 +1,12 @@
+description = "Rounds of 5.01 of the four rims of a square bore of 30 in walls 5 thick, whose outer rims are all sharp: each ball touches the wall of the bore and rolls along the outer rim."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 28
+vertices = 16
+genus = 1
+volume = 20305.400327976786
+area = 9556.179907210184
+centroid = [-0.000000000005109959123547946, -0.000000000005320966843853423, 14.524064657520158]

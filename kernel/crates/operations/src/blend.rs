@@ -362,13 +362,13 @@ pub struct BlendResult {
     pub faces: Vec<FaceId>,
 }
 
-/// A blend that failed: its error, and which other arrangement of the same blend on the same body can still change the
-/// outcome, as far as the failed blend learned it on its way. For a caller that tries arrangements of its own
-/// ([`OlderRounds::Keep`]): an arrangement these facts rule out runs into the same failure, and asking them saves its
-/// run.
+/// A blend that failed: its error, whether the edge it names was given, and which other arrangement of the same blend on
+/// the same body can still change the outcome, as far as the failed blend learned it on its way. For a caller that tries
+/// arrangements of its own ([`OlderRounds::Keep`]): an arrangement these facts rule out runs into the same failure, and
+/// asking them saves its run.
 ///
-/// Invariant: both facts describe the run that failed, over all its rounds and the arrangements it tried inside.
-/// Established by [`crate::OperationsWorld::blend`].
+/// Invariant: the facts about the arrangement describe the run that failed, over all its rounds and the arrangements it
+/// tried inside. Established by [`crate::OperationsWorld::blend`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlendFailure {
     /// Why the blend failed, as reported.
@@ -386,16 +386,22 @@ pub struct BlendFailure {
     /// kept, the only place where [`OverflowPolicy::keep_before_rounds`] is read. False: the same blend with that
     /// option flipped runs exactly as this one did and fails the same way.
     pub met_opposite_round: bool,
+    /// The given edge from which propagation took up the edge on which the error names a place without a cross section
+    /// ([`BlendError::sectionless_place`]). Such a failure says that the blend cannot run along the whole chain, not that
+    /// the edges given have none. Empty where the error names a given edge, and for every other error.
+    pub taken_up_from: Option<EdgeId>,
 }
 
 impl BlendFailure {
-    /// A failure found before the chains were known, which no other arrangement explains.
-    fn unexplained(error: BlendError) -> BlendFailure {
+    /// The failure `error` of a blend whose chains are not known, or of a question about one that is not built
+    /// ([`crate::OperationsWorld::course_markers`]): no other arrangement explains it, and nothing is known of its edge.
+    pub fn unexplained(error: BlendError) -> BlendFailure {
         BlendFailure {
             error,
             before_notch: None,
             may_come_from_an_older_round: false,
             met_opposite_round: false,
+            taken_up_from: None,
         }
     }
 }
@@ -625,23 +631,28 @@ impl BlendError {
             )
     }
 
-    /// The place on its edge where a cross section does not fit ([`BlendError::NoSection`],
-    /// [`BlendError::CannotRunOut`], [`BlendError::AngleMisses`]), where the curve of the edge is defined there: a
-    /// blend along the data of an intersection can fail on their continuation beyond them, which the edge does not
-    /// hold. Empty for other failures and for an edge no longer in `world`.
+    /// The blended edge a failure names and the parameter of its curve where a cross section does not fit
+    /// ([`BlendError::NoSection`], [`BlendError::CannotRunOut`], [`BlendError::AngleMisses`]). Empty for other failures.
+    pub fn sectionless_place(&self) -> Option<(EdgeId, f64)> {
+        match *self {
+            BlendError::NoSection(edge, SectionStop { at, .. })
+            | BlendError::CannotRunOut(edge, at)
+            | BlendError::AngleMisses(edge, at) => Some((edge, at)),
+            _ => None,
+        }
+    }
+
+    /// The point of the [place without a cross section](BlendError::sectionless_place), where the curve of the edge is
+    /// defined there: a blend along the data of an intersection can fail on their continuation beyond them, which the
+    /// edge does not hold. Empty for other failures and for an edge no longer in `world`.
     ///
     /// # Cost
     /// The domain of the curve at the place and one evaluation.
     pub fn place_on_edge(&self, world: &World) -> Option<Vec3> {
-        let (BlendError::NoSection(e, SectionStop { at: t, .. })
-        | BlendError::CannotRunOut(e, t)
-        | BlendError::AngleMisses(e, t)) = self
-        else {
-            return None;
-        };
-        world.edges().try_get(*e)?;
-        let curve = world.edge(*e).curve();
-        curve.domain(*t, *t).range.map(|_| curve.eval(*t))
+        let (edge, at) = self.sectionless_place()?;
+        world.edges().try_get(edge)?;
+        let curve = world.edge(edge).curve();
+        curve.domain(at, at).range.map(|_| curve.eval(at))
     }
 
     /// Whether the failure may come from a ball that does not fit an older round in its way: it found no closed faces,
@@ -854,18 +865,26 @@ fn blend_rounds(
         let lineage = Lineage::new(&input, world, &splits);
         let chains = chains.map_err(|error| {
             *world = input.clone();
-            BlendFailure::unexplained(lineage.error(error, &[]))
+            let error = lineage.error(error, &[]);
+            BlendFailure {
+                taken_up_from: taken_up_from(specs, &lineage, &[], &error),
+                ..BlendFailure::unexplained(error)
+            }
         })?;
         if chains.is_empty() {
             return Ok(BlendResult { faces: Vec::new() });
         }
         let defined = world.clone();
         let pieces = as_pieces(specs, &splits);
-        let failure = |error: BlendError, rounds: &[FaceId]| BlendFailure {
-            error: lineage.error(error, &chains),
-            before_notch: None,
-            may_come_from_an_older_round: !rounds.is_empty(),
-            met_opposite_round: met.opposite_round.get(),
+        let failure = |error: BlendError, rounds: &[FaceId]| {
+            let error = lineage.error(error, &chains);
+            BlendFailure {
+                taken_up_from: taken_up_from(specs, &lineage, &chains, &error),
+                error,
+                before_notch: None,
+                may_come_from_an_older_round: !rounds.is_empty(),
+                met_opposite_round: met.opposite_round.get(),
+            }
         };
         if options.older_rounds == OlderRounds::Rebuild {
             let rounds = reblend::older_rounds(world, &chains);
@@ -924,6 +943,44 @@ fn blend_rounds(
         }
         Err(failure(error, &rounds))
     })
+}
+
+/// The given edge from which propagation took up the edge on which `error` names a place without a cross section
+/// ([`BlendFailure::taken_up_from`]): the first given one of the chain that runs along that edge or was refused to go on
+/// along it ([`Chain::refused`]).
+///
+/// # Parameters
+/// - `specs`: the edges given, of the input.
+/// - `lineage`: takes the edges of the chains back to the input.
+/// - `chains`: the chains of the first round; empty where they are not known.
+/// - `error`: the failure, its edge one of the input where it has a lineage ([`Lineage::error`]).
+///
+/// # Returns
+/// Empty where the edge is a given one, and for an error without such a place. The first edge given where no chain holds
+/// a given edge and the named one: the named one lies in the rest of a split edge, which is a chain of its own, or only a
+/// later round took it up.
+///
+/// # Cost
+/// O(edges of the chains · edges given) comparisons.
+fn taken_up_from(specs: &[BlendChainSpec], lineage: &Lineage, chains: &[Chain], error: &BlendError) -> Option<EdgeId> {
+    let (named, _) = error.sectionless_place()?;
+    let given = |e: EdgeId| specs.iter().any(|spec| spec.edges.contains(&e));
+    if given(named) {
+        return None;
+    }
+    let is_named = |e: EdgeId| lineage.edge(e) == Some(named);
+    let knows_it = |chain: &&Chain| {
+        chain.edges.iter().any(|&e| is_named(e))
+            || chain
+                .refused
+                .values()
+                .any(|why| why.sectionless_place().is_some_and(|(e, _)| is_named(e)))
+    };
+    chains
+        .iter()
+        .filter(knows_it)
+        .find_map(|chain| chain.edges.iter().filter_map(|&e| lineage.edge(e)).find(|&e| given(e)))
+        .or_else(|| specs.iter().find_map(|spec| spec.edges.first().copied()))
 }
 
 /// The number of a new call on `body` ([`BlendCall::number`]): the one after the highest its blends record, so that a
@@ -2255,6 +2312,69 @@ mod tests {
             single_convexity(&world, Tracing::Overlap(id)),
             Err(BlendError::Unsupported(BlendUnsupported::Strip(f))) if f == face
         ));
+    }
+
+    #[test]
+    fn a_failure_on_an_edge_that_propagation_took_up_names_the_given_edge_of_its_chain() {
+        // The rounded block has a chain of eight edges around each rim, and one edge of each is given.
+        let mut world = World::new();
+        let body = crate::blend_tests::rounded_block_of_mixed_edges(&mut world);
+        let at = |z: f64| {
+            let [a, b] = [Vec3::new(3.0, 0.0, z), Vec3::new(17.0, 0.0, z)];
+            crate::blend_tests::edge_between(&world, body, a, b)
+        };
+        let (bottom, top) = (at(0.0), at(10.0));
+        let specs = [bottom, top].map(|edge| BlendChainSpec {
+            edges: vec![edge],
+            section: Arc::new(BlendSection::circular(pm_geometry::Law::Constant(1.0))),
+            skip_unblendable: false,
+            courses: SectionCourses::default(),
+        });
+        let input = world.clone();
+        let mut splits = Vec::new();
+        let propagate = (|_: EdgeId| true, NARROW_KINK);
+        let mut chains = definition::chains(&mut world, body, &specs, propagate, &mut splits).expect("both rims open");
+        assert_eq!(chains.iter().map(|c| c.edges.len()).collect::<Vec<_>>(), [8, 8]);
+        let lineage = Lineage::new(&input, &world, &splits);
+        let limit = |edge: EdgeId| BlendError::NoSection(edge, SectionStop::limit(0.0));
+        for (given, chain) in [bottom, top].into_iter().flat_map(|given| {
+            chains
+                .iter()
+                .filter(move |c| c.edges.contains(&given))
+                .map(move |c| (given, c))
+        }) {
+            for &edge in &chain.edges {
+                let expected = (edge != given).then_some(given);
+                for error in [
+                    limit(edge),
+                    BlendError::CannotRunOut(edge, 0.0),
+                    BlendError::AngleMisses(edge, 0.0),
+                ] {
+                    assert_eq!(taken_up_from(&specs, &lineage, &chains, &error), expected, "{error:?}");
+                }
+                assert_eq!(
+                    taken_up_from(&specs, &lineage, &chains, &BlendError::Consumed(edge)),
+                    None
+                );
+            }
+        }
+        // An edge that a chain was refused to go on along belongs to that chain; one no chain knows to the first given.
+        let upright = world
+            .body(body)
+            .edges()
+            .map(|e| e.id())
+            .find(|e| chains.iter().all(|c| !c.edges.contains(e)))
+            .expect("the block has edges between its rims");
+        assert_eq!(taken_up_from(&specs, &lineage, &chains, &limit(upright)), Some(bottom));
+        assert_eq!(taken_up_from(&specs, &lineage, &[], &limit(upright)), Some(bottom));
+        let around_the_top = chains
+            .iter_mut()
+            .find(|c| c.edges.contains(&top))
+            .expect("one chain per rim");
+        around_the_top
+            .refused
+            .insert((top, true), BlendError::AngleMisses(upright, 0.0));
+        assert_eq!(taken_up_from(&specs, &lineage, &chains, &limit(upright)), Some(top));
     }
 
     #[test]

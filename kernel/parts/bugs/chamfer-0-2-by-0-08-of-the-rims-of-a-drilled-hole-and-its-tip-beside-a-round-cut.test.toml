@@ -1,0 +1,12 @@
+description = "Chamfers of 0.2 by 0.08 of the rims of a blind hole with a drilled tip, which a round cut opens on one side. Where the rim of the hole and the Edge of the cut meet, the lengths change sides, and the mitre of both chamfers runs in the material past the ends of both contact Curves of one of them."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 45
+vertices = 28
+genus = 0
+volume = 165127.20157219804
+area = 20309.332243667595
+centroid = [-0.7214577575189047, 0.15792364588362598, 18.96635677002966]

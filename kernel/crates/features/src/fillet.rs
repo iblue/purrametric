@@ -834,7 +834,7 @@ impl FilletFeature {
                 })
             });
             Ok(result
-                .map_err(|failure| prepared.failure(ctx.input().world(), &edges, failure.error))?
+                .map_err(|failure| prepared.failure(ctx.input().world(), &edges, failure))?
                 .faces)
         })
     }
@@ -947,7 +947,7 @@ impl FilletFeature {
             let world = ctx.input().world();
             let found = world
                 .course_markers(body, &chains, &options)
-                .map_err(|error| prepared.failure(world, &edges, error))?;
+                .map_err(|error| prepared.failure(world, &edges, BlendFailure::unexplained(error)))?;
             markers.extend(found.into_iter().map(|m| {
                 let (set, control) = match m.controls.first() {
                     Some(&r) => prepared.control(&edges, r),
@@ -1134,23 +1134,23 @@ impl Prepared {
         (set, Some(self.courses[set].1[course][r.index]))
     }
 
-    /// The error of the fillet for the error `error` of a blend whose specs are those of `edges` ([`blend_failure`]),
+    /// The error of the fillet for the failure `failure` of a blend whose specs are those of `edges` ([`blend_failure`]),
     /// a control of a course named by the vertex or the edges of its place in `world`, the input of the blend.
-    fn failure(&self, world: &World, edges: &[TargetEdge<(f64, usize)>], error: BlendError) -> FeatureError {
+    fn failure(&self, world: &World, edges: &[TargetEdge<(f64, usize)>], failure: BlendFailure) -> FeatureError {
         let place = |r: ControlRef| match self.control(edges, r) {
             (set, Some(index)) => place_names(world, &self.places[set][index]),
             (_, None) => Vec::new(),
         };
-        let named = match &error {
+        let named = match &failure.error {
             BlendError::ControlOffRun(r) => Some(place(*r)),
             BlendError::ControlsCoincide(a, b) => Some([place(*a), place(*b)].concat()),
             _ => None,
         };
-        let mut failure = blend_failure(world, error);
-        if let (Some(objects), FeatureError::Operation(operation)) = (named, &mut failure) {
+        let mut error = blend_failure(world, failure);
+        if let (Some(objects), FeatureError::Operation(operation)) = (named, &mut error) {
             operation.objects = objects;
         }
-        failure
+        error
     }
 }
 
