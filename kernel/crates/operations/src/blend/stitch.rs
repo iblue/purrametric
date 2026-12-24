@@ -31,7 +31,8 @@
 //!   vertices of a group merged as the vertices are.
 //! - **C4 Imprint:** edges split at the groups on them, on both sides alike, every support imprinted with its contact
 //!   curves and the cap edges on it (at a mitre, the cut of the larger blend with the other support of the smaller),
-//!   the strips reached from the blended Edges and the Lanes replaced along the rim.
+//!   the strips reached from the blended Edges and the Lanes replaced along the rim. The strips on the two sides of a
+//!   chain must not meet in a rim nobody chose (`super::second_rim`).
 //! - **C5 Wall sections:** the openings in all affected Loops are fixed against the same split Body. A retained
 //!   section follows the oriented cuts and continuations over their common Vertices. The resulting Lanes replace the
 //!   openings together. The lost Faces are the strips, the consumed Faces and what hangs only on them.
@@ -97,12 +98,13 @@ use pm_topology::{
 };
 use pm_trace::{Module, map_slots_until};
 
+use super::definition::Chain;
 use super::sheet::{AcrossTheData, CornerOn, RimUses, Sheet, SheetCurve, SheetCurveKind, inside};
 use super::sheet_body::{Collapses, SheetBody};
 use super::trace::{
     EndAttachment, PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, growing_band, in_strip, mitre_ends,
 };
-use super::{BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support_by};
+use super::{BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support_by, second_rim};
 use crate::OperationsWorld;
 use crate::arrangement::join::CopyJoin;
 use crate::imprint::{
@@ -451,11 +453,11 @@ pub(super) struct Boundary<'a> {
 /// cuts bound the lost faces (`spread_lost`) is whether a cut lies on a path of C5.
 ///
 /// # Preconditions
-/// `traced` comes from phase B on this world, unchanged since; `names` has one name per piece.
+/// `traced` comes from phase B for `chains` on this world, unchanged since; `names` has one name per piece.
 ///
 /// # Errors
 /// [`BlendError::ToleranceExceeded`] (C1, C3); [`BlendError::IntersectionFailed`] (C2);
-/// [`BlendError::BelowMinimumSize`] (C3);
+/// [`BlendError::BelowMinimumSize`] (C3); [`BlendError::TakesAnotherEdge`] (C4);
 /// [`BlendError::Unclosed`], [`BlendError::ConsumesBody`] (C5) or [`BlendError::NotManifold`] (C6).
 /// The caller restores the original World on failure.
 ///
@@ -469,6 +471,7 @@ pub(super) struct Boundary<'a> {
 /// keeping the J joins in O(J) space. No geometry is copied at the handoff.
 pub(super) fn boundary<'a>(
     world: &'a mut World,
+    chains: &[Chain],
     traced: &'a Traced,
     names: Vec<Name>,
 ) -> Result<Boundary<'a>, BlendError> {
@@ -1304,6 +1307,7 @@ pub(super) fn boundary<'a>(
         &edge_ranges,
     );
     let imprinted = imprint_supports(world, traced, &curve_edges, &split_pieces)?;
+    second_rim::check(world, (chains, traced), &imprinted, &split_pieces)?;
     // The faces that grow, for the judgment of the cuts: where the trial before the cuts closed, the same as there.
     let growing = growing_faces(
         world,
@@ -1316,6 +1320,7 @@ pub(super) fn boundary<'a>(
         mut origin,
         links,
         strips,
+        ..
     } = imprinted;
     // The pieces of the curves of the sheet in the wedge of another piece are no links: the face is rerouted across
     // them as across its strip.
@@ -1945,16 +1950,20 @@ fn record_contact_sides(
 }
 
 /// What C4 makes of the supports: their pieces after the imprint and the strips among them.
-struct Imprinted {
+pub(super) struct Imprinted {
     /// Per support the pieces its imprint split it into, the first with its ID.
     support_pieces: BTreeMap<FaceId, Vec<FaceId>>,
     /// The support every piece of a support comes from.
-    origin: BTreeMap<FaceId, FaceId>,
+    pub(super) origin: BTreeMap<FaceId, FaceId>,
     /// The links of the paths of C5 that the continuations of edges and the contact curves beyond their supports give,
     /// every piece of their edges, also those in the wedge of another piece.
     links: Vec<Link>,
     /// The strips, ascending.
     strips: Vec<FaceId>,
+    /// How the strips hang together.
+    pub(super) regions: Regions,
+    /// The Edges that bound the strips but for the blended ones.
+    pub(super) bounds: BTreeMap<EdgeId, StripBoundary>,
 }
 
 /// C4 after the splits: every support imprinted with its contact curves and the continuations of edges that bound its
@@ -2210,12 +2219,14 @@ fn imprint_supports(
             }
         }
     }
-    let strips = self::strips(world, traced, &origin, &contact_edges, split_pieces);
+    let regions = strips(world, traced, &origin, &contact_edges, split_pieces);
     Ok(Imprinted {
         support_pieces,
         origin,
         links,
-        strips,
+        strips: regions.of_strip.keys().copied().collect(),
+        regions,
+        bounds: contact_edges,
     })
 }
 
@@ -2866,6 +2877,14 @@ pub(super) fn pieces_of(splits: &[EdgePieces], edge: EdgeId) -> Vec<EdgeId> {
         }
     }
     out
+}
+
+/// The edge before the splits that `piece` is or is a part of: the counterpart of [`pieces_of`].
+pub(super) fn whole_of(splits: &[EdgePieces], piece: EdgeId) -> EdgeId {
+    splits
+        .iter()
+        .rev()
+        .fold(piece, |e, split| if split.pieces.contains(&e) { split.edge } else { e })
 }
 
 /// The vertices of the faces of the body whose boxes, grown by their tolerance, meet the boxes of the points.
@@ -4525,14 +4544,23 @@ fn shared_corners(sheet: &super::sheet::Sheet, ci: &BTreeSet<usize>, cj: &BTreeS
 /// One Edge imprinted on a support. The imprint records which blend it belongs to and, where a sheet
 /// Lane replaces a Lane of the support, the direction of that Lane. A continuation has no replacement.
 #[derive(Clone, Copy)]
-struct StripBoundary {
-    owner: usize,
-    replacement: Option<Direction>,
+pub(super) struct StripBoundary {
+    pub(super) owner: usize,
+    pub(super) replacement: Option<Direction>,
 }
 
-/// The regions of the supports bounded by the old and new rims, in Face order. The old rim loses
-/// both Lanes of every blended Edge. At the new rim the sheet replaces the Lane with its direction.
-/// A region with either kind of Lane goes in full, including a region between overlapping bands.
+/// The strips of the supports, as regions of Faces that hang together ([`strips`]).
+#[derive(Default)]
+pub(super) struct Regions {
+    /// Per strip the number of its region, from 0.
+    pub(super) of_strip: BTreeMap<FaceId, usize>,
+    /// The Edges inside the regions: across them their strips hang together.
+    pub(super) inner: BTreeSet<EdgeId>,
+}
+
+/// The regions of the supports bounded by the old and new rims. The old rim loses both Lanes of every blended Edge. At
+/// the new rim the sheet replaces the Lane with its direction. A region with either kind of Lane goes in full, including
+/// a region between overlapping bands.
 ///
 /// A continuation separates regions without a sheet Lane there. Between imprints the region continues
 /// across smooth joins, across the Edges inside an inherited corner and within one support at one place.
@@ -4550,15 +4578,15 @@ fn strips(
     support_of: &BTreeMap<FaceId, FaceId>,
     boundary: &BTreeMap<EdgeId, StripBoundary>,
     split_pieces: &[EdgePieces],
-) -> Vec<FaceId> {
-    let mut stack = Vec::new();
+) -> Regions {
+    let mut starts = Vec::new();
     for &edge in &traced.sheet.blended {
         for piece in pieces_of(split_pieces, edge) {
-            stack.extend(world.edge(piece).faces().map(|f| f.id()));
+            starts.extend(world.edge(piece).faces().map(|f| f.id()));
         }
     }
     for (&edge, rim) in boundary {
-        stack.extend(
+        starts.extend(
             world
                 .edge(edge)
                 .lanes()
@@ -4573,29 +4601,41 @@ fn strips(
         .flat_map(|i| i.crossed())
         .flat_map(|e| pieces_of(split_pieces, e))
         .collect();
-    let mut seen = BTreeSet::new();
-    while let Some(f) = stack.pop() {
-        let Some(&support) = support_of.get(&f) else { continue };
-        if !seen.insert(f) {
-            continue;
+    let mut regions = Regions::default();
+    let mut count = 0;
+    let mut stack = Vec::new();
+    for start in starts {
+        let before = regions.of_strip.len();
+        stack.push(start);
+        while let Some(f) = stack.pop() {
+            let Some(support) = support_of.get(&f) else { continue };
+            if regions.of_strip.contains_key(&f) {
+                continue;
+            }
+            regions.of_strip.insert(f, count);
+            for lane in world.face(f).lanes() {
+                let edge = lane.edge();
+                if boundary.contains_key(&edge.id()) {
+                    continue;
+                }
+                let Some(beyond) = lane.partner().map(|other| other.face().id()) else {
+                    continue;
+                };
+                let Some(its_support) = support_of.get(&beyond) else {
+                    continue;
+                };
+                let same_support = its_support == support && !edge.lies_at_two_places();
+                if same_support || edge.is_smooth() || crossed.contains(&edge.id()) {
+                    regions.inner.insert(edge.id());
+                    stack.push(beyond);
+                }
+            }
         }
-        for lane in world.face(f).lanes() {
-            let edge = lane.edge();
-            if boundary.contains_key(&edge.id()) {
-                continue;
-            }
-            let Some(other) = lane.partner() else { continue };
-            let g = other.face().id();
-            if seen.contains(&g) {
-                continue;
-            }
-            let same_support = support_of.get(&g) == Some(&support) && !edge.lies_at_two_places();
-            if same_support || edge.is_smooth() || crossed.contains(&edge.id()) {
-                stack.push(g);
-            }
+        if regions.of_strip.len() > before {
+            count += 1;
         }
     }
-    seen.into_iter().collect()
+    regions
 }
 
 /// Per cut whether it belongs to a mitre of two blends beyond the contact curves of one of them (`beyond_contacts`,
@@ -8431,14 +8471,20 @@ mod tests {
             .find(|&f| world.face(f).edges().all(|e| boundary.contains_key(&e.id())))
             .expect("between the two imprints");
         let apart = super::strips(&world, &traced, &origin, &boundary, &[]);
-        assert_eq!(apart.len(), 2);
-        assert!(!apart.contains(&middle));
+        let numbers: std::collections::BTreeSet<usize> = apart.of_strip.values().copied().collect();
+        assert_eq!(
+            (apart.of_strip.len(), numbers.len()),
+            (2, 2),
+            "two regions of one strip each"
+        );
+        assert!(!apart.of_strip.contains_key(&middle));
+        assert!(apart.inner.is_empty());
         for rim in boundary.values_mut() {
             rim.replacement = rim.replacement.map(Direction::reversed);
         }
         let crossed = super::strips(&world, &traced, &origin, &boundary, &[]);
-        assert_eq!(crossed.len(), pieces.len());
-        assert!(crossed.contains(&middle));
+        assert_eq!(crossed.of_strip.len(), pieces.len());
+        assert!(crossed.of_strip.contains_key(&middle));
     }
 
     #[test]

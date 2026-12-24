@@ -1,0 +1,18 @@
+description = "Round by 3.6 mm one straight edge of half a cone, 60 mm long, whose radius grows from 6 to 66 mm. A ball of 3.6 mm turns back before the narrow end and comes along the other edge of the flat face, which nobody chose, so the round is refused."
+
+# Checked by hand: from 3.515 mm on no point of the ball comes through the narrow end. The error names the other straight edge.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.TakesAnotherEdge"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+genus = 0
+volume = 150419.45625387933
+area = 20815.564613705257
+centroid = [43.53383458646617, 0.000000000000001857160703188915, 21.02281233261968]

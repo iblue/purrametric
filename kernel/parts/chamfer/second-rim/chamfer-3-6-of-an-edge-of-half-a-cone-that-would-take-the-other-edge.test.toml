@@ -1,0 +1,18 @@
+description = "Chamfer by 3.6 mm one straight edge of half a cone, 60 mm long, whose radius grows from 6 to 66 mm. The ball between its contacts turns back before the narrow end and comes along the other edge of the flat face, which nobody chose, so the chamfer is refused."
+
+# Checked by hand: the error names the other straight edge.
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.TakesAnotherEdge"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+genus = 0
+volume = 150419.45625387933
+area = 20815.564613705257
+centroid = [43.53383458646617, 0.000000000000001857160703188915, 21.02281233261968]

@@ -1,0 +1,18 @@
+description = "Round by 3.6 mm the longer part of an upper edge of a block of 100 × 40 × 30 mm that a nick of 4 mm width and 2 mm depth interrupts 5 mm from its end. Both contacts of the ball pass below and behind the nick, so the round would go on to the end of the block and take the part of the edge beyond the nick, which nobody chose. It is refused."
+
+# Checked by hand: the contacts run 3.6 mm from the edge, the nick is 2 mm deep. The error names the shorter part of the edge.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.TakesAnotherEdge"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 119992.00000000004
+area = 16403.31370849899
+centroid = [49.99699979998667, 20.00126675111674, 14.999044380736493]

@@ -276,7 +276,7 @@ fn assert_mirrored_alike(
 }
 
 /// Checks the body after a blend: valid topology and geometry, and its volume against `volume`.
-fn assert_valid_with_volume(world: &mut World, body: BodyId, volume: f64) {
+pub(crate) fn assert_valid_with_volume(world: &mut World, body: BodyId, volume: f64) {
     assert_valid_with_volume_to(world, body, volume, VOLUME_TARGET * 1000.0);
 }
 
@@ -3950,15 +3950,13 @@ fn the_spandrel_of_a_right_corner_is_that_of_the_quarter_cylinder() {
     assert!(centroid.dist(Vec3::new(c, c, 0.0)) < 1e-12, "{centroid:?}");
 }
 
-/// The frustum from radius 10 at y = 0 to 6 at y = 10 about the y axis (its profile in the plane z = 0), revolved by
-/// `angle` from that plane, a full turn or less; with the edges of its two rims, rings on a full turn and arcs from the
-/// end face at the profile to the one at `angle` otherwise.
-pub(crate) fn frustum(world: &mut World, angle: f64) -> (BodyId, [EdgeId; 2]) {
-    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
-    let corners = [p(0.0, 0.0), p(10.0, 0.0), p(6.0, 10.0), p(0.0, 10.0)];
+/// The polygon `corners` in the plane z = 0, counterclockwise seen from +z, revolved about the y axis by `angle`, a full
+/// turn or less.
+pub(crate) fn turned(world: &mut World, corners: &[Vec3], angle: f64) -> BodyId {
+    let count = corners.len();
     let loops = [ProfileLoop {
-        segments: (0..4)
-            .map(|i| segment(corners[i], corners[(i + 1) % 4], i as u32 + 1))
+        segments: (0..count)
+            .map(|i| segment(corners[i], corners[(i + 1) % count], i as u32 + 1))
             .collect(),
         corners: corners.to_vec(),
     }];
@@ -3986,6 +3984,28 @@ pub(crate) fn frustum(world: &mut World, angle: f64) -> (BodyId, [EdgeId; 2]) {
         .expect("a solid of revolution");
     world.remove_body(profile);
     name_all(world);
+    body
+}
+
+/// Half a cone about the y axis from the radius `from` at y = 0 to `to` at y = `height`, its cut in the plane z = 0 one
+/// face; with the two edges of the cut along the mantle, that at x > 0 first.
+pub(crate) fn half_cone(world: &mut World, (from, to): (f64, f64), height: f64) -> (BodyId, [EdgeId; 2]) {
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let corners = [p(0.0, 0.0), p(from, 0.0), p(to, height), p(0.0, height)];
+    let body = turned(world, &corners, PI);
+    let axis = edge_between(world, body, corners[0], corners[3]);
+    world.merge_faces_along(&[axis]);
+    name_all(world);
+    let edges = [1.0, -1.0].map(|side| edge_between(world, body, p(side * from, 0.0), p(side * to, height)));
+    (body, edges)
+}
+
+/// The frustum from radius 10 at y = 0 to 6 at y = 10 about the y axis (its profile in the plane z = 0), revolved by
+/// `angle` from that plane, a full turn or less; with the edges of its two rims, rings on a full turn and arcs from the
+/// end face at the profile to the one at `angle` otherwise.
+pub(crate) fn frustum(world: &mut World, angle: f64) -> (BodyId, [EdgeId; 2]) {
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let body = turned(world, &[p(0.0, 0.0), p(10.0, 0.0), p(6.0, 10.0), p(0.0, 10.0)], angle);
     let rim = |world: &World, y: f64| {
         world
             .body(body)
@@ -4015,36 +4035,7 @@ fn rounded_frustum_volume(angle: f64) -> f64 {
 /// pole at the corners of its range, which does not span a period.
 fn cone_sector(world: &mut World, size: f64) -> (BodyId, EdgeId) {
     let corners = [Vec3::ZERO, Vec3::new(size, 0.0, 0.0), Vec3::new(0.0, size, 0.0)];
-    let loops = [ProfileLoop {
-        segments: (0..3)
-            .map(|i| segment(corners[i], corners[(i + 1) % 3], i as u32 + 1))
-            .collect(),
-        corners: corners.to_vec(),
-    }];
-    let profile = sheet(world, &loops);
-    let body = world
-        .revolve(
-            profile,
-            &Line::new(Vec3::ZERO, Vec3::Y),
-            PI / 2.0,
-            Name::numbered(None, Token::Body, 2),
-            |w, cell| {
-                let feature = Name::numbered(None, Token::Revolve, 1);
-                match cell {
-                    SweepCell::Side(e, _) => Some(Name::created(
-                        feature,
-                        Token::Side,
-                        w.edge(e).name().into_iter().cloned().collect(),
-                    )),
-                    SweepCell::Cap(_, SweepEnd::Start) => Some(Name::created(feature, Token::Start, vec![])),
-                    SweepCell::Cap(_, SweepEnd::End) => Some(Name::created(feature, Token::End, vec![])),
-                    _ => None,
-                }
-            },
-        )
-        .expect("a solid of revolution");
-    world.remove_body(profile);
-    name_all(world);
+    let body = turned(world, &corners, PI / 2.0);
     let edge = edge_between(world, body, Vec3::ZERO, corners[2]);
     (body, edge)
 }
