@@ -60,8 +60,8 @@ fn identity_map() -> Frame2 {
 /// beside it, tangent along the vertical edge at (4, 0).
 fn slot_with_tangent_end(world: &mut World) -> (BodyId, FaceId, FaceId) {
     let body = extruded(world, 1, 0.0, &[slot()], 5.0);
-    let flat = facing(world, body, -Vec3::Y);
-    let end = facing(world, body, Vec3::X);
+    let flat = face_facing(world, body, -Vec3::Y);
+    let end = face_facing(world, body, Vec3::X);
     (body, flat, end)
 }
 
@@ -385,7 +385,7 @@ fn a_face_that_meets_new_neighbours_over_one_that_vanishes_is_changed() {
         face_facing(&world, body, Vec3::Y),
         face_facing(&world, body, -Vec3::X),
     );
-    let cut = facing(
+    let cut = face_facing(
         &world,
         body,
         Vec3::new(1.0, 1.0, 0.0).normalized().expect("a direction"),
