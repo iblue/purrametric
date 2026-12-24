@@ -646,7 +646,8 @@ fn role(role: Token, curve: &Name) -> DerivedKey {
 /// ([`Flattening::boundary_in_reach`]) as its Edge laid into the flat, keeping the Edge on its Face as its image
 /// ([`laid_from`]), the parts of one lane one chain ([`State::edge_sources`]), the points of its ends named after their
 /// Vertices; a Vertex, and an Edge that bounds the flat on both its sides, ranked where it lies at several places
-/// ([`ranked_by_place`]). An Edge among `turned` lies that many turns farther along ([`turned_in_reach`]).
+/// ([`ranked_by_place`]). An Edge among `turned` lies that many turns farther along ([`turned_in_reach`]). With the
+/// wholes of the Edges `in_use` that are in pieces now ([`State::imaged`]).
 ///
 /// # Errors
 /// [`ParameterError::FlatteningFails`] naming the Face of a curve of the boundary no kind of Curve holds and whose fit
@@ -660,6 +661,7 @@ pub(crate) fn boundary_derived(
     faces: &[FaceRef<'_>],
     flattening: &Flattening,
     turned: &[(Name, i32)],
+    in_use: &[SourceInUse],
 ) -> Result<Derived, FeatureError> {
     let mut sources: Vec<Source> = Vec::new();
     let boundary = flattening.boundary_in_reach();
@@ -690,8 +692,7 @@ pub(crate) fn boundary_derived(
         };
         sources.extend(state.edge_sources(edge, laid_from(&state.curve_on_face(lane, pcurve), laid)));
     }
-    ranked_by_place(&mut sources);
-    projection(sources, &Frame::WORLD).map_err(FeatureError::Parameter)
+    state.imaged_in_flat(sources, in_use)
 }
 
 /// The curve `curve` of a flat, whose parameter is scale · u + shift for the parameter u of the curve of a patch it is
@@ -1061,8 +1062,8 @@ impl State {
     /// What a derivation yields for the sketch `sketch` from the objects `hits` now, as [`State::derived`]: for one the
     /// sketch has already with the wholes of the curves the sketch uses that are in several pieces now
     /// ([`Derived::wholes`]), and in a Surface Sketch with what the sketch has of the objects on the turn nearest to
-    /// where the sketch has it ([`Sketch::turned_sources`]). An offset, which is made of the pieces as they meet, and a
-    /// sketch on Faces have no wholes.
+    /// where the sketch has it ([`Sketch::turned_sources`]). An offset, which is made of the pieces as they meet, has no
+    /// wholes.
     ///
     /// # Parameters
     /// - `kind`, `hits`: as for [`State::derived`].
@@ -1140,14 +1141,11 @@ impl State {
             yielded.offset(distance, &beside).map_err(FeatureError::Sketch)
         };
         if matches!(target, Target::Flat(_)) {
-            let laid = || -> Result<Derived, FeatureError> {
-                let mut sources = sources()?;
-                ranked_by_place(&mut sources);
-                projection(sources, &Frame::WORLD).map_err(FeatureError::Parameter)
-            };
             return match kind {
-                DerivationKind::Convert => laid(),
-                DerivationKind::Offset { distance, sides } => offset(laid()?, distance, sides),
+                DerivationKind::Convert => self.imaged_in_flat(sources()?, in_use),
+                DerivationKind::Offset { distance, sides } => {
+                    offset(self.imaged_in_flat(sources()?, &[])?, distance, sides)
+                }
                 DerivationKind::Intersection | DerivationKind::Silhouette => {
                     Err(FeatureError::Sketch(SketchError::PlanarOnly(None)))
                 }
@@ -1155,16 +1153,9 @@ impl State {
                 DerivationKind::Boundary => panic!("the boundary is yielded by the Faces of a Surface Sketch"),
             };
         }
-        // What `image` makes of the sources, and of each of their wholes.
-        let with_wholes = |sources: Vec<Source>, image: fn(Vec<Source>, &Frame) -> Result<Derived, ParameterError>| {
-            let wholes = wholes::wholes(&sources, in_use, |had, now| had.relate(now, self).relation);
-            let mut derived = image(sources, frame).map_err(FeatureError::Parameter)?;
-            derived.wholes = offered(wholes, space, |whole| image(vec![whole], frame));
-            Ok(derived)
-        };
         if space == SketchSpace::Spatial {
             return match kind {
-                DerivationKind::Convert => with_wholes(sources()?, in_space),
+                DerivationKind::Convert => self.imaged(sources()?, in_use, frame, in_space),
                 DerivationKind::Plane => self.fixed_planes(hits, frame),
                 DerivationKind::Boundary => panic!("the boundary is yielded by the Faces of a Surface Sketch"),
                 DerivationKind::Offset { .. } | DerivationKind::Intersection | DerivationKind::Silhouette => {
@@ -1173,19 +1164,52 @@ impl State {
             };
         }
         match kind {
-            DerivationKind::Convert => with_wholes(sources_with(true)?, projection),
+            DerivationKind::Convert => self.imaged(sources_with(true)?, in_use, frame, projection),
             DerivationKind::Offset { distance, sides } => {
                 let yielded = projection(sources_with(true)?, frame).map_err(FeatureError::Parameter)?;
                 offset(yielded, distance, sides)
             }
             DerivationKind::Intersection => crossings(&sources()?, frame).map_err(FeatureError::Parameter),
-            DerivationKind::Silhouette => with_wholes(
-                self.silhouettes(hits, frame).map_err(FeatureError::Parameter)?,
-                projection,
-            ),
+            DerivationKind::Silhouette => {
+                let sources = self.silhouettes(hits, frame).map_err(FeatureError::Parameter)?;
+                self.imaged(sources, in_use, frame, projection)
+            }
             DerivationKind::Plane => Err(FeatureError::Sketch(SketchError::SpatialOnly(self.name_of(hits[0])))),
             DerivationKind::Boundary => panic!("the boundary is yielded by the Faces of a Surface Sketch"),
         }
+    }
+
+    /// What `image` makes of the sources in the frame `frame` of a sketch, with what it makes of the wholes of the
+    /// objects `in_use` that are in several pieces among them ([`wholes::wholes`], [`Derived::wholes`]).
+    ///
+    /// # Errors
+    /// Those of `image` for the sources; a whole that has no image is left out.
+    ///
+    /// # Cost
+    /// That of `image`, and of [`wholes::wholes`].
+    fn imaged(
+        &self,
+        sources: Vec<Source>,
+        in_use: &[SourceInUse],
+        frame: &Frame,
+        image: fn(Vec<Source>, &Frame) -> Result<Derived, ParameterError>,
+    ) -> Result<Derived, FeatureError> {
+        let wholes = wholes::wholes(&sources, in_use, |had, now| had.relate(now, self).relation);
+        let mut derived = image(sources, frame).map_err(FeatureError::Parameter)?;
+        derived.wholes = offered(wholes, derived.space, |whole| image(vec![whole], frame));
+        Ok(derived)
+    }
+
+    /// What the sources laid into the flat of a Surface Sketch yield there, those of one key ranked by their places
+    /// ([`ranked_by_place`]), with the wholes of the objects `in_use` that are in several pieces among them
+    /// ([`State::imaged`]). The images of the pieces of one Edge lie on one curve of the flat where a line or a circle
+    /// is the image of the whole; those fitted each for itself have no whole.
+    ///
+    /// # Errors
+    /// Those of [`projection`].
+    fn imaged_in_flat(&self, mut sources: Vec<Source>, in_use: &[SourceInUse]) -> Result<Derived, FeatureError> {
+        ranked_by_place(&mut sources);
+        self.imaged(sources, in_use, &Frame::WORLD, projection)
     }
 
     /// The faces and regions among `hits` along the curves that `Convert` takes from them for a sketch in `frame`, in
@@ -1543,6 +1567,38 @@ impl State {
                 }))
             })
             .collect())
+    }
+
+    /// Those of `hits`, the objects one source of a derivation is now, that a sketch takes: in a plane and in space all,
+    /// on Faces the ones that lie on them. An Edge that was cut in pieces together with its Face so goes on in the
+    /// pieces at the Faces the sketch has. Where none lies on the Faces it is all of them, for the derivation to name
+    /// what lies elsewhere ([`State::derived`]).
+    ///
+    /// # Parameters
+    /// - `hits`: what the source resolves to.
+    /// - `faces`: the Faces of a Surface Sketch laid flat; none for a sketch in a plane or in space.
+    ///
+    /// # Returns
+    /// The objects in their order.
+    ///
+    /// # Cost
+    /// For several hits on Faces a name lookup per Face at an Edge or a Vertex.
+    pub fn taken_of(&self, hits: Vec<Located>, faces: Option<&SurfacePlacement>) -> Vec<Located> {
+        let Some(faces) = faces.filter(|_| hits.len() > 1) else {
+            return hits;
+        };
+        let world = self.world();
+        let has = |face: FaceRef<'_>| faces.patch_of(face.name(), face.surface()).is_some();
+        let bounds = |edge: EdgeRef<'_>| edge.lanes().any(|lane| has(lane.face()));
+        let lies_on_them = |hit: &Located| match *hit {
+            Located::Face(face) => has(world.face(face)),
+            Located::Edge(edge) => bounds(world.edge(edge)),
+            Located::Vertex(vertex) => world.vertex(vertex).edges().any(bounds),
+            // What a sketch or a curve is made of is told from its image.
+            _ => true,
+        };
+        let on_them: Vec<Located> = hits.iter().copied().filter(lies_on_them).collect();
+        if on_them.is_empty() { hits } else { on_them }
     }
 
     /// What an object offers a derivation laid into `target`: in space the objects of a sketch where it puts them

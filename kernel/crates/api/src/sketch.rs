@@ -857,7 +857,7 @@ fn yielded(
             .resolve(scope.input, Need::Many)
             .map_err(Refusal::Reference)?
             .hits;
-        hits.extend(found);
+        hits.extend(scope.input.taken_of(found, scope.faces));
     }
     scope
         .input

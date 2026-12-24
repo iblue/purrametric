@@ -68,7 +68,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::SmoothNeighbours;
 use pm_oriented_geometry::prelude::*;
-use pm_sketch::{CurveOnFaces, Derived, FacesLaidFlat, PointPlace, Sketch, SurfacePlace};
+use pm_sketch::{CurveOnFaces, Derived, DerivedKey, FacesLaidFlat, PointPlace, Sketch, SourceInUse, SurfacePlace};
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, Facing, GenusError, LaneId, LaneRef, World};
 
 use crate::derive::boundary_derived;
@@ -312,7 +312,7 @@ impl SurfacePlacement {
             FlatteningError::OriginBeyondApex => FeatureError::Reference(reference, ReferenceError::Lost),
         })?;
         let frame = origin_frame(refs[origin_patch], origin_uv);
-        let boundary = boundary_derived(state, &refs, &flattening, &[])?;
+        let boundary = boundary_derived(state, &refs, &flattening, &[], &[])?;
         Ok(SurfacePlacement {
             flattening,
             faces: placed.into_iter().map(|(_, p)| p).collect(),
@@ -407,7 +407,8 @@ impl SurfacePlacement {
     }
 
     /// What the boundary derivation of the sketch `sketch` yields now: as [`SurfacePlacement::boundary`], every Edge
-    /// the sketch has on the turn nearest to where the sketch has it ([`Sketch::turned_sources`]).
+    /// the sketch has on the turn nearest to where the sketch has it ([`Sketch::turned_sources`]), with the wholes of
+    /// the Edges the sketch uses that are in several pieces now ([`Derived::wholes`]).
     ///
     /// # Parameters
     /// - `sketch`: the sketch as it was solved last.
@@ -420,11 +421,21 @@ impl SurfacePlacement {
     /// The Faces of this placement live in `state` ([`SurfacePlacement::new`]).
     ///
     /// # Cost
-    /// A clone of the boundary; where an Edge lies on another turn, a name lookup per Face and the boundary derived
-    /// again.
+    /// A clone of the boundary; where an Edge lies on another turn or one that is used is not there under its name, a
+    /// name lookup per Face and the boundary derived again.
     pub(crate) fn boundary_for(&self, sketch: &Sketch, state: &State) -> Result<Derived, FeatureError> {
         let turned = sketch.turned_sources(sketch.boundary(), &self.boundary, &self.flattening.turns(), state);
-        if turned.is_empty() {
+        let in_use = sketch.boundary().map_or(Vec::new(), |id| sketch.sources_in_use(id));
+        // An Edge in one piece under its name, one the sketch knows in several, or a Vertex.
+        let is_there = |used: &SourceInUse| {
+            let is_of_it = |key: &DerivedKey| matches!(&key.sources[..], [source] if *source == used.name);
+            match self.boundary.entities.iter().filter(|e| is_of_it(&e.key)).count() {
+                0 => self.boundary.points.iter().any(|p| is_of_it(&p.key)),
+                1 => true,
+                _ => used.ranked,
+            }
+        };
+        if turned.is_empty() && in_use.iter().all(is_there) {
             return Ok(self.boundary.clone());
         }
         let faces: Vec<FaceRef<'_>> = self
@@ -435,7 +446,7 @@ impl SurfacePlacement {
                 _ => panic!("the Faces of a placement live in the state it was made in"),
             })
             .collect();
-        boundary_derived(state, &faces, &self.flattening, &turned)
+        boundary_derived(state, &faces, &self.flattening, &turned, &in_use)
     }
 
     /// The image of the point `p` of the flat on the Faces, their Edges included: the point of the Surface over its

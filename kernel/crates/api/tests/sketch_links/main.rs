@@ -47,17 +47,19 @@ mod whole;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
+use pm_features::{FeatureError, SurfacePlacement};
 use pm_geometry::Frame;
 use pm_naming::Name;
 use pm_numerics::{Vec2, Vec3};
-use pm_sketch::{ContentPoint, SketchContent};
+use pm_sketch::{ContentPoint, Sketch, SketchContent};
 
 use bench::{Bench, FOUND, has_face_in, pt, said};
 use derived::DERIVED_LINKS;
 use event::{EVENTS, Event};
 use link::{Check, LINKS, Link, Target, View};
-use on_faces::{cone, slotted_column, three_walls};
+use on_faces::{cone, slotted_column, three_walls, wall};
 use scene::{Model, Place, SPACE, Scene, Source, block, curved_block, cut_column, cylinder, round_corner};
 use shape::{Image, Shape};
 use space::SPACE_LINKS;
@@ -77,10 +79,20 @@ struct Linked {
 impl Linked {
     /// The frame the plane of the sketch gives it now, also where the sketch fails.
     fn frame(&self) -> Frame {
+        *self.placed().expect("the plane is there").0.frame()
+    }
+
+    /// The names of the Faces the sketch lies on now, also where it fails; none for one in a plane.
+    fn faces(&self) -> Vec<Name> {
+        let faces = self.placed().ok().and_then(|(_, faces)| faces);
+        faces.map_or(Vec::new(), |on| on.faces().iter().map(|f| f.name.clone()).collect())
+    }
+
+    /// The sketch where its feature puts it now.
+    fn placed(&self) -> Result<(Sketch, Option<Arc<SurfacePlacement>>), FeatureError> {
         let bench = &self.model.bench;
         let feature = &bench.part.features()[bench.at(&self.sketch)];
-        let placed = feature.edited_sketch_placed(bench.input(&self.sketch));
-        *placed.expect("the plane is there").0.frame()
+        feature.edited_sketch_placed(bench.input(&self.sketch))
     }
 }
 
@@ -311,16 +323,19 @@ struct Made<'a> {
     link: &'a Link,
 }
 
-/// What a link holds on in the model as it is now: the object, or what is left of it. None where nothing it holds on is
-/// left: the object, the plane of the sketch, the vertex it was drawn onto, or an image it fits.
+/// What a link holds on in the model as it is now: the object, or what is left of it, on the Faces of a sketch on
+/// Faces. None where nothing it holds on is left: the object, the plane of the sketch, the vertex it was drawn onto (on
+/// Faces the end of the curve, which goes on with the curve), or an image it fits.
 fn left(made: Made<'_>, bench: &Bench, linked: &Linked, frame: &Frame) -> Option<Shape> {
     let input = bench.part.state_before(bench.at(&linked.sketch))?;
+    let faces = linked.faces();
     let now = |shape: Shape| match made.source.drawn {
         true => shape.drawn_in(input),
-        false => shape.in_model(input),
+        false => shape.in_model(input, &faces),
     };
     let was = (made.source.shape)(input, made.scene.start);
-    if (made.place.on_face && !has_face_in(input, frame)) || (made.link.on_end && now(was.start()).is_none()) {
+    let is_end_gone = made.link.on_end && faces.is_empty() && now(was.start()).is_none();
+    if (made.place.on_face && !has_face_in(input, frame)) || is_end_gone {
         return None;
     }
     let shape = now(was)?;
@@ -361,18 +376,18 @@ fn happens(event: &Event, made: Made<'_>, linked: &mut Linked, is_edited: bool) 
     found.err()
 }
 
-/// Links a sketch in the planes of the block `of` takes to every object by every link, and runs every event.
-fn holds_through_the_events(of: impl Fn(&Place) -> bool) {
-    let scene = block();
+/// Links a sketch in the places of the block `scene` that `of` takes to every object by every link, and runs every
+/// event.
+fn holds_through_the_events(scene: &Scene, of: impl Fn(&Place) -> bool) {
     let (mut count, mut wrong) = (0, BTreeMap::<String, Vec<String>>::new());
     for place in scene.places.iter().filter(|place| of(place)) {
         for source in &scene.sources {
             for link in links(place) {
-                let Some(Ok(linked)) = linked(&scene, place, source, link) else {
+                let Some(Ok(linked)) = linked(scene, place, source, link) else {
                     continue;
                 };
                 let made = Made {
-                    scene: &scene,
+                    scene,
                     place,
                     source,
                     link,
@@ -399,12 +414,17 @@ fn is_base(place: &Place) -> bool {
 
 #[test]
 fn every_link_to_a_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise() {
-    holds_through_the_events(is_base);
+    holds_through_the_events(&block(), is_base);
 }
 
 #[test]
 fn every_link_from_a_plane_at_the_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise() {
-    holds_through_the_events(|place| !is_base(place));
+    holds_through_the_events(&block(), |place| !is_base(place));
+}
+
+#[test]
+fn every_link_on_a_wall_of_the_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise() {
+    holds_through_the_events(&wall(), |_| true);
 }
 
 #[test]

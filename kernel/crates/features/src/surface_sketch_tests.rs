@@ -10,7 +10,7 @@ use pm_geometry::{Curve, CurveEval, Line, SurfaceEval};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_sketch::{DerivationKind, EntityGeometry, LineEntity, Sketch, SketchEdit, SketchError, SurfacePlace};
-use pm_topology::FaceId;
+use pm_topology::{EdgeId, FaceId};
 
 use pm_oriented_geometry::prelude::*;
 
@@ -527,6 +527,52 @@ pub(crate) fn beyond_the_sketch() -> Vec<BeyondTheSketch> {
         along_joins: 3,
     });
     cases
+}
+
+#[test]
+fn of_the_pieces_of_a_source_a_sketch_on_faces_takes_those_on_its_faces() {
+    // Two walls of a prism on an L of two lines and their opposites: the sketch lies on the first alone.
+    let corners = [(0.0, 0.0), (6.0, 0.0), (6.0, 5.0), (0.0, 5.0)];
+    let (part, at, walls) = wall(&corners, &[&[0, 1], &[1, 2], &[2, 3], &[3, 0]]);
+    let input = part.state_after(at).expect("computed");
+    let faces = resolve_faces(&walls, input).expect("resolved");
+    let origin = middle_of(&part, at, &walls[0], 0);
+    let placement = SurfacePlacement::new(input, &faces[..1], &origin).expect("a plane lies flat");
+    let world = input.world();
+    let bounds = |id: EdgeId, face: FaceId| world.edge(id).lanes().any(|lane| lane.face().id() == face);
+    let edges = |on: bool| -> Vec<Located> {
+        let of_all = world.edges().iter().map(|(id, _)| id);
+        of_all
+            .filter(|&id| bounds(id, faces[0][0]) == on)
+            .map(Located::Edge)
+            .collect()
+    };
+    let (here, elsewhere) = (edges(true), edges(false));
+    assert_eq!((here.len(), elsewhere.len()), (4, 8));
+    let mixed = vec![elsewhere[0], here[0], elsewhere[1], here[1]];
+    assert_eq!(input.taken_of(mixed.clone(), Some(&placement)), [here[0], here[1]]);
+    // Everything where nothing lies there, for one object, and in a plane.
+    assert_eq!(input.taken_of(elsewhere.clone(), Some(&placement)), elsewhere);
+    assert_eq!(input.taken_of(vec![elsewhere[0]], Some(&placement)), [elsewhere[0]]);
+    assert_eq!(input.taken_of(mixed.clone(), None), mixed);
+    // Faces and Vertices likewise.
+    let of_two = |hits: [Located; 2]| input.taken_of(hits.to_vec(), Some(&placement));
+    let [first, second] = [faces[0][0], faces[1][0]].map(Located::Face);
+    assert_eq!(of_two([second, first]), [first]);
+    let ends = |edge: Located| match edge {
+        Located::Edge(edge) => Located::Vertex(world.edge(edge).start().expect("a vertex").id()),
+        other => panic!("an Edge, not {other:?}"),
+    };
+    let is_off = |&edge: &Located| match ends(edge) {
+        Located::Vertex(v) => !world.vertex(v).edges().any(|e| bounds(e.id(), faces[0][0])),
+        _ => false,
+    };
+    let off = elsewhere
+        .iter()
+        .copied()
+        .find(is_off)
+        .expect("an Edge that starts beside the wall");
+    assert_eq!(of_two([ends(off), ends(here[0])]), [ends(here[0])]);
 }
 
 /// The middle of the join of the sphere and the torus of [`sphere_and_torus`] in the flat of a Surface Sketch on both

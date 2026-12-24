@@ -3,6 +3,7 @@
 //! off onto the tangent plane at the origin of the sketch: a cylinder and the walls of a prism by their lengths along
 //! the outline, a cone about its tip.
 
+use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_features::prelude::*;
@@ -11,11 +12,12 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, Frame};
 use pm_naming::{Name, Reference};
 use pm_numerics::{Box2, Vec2, Vec3, asin, cos, sin, tan};
+use pm_sketch::SketchPoint;
 
-use crate::bench::{Bench, FOUND, Ground, edge, rectangle, vertex};
-use crate::scene::{Model, Place, Scene, Source, round_corner, round_sketch};
+use crate::bench::{Bench, FOUND, Ground, edge, rectangle, said, vertex};
+use crate::scene::{Model, Place, Scene, Source, block, round_corner, round_sketch};
 use crate::shape::{Shape, segment};
-use crate::{holds_by_the_links, holds_through_the_steps, linked, links};
+use crate::{holds_by_the_links, holds_through_the_steps, linked, links, measure, report};
 
 /// The height of the origin of the sketches above the Top plane, in mm.
 pub const LEVEL: f64 = 4.0;
@@ -280,6 +282,28 @@ pub fn drafted(bench: &mut Bench, extrude: &Name, draft: Option<Draft>) {
         .replace(at, Feature::Extrude(feature.with_drafts(draft, None)));
 }
 
+/// The block with a sketch on its wall on the right as a Face, whose flat is its plane, and what lies on that wall. The
+/// origin lies where the slot that splits the edges on the right leaves nothing of the wall.
+pub fn wall() -> Scene {
+    let block = block();
+    let of_the_wall = ["vertex on top", "vertex below", "edge along y below", "upright edge"];
+    Scene {
+        name: "wall of the block",
+        places: vec![Place {
+            name: "the wall",
+            on_face: true,
+            lay: |m, n| {
+                let origin = Vec3::new(n[0], ALONG, LEVEL);
+                Ground::Faces(vec![face_at(m.bench.part.current(), origin)], origin)
+            },
+        }],
+        sources: (block.sources.into_iter())
+            .filter(|source| of_the_wall.contains(&source.name))
+            .collect(),
+        ..block
+    }
+}
+
 /// The three walls at the round corner of the block, joined smoothly: the sketch has its origin on the first, the one
 /// on the right.
 pub fn three_walls() -> Scene {
@@ -397,7 +421,145 @@ fn a_circle_about_the_tip_of_a_cone_overlaps_itself() {
     }
 }
 
+/// The link that chamfers two lines at a vertex. A corner of the wall is an end of two sides of its boundary as well,
+/// and a chamfer takes a corner of two curves only.
+const AT_A_CORNER: &str = "chamfered at";
+
+#[test]
+fn every_link_on_a_wall_of_a_block_holds_while_it_changes_its_sizes() {
+    holds_by_the_links(&wall(), |link| link.name != AT_A_CORNER);
+}
+
 #[test]
 fn every_link_on_three_walls_holds_while_they_change_their_sizes() {
     holds_through_the_steps(&three_walls());
+}
+
+/// Half the side of a notch, in mm.
+const NOTCH: f64 = 1.0;
+
+/// Cuts a notch into a round body at each of the places, from a height up to another one, before the features from the
+/// one at `before` on.
+fn notched(model: &mut Model, before: usize, places: &[Vec3], [from, to]: [f64; 2]) -> Result<(), String> {
+    let cut = |bench: &mut Bench| {
+        for place in places {
+            let level = bench.plane(Vec3::Z * from, Vec3::Z).1;
+            let sketch = bench.sketch_on(level);
+            let middle = bench.solved(&sketch).frame().local(*place).xy();
+            let half = Vec2::new(NOTCH, NOTCH);
+            bench.edited(&sketch, &rectangle(middle - half, half * 2.0));
+            let body = bench.body();
+            let up = EndCondition::Blind(to - from);
+            bench.extrude(&sketch, up, ToolOperation::Remove(vec![body]));
+            bench.update().expect("a notch");
+        }
+    };
+    let regenerated = model.bench.upstream(before, cut);
+    regenerated.map_err(|e| said(&e.error))
+}
+
+/// A link to an arc of the rim on top of the slotted column beside its slot holds on the whole arc where a notch is cut
+/// into it, also into the arc that lies across the end of the turn.
+fn holds_on_a_notched_arc<const K: usize>() {
+    /// The angles of the arc on the side of the slot away from the start of the seam: it runs across the seam where the
+    /// plane at the slot does, and across the end of the turn of the second origin.
+    fn arc(n: &[f64]) -> [f64; 2] {
+        let [near, far] = across(n, SLOT_SIDES[0]);
+        [far, near + TAU]
+    }
+    let mut scene = slotted_column::<K>();
+    scene.sources.retain(|source| source.name == "rim beside the slot");
+    scene.sources.push(Source {
+        name: "rim on the other side of the slot",
+        find: |s, n| {
+            let [from, to] = arc(n);
+            let start = vertex(s, on_column(n, from, n[3]));
+            (edge(s, on_column(n, (from + to) / 2.0, n[3])), Some(start))
+        },
+        shape: |_, n| rolled::<K>(n, |n| arc(n).map(|angle| (angle, n[3]))),
+        drawn: false,
+    });
+    let (mut count, mut wrong) = (0, BTreeMap::new());
+    let place = &scene.places[0];
+    // Where the notches are, as shares of the arc.
+    for shares in [&[0.5][..], &[0.3], &[0.8], &[0.25, 0.7]] {
+        for source in &scene.sources {
+            let ends = match source.name {
+                "rim beside the slot" => across(&COLUMN, SLOT_SIDES[1]),
+                _ => arc(&COLUMN),
+            };
+            let places: Vec<Vec3> = (shares.iter())
+                .map(|share| on_column(&COLUMN, ends[0] + (ends[1] - ends[0]) * share, 0.0))
+                .collect();
+            for link in links(place) {
+                let Some(Ok(mut linked)) = linked(&scene, place, source, link) else {
+                    continue;
+                };
+                count += 1;
+                let shape = (source.shape)(linked.model.bench.input(&linked.sketch), &COLUMN);
+                let before = linked.model.bench.at(&linked.sketch);
+                let found = notched(&mut linked.model, before, &places, [LEVEL + 2.0, SLOT[1]])
+                    .and_then(|()| measure(&linked.model.bench, &linked, shape));
+                if let Err(e) = found {
+                    wrong.insert(format!("{shares:?} | {} | {}", source.name, link.name), vec![e]);
+                }
+            }
+        }
+    }
+    report(count, &wrong);
+}
+
+#[test]
+fn every_link_to_an_arc_of_a_mantle_holds_on_the_whole_of_it_where_it_is_notched() {
+    holds_on_a_notched_arc::<0>();
+}
+
+#[test]
+fn every_link_to_an_arc_across_the_end_of_the_turn_holds_on_the_whole_of_it_where_it_is_notched() {
+    holds_on_a_notched_arc::<1>();
+}
+
+#[test]
+fn the_rim_of_a_cone_in_two_pieces_is_whole_from_one_notch_around_to_it() {
+    // The rim has no ends before; afterwards it runs from one of the notches around to it, and its middle lies
+    // opposite that notch. The gap at the tip of the flat is wider than the notches and no part of the rim.
+    let scene = cone();
+    let link = links(&scene.places[0])
+        .find(|link| link.name == "midpoint")
+        .expect("the link");
+    let source = &scene.sources[0];
+    for angles in [[1.0, 3.5], [2.0, 4.0], [0.5, 5.5], [2.8, 5.0]] {
+        let mut linked = linked(&scene, &scene.places[0], source, link)
+            .expect("it fits")
+            .expect("it holds");
+        let places = angles.map(|angle| on_column(scene.start, angle, 0.0));
+        let before = linked.model.bench.at(&linked.sketch);
+        let cut = notched(&mut linked.model, before, &places, [0.0, 2.0]);
+        cut.unwrap_or_else(|e| panic!("notches at {angles:?}: {e}"));
+        let entry = linked
+            .model
+            .bench
+            .part
+            .current()
+            .sketch(&linked.sketch)
+            .expect("solved");
+        let is_free = |p: &&SketchPoint| !p.is_taken() && p.name.to_text().contains("Point");
+        let middle = (entry.sketch.points().map(|(_, p)| p))
+            .find(is_free)
+            .expect("the point of the user");
+        let there = entry
+            .place()
+            .point_in_space(middle.position)
+            .expect("it lies on the mantle");
+        let out = (there - Vec3::new(scene.start[0], scene.start[1], there.z))
+            .normalized()
+            .expect("off the axis");
+        // A notch along the axes reaches from its angle farther to the one side than to the other, by less than its half.
+        let near = NOTCH / scene.start[2];
+        let is_opposite = |angle: &f64| out.dist(Vec3::new(-cos(*angle), -sin(*angle), 0.0)) < near;
+        assert!(
+            angles.iter().any(is_opposite),
+            "notches at {angles:?}: the middle lies at {there:?}"
+        );
+    }
 }

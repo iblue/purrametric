@@ -160,6 +160,7 @@ So a curve drawn across a smooth Edge continues on the next Face, tangent on the
 | planar Faces among them | as every other developable Face; a set of planar Faces alone is a valid Surface Sketch, although the UI offers Surface Sketch only on Faces that are not planar |
 | a Face of the set lost upstream | `FeatureError::Reference` |
 | a Face of the set split upstream | all of its pieces belong to the set: they are joined along the split, which lies on one Surface and is smooth |
+| a Face of the set that a cut upstream parts in two that no longer touch | the sketch goes on, on the part that keeps the name of the Face; the other is a new Face to the naming. An Edge in pieces on both goes on in those on the part the sketch has; what lies on the other part alone is refused with its name (`NotOnFaces`) |
 
 ### 4. Holes and bands: where the sketch goes around
 

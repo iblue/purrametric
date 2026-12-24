@@ -168,7 +168,7 @@ fn what_hangs_on_the_outline_and_on_the_offset_of_a_face_stays_where_the_face_is
             for event in EVENTS {
                 count += 1;
                 let (input, place) = hung.after(event.run);
-                let left: Vec<Shape> = on.iter().filter_map(|shape| shape.in_model(&input)).collect();
+                let left: Vec<Shape> = on.iter().filter_map(|shape| shape.in_model(&input, &[])).collect();
                 // What is hung on a corner goes with the corner, whatever becomes of the edges there.
                 let corners = |shapes: &mut dyn Iterator<Item = &Shape>| {
                     shapes.filter(|shape| matches!(shape, Shape::Point(_))).count()

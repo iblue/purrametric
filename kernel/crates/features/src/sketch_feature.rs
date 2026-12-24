@@ -348,7 +348,7 @@ pub(crate) fn solved_entry(
 /// What every live derivation of `sketch` yields now from the input of `ctx`, in the plane of `frame`, in the order of
 /// [`Sketch::live_derivations`], with the wholes of what the sketch uses that is in pieces now, and what it has on
 /// Faces on the turn it has it on ([`State::derived_for`]); the boundary from the Faces `faces`. The sources are the
-/// references of the feature from `first` on.
+/// references of the feature from `first` on, of one in pieces those on the Faces ([`State::taken_of`]).
 fn derive(
     ctx: &mut Regeneration<'_>,
     sketch: &Sketch,
@@ -369,7 +369,8 @@ fn derive(
             if !derivation.kind.accepts(source.kind()) {
                 return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
             }
-            hits.extend(ctx.resolve(index, source.kind(), Need::Many)?.hits);
+            let found = ctx.resolve(index, source.kind(), Need::Many)?.hits;
+            hits.extend(ctx.input().taken_of(found, faces));
             index += 1;
         }
         derived.push(
