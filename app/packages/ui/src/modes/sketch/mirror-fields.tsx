@@ -4,7 +4,8 @@ import type { NameId } from '@purrametric/protocol';
 
 import { useTranslate, useUi, useUiContext } from '../../context';
 import { Icon } from '../../icons';
-import { mirrorPicks, mirrorSources } from './mirror-tool';
+import { mirrorPicks } from './mirror-tool';
+import { imageSources } from './picks';
 import type { SketchLookup } from './sketch-model';
 
 /** Properties of the fields of the mirror tool. */
@@ -20,7 +21,7 @@ export function MirrorFields({ lookup, selection }: MirrorFieldsProps) {
   const chosen = useUi((state) => state.mirrorPicks);
   const picks = mirrorPicks(chosen, selection, lookup);
   const next = picks === 'line' ? 'sources' : 'line';
-  const none = mirrorSources(selection, lookup).length === 0;
+  const none = imageSources(selection, lookup).length === 0;
   return (
     <>
       <div className="pm-note" role="status">

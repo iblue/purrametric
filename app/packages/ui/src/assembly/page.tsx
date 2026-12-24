@@ -49,7 +49,8 @@ import {
   Section,
   WholeNumberField,
 } from '../features/fields';
-import { MIN_INSTANCES, SkipList, WorldAxisField } from '../features/pattern';
+import { SkipList, WorldAxisField } from '../features/pattern';
+import { MIN_INSTANCES } from '../features/pattern-instances';
 import { formatNumber, type Locale, type MessageKey, type Translate } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import type { ModeConfirmation, ModePageProps } from '../modes/mode';

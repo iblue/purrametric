@@ -1,6 +1,6 @@
 // The page of the feature settings while a sketch is open: its status, the hint of the active tool, the selection with
 // the relations it allows, the derivations and constraints of the selection, and the commands that close the sketch;
-// or the page of a value a command of the sketch asks for (e.g. the distance of Offset Entities).
+// or the page of a pattern of the sketch, or of a value a command of it asks for (e.g. the distance of Offset Entities).
 import type { NameId } from '@purrametric/protocol';
 import { named, sketchStatus, viewObjects } from '@purrametric/store';
 
@@ -21,6 +21,8 @@ import { existingOffsetDraft, OFFSET_PAGE } from './dimensions';
 import { ChamferFields } from './chamfer-fields';
 import { constraintLabel } from './labels';
 import { MirrorFields } from './mirror-fields';
+import { PatternList, PatternPage } from './pattern-page';
+import { patternOnPage } from './pattern-tool';
 import { constrainedNames, lookupSketch, selectedText } from './sketch-model';
 import { SelectedTextFields, TextDraftFields } from './text-section';
 import { DRAWING_TOOLS } from './tool-registry';
@@ -251,6 +253,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
           </ul>
         </Section>
       )}
+      <PatternList sketch={sketch} lookup={lookup} selection={state.selection} />
       {constraintsOfSelection.length > 0 && (
         <Section title="sketch.constraints" icon="horizontal">
           <ul className="pm-list">
@@ -320,11 +323,15 @@ function ValuePage({ editing, command }: { readonly editing: DimensionEditing; r
   );
 }
 
-/** The page of the open sketch, or of the value a command of it asks for. */
+/** The page of the open sketch, or of the pattern or the value a command of it asks for. */
 export function SketchColumn({ confirmation }: ModePageProps) {
   const editing = useUi((state) => state.dimension);
+  const pattern = useUi(patternOnPage);
   if (confirmation === null) {
     return null;
+  }
+  if (pattern !== null) {
+    return <PatternPage draft={pattern} />;
   }
   if (editing?.place.kind !== 'page') {
     return <SketchPage confirmation={confirmation} />;

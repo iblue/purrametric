@@ -15,6 +15,7 @@ import {
   placementOps,
 } from './dimensions';
 import { offTurn } from './flat';
+import { patternMadeOf } from './pattern-draft';
 import {
   canBeCutBack,
   curveEnds,
@@ -160,6 +161,12 @@ function editOffset(entity: NameId, lookup: SketchLookup): ToolEffect | null {
   return draft ? { type: 'dimension', draft, place: OFFSET_PAGE } : null;
 }
 
+/** The effect that opens the page of the pattern an entity is an instance or a step of, or none for any other. */
+function editPattern(entity: NameId, lookup: SketchLookup): ToolEffect | null {
+  const pattern = patternMadeOf(entity, lookup);
+  return pattern === null ? null : { type: 'editPattern', pattern };
+}
+
 /** The batch that places a dimension's label at a position of the sketch, or none for a constraint of no dimension. */
 function moveLabel(constraint: NameId, label: SketchPosition, lookup: SketchLookup): ToolEffect | null {
   const anchor = lookup.constraint(constraint)?.dimension?.anchor;
@@ -175,7 +182,8 @@ function moveLabel(constraint: NameId, label: SketchPosition, lookup: SketchLook
  * Selects points, entities and constraints (their labels) and objects of the model before the sketch, extends the
  * selection with a modifier, and drags: a point (the kernel solves the sketch with the point pulled towards the
  * pointer), an entity (a line moves with the pointer, a circle or arc takes the radius out to it), or a dimension's
- * label (placed where it is let go). A double click on a dimension's label edits its value.
+ * label (placed where it is let go). A double click on a dimension's label edits its value, one on an entity what it
+ * belongs to: the pattern of an instance or of a step, the string of a text, the distance of an offset.
  */
 export const SELECT_TOOL: SketchTool<SelectState> = {
   id: 'select',
@@ -249,7 +257,9 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
           hit?.kind === 'label'
             ? editDimension(hit.constraint, context.lookup, screen)
             : hit?.kind === 'curve'
-              ? (editText(hit.name, context.lookup) ?? editOffset(hit.name, context.lookup))
+              ? (editPattern(hit.name, context.lookup) ??
+                editText(hit.name, context.lookup) ??
+                editOffset(hit.name, context.lookup))
               : null;
         return { state: RELEASED, effects: effect ? [effect] : [] };
       }

@@ -240,6 +240,21 @@ describe('the codes of the mirror of a sketch', () => {
   });
 });
 
+describe('the codes of the patterns of a sketch', () => {
+  it('have a text in both languages', () => {
+    const codes = ['NotRepeatable', 'InstanceCount', 'SkipSeed', 'PatternOfItself', 'FollowsSeed', 'StepOfPattern'];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.Sketch.${code}`)]).toEqual([
+          locale,
+          code,
+          true,
+        ]);
+      }
+    }
+  });
+});
+
 describe('the codes of a chamfer', () => {
   it('have a text in both languages', () => {
     const codes = [

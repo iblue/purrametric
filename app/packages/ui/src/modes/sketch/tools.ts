@@ -3,7 +3,7 @@
 // call the store or the viewer, so that they are tested by feeding events. Everything one gesture creates (a
 // rectangle with its constraints, a line with the relations its snaps implied) is one batch, one step of the
 // sketch's history.
-import type { ContinuityLevel, NameId, Revived, SketchView } from '@purrametric/protocol';
+import type { ContinuityLevel, InstanceIndex, NameId, Revived, SketchView } from '@purrametric/protocol';
 import { named, type Op, type Ref, type SketchBatch, type SketchPosition, turned } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
@@ -12,6 +12,7 @@ import type { DimensionGeometry } from './dimension-geometry';
 import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
 import type { OutsideCurves } from './guides';
 import type { MirrorPicks } from './mirror-tool';
+import type { PatternDraft } from './pattern-draft';
 import { type OpConstraint, type Seen, type SketchLookup, SPANNING_DEGREE } from './sketch-model';
 import {
   type Excluded,
@@ -48,7 +49,9 @@ export type SketchToolId =
   | 'fillet'
   | 'chamfer'
   | 'bridge'
-  | 'mirror';
+  | 'mirror'
+  | 'linearPattern'
+  | 'circularPattern';
 
 /**
  * What a line being drawn starts on: an existing point, if it starts at one, and the curves its start lies on, each as
@@ -67,6 +70,11 @@ export interface ToolInput {
   readonly position: SketchPosition | null;
   /** What lies under the pointer. */
   readonly hit: SketchHit | null;
+  /**
+   * The instance of the pattern whose page is open whose marker is under the pointer, in front of `hit`; none if not
+   * given.
+   */
+  readonly instance?: Revived<InstanceIndex> | null;
   readonly screen: ScreenPoint;
   /** Whether the selection is extended (Ctrl, Shift or Cmd held). */
   readonly toggle: boolean;
@@ -115,6 +123,10 @@ export type ToolEffect =
   | { readonly type: 'editText'; readonly text: NameId }
   /** Let the clicks of the mirror tool pick the entities to mirror, or the line. */
   | { readonly type: 'mirrorPicks'; readonly picks: MirrorPicks }
+  /** The pattern the tool holds from now on, and the field of its page that takes the clicks, or none. */
+  | { readonly type: 'pattern'; readonly draft: PatternDraft; readonly field: string | null }
+  /** Open the page of a pattern of the sketch. */
+  | { readonly type: 'editPattern'; readonly pattern: NameId }
   /** Leave the tool for the selection. */
   | { readonly type: 'exitTool' };
 
@@ -191,6 +203,12 @@ export interface ToolContext {
   readonly bridgeEnds: readonly [BridgeEndOptions, BridgeEndOptions];
   /** What a click of the mirror tool was chosen to pick (see `mirrorPicks`). */
   readonly mirrorPicks: MirrorPicks;
+  /** The pattern the tool of the patterns was chosen for, to change it; none for a new one. */
+  readonly editedPattern: NameId | null;
+  /** The pattern the tool of the patterns holds, as its events and its page left it; none without one. */
+  readonly pattern: PatternDraft | null;
+  /** The field of the page of that pattern that takes the clicks, or none. */
+  readonly activeField: string | null;
   /** The selected objects. */
   readonly selection: readonly NameId[];
   readonly lookup: SketchLookup;
@@ -241,6 +259,11 @@ export interface SketchTool<S> {
   handle(state: S, event: ToolEvent, context: ToolContext): ToolStep<S>;
   /** The batch a click at `cursor` would send, for the kernel to preview; none if the click would send none. */
   draft?(state: S, cursor: Snap, context: ToolContext): SketchBatch | null;
+  /**
+   * The operations the tool holds ready wherever the pointer is, for the kernel to preview: what its page describes and
+   * Enter makes; none if there are none, or if not given.
+   */
+  pending?(context: ToolContext): readonly Op[] | null;
   /** What to draw for a state, with the pointer at `cursor`. */
   preview(state: S, cursor: Snap | null): ToolPreview;
   /** The position the tool draws from, for aligning the pointer with it, or none. */
@@ -281,8 +304,11 @@ export interface ToolInstance {
   /** See `SketchTool.begin`; to be called once, before the first event. */
   begin(context: ToolContext): readonly ToolEffect[];
   handle(event: ToolEvent, context: ToolContext): readonly ToolEffect[];
-  /** The operations a click at `cursor` would send, or none. */
-  draft(cursor: Snap, context: ToolContext): readonly Op[] | null;
+  /**
+   * The operations to preview: those the tool holds ready (see `SketchTool.pending`), else those a click at `cursor`
+   * would send; none without either.
+   */
+  draft(cursor: Snap | null, context: ToolContext): readonly Op[] | null;
   preview(cursor: Snap | null): ToolPreview;
   anchor(): SketchPosition | null;
   held(lookup: SketchLookup): SketchPosition | null;
@@ -321,7 +347,8 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
       state = step.state;
       return step.effects;
     },
-    draft: (cursor, context) => tool.draft?.(state, cursor, context)?.ops ?? null,
+    draft: (cursor, context) =>
+      tool.pending?.(context) ?? (cursor && (tool.draft?.(state, cursor, context)?.ops ?? null)),
     preview: (cursor) => tool.preview(state, cursor),
     anchor: () => tool.anchor(state),
     held: (lookup) => tool.held?.(state, lookup) ?? null,

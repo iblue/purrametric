@@ -27,14 +27,17 @@ import { translate } from '../../i18n/i18n';
 import { shadowsShown } from '../../ui-store';
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
 import { PRIMARY_BUTTON } from '../controller';
+import { KNOB_HIT_PX } from '../knob';
 import type { PlaneBounds } from './grid';
 import { dimensionPlane } from './dimension-geometry';
 import { nearestTurn, onTurn, turnsShown } from './flat';
 import { directionsAt, directionsOf, directionsOn, nearestLines, type OutsideCurves, pathsOf } from './guides';
 import { sketchLabels } from './labels';
 import { paintSketch } from './painter';
+import { instanceMarks, patternPicks, revisedPattern } from './pattern-draft';
+import { isPatternTool, openingPattern, patternOnPage } from './pattern-tool';
 import { type SketchDrawing, wrappedProjection } from './projection';
-import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
+import { EMPTY_INDEX, nearest, type ScreenIndex } from './screen-index';
 import { framePlaneOf, lookupSketch, outsideKind, type Seen, type SketchLookup } from './sketch-model';
 import {
   heldBy,
@@ -167,6 +170,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
    * else now, with another tool or other points to snap to.
    */
   let lookedUpIn: number | null = null;
+  /** The instance of the pattern whose page is open whose marker the pointer is on, or none. */
+  let pointedInstance: ToolInput['instance'] = null;
   /** The Faces of the open Surface Sketch read for drawing it wrapped, with the laid Faces they were read from. */
   let wrapping: { readonly laid: Revived<LaidFacesView>; readonly faces: Wrapping } | null = null;
   /** The Faces at the stage of Unwrap or Wrap drawn last, with the stage they were read at. */
@@ -186,7 +191,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       arrived({ kind: 'begin', of: tool });
       viewer.requestPaint();
     }
-    if (state.mirrorPicks !== previous.mirrorPicks) {
+    if (state.mirrorPicks !== previous.mirrorPicks || state.sketchPattern !== previous.sketchPattern) {
       syncPreview();
       viewer.requestPaint();
     }
@@ -551,6 +556,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           : snap(pointer.screen, index, toSketch, of.anchor(), model, options),
       position: toSketch(pointer.screen),
       hit: hitTest(pointer.screen, index, toSketch, model),
+      instance: nearest(index.markers, pointer.screen, KNOB_HIT_PX)?.index ?? null,
       screen: pointer.screen,
       toggle: pointer.toggle,
     };
@@ -566,6 +572,9 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     chamfer: ui.getState().chamfer,
     bridgeEnds: ui.getState().bridgeEnds,
     mirrorPicks: ui.getState().mirrorPicks,
+    editedPattern: ui.getState().editedPattern,
+    pattern: ui.getState().sketchPattern,
+    activeField: ui.getState().activeField,
     lookup: lookupOf(open),
     outside: outsideCurves(lookupOf(open), open),
     sameClick: (a, b) => {
@@ -607,6 +616,18 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         case 'mirrorPicks':
           ui.setState({ mirrorPicks: effect.picks });
           break;
+        case 'pattern':
+          ui.setState({ sketchPattern: effect.draft, activeField: effect.field });
+          break;
+        case 'editPattern': {
+          const open = sketch();
+          const opening = open && openingPattern(effect.pattern, lookupOf(open));
+          // A tool the user chose meanwhile stays.
+          if (opening && of === tool) {
+            ui.setState(opening);
+          }
+          break;
+        }
         case 'exitTool':
           if (of === tool) {
             ui.setState({ sketchTool: 'select' });
@@ -652,18 +673,23 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     if (answerAwaited || !open) {
       return;
     }
-    const ops = cursor && tool.draft(cursor, context(open));
+    const ops = tool.draft(cursor, context(open));
     const wanted = ops && JSON.stringify(ops);
     if (wanted === previewed) {
       return;
     }
     previewed = wanted;
     if (!ops) {
+      ui.setState({ sketchRefused: null });
       void app.actions.endSketchPreview();
       return;
     }
     void app.actions.previewSketch(ops).then((result) => {
-      if (result.kind === 'refused' && previewed === wanted) {
+      if (previewed !== wanted || result.kind === 'superseded') {
+        return;
+      }
+      ui.setState({ sketchRefused: result.kind === 'refused' ? result.error : null });
+      if (result.kind === 'refused') {
         void app.actions.endSketchPreview();
       }
     });
@@ -702,6 +728,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     tool.revise(known);
     cursor = cursor && heldBy(known, cursor);
     previewed = null;
+    const { sketchPattern } = ui.getState();
+    if (sketchPattern) {
+      const pattern = revisedPattern(sketchPattern, known);
+      const leaves = pattern === null && patternOnPage(ui.getState()) !== null;
+      ui.setState({ sketchPattern: pattern, ...(leaves && { sketchTool: 'select' }) });
+    }
     syncPreview();
   };
 
@@ -775,6 +807,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     }
     const { of } = arrival;
     if (arrival.kind === 'begin') {
+      // What the tool before it held goes with it.
+      ui.setState({ sketchPattern: null, activeField: null });
       step(of, (known) => of.begin(known));
       return;
     }
@@ -834,10 +868,11 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
    * Shows what a click at the pointer would take, the object as hovered and the position in the status line: what the
    * position snaps to where the tool places something there, else what lies under the pointer.
    */
-  const showTaken = ({ snap: snapped, position, hit }: ToolInput) => {
+  const showTaken = ({ snap: snapped, position, hit, instance }: ToolInput) => {
     const placed = tool.marksSnap() ? snapped : null;
+    pointedInstance = instance;
     ui.setState({ cursor: placed?.position ?? position });
-    app.actions.setHover(tool.marksSnap() ? snapped && objectOf(snapped) : hit && hitName(hit));
+    app.actions.setHover(instance ? null : tool.marksSnap() ? snapped && objectOf(snapped) : hit && hitName(hit));
   };
 
   /** The part of the sketch's plane the corners of the view show, or none where one looks along the plane. */
@@ -863,7 +898,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   };
 
   syncSnapPoints();
-  ui.setState({ sketchInput: inputTaken });
+  ui.setState({
+    sketchInput: inputTaken,
+    sketchKey: (type) => arrived({ kind: 'key', type, of: tool }),
+  });
 
   return {
     pickable: () => SKETCH_PICKABLE,
@@ -882,6 +920,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     pointerLeave() {
       lastPointer = null;
       cursor = null;
+      pointedInstance = null;
       ui.setState({ cursor: null });
       app.actions.setHover(null);
       syncPreview();
@@ -916,6 +955,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       }
       const state = app.store.getState();
       const drawn = drawnOn(open);
+      const pattern = patternOnPage(ui.getState());
       // The camera moves under a pointer that rests, and an answer of the kernel changes the sketch under it: the pointer
       // is taken again where it is, as if it had moved there, once this frame is drawn; wrapped on its Faces, on the turn
       // nearest where it was.
@@ -932,9 +972,11 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       index = paintSketch(overlay, {
         sketch: open,
         frame: open.frame,
-        selection: new Set(state.selection),
+        // What the page of a pattern holds shows as selected: it is what the user picked.
+        selection: new Set(pattern ? [...state.selection, ...patternPicks(pattern)] : state.selection),
         hover: state.hover,
         preview: tool.preview(cursor),
+        markers: pattern ? instanceMarks(pattern, open, pointedInstance ?? null) : [],
         labels: sketchLabels(ui.getState().locale),
         originShown: ui.getState().originShown,
         snapPoints,
@@ -960,7 +1002,17 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       unsubscribe();
       unsubscribeSketch();
       // A value being typed belongs to the sketch, and so does the flat it is drawn in.
-      ui.setState({ cursor: null, dimension: null, unwrapped: null, sketchInput: null });
+      ui.setState({
+        cursor: null,
+        dimension: null,
+        unwrapped: null,
+        sketchInput: null,
+        sketchKey: null,
+        sketchRefused: null,
+        sketchPattern: null,
+        // The tool of a pattern is nothing without the pattern it holds.
+        ...(isPatternTool(ui.getState().sketchTool) && { sketchTool: 'select' }),
+      });
     },
   };
 }

@@ -28,7 +28,7 @@ import {
 import { changeDraft } from '../features/pages';
 import { PRIMARY_BUTTON } from './controller';
 import type { HandlesController, HandlesDependencies } from './handles';
-import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './parameter-marks';
+import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './knob';
 
 /** The colour of a connector the matching put where it is: that of a mark, set apart from the model. */
 export const CONNECTOR_COLOR = MARK_COLOR;

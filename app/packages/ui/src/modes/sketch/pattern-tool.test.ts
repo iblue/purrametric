@@ -1,0 +1,165 @@
+import { named } from '@purrametric/store';
+import { describe, expect, it } from 'vitest';
+
+import { SELECT_TOOL } from './editing-tools';
+import { existingPattern, newPattern, type PatternDraft, withDirection } from './pattern-draft';
+import { isPatternTool, openingPattern, patternOnPage, patternTool } from './pattern-tool';
+import { lookupSketch } from './sketch-model';
+import { LINE_1, PATTERN, PATTERN_SKETCH, TEST_LOOKUP, TOOL_CONTEXT } from './sketch.fixture';
+import type { SketchHit } from './snap';
+import { instantiate, type ToolContext, type ToolEvent, type ToolInput } from './tools';
+
+/** The circle of the test sketch. */
+const CIRCLE = 6;
+
+const LINEAR = patternTool('linear');
+
+const PATTERN_LOOKUP = lookupSketch(PATTERN_SKETCH);
+
+/** The pointer pressed on a hit, or on the marker of an instance. */
+function press(hit: SketchHit | null, instance: ToolInput['instance'] = null): ToolEvent {
+  return {
+    type: 'down',
+    input: { snap: null, position: [1, 2, 0], hit, instance, screen: { x: 0, y: 0 }, toggle: false },
+  };
+}
+
+function curve(name: number): SketchHit {
+  return { kind: 'curve', name, turn: 0, position: [1, 2, 0] };
+}
+
+/** The context while the page holds a pattern and one of its fields takes the clicks. */
+function open(pattern: PatternDraft, activeField: string | null): ToolContext {
+  return { ...TOOL_CONTEXT, pattern, activeField };
+}
+
+/** What the tool asks for after an event. */
+function effects(event: ToolEvent, context: ToolContext) {
+  return LINEAR.handle(null, event, context).effects;
+}
+
+/** The effects that leave the page with the entity repeated selected. */
+const LEFT = [{ type: 'select', names: [CIRCLE], toggle: false }, { type: 'exitTool' }];
+
+const NEW = newPattern('linear', [CIRCLE], TEST_LOOKUP);
+const EXISTING = existingPattern(PATTERN.view, PATTERN_LOOKUP);
+
+describe('the tools of the patterns', () => {
+  it('begin with what is selected as what is repeated, which the page holds from then on', () => {
+    expect(LINEAR.begin?.({ ...TOOL_CONTEXT, selection: [CIRCLE, 13] }).effects).toEqual([
+      { type: 'select', names: [], toggle: false },
+      { type: 'pattern', draft: NEW, field: 'patternFirst' },
+    ]);
+    expect(patternTool('circular').begin?.(TOOL_CONTEXT).effects).toEqual([
+      { type: 'select', names: [], toggle: false },
+      { type: 'pattern', draft: newPattern('circular', [], TEST_LOOKUP), field: 'patternSeeds' },
+    ]);
+  });
+
+  it('begin with the pattern they were chosen for as it is then, and no field that takes clicks', () => {
+    const chosen = { ...TOOL_CONTEXT, editedPattern: PATTERN.name };
+    expect(LINEAR.begin?.({ ...chosen, lookup: PATTERN_LOOKUP }).effects.at(-1)).toEqual({
+      type: 'pattern',
+      draft: EXISTING,
+      field: null,
+    });
+    // It went before the tool began.
+    expect(LINEAR.begin?.(chosen).effects).toEqual([{ type: 'exitTool' }]);
+  });
+
+  it('pick with the active field and leave what it does not take', () => {
+    const [picked] = effects(press(curve(LINE_1)), open(NEW, 'patternSeeds'));
+    expect(picked).toMatchObject({ draft: { seeds: [CIRCLE, LINE_1] }, field: 'patternSeeds' });
+    const [along] = effects(press(curve(LINE_1)), open(NEW, 'patternFirst'));
+    expect(along).toMatchObject({ draft: { seeds: [CIRCLE], layout: { first: { along: { name: LINE_1 } } } } });
+    expect(effects(press(curve(CIRCLE)), open(NEW, 'patternFirst'))).toEqual([]);
+    expect(effects(press(null), open(NEW, 'patternSeeds'))).toEqual([]);
+    expect(effects(press(curve(LINE_1)), open(NEW, null))).toEqual([]);
+  });
+
+  it('skip the instance whose marker is clicked, in front of what lies under it, and bring it back', () => {
+    const second = { first: 2, second: 1 };
+    const [skipped] = effects(press(curve(LINE_1), second), open(NEW, 'patternSeeds'));
+    expect(skipped).toMatchObject({ draft: { seeds: [CIRCLE], skipped: [second] } });
+    const [back] = effects(press(null, { first: 3, second: 1 }), open(EXISTING, null));
+    expect(back).toMatchObject({ draft: { skipped: [], changed: true } });
+  });
+
+  it('make the pattern on Enter and leave once it is made, or on Escape', () => {
+    expect(effects({ type: 'enter' }, open(NEW, null))).toMatchObject([
+      { type: 'batch', ops: [{ type: 'addPattern' }] },
+    ]);
+    expect(effects({ type: 'applied', created: [] }, open(NEW, null))).toEqual(LEFT);
+    expect(effects({ type: 'escape' }, open(NEW, null))).toEqual(LEFT);
+    expect(effects({ type: 'refused' }, open(NEW, null))).toEqual([]);
+    expect(effects({ type: 'enter' }, open(newPattern('linear', [], TEST_LOOKUP), null))).toEqual([]);
+  });
+
+  it('make no step of the history of a pattern the user left as it was', () => {
+    const context = { ...open(EXISTING, null), lookup: PATTERN_LOOKUP };
+    expect(effects({ type: 'enter' }, context)).toEqual(LEFT);
+    const more = withDirection(EXISTING, 'first', { count: 5 });
+    expect(effects({ type: 'enter' }, { ...context, pattern: more })).toMatchObject([
+      { type: 'batch', ops: [{ type: 'setPattern', pattern: named(PATTERN.name) }] },
+    ]);
+  });
+
+  it('hold what the page describes ready wherever the pointer is, but for a pattern left as it is', () => {
+    const tool = instantiate(LINEAR);
+    expect(tool.draft(null, open(NEW, null))).toMatchObject([{ type: 'addPattern' }]);
+    expect(tool.draft(null, open(EXISTING, null))).toBeNull();
+    expect(tool.draft(null, open(withDirection(EXISTING, 'first', { count: 5 }), null))).toHaveLength(1);
+    expect(tool.draft(null, TOOL_CONTEXT)).toBeNull();
+    // Chosen, but not begun: the pattern is that of the tool before it.
+    expect(instantiate(patternTool('circular')).draft(null, open(NEW, null))).toBeNull();
+  });
+});
+
+describe('openingPattern', () => {
+  it('chooses the tool of the kind of a pattern of the sketch for it', () => {
+    expect(openingPattern(PATTERN.name, PATTERN_LOOKUP)).toEqual({
+      sketchTool: 'linearPattern',
+      editedPattern: PATTERN.name,
+      dimension: null,
+    });
+    expect(openingPattern(PATTERN.name, TEST_LOOKUP)).toBeNull();
+  });
+});
+
+describe('patternOnPage', () => {
+  it('is the pattern the tool that is chosen holds, not one a tool before it still takes clicks for', () => {
+    expect(patternOnPage({ sketchTool: 'linearPattern', sketchPattern: NEW })).toBe(NEW);
+    expect(patternOnPage({ sketchTool: 'line', sketchPattern: NEW })).toBeNull();
+    expect(patternOnPage({ sketchTool: 'circularPattern', sketchPattern: NEW })).toBeNull();
+    expect(patternOnPage({ sketchTool: 'linearPattern', sketchPattern: null })).toBeNull();
+    expect([isPatternTool('linearPattern'), isPatternTool('circularPattern'), isPatternTool('mirror')]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+});
+
+/** A double click on an entity. */
+function twice(name: number): ToolEvent {
+  const input: ToolInput = {
+    snap: null,
+    position: [1, 2, 0],
+    hit: curve(name),
+    screen: { x: 0, y: 0 },
+    toggle: false,
+  };
+  return { type: 'doubleClick', input };
+}
+
+describe('a double click with the select tool', () => {
+  it('on an instance or the step opens the page of the pattern, on what it repeats nothing', () => {
+    const [instance] = PATTERN.instances;
+    const context = { ...TOOL_CONTEXT, lookup: PATTERN_LOOKUP };
+    const tool = instantiate(SELECT_TOOL);
+    for (const name of [instance.entity, PATTERN.step]) {
+      expect(tool.handle(twice(name), context)).toEqual([{ type: 'editPattern', pattern: PATTERN.name }]);
+    }
+    expect(tool.handle(twice(CIRCLE), context)).toEqual([]);
+  });
+});

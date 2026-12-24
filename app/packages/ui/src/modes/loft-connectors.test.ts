@@ -13,7 +13,7 @@ import {
   shownConnectors,
   slidTo,
 } from './loft-connectors';
-import { KNOB_HIT_PX } from './parameter-marks';
+import { KNOB_HIT_PX } from './knob';
 
 /** The view from above, one pixel per millimetre: the world's x to the right, its y up the screen. */
 const TOP_VIEW: Pick<Viewer, 'project'> = {

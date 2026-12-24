@@ -1,4 +1,4 @@
-Status: approved by the maintainer session, to be confirmed by the user; being built. Built are Mirror, the rule of Trim and the rule of deleting; Pattern is not.
+Status: approved by the maintainer session, to be confirmed by the user; built.
 
 # Mirror and Pattern in the sketch
 
@@ -6,10 +6,12 @@ This document specifies two tools of the planar sketch that make images of what 
 
 ## Decisions to confirm
 
-The maintainer session decided these; the user has not confirmed them yet.
+The maintainer session decided the first two, the others were made while Pattern was built; the user has not confirmed them yet.
 
 1. **Trim keeps a cut-off end that holds the carrier, and only that**, for every entity and not only for images ([below](#trimming-an-image-a-rule-of-trim)).
 2. **A point left with nothing but `Symmetric` goes with its entity**, for every deletion ([below](#deleting-one-side-a-rule-of-deleting)).
+3. **An edit of the extent of an instance takes its entity over** as one of the user; no construction geometry stays under it ([below](#principle-1), principle 5).
+4. **A new spacing leaves the seeds where they are** and moves the end of the step, instead of moving both by half of the change ([below](#principle-1), principle 2).
 
 Two more, on Chamfer and Conic, are in [sketch-chamfer-conic.md](sketch-chamfer-conic.md).
 
@@ -137,7 +139,7 @@ Two unknowns and two equations per image point. For S sources with P points in a
 | trim or round one instance | as every entity | a rule is needed (principle 5) |
 | dragging and dimensioning an instance | yes | yes |
 | a chain that runs on from instance to instance | no: a point has one tie | yes (principle 4) |
-| cost of 50 instances of 20 entities | 2,000 unknowns in one block: **56 s per edit, 0.9 s per step of a drag** (measured) | the unknowns of the seed and the step: below 1 ms |
+| cost of 50 instances of 20 entities | 2,000 unknowns in one block: **56 s per edit, 0.9 s per step of a drag** (measured) | the unknowns of the seed and the step: 1–3 ms per edit, 0.2–0.5 ms per step of a drag (measured) |
 | file | a relation per point | an optional list and an optional field per instance object |
 
 **Recommendation: (b), with the step of (a) as real geometry.** The number, the skipped instances and the names decide it: they need something that knows the pattern, and (a) has nothing that does. The cost points the same way. It could be lifted for (a) by a solver that eliminates points only one relation holds, but that would not give (a) the rest.
@@ -160,7 +162,7 @@ A third way, instances computed after the solve and fixed for it like converted 
 
 **4. The image of an image is an image.** A point of a seed may itself be an instance point: the user makes the end Q of a tooth coincident with where its start P lies in the next instance. Then the image of Q in the instance i is the image of P in the instance i + 1, and the teeth are one chain that shares its points; in a full turn the last one ends on P itself. This is the rule the turns of a Surface Sketch have (the copy of a copy is the copy of its original): motions of one pattern commute and add up. An instance point is therefore known by its original and its offset from it, which may lie one beyond the number.
 
-**5. An edit that changes the extent of an instance makes a piece of the user on it.** Trim, Split, Extend, Fillet and Chamfer of an instance first put an ordinary entity on the points of the instance (a circle with `EqualRadius`), make the instance under it construction geometry, and then work on the ordinary entity. The piece follows the pattern through the points it shares and through the rule of Trim above; the other instances stay as they are. The same edit on a seed changes the seed, and with it every instance: the pieces of a seed take its place among the seeds, and the arc of a fillet or the line of a chamfer between two seeds becomes a seed.
+**5. An edit that changes the extent of an instance makes it one of the user there.** Trim, Split, Extend, Fillet and Chamfer of an entity of an instance first put an entity of the user in its place, on the same points and with its relations (a circle with `EqualRadius` to its seed), and then work on that; the pattern notes that it makes no entity there. The entity of the user is named as a piece of the one it replaces, so that whatever refers to it finds it. It follows the pattern through the points it shares and through the rule of Trim above; the other instances stay as they are. Skipping the instance and bringing it back restores it whole. No second entity stays under it: it would lie on the first one, be picked and bound regions with it. The same edit on a seed changes the seed, and with it every instance: the pieces of a seed take its place among the seeds, and the arc of a fillet or the line of a chamfer between two seeds becomes a seed. The step is never cut: every instance would move.
 
 **6. The names come from the seed and the index.** The pattern is named like its kind in the sketch (`Sketch 1 / Linear Pattern 1`), an instance as in [pattern.md](pattern.md) (`… / Instance 3 / Instance 1`), its entities and points `Copy(seed, instance)`. They do not depend on the number or on what is skipped.
 
@@ -172,16 +174,16 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 2 | the number shrinks, an instance is skipped | its entities go with the constraints on them; a point an entity of the user still ends on becomes a point of the user where it is, with a new name, as for a removed derivation |
 | 3 | a skipped index beyond the number | stays stored and acts again when the number grows |
 | 4 | the number 1 | no instance; the pattern stays and can grow again |
-| 5 | the user deletes an entity of an instance | the instance is skipped |
+| 5 | the user deletes an entity or a point of an instance | the whole instance is skipped |
 | 6 | the user deletes a seed | its instances go; with the last seed the pattern |
 | 7 | the user deletes the step, the centre or the pattern | the pattern goes with its instances as in case 2; the seeds stay |
 | 8 | a drag of an instance | pulls its point; seed and step follow, as far as they are free |
 | 9 | a dimension or relation on an instance, also between two of them | allowed; it moves the seed and the step (principle 3) |
-| 10 | trim, split, extend, fillet, chamfer on an instance | a piece of the user on it (principle 5) |
+| 10 | trim, split, extend, fillet, chamfer on an instance | its entity becomes one of the user (principle 5) |
 | 11 | the same on a seed | every instance follows (principle 5) |
 | 12 | insert a point into a spline, raise its degree, convert it, change a text, on an instance | refused, naming the seed to change |
 | 13 | a text as a seed | allowed: a rigid motion keeps it a text |
-| 14 | a fixed curve as a seed | refused (`NoImage`): its curve would move with unknowns, and the relations on a fixed curve take it as constant |
+| 14 | a fixed curve as a seed | refused (`NotRepeatable`): its curve would move with unknowns, and the relations on a fixed curve take it as constant |
 | 15 | an entity of a derivation as a seed | allowed: the instances follow the model |
 | 16 | a seed that is an instance of an earlier pattern | allowed; an instance of the same or a later one is refused |
 | 17 | a mirror image as a seed; an instance as a source of Mirror | allowed; the second brings the points of the instance into the system |
@@ -190,16 +192,22 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 20 | a Surface Sketch | the motion acts in the flat: true on Faces that unroll; on Faces laid with strain only the first step has the length of its dimension on the Faces |
 | 21 | a 3D sketch | refused (`PlanarOnly`) |
 | 22 | a copy of the sketch (Transform Sketch) | the pattern goes with it, renamed |
+| 23 | fillet or chamfer of the corner where a seed runs on into its own next instance | refused (`FollowsSeed`): the two sides of the corner are one seed at two places; between two instances it is rounded there |
+| 24 | trim, split, extend of the step | refused (`StepOfPattern`) |
+| 25 | the corner at which the step starts | rounded as if the step was not there |
+| 26 | the value of the dimension of the step changes | the end of the step goes there and the seeds stay; where the end is held, the seeds move (principle 2) |
 
 ### Errors
 
 | Error | When |
 |---|---|
-| `Sketch.NoImage { entity }` | a fixed curve as a seed |
+| `Sketch.NotRepeatable { entity }` (new) | a fixed curve as a seed |
+| `Sketch.SourceOutside { object }` | a seed that is no entity of the sketch |
 | `Sketch.InstanceCount { count, limit }` (new) | a number of 0, or more than `MAX_PATTERN_INSTANCES` = 1,000 in all |
 | `Sketch.SkipSeed` (new) | the instance (1, 1) is to be skipped |
 | `Sketch.PatternOfItself { entity }` (new) | a seed, a step or a centre is an instance of the pattern itself or of a later one |
-| `Sketch.FollowsSeed { instance, seed }` (new) | case 12, and merging two points that are both held |
+| `Sketch.FollowsSeed { object }` (new) | cases 12 and 23, and merging two points that are both held |
+| `Sketch.StepOfPattern { step }` (new) | case 24 |
 | `Sketch.OutOfRange` | a spacing or an angle outside the range of its dimension |
 | `Sketch.Degenerate` | every point of the seeds lies on the centre of a circular pattern with a step |
 | `Sketch.WrongEntityKind` | a direction that is no line, a pattern asked for that is none |
@@ -213,28 +221,39 @@ For I instances of a seed with E entities and P points, of which U points are us
 - **Placing** the others: O(I · P), a handful of products each. What is used is found once per solve in O(entities + constraints).
 - **Bringing the instances up to date** after an edit: O(I · (E + P)) lookups by name.
 - **Memory:** per instance point and entity what every point and entity takes, and 16 bytes for its original and its index.
-- **File:** about 200 bytes per object, as for geometry drawn by hand. The instances are stored, not rebuilt: objects of the user made later lie between them in the order the solver works in, and a sketch opened from a file solves as the original.
+- **File:** about 200 bytes per object, as for geometry drawn by hand; its names are checked in O(n log n). The instances are stored, not rebuilt: objects of the user made later lie between them in the order the solver works in, and a sketch opened from a file solves as the original.
 
 ### Data
 
-- `SketchPattern { name, seeds: Vec<EntityId>, layout, skipped: Vec<(u32, u32)> }` with `PatternLayout::Linear { directions }` (one or two of `{ step: EntityId, spacing: Spacing, count: u32 }`) and `PatternLayout::Circular { center: SketchPointId, step: Option<(EntityId, Spacing)>, count: u32 }`, `Spacing::{Step, Whole}`; no step is the full turn. Invariant: seeds, steps and centre exist and are no instances of this or a later pattern.
-- `SketchPoint::instance` and `Entity::instance`: the pattern, the original and the offset of an instance object. At most one of derivation, copy on a turn and instance is set.
-- `Equation::OnInstance { point, original, motion }`: two rows, P − M(S), with the derivatives by S and by the points of the step.
-- `Sketch::settle_patterns`, beside `settle_copies` after every batch: makes, updates and removes the instances.
-- Edits: `AddPattern` (seeds, and per direction where along, the value, the number and the spacing; it makes the step with its dimension), `SetPattern` (seeds, numbers, spacing kinds, skipped), `RemovePattern`. Module `pattern.rs` with `pattern/system.rs` for the equation.
-- `pm-numerics`: `Freedom::moves_along`, whether a sum of unknowns changes along a free direction, for the points without unknowns.
+- `SketchPattern { name, seeds, layout, skipped, taken }` with `PatternLayout::Linear { first, second }` (the second is optional; each `LinearDirection { step, spacing, count }`) and `PatternLayout::Circular { center, count, turn }` (no turn is the full turn, else `AngularDirection { step, spacing }`), `Spacing::{Step, Whole}`; `taken` holds what the user took over (principle 5). Invariant: seeds, steps and centre exist and are no instances of this or a later pattern.
+- `SketchPoint::instance` and `Entity::instance`: the pattern, the original and the steps to it. At most one of derivation, copy on a turn and instance is set.
+- The end of a step from instance to instance is the image of its start and no point of its own; a step over the whole row or range has an end of its own.
+- `Equation::InInstance`: two rows, P − M(S), with the derivatives by S and by the points of the step, for the points something else holds. The others have no unknown: `Sketch::place_instances` places them after the solve, and `Freedom::changes` in `pm-numerics` tells whether a free direction moves them.
+- `Sketch::settle_patterns`, after every batch, when the sketch is opened and when its derivations change: makes, updates and removes the instances. Within a batch the objects of an instance that goes stay, so that a later operation may still name them.
+- Edits: `AddPattern` (seeds; per direction where along, the value, the number and the spacing; the skipped instances; it makes the pattern, then per step the construction line or arc, its new points, its direction and its dimension), `SetPattern` (all of it anew; a step is kept or new), `RemovePattern`. Module `pattern.rs` with `pattern/make.rs` for the edits, `pattern/motion.rs` for M(i, j), `pattern/settle.rs`, `pattern/rule.rs` for principle 5 and `pattern/restore.rs` for the file.
 - Protocol: the three operations, `SketchView::patterns` (with the place of the marker of every instance, skipped ones included) and `instance` in the views of points and entities.
-- File: `patterns` in the sketch and `instance` on points and entities, both optional. A file without them reads as before, an older kernel refuses a file with them as an unknown field, and the version of the format stays 1.
+- File: `patterns` in the sketch and `instance` on points and entities, all optional. A file without them reads as before, an older kernel refuses a file with them as an unknown field, and the version of the format stays 1.
 
 ### In the sketcher
 
-**Linear Sketch Pattern** and **Circular Sketch Pattern** (panel Modify) open a page, as Offset Entities does: the entities, per direction where along (a line or an edge, reversible), the spacing with its kind and the number, a second direction to switch on; or the centre, the number, and the full turn or an angle. The kernel previews every valid state. In the preview every instance has a marker; a click on it skips the instance or brings it back. OK makes the pattern in one step.
+**Linear Sketch Pattern** and **Circular Sketch Pattern** (panel Modify) are tools with a page of their own. The page begins with the selected entities, a linear one along one horizontal direction, a circular one over the full turn about the origin of the sketch, and holds: the entities; per direction the line or straight edge it runs along, reversible, the distance to the next instance or from the first to the last, and the number; a second direction to switch on; or the centre (a point, or a circle or an arc for its centre), the full turn or an angle to the next instance or from the first to the last, and the number. The other way of spacing keeps the instances where they are. A click in the view picks what the active box of the page takes.
 
-A double click on an instance, or the edit button on the page of a selection that holds one, opens the same page for the pattern that exists; the spacing is then edited at its dimension. An instance is coloured as every entity by whether it is determined.
+The kernel previews the page at every change, wherever the pointer is, and the page says why it refuses one. Every instance has a marker in the view: a click on it skips the instance, or brings it back. OK or Enter makes the pattern in one step; Cancel, Escape or another tool drops it. An undo under the page takes away what it no longer finds.
 
-## To measure once Pattern is built
+A double click on an instance or on the step, or the edit button on the page of a selection that belongs to a pattern (a seed, an instance, the step), opens the same page for it; the page of the selection also removes the pattern with its instances. A step that exists stays until another direction or another centre is picked: its size on the page is the number of its dimension, and where that follows an expression or was removed the page says that it is changed in the sketch. An instance is coloured as every entity by whether it is determined.
 
-The comparison above rests on the measurement of way (a) and on the count of unknowns of (b). To be measured on what is built: 50 instances of 20 entities, one edit and one step of a drag, with nothing on the instances and with a dimension on every instance; and the regions of 1,000 circles.
+## Measured on what is built
+
+On 2026-12-23, optimized test build on a machine under load (the range over several runs): 50 instances of a closed contour of 20 lines, and 1,000 instances of a circle.
+
+| Sketch | Unknowns | One edit | One step of a drag | Regions |
+|---|---|---|---|---|
+| 50 × 20 lines, nothing on the instances | 44 | 1.0–2.7 ms | 0.2–0.5 ms | 5–10 ms |
+| 50 × 20 lines, one point of every instance held | 142 | 1.5–8.5 ms | 0.3–0.7 ms | |
+| 50 × 20 lines, the length of one line of every instance dimensioned | 238 | 21.5 ms | 1.5 ms | |
+| 1,000 circles | few | 1.0–2.5 ms | 0.2–0.6 ms | 3–11 ms; drawn by hand 3–6 ms |
+
+Making the 50 instances takes 1.6–6.5 ms, the 1,000 circles 1.8–5.6 ms. Through the session, with the regions and the answer to the UI, the 50 instances of 20 lines take 32 ms to make, 14 ms to edit and 17 ms to open from a file; the most a pattern may have of them, 1,000 instances with 20,000 lines, 1.4 s to make, 0.6 s to edit and 0.9 s to open. With a dimension on every instance 17.5 ms of the edit are the QR of the analysis: seed, step and all held points are one block of 247 equations. It grows with the third power of what is held, as for every large block (open point 2).
 
 ## Measurement
 
@@ -250,7 +269,7 @@ On 2026-12-23, optimized build, one closed contour of 20 lines and its images, e
 | 50 | 1,003 | 42 ms | 56 s | 0.92 s |
 | 50, not tied | 1,003 | 0.2 ms | 1.1 ms | 0.15 ms |
 
-The analysis decomposes a sketch into blocks, and the ties make one block of all instances. The other way a pattern could be built, principle 3, has the unknowns of the first row.
+The analysis decomposes a sketch into blocks, and the ties make one block of all instances. The way the pattern is built, principle 3, has the unknowns of the first row.
 
 Also measured: an arc and its image have as many degrees of freedom as the arc alone, with and without a tie of its middle, and after a drag the middles are mirror images to 10⁻¹⁵ mm either way.
 
@@ -258,5 +277,6 @@ Also measured: an arc and its image have as many degrees of freedom as the arc a
 
 1. **The number as an expression.** Counts of features follow expressions ([variables.md](variables.md)); the number of a sketch pattern is no dimension, so it would need a number of its own among the drivers of a sketch.
 2. **Large mirrors.** From about 200 image points on an edit takes longer than 0.1 s. Points that only one relation holds could be eliminated before the analysis; this would help Mirror, the turns of a Surface Sketch and every sketch with many ties. It belongs into `pm-numerics`.
-3. **Dissolve a pattern** into free entities.
-4. **Patterns along a curve** and in the 3D sketch.
+3. **The corner where a chain runs on** (case 23), rounded in every instance: the two trimmed ends of the seed would be tied over the step.
+4. **Dissolve a pattern** into free entities.
+5. **Patterns along a curve** and in the 3D sketch.

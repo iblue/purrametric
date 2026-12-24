@@ -329,7 +329,7 @@ function toolCommand(tool: SketchToolId, icon: IconName, label: MessageKey, tip:
     ...(shortcut ? { shortcut } : {}),
     enabled: (context) => inSketchOf(context, !SPATIAL_TOOLS.has(tool), false),
     active: ({ uiState }) => uiState.sketchTool === tool,
-    run: ({ ui }) => ui.setState({ sketchTool: tool, dimension: null }),
+    run: ({ ui }) => ui.setState({ sketchTool: tool, dimension: null, editedPattern: null }),
   });
 }
 
@@ -458,6 +458,8 @@ const SKETCH_COMMANDS: readonly Command[] = [
   toolCommand('chamfer', 'sketchChamfer', 'tool.chamfer', 'tip.tool.chamfer'),
   toolCommand('bridge', 'bridge', 'tool.bridge', 'tip.tool.bridge'),
   toolCommand('mirror', 'sketchMirror', 'tool.mirror', 'tip.tool.mirror'),
+  toolCommand('linearPattern', 'sketchLinearPattern', 'tool.linearPattern', 'tip.tool.linearPattern'),
+  toolCommand('circularPattern', 'sketchCircularPattern', 'tool.circularPattern', 'tip.tool.circularPattern'),
   command({
     id: 'construction',
     icon: 'construction',
@@ -1232,7 +1234,7 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
       label: 'panel.modify',
       sections: [
         ['tool.trim', 'tool.split', 'tool.extend', 'tool.fillet', 'tool.chamfer', 'tool.bridge', 'deleteSelection'],
-        ['tool.mirror'],
+        ['tool.mirror', 'tool.linearPattern', 'tool.circularPattern'],
         ['showHandles', 'tool.insertSplinePoint', 'raiseSplineDegree', 'convertSpline'],
       ],
       promoted: ['tool.trim', 'tool.extend', 'tool.fillet'],

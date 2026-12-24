@@ -1,6 +1,6 @@
 // Where the open sketch lies on the screen: the projected points, curves and labels of the last frame the overlay
 // drew. Hit tests and snapping run against it, so that they test exactly what the user sees, in pixels.
-import type { NameId, Revived, SnapKindView } from '@purrametric/protocol';
+import type { InstanceIndex, NameId, Revived, SnapKindView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import { nearestOnScreen, type ScreenPoint, screenDistance, segmentParameter } from '@purrametric/viewer/api';
 
@@ -72,6 +72,12 @@ export interface ScreenLabel {
   readonly box: ScreenBox;
 }
 
+/** The marker of an instance of the pattern whose page is open. */
+export interface ScreenMarker {
+  readonly index: Revived<InstanceIndex>;
+  readonly screen: ScreenPoint;
+}
+
 /** The origin's mark on the screen: its axes, which hit the origin also where a point lies on it. */
 export interface ScreenOrigin {
   readonly name: NameId;
@@ -92,6 +98,7 @@ export interface ScreenIndex {
   /** The points the kernel offers to snap to. */
   readonly snapPoints: readonly ScreenSnapPoint[];
   readonly labels: readonly ScreenLabel[];
+  readonly markers: readonly ScreenMarker[];
   /** The origin's mark, if drawn. */
   readonly origin: ScreenOrigin | null;
 }
@@ -103,6 +110,7 @@ export const EMPTY_INDEX: ScreenIndex = {
   midpoints: [],
   snapPoints: [],
   labels: [],
+  markers: [],
   origin: null,
 };
 
