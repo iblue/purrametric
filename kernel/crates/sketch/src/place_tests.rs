@@ -15,6 +15,7 @@ use crate::entity::{EntityGeometry, FixedCurveEntity};
 use crate::id::SketchPointId;
 use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec};
 use crate::place::{FacesLaidFlat, KeptTurns, PointPlace, SurfacePlace};
+use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{
     Mantle, Nowhere, circle_edits, condition, created, dimension, model, position, projected, sketch_name,
@@ -447,6 +448,42 @@ fn what_lies_beyond_an_edge_stays_beyond_it_where_the_face_before_it_becomes_sho
         let beyond = position(&solved, &names[1][0]).x - joint;
         assert!((beyond - DISTANCE).abs() < 1e-6, "{first}: {beyond}");
     }
+}
+
+#[test]
+fn a_conic_stays_as_full_where_its_ends_are_carried_apart() {
+    // Its start lies on the first wall and the rest of it on the second, which goes away from it and comes nearer.
+    const RHO: f64 = 0.6;
+    let walls = Walls { first: 40.0 };
+    let corners = [(-10.0, 2.0), (12.0, 4.0), (5.0, 15.0)].map(|(x, y)| Vec2::new(walls.joint() + x, y));
+    let (sketch, points) = on(Arc::new(walls), &corners);
+    let [start, end, apex] = [0, 1, 2].map(|k| SketchRef::Name(sketch.point(points[k]).name.clone()));
+    let middle = (corners[0] + corners[1]) * 0.5;
+    let shoulder = middle + (corners[2] - middle) * RHO;
+    let shape = Shape::Conic {
+        start,
+        end,
+        apex,
+        shoulder: shoulder.with_z(0.0),
+    };
+    let drawn = SketchEdit::AddShape {
+        shape,
+        construction: false,
+    };
+    let (sketch, names) = sketch.edit(&[drawn]).expect("a conic");
+    let conic = |s: &Sketch| s.entity_id(&names[0][0]).expect("the conic");
+    for first in [60.0, 25.0, 20.0] {
+        let laid = sketch.laid_on(Frame::WORLD, Arc::new(Walls { first }));
+        let width = |s: &Sketch| at(s, points[1]).x - at(s, points[0]).x;
+        assert!(
+            (width(&laid) - width(&sketch)).abs() > 1.0,
+            "{first}: its ends moved apart"
+        );
+        let full = laid.fullness(conic(&laid)).expect("a conic");
+        assert!((full - RHO).abs() < 1e-12, "{first}: {full}");
+    }
+    let same = sketch.laid_on(Frame::WORLD, Arc::new(Walls { first: 40.0 }));
+    assert_eq!(same.content(), sketch.content(), "nothing moved");
 }
 
 #[test]

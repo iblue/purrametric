@@ -283,9 +283,10 @@ impl Sketch {
     }
 
     /// Puts the shoulder of every conic where it lies in the triangle as it is now with the fullness the conic had in
-    /// `before`: what carries some of the corners alone ([`Sketch::turned`]) leaves the shoulder beside it. One that
-    /// nothing moves ([`Sketch::is_held`]) or a constraint fixes stays, and so does that of a conic `before` does not
-    /// have; that of an image goes where its original has it, with the sense of a step from `signs`
+    /// `before`: what carries some of the corners alone ([`Sketch::turned`]), or every point by itself
+    /// ([`Sketch::laid_on`]), leaves the shoulder beside it. One that nothing moves ([`Sketch::is_held`]) or a
+    /// constraint fixes stays, and so does that of a conic that is where it was, or that `before` does not have; that
+    /// of an image goes where its original has it, with the sense of a step from `signs`
     /// ([`Sketch::signs_since`]).
     ///
     /// # Cost
@@ -297,6 +298,7 @@ impl Sketch {
             if let EntityGeometry::Conic(conic) = &entity.geometry
                 && let Some(was) = before.conic_with_shoulder(id, conic.shoulder)
                 && !self.is_held(conic.shoulder)
+                && !self.is_where_it_was(id, before)
                 && placed.insert(conic.shoulder)
             {
                 conics.push(*conic);

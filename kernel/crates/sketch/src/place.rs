@@ -240,7 +240,8 @@ impl Sketch {
     /// curves between them (module doc), as the start value of the next solve, which the caller runs with the
     /// derivations brought up to date. A point whose place lies where the point does, within [`LINEAR_RESOLUTION`],
     /// stays as it is: every one where the Faces did not change. The step of a pattern is carried by its start and
-    /// keeps its direction and its length ([`Sketch::lay_out_steps`]).
+    /// keeps its direction and its length ([`Sketch::lay_out_steps`]), and the shoulder of a conic goes with the ends
+    /// and the apex, so that the conic stays as full ([`Sketch::put_shoulders_in_their_triangles`]).
     ///
     /// # Preconditions
     /// The sketch is a Surface Sketch; `frame` is right-handed.
@@ -271,6 +272,7 @@ impl Sketch {
         }
         sketch.carry_taken_curves(self);
         sketch.lay_out_steps(self);
+        sketch.put_shoulders_in_their_triangles(self, self);
         if counts_the_other_way {
             sketch.count_turns_the_other_way();
         }

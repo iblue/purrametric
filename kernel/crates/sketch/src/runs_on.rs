@@ -191,7 +191,7 @@ impl Sketch {
     }
 
     /// Whether the entity is in `before` as it is here, with its points at the same places.
-    fn is_where_it_was(&self, entity: EntityId, before: &Sketch) -> bool {
+    pub(crate) fn is_where_it_was(&self, entity: EntityId, before: &Sketch) -> bool {
         let geometry = &self.entity(entity).geometry;
         before.try_entity(entity).is_some_and(|was| was.geometry == *geometry)
             && geometry
