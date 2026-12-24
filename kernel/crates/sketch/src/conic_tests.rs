@@ -1460,3 +1460,42 @@ fn a_solved_conic_stays_as_it_is() {
     assert!(once.point(c.shoulder).position.dist(place) < LINEAR_RESOLUTION);
     assert_eq!(placed(&once, id), placed(&twice, id));
 }
+
+#[test]
+fn sharp_conics_that_cross_twice_within_an_eighth_bound_all_their_regions() {
+    // Each pair crosses four times, twice near the tip of one, so close that the parameter of the other hardly moves:
+    // a conic and its image at a line through it, and a nearly straight tip that pokes through the leg of another.
+    // Four crossings and six pieces between them bound three regions.
+    let pairs = [
+        [
+            ([(0.0, 0.0), (0.0, 9.147268917218076), (25.0, 40.0)], 0.9489),
+            ([(40.0, 0.0), (40.0, 9.147268917218076), (15.0, 40.0)], 0.9489),
+        ],
+        [
+            (
+                [
+                    (0.0, 0.0),
+                    (0.7636725223776432, 16.855912487625414),
+                    (39.96041150032329, 17.903790174093416),
+                ],
+                0.7364881517,
+            ),
+            (
+                [
+                    (14.999999998792253, 50.000000000455834),
+                    (-2.103100309362967, 18.035054548039895),
+                    (19.980205750161645, 8.951895087046708),
+                ],
+                0.999995,
+            ),
+        ],
+    ];
+    for (k, pair) in pairs.into_iter().enumerate() {
+        let mut s = empty();
+        for (points, rho) in pair {
+            let [start, end, apex] = points.map(|(x, y)| Vec2::new(x, y));
+            conic(&mut s, start, end, apex, rho);
+        }
+        assert_eq!(s.regions().map(|r| r.len()), Ok(3), "pair {k}");
+    }
+}

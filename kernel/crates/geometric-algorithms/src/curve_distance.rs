@@ -1376,7 +1376,8 @@ pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: 
 }
 
 /// The separation of `a` at t from `b` over [s0, s1]: the foot s, the distance d, the offset A − B of the point from
-/// its foot, whose length is d, and D′ and D″ of D(t) = d² / 2.
+/// its foot, whose length is d, D′ and D″ of D(t) = d² / 2, and the derivative B′ at the foot, along which `b` runs
+/// past the point.
 ///
 /// D′ = (A − B) · A′ by the envelope theorem (the foot is a minimum in s). D″ = A′ · A′ + (A − B) · A″ − (A′ · B′) · s′
 /// with s′ = (A′ · B′) / (B′ · B′ − (A − B) · B″) from differentiating (A − B) · B′ = 0, where the foot lies inside
@@ -1389,9 +1390,28 @@ pub(crate) struct Separation {
     pub(crate) offset: Vec3,
     pub(crate) slope: f64,
     pub(crate) curvature: f64,
+    pub(crate) along: Vec3,
 }
 
 impl Separation {
+    /// The unit direction across the other curve at the foot, to its left as it runs, in a plane with the unit normal
+    /// `normal` in which both curves lie. None where the other curve has no direction.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn left(&self, normal: Vec3) -> Option<Vec3> {
+        normal.cross(self.along).normalized()
+    }
+
+    /// The distance from the other curve with a sign, positive to its left ([`Separation::left`]): beyond an end of it
+    /// that from the straight line it runs on along there, which a point crosses that goes around the end.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn beside(&self, normal: Vec3) -> Option<f64> {
+        Some(self.offset.dot(self.left(normal)?))
+    }
+
     /// The side of the slope of the distance here, by the rule of [`pm_numerics::Lipschitz::isolate`] (a value within
     /// the target of its root search has no side): `Within` where the curves meet to the accuracy of the projection
     /// (the distance within [`PROJECTION_TARGET`], the target of the searches of the distance: the place is a root
@@ -1459,6 +1479,7 @@ pub(crate) fn separation(a: &Curve, b: &impl DistanceTarget, t: f64) -> Separati
         offset,
         slope,
         curvature,
+        along: db.at(1),
     }
 }
 
