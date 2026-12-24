@@ -11,7 +11,7 @@ use pm_numerics::{CONSTRAINT_RESOLUTION, Motion2, Vec2, Vec3, sin_cos};
 use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
-use crate::entity::EntityGeometry;
+use crate::entity::{EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, PatternId, SketchPointId};
 use crate::pattern::{
@@ -884,6 +884,101 @@ fn a_corner_where_the_chain_runs_on_is_refused_at_the_seed_and_rounded_between_i
     let there = edited(&after, round(seam));
     assert_eq!(there.pattern(id).taken.len(), 2);
     assert_eq!(instances(&there).len(), 4);
+}
+
+#[test]
+fn a_length_equal_to_that_of_an_instance_stays_when_the_corner_of_the_seed_is_cut() {
+    let mut s = empty();
+    let [far, corner, up, from, to] =
+        [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0), (0.0, 0.0), (5.0, 1.0)].map(|(x, y)| point(&mut s, x, y));
+    let seeds = [line(&mut s, far, corner), line(&mut s, corner, up)];
+    let own = line(&mut s, from, to);
+    for p in [far, corner, up, from] {
+        fix(&mut s, p);
+    }
+    let (s, _) = repeated(&s, &seeds, row(10.0, 3));
+    let second = instance(&s, seeds[0], (2, 1)).expect("the second");
+    let equal = condition(G::EqualLength {
+        line_a: named(&s.entity(second).name),
+        line_b: named(&s.entity(own).name),
+    });
+    let (s, names) = s.edit(&[equal]).expect("the relation holds");
+    let length = |s: &Sketch| (at(s, to) - at(s, from)).length();
+    assert!((length(&s) - 5.0).abs() < SOLVED);
+    let after = edited(
+        &s,
+        SketchEdit::Fillet {
+            corner: named(&s.point(corner).name),
+            radius: 1.0,
+        },
+    );
+    assert!((length(&after) - 5.0).abs() < SOLVED, "{}", length(&after));
+    assert!(after.constraint_id(&names[0][0]).is_ok());
+}
+
+#[test]
+fn what_hangs_on_the_corner_of_an_instance_stays_when_the_corner_of_the_seed_is_cut() {
+    let mut s = empty();
+    let [far, corner, up, beside] = [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0), (17.0, 0.0)].map(|(x, y)| point(&mut s, x, y));
+    let seeds = [line(&mut s, far, corner), line(&mut s, corner, up)];
+    let (s, id) = repeated(&s, &seeds, row(10.0, 4));
+    let sharp = |s: &Sketch, k: u32| {
+        let steps = Steps::to((k, 1));
+        s.points()
+            .find(|(_, p)| p.instance.is_some_and(|i| i.of == corner && i.steps == steps))
+            .map(|(p, _)| p)
+    };
+    let name = |p: SketchPointId| s.point(p).name.clone();
+    let [second, third] = [2, 3].map(|k| sharp(&s, k).expect("the corner"));
+    // A line of the user ends at the corner of the second instance, a dimension is on that of the third.
+    let edits = [
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: named(&name(beside)),
+                end: named(&name(second)),
+            }),
+            construction: false,
+        },
+        dimension(V::VerticalDistance {
+            a: named(&name(beside)),
+            b: named(&name(third)),
+            value: 5.0,
+        }),
+    ];
+    let (s, names) = s.edit(&edits).expect("applies");
+    for cut in [
+        SketchEdit::Fillet {
+            corner: named(&name(corner)),
+            radius: 1.0,
+        },
+        SketchEdit::Chamfer {
+            corner: named(&name(corner)),
+            first: named(&s.entity(seeds[0]).name),
+            size: ChamferSize::Equal { distance: 1.0 },
+        },
+    ] {
+        let after = edited(&s, cut);
+        assert_eq!(freedom(&after), freedom(&s));
+        assert_eq!(sharp(&after, 2), Some(second));
+        assert_eq!(sharp(&after, 3), Some(third));
+        assert_eq!(sharp(&after, 4), None, "nothing hangs on the corner of the fourth");
+        assert!(after.constraint_id(&names[1][0]).is_ok());
+        // It follows the pattern, and goes with what hangs on it.
+        let dragged = after
+            .drag(&name(corner), Vec3::new(4.0, 6.0, 0.0))
+            .expect("the corner follows");
+        let step = at(&dragged, second) - at(&dragged, corner);
+        assert!(step.coincides(Vec2::new(10.0, 0.0), CONSTRAINT_RESOLUTION), "{step:?}");
+        let without = after.remove_entity(&names[0][0]).expect("removes");
+        assert_eq!((sharp(&without, 2), sharp(&without, 3)), (None, Some(third)));
+        // It opens from its content as it is, and an instance that goes takes the point with it as before.
+        let opened = Sketch::from_content(sketch_name(), ground(), after.content()).expect("opens");
+        assert_eq!(opened.content(), after.content());
+        let fewer = edited(&after, change(&after, kept_row(1), &[]));
+        assert_eq!((sharp(&fewer, 2), fewer.pattern(id).made().count()), (None, 0));
+        let own = fewer.entity_id(&names[0][0]).expect("the line of the user");
+        assert!(fewer.point(fewer.entity(own).geometry.line().end).instance.is_none());
+    }
 }
 
 #[test]

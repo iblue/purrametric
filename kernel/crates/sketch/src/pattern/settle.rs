@@ -9,7 +9,9 @@
 //! 2. Every instance that is not skipped gets one entity per seed: the kind of the seed on the images of its points,
 //!    made where they do not exist yet. One that exists keeps its ID, its name and the relations on it. An entity the
 //!    user took over is not made; the points it stands on are kept where something uses them.
-//! 3. What is left over goes with the relations on it. A point on which an entity of the user ends, or which something
+//! 3. A point that a cut took off a seed and that lies on its curve since (`PointOnCurve`, the sharp corner of a fillet
+//!    or a chamfer) keeps its image in an instance as long as something hangs on it there, as it stays itself.
+//! 4. What is left over goes with the relations on it. A point on which an entity of the user ends, or which something
 //!    else than a relation uses, becomes a point of the user where it is, with a new name.
 //!
 //! A pattern whose step, centre or seed would follow from its own instances is refused: it would be placed by itself.
@@ -188,7 +190,8 @@ impl Sketch {
     /// one; [`SketchError::NotRepeatable`] with a seed that became a curve its points do not define.
     ///
     /// # Cost
-    /// O(points + entities) per pattern and O(log) per point of an instance; O(constraints) more where something goes.
+    /// O(points + entities) per pattern and O(log) per point of an instance; O(constraints) per seed more where
+    /// something goes.
     /// Nothing in a sketch without patterns.
     pub(crate) fn settle_patterns(&mut self) -> Result<bool, SketchError> {
         let mut changed =
@@ -257,11 +260,24 @@ impl Sketch {
         // What was not asked for is left over.
         let left: BTreeSet<EntityId> = entities.into_values().collect();
         let taken = !pattern.taken.is_empty();
-        let points: Vec<SketchPointId> = images.points.into_values().filter(|p| !wanted.contains(p)).collect();
-        if !left.is_empty() || !points.is_empty() || taken {
-            // On the points of an entity taken over nothing may be left.
-            let kept = if taken { wanted } else { BTreeSet::new() };
-            changed |= self.remove_left_over(&left, points, kept);
+        let mut points = images.points;
+        points.retain(|_, image| !wanted.contains(image));
+        // On the points of an entity taken over, and on those cut off the seeds, nothing may be left.
+        let mut kept = if taken { wanted } else { BTreeSet::new() };
+        if !points.is_empty() {
+            let cut_off: BTreeSet<SketchPointId> =
+                pattern.seeds.iter().flat_map(|&seed| self.points_on(seed)).collect();
+            let made: BTreeSet<Steps> = pattern.made().collect();
+            points.retain(|(of, steps), image| {
+                let stays = cut_off.contains(of) && made.contains(steps);
+                if stays {
+                    kept.insert(*image);
+                }
+                !stays
+            });
+        }
+        if !left.is_empty() || !points.is_empty() || !kept.is_empty() {
+            changed |= self.remove_left_over(&left, points.into_values().collect(), kept);
         }
         Ok(changed)
     }
