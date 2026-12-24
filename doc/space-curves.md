@@ -290,6 +290,8 @@ What a line can do, the spline can do at its end, and nothing else: the pairs, t
 | circle, arc | the radius to the end perpendicular to the leg | refused (`WrongEntityKind`): perpendicular relates straight directions |
 | fixed curve, wherever the end lies on it | the leg parallel to its tangent at the foot of the end, which the edit holds on it (principle 12) | refused |
 | spline by control points, the end one of its own ends or held at a fraction of it | by its jets (principle 10), started on the smooth branch | refused |
+| conic, at the end they share | both by their legs: parallel | refused |
+| conic, the end inside it | refused (`WrongEntityKind`): it has a tangent to relate only at its ends | refused |
 | spline through points that ends there too | both by their legs: parallel | both by their legs: perpendicular |
 | spline through points, the end inside it | refused (`WrongEntityKind`): it has a direction to relate only at its ends | refused |
 | ellipse, arc of one, point, text, plane | refused (`WrongEntityKind`) | refused |

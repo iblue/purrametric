@@ -78,12 +78,12 @@ Deleting an entity takes those of its points that no entity and no constraint us
 | 1 | point, line, circle, arc, ellipse, arc of an ellipse, both kinds of spline, conic | image of the same kind (principles 1 and 2) |
 | 2 | half a contour with both ends on the line | closed, one region if the line is construction geometry |
 | 3 | the mirror line itself among the sources; a line on the axis | its own image, not doubled |
-| 4 | a line, an arc, an ellipse or a spline symmetric about the axis | not doubled; its ends are related to each other |
+| 4 | a line, an arc, an ellipse, a spline or a conic symmetric about the axis | not doubled; its ends are related to each other |
 | 5 | a circle around a point of the axis | not doubled; its centre is held on the axis |
 | 6 | the same sources mirrored again about the same line | nothing is made |
 | 7 | mirrored about another line | a second image, with points of its own |
 | 8 | sources that share points | the images share theirs |
-| 9 | a spline with handles or a control polygon | the image has its own handles and legs, each leg once, whether the legs were selected or not |
+| 9 | a spline with handles or a control polygon, a conic with its two legs | the image has its own handles and legs, each leg once, whether the legs were selected or not |
 | 10 | an entity of a derivation (Convert, Offset, the boundary of a Surface Sketch but its fixed curves) | free image tied to fixed points |
 | 11 | relations and dimensions among the sources | not copied: the ties carry them over |
 | 12 | a text, a fixed curve | refused with its name (`NoImage`) |

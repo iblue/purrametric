@@ -25,17 +25,22 @@ An entity of the user vanishes if both hold for one of its sizes:
 | circle | its radius; it has no direction and vanishes where nothing is left of it, or less |
 | arc of a circle | its radii to the start, the middle and the end, and the distances of the start from the middle and the end |
 | ellipse and arc of one | both semi-axes, for the arc the distances of the start from the middle and the end as well |
+| conic | the three sides of its triangle; it vanishes as well where its apex reaches its chord or passes to the other side of it, and where its shoulder leaves the way from the middle of the chord to the apex |
 | spline, text | none: its size lies in no fixed number of points |
 
 **What gets short with what it hangs on is what the user asked for.** When the width of a rectangle goes from 100 to 5, everything between its sides gets shorter, whether the constraints determine its length or not. A line between the sides whose ends only lie on them could keep its length by standing at an angle; it does not turn, a twentieth is left of it along what it was, and it stays as the closest solution has it.
 
 **3. Then the solution is followed.** What the constraints are off by at the start is taken back in parts, a sixteenth at a time, each solved from the solution of the part before (`GaussNewton::follow`); a part that is not found is halved, down to a sixty-fourth of that. So what holds at the start holds all the way. On that way every group of points that hang together by entities has a rigid motion as a whole, at a ten-thousandth of the cost of moving its points one by one: what is free moves and turns first, and is deformed only as far as the constraints ask for it.
 
-**4. At a right angle nothing tells the side.** Where a line at a right angle to another has to become parallel to it, turning changes nothing at first order, and shrinking does. If following from the start leads nowhere or to an entity of no size, it is done once more from a place a little beside the start, which decides the side, and what would vanish keeps its size on the way.
+It starts where the sketch was before what is being solved, also for what the model holds: points the model moved are taken back to where they were (`System::unmoved`), and their way is followed like every other. Started where they are now, a conic whose chord moved past its apex would begin on the other side of it.
 
-**5. A contradiction is what cannot change.** A constraint that does not hold and cannot change without one that holds contradicts it; this is asked beside the start, where nothing is at a right angle by chance. It is reported at once, with the constraints in conflict.
+**4. At a right angle nothing tells the side.** Where a line at a right angle to another has to become parallel to it, turning changes nothing at first order, and shrinking does. If following from the start leads nowhere or to an entity of no size, it is done once more from a place a little beside the start, which decides the side, and what would vanish keeps its size on the way: a distance by a condition of its own, a size that is an unknown itself (the radius of a circle, the place of a shoulder in the triangle of its conic) by its weight.
+
+**5. A contradiction is what cannot change.** A constraint that does not hold and cannot change without one that holds contradicts it; this is asked beside the start, where nothing is at a right angle by chance. It is asked where the solve starts, with what the model holds where it is now, and is reported at once, with the constraints in conflict. Where a solve fails and the state with the smallest residuals shows no conflict, the start is asked as well: rows may depend on each other only where what held before still holds, as those of two fullnesses on two instances of one conic.
 
 **6. What is measured across a direction is measured across it wherever it turns.** A point on a line, parallel lines, a point on a fixed curve and the continuity of curves have in space two rows across a direction. The two directions these are measured along turn with it. With directions fixed at the start, a turn by a right angle hid a whole component: a point drawn onto a circle ended 20 mm below it and was reported as solved.
+
+**7. The shoulder of a conic is kept in its triangle.** The points move as little as they can, with this one exception: what is kept small for the shoulder is its way from its place in the triangle of the ends and the apex, not from its place in the sketch. So a conic keeps its fullness when its triangle moves, and where something asks for another fullness, the shoulder gives way and not the triangle ([sketch-chamfer-conic.md](sketch-chamfer-conic.md), principle 8). It is a change of variables: the solutions are the same, and only which of them is the closest changes.
 
 ## Cases
 
