@@ -3058,20 +3058,6 @@ fn search_on_contact(edge: EdgeRef<'_>, k: usize, within: (f64, f64)) -> Option<
     }
 }
 
-/// The failure of the end `k` (0 at the start, 1 at the end) of the piece of `edge` over `range` that neither a face
-/// nor the end at its cross section closes, from the failure of the search for a cap there: where the continuation of
-/// the edge came back to the edge itself before anything capped the blend ([`DomainLimit::Loop`]), the blend needs
-/// more of the edge than its loop has, and beyond the sheet would lie over the edge: the round does not fit, as for a
-/// ball too big for its edge ([`BlendError::NoSection`] at that end of the range); any other failure stands.
-fn uncapped_failure(failure: BlendError, edge: EdgeId, range: (f64, f64), k: usize) -> BlendError {
-    match failure {
-        BlendError::CannotExtend(ExtendTarget::Edge(e), DomainLimit::Loop) if e == edge => {
-            BlendError::NoSection(e, SectionStop::limit(if k == 0 { range.0 } else { range.1 }))
-        }
-        other => other,
-    }
-}
-
 /// Distances beyond a chain end, in model units. The search along both contacts covers at least the
 /// required distance and at most the reach of the sheet. Set by [`trace_reaching`], zero at a joined end.
 #[derive(Clone, Copy, Default)]
@@ -5753,7 +5739,7 @@ fn trace_guided(
                     let failure = match refused {
                         Some(reason) => reason.clone(),
                         None if tangent => BlendError::NoCap(v),
-                        None => uncapped_failure(failure, traced[i].edge, traced[i].range, k),
+                        None => failure,
                     };
                     let FreeClosure { section, mate } =
                         match builder.section_end(&traced, &ends, &sections, (i, k), v, &meets) {
@@ -12647,8 +12633,7 @@ impl<'w> Builder<'w> {
                     // up to the sheet.
                     // Bounded where the continuation of the edge comes back to the edge itself, or where the
                     // surface ends: whether the end at the cross section closes the blend instead is decided by the
-                    // fallback, which reports an end bounded by the loop as a round too big for its edge where it
-                    // fails too ([`uncapped_failure`]).
+                    // fallback.
                     let bounded = self
                         .bounded
                         .get(&(piece.edge, k))
@@ -17470,13 +17455,13 @@ mod tests {
         beyond_vertex, blend_of_edge, cap_reach, change_place, changes_at_one_cross_section, cliff_support,
         closing_place, crosses_chain_square, end_beyond, end_widths, first_change, is_own_end, left_along_edge,
         meets_the_extension, on_edge_within, parts_on_support, reported, support_change, surface_failure, trace,
-        uncapped_failure, wedge_place,
+        wedge_place,
     };
+    use crate::blend::BlendOptions;
     use crate::blend::definition::RunOut;
     use crate::blend::definition::chains_of_whole_edges as chains;
     use crate::blend::sheet::AcrossTheData;
     use crate::blend::stitch::merge_extension;
-    use crate::blend::{BlendOptions, ExtendTarget};
     use crate::blend_tests::{CAP_EDGE_ROUND, MOUTH_ROUND, rounded_block, rounded_mouth};
     use crate::boolean_tests::{block, column, prism};
     use crate::{BLEND_EXTENSION_LIMIT, BlendChainSpec};
@@ -19167,35 +19152,6 @@ mod tests {
             lanes: vec![span],
             kind,
         }
-    }
-
-    #[test]
-    fn an_uncapped_end_bounded_by_the_loop_of_its_edge_is_a_round_too_big_for_it() {
-        let mut world = World::new();
-        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
-        let mut edges = world.body(body).edges().map(|e| e.id());
-        let (edge, other) = (
-            edges.next().expect("a block has edges"),
-            edges.next().expect("and more than one"),
-        );
-        let vertex = world.body(body).vertices().next().expect("a block has vertices").id();
-        let range = (-1.5, 4.5);
-        let looped = |e| BlendError::CannotExtend(ExtendTarget::Edge(e), DomainLimit::Loop);
-        // Bounded by the loop of its own edge: too big, at the end of the range on that side.
-        assert_eq!(
-            uncapped_failure(looped(edge), edge, range, 0),
-            BlendError::NoSection(edge, SectionStop::limit(-1.5))
-        );
-        assert_eq!(
-            uncapped_failure(looped(edge), edge, range, 1),
-            BlendError::NoSection(edge, SectionStop::limit(4.5))
-        );
-        // Any other reason stands: the end of the surface, the loop of another edge, a missing cap.
-        let no_section = BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::NoSection);
-        assert_eq!(uncapped_failure(no_section.clone(), edge, range, 1), no_section);
-        assert_eq!(uncapped_failure(looped(other), edge, range, 1), looped(other));
-        let no_cap = BlendError::NoCap(vertex);
-        assert_eq!(uncapped_failure(no_cap.clone(), edge, range, 0), no_cap);
     }
 
     #[test]
