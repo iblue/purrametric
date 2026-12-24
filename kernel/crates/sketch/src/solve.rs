@@ -67,7 +67,10 @@ pub enum DragPull {
 /// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). The
 /// solution is the one closest to the stored state with what `drag` pulls at its target, weighted with
 /// [`DRAG_WEIGHT`]. Without a drag, where the solver finds no such solution or one in which an entity of the user
-/// vanishes, the solution is followed from the stored state instead ([`followed`]).
+/// vanishes, the solution is followed from the stored state instead ([`followed`]). And where a segment of a corner
+/// that was cut lies in it on the other side of the sharp corner than in `before`, it is sought once more with these
+/// corners cut anew ([`Sketch::cut_anew`]), from the stored state and then from the solution, and taken from there if
+/// fewer do.
 ///
 /// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
 /// resolution is still solved.
@@ -80,8 +83,43 @@ pub enum DragPull {
 /// # Cost
 /// Per step of Gauss-Newton one evaluation of the system per shrinking and O(m²·n + m³); where the solution has to be
 /// followed, the cost of [`followed`] more; for a failure with
-/// [`Diagnosis::Conflicts`] one QR decomposition more.
+/// [`Diagnosis::Conflicts`] one QR decomposition more. For the corners that were cut that of
+/// [`Sketch::overturned_corners`], and where a segment changed its side all of it up to twice more.
 pub(crate) fn solve(
+    sketch: &Sketch,
+    before: &Sketch,
+    drag: &[DragPull],
+    diagnosis: Diagnosis,
+) -> Result<Solved, SketchError> {
+    let first = solve_from(sketch, before, drag, diagnosis)?;
+    let overturned = first.sketch.overturned_corners(before);
+    if overturned.is_empty() {
+        return Ok(first);
+    }
+    let mut pulled = sketch.clone();
+    for pull in drag {
+        match *pull {
+            DragPull::Point { point, target } => pulled.set_position(point, target),
+            DragPull::Radius { circle, target } => pulled.set_radius(circle, target),
+        }
+    }
+    let from = |start: &Sketch| {
+        let anew = start.cut_anew(before, &first.sketch, &overturned);
+        let second = solve_from(&anew, before, drag, Diagnosis::Worst).ok()?;
+        (second.sketch.overturned_corners(before).len() < overturned.len()).then_some(second)
+    };
+    let second = from(&pulled).or_else(|| from(&first.sketch));
+    Ok(second.unwrap_or(first))
+}
+
+/// Solves `sketch` from its stored state as [`solve`] says, without a second start for the corners that were cut.
+///
+/// # Errors
+/// Those of [`solve`].
+///
+/// # Cost
+/// That of [`solve`] without its second start.
+fn solve_from(
     sketch: &Sketch,
     before: &Sketch,
     drag: &[DragPull],

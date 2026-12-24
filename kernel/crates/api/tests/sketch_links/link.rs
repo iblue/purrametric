@@ -40,7 +40,7 @@ pub struct Target<'a> {
 
 impl Target<'_> {
     /// The object as an operation names it.
-    fn src(&mut self) -> R {
+    pub fn src(&mut self) -> R {
         self.bench.n(&self.source.clone())
     }
 
@@ -56,15 +56,15 @@ pub struct View<'a> {
 }
 
 impl View<'_> {
-    fn at(&self, point: &Name) -> Vec2 {
+    pub fn at(&self, point: &Name) -> Vec2 {
         position(self.sketch, point).xy()
     }
 
-    fn geometry(&self, entity: &Name) -> EntityGeometry<Name> {
+    pub fn geometry(&self, entity: &Name) -> EntityGeometry<Name> {
         geometry(self.sketch, entity)
     }
 
-    fn ends(&self, entity: &Name) -> [Vec2; 2] {
+    pub fn ends(&self, entity: &Name) -> [Vec2; 2] {
         let (a, b) = self.geometry(entity).ends().expect("a curve with ends");
         [self.at(&a), self.at(&b)]
     }
@@ -84,7 +84,7 @@ impl View<'_> {
     }
 
     /// The image of the centre of the object.
-    fn center(&self) -> Vec2 {
+    pub fn center(&self) -> Vec2 {
         self.image.center().expect("a centre")
     }
 }
@@ -114,11 +114,11 @@ fn is_near(what: &str, got: f64, want: f64, within: f64) -> Found {
     }
 }
 
-fn near(what: &str, got: f64, want: f64) -> Found {
+pub fn near(what: &str, got: f64, want: f64) -> Found {
     is_near(what, got, want, MEASURED)
 }
 
-fn at_place(what: &str, got: Vec2, want: Vec2) -> Found {
+pub fn at_place(what: &str, got: Vec2, want: Vec2) -> Found {
     is_near(&format!("the distance of {what}"), (got - want).length(), 0.0, MEASURED)
 }
 
@@ -131,7 +131,7 @@ fn along(ends: [Vec2; 2]) -> Result<Vec2, String> {
 }
 
 /// Where a link puts its own points beside the object, in mm: off every symmetry of the scenes.
-const BESIDE: Vec2 = Vec2 { x: 3.0, y: 2.0 };
+pub const BESIDE: Vec2 = Vec2 { x: 3.0, y: 2.0 };
 
 /// The value of the distances the links hold, in mm.
 const DISTANCE: f64 = 7.0;
@@ -146,7 +146,7 @@ const THIRD: (u32, u32) = (3, 1);
 const ANGLE: f64 = 0.5;
 
 /// Makes a link by `ops`, checked by `check` on the names of the first object of each.
-fn by(
+pub fn by(
     t: &mut Target<'_>,
     ops: &[SketchOp],
     check: impl Fn(&View<'_>, &[Name]) -> Found + 'static,
@@ -176,12 +176,12 @@ fn by_line(
     by(t, &ops, move |v, n| check(v, v.ends(&n[2])))
 }
 
-fn is_point(image: &Image) -> bool {
+pub fn is_point(image: &Image) -> bool {
     image.kind() == Kind::Point
 }
 
 /// Whether the image is a line, be it that of a straight curve or of a conic seen edge on.
-fn is_line(image: &Image) -> bool {
+pub fn is_line(image: &Image) -> bool {
     matches!(image.kind(), Kind::Line | Kind::EdgeOn)
 }
 

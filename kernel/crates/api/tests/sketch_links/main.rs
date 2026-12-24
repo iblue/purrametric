@@ -18,6 +18,7 @@ mod link;
 mod offered;
 mod scene;
 mod shape;
+mod tool;
 mod two_points;
 
 use std::collections::BTreeMap;
@@ -32,6 +33,7 @@ use event::{EVENTS, Event};
 use link::{Check, LINKS, Link, Target, View};
 use scene::{Model, Place, Scene, Source, block, curved_block, cut_column, cylinder, round_corner};
 use shape::{Image, Shape};
+use tool::TOOLS;
 
 /// How far a point may lie from where it was when the model is again as it was, in mm.
 const CAME_BACK: f64 = 1e-6;
@@ -138,10 +140,12 @@ fn walk(scene: &Scene, source: &Source, link: &Link, linked: &mut Linked) -> Vec
             (Ok(()), true) => measure(bench, linked, image.shape),
             (Ok(()), false) => Err(format!("holds on an image of the kind {:?}", image.kind())),
             (Err(e), true) => Err(said(&e.error)),
-            // The error names the image of the object, which is what the relation no longer holds on.
+            // The error names the image of the object, which is what the relation no longer holds on, or what is drawn
+            // on it and came to nothing with it.
             (Err(e), false) => {
                 let object = (source.find)(input, step).0.to_text();
-                match format!("{:?}", e.error).contains(&object) {
+                let error = format!("{:?}", e.error);
+                match error.contains(&object) || error.contains("Degenerate(") {
                     true => Ok(()),
                     false => Err(format!("names another object: {:?}", e.error)),
                 }
@@ -179,7 +183,7 @@ fn holds_through_the_steps(scene: &Scene) {
     let (mut count, mut wrong) = (0, BTreeMap::new());
     for place in &scene.places {
         for source in &scene.sources {
-            for link in LINKS {
+            for link in LINKS.iter().chain(TOOLS) {
                 let found = match linked(scene, place, source, link) {
                     None => continue,
                     Some(Ok(mut linked)) => walk(scene, source, link, &mut linked),
@@ -269,7 +273,7 @@ fn every_link_to_a_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise()
     let (mut count, mut wrong) = (0, BTreeMap::<String, Vec<String>>::new());
     for place in &scene.places {
         for source in &scene.sources {
-            for link in LINKS {
+            for link in LINKS.iter().chain(TOOLS) {
                 let Some(Ok(linked)) = linked(&scene, place, source, link) else {
                     continue;
                 };

@@ -37,6 +37,10 @@ An entity of the user vanishes if both hold for one of its sizes:
 
 **6. What is measured across a direction is measured across it wherever it turns.** A point on a line, parallel lines, a point on a fixed curve and the continuity of curves have in space two rows across a direction. The two directions these are measured along turn with it. With directions fixed at the start, a turn by a right angle hid a whole component: a point drawn onto a circle ended 20 mm below it and was reported as solved.
 
+**7. A cut corner stays cut on its inside.** A fillet and a chamfer leave the sharp corner as a point on the curves of both segments, beyond the ends they were cut back to. The rows (the point on the curves, the distances of the chamfer, the tangencies of the fillet) hold as well with a segment on the other side of that point, and where the corner goes past the far end of a segment, or the far end past the corner, the closest solution has it there: the vertex of the model a corner hangs on moves far, or either is dragged. A solution in which a segment left its side of the corner, or the cut came to nothing, is not taken if there is another. It is sought from a start in which the corner is cut anew where the solution has it, by as much as the solution cuts off, towards the far ends as the change found them, and if that does not help, as the solution has them. Everything else starts where it was, so it stays as near as by 1. This holds for a drag as well, as the next step of the pointer goes on from this one and would never get the corner back.
+
+What is asked is the side a segment lies on in the sketch before the change. A corner is known by what it consists of: a point on the curves of two segments, one end of each of which a line or an arc joins. Another point on the curve of a line, e.g. one the user put on its extension, has no such side: a line may be drawn out over it.
+
 ## Cases
 
 | The direct solve | Little is left of | What is taken |
@@ -47,6 +51,7 @@ An entity of the user vanishes if both hold for one of its sizes:
 | finds none | – | `Overconstrained` with the constraints in conflict, if some contradict each other (5) |
 | finds none | – | else the solution that is followed; if there is none either, the error of the direct solve |
 | of a drag | – | what the direct solve gives: a step of the pointer is short, and the next one goes on from it |
+| finds a solution, of a drag as well | a segment of a cut corner is not on its side, or the cut is gone | the solution from the corner cut anew, if fewer corners are so in it; else the one found |
 
 ## At the bound
 
@@ -81,6 +86,7 @@ All of these are the closest solution. The bound as a share of the length alone,
 - **Where enough is left of every size:** the sizes of the entities are compared before and after, O(entities). The result is that of the direct solve to the bit.
 - **Where little is left of one, or the direct solve fails:** one decomposition of the rows to tell what could be longer or is in conflict. The common failure, a second dimension on what has one, ends there.
 - **Where the solution is followed:** up to twice the steps of a followed solution, with four further unknowns per group of points (seven in space). The motion of a group enters every row of its points, so the system is dense.
+- **Where a corner was cut:** which corners were is told from the constraints and the entities, O(constraints + entities · log entities), at every solve. Where one is not on its side, up to two solves more.
 
 ## Not included
 
