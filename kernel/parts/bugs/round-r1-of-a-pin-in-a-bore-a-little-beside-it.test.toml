@@ -1,0 +1,20 @@
+description = "Round by 1 mm the free arc of the rim of a pin of radius 10 mm that stands in a bore of the same radius, 1.04 mm beside it. Beyond both ends of the arc the bore runs into the pin, so slowly that the round would come to it only 13 mm farther along the rim. A flat face at the end of the arc would stand in front of the bore, so the round is refused."
+
+# Checked by hand: the bore passes the axis of the pin at 8.96 mm, so the contact on the end of the pin, 9 mm from that
+# axis, comes to it 76 degrees behind the end of the arc. The volume is that of the plate without the bore and of the pin
+# without the part of it that lies in the plate.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.WallBeyondEnd"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 1
+volume = 22325.250561567023
+area = 6815.055816780687
+centroid = [-0.18535631017025772, 0.00000000000000012587773755696537, 11.46788708909721]
