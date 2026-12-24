@@ -472,12 +472,17 @@ impl Sketch {
     /// # use pm_naming::{Name, Token};
     ///
     /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
-    /// # let sketch = Sketch::new(Name::numbered(None, Token::Sketch, 1), frame); let (sketch, a) =
-    /// sketch.add_point(Vec3::new(0.0, 0.0, 0.0))?; let (sketch, b) = sketch.add_point(Vec3::new(10.0, 0.0, 0.0))?; let
-    /// distance = Constraint::Value(ValueConstraint::PointPointDistance { a: a.clone(), b: b.clone(), value: 10.0 });
-    /// let (sketch, d) = sketch.add_constraint(distance)?; let varied = sketch.solved_with_values(&[(d, 25.0)])?; let
-    /// at = |name| match varied.object(name) { Ok(SketchObject::Point(p)) => varied.point(p).position, _ =>
-    /// unreachable!(), }; assert!((at(&a).dist(at(&b)) - 25.0).abs() < 1e-6);
+    /// # let sketch = Sketch::new(Name::numbered(None, Token::Sketch, 1), frame);
+    /// let (sketch, a) = sketch.add_point(Vec3::new(0.0, 0.0, 0.0))?;
+    /// let (sketch, b) = sketch.add_point(Vec3::new(10.0, 0.0, 0.0))?;
+    /// let distance = ValueConstraint::PointPointDistance { a: a.clone(), b: b.clone(), value: 10.0 };
+    /// let (sketch, distance) = sketch.add_constraint(Constraint::Value(distance))?;
+    /// let varied = sketch.solved_with_values(&[(distance, 25.0)])?;
+    /// let at = |name| match varied.object(name) {
+    ///     Ok(SketchObject::Point(p)) => varied.point(p).position,
+    ///     _ => unreachable!(),
+    /// };
+    /// assert!((at(&a).dist(at(&b)) - 25.0).abs() < 1e-6);
     /// # Ok::<(), pm_sketch::SketchError>(())
     /// ```
     pub fn solved_with_values(&self, values: &[(Name, f64)]) -> Result<Sketch, SketchError> {
