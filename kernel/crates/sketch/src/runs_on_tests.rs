@@ -7,6 +7,7 @@ use std::sync::Arc;
 use pm_geometry::{Circle, CubicEnds, Curve, CurveEval, Frame};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
+use pm_trace::{Span, Trace, TraceItem, TraceLevel};
 
 use crate::chamfer::ChamferSize;
 use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
@@ -15,6 +16,7 @@ use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef};
 use crate::entity::{
     ArcEntity, ControlPointSplineEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity,
 };
+use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::runs_on::{Among, Turning};
 use crate::sketch::{Sketch, SketchSpace};
@@ -418,6 +420,39 @@ fn a_fold_that_the_dimensions_ask_for_is_taken() {
 }
 
 #[test]
+fn a_start_in_which_the_constraints_contradict_each_other_is_not_solved_from() {
+    // A line on from the edge and one across it, both with a length, and the far end held where only the edge as drawn
+    // puts it.
+    let length = |a, b, value| dimension(V::PointPointDistance { a, b, value });
+    let edits = [
+        at(10.0, 0.0),
+        line(joint(), created(1, 0)),
+        condition(tangent(edge(), created(2, 0))),
+        length(joint(), created(1, 0), 10.0),
+        at(10.0, 5.0),
+        line(created(1, 0), created(5, 0)),
+        condition(G::Perpendicular {
+            line_a: created(2, 0),
+            line_b: created(6, 0),
+        }),
+        length(created(1, 0), created(5, 0), 5.0),
+        condition(G::Fix { point: created(5, 0) }),
+    ];
+    let (s, _) = drawn(SketchSpace::Planar, Edge::Line, edits.to_vec());
+    for degrees in [40.0_f64, 130.0] {
+        let motion = Transform::from_rotation(Vec3::Z, degrees.to_radians());
+        let derived = [taken(SketchSpace::Planar, Edge::Line, &motion)];
+        let solve = || s.with_derived(&derived, &Nowhere);
+        let (moved, record) = Trace::record(TraceLevel::Steps, String::new(), || 0, solve);
+        let entries = record.expect("recorded").entries;
+        let is_solve = |item: &TraceItem| matches!(item, TraceItem::Begin(Span::SketchSolve));
+        let count = entries.iter().filter(|entry| is_solve(&entry.item)).count();
+        assert!(matches!(moved, Err(SketchError::Overconstrained(_))), "{degrees}°");
+        assert_eq!(count, 1, "{degrees}°");
+    }
+}
+
+#[test]
 fn an_unchanged_sketch_with_a_fold_keeps_it() {
     // A line drawn back over the edge and made collinear with it: it is what the user asked for.
     let edits = [
@@ -436,6 +471,62 @@ fn an_unchanged_sketch_with_a_fold_keeps_it() {
             .with_derived(&[taken(space, Edge::Line, &Transform::IDENTITY)], &Nowhere)
             .expect("solves");
         assert_eq!(position(&again, &c[1][0]), far);
+    }
+}
+
+#[test]
+fn curves_that_meet_in_a_point_new_to_the_sketch_had_no_sides_before() {
+    // Two lines held on one straight line, apart from each other; then a point that is drawn on both.
+    let edits = vec![
+        at(5.0, 5.0),
+        at(15.0, 5.0),
+        line(created(1, 0), created(2, 0)),
+        at(25.0, 8.0),
+        at(35.0, 9.0),
+        line(created(4, 0), created(5, 0)),
+        condition(G::Collinear {
+            line_a: created(3, 0),
+            line_b: created(6, 0),
+        }),
+    ];
+    for space in [SketchSpace::Planar, SketchSpace::Spatial] {
+        let (before, c) = drawn(space, Edge::Line, edits.clone());
+        let line_of = |edit: usize| SketchRef::Name(c[edit][0].clone());
+        let on = |edit: usize| {
+            condition(G::PointOnCurve {
+                point: created(0, 0),
+                curve: line_of(edit),
+            })
+        };
+        let (after, new) = before.edit(&[at(20.0, 7.0), on(3), on(6)]).expect("solves");
+        assert!(after.hinges(&before, Among::All).is_empty());
+        let [p, a, b] = [&new[0][0], &c[1][0], &c[5][0]].map(|name| position(&after, name));
+        assert!((p - a).cross(b - a).length() / (b - a).length() < ALIKE);
+    }
+}
+
+#[test]
+fn curves_that_meet_in_a_point_that_was_on_one_of_them_had_no_sides_before() {
+    // Two parallel lines beside each other; then an end of one is put onto the other.
+    let edits = vec![
+        at(5.0, 5.0),
+        at(15.0, 5.0),
+        line(created(1, 0), created(2, 0)),
+        at(12.0, 8.0),
+        at(30.0, 8.0),
+        line(created(4, 0), created(5, 0)),
+        condition(G::Parallel {
+            line_a: created(3, 0),
+            line_b: created(6, 0),
+        }),
+    ];
+    for space in [SketchSpace::Planar, SketchSpace::Spatial] {
+        let (before, c) = drawn(space, Edge::Line, edits.clone());
+        let [end, on] = [4, 3].map(|edit: usize| SketchRef::Name(c[edit][0].clone()));
+        let onto = condition(G::PointOnCurve { point: end, curve: on });
+        let (after, _) = before.edit(&[onto]).expect("solves");
+        assert!(after.hinges(&before, Among::All).is_empty());
+        assert_eq!(after.hinges(&after, Among::All).len(), 1, "from now on they have");
     }
 }
 

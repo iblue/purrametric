@@ -28,7 +28,7 @@ use crate::constraint::{Constraint, ValueConstraint};
 use crate::cut_corner::CutCorner;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
-use crate::followed::followed;
+use crate::followed::{contradicts_itself, followed};
 use crate::id::{EntityId, SketchPointId};
 use crate::pattern::PatternLayout;
 use crate::quantity::turn_through;
@@ -80,7 +80,8 @@ pub enum DragPull {
 /// not asked in a drag), or a segment of a corner that was cut lies on the other side of the sharp corner, or its cut
 /// is gone ([`Sketch::overturned_corners`]). Then, and without a drag also where nothing was found, the solve starts
 /// again from one start after the other ([`Again::ALL`]) until nothing is turned over. The solution that turns the
-/// fewest over is taken, of equal ones the first.
+/// fewest over is taken, of equal ones the first. As long as nothing was found, a start is left out where the
+/// constraints contradict each other there ([`contradicts_itself`]); a solution shows that they do not.
 ///
 /// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
 /// resolution is still solved.
@@ -99,7 +100,7 @@ pub enum DragPull {
 /// Per step of Gauss-Newton one evaluation of the system per shrinking and O(m²·n + m³); where the solution has to be
 /// followed, the cost of [`followed`] more; for a failure with [`Diagnosis::Conflicts`] one QR decomposition more.
 /// That of [`Sketch::overturned_corners`] and, without a drag, of [`Sketch::hinges`]; where something was turned over
-/// all of it once more per start.
+/// all of it once more per start; of a start that is left out, that of [`contradicts_itself`] alone.
 pub(crate) fn solve(
     sketch: &Sketch,
     before: &Sketch,
@@ -150,6 +151,9 @@ pub(crate) fn solve(
         let Some(start) = start else {
             continue;
         };
+        if best.is_err() && is_hopeless(&start, before) {
+            continue;
+        }
         let Ok(solved) = solve_from(&start, before, drag, Diagnosis::Worst) else {
             continue;
         };
@@ -212,6 +216,16 @@ impl Again {
             Again::CutFromTheSolution,
         ]
     };
+}
+
+/// Whether the constraints of `sketch` contradict each other in its stored state ([`contradicts_itself`]), so that no
+/// solve finds a solution from there.
+///
+/// # Cost
+/// That of the system and of [`contradicts_itself`].
+fn is_hopeless(sketch: &Sketch, before: &Sketch) -> bool {
+    let system = System::with_pulled(sketch, before, &[]);
+    contradicts_itself(sketch, &system, &system.start())
 }
 
 /// Solves `sketch` from its stored state as [`solve`] says, without a second start for what was turned over.

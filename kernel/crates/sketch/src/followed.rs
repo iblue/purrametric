@@ -282,11 +282,11 @@ pub(crate) fn followed(
     if least.as_ref().is_some_and(Vec::is_empty) {
         return None;
     }
-    let mut carried = Carried::new(sketch, system, start);
-    let beside = carried.beside(start);
-    if direct.is_none() && is_contradiction(&system.evaluate(start).0, &system.evaluate(&beside).1) {
+    if direct.is_none() && contradicts_itself(sketch, system, start) {
         return None;
     }
+    let mut carried = Carried::new(sketch, system, start);
+    let beside = carried.beside(start);
     let mut vanishes = least.clone().unwrap_or_default();
     let mut weights = weights.clone();
     let mut best = None;
@@ -320,6 +320,20 @@ pub(crate) fn followed(
         }
     }
     best
+}
+
+/// Whether the conditions of a system contradict each other as far as its start tells ([`is_contradiction`]): then no
+/// solution is found from there.
+///
+/// # Parameters
+/// - `sketch`: the sketch of `system`.
+/// - `start`: where the solve would start.
+///
+/// # Cost
+/// Three evaluations of the system and one decomposition of the rows that hold at the start.
+pub(crate) fn contradicts_itself(sketch: &Sketch, system: &System, start: &Vector) -> bool {
+    let beside = Carried::new(sketch, system, start).beside(start);
+    is_contradiction(&system.evaluate(start).0, &system.evaluate(&beside).1)
 }
 
 /// Whether the conditions contradict each other: one with a residual in `residuals`, those at the start, cannot change
@@ -950,9 +964,7 @@ mod tests {
         }
         let system = System::new(&s, &s);
         let start = system.start();
-        let beside = Carried::new(&s, &system, &start).beside(&start);
-        let (residuals, general) = (system.evaluate(&start).0, system.evaluate(&beside).1);
-        assert!(is_contradiction(&residuals, &general));
+        assert!(contradicts_itself(&s, &system, &start));
         // A dimensioned line perpendicular to a parallel one: at the start itself neither can change.
         let mut s = empty();
         let [a, b, c, d] = [(0.0, 0.0), (10.0, 0.0), (0.0, 5.0), (20.0, 5.0)].map(|(x, y)| point(&mut s, x, y));
@@ -963,13 +975,12 @@ mod tests {
         constrain(&mut s, Constraint::Geometric(G::Perpendicular { line_a, line_b }));
         let system = System::new(&s, &s);
         let start = system.start();
-        let beside = Carried::new(&s, &system, &start).beside(&start);
         let (residuals, at_start) = system.evaluate(&start);
         assert!(
             is_contradiction(&residuals, &at_start),
             "at the start it looks like one"
         );
-        assert!(!is_contradiction(&residuals, &system.evaluate(&beside).1));
+        assert!(!contradicts_itself(&s, &system, &start));
         let (direct, found) = beyond_the_direct(&s);
         assert!(direct.is_none() && found.is_some());
     }
