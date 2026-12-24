@@ -172,6 +172,61 @@ impl Matrix {
         rows
     }
 
+    /// The rows of a Jacobian that `row` is a combination of: why a quantity with this gradient cannot change while the
+    /// equations hold. Of rows that depend on each other the earlier ones are taken ([`Matrix::redundant_rows`]), so
+    /// the combination is the only one, and a row is part of it where its share is above [`ANALYSIS_RATIO`] of the
+    /// largest.
+    ///
+    /// # Returns
+    /// The rows, ascending; none for a row of zeros. None if `row` does not depend on the rows.
+    ///
+    /// # Preconditions
+    /// `row` has an entry per column.
+    ///
+    /// # Cost
+    /// O(m · n) for the blocks, and O(mᵦ · nᵦ · min(mᵦ, nᵦ)) for the block of `row`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Matrix, Vector};
+    ///
+    /// // x = 1, y = 2 and z = 3: x + y follows from the first two.
+    /// let jacobian = Matrix::identity(3);
+    /// assert_eq!(jacobian.rows_giving(&Vector::from_values(vec![1.0, 1.0, 0.0])), Some(vec![0, 1]));
+    /// assert_eq!(Matrix::zeros(1, 1).rows_giving(&Vector::from_values(vec![1.0])), None);
+    /// ```
+    pub fn rows_giving(&self, row: &Vector) -> Option<Vec<usize>> {
+        assert_eq!(row.len(), self.columns(), "a row has an entry per column");
+        let given = self.rows();
+        let mut values = self.values().to_vec();
+        values.extend(row.values());
+        let (cut, threshold) = Matrix::from_rows(given + 1, self.columns(), values).shortened_blocks();
+        let (block, rows) = cut
+            .into_iter()
+            .find(|(block, _)| block.rows.contains(&given))
+            .expect("every row lies in a block");
+        let dependent = rows.dependent_rows(threshold);
+        let last = block.rows.len() - 1;
+        if !dependent.contains(&last) {
+            return None;
+        }
+        let independent: Vec<usize> = (0..last).filter(|i| !dependent.contains(i)).collect();
+        if independent.is_empty() {
+            return Some(Vec::new());
+        }
+        let columns: Vec<usize> = (0..block.columns.len()).collect();
+        let of = rows.submatrix(&independent, &columns).transposed();
+        let shares = of.qr().solve(&Vector::from_values(rows.row(last).to_vec()));
+        let largest = shares.max_abs();
+        let taking_part = independent.iter().zip(shares.values());
+        Some(
+            taking_part
+                .filter(|(_, share)| share.abs() > ANALYSIS_RATIO * largest)
+                .map(|(&i, _)| block.rows[i])
+                .collect(),
+        )
+    }
+
     /// Per group of rows of a Jacobian whether removing the group leaves the rank: the redundant constraints of a
     /// system whose constraints have several rows each, whatever their order. With L an orthonormal basis of the left
     /// null space (the dependencies among the rows, the trailing columns of Q), removing the rows S lowers the rank by
@@ -421,6 +476,33 @@ mod tests {
         assert_eq!(jacobian.redundant_rows(), vec![4]);
         let groups: Vec<Vec<usize>> = (0..5).map(|row| vec![row]).collect();
         assert_eq!(jacobian.removable_groups(&groups), [false, false, false, true, true]);
+    }
+
+    #[test]
+    fn a_row_is_given_by_the_earliest_rows_it_is_a_combination_of() {
+        // x and y, x again, z and w coupled, and a free unknown.
+        let jacobian = Matrix::from_rows(
+            4,
+            5,
+            vec![
+                1.0, 0.0, 0.0, 0.0, 0.0, //
+                300.0, 100.0, 0.0, 0.0, 0.0, //
+                2.0, 0.0, 0.0, 0.0, 0.0, //
+                0.0, 0.0, 1.0, -1.0, 0.0,
+            ],
+        );
+        let giving = |row: [f64; 5]| jacobian.rows_giving(&Vector::from_values(row.to_vec()));
+        assert_eq!(giving([5.0, 0.0, 0.0, 0.0, 0.0]), Some(vec![0]), "not the doubled row");
+        assert_eq!(giving([0.0, 1.0, 0.0, 0.0, 0.0]), Some(vec![0, 1]));
+        assert_eq!(giving([3.0, 1.0, 0.0, 0.0, 0.0]), Some(vec![1]), "x takes no part");
+        assert_eq!(giving([1.0, 0.0, 2.0, -2.0, 0.0]), Some(vec![0, 3]), "over two blocks");
+        assert_eq!(giving([0.0, 0.0, 1.0, 0.0, 0.0]), None, "only the difference is held");
+        assert_eq!(giving([0.0, 0.0, 0.0, 0.0, 1.0]), None, "no row touches it");
+        assert_eq!(
+            giving([0.0; 5]),
+            Some(vec![]),
+            "what does not change at all needs no row"
+        );
     }
 
     #[test]

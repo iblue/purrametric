@@ -23,7 +23,7 @@ use pm_numerics::{
 };
 use pm_trace::{Module, Span, Trace};
 
-use crate::analysis::{conflicts, worst};
+use crate::analysis::{analyze, conflicts, worst};
 use crate::constraint::{Constraint, ValueConstraint};
 use crate::cut_corner::CutCorner;
 use crate::entity::EntityGeometry;
@@ -41,6 +41,19 @@ pub(crate) struct Solved {
     pub(crate) sketch: Sketch,
     pub(crate) system: System,
     pub(crate) jacobian: Matrix,
+}
+
+impl Solved {
+    /// The sketch with its analysis.
+    ///
+    /// # Cost
+    /// That of [`analyze`].
+    pub(crate) fn analyzed(self) -> Sketch {
+        let analysis = analyze(&self.sketch, &self.system, &self.jacobian);
+        let mut sketch = self.sketch;
+        sketch.set_analysis(analysis);
+        sketch
+    }
 }
 
 /// Whether a failed solve looks for contradicting constraints (a QR decomposition) or only names the worst one.

@@ -33,7 +33,7 @@ use pm_numerics::{
 
 use crate::entity::EntityGeometry;
 use crate::hanging::Hanging;
-use crate::id::{EntityId, SketchPointId};
+use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::quantity::{self, Axis};
 use crate::sketch::Sketch;
 use crate::system::System;
@@ -159,6 +159,26 @@ impl Size {
             false => Fate::Stays,
         }
     }
+
+    /// How the size changes with the unknowns, at `x`, in a sketch of `dimension` coordinates per point. A distance of
+    /// nothing changes in no direction.
+    fn gradient(self, x: &Vector, dimension: usize) -> Vector {
+        let mut gradient = Vector::zeros(x.len());
+        match self {
+            Size::Radius(column) => gradient[column] = 1.0,
+            Size::Distance(a, b) => {
+                let way = way(x, dimension, a, b);
+                if exceeds(way.length(), LINEAR_RESOLUTION) {
+                    let along = way * (1.0 / way.length());
+                    for k in 0..dimension {
+                        gradient[a + k] = -along[k];
+                        gradient[b + k] = along[k];
+                    }
+                }
+            }
+        }
+        gradient
+    }
 }
 
 /// The way from the point at column `a` to that at column `b`, the unknowns at `x`, in a sketch of `dimension`
@@ -266,10 +286,48 @@ fn vanishing(system: &System, sizes: &[(EntityId, Size)], start: &Vector, x: &Ve
 /// Both have the same points, entities and constraints.
 ///
 /// # Cost
-/// The systems of both; where little is left of a size, that of [`free_along`] more.
+/// That of the system; where little is left of a size, that of [`free_along`] more.
 pub(crate) fn vanished(before: &Sketch, after: &Sketch) -> Vec<EntityId> {
-    let (was, system) = (System::new(before, before), System::new(after, before));
-    vanishing(&system, &own_sizes(after, &system), &was.start(), &system.start())
+    let system = System::new(after, before);
+    let (was, is) = (system.state_of(before), system.state_of(after));
+    vanishing(&system, &own_sizes(after, &system), &was, &is)
+}
+
+/// An entity of which nothing is left in a solution.
+pub(crate) struct Collapse {
+    /// The entity.
+    pub(crate) entity: EntityId,
+    /// The constraints that hold its size at nothing, ascending; empty where none are found.
+    pub(crate) held_by: Vec<ConstraintId>,
+}
+
+/// The first entity of the user that has a size in `sketch` and none in `solution`, a solution of it, with the
+/// constraints that let it have none.
+///
+/// Constraints that contradict each other for every line of some length hold for one of none. So its length depends on
+/// them, as a condition does on those it contradicts: asked beside the start, where nothing is at a right angle by
+/// chance ([`Carried::beside`]). Of constraints that say the same, the earlier ones are named.
+///
+/// # Parameters
+/// - `system`: the system `solution` was found with.
+///
+/// # Preconditions
+/// `solution` has the points, entities and constraints of `sketch`.
+///
+/// # Cost
+/// O(entities · log entities); for an entity that collapses, two evaluations and that of [`Matrix::rows_giving`] more.
+pub(crate) fn collapse(sketch: &Sketch, solution: &Sketch, system: &System) -> Option<Collapse> {
+    let (start, x) = (system.state_of(sketch), system.state_of(solution));
+    let is_lost = |size: &Size| size.fate(&start, &x, system.dimension()) == Fate::Vanishes;
+    let sizes = own_sizes(sketch, system);
+    let &(entity, size) = sizes.iter().find(|(_, size)| is_lost(size))?;
+    let beside = Carried::new(sketch, system, &start).beside(&start);
+    let gradient = size.gradient(&beside, system.dimension());
+    let rows = system.evaluate(&beside).1.rows_giving(&gradient);
+    let mut held_by: Vec<ConstraintId> = rows.into_iter().flatten().filter_map(|row| system.owner(row)).collect();
+    held_by.sort_unstable();
+    held_by.dedup();
+    Some(Collapse { entity, held_by })
 }
 
 /// The solution followed from the start of a solve, where the direct one is none, or takes an entity of the user to

@@ -88,6 +88,7 @@ mod pieces;
 mod place;
 mod profiles;
 mod quantity;
+mod refusal;
 mod regions;
 mod runs_on;
 mod shape;
@@ -143,6 +144,8 @@ mod mirror_tests;
 mod pattern_tests;
 #[cfg(test)]
 mod place_tests;
+#[cfg(test)]
+mod refusal_tests;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]

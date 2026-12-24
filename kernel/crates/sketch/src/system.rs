@@ -1332,6 +1332,30 @@ impl System {
         Vector::from_values(self.start.clone())
     }
 
+    /// The unknowns as they stand in `sketch`: the places of its points and the radii of its circles.
+    ///
+    /// # Preconditions
+    /// `sketch` has the points and circles of the sketch of the system.
+    ///
+    /// # Cost
+    /// O(unknowns · log(points + entities)).
+    pub(crate) fn state_of(&self, sketch: &Sketch) -> Vector {
+        let mut state = Vector::zeros(self.unknowns());
+        for (point, column) in self.point_columns() {
+            let place = sketch.point(point).position;
+            for k in 0..self.dimension {
+                state[column + k] = place[k];
+            }
+        }
+        for (circle, column) in self.radius_columns() {
+            let EntityGeometry::Circle(circle) = &sketch.entity(circle).geometry else {
+                unreachable!("only a circle has a radius among the unknowns");
+            };
+            state[column] = circle.radius;
+        }
+        state
+    }
+
     /// The constraint of a row; empty for an implicit equation of an entity.
     pub(crate) fn owner(&self, row: usize) -> Option<ConstraintId> {
         self.owners[row]
