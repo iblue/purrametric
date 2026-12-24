@@ -16,7 +16,7 @@
       "area": 49682.24904328812,
       "centroid": [
         0.04942282656134295,
-        0.010788956560074054,
+        0.010788956560098607,
         31.34168394502817
       ],
       "min": [
@@ -93,8 +93,8 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 207,
-        "CurveEvaluations": 21482,
+        "Classifications": 225,
+        "CurveEvaluations": 21756,
         "CurveSurfaceIntersections": 675,
         "FaceIntersections": 62,
         "Fits": 42,
@@ -103,35 +103,34 @@
         "MatrixRounds": 1674,
         "NewtonSolves": 6,
         "NewtonSteps": 6,
-        "Projections": 2030,
+        "Projections": 2034,
         "RootSteps": 4783,
-        "SurfaceEvaluations": 21220,
+        "SurfaceEvaluations": 21466,
         "SurfaceIntersections": 90
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "BandParts": 396,
-        "BlendReruns": 1,
-        "BlendSections": 2016,
-        "Classifications": 1888,
-        "CurveEvaluations": 128858,
-        "CurveSurfaceIntersections": 1631,
+        "BandParts": 272,
+        "BlendSections": 1878,
+        "Classifications": 1307,
+        "CurveEvaluations": 87206,
+        "CurveSurfaceIntersections": 991,
         "FaceIntersections": 70,
-        "Fits": 179,
-        "IsolationParts": 31746,
-        "LeafCopies": 157,
-        "MarchingSteps": 2437,
-        "MatrixRounds": 1755,
-        "NewtonSolves": 17251,
-        "NewtonSteps": 10588,
+        "Fits": 159,
+        "IsolationParts": 20994,
+        "LeafCopies": 114,
+        "MarchingSteps": 860,
+        "MatrixRounds": 1663,
+        "NewtonSolves": 9202,
+        "NewtonSteps": 6356,
         "NotConverged": 4,
-        "Projections": 35790,
-        "RootSteps": 27240,
+        "Projections": 20723,
+        "RootSteps": 16614,
         "SubdivisionPairs": 64,
-        "SurfaceEvaluations": 131612,
-        "SurfaceIntersections": 201
+        "SurfaceEvaluations": 77261,
+        "SurfaceIntersections": 132
       }
     }
   ]

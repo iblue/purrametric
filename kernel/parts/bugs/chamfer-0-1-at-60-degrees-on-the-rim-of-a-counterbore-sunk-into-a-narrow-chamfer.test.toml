@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer of 0.1 at 60° on the rim of a counterbore that is wider than the old chamfer it is sunk into. Behind the joint the Edge goes on along the end of a round r = 0.2, and the Faces there turn by ever less, from 90° to 45°: the chamfer would move away from the Edge, so it ends at the joint."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 30
+edges = 75
+vertices = 46
+genus = 1
+volume = 6340.584635891342
+area = 8832.230778665633
+centroid = [-10.369094655164266, 0.017459418987058602, 5.415006479750616]

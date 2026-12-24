@@ -44,11 +44,16 @@ fn sketch_of_batches(part: &mut Part, placement: PlaneChoice, batches: &[Vec<Ske
 
 /// Inserts a construction plane `distance` above Top and regenerates it; the choice of it for a sketch.
 pub(crate) fn above_top(part: &mut Part, distance: f64) -> PlaneChoice {
+    parallel_to(part, BasePlane::Top, distance)
+}
+
+/// A plane `distance` along the normal of `base`, against it for a negative one.
+pub(crate) fn parallel_to(part: &mut Part, base: BasePlane, distance: f64) -> PlaneChoice {
     let name = part.new_feature_name(Token::Plane);
     let definition = PlaneDefinition::Offset {
-        base: PlaneChoice::Base(BasePlane::Top),
-        distance,
-        reverse: false,
+        base: PlaneChoice::Base(base),
+        distance: distance.abs(),
+        reverse: distance < 0.0,
     };
     let at = part.insert(Feature::Plane(PlaneFeature::new(name.clone(), definition, false)));
     part.regenerate(at).expect("the plane regenerates");

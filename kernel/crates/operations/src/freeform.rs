@@ -227,14 +227,6 @@ struct PlannedLane {
     lane: LaneId,
 }
 
-/// The sign that turns the normal S_u × S_v of the Surface of a Face to the normal of the Face.
-fn facing_sign(facing: Facing) -> f64 {
-    match facing {
-        Facing::Outward => 1.0,
-        Facing::Inward => -1.0,
-    }
-}
-
 /// The reason of a sides map that cannot be made.
 fn chart_error(face: FaceId, error: SquareMapError) -> FreeformError {
     let reason = match error {
@@ -271,7 +263,7 @@ fn other_side(lane: LaneRef<'_>) -> OtherSide<'_> {
     OtherSide {
         surface: face.surface(),
         pcurve: lane.pcurve(),
-        facing: facing_sign(face.facing()),
+        facing: face.facing().normal_sign(),
     }
 }
 
@@ -428,7 +420,7 @@ fn box_plan(
     } else {
         Vec2::X
     };
-    let y = x.perpendicular() * facing_sign(f.facing());
+    let y = x.perpendicular() * f.facing().normal_sign();
     let frame = Frame2::new(Vec2::ZERO, x, y);
     let local = [Vec2::new(x.x, y.x), Vec2::new(x.y, y.y)];
     let mut bounds = Box2::empty();

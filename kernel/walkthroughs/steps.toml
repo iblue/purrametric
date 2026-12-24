@@ -331,7 +331,7 @@ after = 3
 [[step]]
 key = "procedural.first"
 title = "First cross section"
-text = "Four unknowns, the parameters of both contact points, and four equations: the ball touches both supports. A chamfer given by its lengths asks for both points in the plane across the edge instead, at their lengths from it or with the chord at its angle. Newton needs a start near the answer. At size 0 both contact points are the edge itself, so the size grows from there in doubling steps, each solved from the one before (the small dots are the centres on the way, or the middles of the chords)."
+text = "Four unknowns, the parameters of both contact points, and four equations: the ball touches both supports. A chamfer given by its lengths asks for both points in the plane across the edge instead, at their lengths from it or with the chord at its angle. Newton needs a start near the answer. At size 0 both contact points are the edge itself, so the size grows from there in doubling steps, each solved from the one before (the small dots are the centres on the way). Of such a chamfer each contact point grows on its own support by its length; beside an angle the chord then turns about it, from the way back to the edge to its angle, and carries the other point away from the edge (the small dots are those points)."
 file = "geometric-algorithms/src/blend_build/system.rs"
 anchor = 'Trace::step(Module::GeometricAlgorithms, "procedural.first", || {'
 before = 2

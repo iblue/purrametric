@@ -145,11 +145,7 @@ fn a_soft_face_leaves_a_curved_face_with_its_curvature_across_the_edge() {
         let d = face.surface().derivatives(uv.x, uv.y, 2);
         let across = d.parameters_of(Vec3::new(-1.0, 0.0, 0.0)).expect("regular");
         let forms = d.fundamental_forms().expect("regular");
-        let sign = match face.facing() {
-            Facing::Outward => 1.0,
-            Facing::Inward => -1.0,
-        };
-        let got = sign * forms.normal_curvature(across);
+        let got = face.facing().normal_sign() * forms.normal_curvature(across);
         assert!((got - curvature).abs() < 1e-6, "{shape:?}: {got}");
     }
 }

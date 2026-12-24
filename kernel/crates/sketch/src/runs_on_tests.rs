@@ -560,7 +560,7 @@ fn an_edge_that_is_new_to_the_sketch_has_not_moved() {
     assert_eq!(hinges.len(), 1);
     for turning in Turning::ALL {
         assert!(
-            after.turned((&before).into(), &hinges, turning).is_none(),
+            after.turned((&before).into(), &hinges, &[], turning).is_none(),
             "{turning:?}"
         );
     }

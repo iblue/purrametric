@@ -1,7 +1,8 @@
 // The editors of a value of the sketch (a new dimension, the value of an existing one, which keeps its name, or the
 // distance of an offset, new or existing): it takes a plain number or an expression, which the kernel evaluates as it
 // is typed; a dimension follows an expression that names variables. The value it opens with is selected, so that what
-// is typed replaces it. A value placed or picked in the 3D view, a dimension, which has no side, is typed at that
+// is typed replaces it; it is shown rounded, and left as it is it changes nothing about a value that exists already
+// (see `openedBatch`). A value placed or picked in the 3D view, a dimension, which has no side, is typed at that
 // point: Enter, the button, or leaving the editor applies a valid value, Escape and Cancel drop it. The distance of an
 // offset has no point there and is typed on a page of the feature settings (see `FeatureSettings`), which previews the
 // sketch with every valid value as it is typed; both share `useValueEntry`.
@@ -50,6 +51,22 @@ function signedOps(draft: DimensionDraft, value: number, reversed: boolean): rea
   return dimensionOps(draft, isSigned(draft) && reversed ? -value : value);
 }
 
+/** Whether `draft` is of a value the sketch has already, not of one to make. */
+function isExisting(draft: DimensionDraft): boolean {
+  return draft.target.kind === 'existing' || draft.target.kind === 'existingOffset';
+}
+
+/**
+ * The batch of a plain value of `draft` whose text `text` is the one the editor opened with: the value is shown rounded
+ * (see `formatNumber`). A new value becomes what is shown, so that a dimension placed on what was drawn by hand gets a
+ * round number, and the exact one only where the rounded one lies outside its range, as a fullness of 0.998 shown as 1.
+ * One that exists stays exact. None for a value outside its range.
+ */
+export function openedBatch(draft: DimensionDraft, text: string): readonly Op[] | null {
+  const shown = isExisting(draft) ? null : dimensionBatch(draft, text, draft.value < 0);
+  return shown ?? (withinRange(draft.range, Math.abs(draft.value)) ? dimensionOps(draft, draft.value) : null);
+}
+
 /** An editor of a value as the user fills it in, and what it does. */
 export interface ValueEntry {
   /** What the value is, with its unit. */
@@ -73,7 +90,10 @@ export interface ValueEntry {
   readonly batch: readonly Op[] | null;
   /** Why the kernel refused the preview of the batch, or none; the sketch shows the last preview it accepted. */
   readonly refused: Revived<RequestError> | null;
-  /** Applies a valid value to the sketch and closes the editor; does nothing while the value is invalid. */
+  /**
+   * Applies a valid value to the sketch and closes the editor; closes it alone where a value that exists was left as it
+   * is. Does nothing while the value is invalid.
+   */
   readonly commit: () => void;
   /** Closes the editor without applying anything. */
   readonly close: () => void;
@@ -118,20 +138,24 @@ export function useValueEntry(editing: DimensionEditing, previewed: boolean): Va
   const locale = useUi((state) => state.locale);
   const nameLabel = useNameLabel();
   const { draft } = editing;
-  const [text, setText] = useState(() =>
+  const [opened] = useState(() =>
     draft.expression === null
       ? formatNumber(locale, displayValue(draft.unit, Math.abs(draft.value)))
       : drivenText(draft.expression),
   );
+  const [text, setText] = useState(opened);
   const [reversed, setReversed] = useState(() => draft.value < 0);
   const [refused, setRefused] = useState<Revived<RequestError> | null>(null);
+  const untouched = text === opened && reversed === draft.value < 0;
   const plain = plainNumber(text) !== null || text.trim() === '';
   const evaluation = useEvaluation(plain ? null : text, numberKind(draft.unit));
   // The same batch while the entry stays the same, so that it is previewed once.
-  const batch = useMemo(
-    () => (plain ? dimensionBatch(draft, text, reversed) : expressionBatch(draft, text, evaluation, reversed)),
-    [draft, text, reversed, plain, evaluation],
-  );
+  const batch = useMemo(() => {
+    if (!plain) {
+      return expressionBatch(draft, text, evaluation, reversed);
+    }
+    return untouched ? openedBatch(draft, text) : dimensionBatch(draft, text, reversed);
+  }, [draft, text, reversed, untouched, plain, evaluation]);
   // Set once the value is applied: the edit replaces the preview in the kernel, so that it needs no end.
   const applied = useRef(false);
   useEffect(() => {
@@ -158,17 +182,20 @@ export function useValueEntry(editing: DimensionEditing, previewed: boolean): Va
   );
   const close = () => ui.setState({ dimension: null });
   const commit = () => {
-    if (batch) {
+    if (!batch) {
+      return;
+    }
+    if (!(untouched && isExisting(draft))) {
       applied.current = true;
       editInTurn(app, ui, batch);
-      close();
     }
+    close();
   };
   const pending = evaluation.status === 'pending';
   const invalid = batch === null && !pending;
   const error = evaluation.status === 'error' ? evaluation.error : null;
   return {
-    title: isSigned(draft) ? t('dimension.title.offset') : t(`dimension.title.${draft.unit}`),
+    title: t(draft.title),
     input: {
       autoFocus: true,
       inputMode: 'decimal',

@@ -1,0 +1,12 @@
+description = "Rounds of 5.01 of the four rims of a square bore of 30 in walls 5 thick, each ball a little wider than the walls. One outer rim has an older round of 2, along which no ball rolls: that round has its centre 5.01 below the top and goes through the wall. The other three could roll along their outer rims, with centres 1e-5 higher, and would meet it in a step. All four have their centres 5.01 below the top."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 37
+vertices = 24
+genus = 1
+volume = 20275.049808823824
+area = 9518.830699207147
+centroid = [-0.0000000000023819308679529796, -0.029393796661652958, 14.501645987808747]

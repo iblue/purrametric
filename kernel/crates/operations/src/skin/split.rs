@@ -43,7 +43,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     AtDistance, BranchEnds, BranchGuess, Contact, LiftedCurve, MeetingPoint, PROJECTION_TARGET,
 };
-use pm_geometry::{Carrier, Curve, CurveEval, Line2, PCurve, PCurveEval, SurfaceCurve, SurfaceEval};
+use pm_geometry::{Carrier, Curve, CurveEval, Line2, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_exact,
     larger_tolerance, part_bound, smaller_exact,
@@ -53,7 +53,7 @@ use pm_topology::{Direction, EdgeId, FaceId, LaneRef, LoopId, VertexId};
 use super::{
     Beside, Corner, CornerPlan, CornerPoint, EDGE_PLACES, EdgeKind, EdgePlan, FacePlan, Gaps, Hang, Image, Inner,
     Moving, Node, SkinError, VertexPlan, VertexPoints, at_point, corners_at, drawn_region, inner_loops_at, lane_end,
-    lanes_of_new_edge, own_end, passes, place, plane_across, search_region,
+    lanes_of_new_edge, own_end, passes, place, search_region,
 };
 
 /// A split of a vertex: the pairs of new neighbours whose edge has a length, and the plan of the vertex.
@@ -632,7 +632,7 @@ pub(super) fn triples(
                             of(i).surface.normal(uv.x, uv.y)
                         };
                         let along = normal(three[p]).cross(normal(three[r]));
-                        let across = plane_across(start, along, normal(three[p]))?;
+                        let across = Surface::Plane(Plane::across(start, along, normal(three[p]))?);
                         let in_plane = AtDistance {
                             surface: &across,
                             distance: 0.0,

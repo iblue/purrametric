@@ -1,0 +1,12 @@
+description = "A chamfer of 0.04 at 25° along a groove r = 5 that falls off by 30° from the flat top. The chord meets the wall of the groove before that has turned away from it; from 25.24° on it would pass it by."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 23931.989959786024
+area = 5202.417209535137
+centroid = [19.992902668075924, -15.0, 9.972347290894618]

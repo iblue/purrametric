@@ -44,7 +44,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, Meeting, Range, Vec2, Vec3, classify, compare_exact,
-    compare_parameters, equal_exact, first_order_reach, floored_tolerance, larger_exact,
+    compare_parameters, equal_exact, first_order_reach, floored_tolerance, larger_exact, zone_side,
 };
 
 use crate::branch_through::{continued_through, with_nodes_at};
@@ -944,7 +944,7 @@ fn assemble(
 
 /// The pieces of a branch not covered by a known branch. A point lies on the other curve where its distance lies
 /// within the zone of the crossing of the surfaces at both places the distance is measured between, where both branches
-/// cross, and within the tolerance where either is a touch ([`crossing_zone`]). On a closed branch a
+/// cross, and within the tolerance where either is a touch ([`crossing_reach`]). On a closed branch a
 /// known branch covers the range between the feet of its ends on the branch if its ends and its middle lie on it, and
 /// where both cross, the place where the surfaces cut across it ([`crossing_along`]), at which its zone is that of
 /// the crossing; a closed known branch, which has no ends, then covers the whole of it. On an open branch it covers
@@ -964,13 +964,13 @@ pub(crate) fn uncovered(
 ) -> Vec<(f64, f64, bool)> {
     let mut covered: Vec<(f64, f64)> = Vec::new();
     for k in known {
-        let zone = |on_k: f64, on_raw: f64| crossing_zone((a, b), (k, on_k), (raw, on_raw), tol + k.tolerance());
+        let zone = |on_k: f64, on_raw: f64| crossing_reach((a, b), (k, on_k), (raw, on_raw), tol + k.tolerance());
         let on_raw = |t: f64| project(&raw.curve, k.curve.eval(t), raw.t0, raw.t1);
         // Distances against the zone at the two places they are measured between: within it a point of the known
         // branch lies on the branch.
         let lies_on_raw = |t: f64| {
             let (foot, distance) = on_raw(t);
-            within_zone(distance, zone(t, foot))
+            zone_side(distance, zone(t, foot)) == Comparison::Within
         };
         let Some(p) = period else {
             if let Some(range) = shared_range(raw, k, zone) {
@@ -1120,11 +1120,12 @@ pub(crate) fn crossing_along(
 ///
 /// A touch is no traced line of a crossing: it lies on `k` within the tolerance or not at all, also about a place where
 /// `k` touches, from which the touch along the crest of the gap leads off `k` (two lofts from one circle that touch on
-/// it at two places).
+/// it at two places). Where the surfaces touch at both places without either branch being a touch, they do not part
+/// across the curve by their first order: the width is infinite, and the places of the curve where they cross decide.
 ///
 /// # Cost
 /// Four evaluations of curves in (u, v) and four normals where both branches cross.
-fn crossing_zone(
+fn crossing_reach(
     (a, b): (&Surface, &Surface),
     (k, on_k): (&IntersectionBranch, f64),
     (raw, on_raw): (&Raw, f64),
@@ -1144,18 +1145,10 @@ fn crossing_zone(
     }
 }
 
-/// True if a point `distance` from a curve lies on it within the zone `zone` of the crossing at its place
-/// ([`crossing_zone`]), and anywhere where that zone is unbounded: where the surfaces touch at both places, they do not
-/// part across the curve in their first order, and the places of the curve where they cross decide.
-fn within_zone(distance: f64, zone: f64) -> bool {
-    zone.is_infinite() || classify(distance, zone) == Comparison::Within
-}
-
 /// The range of the open branch `raw` that the known branch `k` lies on within the zone `zone` of a place of `k` and
 /// the one of `raw` it is compared with (a function of the parameters of both): between the feet of the ends of `k`
 /// that lie on `raw` and the ends of `raw` that lie on `k`, if there are two of them and the middle of the range lies
-/// on
-/// `k`. A closed `k` lies on `raw` entirely or not at all. Empty if the two only meet, or not at all.
+/// on `k`. A closed `k` lies on `raw` entirely or not at all. Empty if the two only meet, or not at all.
 ///
 /// # Cost
 /// Up to five projections, a zone per projection.
@@ -1163,13 +1156,13 @@ fn shared_range(raw: &Raw, k: &IntersectionBranch, zone: impl Fn(f64, f64) -> f6
     // Whether the place `t` of `raw` lies on `k`: its distance against the zone between it and its foot.
     let on_known = |t: f64| {
         let (foot, distance) = project(&k.curve, raw.curve.eval(t), k.t0, k.t1);
-        within_zone(distance, zone(foot, t))
+        zone_side(distance, zone(foot, t)) == Comparison::Within
     };
     let mut ends: Vec<f64> = Vec::with_capacity(4);
     if !matches!(k.ends, BranchEnds::Closed) {
         for t in [k.t0, k.t1] {
             let (foot, distance) = project(&raw.curve, k.curve.eval(t), raw.t0, raw.t1);
-            if within_zone(distance, zone(t, foot)) {
+            if zone_side(distance, zone(t, foot)) == Comparison::Within {
                 ends.push(foot);
             }
         }

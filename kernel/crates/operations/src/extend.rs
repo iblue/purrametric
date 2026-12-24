@@ -51,14 +51,13 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Foot, OffsetError, OffsetPoint, Offsets};
 use pm_geometry::{
-    Carrier, Curve, CurveContinuation, CurveEval, DomainLimit, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval,
+    Carrier, Curve, CurveContinuation, CurveEval, DomainLimit, PCurve, PCurveEval, Surface, SurfaceEval,
     representative_from,
 };
 use pm_naming::Name;
@@ -236,18 +235,9 @@ pub(crate) fn ordered(a: f64, b: f64) -> (f64, f64) {
     )
 }
 
-/// The curve in space of a curve in the parameter plane of `surface`: on a plane its image, otherwise the curve on
-/// the surface. With the parameter of the curve in the parameter plane.
-pub(crate) fn lifted(surface: &Surface, pcurve: &PCurve) -> Curve {
-    match surface {
-        Surface::Plane(plane) => pcurve.on(plane),
-        _ => Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve.clone()))),
-    }
-}
-
 /// The curve of an edge along `pcurve` on `surface` from `from` to `to` in either direction. A line of the
-/// parameter plane becomes the parameter line or the line it is ([`Side::between`]), every other curve keeps its
-/// parameter and lies on the surface ([`lifted`]). With the range of the edge on its curve, whether that curve runs
+/// parameter plane becomes the parameter line or the line it is ([`Side::between`]), every other curve the one it
+/// describes on the surface ([`PCurve::lane_on`]). With the range of the edge on its curve, whether that curve runs
 /// from the point at `from` to the point at `to` ([`Direction::Along`]) or back, and the curve of the edge in the
 /// parameter plane in the parameter of its curve.
 ///
@@ -264,13 +254,15 @@ pub(crate) fn edge_curve(
             (side.curve, side.t0, side.t1, side.direction, side.pcurve)
         }
         _ => {
+            let (curve, pcurve, scale, shift) = pcurve.lane_on(surface);
+            let (from, to) = (scale * from + shift, scale * to + shift);
             let direction = match compare_exact(from, to, "the directed range of the path as given") {
                 Ordering::Less => Direction::Along,
                 Ordering::Greater => Direction::Against,
                 Ordering::Equal => unreachable!("a path has distinct ends"),
             };
             let (lo, hi) = ordered(from, to);
-            (lifted(surface, &pcurve), lo, hi, direction, pcurve)
+            (curve, lo, hi, direction, pcurve)
         }
     }
 }
@@ -1881,7 +1873,9 @@ fn applied(world: &mut World, plan: Plan, edges: &[EdgeId]) -> Extended {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::sync::Arc;
 
+    use pm_geometry::{Circle2, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve2, Plane, Sinusoid2};
     use pm_numerics::{cos, sin};
 
     use super::*;
@@ -1918,6 +1912,66 @@ mod tests {
         let to = Vec2::new(10.0 * cos(turn * share), 10.0 * sin(turn * share));
         let gap = Vec2::new(x[1] * c, x[1] * s) - to;
         ([gap.x, gap.y], [[-x[1] * s, c], [x[1] * c, s]], gap.length())
+    }
+
+    /// The edge along `pcurve` between `from` and `to` on `surface`, whose curve and whose curve in the parameter plane
+    /// describe the points of `pcurve` with one parameter, whichever way it is run through. Its curve.
+    fn edge_along(surface: &Surface, pcurve: &PCurve, from: f64, to: f64) -> Curve {
+        let [there, back] = [(from, to), (to, from)].map(|(a, b)| {
+            let (curve, t0, t1, direction, lane) = edge_curve(surface, pcurve.clone(), (a, b));
+            assert!(t0 < t1, "{curve}: [{t0}, {t1}]");
+            let ends = match direction {
+                Direction::Along => [t0, t1],
+                Direction::Against => [t1, t0],
+            };
+            for (t, given) in ends.into_iter().zip([a, b]) {
+                assert!(
+                    curve.eval(t).dist(pcurve.eval_on(surface, given)) < 1e-12,
+                    "{curve} at {t}"
+                );
+            }
+            for t in [t0, 0.7 * t0 + 0.3 * t1, t1] {
+                assert!(curve.eval(t).dist(lane.eval_on(surface, t)) < 1e-12, "{curve} at {t}");
+            }
+            curve
+        });
+        assert_eq!(there.to_string(), back.to_string());
+        there
+    }
+
+    #[test]
+    fn an_edge_along_a_curve_of_the_parameter_plane_is_the_analytic_curve_that_describes() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let plane = Surface::Plane(Plane::new(frame));
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        let line = |dx: f64, dy: f64| PCurve::Line2(Line2::new(Vec2::new(0.4, 1.0), Vec2::new(dx, dy)));
+        let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(0.5, 1.0), Vec2::X, Vec2::Y), 0.3));
+        // The section of the cylinder by a slanted plane, from u = 0.3 on.
+        let wave = PCurve::Sinusoid2(Sinusoid2::new(Vec2::new(0.3, 1.0), 1.0, 0.5, -0.2));
+        let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("knots");
+        let points = vec![Vec2::ZERO, Vec2::new(0.5, 1.0), Vec2::new(1.0, 0.0)];
+        let bent = NurbsCurve2::new(Arc::new(knots), points, vec![1.0; 3]).expect("regular");
+        let bent = PCurve::Nurbs2(Arc::new(bent));
+        for (surface, pcurve, range, wanted) in [
+            (&plane, line(0.6, 0.8), (0.5, 2.0), "line"),
+            (&plane, circle.clone(), (0.2, 1.5), "circle"),
+            (&plane, bent.clone(), (0.0, 1.0), "nurbs"),
+            (&cylinder, line(0.0, 1.0), (0.5, 2.0), "line"),
+            (&cylinder, line(1.0, 0.0), (0.5, 2.0), "circle"),
+            (&cylinder, line(0.6, 0.8), (0.5, 2.0), "curve on a surface"),
+            (&cylinder, wave, (0.2, 1.5), "ellipse"),
+            (&cylinder, circle, (0.2, 1.5), "curve on a surface"),
+            (&cylinder, bent, (0.0, 1.0), "curve on a surface"),
+        ] {
+            let kind = match edge_along(surface, &pcurve, range.0, range.1) {
+                Curve::Line(_) => "line",
+                Curve::Circle(_) => "circle",
+                Curve::Ellipse(_) => "ellipse",
+                Curve::Nurbs(_) => "nurbs",
+                Curve::Surface(_) => "curve on a surface",
+            };
+            assert_eq!(kind, wanted, "{pcurve} on {surface}");
+        }
     }
 
     #[test]

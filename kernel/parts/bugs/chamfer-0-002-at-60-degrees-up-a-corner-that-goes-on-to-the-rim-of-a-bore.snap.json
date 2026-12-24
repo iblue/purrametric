@@ -1,0 +1,129 @@
+{
+  "test": "bugs/chamfer-0-002-at-60-degrees-up-a-corner-that-goes-on-to-the-rim-of-a-bore",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 6,
+    "name": "Chamfer 2",
+    "error": "Operation.Blend.AngleMisses"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 18,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 90660.05388173508,
+      "area": 14166.105932911512,
+      "centroid": [
+        0.02302507597035055,
+        0.019060954565480258,
+        10.498372802326369
+      ],
+      "min": [
+        -37.90996460216308,
+        -31.763517992795915,
+        0.0
+      ],
+      "max": [
+        36.0,
+        30.0,
+        21.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 5 · Side(Sketch 6 / Circle 1)",
+        "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 5 · Side(Sketch 6 / Circle 1)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 396,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Plane 4",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 5",
+      "counters": {
+        "CandidatePairs": 7,
+        "Classifications": 9,
+        "CurveEvaluations": 579,
+        "CurveSurfaceIntersections": 28,
+        "FaceIntersections": 3,
+        "IsolationParts": 346,
+        "LeafCopies": 14,
+        "Projections": 116,
+        "RootSteps": 272,
+        "SurfaceEvaluations": 257,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "BandParts": 58,
+        "BlendSections": 199,
+        "Classifications": 24,
+        "CurveEvaluations": 10735,
+        "CurveSurfaceIntersections": 39,
+        "FaceIntersections": 2,
+        "Fits": 3,
+        "IsolationParts": 1162,
+        "LeafCopies": 22,
+        "MarchingSteps": 96,
+        "MatrixRounds": 54,
+        "NewtonSolves": 1391,
+        "NewtonSteps": 1136,
+        "Projections": 1772,
+        "RootSteps": 2243,
+        "SurfaceEvaluations": 11855,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Chamfer 2",
+      "counters": {
+        "BlendSections": 21029,
+        "Classifications": 34,
+        "CurveEvaluations": 39160,
+        "Fits": 36,
+        "MatrixRounds": 31199,
+        "NewtonSolves": 42666,
+        "NewtonSteps": 126230,
+        "NotConverged": 7190,
+        "Projections": 868,
+        "RootSteps": 288,
+        "SurfaceEvaluations": 1017393,
+        "SurfaceIntersections": 3
+      }
+    }
+  ]
+}

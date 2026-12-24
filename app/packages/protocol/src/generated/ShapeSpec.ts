@@ -124,4 +124,20 @@ major: R,
 /**
  * A position whose distance from the line of that semi-axis is the length of the other.
  */
-width: [number, number, number], };
+width: [number, number, number], } | { "type": "conic", 
+/**
+ * Start point.
+ */
+start: R, 
+/**
+ * End point.
+ */
+end: R, 
+/**
+ * Where the tangents at the ends meet.
+ */
+apex: R, 
+/**
+ * A position beside the shoulder, which sets how full the conic is.
+ */
+shoulder: [number, number, number], };

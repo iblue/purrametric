@@ -7,7 +7,8 @@
 //! - **Every point a piece has stays.** The others (a trimmed end, the mid point of an arc, whose pieces get new mid
 //!   points) are deleted like those of a deleted entity, unless they are needed as told below.
 //! - **The pieces stay on the same carrier:** two pieces of a line get `Collinear`; two pieces of an arc or a circle
-//!   share the centre point, and if they share no end point they get `EqualRadius`.
+//!   share the centre point, and if they share no end point they get `EqualRadius`. Two pieces of a conic have a
+//!   triangle each and stay `Tangent` where they meet.
 //! - **Constraints on the carrier** (direction, radius, centre, distances to the straight line or circle, tangency
 //!   anywhere, a point on the curve) go to the first piece; on the same carrier they mean the same for every piece.
 //! - **Constraints at a common point** (tangency and continuity at the point the two curves have in common, see
@@ -17,8 +18,8 @@
 //! - **A point on the curve that becomes an end of a piece** holds by construction; the constraint goes.
 //! - **A point of the original that no piece has** goes with its relations, unless something else ends on it or it
 //!   holds the carrier: the piece then keeps the freedom the original had ([`crate::cut_off`]).
-//! - **Constraints on the extent of the original** (`EqualLength`, `Midpoint`, `ArcAngle`) refer to a length no
-//!   piece has; they go.
+//! - **Constraints on the extent of the original** (`EqualLength`, `Midpoint`, `ArcAngle`, `Rho`) refer to a length or
+//!   a share no piece has; they go.
 //! - **On every turn:** a constraint on the copy of the original on another turn of a Surface Sketch goes to the copy
 //!   of the piece there by the same rules; an operand on another turn of the same original lies on the same carrier.
 //!
@@ -33,21 +34,21 @@
 use std::f64::consts::TAU;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CubicEnds, Curve, CurveEval, representative_from};
+use pm_geometry::{ConicArc, CubicEnds, Curve, CurveEval, representative_from};
 use pm_naming::Name;
 use std::cmp::Ordering;
 
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify, compare_exact, compare_with_tolerance,
-    consecutive_stops, smaller_exact,
+    consecutive_stops, smaller_exact, sqrt,
 };
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::curve::{EntityCurve, NamedCurve, spline_nodes};
 use crate::edit::SplitPlace;
 use crate::entity::{
-    ArcEntity, CircleEntity, ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, Entity, EntityGeometry,
-    InterpolatingSplineEntity, LineEntity, unit_nodes,
+    ArcEntity, CircleEntity, ConicEntity, ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, Entity,
+    EntityGeometry, InterpolatingSplineEntity, LineEntity, unit_nodes,
 };
 use crate::error::SketchError;
 use crate::graph::intersections;
@@ -269,6 +270,7 @@ impl Sketch {
             matches!(
                 e.geometry,
                 EntityGeometry::EllipticalArc(_)
+                    | EntityGeometry::Conic(_)
                     | EntityGeometry::InterpolatingSpline(_)
                     | EntityGeometry::ControlPointSpline(_)
                     | EntityGeometry::Text(_)
@@ -320,6 +322,7 @@ impl Sketch {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
@@ -387,6 +390,16 @@ impl Sketch {
             .ok_or_else(|| SketchError::WrongEntityKind(self.entity(entity).name.clone()))
     }
 
+    /// Whether the points of an entity give a curve of its kind as they lie: one that is not degenerate, and of a conic
+    /// one whose shoulder lies between the chord and the apex.
+    fn has_curve_of_its_kind(&self, entity: EntityId) -> bool {
+        let is_whole = match &self.entity(entity).geometry {
+            EntityGeometry::Conic(conic) => conic.map(|&p| self.point(p).position).has_shoulder_between(),
+            _ => true,
+        };
+        is_whole && self.entity_curve(entity).is_ok()
+    }
+
     /// The two ends of a curve; none for a closed one.
     fn curve_ends(&self, geometry: &EntityGeometry<SketchPointId>, curve: &EntityCurve) -> Option<[PieceEnd; 2]> {
         let (start, end) = geometry.ends()?;
@@ -424,6 +437,7 @@ impl Sketch {
     /// | line | a line |
     /// | arc, circle | an arc around the same centre, with a new point in its middle |
     /// | ellipse, arc of one | an arc of the ellipse on the same centre and ends of its semi-axes, with a new point in its middle |
+    /// | conic | a conic on its own apex and shoulder ([`Sketch::conic_piece`]) |
     /// | spline | an open spline through the ends and the fit points between them, at the parameters they have |
     /// | spline by control points | an open spline of the same curve over that part ([`Sketch::control_point_piece`]) |
     ///
@@ -470,6 +484,10 @@ impl Sketch {
                 mid: self.mid_point(curve, from.t, to.t, created),
                 end,
             }),
+            EntityGeometry::Conic(conic) => {
+                let piece = self.conic_piece(conic, curve, [from, to], created);
+                EntityGeometry::Conic(piece.map_err(|_| SketchError::Degenerate(entity.name.clone()))?)
+            }
             EntityGeometry::InterpolatingSpline(spline) => {
                 let fit = self.fit_points(geometry);
                 let (mut piece, size) = spline_piece(&fit, curve, [from, to]);
@@ -514,6 +532,40 @@ impl Sketch {
                     "a point entity, a text and a plane have no curve to cut, and a fixed curve is never cut on its own"
                 )
             }
+        })
+    }
+
+    /// The piece of a conic from `from` to `to` ([`Sketch::piece`]): the same curve over that part. A part of a
+    /// rational quadratic of the control points S, A, E is one again, of control points S′, A′, E′ and weights w₀, w₁,
+    /// w₂: the conic of the apex A′ and the weight w₁ / √(w₀ w₂). The apex and the shoulder are points of the original
+    /// where they lie (within the linear resolution), and new points elsewhere.
+    ///
+    /// # Errors
+    /// The error of the piece of the curve where it cannot be proven regular.
+    ///
+    /// # Preconditions
+    /// The curve is that of the conic; `from` lies before `to` on it, as for [`Sketch::piece`].
+    fn conic_piece(
+        &mut self,
+        conic: &ConicEntity<SketchPointId>,
+        curve: &EntityCurve,
+        [from, to]: [PieceEnd; 2],
+        created: &mut Created,
+    ) -> Result<ConicEntity<SketchPointId>, pm_geometry::NurbsError> {
+        let Curve::Nurbs(nurbs) = &curve.curve else {
+            unreachable!("the curve of a conic is a NURBS curve")
+        };
+        let part = nurbs.piece(from.t, to.t)?;
+        let rho = ConicArc::rho_of(part.weight(1) / sqrt(part.weight(0) * part.weight(2)));
+        let (start, apex, end) = (part.points()[0], part.points()[1], part.points()[2]);
+        let middle = (start + end) * 0.5;
+        let (points, names) = self.points_at(&[conic.apex, conic.shoulder], &[apex, middle + (apex - middle) * rho]);
+        created.points.extend(names);
+        Ok(ConicEntity {
+            start: from.point,
+            end: to.point,
+            apex: points[0],
+            shoulder: points[1],
         })
     }
 
@@ -721,7 +773,8 @@ impl Sketch {
     /// The pieces lie on the carrier of the original; there are one or two.
     ///
     /// # Errors
-    /// [`SketchError::Degenerate`] with the original if a piece uses one point twice where it needs two;
+    /// [`SketchError::Degenerate`] with the original if a piece uses one point twice where it needs two, or is so short
+    /// that its points give no curve of its kind: an arc or a conic that is straight within the resolution;
     /// [`SketchError::Lost`] if the sketch has copies on other turns and does not go around any more.
     fn replace_with_pieces(
         &mut self,
@@ -740,6 +793,9 @@ impl Sketch {
         for geometry in pieces.iter().cloned() {
             let name = self.piece_name(&e.name);
             let id = self.insert_entity(name.clone(), geometry, e.construction);
+            if !self.has_curve_of_its_kind(id) {
+                return Err(SketchError::Degenerate(e.name));
+            }
             legs.extend(self.add_legs(id));
             ids.push(id);
             names.push(name);
@@ -773,11 +829,16 @@ impl Sketch {
                         }
                     })
                 }
+                // At the point both end at; a conic does not cross itself, so none is where they do not meet.
+                EntityGeometry::Conic(_) if pieces[0].shared_end(&pieces[1]).is_some() => {
+                    Some(GeometricConstraint::Tangent { curve_a: a, curve_b: b })
+                }
                 EntityGeometry::Arc(_)
                 | EntityGeometry::Point(_)
                 | EntityGeometry::Circle(_)
                 | EntityGeometry::Ellipse(_)
                 | EntityGeometry::EllipticalArc(_)
+                | EntityGeometry::Conic(_)
                 | EntityGeometry::Text(_)
                 | EntityGeometry::FixedCurve(_)
                 | EntityGeometry::FixedPlane(_) => None,
@@ -885,7 +946,9 @@ impl Sketch {
         let end = pieces[0]
             .ends()
             .and_then(|(a, b)| [a, b].into_iter().find(|p| !had.contains(p)));
-        created.constraints.extend(self.settle_cut_off(&cut_off, ids[0], end)?);
+        created
+            .constraints
+            .extend(self.settle_cut_off(&cut_off, &e.geometry, ids[0], end)?);
         self.remove_unused(&had);
         names.extend(created.points);
         names.extend(created.legs.into_iter().map(|(_, _, _, leg)| leg));
@@ -906,7 +969,7 @@ impl Sketch {
         let first = view.pieces[0].0;
         match constraint {
             Constraint::Geometric(GeometricConstraint::EqualLength { .. } | GeometricConstraint::Midpoint { .. })
-            | Constraint::Value(ValueConstraint::ArcAngle { .. }) => None,
+            | Constraint::Value(ValueConstraint::ArcAngle { .. } | ValueConstraint::Rho { .. }) => None,
             Constraint::Geometric(GeometricConstraint::PointOnCurve { point, .. }) => {
                 let at_end = view
                     .pieces

@@ -394,12 +394,14 @@ export const en = {
   'tip.tool.ellipse': 'Draw an ellipse from its centre, the end of one semi-axis and the length of the other.',
   'tip.tool.arc': 'Draw an arc from its centre, its start and its end.',
   'tip.tool.tangentArc': 'Continue a curve with an arc that leaves along its tangent.',
+  'tip.tool.conic':
+    'Draw an elliptical, parabolic or hyperbolic arc from its ends and the point where its tangents meet.',
   'tip.tool.spline': 'Draw a smooth curve through points.',
   'tip.tool.controlPointSpline': 'Draw a smooth curve shaped by control points, of a chosen degree.',
   'tip.tool.text': 'Place a text set in a font.',
   'tip.tool.threePointArc': 'Draw an arc from its start and its end through a third point.',
   'tip.tool.point': 'Place a point.',
-  'tip.tool.dimension': 'Add a distance, radius, diameter or angle with its value.',
+  'tip.tool.dimension': 'Add a distance, radius, diameter, angle or rho with its value.',
   'tip.tool.trim': 'Remove the piece of an entity between its intersections.',
   'tip.tool.split': 'Split a curve with two ends into two pieces.',
   'tip.tool.insertSplinePoint':
@@ -421,7 +423,7 @@ export const en = {
   'tip.constraint.perpendicular':
     'Make two lines perpendicular, or the end of a spline perpendicular to the line it ends on.',
   'tip.constraint.collinear': 'Put lines on one straight line.',
-  'tip.constraint.tangent': 'Make two curves tangent, a spline at the end where it meets the other curve.',
+  'tip.constraint.tangent': 'Make two curves tangent, a spline or a conic at the end where it meets the other curve.',
   'tip.constraint.curvatureContinuous':
     'Make two curves curvature continuous where they meet, which includes tangency.',
   'tip.constraint.g3': 'Make the curvature of two curves change continuously where they meet, which includes G2.',
@@ -450,6 +452,7 @@ export const en = {
   'tool.ellipse': 'Ellipse',
   'tool.arc': 'Arc',
   'tool.tangentArc': 'Tangent arc',
+  'tool.conic': 'Conic',
   'tool.spline': 'Spline',
   'tool.controlPointSpline': 'Spline by control points',
   'tool.text': 'Text',
@@ -497,6 +500,7 @@ export const en = {
   'constraint.arcAngle': 'Arc angle',
   'constraint.distanceRatio': 'Distance ratio',
   'constraint.curveFraction': 'Place along a curve',
+  'constraint.rho': 'Rho',
 
   'view.front': 'Front',
   'view.back': 'Back',
@@ -1451,6 +1455,9 @@ export const en = {
   'hint.tool.ellipse': 'Click the centre, the end of one semi-axis, then a point that sets the length of the other.',
   'hint.tool.arc': 'Click the centre, the start and the end. The pointer’s motion sets the direction.',
   'hint.tool.tangentArc': 'Click the end of a line or an arc, or anywhere on a curve, then the end of the arc.',
+  'hint.tool.conic':
+    'Click the start and the end, then the apex, where the tangents at both ends meet, then a point that sets how full ' +
+    'the curve is: rho goes from 0 at the straight line to 1 at the apex.',
   'hint.tool.spline':
     'Click the points the curve runs through; a double click, Enter or Esc ends it, a click on the first point ' +
     'closes it.',
@@ -1461,10 +1468,11 @@ export const en = {
   'hint.tool.threePointArc': 'Click the start and the end, then a point the arc runs through.',
   'hint.tool.point': 'Click to place a point.',
   'hint.tool.dimension':
-    'Click a circle or arc, two points, a point and a line, or two lines; for a line’s length click it and then ' +
-    'beside it.',
+    'Click a circle, an arc or a conic, two points, a point and a line, or two lines; for a line’s length click it ' +
+    'and then beside it.',
   'hint.tool.trim': 'Click the piece of an entity to remove.',
-  'hint.tool.split': 'Click a line, an arc or an open spline where to split it, or a point to split what it lies on.',
+  'hint.tool.split':
+    'Click a line, an arc, a conic or an open spline where to split it, or a point to split what it lies on.',
   'hint.tool.insertSplinePoint': 'Click a spline where to add a point.',
   'hint.tool.fillet':
     'Click a corner where two lines or arcs meet. The original corner stays as a point on both curves.',
@@ -1570,6 +1578,7 @@ export const en = {
   'dimension.title.length': 'Length (mm)',
   'dimension.title.angle': 'Angle (°)',
   'dimension.title.factor': 'Ratio',
+  'dimension.title.rho': 'Rho (0 to 1)',
   'dimension.title.offset': 'Distance (mm)',
   'dimension.length': '{value}',
   'dimension.driven': 'Σ {dimension}',
@@ -1577,6 +1586,7 @@ export const en = {
   'field.drivenMark': 'Σ',
   'expression.unknownName': '{name} is no variable of the part.',
   'dimension.ratio': '×{value}',
+  'dimension.rho': 'ρ {value}',
   'dimension.diameter': '⌀{value}',
   'dimension.radius': 'R{value}',
   'dimension.angle': '{value}°',
@@ -1755,6 +1765,7 @@ export const en = {
   'token.Arc': 'Arc',
   'token.Ellipse': 'Ellipse',
   'token.EllipticalArc': 'Elliptical arc',
+  'token.Conic': 'Conic',
   'token.InterpolatingSpline': 'Spline',
   'token.Text': 'Text',
   'token.FixedCurve': 'Fixed curve',
@@ -2245,7 +2256,7 @@ export const en = {
   'error.Operation.Blend.CannotRunOut':
     'The chamfer cannot run out along {o0}: the faces become tangent there and it would have no depth.',
   'error.Operation.Blend.AngleMisses':
-    'The faces at {o0} turn by no more than the angle of the chamfer, so its cut meets only one of them. Choose a smaller angle.',
+    'At its angle, the cut of the chamfer along {o0} does not reach the second face. Choose a smaller angle.',
   'error.Operation.Blend.TooSmall': 'The round or chamfer along {o0} becomes smaller than the minimum size.',
   'error.Operation.Blend.ChainConflict': 'Two chains meet at {o0} with different cross sections.',
   'error.Operation.Blend.Consumed':
@@ -2479,7 +2490,8 @@ export const en = {
   'error.Sketch.OutOfRange.Positive': 'A radius or a diameter must be greater than 0.',
   'error.Sketch.OutOfRange.HalfTurn': 'The angle between two lines must lie between 0° and 180°.',
   'error.Sketch.OutOfRange.BelowFullTurn': 'The opening angle of an arc must lie between 0° and 360°.',
-  'error.Sketch.OutOfRange.Fraction': 'A place along a curve must lie between its ends, above 0 and below 1.',
+  'error.Sketch.OutOfRange.Fraction':
+    'A place along a curve and the rho of a conic lie between the ends, above 0 and below 1.',
   'error.Sketch.NotAChain': '{objects} do not form one chain. Choose lines and arcs that follow each other.',
   'error.Sketch.NotOnEntity': '{o0} does not lie on {o1}.',
   'error.Sketch.NoIntersection': '{o0} meets nothing there to be trimmed at or extended to.',

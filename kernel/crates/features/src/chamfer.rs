@@ -6,8 +6,6 @@ use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
 use std::sync::Arc;
 
-use pm_face_algorithms::Convexity;
-use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, EdgeChord, Law, SupportSide};
 use pm_naming::{Name, Reference};
 use pm_numerics::{
@@ -469,7 +467,7 @@ impl ChamferFeature {
                 })
             });
             Ok(result
-                .map_err(|failure| blend_failure(ctx.input().world(), failure.error))?
+                .map_err(|failure| blend_failure(ctx.input().world(), failure))?
                 .faces)
         })
     }
@@ -481,10 +479,10 @@ impl ChamferFeature {
     /// - The width of an equal measure: the line between the faces, as the radius of a fillet.
     /// - A first and a second length: the lines along the supports from the middle of the edge, the first on the right
     ///   support, so that the marks show the side: `flip` moves them. The width with an angle as the first length.
-    /// - The angle: the circle about the contact on the right support, from the edge towards the left support.
+    /// - The angle: the circle about the contact on the right support, from the edge towards the left support, also
+    ///   where the chord misses that support: there the angle is what has to change.
     ///
-    /// None for a set without targets, for the sides of an edge without sides ([`support_directions`]), or for an angle
-    /// whose chord misses the left support in the middle of the edge.
+    /// None for a set without targets and for the sides of an edge without sides ([`support_directions`]).
     ///
     /// # Parameters
     /// - `ctx`: a regeneration of the feature, whose state is never written.
@@ -577,9 +575,6 @@ fn measure_locations(world: &World, hit: Located, set: usize, measure: ChamferMe
         });
     }
     if let ChamferMeasure::OffsetAngle { width, .. } = measure
-        && let BlendSection::EdgeChord(chord) = measure.section()
-        && let Convexity::Convex(opening) | Convexity::Concave(opening) = edge.convexity(t)
-        && chord.lengths_at(opening).is_some()
         && let Some(geometry) = angle_geometry(width, at, near, far)
     {
         locations.push(ParameterLocation {

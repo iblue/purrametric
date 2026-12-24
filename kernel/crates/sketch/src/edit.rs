@@ -520,11 +520,13 @@ impl Sketch {
         })
     }
 
-    /// Splits a curve with two ends (a line, an arc, an arc of an ellipse, an open spline) at `at` into two pieces of the
-    /// same shape and returns their names in the order along the entity. The pieces are named after the original with a
-    /// link `Piece` and a new number from the counter of pieces; the original is deleted. Its points stay; two line pieces get `Collinear`; constraints on the carrier go to the
-    /// first piece, those at an end point to the piece that has it; `EqualLength`, `Midpoint` and `ArcAngle` on the
-    /// original, whose extent no piece has, go.
+    /// Splits a curve with two ends (a line, an arc, an arc of an ellipse, a conic, an open spline) at `at` into two
+    /// pieces of the same shape and returns their names in the order along the entity. The pieces are named after the
+    /// original with a link `Piece` and a new number from the counter of pieces; the original is deleted. Its points
+    /// stay, but for the apex and the shoulder of a conic, whose pieces have their own; two line pieces get
+    /// `Collinear`, two pieces of a conic `Tangent`; constraints on the carrier go to the first piece, those at an end
+    /// point to the piece that has it; `EqualLength`, `Midpoint`, `ArcAngle` and `Rho` on the original, whose extent no
+    /// piece has, go.
     ///
     /// # Parameters
     /// - `entity`: the curve.
@@ -896,6 +898,7 @@ impl Sketch {
                     | EntityGeometry::Arc(_)
                     | EntityGeometry::Ellipse(_)
                     | EntityGeometry::EllipticalArc(_)
+                    | EntityGeometry::Conic(_)
                     | EntityGeometry::InterpolatingSpline(_)
                     | EntityGeometry::ControlPointSpline(_)
                     | EntityGeometry::Text(_) => {}
@@ -1197,7 +1200,7 @@ impl Sketch {
     /// The name is new in the sketch; the radius of a circle is finite.
     ///
     /// # Errors
-    /// [`SketchError::PlanarOnly`] with the name for a circle, an ellipse or a text in a spatial sketch;
+    /// [`SketchError::PlanarOnly`] with the name for a circle, an ellipse, a conic or a text in a spatial sketch;
     /// [`SketchError::Degenerate`] with the name if the entity is degenerate.
     pub(crate) fn insert_checked_entity(
         &mut self,
@@ -1268,6 +1271,7 @@ impl Sketch {
                 EntityGeometry::Circle(_)
                 | EntityGeometry::Ellipse(_)
                 | EntityGeometry::EllipticalArc(_)
+                | EntityGeometry::Conic(_)
                 | EntityGeometry::Text(_),
             ) => Err(SketchError::PlanarOnly(Some(name.clone()))),
         }
@@ -1333,8 +1337,8 @@ impl Sketch {
         })
     }
 
-    /// Adds the legs the spline `entity` lacks ([`EntityGeometry::leg_pairs`]): a construction line on each of its pairs
-    /// that no construction line joins yet. Returns their names; none for any other kind.
+    /// Adds the legs the spline or the conic `entity` lacks ([`EntityGeometry::leg_pairs`]): a construction line on
+    /// each of its pairs that no construction line joins yet. Returns their names; none for any other kind.
     ///
     /// # Cost
     /// O(legs · entities on a point).
@@ -1405,8 +1409,9 @@ impl Sketch {
     }
 
     /// Deletes an entity on every turn (its copies on other turns of a Surface Sketch with it), its constraints and its
-    /// points that nothing uses afterwards. The legs of a spline go with it ([`EntityGeometry::leg_pairs`]): they shape
-    /// nothing else; so do its handles and control points, where nothing else uses them.
+    /// points that nothing uses afterwards. The legs of a spline and of a conic go with it
+    /// ([`EntityGeometry::leg_pairs`]): they shape nothing else; so do its handles, control points and its apex, where
+    /// nothing else uses them.
     pub(crate) fn delete_entity(&mut self, id: EntityId) {
         for copy in self.copies_of_entity(id) {
             self.delete_entity(copy);
@@ -1588,7 +1593,7 @@ impl Sketch {
     ///
     /// - a tangency, a curvature continuity or a G3 with a spline by control points, and a curvature continuity or a
     ///   G3 of two lines or two arcs: where the two meet ([`Sketch::meet`]);
-    /// - a tangency of a fixed curve with a line or an arc: their common point ([`Sketch::common_point`]).
+    /// - a tangency of a fixed curve or of a conic with another curve: their common point ([`Sketch::common_point`]).
     ///
     /// Every other constraint needs none and has it. A contact is an end the curves share or a point a constraint
     /// holds on a curve, so a relation can lose it when that constraint or the point goes.
@@ -1601,12 +1606,17 @@ impl Sketch {
     pub(crate) fn has_contact(&self, constraint: &Constraint<SketchPointId, EntityId>) -> bool {
         use GeometricConstraint as G;
         let spline = |e: EntityId| matches!(self.entity(e).geometry, EntityGeometry::ControlPointSpline(_));
-        let fixed = |e: EntityId| matches!(self.entity(e).geometry, EntityGeometry::FixedCurve(_));
+        let at_point = |e: EntityId| {
+            matches!(
+                self.entity(e).geometry,
+                EntityGeometry::FixedCurve(_) | EntityGeometry::Conic(_)
+            )
+        };
         match *constraint {
             Constraint::Geometric(G::Tangent { curve_a, curve_b }) => {
                 if spline(curve_a) || spline(curve_b) {
                     self.meet(curve_a, curve_b)
-                } else if fixed(curve_a) || fixed(curve_b) {
+                } else if at_point(curve_a) || at_point(curve_b) {
                     self.common_point(curve_a, curve_b).is_some()
                 } else {
                     true
@@ -1666,13 +1676,15 @@ impl Sketch {
             EntityGeometry::Line(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => Ok(()),
             _ => wrong(e),
         };
-        // Every curve the solver holds a point on, ellipses and fixed curves among them; a spline is none of them.
+        // Every curve the solver holds a point on, ellipses, conics and fixed curves among them; a spline is none of
+        // them.
         let any_curve = |e: EntityId| match kind(e) {
             EntityGeometry::Line(_)
             | EntityGeometry::Circle(_)
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::FixedCurve(_) => Ok(()),
             EntityGeometry::Point(_)
             | EntityGeometry::InterpolatingSpline(_)
@@ -1685,18 +1697,23 @@ impl Sketch {
             _ => wrong(e),
         };
         // The curves that take part in continuity at an end with a spline by control points, whose derivatives there
-        // the solver has: lines, arcs, fixed curves and splines by control points. A spline through points is none:
-        // its derivatives at an end follow from all its points.
+        // the solver has: lines, arcs, conics, fixed curves and splines by control points. A spline through points is
+        // none: its derivatives at an end follow from all its points.
         let with_spline = |e: EntityId| {
             matches!(
                 kind(e),
                 EntityGeometry::Line(_)
                     | EntityGeometry::Arc(_)
+                    | EntityGeometry::Conic(_)
                     | EntityGeometry::FixedCurve(_)
                     | EntityGeometry::ControlPointSpline(_)
             )
         };
         let spline = |e: EntityId| matches!(kind(e), EntityGeometry::ControlPointSpline(_));
+        let conic = |e: EntityId| match kind(e) {
+            EntityGeometry::Conic(_) => Ok(()),
+            _ => wrong(e),
+        };
         // G2 and G3 exist where two lines, two arcs, or a spline by control points and any curve of `with_spline` meet
         // ([`Sketch::meet`]): a line and an arc can never be curvature continuous, and a circle has no end point.
         let meet = |a: EntityId, b: EntityId| self.meet(a, b);
@@ -1740,15 +1757,18 @@ impl Sketch {
                 | G::Collinear { line_a, line_b }
                 | G::EqualLength { line_a, line_b } => line(line_a).and(line(line_b)),
                 G::Tangent { curve_a, curve_b } => {
-                    // A fixed curve and a spline by control points are tangent to another curve at a point of both,
-                    // where the solver takes their tangent: a fixed curve to a line or an arc at their common point
-                    // (an end they share, or a point a constraint holds on a curve), a spline by control points to a
-                    // line, an arc, a fixed curve or another one where they meet, at an end of one of them. Two fixed
-                    // curves are not related: both come from the model.
+                    // A fixed curve, a conic and a spline by control points are tangent to another curve at a point
+                    // of both, where the solver takes their tangent: a fixed curve to a line or an arc at their common
+                    // point (an end they share, or a point a constraint holds on a curve), a conic to these, a circle,
+                    // a fixed curve or another conic at an end of it on the other curve, a spline by control points to
+                    // a line, an arc, a conic, a fixed curve or another one where they meet, at an end of one of them.
+                    // Two fixed curves are not related: both come from the model.
                     let at_point = |e: EntityId| {
                         matches!(
                             kind(e),
-                            EntityGeometry::FixedCurve(_) | EntityGeometry::ControlPointSpline(_)
+                            EntityGeometry::FixedCurve(_)
+                                | EntityGeometry::Conic(_)
+                                | EntityGeometry::ControlPointSpline(_)
                         )
                     };
                     if at_point(curve_a) || at_point(curve_b) {
@@ -1759,7 +1779,11 @@ impl Sketch {
                         };
                         let fixed = |e: EntityId| matches!(kind(e), EntityGeometry::FixedCurve(_));
                         let both_fixed = fixed(f) && fixed(other);
-                        if !with_spline(other) || both_fixed {
+                        let of_conic = matches!(
+                            (kind(f), kind(other)),
+                            (EntityGeometry::Conic(_), EntityGeometry::Circle(_))
+                        );
+                        if !(with_spline(other) || of_conic) || both_fixed {
                             return wrong(other);
                         }
                         if !self.has_contact(constraint) {
@@ -1811,6 +1835,7 @@ impl Sketch {
                 }
                 V::Radius { circle, .. } | V::Diameter { circle, .. } => round(circle),
                 V::ArcAngle { arc: a, .. } => arc(a),
+                V::Rho { conic: c, .. } => conic(c),
                 V::CurveFraction { curve, .. } => match kind(curve) {
                     EntityGeometry::Line(_) | EntityGeometry::Arc(_) => Ok(()),
                     EntityGeometry::ControlPointSpline(s) if !s.closed => Ok(()),

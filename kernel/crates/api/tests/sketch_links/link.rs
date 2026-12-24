@@ -131,6 +131,12 @@ fn along(ends: [Vec2; 2]) -> Result<Vec2, String> {
     }
 }
 
+/// The mirror image of `p` at the line through `on` along the unit vector `along`.
+pub fn reflected(p: Vec2, on: Vec2, along: Vec2) -> Vec2 {
+    let foot = on + along * (p - on).dot(along);
+    foot * 2.0 - p
+}
+
 /// Where a link puts its own points beside the object, in mm: off every symmetry of the scenes.
 pub const BESIDE: Vec2 = Vec2 { x: 3.0, y: 2.0 };
 
@@ -191,7 +197,7 @@ fn is_plane(image: &Image) -> bool {
     image.kind() == Kind::Plane
 }
 
-fn is_round(image: &Image) -> bool {
+pub fn is_round(image: &Image) -> bool {
     matches!(image.kind(), Kind::Circle | Kind::Arc)
 }
 

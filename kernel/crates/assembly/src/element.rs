@@ -16,7 +16,6 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceId;
-use pm_topology::Facing;
 
 use crate::foot::{ChainFace, FaceChain};
 use crate::mate::BaseGeometry;
@@ -208,27 +207,10 @@ impl MateElement {
     pub fn of_located(state: &State, located: Located) -> Result<Option<MateElement>, FeatureError> {
         let world = state.world();
         let element = match located {
-            Located::Face(f) => {
-                let face = world.face(f);
-                let tolerance = world.tolerance(Element::Face(f));
-                match world.shape(Element::Face(f)) {
-                    Shape::Free => {
-                        let facing = match face.facing() {
-                            Facing::Outward => 1.0,
-                            Facing::Inward => -1.0,
-                        };
-                        let form = ElementForm::Surface {
-                            faces: FaceChain::new(vec![ChainFace {
-                                surface: face.surface().clone(),
-                                region: face.uv_box(),
-                                facing,
-                            }]),
-                        };
-                        Some(MateElement::in_frame(form, tolerance))
-                    }
-                    shape => MateElement::of_shape(shape, tolerance),
-                }
-            }
+            Located::Face(f) => match world.shape(Element::Face(f)) {
+                Shape::Free => MateElement::face_of(state, located),
+                shape => MateElement::of_shape(shape, world.tolerance(Element::Face(f))),
+            },
             Located::Edge(e) => {
                 let edge = world.edge(e);
                 let tolerance = world.tolerance(Element::Edge(e));
@@ -342,14 +324,10 @@ impl MateElement {
         };
         let world = state.world();
         let face = world.face(f);
-        let facing = match face.facing() {
-            Facing::Outward => 1.0,
-            Facing::Inward => -1.0,
-        };
         let faces = FaceChain::new(vec![ChainFace {
             surface: face.surface().clone(),
             region: face.uv_box(),
-            facing,
+            facing: face.facing().normal_sign(),
         }]);
         Some(MateElement::in_frame(
             ElementForm::Surface { faces },

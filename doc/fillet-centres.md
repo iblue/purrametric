@@ -471,6 +471,30 @@ The two rolls at a joint must admit the same cross Curve within local tolerance.
 
 Identifying a single constrained contact takes constant time and one optional Edge ID per builder. Each retry adds one distinct Edge to the exclusion list and costs another trace of the chains. The new trace must satisfy the same section and sewing checks.
 
+## A cliff beside a notch
+
+Where a support is narrower than the reach of the ball, the ball never stands on it. The table of overflows then prefers its far Edge: the ball rolls along it where the blend can be built with it, and the blend notches over it otherwise. Decided for each blended Edge alone, two blends that meet at a corner of that support could end differently: the ball on the far Edge has its centre nearer to the support than the one that notches, so the two bands meet in a step, although both have the same radius. Blends of one convexity that meet at a Vertex over one support, and all lie beyond it, therefore keep its far Edges together or notch over it together.
+
+| The blend beside a kept far Edge, over the same support | The kept Edge |
+|---|---|
+| Keeps its own far Edge | Stays |
+| Stands on the support somewhere along its blended Edge | Stays: the support gives the centre of its ball |
+| Lies beyond the whole support and notches: its far Edge is smooth, is blended itself, or no ball rolls along it | Is given up, and the chains are traced again with a notch there |
+
+A given-up Edge makes a notch of its blend, so the rule goes on at the other end of that blend: a closed ring of rims notches as a whole as soon as one of them has to. Blends without a common Vertex stay independent of each other. Edges of the opposite convexity, Edges named by the caller and all Edges under the option that keeps them stay in any case.
+
+The case that shows it is a hexagonal ring with a wall 5.13 thick whose inner rims carry rounds of 10 ([library part 00537991](../kernel/parts/fillet/library-part-00537991-whose-rounds-mitre-through-a-wall-thinner-than-their-radius.test.toml)). One outer rim has an older round, so the top of that wall ends in a smooth Edge. Each blend for itself, four rims kept the outer Edge and two notched, and of the two neighbours of the older round, which are mirror images of each other, only one kept its Edge. All six notch now, as in the reference.
+
+The plain form is a square bore in walls 5 thick, one outer rim of which carries an older round of 2. Each of these parts has the volume of its closed form:
+
+| The rounds of the four rims | Their centres |
+|---|---|
+| [4.99](../kernel/parts/bugs/rounds-4-99-of-a-bore-in-walls-5-thick-one-with-a-round-outside.test.toml) | 4.99 below the top: three stand on it, the one beside the older round notches, and both give the same centre |
+| [5.01](../kernel/parts/bugs/rounds-5-01-of-a-bore-in-walls-5-thick-one-with-a-round-outside.test.toml) and [5.1](../kernel/parts/bugs/rounds-5-1-of-a-bore-in-walls-5-thick-one-with-a-round-outside.test.toml) | 5.01 and 5.1 below the top: all four notch, although three could keep their outer rims |
+| [5.01 without the older round](../kernel/parts/bugs/rounds-5-01-of-a-bore-in-walls-5-thick.test.toml) | 5.00999 below the top: all four roll along the outer rims |
+
+The check runs once per trace after the changes of support. Without a kept Edge it reads each piece once; otherwise it costs the crossings of the contact Curves beside a kept Edge with their support, and one more trace where it gives up Edges.
+
 ## A ridge inside a closed band
 
 The contacts of a rolling ball may both advance while the arc between them turns back. The boundary of the swept volume then omits a region strictly inside the band. The two sides of this region map to the same Edge between two cusps. One more Loop on the Face uses that Edge twice in opposite directions, each Lane with its own PCurve. Both contact Loops and the genus of the Body stay unchanged.

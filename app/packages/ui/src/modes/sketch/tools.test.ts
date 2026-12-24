@@ -1428,6 +1428,7 @@ describe('DIMENSION_TOOL', () => {
         place: { kind: 'view', at: { x: 12, y: 3 } },
         draft: {
           target: { kind: 'existing', constraint: 14 },
+          title: 'dimension.title.length',
           unit: 'length',
           range: 'positive',
           value: 10,
@@ -1615,6 +1616,7 @@ describe('SELECT_TOOL', () => {
         place: { kind: 'view', at: { x: 5, y: 1 } },
         draft: {
           target: { kind: 'existing', constraint: 14 },
+          title: 'dimension.title.length',
           unit: 'length',
           range: 'positive',
           value: 10,
@@ -1629,6 +1631,7 @@ describe('SELECT_TOOL', () => {
     const click = event('doubleClick', free(5, -3), { kind: 'label', constraint: RATIO });
     const draft = {
       target: { kind: 'existing', constraint: RATIO },
+      title: 'dimension.title.factor',
       unit: 'factor',
       range: 'positive',
       value: 0.5,
@@ -1673,6 +1676,7 @@ describe('SELECT_TOOL', () => {
         place: OFFSET_PAGE,
         draft: {
           target: { kind: 'existingOffset', derivation },
+          title: 'dimension.title.offset',
           unit: 'length',
           range: 'positive',
           value: -2,

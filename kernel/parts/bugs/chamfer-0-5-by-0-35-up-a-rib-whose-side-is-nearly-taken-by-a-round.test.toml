@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer of 0.5 and 0.35 up the outer Edge of a rib. Below, a round r = 1.5 has taken the side beside the Edge whole; above, it has left a strip 0.1 wide, and the contact point at 0.35 lies on the round along the whole Edge."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 99
+edges = 258
+vertices = 168
+genus = 0
+volume = 81042.40805471767
+area = 84360.71581759486
+centroid = [0.000012339923084860887, -0.001296840952845536, 10.513580353983631]

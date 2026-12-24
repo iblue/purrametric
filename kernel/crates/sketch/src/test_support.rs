@@ -14,7 +14,7 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{
-    ArcEntity, CircleEntity, ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, EntityGeometry,
+    ArcEntity, CircleEntity, ConicEntity, ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, EntityGeometry,
     InterpolatingSplineEntity, LineEntity, PointEntity,
 };
 use crate::id::{ConstraintId, EntityId, SketchPointId};
@@ -139,6 +139,18 @@ pub(crate) fn of_every_kind(s: &mut Sketch) -> Vec<(&'static str, EntityId)> {
         "arc of an ellipse",
         entity(s, EntityGeometry::EllipticalArc(elliptical)),
     ));
+    // The middle of its chord at (60, -15), 0.4 of the way from there to the apex.
+    let [start, end, apex, shoulder] =
+        [(50.0, -20.0), (70.0, -10.0), (55.0, 5.0), (58.0, -7.0)].map(|(x, y)| point(s, x, y));
+    let conic = ConicEntity {
+        start,
+        end,
+        apex,
+        shoulder,
+    };
+    let conic = entity(s, EntityGeometry::Conic(conic));
+    s.add_legs(conic);
+    made.push(("conic", conic));
     let points = [(5.0, 40.0), (12.0, 48.0), (20.0, 41.0), (26.0, 47.0)].map(|(x, y)| point(s, x, y));
     let handle = point(s, 7.0, 45.0);
     let through = InterpolatingSplineEntity {

@@ -545,6 +545,7 @@ describe('dimensionBatch', () => {
   const angle = { type: 'angle' as const, lineA: named(1), lineB: named(2), value: 0, supplementary: false };
   const draft: DimensionDraft = {
     target: { kind: 'new', constraint: angle },
+    title: 'dimension.title.angle',
     unit: 'angle',
     range: 'belowHalfTurn',
     value: 0,
@@ -561,6 +562,7 @@ describe('dimensionBatch', () => {
   it('sets the value of an existing dimension, which keeps its name', () => {
     const existing: DimensionDraft = {
       target: { kind: 'existing', constraint: 7 },
+      title: 'dimension.title.length',
       unit: 'length',
       range: 'positive',
       value: 3,
@@ -614,6 +616,7 @@ describe('dimensionBatch', () => {
     });
     expect(existing).toEqual({
       target: { kind: 'existingOffset', derivation: 30 },
+      title: 'dimension.title.offset',
       unit: 'length',
       range: 'positive',
       value: -3,

@@ -261,10 +261,10 @@ export function splineHandles(geometry: SplineGeometry): readonly NameId[] {
 }
 
 /**
- * The pairs of points the legs of a spline join, as the kernel defines them: of a spline through points each end with
- * its handle, the first end first; of a spline by control points each two neighbours, of a closed one the last and the
- * first too (its control polygon); none of any other kind. A leg is a construction line that joins such a pair; it
- * belongs to the spline and goes with either of its points.
+ * The pairs of points the legs of a spline or a conic join, as the kernel defines them: of a spline through points each
+ * end with its handle, the first end first; of a spline by control points each two neighbours, of a closed one the last
+ * and the first too (its control polygon); of a conic each end with its apex, the start first; none of any other kind.
+ * A leg is a construction line that joins such a pair; it belongs to its curve and goes with either of its points.
  *
  * # Cost
  * O(points of the entity).
@@ -290,27 +290,29 @@ export function legPairs(geometry: ViewGeometry): readonly (readonly [NameId, Na
         pairs.push([a, b]);
       }
     }
+  } else if (geometry.type === 'conic') {
+    pairs.push([geometry.start, geometry.apex], [geometry.end, geometry.apex]);
   }
   return pairs;
 }
 
 /**
  * Whether a construction line joins a pair from {@link legPairs} in either direction. Checks one specified
- * spline or all splines in the sketch. Other geometries have no legs.
+ * curve or all curves in the sketch.
  *
  * # Cost
- * O(points of the spline) for one geometry, O(entities with their points) for the sketch.
+ * O(points of the curve) for one geometry, O(entities with their points) for the sketch.
  */
 export function isLeg(entity: Revived<SketchEntityView>, source: Revived<SketchView> | ViewGeometry): boolean {
   const { geometry } = entity;
   if (!entity.construction || geometry.type !== 'line') {
     return false;
   }
-  const joins = (spline: ViewGeometry) =>
-    legPairs(spline).some(
+  const joins = (curve: ViewGeometry) =>
+    legPairs(curve).some(
       ([a, b]) => (geometry.start === a && geometry.end === b) || (geometry.start === b && geometry.end === a),
     );
-  return 'entities' in source ? source.entities.some((spline) => joins(spline.geometry)) : joins(source);
+  return 'entities' in source ? source.entities.some((curve) => joins(curve.geometry)) : joins(source);
 }
 
 /**
@@ -332,7 +334,8 @@ export function endsWithoutHandle(geometry: SplineGeometry): readonly NameId[] {
 
 /**
  * The points an entity is built on, in the order of its geometry: of a spline its fit points, then its handle points,
- * as the kernel counts them; of a spline by control points its control points.
+ * as the kernel counts them; of a spline by control points its control points; of a conic its ends, its apex and its
+ * shoulder.
  */
 export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
   switch (geometry.type) {
@@ -348,6 +351,8 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
       return [geometry.center, geometry.major, geometry.minor];
     case 'ellipticalArc':
       return [geometry.center, geometry.major, geometry.minor, geometry.start, geometry.mid, geometry.end];
+    case 'conic':
+      return [geometry.start, geometry.end, geometry.apex, geometry.shoulder];
     case 'interpolatingSpline':
       return [...geometry.points, ...splineHandles(geometry)];
     case 'controlPointSpline':
@@ -417,6 +422,18 @@ const WITHOUT_CURVE: ReadonlySet<string> = new Set(['point', 'text', 'fixedPlane
 export function isCurveEntity(lookup: SketchLookup, name: NameId): boolean {
   const entity = lookup.entity(name);
   return entity !== null && !WITHOUT_CURVE.has(entity.geometry.type);
+}
+
+/**
+ * How full the conic is that the kernel previews of the tool, the fraction of the way from its chord to its apex at
+ * which it passes; none while it previews none.
+ *
+ * # Cost
+ * O(entities).
+ */
+export function previewedFullness({ sketch }: SketchLookup): number | null {
+  const conic = sketch.entities.find(({ name, fullness }) => fullness !== undefined && sketch.previewed.includes(name));
+  return conic?.fullness ?? null;
 }
 
 /** The text entity the selection is, if it is one alone. */
@@ -498,6 +515,7 @@ export function letsGoOf(points: ReadonlySet<NameId>, geometry: ViewGeometry): b
     case 'arc':
     case 'ellipse':
     case 'ellipticalArc':
+    case 'conic':
     case 'text':
     case 'fixedCurve':
     case 'fixedPlane':
@@ -514,14 +532,16 @@ export function isExtendable(
 
 /**
  * The start and end point of a curve with two ends, as the kernel counts them: of a line, an arc of a circle or an
- * ellipse, an open spline (through points its first and last fit point, by control points its first and last control
- * point, where it is clamped) and an open fixed curve; none of a closed curve, a point entity, a text and a plane.
+ * ellipse, a conic, an open spline (through points its first and last fit point, by control points its first and last
+ * control point, where it is clamped) and an open fixed curve; none of a closed curve, a point entity, a text and a
+ * plane.
  */
 export function curveEnds(geometry: ViewGeometry): readonly [NameId, NameId] | null {
   switch (geometry.type) {
     case 'line':
     case 'arc':
     case 'ellipticalArc':
+    case 'conic':
       return [geometry.start, geometry.end];
     case 'interpolatingSpline':
     case 'controlPointSpline': {
@@ -561,14 +581,19 @@ export function sharedEnd(a: ViewGeometry, b: ViewGeometry): NameId | null {
  * The point two curves of the sketch have in common by its structure, as the kernel finds it for a relation at a point
  * of both: the first point on `a` that is on `b` as well, where the points on a curve are its ends, the points between
  * them that it is built on, and the points a constraint holds on it (a point on the curve, the middle of a line, a
- * point at a fraction of a curve). None if the sketch puts no point on both, however near they pass each other.
+ * point at a fraction of a curve). Of a conic only an end counts, as only there its points give its tangent. None if
+ * the sketch puts no point on both, however near they pass each other.
  *
  * # Cost
  * O(points of the curves + constraints).
  */
 export function commonPoint(a: NameId, b: NameId, lookup: SketchLookup): NameId | null {
   const onB = new Set(pointsOn(b, lookup));
-  return pointsOn(a, lookup).find((point) => onB.has(point)) ?? null;
+  const isTold = (curve: NameId, point: NameId) => {
+    const geometry = lookup.entity(curve)?.geometry;
+    return geometry?.type !== 'conic' || curveEnds(geometry)?.includes(point) === true;
+  };
+  return pointsOn(a, lookup).find((point) => onB.has(point) && isTold(a, point) && isTold(b, point)) ?? null;
 }
 
 /** The points on a curve of the sketch by its structure (see `commonPoint`), its ends first. */
@@ -590,6 +615,8 @@ function pointsBetweenEnds(geometry: ViewGeometry): readonly NameId[] {
     case 'arc':
     case 'ellipticalArc':
       return [geometry.mid];
+    case 'conic':
+      return [geometry.shoulder];
     case 'interpolatingSpline':
       return geometry.points.slice(1, -1);
     case 'controlPointSpline':
@@ -606,8 +633,8 @@ function pointsBetweenEnds(geometry: ViewGeometry): readonly NameId[] {
 
 /**
  * The curves of the user with two ends a point of the sketch lies on between them, as far as the sketch says so: those a
- * `PointOnCurve` or a `Midpoint` keeps it on, the arc it is the middle of, and the spline it is a fit point of; each
- * once. Not those of a derivation, which are not cut.
+ * `PointOnCurve` or a `Midpoint` keeps it on, the arc it is the middle of, the conic it is the shoulder of, and the
+ * spline it is a fit point of; each once. Not those of a derivation, which are not cut.
  *
  * # Cost
  * O(entities with their points + constraints).
@@ -692,6 +719,8 @@ export function constrainedNames(constraint: ViewConstraint): readonly NameId[] 
       return [constraint.circle];
     case 'arcAngle':
       return [constraint.arc];
+    case 'rho':
+      return [constraint.conic];
     case 'equalDistance':
     case 'distanceRatio':
       return [constraint.a, constraint.b, constraint.c, constraint.d];

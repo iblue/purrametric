@@ -115,11 +115,60 @@ impl Sketch {
         }
     }
 
+    /// How full a conic is, whether a dimension holds it or not: how far its shoulder lies from the middle of its chord
+    /// towards its apex, as a fraction of that way ([`ValueConstraint::Rho`]).
+    ///
+    /// # Parameters
+    /// - `id`: the entity.
+    ///
+    /// # Returns
+    /// The fraction; none for an entity that is no conic.
+    ///
+    /// # Preconditions
+    /// The entity exists in this sketch.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{Shape, Sketch, SketchEdit, SketchRef};
+    ///
+    /// let point = |x: f64, y: f64| SketchEdit::AddPoint { position: Vec3::new(x, y, 0.0) };
+    /// let created = |edit: usize| SketchRef::Created { edit, index: 0 };
+    /// let conic = SketchEdit::AddShape {
+    ///     shape: Shape::Conic {
+    ///         start: created(0),
+    ///         end: created(1),
+    ///         apex: created(2),
+    ///         shoulder: Vec3::new(2.0, 2.0, 0.0),
+    ///     },
+    ///     construction: false,
+    /// };
+    /// let sketch = Sketch::new(Name::numbered(None, Token::Sketch, 1), Frame::WORLD);
+    /// let corners = [point(0.0, 0.0), point(4.0, 0.0), point(2.0, 8.0)];
+    /// let (sketch, names) = sketch.edit(&[&corners[..], &[conic]].concat()).expect("a conic");
+    /// // Its shoulder lies 2 of the 8 from the chord to the apex; its legs are lines.
+    /// let (id, _) = sketch.entities().find(|(_, e)| e.name == names[3][0]).expect("the conic");
+    /// assert!((sketch.fullness(id).expect("a conic") - 0.25).abs() < 1e-9);
+    /// assert_eq!(sketch.entities().filter(|&(id, _)| sketch.fullness(id).is_none()).count(), 2);
+    /// ```
+    pub fn fullness(&self, id: EntityId) -> Option<f64> {
+        match &self.entity(id).geometry {
+            EntityGeometry::Conic(conic) => Some(conic.map(|&p| self.at(p)).fullness()),
+            _ => None,
+        }
+    }
+
     /// The dimensions a selection of one or two objects allows, each with the value it measures now, so that adding
     /// it changes no geometry:
     ///
     /// - a line: the distance between its ends, aligned, horizontal and vertical;
     /// - a circle or an arc: its diameter and its radius; an arc also its opening angle;
+    /// - a conic: its fullness;
     /// - two points (the centre stands for a circle or an arc): their distance, aligned, horizontal and vertical;
     /// - a point (or the centre of a circle or arc) and a line: its distance from the line;
     /// - two lines: their distance if they are parallel (see [`PARALLEL_SINE`]), else their angle and its supplement.
@@ -167,6 +216,7 @@ impl Sketch {
                 V::Diameter { circle: e, value: 0.0 },
                 V::ArcAngle { arc: e, value: 0.0 },
             ],
+            EntityGeometry::Conic(_) => vec![V::Rho { conic: e, value: 0.0 }],
             EntityGeometry::Point(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
@@ -265,7 +315,7 @@ impl Sketch {
     }
 
     /// The point an object stands for in a distance: a point, the point of a point entity, the centre of a circle, an
-    /// ellipse or an arc of either; none for a line, a spline, a constraint or a derivation.
+    /// ellipse or an arc of either; none for a line, a conic, a spline, a constraint or a derivation.
     fn point_of(&self, o: SketchObject) -> Option<SketchPointId> {
         match o {
             SketchObject::Point(p) => Some(p),
@@ -276,6 +326,7 @@ impl Sketch {
                 EntityGeometry::Ellipse(e) => Some(e.center),
                 EntityGeometry::EllipticalArc(e) => Some(e.center),
                 EntityGeometry::Line(_)
+                | EntityGeometry::Conic(_)
                 | EntityGeometry::InterpolatingSpline(_)
                 | EntityGeometry::ControlPointSpline(_)
                 | EntityGeometry::Text(_)
@@ -400,6 +451,11 @@ impl Sketch {
                         normal,
                     },
                 }
+            }
+            // Along the way from the middle of the chord to the apex, as far as the shoulder.
+            V::Rho { conic, .. } => {
+                let placed = self.entity(conic).geometry.conic().map(|&p| self.at(p));
+                linear(placed.fullness(), placed.middle(), placed.shoulder, None)
             }
             V::ArcAngle { arc, .. } => {
                 let a = self.entity(arc).geometry.arc();
@@ -547,6 +603,7 @@ mod tests {
                     Constraint::Value(ValueConstraint::Radius { .. }) => "radius",
                     Constraint::Value(ValueConstraint::Diameter { .. }) => "diameter",
                     Constraint::Value(ValueConstraint::ArcAngle { .. }) => "arcAngle",
+                    Constraint::Value(ValueConstraint::Rho { .. }) => "rho",
                     Constraint::Geometric(_) => "geometric",
                 };
                 (kind, c.measured.value)

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pm_face_algorithms::FaceAlgorithmsBodyRef;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    BlendSurface, Curve, CurveEval, Line2, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval,
+    BlendSurface, Curve, CurveEval, Line, Line2, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec2, classify, compare_parameters, compare_with_tolerance,
@@ -18,7 +18,6 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, ShellId, VertexId, World};
 
 use crate::imprint::{FreeNet, try_imprint_face};
-use crate::ruled::line_between;
 use crate::{BoolOp, EdgeSplit, ImprintEdge, OperationsWorld};
 
 /// A four-sided band has two skins and two longitudinal sides. A transverse ring has one cut per wall.
@@ -126,7 +125,8 @@ impl Cuts {
         }
         for (face, p, low) in first.sides {
             let &(_, q, high) = second.sides.iter().find(|&&(f, _, _)| f == face)?;
-            let (line, length) = line_between(world.vertex(low).point(), world.vertex(high).point())?;
+            let (line, length) = Line::from_to(world.vertex(low).point(), world.vertex(high).point())?;
+            let line = Curve::Line(line);
             if compare_parameters(p.x, q.x) != Comparison::Within || compare_parameters(p.y, q.y) == Comparison::Within
             {
                 return None;
