@@ -621,15 +621,8 @@ impl<'a> Offsets<'a> {
         if !closed {
             // The line of the parameter plane through the first and the last point, run so that it is at each at its
             // parameter; measured only where it also holds the point half way, which a curve that is no line misses.
-            let rate = (point_at(to.t)? - first) * (1.0 / (to.t - from.t));
-            let line = PCurve::Line2(Line2::new(first - rate * from.t, rate));
-            let moves = compare_exact(
-                rate.length(),
-                0.0,
-                "a length, not negative: zero where both points are one",
-            ) == Ordering::Greater;
             let middle = (from.t + to.t) / 2.0;
-            if moves
+            if let Some(line) = Line2::over(first, point_at(to.t)? - first, (from.t, to.t)).map(PCurve::Line2)
                 && accurate(in_space(line.eval(middle)).dist(in_space(point_at(middle)?)))
                 && let Some(deviation) = measured(&line)?
             {

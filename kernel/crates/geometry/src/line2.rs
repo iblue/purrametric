@@ -38,6 +38,39 @@ impl Line2 {
         Line2 { origin, direction }
     }
 
+    /// The line that is at `from` at the start of the range `(t0, t1)` and has gone by `way` at its end: the curve in the
+    /// parameter plane of an edge that runs evenly between two places there.
+    ///
+    /// # Returns
+    /// None where it does not move: `way` is zero, as between the ends of a closed curve, or its part per unit of the
+    /// parameter is.
+    ///
+    /// # Preconditions
+    /// t0 ≠ t1; all numbers are finite.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Line2, PCurveEval};
+    /// use pm_numerics::Vec2;
+    ///
+    /// let line = Line2::over(Vec2::new(1.0, 5.0), Vec2::new(4.0, 0.0), (2.0, 4.0)).expect("it moves");
+    /// assert_eq!((line.eval(2.0), line.eval(4.0)), (Vec2::new(1.0, 5.0), Vec2::new(5.0, 5.0)));
+    /// assert_eq!(line.direction(), Vec2::new(2.0, 0.0));
+    /// assert!(Line2::over(Vec2::ZERO, Vec2::ZERO, (2.0, 4.0)).is_none());
+    /// ```
+    pub fn over(from: Vec2, way: Vec2, (t0, t1): (f64, f64)) -> Option<Line2> {
+        let rate = way * (1.0 / (t1 - t0));
+        (!equal_exact(
+            &rate,
+            &Vec2::ZERO,
+            "a speed as computed, of which only zero gives no line",
+        ))
+        .then(|| Line2::new(from - rate * t0, rate))
+    }
+
     /// The point at t = 0.
     pub fn origin(&self) -> Vec2 {
         self.origin
@@ -171,6 +204,19 @@ mod tests {
         let b = l.bounding_box(f64::NEG_INFINITY, 0.0);
         assert_eq!(b.min, Vec2::new(1.0, f64::NEG_INFINITY));
         assert_eq!(b.max, Vec2::new(1.0, -2.0));
+    }
+
+    #[test]
+    fn a_line_over_a_range_joins_two_places_in_either_direction_and_none_where_they_are_one() {
+        let (from, way) = (Vec2::new(3.0, -1.0), Vec2::new(-6.0, 1.5));
+        for range in [(2.0, 5.0), (5.0, 2.0), (-1.0, 0.0)] {
+            let line = Line2::over(from, way, range).expect("it moves");
+            assert!(line.eval(range.0).coincides(from, 1e-15), "{range:?}");
+            assert!(line.eval(range.1).coincides(from + way, 1e-15), "{range:?}");
+        }
+        assert_eq!(Line2::over(from, Vec2::ZERO, (2.0, 5.0)), None);
+        // A way so short that its part per unit of the parameter is no number apart from zero.
+        assert_eq!(Line2::over(from, Vec2::new(5e-324, 0.0), (0.0, 1e10)), None);
     }
 
     #[test]
