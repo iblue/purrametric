@@ -618,10 +618,17 @@ fn the_main_turn_and_the_reach_of_turns_about_a_point_are_centred_on_the_origin(
                     assert!(laid_out.coincides(flat.point(f, uv), 1e-9), "α {alpha}: {uv:?}");
                 }
             }
-            // The cut lies opposite the origin.
+            // The cut lies opposite the origin, and what lies on it has a place on the patches.
             let (from, direction) = flat.turns().cut().expect("turns about a point have a cut");
             assert!(from.coincides(center, 0.0));
             assert!(direction.coincides(Vec2::new(-cos, -sin), 1e-15));
+            let on_cut = center + direction * center.length();
+            assert!(flat.reaches(on_cut), "α {alpha}: {on_cut:?}");
+            let place = flat.place_of(on_cut, None).expect("a place");
+            assert!(
+                place.on_patch && flat.point_of(&place).coincides(on_cut, 1e-9),
+                "α {alpha}: {on_cut:?} at {place:?}"
+            );
         }
     }
 }

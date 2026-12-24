@@ -215,6 +215,8 @@ The **ends** of the main turn are straight in the flat: the two lines across R h
 
 **Turns about a point overlap.** Copies turned about c overlap one another after a full revolution, so a point on the far side of c would lie on two turns. The flat therefore reaches half a revolution to each side of the origin: its **cut** is the ray from c opposite the origin, and beyond the cut a point lies on no turn (section 9). The main turn spans less than a revolution (a wider one lies over itself, below), so it lies within the reach. A curve that winds farther around c than that, such as a spiral around the apex of a cone, has no place in a plane; a helix on a cone is the Helix feature.
 
+**The cut belongs to the flat from both of its sides.** What comes to it from the left ends at one place of the Faces, what comes from the right at another, since the turns go no whole number of times into a revolution. So two entities that meet in a point on the cut meet on the Faces where they come to it from the same side and not where they come from both, and an entity that crosses the cut is split there. An entity that runs along it lies on one side, the one the turn of its middle tells, with both of its ends on that side.
+
 **The place of a point is the one that reaches it.** A point p of the plane lies on the Faces where a point q of the main turn, carried by R^k onto p, lies on a Face, and its turn is k. Where R turns by more than half a revolution, R^k carries points of the main turn onto p for more than one k; of these, p has the place whose copy lies within the reach, and none where no copy does. So a point within the reach has at most one place.
 
 An entity is split where it crosses an end of the main turn or the cut inside its range; an end of the entity that lies on them is no crossing. An Edge is laid onto the turn on which its middle lies, the same for the boundary of the Faces (section 9) and for an Edge converted into the sketch (section 10), so that both lie on each other.
@@ -386,6 +388,7 @@ The sketch holds the boundary of its Faces (their Edges that are not joins, hole
 |---|---|
 | inside the Faces, on any turn | the whole curve, as a chain across the Edges it crosses and the poles it runs through |
 | crossing the boundary of the Faces or the cut | the pieces inside, split there |
+| along the cut | the whole curve, on one of its sides (section 4) |
 | outside the Faces, over a hole, between the two sides of a sharp Edge, or beyond the cut | none |
 
 What takes an image as a whole (a path, a guide, Convert) refuses an entity that leaves the Faces, with `LeavesFaces` naming the entity. What takes pieces (the regions, Split Line, Extrude) takes the pieces inside.

@@ -86,8 +86,8 @@ use pm_geometry::{
     Development, Line2, PCurve, PCurveEval, ParameterAxis, Surface, SurfaceEval, SymmetricForm2, unroll,
 };
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, Motion2, Vec2, asin, atan2, classify, compare_exact, larger_exact,
-    largest_exact, same_parameter, sin_cos, smaller_exact, smallest_exact,
+    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, Motion2, Vec2, asin, atan2, classify, compare_exact,
+    compare_with_tolerance, larger_exact, largest_exact, same_parameter, sin_cos, smaller_exact, smallest_exact,
 };
 
 use crate::{GeometricAlgorithmsPCurve, IntersectionError};
@@ -723,8 +723,10 @@ impl Turns {
 impl Turns {
     /// True if the copy k turns on of the point `q` of the flat lies within the reach, carried with the turns: always
     /// with a translation; with a rotation, where the angle of `q` about the centre, unrolled within the reach, stays
-    /// within half a revolution of the middle of the main turn when the angle of R is added k times. A copy carried beyond lies over the
-    /// flat of another turn: the same place of the plane, another place of the Faces.
+    /// within half a revolution of the middle of the main turn when the angle of R is added k times. A copy carried
+    /// beyond lies over the flat of another turn: the same place of the plane, another place of the Faces. The cut
+    /// ([`Turns::cut`]), at half a revolution within the angular resolution, belongs to the reach from both sides: what
+    /// lies on it has a place on either.
     ///
     /// # Examples
     /// ```
@@ -739,6 +741,7 @@ impl Turns {
     /// let turns = Turns::About { motion: Motion2::rotation_about(center, angle), center, angle, middle: -PI / 2.0 };
     /// assert!(turns.copy_reaches(Vec2::ZERO, 1));
     /// assert!(!turns.copy_reaches(Vec2::ZERO, 2), "one and a half revolutions on");
+    /// assert!(turns.copy_reaches(Vec2::new(0.0, 7.0), 0), "on the cut, straight above the centre");
     /// assert!(Turns::Beside(Motion2::translation(Vec2::new(1.0, 0.0))).copy_reaches(Vec2::ZERO, 7));
     /// ```
     ///
@@ -751,11 +754,10 @@ impl Turns {
                 center, angle, middle, ..
             } => {
                 let carried = angle_about(center, middle, q) + f64::from(k) * angle;
-                compare_exact(
-                    (carried - middle).abs(),
-                    PI,
-                    "the carried angle about the centre against the cut, which is the reach by definition",
-                ) == Ordering::Less
+                match compare_with_tolerance((carried - middle).abs(), PI, ANGULAR_RESOLUTION) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                }
             }
         }
     }
@@ -1587,7 +1589,7 @@ impl Flattening {
         }
     }
 
-    /// True if the point `p` of the flat lies within the reach: always without a rotation R; with one, less than half a
+    /// True if the point `p` of the flat lies within the reach: always without a rotation R; with one, at most half a
     /// revolution about its centre from the middle of the main turn ([`Turns::copy_reaches`] on the main turn).
     pub fn reaches(&self, p: Vec2) -> bool {
         self.turns.copy_reaches(p, 0)
