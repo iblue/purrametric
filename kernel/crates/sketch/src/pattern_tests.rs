@@ -1326,6 +1326,31 @@ fn a_pattern_comes_back_from_its_content_and_goes_on_the_same() {
     assert!(more.entities().all(|(_, e)| !e.name.to_text().contains("Sketch 1 ")));
 }
 
+#[test]
+fn a_content_with_an_object_that_repeats_itself_or_lies_too_far_from_its_original_is_refused() {
+    let mut s = empty();
+    let c = point(&mut s, 0.0, 0.0);
+    let seed = circle(&mut s, c, 2.0);
+    let (after, _) = repeated(&s, &[seed], row(10.0, 3));
+    let copy = after
+        .entity(instance(&after, seed, (3, 1)).expect("the third"))
+        .name
+        .clone();
+    let with = |change: &dyn Fn(&mut crate::ContentInstance)| {
+        let mut content = after.content();
+        let entity = content.entities.iter_mut().find(|e| e.name == copy);
+        change(entity.and_then(|e| e.instance.as_mut()).expect("an instance"));
+        Sketch::from_content(sketch_name(), ground(), content).map(|_| ())
+    };
+    assert_eq!(with(&|_| ()), Ok(()));
+    let refused = Err(SketchError::WrongEntityKind(copy.clone()));
+    assert_eq!(with(&|i| i.steps = Steps::SEED), refused);
+    assert_eq!(with(&|i| i.of = copy.clone()), refused);
+    for index in [(u32::MAX, 1), (1, u32::MAX)] {
+        assert_eq!(with(&|i| i.steps = Steps::to(index)), refused);
+    }
+}
+
 /// The layout about `center` with the step it has.
 fn about_kept(s: &Sketch, center: SketchPointId, count: u32) -> PatternSpec<SketchRef, SketchRef> {
     PatternSpec::Circular {

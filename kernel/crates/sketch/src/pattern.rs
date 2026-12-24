@@ -153,7 +153,7 @@ impl Steps {
 /// What a point or an entity of an instance repeats.
 ///
 /// # Cost
-/// 24 bytes, `Copy`.
+/// 16 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct InstanceOf<T> {
     /// The pattern the instance belongs to.
@@ -283,7 +283,7 @@ impl<P, E> PatternLayout<P, E> {
 /// skipped. Established by the edits that make and change a pattern and by the settling after every batch.
 ///
 /// # Cost
-/// About 200 bytes, 8 per seed and per skipped instance, 16 per entity taken over.
+/// 104 bytes; on the heap 4 per seed, and in trees 8 per skipped instance and 12 per entity taken over.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchPattern {
     /// Sketch 1 / LinearPattern 1, given when the pattern is made.
