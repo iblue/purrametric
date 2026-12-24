@@ -99,6 +99,9 @@ mod tracking;
 mod wall;
 
 #[cfg(test)]
+mod sequence_tests;
+
+#[cfg(test)]
 mod test_support;
 
 #[cfg(test)]
