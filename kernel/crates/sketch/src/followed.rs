@@ -395,7 +395,8 @@ impl<'a> Carried<'a> {
         let dimension = system.dimension();
         let mut unknowns = system.unknowns();
         let mut groups = Vec::new();
-        for ids in hanging_together(sketch) {
+        let groups_of_points = hanging_together(sketch, |_| true).into_iter();
+        for ids in groups_of_points.filter(|ids| ids.len() > 1) {
             let columns: Vec<usize> = ids.into_iter().map(|p| system.point_column(p)).collect();
             let at = |c: usize| Vec3::new(start[c], start[c + 1], if dimension == 3 { start[c + 2] } else { 0.0 });
             let sum = columns.iter().fold(Vec3::ZERO, |sum, &c| sum + at(c));
@@ -605,33 +606,34 @@ impl Turned {
     }
 }
 
-/// The groups of points of the sketch that hang together by the entities on them, those of two points and more, each
-/// ascending, in the order of their first points.
+/// The points of the sketch that `takes_part` in groups that hang together by the entities on them, a point alone
+/// included, each ascending, in the order of their first points.
 ///
 /// # Cost
 /// O(entities · log points) lookups per step to the first point of a group, of which there are few as every group keeps
 /// its first point.
-fn hanging_together(sketch: &Sketch) -> Vec<Vec<SketchPointId>> {
+pub(crate) fn hanging_together(sketch: &Sketch, takes_part: impl Fn(SketchPointId) -> bool) -> Vec<Vec<SketchPointId>> {
     fn first_of(first: &BTreeMap<SketchPointId, SketchPointId>, mut point: SketchPointId) -> SketchPointId {
         while first[&point] != point {
             point = first[&point];
         }
         point
     }
-    let mut first: BTreeMap<SketchPointId, SketchPointId> = sketch.points().map(|(id, _)| (id, id)).collect();
+    let points = sketch.points().map(|(id, _)| id).filter(|&id| takes_part(id));
+    let mut first: BTreeMap<SketchPointId, SketchPointId> = points.map(|id| (id, id)).collect();
     for (_, entity) in sketch.entities() {
-        let points = entity.geometry.points();
-        let mut firsts: Vec<SketchPointId> = points.iter().map(|&p| first_of(&first, p)).collect();
+        let points = entity.geometry.points().into_iter().filter(|p| first.contains_key(p));
+        let mut firsts: Vec<SketchPointId> = points.map(|p| first_of(&first, p)).collect();
         firsts.sort();
         for &other in firsts.iter().skip(1) {
             first.insert(other, firsts[0]);
         }
     }
     let mut groups: BTreeMap<SketchPointId, Vec<SketchPointId>> = BTreeMap::new();
-    for (id, _) in sketch.points() {
+    for &id in first.keys() {
         groups.entry(first_of(&first, id)).or_default().push(id);
     }
-    groups.into_values().filter(|group| group.len() > 1).collect()
+    groups.into_values().collect()
 }
 
 #[cfg(test)]
@@ -770,10 +772,22 @@ mod tests {
         line(&mut s, points[5], points[4]);
         line(&mut s, points[0], points[6]);
         assert_eq!(
-            hanging_together(&s),
+            hanging_together(&s, |_| true),
+            [
+                vec![s.origin()],
+                vec![points[0], points[6]],
+                vec![points[1], points[2], points[4], points[5]],
+                vec![points[3]],
+            ]
+        );
+        // Without the point in their middle the chain falls apart.
+        assert_eq!(
+            hanging_together(&s, |p| p != points[4] && p != s.origin()),
             [
                 vec![points[0], points[6]],
-                vec![points[1], points[2], points[4], points[5]]
+                vec![points[1]],
+                vec![points[2], points[5]],
+                vec![points[3]],
             ]
         );
     }

@@ -37,6 +37,23 @@ An entity of the user vanishes if both hold for one of its sizes:
 
 **6. What is measured across a direction is measured across it wherever it turns.** A point on a line, parallel lines, a point on a fixed curve and the continuity of curves have in space two rows across a direction. The two directions these are measured along turn with it. With directions fixed at the start, a turn by a right angle hid a whole component: a point drawn onto a circle ended 20 mm below it and was reported as solved.
 
+**7. A curve leaves another one to the side it did.** A tangency, a continuity and parallel or collinear lines ask for one direction, not for its sense, and perpendicular lines for a right angle, not for which. So their rows hold as well where one of the curves is turned half around at the point they share. Where one of them turns by more than a right angle, e.g. with the edge of the model it is, the closest solution turns the other one against it, by what is left to half a turn: a spline that continued the edge comes out as a cusp, a line lies back over the edge at half its length, a line that stood on the edge stands on its other side, in the body.
+
+So where a curve leaves another one, at an end on it, to another side than before the change, held there by the same relation, or where no solution is found, the solve starts once more: at the shared point what hangs together with one of the two curves is moved with the point and turned about it as the other curve turned. That solution is taken if fewer curves change their side in it. Which of the two is turned along is tried in this order, and the first start that helps is taken:
+
+1. **What hangs on the model:** at every shared point where one curve is of the model and the other of the user, that of the user, also where it did not change its side. So a whole chain goes along with the edge it runs on from.
+2. **What gave way:** at the points where a curve changed its side the one that turned less, or the other one if nothing of it can move.
+3. **The other one:** as 2, with the curve that turned more.
+
+| The relation | The sides |
+|---|---|
+| one direction, both curves end at the point | on from the other, or folded back over it; one that is folded back is on no side |
+| one direction, one ends on the other (at a fraction of it, on it) | to its start, or to its end |
+| a right angle, in a plane | to the left of it, or to the right |
+| a right angle, in space | none: the line may turn all around |
+
+What this does not touch: a fold the user drew stays one, a change of the side that the dimensions ask for is taken (no solution has fewer), and a drag keeps to the closest solution.
+
 ## Cases
 
 | The direct solve | Little is left of | What is taken |
@@ -46,6 +63,7 @@ An entity of the user vanishes if both hold for one of its sizes:
 | finds a solution | a size that could be longer | the solution that is followed, if fewer entities vanish in it; else the direct one |
 | finds none | – | `Overconstrained` with the constraints in conflict, if some contradict each other (5) |
 | finds none | – | else the solution that is followed; if there is none either, the error of the direct solve |
+| finds a solution, or none | curves leave others to another side than before | the solution from a turned start, if fewer do in it (7); from there the cases above apply again |
 | of a drag | – | what the direct solve gives: a step of the pointer is short, and the next one goes on from it |
 
 ## At the bound
@@ -81,6 +99,8 @@ All of these are the closest solution. The bound as a share of the length alone,
 - **Where enough is left of every size:** the sizes of the entities are compared before and after, O(entities). The result is that of the direct solve to the bit.
 - **Where little is left of one, or the direct solve fails:** one decomposition of the rows to tell what could be longer or is in conflict. The common failure, a second dimension on what has one, ends there.
 - **Where the solution is followed:** up to twice the steps of a followed solution, with four further unknowns per group of points (seven in space). The motion of a group enters every row of its points, so the system is dense.
+
+- **Per relation of 7 at a point on both curves:** the point and the directions of the curves there, in the solution and before the change. Only where one changed its side, or no solution was found, is the solve done again, up to three times.
 
 ## Not included
 

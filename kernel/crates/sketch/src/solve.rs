@@ -26,6 +26,7 @@ use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::followed;
 use crate::id::{EntityId, SketchPointId};
+use crate::runs_on::{Hinge, Turning};
 use crate::sketch::Sketch;
 use crate::system::System;
 
@@ -67,7 +68,9 @@ pub enum DragPull {
 /// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). The
 /// solution is the one closest to the stored state with what `drag` pulls at its target, weighted with
 /// [`DRAG_WEIGHT`]. Without a drag, where the solver finds no such solution or one in which an entity of the user
-/// vanishes, the solution is followed from the stored state instead ([`followed`]).
+/// vanishes, the solution is followed from the stored state instead ([`followed`]). And where a curve leaves another
+/// one in it to another side than in `before`, it is sought once more with what hangs there turned along
+/// ([`Sketch::turned`]), and taken from there if fewer do.
 ///
 /// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
 /// resolution is still solved.
@@ -80,8 +83,46 @@ pub enum DragPull {
 /// # Cost
 /// Per step of Gauss-Newton one evaluation of the system per shrinking and O(m²·n + m³); where the solution has to be
 /// followed, the cost of [`followed`] more; for a failure with
-/// [`Diagnosis::Conflicts`] one QR decomposition more.
+/// [`Diagnosis::Conflicts`] one QR decomposition more. Without a drag the cost of [`Sketch::hinges`], and where a curve
+/// changed its side all of it up to three times more.
 pub(crate) fn solve(
+    sketch: &Sketch,
+    before: &Sketch,
+    drag: &[DragPull],
+    diagnosis: Diagnosis,
+) -> Result<Solved, SketchError> {
+    let first = solve_from(sketch, before, drag, diagnosis);
+    if !drag.is_empty() {
+        return first;
+    }
+    let hinges = first.as_ref().map_or(sketch, |solved| &solved.sketch).hinges(before);
+    let flipped = |hinges: &[Hinge]| hinges.iter().filter(|hinge| hinge.has_flipped).count();
+    let flips = flipped(&hinges);
+    if hinges.is_empty() || (first.is_ok() && flips == 0) {
+        return first;
+    }
+    let from_turned = |turning: Turning| {
+        let turned = sketch.turned(&hinges, turning)?;
+        let second = solve_from(&turned, before, drag, Diagnosis::Worst).ok()?;
+        (first.is_err() || flipped(&second.sketch.hinges(before)) < flips).then_some(second)
+    };
+    match [Turning::OnTheModel, Turning::GaveWay, Turning::TurnedMore]
+        .into_iter()
+        .find_map(from_turned)
+    {
+        Some(second) => Ok(second),
+        None => first,
+    }
+}
+
+/// Solves `sketch` from its stored state as [`solve`] says, without a second start for what changed its side.
+///
+/// # Errors
+/// Those of [`solve`].
+///
+/// # Cost
+/// That of [`solve`], without its second start.
+fn solve_from(
     sketch: &Sketch,
     before: &Sketch,
     drag: &[DragPull],

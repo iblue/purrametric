@@ -1,0 +1,405 @@
+//! Tests that what runs on from an edge of the model, or stands on it, still does on the side it did where the edge
+//! turns, by any angle at once: measured on the curves alone, by the directions in which they leave the point they
+//! share.
+
+use std::sync::Arc;
+
+use pm_geometry::{Circle, CubicEnds, Curve, CurveEval, Frame};
+use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_numerics::{Transform, Vec3};
+
+use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
+use crate::derivation::{DerivationKind, Derived, DerivedKey};
+use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef};
+use crate::entity::{
+    ArcEntity, ControlPointSplineEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity,
+};
+use crate::id::{EntityId, SketchPointId};
+use crate::sketch::{Sketch, SketchSpace};
+use crate::test_support::{Nowhere, condition, created, dimension, entity_id, ground, position, sketch_name};
+
+/// How far two unit directions of a solved sketch may be apart.
+const ALIKE: f64 = 1e-6;
+
+/// The length of the edge that is a line, the radius and the angle of the one that is an arc.
+const LENGTH: f64 = 40.0;
+const RADIUS: f64 = 30.0;
+const ANGLE: f64 = 1.1;
+
+/// The edge of the model a case takes: it ends in the origin, where it runs along x.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Edge {
+    /// Taken as a line.
+    Line,
+    /// Taken as a fixed curve, bent about a centre above.
+    Bent,
+}
+
+/// What the edge yields, moved by `motion`: its end in the origin is the first point.
+fn taken(space: SketchSpace, edge: Edge, motion: &Transform) -> Derived {
+    let name = |number| Name::numbered(None, Token::Import, number);
+    let key = |number| DerivedKey::new(Token::Projected, vec![name(number)]);
+    let mut derived = Derived::in_space(space);
+    match edge {
+        Edge::Line => {
+            let end = derived.point(key(1), motion.apply_point(Vec3::ZERO));
+            let start = derived.point(key(2), motion.apply_point(-Vec3::X * LENGTH));
+            derived.entity(key(3), EntityGeometry::Line(LineEntity { start, end }));
+        }
+        Edge::Bent => {
+            let frame = Frame::new(Vec3::Y * RADIUS, Vec3::Z, -Vec3::Y).expect("a frame");
+            let curve = Curve::Circle(Circle::new(frame.transformed(motion), RADIUS));
+            let end = derived.point(key(1), curve.eval(0.0));
+            let start = derived.point(key(2), curve.eval(-ANGLE));
+            let geometry = EntityGeometry::FixedCurve(FixedCurveEntity {
+                curve: Arc::new(curve),
+                t0: -ANGLE,
+                t1: 0.0,
+                ends: Some([start, end]),
+                on_faces: None,
+            });
+            derived.entity(key(3), geometry);
+        }
+    }
+    derived
+}
+
+/// A sketch that takes `edge` and has what `edits` draw on it, solved, with the names of what each edit made; the first
+/// edit takes the edge, so `edits` count from 1.
+fn drawn(space: SketchSpace, edge: Edge, edits: Vec<SketchEdit>) -> (Sketch, Vec<Vec<Name>>) {
+    let empty = match space {
+        SketchSpace::Planar => Sketch::new(sketch_name(), ground()),
+        SketchSpace::Spatial => Sketch::new_spatial(sketch_name(), ground()),
+    };
+    let source = Name::numbered(None, Token::Import, 3);
+    let convert = SketchEdit::AddDerivation {
+        kind: DerivationKind::Convert,
+        sources: vec![Reference::restore(EntityKind::Edge, source)],
+        construction: true,
+        derived: taken(space, edge, &Transform::IDENTITY),
+    };
+    let edits: Vec<SketchEdit> = std::iter::once(convert).chain(edits).collect();
+    empty.edit(&edits).unwrap_or_else(|e| panic!("{edge:?}: {e:?}"))
+}
+
+/// Where the first edit reports the edge and its end in the origin: what a derivation yields, the entities first.
+const EDGE: usize = FIRST_YIELDED;
+const JOINT: usize = FIRST_YIELDED + 1;
+
+fn joint() -> SketchRef {
+    created(0, JOINT)
+}
+
+fn edge() -> SketchRef {
+    created(0, EDGE)
+}
+
+fn at(x: f64, y: f64) -> SketchEdit {
+    SketchEdit::AddPoint {
+        position: Vec3::new(x, y, 0.0),
+    }
+}
+
+fn add(geometry: EntityGeometry<SketchRef>) -> SketchEdit {
+    SketchEdit::AddEntity {
+        geometry,
+        construction: false,
+    }
+}
+
+fn line(start: SketchRef, end: SketchRef) -> SketchEdit {
+    add(EntityGeometry::Line(LineEntity { start, end }))
+}
+
+fn tangent(curve_a: SketchRef, curve_b: SketchRef) -> G<SketchRef, SketchRef> {
+    G::Tangent { curve_a, curve_b }
+}
+
+/// The direction in which `entity` leaves the point `from`, one of its ends, a unit vector.
+fn leaving(s: &Sketch, entity: EntityId, from: SketchPointId) -> Vec3 {
+    let curve = s.entity_curve(entity).expect("valid").expect("a curve");
+    let along = match curve.start == Some(from) {
+        true => curve.curve.derivative(curve.t0),
+        false => -curve.curve.derivative(curve.t1),
+    };
+    along.normalized().expect("a direction")
+}
+
+/// Whether the curves `a` and `b` run on in one another at the end they share.
+fn assert_runs_on(s: &Sketch, a: &Name, b: &Name, case: &str) {
+    let (a, b) = (entity_id(s, a), entity_id(s, b));
+    let shared = s
+        .entity(a)
+        .geometry
+        .shared_end(&s.entity(b).geometry)
+        .expect("a shared end");
+    let (da, db) = (leaving(s, a, shared), leaving(s, b, shared));
+    assert!((da + db).length() < ALIKE, "{case}: {da:?} and {db:?}");
+}
+
+/// The motions a case is moved by at once: about the origin by every multiple of 15°, with a shift, in the plane; in
+/// space about axes in every direction, the plane of the edge tilted over included.
+fn motions(space: SketchSpace) -> Vec<Transform> {
+    let axes: &[Vec3] = match space {
+        SketchSpace::Planar => &[Vec3::Z],
+        SketchSpace::Spatial => &[
+            Vec3::Z,
+            Vec3::Y,
+            Vec3 {
+                x: 0.6,
+                y: 0.3,
+                z: -0.7,
+            },
+            Vec3 {
+                x: -0.2,
+                y: 0.9,
+                z: 0.4,
+            },
+        ],
+    };
+    let shift = match space {
+        SketchSpace::Planar => Vec3::new(3.0, -8.0, 0.0),
+        SketchSpace::Spatial => Vec3::new(3.0, -8.0, 5.0),
+    };
+    let turns = axes
+        .iter()
+        .flat_map(|&axis| (1..24).map(move |k| (axis, f64::from(k) * 15.0)));
+    turns
+        .map(|(axis, degrees)| {
+            Transform::from_rotation(axis, degrees.to_radians()).then(&Transform::from_translation(shift))
+        })
+        .collect()
+}
+
+/// Draws `edits`, moves the edge by every motion, and checks the result with `check`.
+fn check_turned(edges: &[Edge], edits: &[SketchEdit], check: impl Fn(&Sketch, &[Vec<Name>], &str)) {
+    for space in [SketchSpace::Planar, SketchSpace::Spatial] {
+        for &edge in edges {
+            let (s, c) = drawn(space, edge, edits.to_vec());
+            check(&s, &c, &format!("{space:?}, {edge:?}, as drawn"));
+            for (k, motion) in motions(space).iter().enumerate() {
+                let case = format!("{space:?}, {edge:?}, motion {k}");
+                let moved = s
+                    .with_derived(&[taken(space, edge, motion)], &Nowhere)
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                check(&moved, &c, &case);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chain_that_runs_on_from_an_edge_turns_with_it() {
+    // A line of 10, a quarter of a circle of radius 5 and a line of 10, each tangent to the one before.
+    let edits = [
+        at(10.0, 0.0),
+        line(joint(), created(1, 0)),
+        condition(tangent(edge(), created(2, 0))),
+        at(10.0, 5.0),
+        at(13.535_533_905_932_738, 1.464_466_094_067_262),
+        at(15.0, 5.0),
+        add(EntityGeometry::Arc(ArcEntity {
+            center: created(4, 0),
+            start: created(1, 0),
+            mid: created(5, 0),
+            end: created(6, 0),
+        })),
+        condition(tangent(created(2, 0), created(7, 0))),
+        at(15.0, 15.0),
+        line(created(6, 0), created(9, 0)),
+        condition(tangent(created(7, 0), created(10, 0))),
+    ];
+    check_turned(&[Edge::Line, Edge::Bent], &edits, |s, c, case| {
+        let chain = [&c[0][EDGE], &c[2][0], &c[7][0], &c[10][0]];
+        for (k, pair) in chain.windows(2).enumerate() {
+            assert_runs_on(s, pair[0], pair[1], &format!("{case}, joint {k}"));
+        }
+        // The closest solution turns the line by up to nearly a right angle and leaves the cosine of it.
+        let length = position(s, &c[0][JOINT]).dist(position(s, &c[1][0]));
+        assert!(length > 0.5, "{case}: {length}");
+    });
+}
+
+#[test]
+fn a_spline_by_control_points_runs_on_from_an_edge_with_every_continuity() {
+    for level in 1..=3 {
+        let geometry = EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points: std::iter::once(joint()).chain((1..=5).map(|k| created(k, 0))).collect(),
+            degree: 5,
+            closed: false,
+            knots: None,
+        });
+        let (curve_a, curve_b) = (created(6, 0), edge());
+        let edits = [
+            at(3.0, 0.4),
+            at(6.0, 1.6),
+            at(9.0, 3.6),
+            at(12.0, 6.4),
+            at(15.0, 10.0),
+            add(geometry),
+            condition(match level {
+                1 => tangent(curve_a, curve_b),
+                2 => G::CurvatureContinuous { curve_a, curve_b },
+                _ => G::G3 { curve_a, curve_b },
+            }),
+        ];
+        check_turned(&[Edge::Line, Edge::Bent], &edits, |s, c, case| {
+            assert_runs_on(s, &c[0][EDGE], &c[6][0], &format!("level {level}, {case}"));
+        });
+    }
+}
+
+#[test]
+fn a_spline_through_points_runs_on_from_an_edge() {
+    let geometry = EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+        points: vec![joint(), created(1, 0), created(2, 0)],
+        ends: CubicEnds::Open([None, None]),
+        nodes: None,
+    });
+    let edits = [
+        at(10.0, 1.0),
+        at(20.0, 8.0),
+        add(geometry),
+        condition(tangent(created(3, 0), edge())),
+    ];
+    check_turned(&[Edge::Line], &edits, |s, c, case| {
+        assert_runs_on(s, &c[0][EDGE], &c[3][0], case);
+    });
+}
+
+#[test]
+fn a_spline_held_inside_an_edge_stays_on_the_side_it_left_it_to() {
+    for level in 1..=3 {
+        let points = (1..=5).map(|k| created(k, 0)).collect();
+        let (curve_a, curve_b) = (created(6, 0), edge());
+        let edits = [
+            at(-10.0, 0.0),
+            at(-7.0, 0.4),
+            at(-4.0, 1.6),
+            at(-1.0, 3.6),
+            at(2.0, 6.4),
+            add(EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+                points,
+                degree: 4,
+                closed: false,
+                knots: None,
+            })),
+            dimension(V::CurveFraction {
+                point: created(1, 0),
+                curve: edge(),
+                value: 0.7,
+            }),
+            condition(match level {
+                1 => tangent(curve_a, curve_b),
+                2 => G::CurvatureContinuous { curve_a, curve_b },
+                _ => G::G3 { curve_a, curve_b },
+            }),
+        ];
+        check_turned(&[Edge::Line, Edge::Bent], &edits, |s, c, case| {
+            let edge = s
+                .entity_curve(entity_id(s, &c[0][EDGE]))
+                .expect("valid")
+                .expect("a curve");
+            let along = edge
+                .curve
+                .derivative(edge.parameter_at(0.7))
+                .normalized()
+                .expect("a direction");
+            let spline = entity_id(s, &c[6][0]);
+            let from = s.entity(spline).geometry.ends().expect("open").0;
+            let off = (leaving(s, spline, from) - along).length();
+            assert!(off < ALIKE, "level {level}, {case}: {off}");
+        });
+    }
+}
+
+#[test]
+fn a_line_that_stands_on_an_edge_stays_on_its_side() {
+    // Upright on the end of the edge, and on its middle, with a line across the end of that one.
+    let edits = [
+        at(0.0, 10.0),
+        line(joint(), created(1, 0)),
+        condition(G::Perpendicular {
+            line_a: created(2, 0),
+            line_b: edge(),
+        }),
+        at(-20.0, 0.0),
+        at(-20.0, 12.0),
+        line(created(4, 0), created(5, 0)),
+        condition(G::Midpoint {
+            point: created(4, 0),
+            curve: edge(),
+        }),
+        condition(G::Perpendicular {
+            line_a: edge(),
+            line_b: created(6, 0),
+        }),
+        at(-10.0, 12.0),
+        line(created(5, 0), created(9, 0)),
+        condition(G::Perpendicular {
+            line_a: created(10, 0),
+            line_b: created(6, 0),
+        }),
+    ];
+    let (s, c) = drawn(SketchSpace::Planar, Edge::Line, edits.to_vec());
+    let direction = |s: &Sketch, line: &Name| {
+        let geometry = &s.entity(entity_id(s, line)).geometry;
+        let (a, b) = geometry.ends().expect("a line");
+        (s.point(b).position - s.point(a).position)
+            .normalized()
+            .expect("a direction")
+    };
+    for (k, motion) in motions(SketchSpace::Planar).iter().enumerate() {
+        let moved = s
+            .with_derived(&[taken(SketchSpace::Planar, Edge::Line, motion)], &Nowhere)
+            .unwrap_or_else(|e| panic!("motion {k}: {e:?}"));
+        let along = motion.apply_vector(Vec3::X);
+        let up = Vec3::Z.cross(along);
+        for (line, expected) in [(&c[2][0], up), (&c[6][0], up), (&c[10][0], along)] {
+            let off = (direction(&moved, line) - expected).length();
+            assert!(off < ALIKE, "{} at motion {k}: {off}", line.to_text());
+        }
+    }
+}
+
+#[test]
+fn a_fold_that_the_dimensions_ask_for_is_taken() {
+    // The line on from the edge, whose far end is held where the turned edge comes to lie.
+    let edits = [
+        at(10.0, 0.0),
+        line(joint(), created(1, 0)),
+        condition(G::Collinear {
+            line_a: edge(),
+            line_b: created(2, 0),
+        }),
+        condition(G::Fix { point: created(1, 0) }),
+    ];
+    let (s, c) = drawn(SketchSpace::Planar, Edge::Line, edits.to_vec());
+    let half = Transform::from_rotation(Vec3::Z, std::f64::consts::PI);
+    let moved = s
+        .with_derived(&[taken(SketchSpace::Planar, Edge::Line, &half)], &Nowhere)
+        .expect("solves");
+    assert!(position(&moved, &c[1][0]).dist(Vec3::X * 10.0) < ALIKE);
+}
+
+#[test]
+fn an_unchanged_sketch_with_a_fold_keeps_it() {
+    // A line drawn back over the edge and made collinear with it: it is what the user asked for.
+    let edits = [
+        at(-10.0, 0.5),
+        line(joint(), created(1, 0)),
+        condition(G::Collinear {
+            line_a: edge(),
+            line_b: created(2, 0),
+        }),
+    ];
+    for space in [SketchSpace::Planar, SketchSpace::Spatial] {
+        let (s, c) = drawn(space, Edge::Line, edits.to_vec());
+        let far = position(&s, &c[1][0]);
+        assert!(far.dist(-Vec3::X * 10.0) < 0.1, "{far:?}");
+        let again = s
+            .with_derived(&[taken(space, Edge::Line, &Transform::IDENTITY)], &Nowhere)
+            .expect("solves");
+        assert_eq!(position(&again, &c[1][0]), far);
+    }
+}
