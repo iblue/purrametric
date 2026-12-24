@@ -14,7 +14,7 @@ use crate::error::SketchError;
 use crate::id::SketchPointId;
 use crate::sketch::Sketch;
 
-/// The number of objects every fillet creates: the arc, its four points (centre, start, middle, end) and its five
+/// The number of objects every fillet creates first: the arc, its four points (centre, start, middle, end) and its five
 /// constraints (two tangencies, the corner on both curves, the radius).
 pub const FILLET_CREATES: usize = 10;
 
@@ -22,8 +22,8 @@ impl Sketch {
     /// Rounds the corner `corner` by an arc of `radius` (see the module) in this working copy and returns the names it
     /// created: the arc, its centre, its start (on the first curve, the one with the smaller ID), its middle, its end,
     /// then the two `Tangent`, the two `PointOnCurve` of the corner and the `Radius`.
-    /// For each Arc with a referenced middle Point, its new midpoint and the constraint of the old
-    /// Point on the supporting circle follow in curve order.
+    /// What keeps the middles of the segments on them follows, then for each Arc with a referenced middle Point its new
+    /// midpoint and the constraint of the old Point on the supporting circle, in curve order ([`Sketch::cut_back`]).
     ///
     /// # Errors
     /// A nonpositive or nonfinite radius is out of range. Those of [`Sketch::corner_at`]. A radius below the linear
@@ -76,7 +76,7 @@ impl Sketch {
         });
         let arc_name = self.new_entity_name(geometry.token());
         let arc = self.insert_checked_entity(arc_name.clone(), geometry, construction)?;
-        self.join_seeds(corner.curves, arc);
+        self.join_seeds(corner.curves, arc)?;
         let mut created = vec![arc_name, center_name, t1_name, mid_name, t2_name];
         let tangent = corner.curves.map(|curve| {
             Constraint::Geometric(GeometricConstraint::Tangent {

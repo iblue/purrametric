@@ -4,8 +4,9 @@
 //! A curve that lies in the plane, or in a parallel one, crosses it nowhere: whether it does is decided with the rule
 //! for directions of the tolerance model, its direction (or the normal of its plane) against the normal of the plane
 //! times the size of the piece. A piece that ends in the plane, e.g. an edge at the plane of a face it ends at, crosses
-//! it at that end, however little the computed end falls short of it within the tolerance. An intersection curve, whose height has no closed form, crosses where the general way
-//! of a curve against a surface finds it piercing or touching the plane.
+//! it at that end, however little the computed end falls short of it within the tolerance. An intersection curve, whose
+//! height has no closed form, crosses where the general way of a curve against a surface finds it piercing or touching
+//! the plane.
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;

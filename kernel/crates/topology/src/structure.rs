@@ -1,9 +1,9 @@
 //! Rearranging shells and faces: moving them between bodies and shells, regrouping the shells of a body from the
-//! connectivity of its faces, choosing the outer shell, and reversing a shell.
+//! connectivity of its faces, choosing the outer shell, and reversing a shell or an edge.
 
 use pm_numerics::DisjointSets;
 
-use crate::ids::{BodyId, FaceId, ShellId};
+use crate::ids::{BodyId, EdgeId, FaceId, ShellId};
 use crate::objects::{BlendKind, BlendSide};
 use crate::world::{World, local_invariant};
 
@@ -153,6 +153,26 @@ impl World {
     pub fn reverse_shell(&mut self, shell: ShellId) {
         let faces: Vec<FaceId> = self.shell(shell).faces().map(|f| f.id()).collect();
         self.reverse_faces(&faces);
+    }
+
+    /// Runs the edge the other way: reverses its curve and the curves of its lanes in the parameter planes
+    /// ([`pm_geometry::Curve::reversed`], [`pm_geometry::PCurve::reversed`]), exchanges its ends and switches the
+    /// direction of each of its lanes. Afterwards every lane runs through the same points in the same direction of
+    /// travel, so loops, faces and normals stay as they are, and the sides of a blend too, which are read along the
+    /// lanes.
+    ///
+    /// # Cost
+    /// That of the reversed curves: O(1) for analytic ones, a copy of any other.
+    pub fn reverse_edge(&mut self, edge: EdgeId) {
+        let e = self.edges.get_mut(edge);
+        e.curve = e.curve.reversed();
+        (e.t0, e.t1) = (-e.t1, -e.t0);
+        std::mem::swap(&mut e.start, &mut e.end);
+        for lane in e.lanes.into_iter().flatten() {
+            let lane = self.lanes.get_mut(lane);
+            lane.pcurve = lane.pcurve.reversed();
+            lane.direction = lane.direction.reversed();
+        }
     }
 
     /// Reverses the faces `faces` as [`World::reverse_shell`] does those of a shell.

@@ -750,6 +750,13 @@ pub(crate) fn opening(angle: f64) -> f64 {
     representative_from(angle, 0.0, TAU)
 }
 
+/// The angle by which a direction turns from `a` through `b` to `c`, from each to the next the shorter way, in
+/// [−2π, 2π] and counterclockwise above 0: of an arc with these directions from its centre to its start, its middle and
+/// its end the opening angle with the sense it runs in.
+pub(crate) fn turn_through(a: Vec2, b: Vec2, c: Vec2) -> f64 {
+    a.angle(b) + b.angle(c)
+}
+
 /// Whether an arc from `start` through `mid` to `end` runs counterclockwise: the triangle of the three points
 /// ([`Vec2::double_area`]) has a positive area.
 ///
@@ -774,6 +781,31 @@ mod tests {
         let (s, e) = (Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0));
         assert!(arc_counterclockwise(s, Vec2::new(0.0, 1.0), e));
         assert!(!arc_counterclockwise(s, Vec2::new(0.0, -1.0), e));
+    }
+
+    #[test]
+    fn a_turn_through_a_direction_is_that_of_the_arc_through_it() {
+        let at = |degrees: f64| {
+            let angle = degrees.to_radians();
+            Vec2::new(pm_numerics::cos(angle), pm_numerics::sin(angle))
+        };
+        let turn = |a, b, c| turn_through(at(a), at(b) * 3.0, at(c) * 0.5).to_degrees();
+        for (start, middle, end, turned) in [
+            (0.0, 45.0, 90.0, 90.0),
+            // The rest of the circle, which runs the other way, and both the other way round.
+            (0.0, 225.0, 90.0, -270.0),
+            (90.0, 45.0, 0.0, -90.0),
+            (90.0, 225.0, 0.0, 270.0),
+            // The middle anywhere on the arc, less than half a turn from each end.
+            (10.0, 170.0, 300.0, 290.0),
+            // Back to where it began.
+            (20.0, 80.0, 20.0, 0.0),
+        ] {
+            assert!(
+                (turn(start, middle, end) - turned).abs() < 1e-12,
+                "{start} {middle} {end}"
+            );
+        }
     }
 
     /// Central difference quotient of `f` by the coordinates of `v`.

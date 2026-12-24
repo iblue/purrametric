@@ -360,6 +360,82 @@ impl Sketch {
         Ok(None)
     }
 
+    /// Puts the images of a point that an edit put elsewhere where the point is mirrored now: the partners of its
+    /// `Symmetric` relations and theirs, each once, as far as nothing holds them; and the middle of an arc that ends at
+    /// such a partner and is the image of an arc at the point, whose middle has its place already. So the images go
+    /// along with the point, and the lines they are mirrored at stay, where a solve would share the way among all
+    /// three.
+    ///
+    /// # Cost
+    /// O(constraints + entities) per image.
+    pub(crate) fn carry_images(&mut self, point: SketchPointId) {
+        let mut carried = vec![point];
+        let mut next = 0;
+        while let Some(&source) = carried.get(next) {
+            next += 1;
+            for c in self.constraints_on_point(source) {
+                let Constraint::Geometric(GeometricConstraint::Symmetric { a, b, line }) =
+                    self.constraint(c).constraint
+                else {
+                    continue;
+                };
+                let image = if a == source { b } else { a };
+                // A line without a direction mirrors nothing: the solve tells what is wrong with it.
+                let Ok(axis) = self.mirror_axis(line) else { continue };
+                if carried.contains(&image) || self.is_held(image) {
+                    continue;
+                }
+                let mirrored = |s: &Sketch, p: SketchPointId| axis.reflection.apply_point(s.point(p).position);
+                self.set_position(image, mirrored(self, source));
+                carried.push(image);
+                for (arc, of) in self.arcs_mirrored(source, image, &axis) {
+                    self.set_position(arc, mirrored(self, of));
+                }
+            }
+        }
+    }
+
+    /// The middles of the arcs that end at `image` and are images of arcs that end at `source`, each with the middle of
+    /// its source: their centres and both ends lie mirrored at the axis within the linear resolution. Without those
+    /// that are held or used by anything else.
+    ///
+    /// # Cost
+    /// O(constraints + entities), and O(1) per pair of arcs at the two points.
+    fn arcs_mirrored(
+        &self,
+        source: SketchPointId,
+        image: SketchPointId,
+        axis: &Axis,
+    ) -> Vec<(SketchPointId, SketchPointId)> {
+        let arcs = |p: SketchPointId| -> Vec<ArcEntity<SketchPointId>> {
+            let arc = |e: EntityId| match &self.entity(e).geometry {
+                EntityGeometry::Arc(arc) if arc.start == p || arc.end == p => Some(arc.clone()),
+                _ => None,
+            };
+            self.entities_on_point(p).into_iter().filter_map(arc).collect()
+        };
+        let is_image = |p: SketchPointId, of: SketchPointId| {
+            let mirrored = axis.reflection.apply_point(self.point(of).position);
+            mirrored.coincides(self.point(p).position, LINEAR_RESOLUTION)
+        };
+        let far = |arc: &ArcEntity<SketchPointId>, p: SketchPointId| if arc.start == p { arc.end } else { arc.start };
+        let sources = arcs(source);
+        let mut middles = Vec::new();
+        for arc in arcs(image) {
+            let of = sources
+                .iter()
+                .find(|of| is_image(arc.center, of.center) && is_image(far(&arc, image), far(of, source)));
+            let is_alone = self.entities_on_point(arc.mid).len() == 1 && self.constraints_on_point(arc.mid).is_empty();
+            if let Some(of) = of
+                && is_alone
+                && !self.is_held(arc.mid)
+            {
+                middles.push((arc.mid, of.mid));
+            }
+        }
+        middles
+    }
+
     /// Whether the curve of the entity `source`, mirrored at the axis, lies on the curve of the entity `target` within
     /// the linear resolution ([`SketchSegment::lies_on`]).
     ///

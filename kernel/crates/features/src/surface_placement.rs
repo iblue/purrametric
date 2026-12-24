@@ -60,7 +60,7 @@ use pm_geometric_algorithms::{
 use pm_geometry::{Curve, CurveEval, Frame, PCurve, PCurveEval, Plane, PlaneMetric, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    Box3, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, compare_exact, compare_with_tolerance, same_parameter,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, compare_exact, compare_with_tolerance, same_parameter,
 };
 use pm_oriented_geometry::SmoothNeighbours;
 use pm_oriented_geometry::prelude::*;
@@ -221,7 +221,7 @@ impl SurfacePlacement {
             .enumerate()
             .filter(|(_, (_, p))| p.reference as usize == reference)
             .map(|(f, (face, _))| (f, world.face(*face).surface().parameters_of(&origin.parameters)))
-            .find(|&(f, uv)| !matches!(world.face(placed[f].0).classify(uv), Containment::Outside))
+            .find(|&(f, uv)| holds_place(world.face(placed[f].0), uv))
             .ok_or(FeatureError::Reference(reference, ReferenceError::Lost))?;
         let lever = lever(&refs);
         let (patches, joins) = patches_and_joins(&refs, lever);
@@ -781,6 +781,13 @@ impl FacesLaidFlat for SurfacePlacement {
             .largest_change()
             .map(|_| Arc::new(FacesMetric::new(self.flattening.clone())) as Arc<dyn PlaneMetric>)
     }
+}
+
+/// Whether `face` holds the place `uv` of the parameter plane of its Surface, inside or on its boundary. Parameters
+/// carried from another Surface can lie beyond the domain of this one, where no Face holds them.
+fn holds_place(face: FaceRef<'_>, uv: Vec2) -> bool {
+    let is_defined = !face.surface().domain(Box2::new(uv, uv)).range.is_empty();
+    is_defined && !matches!(face.classify(uv), Containment::Outside)
 }
 
 /// The error of a parameter of the feature.

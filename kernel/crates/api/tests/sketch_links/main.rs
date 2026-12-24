@@ -15,8 +15,8 @@
 //! - `what_hangs_on_…_stays_where_…`: what hangs on the outline, the offset, the cut and the silhouette of a face stays
 //!   on what the events leave of each edge, corner and side ([`whole`]).
 //! - [`two_faces`]: two faces taken together, which share an edge.
-//! - [`tree`], [`copied`], [`deleted`]: what the user does in the tree of the part to the features before the sketch and
-//!   takes back, copies of the sketch, and what is deleted in it.
+//! - [`tree`], [`copied`], [`deleted`]: what the user does in the tree of the part to the features before the sketch
+//!   and takes back, copies of the sketch, and what is deleted in it.
 //! - [`random`]: sequences of edits of the sketch and changes of the model as they come.
 //!
 //! Where there are many cases of one kind, one of several runs every time; with the environment variable `SKETCH_ALL`
@@ -36,6 +36,7 @@ mod scene;
 mod shape;
 mod smooth;
 mod space;
+mod tool;
 mod tree;
 mod two_faces;
 mod two_points;
@@ -56,6 +57,7 @@ use link::{Check, LINKS, Link, Target, View};
 use scene::{Model, Place, SPACE, Scene, Source, block, curved_block, cut_column, cylinder, round_corner};
 use shape::{Image, Shape};
 use space::SPACE_LINKS;
+use tool::TOOLS;
 
 /// How far a point may lie from where it was when the model is again as it was, in mm.
 const CAME_BACK: f64 = 1e-6;
@@ -93,7 +95,7 @@ fn row(scene: &Scene, place: &Place, source: &Source, link: &Link) -> String {
 fn links(place: &Place) -> impl Iterator<Item = &'static Link> {
     let lists: &[&[Link]] = match place.name == SPACE.name {
         true => &[SPACE_LINKS],
-        false => &[LINKS, DERIVED_LINKS],
+        false => &[LINKS, DERIVED_LINKS, TOOLS],
     };
     lists.iter().copied().flatten()
 }
@@ -191,7 +193,8 @@ fn walk(scene: &Scene, source: &Source, link: &Link, linked: &mut Linked) -> Vec
             }
             (Ok(()), false) => Err(format!("holds on an image of the kind {:?}", image.kind())),
             (Err(e), true) => Err(said(&e.error)),
-            // The error names the image of the object, which is what the relation no longer holds on.
+            // The error names the image of the object, which is what the relation no longer holds on, or what is drawn
+            // on it and came to nothing with it.
             (Err(e), false) => {
                 let object = (source.find)(input, step).0.to_text();
                 // What a sketch has of an entity of another one is named after the points of that one as well.
@@ -199,7 +202,8 @@ fn walk(scene: &Scene, source: &Source, link: &Link, linked: &mut Linked) -> Vec
                     true => object.split(" / ").next().expect("the name of a sketch"),
                     false => &object,
                 };
-                match format!("{:?}", e.error).contains(named) {
+                let error = format!("{:?}", e.error);
+                match error.contains(named) || error.contains("Degenerate(") {
                     true => Ok(()),
                     false => Err(format!("names another object: {:?}", e.error)),
                 }

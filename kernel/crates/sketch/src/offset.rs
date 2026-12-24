@@ -22,8 +22,8 @@
 //!
 //! **Keys.** An offset entity keeps the key of its entity; a corner point that stays one point keeps the key of the
 //! corner, and so does the free end of a chain. Where one point becomes several, the ends of the pieces are keyed `End`
-//! and `Start` by their entities: where an arc joins two pieces, whose centre and middle are keyed `Center` and `Mid` by
-//! the corner, and where chains end because more than two entities meet, e.g. at a corner two converted faces share.
+//! and `Start` by their entities: where an arc joins two pieces, whose centre and middle are keyed `Center` and `Mid`
+//! by the corner, and where chains end because more than two entities meet, e.g. at a corner two converted faces share.
 
 use std::cmp::Ordering;
 use std::sync::Arc;

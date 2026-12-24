@@ -15,16 +15,14 @@ use std::sync::Arc;
 use pm_expression::{Expression, ExpressionError, Number, Value};
 use pm_geometry::{CubicEnds, CurveEval};
 
-use crate::curve::beyond_resolution;
-use pm_naming::{Name, Token};
+use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{Vec3, compare_exact};
-
-use pm_naming::Reference;
 
 use crate::analysis::analyze;
 use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
+use crate::curve::beyond_resolution;
 use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
@@ -238,8 +236,9 @@ pub enum SketchEdit {
     /// unbranched corner merge at the selected Point. The corner stays on the supporting curves.
     /// Creates the Arc, its centre, its start (on the curve with the
     /// smaller ID), its middle and its end, then the two `Tangent`, the two `PointOnCurve` of the corner and the
-    /// `Radius`. A shortened Arc with a referenced midpoint adds a new midpoint and a relation of the
-    /// original Point to its circle.
+    /// `Radius`. What was said of a whole segment (`EqualLength`, `Midpoint`) stays true of the sharp one: a Point held
+    /// in the middle of a segment adds its relation to the curve. A shortened Arc with a referenced midpoint adds a new
+    /// midpoint and a relation of the original Point to its circle.
     Fillet {
         /// The corner point.
         corner: SketchRef,
@@ -249,7 +248,8 @@ pub enum SketchEdit {
     /// Cut the corner of two lines straight. Distinct coincident ends of an unbranched corner merge at the selected
     /// point. The corner stays on the supporting lines, and the ends of the chamfer are held at their distances from
     /// it. Creates the line, its end on `first`, its end on the other line, then the two `PointOnCurve` of the corner,
-    /// the first distance, and what holds the second end: `EqualDistance`, the second distance or the angle.
+    /// the first distance, and what holds the second end: `EqualDistance`, the second distance or the angle. What was
+    /// said of a whole line stays true of the sharp one, as for `Fillet`.
     Chamfer {
         /// The corner point.
         corner: SketchRef,
@@ -386,12 +386,35 @@ impl Sketch {
     ///
     /// # Errors
     /// The first error of an edit (see the single methods), or of the solve: [`SketchError::Overconstrained`] with
-    /// the contradicting constraints, [`SketchError::NotConverged`]. Underdetermined is no error.
+    /// the contradicting constraints, [`SketchError::NotConverged`]. Underdetermined is no error. A piece the batch cut
+    /// off an entity of this sketch is not there after a refusal: the error names the entity.
     ///
     /// # Cost
     /// The edits (each O(1) to O(entities + constraints)), one solve and one QR decomposition of the Jacobian,
     /// O(m · n²).
     pub fn edit(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
+        self.edited(edits)
+            .map_err(|refusal| refusal.map_names(|name| self.uncut(name)))
+    }
+
+    /// The object of this sketch that a piece named `piece` was cut off, through pieces of pieces; the name itself for
+    /// an object of this sketch and for one that no object of it was cut into.
+    ///
+    /// # Cost
+    /// O(log n) per piece of a piece.
+    fn uncut(&self, piece: Name) -> Name {
+        let mut whole = &piece;
+        while self.object(whole).is_err() {
+            match whole.body() {
+                NameBody::Linked { base, .. } => whole = base,
+                _ => return piece,
+            }
+        }
+        whole.clone()
+    }
+
+    /// [`Sketch::edit`], an error naming the objects of the working copy.
+    fn edited(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let mut work = self.clone();
         let mut created: Vec<Vec<Name>> = Vec::with_capacity(edits.len());
         for edit in edits {
@@ -910,6 +933,7 @@ impl Sketch {
                     return Ok(made);
                 }
                 self.check_constraint(&constraint)?;
+                self.refuse_own_center(&constraint, |p| p)?;
                 let raised = self.start_continuity(&constraint);
                 let mut made = vec![self.insert_constraint(constraint).1];
                 made.extend(raised);
@@ -960,7 +984,9 @@ impl Sketch {
             SketchEdit::Extend { entity: e, end, target } => {
                 let (e, end, target) = (entity(self, e)?, point(self, end)?, entity(self, target)?);
                 self.refuse_spatial(Some(e))?;
-                let e = self.own_entity(e)?;
+                let own = self.own_entity(e)?;
+                // An entity of an instance that is its own target is that of the user in its place there as well.
+                let (e, target) = (own, if target == e { own } else { target });
                 self.refuse_derived(e)?;
                 let end = if self.point(end).instance.is_some() && self.entity(e).geometry.ends_at(&end) {
                     self.detach_end(e, end)
@@ -1164,7 +1190,7 @@ impl Sketch {
 
     /// Appends an entity with this name after checking that it is not degenerate ([`EntityGeometry::is_degenerate`]):
     /// a circle needs a radius above the linear resolution, a line or an arc distinct points. The check of every
-    /// entity that comes from outside the sketch (an edit, a derivation or a file).
+    /// entity an edit or a derivation makes.
     ///
     /// # Preconditions
     /// The name is new in the sketch; the radius of a circle is finite.
@@ -1178,10 +1204,53 @@ impl Sketch {
         geometry: EntityGeometry<SketchPointId>,
         construction: bool,
     ) -> Result<EntityId, SketchError> {
-        if let EntityGeometry::Circle(c) = &geometry {
+        self.refuse_unplaced(&name, &geometry)?;
+        if geometry.is_degenerate() {
+            return Err(SketchError::Degenerate(name));
+        }
+        Ok(self.insert_entity(name, geometry, construction))
+    }
+
+    /// Appends an entity of a sketch that is read, as [`Sketch::insert_checked_entity`] does, but with the size it has:
+    /// a solve may have left a circle no radius, as it may put the ends of a line on each other. The sketch says so
+    /// where it needs the curve ([`Sketch::entity_curve`]), after the reading as before.
+    ///
+    /// # Preconditions
+    /// As for [`Sketch::insert_checked_entity`].
+    ///
+    /// # Errors
+    /// Those of [`Sketch::insert_checked_entity`], for a circle only with a negative radius.
+    pub(crate) fn insert_stored_entity(
+        &mut self,
+        name: Name,
+        geometry: EntityGeometry<SketchPointId>,
+        construction: bool,
+    ) -> Result<EntityId, SketchError> {
+        self.refuse_unplaced(&name, &geometry)?;
+        let refused = match &geometry {
+            EntityGeometry::Circle(c) => {
+                compare_exact(c.radius, 0.0, "a stored radius against the least one there is") == Ordering::Less
+            }
+            other => other.is_degenerate(),
+        };
+        if refused {
+            return Err(SketchError::Degenerate(name));
+        }
+        Ok(self.insert_entity(name, geometry, construction))
+    }
+
+    /// Refuses an entity of a kind this sketch cannot have, whatever its points.
+    ///
+    /// # Preconditions
+    /// The radius of a circle is finite.
+    ///
+    /// # Errors
+    /// [`SketchError::PlanarOnly`] with the name for a circle, an ellipse or a text in a spatial sketch.
+    fn refuse_unplaced(&self, name: &Name, geometry: &EntityGeometry<SketchPointId>) -> Result<(), SketchError> {
+        if let EntityGeometry::Circle(c) = geometry {
             assert!(c.radius.is_finite(), "a circle has a finite radius, got {}", c.radius);
         }
-        match (self.space(), &geometry) {
+        match (self.space(), geometry) {
             (SketchSpace::Planar, _)
             | (
                 SketchSpace::Spatial,
@@ -1192,19 +1261,15 @@ impl Sketch {
                 | EntityGeometry::ControlPointSpline(_)
                 | EntityGeometry::FixedCurve(_)
                 | EntityGeometry::FixedPlane(_),
-            ) => {}
+            ) => Ok(()),
             (
                 SketchSpace::Spatial,
                 EntityGeometry::Circle(_)
                 | EntityGeometry::Ellipse(_)
                 | EntityGeometry::EllipticalArc(_)
                 | EntityGeometry::Text(_),
-            ) => return Err(SketchError::PlanarOnly(Some(name))),
+            ) => Err(SketchError::PlanarOnly(Some(name.clone()))),
         }
-        if geometry.is_degenerate() {
-            return Err(SketchError::Degenerate(name));
-        }
-        Ok(self.insert_entity(name, geometry, construction))
     }
 
     /// Refuses an operation that exists only in the plane (a shape, split, trim, extend, a derivation other than
@@ -1441,8 +1506,9 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Derived`] for two held points, [`SketchError::FollowsSeed`] if the one that would go is of an
-    /// instance of a pattern; [`SketchError::Degenerate`] for an entity whose points would coincide, and with `remove`
-    /// for a point and its own copy on another turn or its own image in an instance, which never lie at one place.
+    /// instance of a pattern; [`SketchError::Degenerate`] for an entity whose points would coincide or that would run
+    /// through its own centre ([`Sketch::refuse_own_center`]), and with `remove` for a point and its own copy on
+    /// another turn or its own image in an instance, which never lie at one place.
     pub(crate) fn merge(&mut self, keep: SketchPointId, remove: SketchPointId) -> Result<(), SketchError> {
         if keep == remove {
             return Ok(());
@@ -1465,7 +1531,31 @@ impl Sketch {
                 return Err(SketchError::Degenerate(self.entity(e).name.clone()));
             }
         }
+        for c in [keep, remove].into_iter().flat_map(|p| self.constraints_on_point(p)) {
+            self.refuse_own_center(&self.constraint(c).constraint, |p| swap(&p))?;
+        }
         self.replace_point(keep, remove);
+        Ok(())
+    }
+
+    /// Refuses a point on the curve whose centre it is, with the points of both as `renamed` names them: only a curve
+    /// of no size runs through its own centre, so the solve could do nothing but take its size from it.
+    ///
+    /// Asked where a user relates or merges points, not where a sketch is read: one that has such a relation opens.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] with the curve.
+    fn refuse_own_center(
+        &self,
+        constraint: &Constraint<SketchPointId, EntityId>,
+        renamed: impl Fn(SketchPointId) -> SketchPointId,
+    ) -> Result<(), SketchError> {
+        if let Constraint::Geometric(GeometricConstraint::PointOnCurve { point, curve }) = *constraint {
+            let e = self.entity(curve);
+            if e.geometry.center().is_some_and(|&c| renamed(c) == renamed(point)) {
+                return Err(SketchError::Degenerate(e.name.clone()));
+            }
+        }
         Ok(())
     }
 

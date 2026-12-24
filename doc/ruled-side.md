@@ -17,6 +17,8 @@ The side costs what its construction costs: the surface and the curves of its fo
 
 A line at an end that lies farther than the tolerance from the ruling there does not close the side: a clean failure (`SidesDoNotClose`, `Steps`), as before.
 
+Where the images end at different shares of the edge, the loft leans against the lines along which the points of the edge go from the one image to the other, and on a curved side it lies beside them. The kernel measures by how much and builds no side that leans too far (`SideLeans`); the bound and its reason are in [hollow.md](hollow.md#vertices-that-split).
+
 **Special cases are analytic surfaces that are the loft within the tolerance.** Where the loft lies in a plane or on a cylinder or a cone, the side takes that surface, for the closed forms of intersections and projections downstream. A candidate is proposed from the edge (as before) and taken where the images and the lines at the ends lie on it and the loft meets it at 5 × 5 places across and along, within the tolerance: the test of the special case against the general one, at run time. On an analytic surface every one of these checks is a closed form or a fit of a curve onto a surface with an inverse in closed form.
 
 | Edge | Side |

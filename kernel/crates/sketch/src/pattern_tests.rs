@@ -4,24 +4,26 @@
 use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, PI, TAU};
 
-use pm_geometry::CurveEval;
+use pm_geometric_algorithms::GeometricAlgorithmsCurve;
+use pm_geometry::{CubicEnds, CurveEval};
 use pm_naming::Name;
-use pm_numerics::{CONSTRAINT_RESOLUTION, Motion2, Vec2, Vec3, sin_cos};
+use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, Vec2, Vec3, sin_cos};
 
+use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
-use crate::entity::EntityGeometry;
+use crate::entity::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, PatternId, SketchPointId};
 use crate::pattern::{
-    AngularStep, LinearStep, MAX_PATTERN_INSTANCES, PatternAngle, PatternDirection, PatternSpec, Spacing, StepSpec,
-    Steps,
+    AngularStep, LinearStep, MAX_PATTERN_INSTANCES, PatternAngle, PatternDirection, PatternLayout, PatternSpec,
+    SketchPattern, Spacing, StepSpec, Steps,
 };
 use crate::sketch::Sketch;
 use crate::system::System;
 use crate::test_support::{
-    Mantle, Nowhere, SOLVED, arc, assert_rows_match_quotients, circle, condition, constrain, dimension, empty, entity,
-    fix, ground, line, named, of_every_kind, point, projected, sketch_name, with_model,
+    Mantle, Nowhere, SOLVED, arc, assert_rows_match_quotients, circle, condition, constrain, created, dimension, empty,
+    entities, entity, fix, ground, line, named, of_every_kind, point, projected, sketch_name, with_model,
 };
 
 /// A direction with a new step.
@@ -663,6 +665,129 @@ fn a_chain_that_runs_on_shares_its_points_and_closes_once_around() {
     }
 }
 
+/// The sketch written and read again.
+fn read_again(s: &Sketch) -> Sketch {
+    Sketch::from_content(s.name().clone(), *s.frame(), s.content()).expect("it opens")
+}
+
+#[test]
+fn a_chain_runs_on_over_an_instance_that_is_skipped() {
+    // Six teeth about the origin, each from (20, 0) out to where the next one begins.
+    let teeth = 6;
+    let mut s = empty();
+    let c = s.origin();
+    let (y, x) = sin_cos(FRAC_PI_3);
+    let p = [(20.0, 0.0), (24.0, 12.0), (20.0 * x, 20.0 * y)].map(|(x, y)| point(&mut s, x, y));
+    let tooth = [line(&mut s, p[0], p[1]), line(&mut s, p[1], p[2])];
+    let (after, _) = repeated(&s, &tooth, about(&s, c, teeth, None));
+    let next = instance(&after, tooth[0], (2, 1)).expect("the first flank of the second tooth");
+    let next = after.entity(next).geometry.line().start;
+    let (keep, remove) = (named(&after.point(next).name), named(&after.point(p[2]).name));
+    let chain = edited(&after, SketchEdit::MergePoints { keep, remove });
+    // A dimension at the end of the second tooth, where the third one begins.
+    let second = instance(&chain, tooth[1], (2, 1)).expect("the last flank of the second tooth");
+    let end = chain.entity(second).geometry.line().end;
+    let held = edited(
+        &chain,
+        dimension(V::PointPointDistance {
+            a: named(&chain.point(c).name),
+            b: named(&chain.point(end).name),
+            value: 20.0,
+        }),
+    );
+    // The first two of the instances are skipped, one after the other.
+    let without = |s: &Sketch, skipped: &[(u32, u32)]| edited(s, change(s, about(s, c, teeth, None), skipped));
+    let one = without(&held, &[(3, 1)]);
+    let two = without(&one, &[(2, 1)]);
+    for (s, k) in [(&one, 3), (&two, 2)] {
+        assert!(instance(s, tooth[0], (k, 1)).is_none());
+        assert_eq!(
+            s.constraints().count(),
+            held.constraints().count(),
+            "{k}: the dimension stays"
+        );
+        assert_eq!(freedom(s), freedom(&held), "{k}");
+        assert_eq!(
+            s.entity(tooth[1]).geometry.line().end,
+            next,
+            "{k}: the seed ends where it did"
+        );
+        assert_eq!(read_again(s).content(), s.content(), "{k}");
+    }
+    let back = without(&two, &[]);
+    let second = instance(&back, tooth[0], (2, 1)).expect("the first flank of the second tooth");
+    assert_eq!(
+        back.entity(second).geometry.line().start,
+        next,
+        "the chain is whole again"
+    );
+    assert_eq!(freedom(&back), freedom(&held));
+}
+
+#[test]
+fn a_seed_that_ends_on_an_instance_keeps_its_end_when_what_is_repeated_there_is_gone() {
+    // A row of circles with a line from beside them to the centre of the third one; the first circle goes.
+    let mut s = empty();
+    let [center, from] = [(0.0, 5.0), (3.0, 12.0)].map(|(x, y)| point(&mut s, x, y));
+    let (round, along) = (circle(&mut s, center, 2.0), {
+        let end = point(&mut s, 20.0, 5.0);
+        line(&mut s, from, end)
+    });
+    let (after, id) = repeated(&s, &[round, along], row(10.0, 3));
+    let third = instance(&after, round, (3, 1)).expect("the third circle");
+    let EntityGeometry::Circle(c) = &after.entity(third).geometry else {
+        panic!("a circle")
+    };
+    let (keep, remove) = (
+        named(&after.point(c.center).name),
+        named(&after.point(after.entity(along).geometry.line().end).name),
+    );
+    let joined = edited(&after, SketchEdit::MergePoints { keep, remove });
+    let alone = joined
+        .remove_entity(&joined.entity(round).name)
+        .expect("the circle goes");
+    assert_eq!(alone.pattern(id).seeds, [along]);
+    for k in [1, 2, 3] {
+        let line = match k {
+            1 => along,
+            k => instance(&alone, along, (k, 1)).expect("an instance of the line"),
+        };
+        let end = at(&alone, alone.entity(line).geometry.line().end);
+        let x = 20.0 + 10.0 * f64::from(k - 1);
+        assert!(end.coincides(Vec2::new(x, 5.0), SOLVED), "{k}: {end:?}");
+    }
+    assert_eq!(read_again(&alone).content(), alone.content());
+}
+
+#[test]
+fn a_seed_that_is_cut_where_its_own_instance_begins_ends_there() {
+    // Four lines about the origin, each running through the start of the next one, which is cut off at its own start.
+    let mut s = empty();
+    let ends = [(10.0, 0.0), (-5.0, 15.0)].map(|(x, y)| point(&mut s, x, y));
+    let seed = line(&mut s, ends[0], ends[1]);
+    let (around, id) = repeated(&s, &[seed], about(&s, s.origin(), 4, None));
+    let after = edited(
+        &around,
+        SketchEdit::Trim {
+            entity: named(&around.entity(seed).name),
+            pick: Vec3::new(8.0, 2.0, 0.0),
+        },
+    );
+    let [left] = after.pattern(id).seeds[..] else {
+        panic!("one piece is left")
+    };
+    let segment = after.entity(left).geometry.line();
+    assert!(
+        after.point(segment.start).instance.is_none(),
+        "what it repeated is gone"
+    );
+    assert!(at(&after, segment.start).coincides(Vec2::new(0.0, 10.0), SOLVED));
+    assert!(at(&after, segment.end).coincides(Vec2::new(-5.0, 15.0), SOLVED));
+    let next = instance(&after, left, (2, 1)).expect("the next one");
+    assert_moved(&after, left, next, &Motion2::rotation_about(Vec2::ZERO, FRAC_PI_2));
+    assert_eq!(read_again(&after).content(), after.content());
+}
+
 #[test]
 fn in_a_row_that_runs_on_the_chain_ends_one_beyond_the_last() {
     let mut s = empty();
@@ -919,6 +1044,293 @@ fn a_corner_where_the_chain_runs_on_is_refused_at_the_seed_and_rounded_between_i
 }
 
 #[test]
+fn a_length_equal_to_that_of_an_instance_stays_when_the_corner_of_the_seed_is_cut() {
+    let mut s = empty();
+    let [far, corner, up, from, to] =
+        [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0), (0.0, 0.0), (5.0, 1.0)].map(|(x, y)| point(&mut s, x, y));
+    let seeds = [line(&mut s, far, corner), line(&mut s, corner, up)];
+    let own = line(&mut s, from, to);
+    for p in [far, corner, up, from] {
+        fix(&mut s, p);
+    }
+    let (s, _) = repeated(&s, &seeds, row(10.0, 3));
+    let second = instance(&s, seeds[0], (2, 1)).expect("the second");
+    let equal = condition(G::EqualLength {
+        line_a: named(&s.entity(second).name),
+        line_b: named(&s.entity(own).name),
+    });
+    let (s, names) = s.edit(&[equal]).expect("the relation holds");
+    let length = |s: &Sketch| (at(s, to) - at(s, from)).length();
+    assert!((length(&s) - 5.0).abs() < SOLVED);
+    let after = edited(
+        &s,
+        SketchEdit::Fillet {
+            corner: named(&s.point(corner).name),
+            radius: 1.0,
+        },
+    );
+    assert!((length(&after) - 5.0).abs() < SOLVED, "{}", length(&after));
+    assert!(after.constraint_id(&names[0][0]).is_ok());
+}
+
+#[test]
+fn what_hangs_on_the_corner_of_an_instance_stays_when_the_corner_of_the_seed_is_cut() {
+    let mut s = empty();
+    let [far, corner, up, beside] = [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0), (17.0, 0.0)].map(|(x, y)| point(&mut s, x, y));
+    let seeds = [line(&mut s, far, corner), line(&mut s, corner, up)];
+    let (s, id) = repeated(&s, &seeds, row(10.0, 4));
+    let sharp = |s: &Sketch, k: u32| {
+        let steps = Steps::to((k, 1));
+        s.points()
+            .find(|(_, p)| p.instance.is_some_and(|i| i.of == corner && i.steps == steps))
+            .map(|(p, _)| p)
+    };
+    let name = |p: SketchPointId| s.point(p).name.clone();
+    let [second, third] = [2, 3].map(|k| sharp(&s, k).expect("the corner"));
+    // A line of the user ends at the corner of the second instance, a dimension is on that of the third.
+    let edits = [
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: named(&name(beside)),
+                end: named(&name(second)),
+            }),
+            construction: false,
+        },
+        dimension(V::VerticalDistance {
+            a: named(&name(beside)),
+            b: named(&name(third)),
+            value: 5.0,
+        }),
+    ];
+    let (s, names) = s.edit(&edits).expect("applies");
+    for cut in [
+        SketchEdit::Fillet {
+            corner: named(&name(corner)),
+            radius: 1.0,
+        },
+        SketchEdit::Chamfer {
+            corner: named(&name(corner)),
+            first: named(&s.entity(seeds[0]).name),
+            size: ChamferSize::Equal { distance: 1.0 },
+        },
+    ] {
+        let after = edited(&s, cut);
+        assert_eq!(freedom(&after), freedom(&s));
+        assert_eq!(sharp(&after, 2), Some(second));
+        assert_eq!(sharp(&after, 3), Some(third));
+        assert_eq!(sharp(&after, 4), None, "nothing hangs on the corner of the fourth");
+        assert!(after.constraint_id(&names[1][0]).is_ok());
+        // It follows the pattern, and goes with what hangs on it.
+        let dragged = after
+            .drag(&name(corner), Vec3::new(4.0, 6.0, 0.0))
+            .expect("the corner follows");
+        let step = at(&dragged, second) - at(&dragged, corner);
+        assert!(step.coincides(Vec2::new(10.0, 0.0), CONSTRAINT_RESOLUTION), "{step:?}");
+        let without = after.remove_entity(&names[0][0]).expect("removes");
+        assert_eq!((sharp(&without, 2), sharp(&without, 3)), (None, Some(third)));
+        // It opens from its content as it is, and an instance that goes takes the point with it as before.
+        let opened = Sketch::from_content(sketch_name(), ground(), after.content()).expect("opens");
+        assert_eq!(opened.content(), after.content());
+        let fewer = edited(&after, change(&after, kept_row(1), &[]));
+        assert_eq!((sharp(&fewer, 2), fewer.pattern(id).made().count()), (None, 0));
+        let own = fewer.entity_id(&names[0][0]).expect("the line of the user");
+        assert!(fewer.point(fewer.entity(own).geometry.line().end).instance.is_none());
+    }
+}
+
+#[test]
+fn what_hangs_on_the_corner_of_an_instance_of_an_instance_stays_and_goes_with_it() {
+    let mut s = empty();
+    let [far, corner, up, beside] = [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0), (1.0, 60.0)].map(|(x, y)| point(&mut s, x, y));
+    let seeds = [line(&mut s, far, corner), line(&mut s, corner, up)];
+    let (s, _) = repeated(&s, &seeds, row(10.0, 3));
+    // A column of the second instance, whose third instance has a dimension on its corner.
+    let second = seeds.map(|seed| instance(&s, seed, (2, 1)).expect("the second"));
+    let column = PatternSpec::Circular {
+        center: named(&s.point(beside).name),
+        count: 4,
+        turn: None,
+    };
+    let (s, _) = repeated(&s, &second, column);
+    let there = instance(&s, second[0], (3, 1)).expect("the third of the second");
+    let sharp = s.entity(there).geometry.line().end;
+    let between = s.entity(second[0]).geometry.line().end;
+    let length = s.point(sharp).position.dist(s.point(beside).position);
+    let held = dimension(V::PointPointDistance {
+        a: named(&s.point(beside).name),
+        b: named(&s.point(sharp).name),
+        value: length,
+    });
+    let (s, names) = s.edit(&[held]).expect("the dimension holds");
+    let round = SketchEdit::Fillet {
+        corner: named(&s.point(corner).name),
+        radius: 1.0,
+    };
+    let after = edited(&s, round);
+    assert_eq!(freedom(&after), freedom(&s));
+    assert!(after.has_point(sharp) && after.has_point(between));
+    assert!(after.constraint_id(&names[0][0]).is_ok());
+    let opened = |s: &Sketch| Sketch::from_content(sketch_name(), ground(), s.content()).expect("opens");
+    assert_eq!(opened(&after).content(), after.content());
+    // Without the dimension neither the corner there nor the one it is an image of is left.
+    let without = after.remove_constraint(&names[0][0]).expect("removes");
+    assert!(!without.has_point(sharp) && !without.has_point(between));
+    assert_eq!(opened(&without).content(), without.content());
+}
+
+#[test]
+fn what_hangs_on_a_line_of_an_instance_of_an_instance_stays_when_that_becomes_the_users() {
+    let mut s = empty();
+    let [far, corner, up, beside] = [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0), (1.0, 60.0)].map(|(x, y)| point(&mut s, x, y));
+    let loose = point(&mut s, -20.0, 30.0);
+    let seeds = [line(&mut s, far, corner), line(&mut s, corner, up)];
+    let (s, _) = repeated(&s, &seeds, row(10.0, 3));
+    // The second instance again about a point, and of its third instance there one more row.
+    let second = seeds.map(|seed| instance(&s, seed, (2, 1)).expect("the second"));
+    let (s, _) = repeated(&s, &second, about(&s, beside, 4, None));
+    let there = instance(&s, second[0], (3, 1)).expect("the third of the second");
+    let (s, _) = repeated(&s, &[there], row(7.0, 2));
+    let last = instance(&s, there, (2, 1)).expect("the second of the third of the second");
+    // A point on each of the two lines.
+    let on = |line: EntityId| {
+        condition(G::PointOnCurve {
+            point: named(&s.point(loose).name),
+            curve: named(&s.entity(line).name),
+        })
+    };
+    for held in [there, last] {
+        let (s, names) = s.edit(&[on(held)]).expect("the point goes onto the line");
+        let corner = s.entity(second[0]).geometry.line().end;
+        for cut in [
+            SketchEdit::Fillet {
+                corner: named(&s.point(corner).name),
+                radius: 1.0,
+            },
+            SketchEdit::Split {
+                entity: named(&s.entity(second[0]).name),
+                at: SplitPlace::Nearest(s.point(corner).position - Vec3::new(2.0, 0.0, 0.0)),
+            },
+        ] {
+            let after = edited(&s, cut.clone());
+            assert!(after.constraint_id(&names[0][0]).is_ok(), "{cut:?}");
+            let line = after.point(loose).position;
+            assert!(
+                line.coincides(s.point(loose).position, CONSTRAINT_RESOLUTION),
+                "{cut:?}: {line:?}"
+            );
+            let opened = Sketch::from_content(sketch_name(), ground(), after.content()).expect("opens");
+            assert_eq!(opened.content(), after.content());
+        }
+    }
+}
+
+#[test]
+fn a_pattern_of_instances_repeats_the_pieces_of_what_a_seed_is_cut_into() {
+    let mut s = empty();
+    let (seed, _) = slanted(&mut s);
+    let (once, first) = repeated(&s, &[seed], row(10.0, 3));
+    let copy = instance(&once, seed, (2, 1)).expect("a line");
+    let (twice, second) = repeated(&once, &[copy], about(&once, once.origin(), 4, None));
+    let there = instance(&twice, copy, (3, 1)).expect("the copy of the copy");
+    let (thrice, third) = repeated(&twice, &[there], row(7.0, 2));
+    let line = thrice.entity(seed).geometry.line();
+    let split = SketchEdit::Split {
+        entity: named(&thrice.entity(seed).name),
+        at: SplitPlace::Nearest((thrice.point(line.start).position + thrice.point(line.end).position) * 0.5),
+    };
+    let after = edited(&thrice, split);
+    for (pattern, count) in [(first, 2), (second, 3), (third, 1)] {
+        assert_eq!(
+            after.pattern(pattern).seeds.len(),
+            2,
+            "both pieces are seeds of {pattern:?}"
+        );
+        let made = after
+            .entities()
+            .filter(|(_, e)| e.instance.is_some_and(|i| i.pattern == pattern));
+        assert_eq!(made.count(), 2 * count);
+    }
+}
+
+#[test]
+fn a_pattern_of_instances_repeats_what_joins_two_seeds_as_well() {
+    let mut s = empty();
+    let [far, corner, up] = [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0)].map(|(x, y)| point(&mut s, x, y));
+    let seeds = [line(&mut s, far, corner), line(&mut s, corner, up)];
+    let (s, first) = repeated(&s, &seeds, row(10.0, 3));
+    let copies = seeds.map(|seed| instance(&s, seed, (2, 1)).expect("the second"));
+    let (s, second) = repeated(&s, &copies, about(&s, s.origin(), 4, None));
+    let there = copies.map(|copy| instance(&s, copy, (3, 1)).expect("the third of the second"));
+    let (s, third) = repeated(&s, &there, row(7.0, 2));
+    let corner = named(&s.point(corner).name);
+    let chamfer = SketchEdit::Chamfer {
+        corner: corner.clone(),
+        first: named(&s.entity(seeds[0]).name),
+        size: ChamferSize::Equal { distance: 1.0 },
+    };
+    for cut in [SketchEdit::Fillet { corner, radius: 1.0 }, chamfer] {
+        let after = edited(&s, cut);
+        for (pattern, count) in [(first, 2), (second, 3), (third, 1)] {
+            assert_eq!(
+                after.pattern(pattern).seeds.len(),
+                3,
+                "the joint is a seed of {pattern:?}"
+            );
+            let made = after
+                .entities()
+                .filter(|(_, e)| e.instance.is_some_and(|i| i.pattern == pattern));
+            assert_eq!(made.count(), 3 * count);
+        }
+    }
+}
+
+#[test]
+fn a_refused_edit_of_an_instance_names_the_instance_and_no_piece_of_it() {
+    let mut s = empty();
+    let [far, corner, center, mid, end] =
+        [(0.0, 0.0), (5.0, 0.0), (8.0, 0.0), (8.0, 3.0), (11.0, 0.0)].map(|(x, y)| point(&mut s, x, y));
+    let side = line(&mut s, far, corner);
+    let bow = arc(&mut s, center, corner, mid, end);
+    let (after, _) = repeated(&s, &[side, bow], row(20.0, 3));
+    let second = [side, bow].map(|seed| instance(&after, seed, (2, 1)).expect("the second"));
+    let [line_there, arc_there] = second.map(|e| after.entity(e).name.clone());
+    let corner_there = named(&after.point(after.entity(second[0]).geometry.line().end).name);
+    let refused = |edits: &[SketchEdit]| after.edit(edits).expect_err("refused");
+    let cut = SketchEdit::Chamfer {
+        corner: corner_there.clone(),
+        first: named(&line_there),
+        size: ChamferSize::Equal { distance: 1.0 },
+    };
+    assert_eq!(refused(&[cut]), SketchError::WrongEntityKind(arc_there));
+    let extend = SketchEdit::Extend {
+        entity: named(&line_there),
+        end: corner_there,
+        target: named(&after.entity(side).name),
+    };
+    assert_eq!(
+        refused(std::slice::from_ref(&extend)),
+        SketchError::NoIntersection(line_there.clone())
+    );
+    // Also when an earlier edit of the batch cut the instance.
+    let split = SketchEdit::Split {
+        entity: named(&line_there),
+        at: SplitPlace::Nearest(Vec3::new(22.0, 0.0, 0.0)),
+    };
+    let away = after.point(far).name.clone();
+    let beside = SketchEdit::Split {
+        entity: created(0, 0),
+        at: SplitPlace::At(named(&away)),
+    };
+    assert_eq!(
+        refused(&[split, beside]),
+        SketchError::NotOnEntity {
+            point: away,
+            entity: line_there
+        }
+    );
+}
+
+#[test]
 fn extending_an_instance_moves_its_end_alone_and_extending_a_seed_every_end() {
     let mut s = empty();
     let (seed, ends) = slanted(&mut s);
@@ -946,6 +1358,111 @@ fn extending_an_instance_moves_its_end_alone_and_extending_a_seed_every_end() {
         .line()
         .end;
     assert!((at(&every, second).x - 18.5).abs() < SOLVED);
+}
+
+#[test]
+fn an_instance_is_no_target_of_its_own_extension() {
+    let mut s = empty();
+    let (seed, _) = slanted(&mut s);
+    let (after, _) = repeated(&s, &[seed], row(10.0, 3));
+    let second = after.entity(instance(&after, seed, (2, 1)).expect("the second"));
+    let end = after.point(second.geometry.line().end).name.clone();
+    let refused = after.extend(&second.name, &end, &second.name).err();
+    assert_eq!(refused, Some(SketchError::WrongEntityKind(second.name.clone())));
+}
+
+#[test]
+fn a_spline_whose_leg_is_a_seed_is_trimmed_and_the_seed_goes_with_the_leg() {
+    let mut s = empty();
+    let [center, a, b, c, d, beside, from, to] = [
+        (0.0, 40.0),
+        (-34.0, 2.0),
+        (-50.0, 38.0),
+        (-50.0, 50.0),
+        (17.0, 33.0),
+        (-48.0, 62.0),
+        (-30.0, 60.0),
+        (-79.0, 65.0),
+    ]
+    .map(|(x, y)| point(&mut s, x, y));
+    let spline = ControlPointSplineEntity {
+        points: vec![a, b, c, d],
+        degree: 3,
+        closed: false,
+        knots: None,
+    };
+    let (chord, along) = (line(&mut s, b, d), line(&mut s, from, to));
+    let (s, created) = s
+        .edit(&[SketchEdit::AddEntity {
+            geometry: EntityGeometry::ControlPointSpline(spline).map(|&p| named(&s.point(p).name)),
+            construction: false,
+        }])
+        .expect("the spline is drawn");
+    let spline = s.entity_id(&created[0][0]).expect("the spline");
+    let leg = s.leg([c, d]).expect("the leg");
+    // The chord and the last leg of the control polygon once more about a point, with a relation on both instances:
+    // one of them holds a control point that is cut off with the leg.
+    let (repeated, id) = repeated(&s, &[chord, leg], about(&s, center, 2, None));
+    let name = |e: EntityId| named(&repeated.entity(e).name);
+    let there = |seed: EntityId| name(instance(&repeated, seed, (2, 1)).expect("the second"));
+    let relations = [
+        condition(G::Symmetric {
+            a: named(&repeated.point(b).name),
+            b: named(&repeated.point(beside).name),
+            line: there(chord),
+        }),
+        condition(G::Parallel {
+            line_a: there(leg),
+            line_b: name(along),
+        }),
+    ];
+    let (related, _) = repeated.edit(&relations).expect("they hold");
+    let curve = related.entity_curve(spline).expect("valid").expect("a curve");
+    let trimmed = related
+        .trim(&related.entity(spline).name, curve.curve.eval(0.1 * curve.t1))
+        .expect("trims");
+    assert!(!trimmed.has_entity(leg), "a leg of the whole spline");
+    assert_eq!(trimmed.pattern(id).seeds, [chord], "the pattern goes on without it");
+    assert_eq!(instances(&trimmed).len(), 1);
+}
+
+#[test]
+fn an_instance_of_a_spline_with_handles_is_split_where_it_is_and_nothing_else_moves() {
+    let mut s = empty();
+    let [a, b, c, out, back] =
+        [(0.0, 0.0), (6.0, 5.0), (14.0, 1.0), (3.0, 6.0), (10.0, -4.0)].map(|(x, y)| point(&mut s, x, y));
+    let spline = InterpolatingSplineEntity {
+        points: vec![a, b, c],
+        ends: CubicEnds::Open([Some(out), Some(back)]),
+        nodes: None,
+    };
+    let seed = entity(&mut s, EntityGeometry::InterpolatingSpline(spline));
+    let (after, _) = repeated(&s, &[seed], row(20.0, 3));
+    let second = instance(&after, seed, (2, 1)).expect("the second");
+    let curve = |s: &Sketch, e: EntityId| s.entity_curve(e).expect("valid").expect("a curve");
+    let whole = curve(&after, second);
+    let split = SketchEdit::Split {
+        entity: named(&after.entity(second).name),
+        at: SplitPlace::Nearest(whole.curve.eval(0.3 * whole.t1)),
+    };
+    let (split, created) = after.edit(&[split]).expect("splits");
+    let pieces: Vec<EntityId> = entities(&split, &created[0])
+        .into_iter()
+        .filter(|&e| matches!(split.entity(e).geometry, EntityGeometry::InterpolatingSpline(_)))
+        .collect();
+    assert_eq!(pieces.len(), 2);
+    for piece in pieces {
+        let piece = curve(&split, piece);
+        for k in 0..=8 {
+            let place = piece.curve.eval(piece.t0 + (piece.t1 - piece.t0) * f64::from(k) / 8.0);
+            let (_, gap) = whole.curve.project(place, whole.t0, whole.t1);
+            assert!(gap < LINEAR_RESOLUTION, "the piece lies {gap} off the instance");
+        }
+    }
+    for (id, p) in after.points().filter(|(id, _)| split.has_point(*id)) {
+        let moved = p.position.dist(split.point(id).position);
+        assert!(moved < SOLVED, "{:?} moved by {moved}", p.name);
+    }
 }
 
 #[test]
@@ -1563,6 +2080,142 @@ fn on_faces_that_go_around_an_instance_has_its_copies_and_its_dimension_on_the_f
     let fewer = edited(&related, change(&related, kept_row(1), &[]));
     assert!(fewer.own_entities().count() == fewer.entities().count());
     assert_eq!(fewer.constraints().count(), after.constraints().count());
+}
+
+/// The arc of the step of a pattern about a centre.
+fn arc_of_step(pattern: &SketchPattern) -> EntityId {
+    let PatternLayout::Circular { turn: Some(turn), .. } = &pattern.layout else {
+        panic!("a pattern about a centre by an angle");
+    };
+    turn.step
+}
+
+/// Five instances of `seed` over an angle of 55 degrees about the origin, with a line of a held length on the centre of
+/// the third, and the pattern.
+fn hung_on_a_turn(s: &Sketch, seed: EntityId) -> (Sketch, PatternId) {
+    let layout = PatternSpec::Circular {
+        center: named(&s.point(s.origin()).name),
+        count: 5,
+        turn: Some(PatternAngle {
+            step: StepSpec::New(AngularStep {
+                reverse: false,
+                angle: 55_f64.to_radians(),
+            }),
+            spacing: Spacing::Whole,
+        }),
+    };
+    let (mut s, id) = repeated(s, &[seed], layout);
+    let third = instance(&s, seed, (3, 1)).expect("the third");
+    let center = s.entity(third).geometry.points()[0];
+    let far = point(&mut s, 60.0, 60.0);
+    line(&mut s, center, far);
+    let held = V::PointPointDistance {
+        a: center,
+        b: far,
+        value: 40.0,
+    };
+    constrain(&mut s, Constraint::Value(held));
+    (s.edit(&[]).expect("the line is free").0, id)
+}
+
+/// Panics unless the instances of `seed` lie on the arc of the step, from its start in even parts over all of it.
+fn assert_on_the_arc(s: &Sketch, id: PatternId, seed: EntityId, case: &str) {
+    let curve = s.entity_curve(arc_of_step(s.pattern(id))).expect("no degenerate");
+    let curve = curve.expect("a curve");
+    for index in 2..=5 {
+        let copy = instance(s, seed, (index, 1)).expect("an instance");
+        let place = curve.curve.eval(curve.parameter_at(f64::from(index - 1) / 4.0)).xy();
+        let center = at(s, s.entity(copy).geometry.points()[0]);
+        assert!(
+            center.coincides(place, SOLVED),
+            "{case}: instance {index} at {center:?}, not {place:?}"
+        );
+    }
+}
+
+#[test]
+fn the_instances_about_a_centre_keep_their_sense_where_another_step_moves_the_start_of_theirs() {
+    // The end of the step of a row, which goes ahead of the arc that starts there: the arc is bent the other way then.
+    let mut s = empty();
+    let origin = s.origin();
+    let small = circle(&mut s, origin, 1.0);
+    let (mut s, _) = repeated(&s, &[small], row(30.0, 2));
+    let (_, along) = s.patterns().next().expect("the row");
+    let step = *along.layout.steps().next().expect("its step");
+    let end = s.entity(step).geometry.line().end;
+    let length = s
+        .constraints()
+        .find(|(_, c)| matches!(c.constraint, Constraint::Value(V::PointPointDistance { .. })));
+    let length = length.expect("its length").1.name.clone();
+    let seed = circle(&mut s, end, 2.0);
+    let (s, id) = hung_on_a_turn(&s, seed);
+    assert_on_the_arc(&s, id, seed, "as made");
+    for to in [31.0, 45.0, 80.0, 10.0] {
+        let after = s.set_value(&length, to).expect("solves");
+        assert!(at(&after, end).coincides(Vec2::new(to, 0.0), SOLVED));
+        assert_on_the_arc(&after, id, seed, &format!("{to} long"));
+    }
+}
+
+#[test]
+fn the_instances_about_a_centre_go_along_with_an_arc_whose_middle_is_dragged_to_the_other_part_of_the_circle() {
+    let mut s = empty();
+    let center = point(&mut s, 30.0, 0.0);
+    let seed = circle(&mut s, center, 2.0);
+    let (s, id) = hung_on_a_turn(&s, seed);
+    let step = arc_of_step(s.pattern(id));
+    let opening = s
+        .constraints()
+        .find(|(_, c)| matches!(c.constraint, Constraint::Value(V::ArcAngle { arc, .. }) if arc == step));
+    let constraint = named(&opening.expect("the angle of the step").1.name);
+    let free = edited(&s, SketchEdit::RemoveConstraint { constraint });
+    let middle = free.point(free.entity(step).geometry.arc().mid).name.clone();
+    for degrees in (4..36).map(|k| 10.0 * f64::from(k)) {
+        let (y, x) = sin_cos(degrees.to_radians());
+        let dragged = free
+            .drag(&middle, Vec3::new(30.0 * x, 30.0 * y, 0.0))
+            .expect("it is free");
+        assert_on_the_arc(&dragged, id, seed, &format!("dragged to {degrees}°"));
+    }
+}
+
+#[test]
+fn two_lines_from_the_centre_of_an_instance_stay_as_they_were_drawn_when_it_goes() {
+    // At a right angle, and folded back on one another: held where they meet, in a point that becomes one of the user.
+    for (to, is_across) in [([30.0, 12.0], true), ([45.0, 0.0], false)] {
+        let mut s = empty();
+        let center = point(&mut s, 0.0, 0.0);
+        let seed = circle(&mut s, center, 3.0);
+        // The centre of the second one is the end of the step, that of the third one is an image.
+        let (mut s, _) = repeated(&s, &[seed], row(15.0, 3));
+        let hole = instance(&s, seed, (3, 1)).expect("the instance");
+        let from = s.entity(hole).geometry.points()[0];
+        let ends = [[50.0, 0.0], to].map(|[x, y]| point(&mut s, x, y));
+        let lines = ends.map(|end| line(&mut s, from, end));
+        let [line_a, line_b] = lines.map(|l| named(&s.entity(l).name));
+        let held = match is_across {
+            true => G::Perpendicular { line_a, line_b },
+            false => G::Collinear { line_a, line_b },
+        };
+        let drawn = edited(&s, condition(held));
+        let places = ends.map(|end| at(&drawn, end));
+        let left = edited(
+            &drawn,
+            SketchEdit::RemoveEntity {
+                entity: named(&drawn.entity(hole).name),
+            },
+        );
+        assert_eq!(left.constraints().count(), drawn.constraints().count());
+        for (line, place) in lines.into_iter().zip(places) {
+            let geometry = &left.entity(line).geometry;
+            let EntityGeometry::Line(l) = geometry else {
+                panic!("a line");
+            };
+            assert!(l.start != from, "the point is one of the user now");
+            assert!(at(&left, l.start).coincides(at(&drawn, from), SOLVED), "{geometry:?}");
+            assert!(at(&left, l.end).coincides(place, SOLVED), "{geometry:?}");
+        }
+    }
 }
 
 #[test]

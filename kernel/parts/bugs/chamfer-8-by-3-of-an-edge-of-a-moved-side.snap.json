@@ -1,0 +1,86 @@
+{
+  "test": "bugs/chamfer-8-by-3-of-an-edge-of-a-moved-side",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 15,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 2280.0000000000005,
+      "area": 1351.4400374531754,
+      "centroid": [
+        20.912280701754383,
+        1.1052631578947367,
+        5.0
+      ],
+      "min": [
+        -1.7763568394002505e-15,
+        -2.0000000000000004,
+        0.0
+      ],
+      "max": [
+        40.0,
+        4.0,
+        10.0
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))",
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 396,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 7,
+        "CurveEvaluations": 596,
+        "CurveSurfaceIntersections": 24,
+        "LeafCopies": 30,
+        "NewtonSolves": 36,
+        "NewtonSteps": 12,
+        "Projections": 44,
+        "SurfaceEvaluations": 858,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 18,
+        "CurveEvaluations": 810,
+        "CurveSurfaceIntersections": 44,
+        "LeafCopies": 22,
+        "Projections": 126,
+        "SurfaceEvaluations": 474,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

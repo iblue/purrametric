@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, Frame, Plane, Surface};
+use pm_geometry::{Curve, CurveEval, Frame, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{
     Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, classify, compare_with_tolerance,
@@ -24,7 +24,7 @@ use pm_topology::{
 
 use super::{ThickenCell, Thickened, between, side_plan};
 use crate::planar::PolygonEdges;
-use crate::ruled::{line_between, on_side};
+use crate::ruled::{ImagePlaces, SideImage, line_between, on_side};
 use crate::{OperationsWorld, SkinCell};
 
 /// The sheet of the centres. Each rim Vertex maps to one Vertex. Each noncollapsed rim Edge maps
@@ -426,14 +426,22 @@ pub(super) fn through(
     let mut sides = Vec::new();
     if curved {
         for (&old, &new) in &centres.boundary {
-            let original = work.edge(old);
-            let image = work.edge(new);
-            let rev = centres.vertices[&original.start()?.id()] != image.start()?.id();
+            let (original, inner) = (work.edge(old), work.edge(new));
+            let lane = original.lanes().next()?;
+            // A portion of a spine has the parameter of the contact it comes from, and may run against the rim edge.
+            let at_centre = |t: f64| original.curve().eval(t) - lane.normal(t) * radius;
             let images = [
-                (original.curve().clone(), (original.t0(), original.t1()), false),
-                (image.curve().clone(), (image.t0(), image.t1()), rev),
+                SideImage::keeping(original.curve(), (original.t0(), original.t1())),
+                SideImage {
+                    curve: inner.curve(),
+                    range: (inner.t0(), inner.t1()),
+                    places: ImagePlaces::Own {
+                        reversed: centres.vertices[&original.start()?.id()] != inner.start()?.id(),
+                        at: &at_centre,
+                    },
+                },
             ];
-            let side = side_plan(original.lanes().next()?, images, |v| {
+            let side = side_plan(lane, images, |v| {
                 [
                     (0, work.vertex(v).point()),
                     (0, work.vertex(centres.vertices[&v]).point()),

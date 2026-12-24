@@ -564,8 +564,8 @@ fn two_curves_that_became_one_both_go_on() {
     assert_eq!(back.entities().filter(|(_, e)| !e.construction).count(), 2);
 }
 
-/// A line of the user's from the vertex of the front edge at the slot, which goes: the vertex is the end of a piece, and
-/// goes on in the end of the whole edge, where the sketch has a vertex already. That is so at every regeneration.
+/// A line of the user's from the vertex of the front edge at the slot, which goes: the vertex is the end of a piece,
+/// and goes on in the end of the whole edge, where the sketch has a vertex already. That is so at every regeneration.
 #[test]
 fn an_end_that_goes_on_in_another_vertex_does_so_at_every_regeneration() {
     let mut pieces = slotted(false);

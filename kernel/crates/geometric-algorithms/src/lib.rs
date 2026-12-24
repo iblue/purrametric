@@ -758,13 +758,15 @@ pub trait GeometricAlgorithmsCurve {
     /// The largest distance of the curve over [t0, t1] from `other` over [s0, s1], measured as by
     /// [`GeometricAlgorithmsCurve::max_distance_to_curve`] but by the projection onto the range of `other`, its ends
     /// included: whether two pieces of curves lie on each other, where the rest of `other` (e.g. the other side of a
-    /// circle) must not count.
+    /// circle) must not count. The gap of a piece that nearly closes is found however narrow it is, where the curve
+    /// runs on over it.
     ///
     /// # Preconditions
     /// t0 ≤ t1 and s0 ≤ s1, finite; `tol` > 0.
     ///
     /// # Cost
-    /// As [`GeometricAlgorithmsCurve::max_distance_to_curve`].
+    /// As [`GeometricAlgorithmsCurve::max_distance_to_curve`], and three projections at the gap of a piece that nearly
+    /// closes.
     fn max_distance_to_piece(&self, other: &Curve, t0: f64, t1: f64, s0: f64, s1: f64, tol: f64) -> DistanceCheck;
 
     /// Intersects the curve over [t0, t1] with `other` over [s0, s1]. `tol` decides between crossing, touching and
@@ -1313,9 +1315,10 @@ pub trait GeometricAlgorithmsCurve {
 
     /// The parameters in [t0, t1] where the curve crosses or touches the plane z = 0 of `frame`, ascending: at most
     /// one for a line, two for a conic, in closed form. An end that lies within `tol` of the plane counts, unless the
-    /// curve comes there from another crossing without leaving `tol`. None for a curve that lies parallel to the plane (in it or
-    /// not), decided by the rule for directions of the tolerance model as in [`GeometricAlgorithmsCurve::flatten`].
-    /// An intersection curve by the general way of [`GeometricAlgorithmsCurve::intersect_surface`] against the plane.
+    /// curve comes there from another crossing without leaving `tol`. None for a curve that lies parallel to the plane
+    /// (in it or not), decided by the rule for directions of the tolerance model as in
+    /// [`GeometricAlgorithmsCurve::flatten`]. An intersection curve by the general way of
+    /// [`GeometricAlgorithmsCurve::intersect_surface`] against the plane.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite; `tol` > 0.

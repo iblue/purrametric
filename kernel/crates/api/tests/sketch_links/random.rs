@@ -139,7 +139,8 @@ impl Play {
         Some(self.bench().update())
     }
 
-    /// Inserts features behind the first `at` on the only body there; none where there is none or they do not regenerate.
+    /// Inserts features behind the first `at` on the only body there; none where there is none or they do not
+    /// regenerate.
     fn inserted(
         &mut self,
         at: usize,

@@ -9,6 +9,7 @@ use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
 use pm_trace::{Span, Trace, TraceItem, TraceLevel};
 
+use crate::chamfer::ChamferSize;
 use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef};
@@ -505,6 +506,31 @@ fn curves_that_meet_in_a_point_new_to_the_sketch_had_no_sides_before() {
 }
 
 #[test]
+fn curves_that_meet_in_a_point_that_was_on_one_of_them_had_no_sides_before() {
+    // Two parallel lines beside each other; then an end of one is put onto the other.
+    let edits = vec![
+        at(5.0, 5.0),
+        at(15.0, 5.0),
+        line(created(1, 0), created(2, 0)),
+        at(12.0, 8.0),
+        at(30.0, 8.0),
+        line(created(4, 0), created(5, 0)),
+        condition(G::Parallel {
+            line_a: created(3, 0),
+            line_b: created(6, 0),
+        }),
+    ];
+    for space in [SketchSpace::Planar, SketchSpace::Spatial] {
+        let (before, c) = drawn(space, Edge::Line, edits.clone());
+        let [end, on] = [4, 3].map(|edit: usize| SketchRef::Name(c[edit][0].clone()));
+        let onto = condition(G::PointOnCurve { point: end, curve: on });
+        let (after, _) = before.edit(&[onto]).expect("solves");
+        assert!(after.hinges(&before, Among::All).is_empty());
+        assert_eq!(after.hinges(&after, Among::All).len(), 1, "from now on they have");
+    }
+}
+
+#[test]
 fn an_edge_that_is_new_to_the_sketch_has_not_moved() {
     let edits = vec![
         at(15.0, 0.0),
@@ -530,5 +556,62 @@ fn an_edge_that_is_new_to_the_sketch_has_not_moved() {
     assert_eq!(hinges.len(), 1);
     for turning in Turning::ALL {
         assert!(after.turned(&before, &hinges, turning).is_none(), "{turning:?}");
+    }
+}
+
+/// Where the corner of a case is cut.
+#[derive(Clone, Copy, Debug)]
+enum CutAt {
+    /// At the end of the edge, which the first line runs on from.
+    Joint,
+    /// At the other end of that line.
+    FarEnd,
+}
+
+#[test]
+fn a_cut_corner_on_a_line_that_runs_on_turns_along_with_the_edge_however_far_it_goes() {
+    let chamfer = |corner: SketchRef| SketchEdit::Chamfer {
+        corner,
+        first: created(4, 0),
+        size: ChamferSize::Equal { distance: 2.0 },
+    };
+    let fillet = |corner: SketchRef| SketchEdit::Fillet { corner, radius: 2.0 };
+    let shifts = [(3.0, -8.0), (15.0, 2.0), (-40.0, 60.0), (300.0, -100.0)];
+    for edge_kind in [Edge::Line, Edge::Bent] {
+        for cut_at in [CutAt::Joint, CutAt::FarEnd] {
+            for cut in [&chamfer as &dyn Fn(SketchRef) -> SketchEdit, &fillet] {
+                let corner = match cut_at {
+                    CutAt::Joint => joint(),
+                    CutAt::FarEnd => created(1, 0),
+                };
+                let edits = vec![
+                    at(20.0, 0.0),
+                    at(6.0, 15.0),
+                    line(corner.clone(), created(2, 0)),
+                    line(joint(), created(1, 0)),
+                    condition(tangent(edge(), created(4, 0))),
+                    cut(corner),
+                ];
+                let (s, c) = drawn(SketchSpace::Planar, edge_kind, edits);
+                for (degrees, shift) in (0..24).flat_map(|k| shifts.map(|shift| (f64::from(k) * 15.0, shift))) {
+                    let motion = Transform::from_rotation(Vec3::Z, degrees.to_radians())
+                        .then(&Transform::from_translation(Vec3::new(shift.0, shift.1, 0.0)));
+                    let case = format!("{edge_kind:?}, {cut_at:?}, {:?}, {degrees}° and {shift:?}", c[6][0]);
+                    let moved = s
+                        .with_derived(&[taken(SketchSpace::Planar, edge_kind, &motion)], &Nowhere)
+                        .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                    let flipped = moved.hinges(&s, Among::All).iter().filter(|h| h.has_flipped).count();
+                    let overturned = moved.overturned_corners(&s).len();
+                    assert_eq!((flipped, overturned), (0, 0), "{case}");
+                    // Where the edge turns by more than a right angle and stays near, all of it goes along as drawn.
+                    if shift == shifts[1] && (105.0..=255.0).contains(&degrees) {
+                        for (id, p) in s.points().filter(|(id, _)| *id != s.origin()) {
+                            let (there, to) = (moved.point(id).position, motion.apply_point(p.position));
+                            assert!(there.dist(to) < ALIKE, "{case}: {:?} at {there:?}, not {to:?}", p.name);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
