@@ -201,8 +201,14 @@ describe('CONIC_TOOL', () => {
     ]);
     expect(tool.draft(pointer, TOOL_CONTEXT)).toBeNull();
     clicks.slice(2).forEach((each) => tool.handle(click(each), TOOL_CONTEXT));
-    expect(tool.preview(snap(4, 5)).segments).toEqual([]);
-    expect(tool.draft(snap(4, 5), TOOL_CONTEXT)).not.toBeNull();
+    // The tangents stay, wherever the pointer is: over the chord it sets no conic.
+    for (const place of [snap(4, 5), snap(5, -2)]) {
+      expect(tool.preview(place).segments).toEqual([
+        [start, apex],
+        [end, apex],
+      ]);
+      expect(tool.draft(place, TOOL_CONTEXT)).not.toBeNull();
+    }
   });
 
   it('drops its clicks on Escape and is left on the next', () => {

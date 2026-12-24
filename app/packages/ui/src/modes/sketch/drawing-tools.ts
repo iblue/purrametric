@@ -682,7 +682,8 @@ export const THREE_POINT_ARC_TOOL = shapeTool<readonly [Snap, Snap]>(
 /**
  * A conic from its start, its end, its apex, where the tangents at both ends meet, and a point that sets how full it is
  * (see `ShapeSpec`). As with an arc through three points a last point snapped to a point of the sketch gets
- * `PointOnCurve`, and the chord snaps like a line. While the apex is placed the tool draws the two tangents.
+ * `PointOnCurve`, and the chord snaps like a line. From the second click on the tool draws the two tangents, also where
+ * the pointer sets no conic: below the chord and beyond the apex.
  */
 export const CONIC_TOOL = shapeTool<readonly [Snap, Snap, Snap]>(
   'conic',
@@ -696,10 +697,12 @@ export const CONIC_TOOL = shapeTool<readonly [Snap, Snap, Snap]>(
     return batch;
   },
   {
-    preview: (clicks, cursor) =>
-      clicks.length === 2
-        ? { ...NO_PREVIEW, segments: clicks.map((end) => [end.position, cursor.position] as const) }
-        : rubberBand(clicks, cursor),
+    preview: (clicks, cursor) => {
+      const [start, end, apex = cursor] = clicks;
+      return start && end
+        ? { ...NO_PREVIEW, segments: [start, end].map(({ position }) => [position, apex.position] as const) }
+        : rubberBand(clicks, cursor);
+    },
     anchor: firstClick,
     lastSetsValue: true,
     lineFrom: chordFrom,
