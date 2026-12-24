@@ -18,8 +18,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::{Containment3, Convexity};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::run_out_opening;
 use pm_geometry::{
@@ -32,7 +32,7 @@ use pm_numerics::{
     part_bounds, same_parameter, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
+use pm_topology::{BodyId, BodyKind, BodyRef, EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
 
 use super::chord::refusal;
 use super::course::{Placed, Run, RunPlace, places_on};
@@ -2315,6 +2315,24 @@ pub(super) fn opens_within(edge: EdgeRef<'_>, t: f64, angle: f64) -> bool {
     smooth_across(edge, t, |opening| {
         compare_with_tolerance(opening, angle, ANGULAR_RESOLUTION) != Comparison::Greater
     })
+}
+
+/// Whether a blend works at `p`: in the material of `body` where it is `convex` and takes some away, in the air where it is
+/// concave and fills it. False on the boundary, where nothing is taken away or filled, and where a sheet does not tell its
+/// sides.
+///
+/// # Cost
+/// A classification against the body, which builds an index of its faces.
+pub(super) fn works_at(body: BodyRef<'_>, p: Vec3, convex: bool) -> bool {
+    let lies = match body.kind() {
+        BodyKind::Solid => Some(body.classify(p, None)),
+        BodyKind::Sheet => body.side(p, None),
+    };
+    match lies {
+        Some(Containment3::Inside) => convex,
+        Some(Containment3::Outside) => !convex,
+        Some(Containment3::OnFace(..)) | None => false,
+    }
 }
 
 /// The largest angle at which an edge goes on and a crease lies across a chain for [`ends_in_a_crease`], in radians: 30

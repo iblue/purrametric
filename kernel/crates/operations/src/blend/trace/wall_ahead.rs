@@ -10,40 +10,49 @@
 //! the chain. So a wall is seen as well where the search for a cap finds no way to build it: for want of a rim that goes
 //! on far enough, of a contact inside a Face, or of a cut.
 //!
-//! - **The chain goes on.** Where the next Edge between the supports leaves the Vertex along the chain, up to a kink of
-//!   [`GOES_ON`], the band ends there by the choice of its Edges, and no Face ends it ([`ChainEnd::goes_on`]).
-//! - **One wall.** A Face at the Vertex that has a rim on both supports closes the band where both contacts come to its
-//!   Surface and it cuts every section between both places ([`ChainEnd::wall_with_both_rims`]). Beyond the Vertex a
-//!   contact comes to the Face itself, across that rim. Before the Vertex the Face counts beyond its rim as well, as far
-//!   as the middle of the last Edge: the blend works between its contacts up to the section through the Vertex, and
-//!   before that section only as far as the walls and what continues them allow.
-//! - **Several walls.** Where each contact has left its supports for good, the Faces there close the band if the boundary
-//!   of the supports leads from the Vertex to both places without coming to an Edge between them, and if the Body cuts
-//!   every section between both places. Where they leave in one section, the Faces beyond close it if both contacts go
-//!   through them ([`ChainEnd::walls_between_exits`]).
+//! - **The chain goes on.** Where the next Edge between the supports leaves the Vertex along the chain, up to
+//!   [`WIDE_KINK`], the largest kink over which a chain goes on along the next Edge by any choice of the propagation, the
+//!   band ends there by the choice of its Edges, and no Face ends it ([`ChainEnd::goes_on`]).
+//! - **One wall.** A Face at the Vertex that has a rim there on the supports of both sides, or on what continues them,
+//!   ends the band where both contacts come to it or to the Faces it goes on into over smooth Edges
+//!   ([`ChainEnd::is_ended_by_wall`]). Beyond the Vertex a contact comes to such a Face itself, across its rim. Before the
+//!   Vertex the Surface of the Face at the Vertex counts beyond its rim as well, as far as the middle of the last Edge:
+//!   the blend works between its contacts up to the section through the Vertex, and before that section only as far as
+//!   the walls and what continues them allow.
+//! - **Several walls.** Where both contacts have left their supports for good and nothing of a section lies in the
+//!   material any more, or outside of it for a concave blend, the Faces around it end the band together
+//!   ([`ChainEnd::is_ended_by_faces`]). They count as they are, without what continues them: a band that runs on in the
+//!   material below two of them is open. The boundary of the supports has to lead from the Vertex to both places without
+//!   coming to an Edge between them: beyond such an Edge these Faces end another stretch of the blended line.
 //! - **The band ends by itself.** Where a contact never leaves its supports, or no section stands beyond some place before
 //!   both have left them, the ball comes to no wall that both contacts reach.
+//!
+//! **What runs along the band does not end it.** From the first place on where a contact comes to a wall, what is left of
+//! the sections tells how the wall crosses the band ([`ChainEnd::follow`]). One wall may come to the other contact as
+//! slowly as it likes, e.g. a bore a little beside a pin; it ends the band as long as it comes nearer. A contact that
+//! turns back from it for more than a width of the band has passed it by. Where several walls end the band together,
+//! each of them has to cross it: a Face that takes less from it than a wall at [`WIDE_KINK`], over more than a width of
+//! the band in all, leaves a narrower ridge beside itself, e.g. where a rib grows out of a support or where only one
+//! support goes on beyond a ledge, and what ends that ridge ends another Edge.
 //!
 //! Not asked here: the flat Face of a corner ([`FlatEnd`]), which stands where the ball rests between the Faces of the
 //! corner and is decided by them; the section that two blends share ([`FreeClosure`]), at which no Face is made; and an
 //! end closed by a wall in whose Surface the section lies ([`CapSection`]) or that grows over the end (`grows` of a
 //! [`SectionEnd`]), for which the search has found the wall itself.
 
+use std::cell::OnceCell;
 use std::collections::VecDeque;
 
+use super::super::WIDE_KINK;
+use super::super::definition::works_at;
 use super::*;
 use pm_geometric_algorithms::{CurveSurfacePoint, SectionCurve, SectionStep, SectionWalk, WalkDirection};
+use pm_numerics::tan;
 
-/// Into how many equal parts the way between the two places where the contacts end is divided, to ask at every division
-/// whether the band is cut there. A choice, not a tolerance: every division costs the cuts of one section with the
-/// Faces near it, and an opening between those Faces that is shorter than a part can be missed.
-const PARTS_BETWEEN: usize = 32;
-
-/// The largest kink at which a chain goes on at its end, in radians: two degrees, between the chain and the next Edge as
-/// well as across an Edge between a support and the Face that goes on from it. A Face that turns by more is a wall
-/// across the chain, whose Surface comes to the other contact within thirty widths. A choice between both that nothing in
-/// the shape makes.
-const GOES_ON: f64 = std::f64::consts::PI / 90.0;
+/// At how many places over a length of its width a band is asked how much of it is left. A choice, not a tolerance: every
+/// place costs the cuts of one section with the Faces near it, and an opening between those Faces that is shorter than the
+/// way from one place to the next can be missed.
+const PLACES_PER_WIDTH: f64 = 8.0;
 
 /// The question stays open: a cut with the Body failed, or no cross section stands at the end of the chain.
 struct Untold;
@@ -63,6 +72,31 @@ struct Exit {
     over: Vec<EdgeId>,
 }
 
+/// Where a contact stands at the end of a chain.
+enum AtEnd {
+    /// On this Face or its boundary: its support on the last Edge, or the Face onto which it has gone on from there since,
+    /// over an Edge that is smooth for the ball.
+    On(FaceId),
+    /// Beside its supports, which it has left there.
+    Beside(Exit),
+}
+
+/// What may end a band.
+enum Barrier {
+    Wall(Wall),
+    /// The Faces of the Body as they are, together.
+    Faces,
+}
+
+/// A Face at the Vertex that may end a band alone.
+struct Wall {
+    face: FaceId,
+    /// Where its Surface counts before the Vertex: beyond its rims as far as the band reaches there.
+    region: Box2,
+    /// The Face with those it goes on into over smooth Edges, one after the other.
+    faces: Vec<FaceId>,
+}
+
 /// The part of a step of the ball over which its supports hold.
 struct Rolled {
     step: SectionStep,
@@ -73,8 +107,12 @@ struct Rolled {
 /// A section of the band between its contacts.
 struct BandSection {
     curve: SectionCurve,
+    /// The parameters of the contacts on the curve, left and right.
+    places: [f64; 2],
     supports: [FaceId; 2],
     tolerance: f64,
+    /// Its length along the curve.
+    length: f64,
     /// The box around it in space.
     space: Box3,
 }
@@ -97,7 +135,7 @@ struct Rolling {
 ///
 /// Invariant: `strips` hold the supports of every piece in `pieces` and of every part in `rolled`, which follow each other
 /// without a gap from the station `at` inwards and outwards; `far` is the greatest distance of the Vertex from a corner of
-/// the box of an Edge of the strips. Established by [`ChainEnd::of`], and kept by [`ChainEnd::next_exit`].
+/// the box of an Edge of the strips. Established by [`ChainEnd::of`], and kept by [`ChainEnd::roll`].
 struct ChainEnd<'a> {
     edge: EdgeRef<'a>,
     v: VertexId,
@@ -112,6 +150,8 @@ struct ChainEnd<'a> {
     at: f64,
     /// The Lanes of the last Edge on both sides of the blend.
     lanes: [LaneRef<'a>; 2],
+    /// Per side the Face on which its contact stands at the end, or stood last before it.
+    stands: [FaceId; 2],
     /// Per side the Faces the strip lies on, along the last Edge and beyond its end.
     strips: [Vec<FaceId>; 2],
     far: f64,
@@ -121,6 +161,8 @@ struct ChainEnd<'a> {
     pieces: Vec<(&'a TracedPiece, Range)>,
     /// The way of the ball beyond the end, from there outwards.
     rolled: Vec<Rolled>,
+    /// The Faces of the Body with their boxes, once a section is cut with them.
+    faces: OnceCell<Vec<(FaceId, Box3)>>,
 }
 
 /// How a contact that leaves its Face in this direction crosses the boundary along its parameter.
@@ -228,36 +270,51 @@ fn strip_of(traced: &[TracedPiece], edge: EdgeId, side: usize) -> Vec<FaceId> {
 }
 
 impl BandSection {
-    /// Whether the Surface of `face`, over `region`, cuts the section between its contacts, or holds the middle of it with
-    /// what lies around. A Surface that only touches the section, or that holds a contact and nothing else of it, does
-    /// not. `within`: only where the Face itself holds the place.
+    /// The middle of the section, on its curve.
+    fn middle(&self) -> Vec3 {
+        self.curve.curve.eval(self.curve.range.middle())
+    }
+
+    /// The length along the section of a way in the parameter of its curve.
+    fn length_of(&self, way: f64) -> f64 {
+        self.length * way / (self.curve.range.hi() - self.curve.range.lo())
+    }
+
+    /// The length along the section from its contact of `side` to the nearest place where the Surface of `face` crosses it
+    /// over `region`, or where it begins to lie in that Surface; `within`: only where the Face itself holds the place.
+    /// None without such a place.
     ///
     /// # Errors
     /// Those of the intersection.
     ///
     /// # Cost
     /// The cut of the curve of the section with the Surface, and `within` a classification per place.
-    fn is_cut_by(&self, face: FaceRef<'_>, region: Box2, within: bool) -> Result<bool, IntersectionError> {
+    fn length_up_to(
+        &self,
+        (face, region, within): (FaceRef<'_>, Box2, bool),
+        side: usize,
+    ) -> Result<Option<f64>, IntersectionError> {
         let range = self.curve.range;
         let cut = self
             .curve
             .curve
             .intersect_surface(face.surface(), range.lo(), range.hi(), region, self.tolerance)?;
         let holds = |uv: Vec2| !within || face.classify(uv) != Containment::Outside;
-        let at_contact = |p: Vec3| {
-            let contacts = &self.curve.contacts;
-            contacts.iter().any(|contact| contact.coincides(p, self.tolerance))
-        };
         let crossed = cut
             .points
             .iter()
-            .any(|p| p.contact == Contact::Transversal && !at_contact(p.position) && holds(p.uv));
-        let middle = range.middle();
-        let lies_in = cut
+            .filter(|p| p.contact == Contact::Transversal && holds(p.uv))
+            .map(|p| p.t);
+        let ends = cut
             .sections
             .iter()
-            .any(|s| Range::new(s.t0, s.t1).holds(middle) == Placement::Within && holds(s.pcurve.eval(middle)));
-        Ok(crossed || lies_in)
+            .flat_map(|s| [s.t0, s.t1].into_iter().filter(|&t| holds(s.pcurve.eval(t))));
+        let nearest = smallest_exact(
+            crossed.chain(ends).map(|t| (t - self.places[side]).abs()),
+            f64::INFINITY,
+            "ways along one curve, the shortest of which bounds what is left of it; a tie changes nothing",
+        );
+        Ok(nearest.is_finite().then(|| self.length_of(nearest)))
     }
 }
 
@@ -335,11 +392,13 @@ impl<'a> ChainEnd<'a> {
             direction,
             at,
             lanes: support_lanes(edge, piece.convex),
+            stands: piece.supports,
             strips: [Vec::new(), Vec::new()],
             far: 0.0,
             exits: [None, None],
             pieces,
             rolled: Vec::new(),
+            faces: OnceCell::new(),
         };
         for side in 0..2 {
             for face in strip_of(traced, piece.edge, side) {
@@ -366,44 +425,84 @@ impl<'a> ChainEnd<'a> {
         );
     }
 
-    /// Whether the chain goes on at its Vertex: an Edge leaves it along the chain between two Faces of the strips, or of
-    /// those they go on into there, that open by more than a slight crease ([`GOES_ON`]).
+    /// `faces` with those they go on into at the Vertex, from one to the next over the Edges there that `passes`.
     ///
     /// # Cost
-    /// The directions of the Edges at the Vertex.
+    /// `passes` once per Edge at the Vertex.
+    fn fan(
+        &self,
+        faces: impl IntoIterator<Item = FaceId>,
+        passes: impl Fn(EdgeRef<'_>, f64) -> bool,
+    ) -> BTreeSet<FaceId> {
+        let edges = self.edge.world().vertex(self.v).edges();
+        let passed: Vec<EdgeRef<'_>> = edges
+            .filter(|x| x.id() != self.edge.id() && passes(*x, x.leaving(self.v).0))
+            .collect();
+        let mut fan: BTreeSet<FaceId> = faces.into_iter().collect();
+        loop {
+            let known = fan.len();
+            for x in &passed {
+                if x.faces().any(|f| fan.contains(&f.id())) {
+                    fan.extend(x.faces().map(|f| f.id()));
+                }
+            }
+            if fan.len() == known {
+                return fan;
+            }
+        }
+    }
+
+    /// Whether the chain goes on at its Vertex: an Edge leaves it along the chain between two Faces of the strips, or of
+    /// those they go on into there, with no kink and over no crease that opens by more than [`WIDE_KINK`].
+    ///
+    /// # Cost
+    /// The directions and openings of the Edges at the Vertex.
     fn goes_on(&self) -> bool {
-        let vertex = self.edge.world().vertex(self.v);
         let Some(into) = self.edge.direction_at(self.v).1 else {
             return false;
         };
-        let slight = |x: EdgeRef<'_>| {
-            let at = x.leaving(self.v).0;
-            smooth_for_ball(x, at, self.radius) || opens_within(x, at, GOES_ON)
-        };
-        let mut near: BTreeSet<FaceId> = self.strips.iter().flatten().copied().collect();
-        loop {
-            let known = near.len();
-            for x in vertex.edges().filter(|x| slight(*x)) {
-                if x.faces().any(|f| near.contains(&f.id())) {
-                    near.extend(x.faces().map(|f| f.id()));
-                }
-            }
-            if near.len() == known {
-                break;
-            }
-        }
+        let slight = |x: EdgeRef<'_>, t: f64| smooth_for_ball(x, t, self.radius) || opens_within(x, t, WIDE_KINK);
+        let near = self.fan(self.strips.iter().flatten().copied(), slight);
+        let vertex = self.edge.world().vertex(self.v);
         vertex
             .edges()
-            .filter(|x| x.id() != self.edge.id() && x.lanes().count() == 2 && !slight(*x))
-            .filter(|x| x.faces().all(|f| near.contains(&f.id())))
+            .filter(|x| x.id() != self.edge.id() && x.lanes().count() == 2)
+            .filter(|x| !slight(*x, x.leaving(self.v).0) && x.faces().all(|f| near.contains(&f.id())))
             .filter_map(|x| x.direction_at(self.v).1)
-            .any(|out| {
-                compare_exact(
-                    out.angle(-into),
-                    GOES_ON,
-                    "a choice of which Edge counts as the next one, far from any tolerance of a direction",
-                ) == Ordering::Less
-            })
+            .any(|out| compare_with_tolerance(out.angle(-into), WIDE_KINK, ANGULAR_RESOLUTION) != Comparison::Greater)
+    }
+
+    /// Whether `to` lies farther on the way of the ball than `from`.
+    fn is_ahead(&self, from: f64, to: f64) -> bool {
+        compare_exact(
+            self.direction.way(from, to),
+            0.0,
+            "the way between two places of one band, at the end of which nothing is left to go",
+        ) == Ordering::Greater
+    }
+
+    /// The place on the way of the ball as far as the band has been followed.
+    fn rolled_to(&self) -> f64 {
+        self.rolled.last().map_or(self.at, |part| {
+            self.direction.ordered([part.range.lo(), part.range.hi()])[1]
+        })
+    }
+
+    /// The next of the [`PLACES_PER_WIDTH`] on the way of the ball after `place`: on the last Edge by its length there,
+    /// and at most at its end.
+    ///
+    /// # Cost
+    /// A derivative of the curve of the Edge.
+    fn next_place(&self, place: f64) -> f64 {
+        let step = self.width / PLACES_PER_WIDTH;
+        if !self.is_ahead(place, self.at) {
+            return self.direction.on(place, step);
+        }
+        let speed = self.edge.curve().derivative(place).length();
+        parameter_step(step, speed)
+            .map(|step| self.direction.on(place, step))
+            .filter(|&next| self.is_ahead(next, self.at))
+            .unwrap_or(self.at)
     }
 
     /// The part of the way of the ball beyond the end that holds `u`.
@@ -425,73 +524,50 @@ impl<'a> ChainEnd<'a> {
     /// # Cost
     /// O(parts) and a few evaluations.
     fn section(&self, u: f64) -> Option<BandSection> {
-        let (curve, supports, tolerance) = if let Some(piece) = self.piece_at(u) {
+        let (curve, places, supports, tolerance) = if let Some(piece) = self.piece_at(u) {
             let tol = [0, 1].map(|side| piece.contact_tolerance(side));
+            let places = [0, 1].map(|side| piece.rim_place(side, u));
             let curve = SectionCurve {
                 curve: piece.blended.cross_curve(u),
-                range: Range::spanning(piece.rim_place(0, u), piece.rim_place(1, u)),
+                range: Range::spanning(places[0], places[1]),
                 contacts: [0, 1].map(|side| piece.contact_point(side, u)),
             };
-            (curve, piece.supports, larger_tolerance(tol[0], tol[1]))
+            (curve, places, piece.supports, larger_tolerance(tol[0], tol[1]))
         } else {
             let part = self.rolled_at(u)?;
-            (part.step.section(u)?, part.supports, part.step.tolerance())
+            let curve = part.step.section(u)?;
+            let (left, right) = curve.range.ends();
+            (curve, [left, right], part.supports, part.step.tolerance())
         };
-        let space = curve.curve.bounding_box(curve.range.lo(), curve.range.hi());
+        let range = curve.range;
         Some(BandSection {
-            curve,
+            places,
             supports,
             tolerance,
-            space,
+            // An arc of a ball and a chord have one speed all along.
+            length: curve.curve.derivative(range.middle()).length() * (range.hi() - range.lo()),
+            space: curve.curve.bounding_box(range.lo(), range.hi()),
+            curve,
         })
     }
 
-    /// The sections strictly between `a` and `b`, at the divisions of [`PARTS_BETWEEN`] equal parts; none where one of
-    /// them does not stand.
-    ///
-    /// # Cost
-    /// That of [`Self::section`] per division.
-    fn sections_between(&self, a: f64, b: f64) -> Option<Vec<BandSection>> {
-        let way = Range::spanning(a, b);
-        part_bounds(way.lo(), way.hi(), PARTS_BETWEEN)
-            .skip(1)
-            .take(PARTS_BETWEEN - 1)
-            .map(|u| self.section(u))
-            .collect()
-    }
-
-    /// Whether the sections at `a` and `b` count as one: the ways of the contacts between them are no longer than as many
-    /// tolerances as [`PARTS_BETWEEN`] has parts, so that a Face that comes to a contact at the one of them lies within the
-    /// tolerance of that contact at the next division still, where a cut would not be told from the contact.
-    ///
-    /// # Cost
-    /// That of [`Self::section`] twice.
-    fn are_one_section(&self, a: f64, b: f64) -> bool {
-        if same_parameter(a, b) {
-            return true;
-        }
-        let (Some(at_a), Some(at_b)) = (self.section(a), self.section(b)) else {
-            return false;
-        };
-        let near = PARTS_BETWEEN as f64 * (at_a.tolerance + at_b.tolerance);
-        (0..2).all(|side| at_a.curve.contacts[side].coincides(at_b.curve.contacts[side], near))
-    }
-
-    /// Where the contact of `side` has left its support before the end of the chain, if it does not lie on it there: the
-    /// last such place on the near half of the last Edge, or the inner end of that half where it lies beside it all along.
+    /// Where the contact of `side` stands at the end of the chain. Beside its supports: since the last place on the near
+    /// half of the last Edge where it left them, or since the inner end of that half where it lies beside them all along.
     ///
     /// # Errors
     /// Those of [`FaceAlgorithmsFaceRef::crossings`].
     ///
     /// # Cost
     /// The crossings of the contact with the boundary of its supports over the near half of the Edge at most.
-    fn left_before_end(&self, side: usize) -> Result<Option<Exit>, IntersectionError> {
-        // Seen from the end inwards.
-        let mut left: Option<Exit> = None;
+    fn at_end(&self, side: usize) -> Result<AtEnd, IntersectionError> {
+        let world = self.edge.world();
+        // Seen from the end inwards, with the inner end of the pieces beside whose support it lies.
+        let mut beside: Option<Exit> = None;
+        let stands = |beside: Option<Exit>| beside.map_or(AtEnd::On(self.stands[side]), AtEnd::Beside);
         for (piece, range) in &self.pieces {
             let [inner, outer] = self.direction.ordered([range.lo(), range.hi()]);
             if let Some(cliff) = piece.rolls_on[side] {
-                left = Some(Exit {
+                beside = Some(Exit {
                     station: inner,
                     over: vec![cliff],
                 });
@@ -499,9 +575,9 @@ impl<'a> ChainEnd<'a> {
             }
             // A pole: the contact stands still on its support.
             let Some(contact) = &piece.contacts[side] else {
-                return Ok(left);
+                return Ok(stands(beside));
             };
-            let face = self.edge.world().face(piece.supports[side]);
+            let face = world.face(piece.supports[side]);
             let mut hits = face.crossings(
                 &contact.curve,
                 &contact.on_support,
@@ -524,28 +600,33 @@ impl<'a> ChainEnd<'a> {
                 !at_the_end
             });
             if same_parameter(from, inner) {
-                return Ok(left);
+                return Ok(stands(beside));
             }
             let next = hits.first().map_or(inner, |hit| bounds(hit)[1]);
             if face.classify(contact.on_support.eval((from + next) / 2.0)) != Containment::Outside {
-                return Ok(left);
+                return Ok(stands(beside));
             }
             if let Some(hit) = hits.iter().find(|hit| hit.kind == leaving(self.direction)) {
-                return Ok(Some(Exit {
-                    station: bounds(hit)[1],
-                    over: edges_crossed(face, hit),
-                }));
+                let onto = self.next_support(piece.contact_on(side), piece.supports[1 - side], hit);
+                return Ok(match onto {
+                    Some((face, _)) if beside.is_none() => AtEnd::On(face),
+                    Some(_) | None => AtEnd::Beside(Exit {
+                        station: bounds(hit)[1],
+                        over: edges_crossed(face, hit),
+                    }),
+                });
             }
-            left = Some(Exit {
+            beside = Some(Exit {
                 station: inner,
                 over: Vec::new(),
             });
         }
         // It left farther inwards.
-        Ok(left.map(|exit| Exit {
+        let station = |exit: Exit| Exit {
             over: Vec::new(),
             ..exit
-        }))
+        };
+        Ok(stands(beside.map(station)))
     }
 
     /// How far a contact can go on the Faces of the strips: once around the largest circle that reaches from the Vertex
@@ -557,7 +638,7 @@ impl<'a> ChainEnd<'a> {
     /// The ball at the end of the chain, ready to roll on beyond it.
     ///
     /// # Errors
-    /// [`Untold`] where no cross section stands there on the Surfaces of both supports.
+    /// [`Untold`] where no cross section stands there on the Surfaces of the Faces on which both contacts stand.
     ///
     /// # Cost
     /// The first cross section of a [`SectionWalk`].
@@ -566,21 +647,24 @@ impl<'a> ChainEnd<'a> {
         let (piece, _) = self.pieces.first().expect("the chain has a piece at its end");
         let mut places = piece.blended.start_places(self.at).ok_or(Untold)?;
         for (side, place) in places.iter_mut().enumerate() {
-            // A ball that rolls along an Edge of its support stands on the Surface of that support beside it.
+            let at = piece.contact_point(side, self.at);
             if let Some(cliff) = piece.rolls_on[side] {
+                // A ball that rolls along an Edge of its support stands on the Surface of that support beside it.
                 let cliff = world.edge(cliff);
-                let at = piece.contact_point(side, self.at);
                 let (t, _) = cliff.curve().project(at, cliff.t0(), cliff.t1());
                 *place = cliff.lane_in(piece.supports[side]).ok_or(Untold)?.pcurve().eval(t);
+            } else if self.stands[side] != piece.supports[side] {
+                let face = world.face(self.stands[side]);
+                (*place, _) = face.surface().project(at, face.uv_box());
             }
         }
         let on_edge = (self.edge.curve(), Range::new(self.edge.t0(), self.edge.t1()));
         let section = chain.section_along(self.edge.id());
-        let supports = piece.supports.map(|face| self.support(face));
+        let supports = self.stands.map(|face| self.support(face));
         let walk = SectionWalk::new(supports, &section, on_edge, self.direction, places).map_err(|_| Untold)?;
         Ok(Rolling {
             walk,
-            supports: piece.supports,
+            supports: self.stands,
             station: self.at,
             at_boundary: [true; 2],
             came_from: [Vec::new(), Vec::new()],
@@ -594,36 +678,30 @@ impl<'a> ChainEnd<'a> {
         BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), self.convex))
     }
 
-    /// Rolls the `ball` on to the next place where a contact that is still on its supports leaves them for good, and
-    /// enters it as the exit of that side; false where the band ends before: it comes to no such place on the whole way
-    /// round the supports ([`Self::reach`]), no cross section stands any more, or the ball does not fit into a round of a
-    /// support, so that its contact would go back there to the Face it comes from.
+    /// Rolls the `ball` on by one go of its walk, or to the next place where a contact that is still on its supports
+    /// leaves them for good, which is entered as the exit of that side. False where the band ends before: it has come the
+    /// whole way round the supports ([`Self::reach`]), no cross section stands any more, or the ball does not fit into a
+    /// round of a support, so that its contact would go back there to the Face it comes from.
     ///
     /// # Errors
     /// Those of [`FaceAlgorithmsFaceRef::crossings`].
     ///
     /// # Cost
-    /// The steps of the walk up to there, with the crossings of both contacts with the boundary of their supports per
-    /// step.
-    fn next_exit(&mut self, ball: &mut Rolling) -> Result<bool, IntersectionError> {
+    /// The steps of the walk up to there, with the crossings of the contacts that are still on their supports with the
+    /// boundary of these per step.
+    fn roll(&mut self, ball: &mut Rolling) -> Result<bool, IntersectionError> {
         let world = self.edge.world();
-        loop {
-            let Some(step) = ball.ahead.pop_front() else {
-                let limit = self.direction.on(self.at, self.reach());
-                let rest = compare_exact(
-                    self.direction.way(ball.station, limit),
-                    0.0,
-                    "the way left up to the limit of the walk",
-                );
-                if rest != Ordering::Greater || same_parameter(ball.station, limit) {
-                    return Ok(false);
-                }
-                let Ok(steps) = ball.walk.advance(limit) else {
-                    return Ok(false);
-                };
-                ball.ahead = steps.into();
-                continue;
+        if ball.ahead.is_empty() {
+            let limit = self.direction.on(self.at, self.reach());
+            if !self.is_ahead(ball.station, limit) || same_parameter(ball.station, limit) {
+                return Ok(false);
+            }
+            let Ok(steps) = ball.walk.advance(limit) else {
+                return Ok(false);
             };
+            ball.ahead = steps.into();
+        }
+        while let Some(step) = ball.ahead.pop_front() {
             let from = ball.station;
             let [_, to] = self.direction.ordered([step.range().lo(), step.range().hi()]);
             let mut first: Option<(usize, Crossing)> = None;
@@ -670,9 +748,16 @@ impl<'a> ChainEnd<'a> {
             };
             ball.at_boundary = [true; 2];
             let support = ball.supports[side];
-            match self.next_support(&step, (side, support), &hit) {
+            let contact = step.contact(side).expect("a contact that crosses a boundary has a way");
+            let contact = ContactOn {
+                support,
+                curve: &contact.curve,
+                range: (step.range().lo(), step.range().hi()),
+                width: self.width,
+            };
+            match self.next_support(contact, ball.supports[1 - side], &hit) {
                 Some((face, _)) if ball.came_from[side].contains(&face) => return Ok(false),
-                Some((face, place)) if face != ball.supports[1 - side] => {
+                Some((face, place)) => {
                     if ball
                         .walk
                         .onto((&step, station), side, (self.support(face), place))
@@ -685,7 +770,7 @@ impl<'a> ChainEnd<'a> {
                     ball.ahead.clear();
                     self.goes_onto(side, face);
                 }
-                _ => {
+                None => {
                     self.exits[side] = Some(Exit {
                         station,
                         over: edges_crossed(world.face(support), &hit),
@@ -697,28 +782,20 @@ impl<'a> ChainEnd<'a> {
                 }
             }
         }
+        Ok(true)
     }
 
-    /// The Face onto which the contact of `side` goes on across `hit`, where it leaves `support` on `step`, with the
-    /// place there: across Edges that are smooth for the ball ([`smooth_for_ball`]).
+    /// The Face onto which the `contact` of `side` goes on across `hit`, where it leaves its support, with the place
+    /// there: across Edges that are smooth for the ball ([`smooth_for_ball`]). None where that is the support `other` of
+    /// the other side.
     ///
     /// # Cost
     /// That of [`ContactOn::goes_on_to`].
-    fn next_support(
-        &self,
-        step: &SectionStep,
-        (side, support): (usize, FaceId),
-        hit: &Crossing,
-    ) -> Option<(FaceId, Vec2)> {
-        let contact = ContactOn {
-            support,
-            curve: &step.contact(side)?.curve,
-            range: (step.range().lo(), step.range().hi()),
-            width: self.width,
-        };
-        contact.goes_on_to(self.edge.world(), hit, hit.lanes.first()?.lane_t0, |edge, t| {
-            smooth_for_ball(edge, t, self.radius)
-        })
+    fn next_support(&self, contact: ContactOn<'_>, other: FaceId, hit: &Crossing) -> Option<(FaceId, Vec2)> {
+        let smooth = |edge: EdgeRef<'_>, t: f64| smooth_for_ball(edge, t, self.radius);
+        contact
+            .goes_on_to(self.edge.world(), hit, hit.lanes.first()?.lane_t0, smooth)
+            .filter(|&(face, _)| face != other)
     }
 
     /// Where the contact of `side` crosses the Surface of `wall` over `region` on the near half of the last Edge, the
@@ -736,20 +813,13 @@ impl<'a> ChainEnd<'a> {
         (wall, region): (FaceRef<'_>, Box2),
     ) -> Result<Option<f64>, IntersectionError> {
         let left = self.exits[side].as_ref().map(|exit| exit.station);
-        let ahead = |from: f64, to: f64| {
-            compare_exact(
-                self.direction.way(from, to),
-                0.0,
-                "the way between two places on one Edge, where a contact left its support and where a piece ends",
-            ) == Ordering::Greater
-        };
         for (piece, range) in &self.pieces {
             let (Some(contact), None) = (&piece.contacts[side], piece.rolls_on[side]) else {
                 continue;
             };
             let [inner, end] = self.direction.ordered([range.lo(), range.hi()]);
-            let outer = left.filter(|&left| ahead(left, end)).unwrap_or(end);
-            if !ahead(inner, outer) || same_parameter(inner, outer) {
+            let outer = left.filter(|&left| self.is_ahead(left, end)).unwrap_or(end);
+            if !self.is_ahead(inner, outer) || same_parameter(inner, outer) {
                 continue;
             }
             let way = Range::spanning(inner, outer);
@@ -778,175 +848,330 @@ impl<'a> ChainEnd<'a> {
         Ok(None)
     }
 
-    /// The Face at the Vertex that closes the band alone, as far as the ball has rolled: it has a rim there on the strips
-    /// of both sides, both contacts come to it, and its Surface cuts the band everywhere between.
-    ///
-    /// # Errors
-    /// Those of the intersections.
+    /// What may end the band: each Face at the Vertex that has a rim there on the strips of both sides, or on what
+    /// continues them there over smooth Edges, and the Faces of the Body together.
     ///
     /// # Cost
-    /// Per such Face the cuts of both contacts with its Surface, and of the sections between.
-    fn wall_with_both_rims(&self) -> Result<Option<FaceId>, IntersectionError> {
+    /// O(Faces · Edges at the Vertex), and per such Face that of [`Self::wall_of`].
+    fn barriers(&self) -> Vec<Barrier> {
+        let vertex = self.edge.world().vertex(self.v);
+        let smooth = |x: EdgeRef<'_>, t: f64| smooth_for_ball(x, t, self.radius);
+        let fans = [0, 1].map(|side| self.fan(self.strips[side].iter().copied(), smooth));
+        let is_wall = |id: &FaceId| {
+            let has_rim_on = |fan: &BTreeSet<FaceId>| {
+                let mut edges = vertex.edges();
+                edges.any(|x| x.faces().any(|f| f.id() == *id) && x.faces().any(|f| fan.contains(&f.id())))
+            };
+            !fans.iter().any(|fan| fan.contains(id)) && fans.iter().all(has_rim_on)
+        };
+        let faces: BTreeSet<FaceId> = vertex.faces().map(|f| f.id()).collect();
+        let walls = faces.into_iter().filter(is_wall);
+        let walls = walls.map(|face| Barrier::Wall(self.wall_of(face, &fans)));
+        walls.chain([Barrier::Faces]).collect()
+    }
+
+    /// The Face `id` at the Vertex as a wall, without the Faces of the `fans` of both supports there.
+    ///
+    /// # Cost
+    /// O(Edges of the Faces it goes on into over smooth Edges).
+    fn wall_of(&self, id: FaceId, fans: &[BTreeSet<FaceId>; 2]) -> Wall {
         let world = self.edge.world();
-        let vertex = world.vertex(self.v);
+        let face = world.face(id);
         let (piece, range) = self.pieces.last().expect("the chain has a piece at its end");
         let [inner, _] = self.direction.ordered([range.lo(), range.hi()]);
-        let reach = vertex.point().dist(piece.contact_point(0, inner)) + self.radius;
-        let faces: BTreeSet<FaceId> = vertex.faces().map(|f| f.id()).collect();
-        'walls: for id in faces {
-            let bounds = |x: EdgeRef<'_>| x.faces().any(|f| f.id() == id);
-            let has_rim_on = |strip: &Vec<FaceId>| {
-                let mut edges = vertex.edges();
-                edges.any(|x| bounds(x) && x.faces().any(|f| strip.contains(&f.id())))
+        let reach = world.vertex(self.v).point().dist(piece.contact_point(0, inner)) + self.radius;
+        let mut faces = vec![id];
+        let mut known: BTreeSet<FaceId> = fans.iter().flatten().copied().collect();
+        known.insert(id);
+        let mut next = 0;
+        while let Some(&from) = faces.get(next) {
+            next += 1;
+            for x in world.face(from).edges().filter(|x| x.is_smooth()) {
+                faces.extend(x.faces().map(|f| f.id()).filter(|&f| known.insert(f)));
+            }
+        }
+        Wall {
+            face: id,
+            region: face.surface().grown_range(face.uv_box(), reach),
+            faces,
+        }
+    }
+
+    /// How the band goes on from the place `from`, where the first contact comes to a barrier and the whole section
+    /// stands, as far as `to`: true where nothing of it is left somewhere on the way, false where the barrier does not
+    /// end it, none where that is still open at `to`. `rest` tells how much of a section is left, as a length along it;
+    /// where it finds no place at which the barrier crosses a section, the band is open there.
+    ///
+    /// The barrier has to take more and more from the band, by more than `least` on its way along it, a length over a
+    /// length. Where it takes no more than that over more than one width of the band in all, it does not end it.
+    ///
+    /// # Errors
+    /// Those of `rest`.
+    ///
+    /// # Cost
+    /// `rest` at [`PLACES_PER_WIDTH`] places per width of the band, as far as `to`; with a `least` above 0 over at most
+    /// 1 + 1 / `least` widths.
+    fn follow(
+        &self,
+        (from, to): (f64, f64),
+        least: f64,
+        rest: impl Fn(&BandSection) -> Result<Option<f64>, IntersectionError>,
+    ) -> Result<Option<bool>, IntersectionError> {
+        let Some(first) = self.section(from) else {
+            return Ok(Some(false));
+        };
+        let mut last = (first.middle(), first.length);
+        let mut along = 0.0;
+        let mut place = self.next_place(from);
+        while self.is_ahead(place, to) {
+            let Some(section) = self.section(place) else {
+                return Ok(Some(false));
             };
-            if self.strips.iter().any(|strip| strip.contains(&id)) || !self.strips.iter().all(has_rim_on) {
-                continue;
-            }
-            let wall = world.face(id);
-            let region = wall.surface().grown_range(wall.uv_box(), reach);
-            let mut places = [self.at; 2];
-            for (side, place) in places.iter_mut().enumerate() {
-                let over_its_rim = |exit: &&Exit| exit.over.iter().any(|&x| bounds(world.edge(x)));
-                let found = match self.exits[side].as_ref().filter(over_its_rim) {
-                    Some(exit) => Some(exit.station),
-                    None => self.crosses_before_end(side, (wall, region))?,
-                };
-                let Some(found) = found else {
-                    continue 'walls;
-                };
-                *place = found;
-            }
-            if self.are_one_section(places[0], places[1]) {
-                return Ok(Some(id));
-            }
-            let Some(sections) = self.sections_between(places[0], places[1]) else {
-                continue;
+            let Some(left) = rest(&section)? else {
+                return Ok(Some(false));
             };
-            let mut closed = true;
-            for section in &sections {
-                closed = closed && section.is_cut_by(wall, region, false)?;
+            if classify(left, section.tolerance) != Comparison::Greater {
+                return Ok(Some(true));
             }
-            if closed {
-                return Ok(Some(id));
+            let middle = section.middle();
+            let way = middle.dist(last.0);
+            match compare_with_tolerance(last.1 - left, least * way, section.tolerance) {
+                Comparison::Greater => {}
+                Comparison::Less | Comparison::Within => along += way,
             }
+            let runs_along = compare_exact(
+                along,
+                self.width,
+                "a choice of what counts as a ridge of its own, far from the tolerance of either length",
+            );
+            if runs_along == Ordering::Greater {
+                return Ok(Some(false));
+            }
+            last = (middle, left);
+            place = self.next_place(place);
         }
         Ok(None)
     }
 
-    /// The Face beyond an Edge of `exit` through which the contact of `side` goes there from the side of the band to the
-    /// other: out of the material along a convex Edge, into it along a concave one. None where it passes below or above
-    /// the Face instead, which then leaves the band uncut beyond that place.
-    ///
-    /// # Cost
-    /// O(Edges of the exit) projections.
-    fn goes_through(&self, side: usize, exit: &Exit) -> Option<FaceId> {
-        let world = self.edge.world();
-        let u = exit.station;
-        let curve = match self.piece_at(u) {
-            Some(piece) => &piece.contacts[side].as_ref()?.curve,
-            None => &self.rolled_at(u)?.step.contact(side)?.curve,
-        };
-        let along = curve.derivative(u).normalized()?;
-        let [to_other_side, back] = self.direction.ordered([Comparison::Greater, Comparison::Less]);
-        let through = if self.convex { to_other_side } else { back };
-        let at = curve.eval(u);
-        exit.over.iter().find_map(|&x| {
-            let x = world.edge(x);
-            let (t, _) = x.curve().project(at, x.t0(), x.t1());
-            x.lanes()
-                .filter(|lane| !self.strips[side].contains(&lane.face().id()))
-                .find(|lane| classify(along.dot(lane.normal(t)), MIN_CUT_SINE) == through)
-                .map(|lane| lane.face().id())
-        })
-    }
-
-    /// A Face of those that close the band together where both contacts have left their supports (see the module). Where
-    /// they leave them in one section, these are a Face across whose rims both of them leave, the Faces through which they
-    /// go there, or those that hold or cut that section.
+    /// Whether `wall` ends the band alone: both contacts come to it, and it crosses the band between
+    /// ([`Self::follow`]). None where the ball has to roll on to tell.
     ///
     /// # Errors
     /// Those of the intersections.
     ///
     /// # Cost
-    /// The walks along the boundaries of the strips, and per section between both places the cuts with the Faces near it.
-    fn walls_between_exits(&self) -> Result<Option<FaceId>, IntersectionError> {
+    /// The cuts of both contacts on the last Edge with its Surface, and that of [`Self::follow`] with a cut per section and
+    /// Face of the wall near it.
+    fn is_ended_by_wall(&self, wall: &Wall) -> Result<Option<bool>, IntersectionError> {
         let world = self.edge.world();
-        let [Some(a), Some(b)] = &self.exits else {
-            return Ok(None);
-        };
-        let reached = [a, b].into_iter().enumerate().all(|(side, exit)| {
-            exit.is_reached_from((self.lanes[side], self.v), &self.strips[side], &self.strips[1 - side])
-        });
-        if !reached {
-            return Ok(None);
-        }
-        let sections = if self.are_one_section(a.station, b.station) {
-            let beyond = |exit: &Exit| -> BTreeSet<FaceId> {
-                let faces = exit.over.iter().flat_map(|&x| world.edge(x).faces());
-                faces
-                    .map(|f| f.id())
-                    .filter(|f| !self.strips.iter().any(|strip| strip.contains(f)))
-                    .collect()
+        let face = world.face(wall.face);
+        let is_rim = |x: &EdgeId| world.edge(*x).faces().any(|f| wall.faces.contains(&f.id()));
+        let mut places = [None; 2];
+        for (side, place) in places.iter_mut().enumerate() {
+            *place = match &self.exits[side] {
+                Some(exit) if exit.over.iter().any(is_rim) => Some(exit.station),
+                Some(_) | None => self.crosses_before_end(side, (face, wall.region))?,
             };
-            if let Some(&wall) = beyond(a).intersection(&beyond(b)).next() {
-                return Ok(Some(wall));
-            }
-            if let (Some(wall), Some(_)) = (self.goes_through(0, a), self.goes_through(1, b)) {
-                return Ok(Some(wall));
-            }
-            self.section(a.station).map(|section| vec![section])
-        } else {
-            self.sections_between(a.station, b.station)
-        };
-        let body = self.lanes[0].face().body();
-        let mut wall = None;
-        for section in sections.iter().flatten() {
-            let near = body
-                .faces()
-                .filter(|f| f.space_box().intersects(&section.space) && !section.supports.contains(&f.id()));
-            let mut cut = None;
-            for face in near {
-                if section.is_cut_by(face, face.uv_box(), true)? {
-                    cut = Some(face.id());
-                    break;
-                }
-            }
-            if cut.is_none() {
-                return Ok(None);
-            }
-            wall = wall.or(cut);
         }
-        Ok(wall)
+        let rest = |section: &BandSection, stays: usize| {
+            let mut nearest = section.length_up_to((face, wall.region, false), stays)?;
+            for &(id, space) in self.faces() {
+                if id == wall.face || !wall.faces.contains(&id) || !space.intersects(&section.space) {
+                    continue;
+                }
+                let next = world.face(id);
+                let up_to = section.length_up_to((next, next.uv_box(), true), stays)?;
+                nearest = match (nearest, up_to) {
+                    (Some(a), Some(b)) => Some(smaller_exact(
+                        a,
+                        b,
+                        "ways along one curve, the shorter of which bounds what is left of it; a tie changes nothing",
+                    )),
+                    (known, found) => known.or(found),
+                };
+            }
+            Ok(nearest)
+        };
+        // Both contacts may still come to it.
+        let mut is_open = places == [None; 2] && self.exits.iter().all(Option::is_none);
+        for (gone, stays) in [(0, 1), (1, 0)] {
+            let Some(from) = places[gone] else { continue };
+            let follow = |to: f64| self.follow((from, to), 0.0, |section| rest(section, stays));
+            if let Some(to) = places[stays].filter(|&to| !self.is_ahead(to, from))
+                && follow(to)? != Some(false)
+            {
+                return Ok(Some(true));
+            }
+            is_open |= self.exits[stays].is_none() && follow(self.rolled_to())? != Some(false);
+        }
+        Ok((!is_open).then_some(false))
     }
 
-    /// A Face of those that close the band around the end of the chain, if any do (see the module).
+    /// Whether the Faces of the Body end the band together: both contacts leave their supports where the boundary of these
+    /// leads from the Vertex ([`Exit::is_reached_from`]), and behind the first of both places the band runs out
+    /// ([`Self::follow`]). None where the ball has to roll on to tell.
+    ///
+    /// # Errors
+    /// Those of the intersections.
+    ///
+    /// # Cost
+    /// The walks along the boundaries of the strips, and that of [`Self::follow`] with the cuts of a section with the
+    /// Faces near it.
+    fn is_ended_by_faces(&self) -> Result<Option<bool>, IntersectionError> {
+        let mut first: Option<f64> = None;
+        for (side, exit) in self.exits.iter().enumerate() {
+            let Some(exit) = exit else { continue };
+            if !exit.is_reached_from((self.lanes[side], self.v), &self.strips[side], &self.strips[1 - side]) {
+                return Ok(Some(false));
+            }
+            first = first
+                .filter(|&known| self.is_ahead(known, exit.station))
+                .or(Some(exit.station));
+        }
+        let Some(first) = first else { return Ok(None) };
+        let ends = self.follow((first, self.rolled_to()), tan(WIDE_KINK), |section| {
+            self.left_in_body(section).map(Some)
+        })?;
+        // The band runs out where the second contact leaves its supports, and the ball has not come to that place yet.
+        let is_about_to_leave = ends == Some(true) && self.exits.contains(&None);
+        Ok(ends.filter(|_| !is_about_to_leave))
+    }
+
+    /// The Faces of the Body with their boxes.
+    ///
+    /// # Cost
+    /// The first time a box per Face.
+    fn faces(&self) -> &[(FaceId, Box3)] {
+        self.faces.get_or_init(|| {
+            let body = self.lanes[0].face().body();
+            body.faces().map(|f| (f.id(), f.space_box())).collect()
+        })
+    }
+
+    /// The length along `section` over which the blend still works: in the material for a convex blend, outside of it for a
+    /// concave one.
+    ///
+    /// # Preconditions
+    /// `section` stands where a contact has left its supports or beyond.
+    ///
+    /// # Errors
+    /// Those of the intersections.
+    ///
+    /// # Cost
+    /// The cuts of the section with the Faces whose boxes meet its own, and a classification of its middle in the Body
+    /// where both contacts have left their supports and no Face cuts it.
+    fn left_in_body(&self, section: &BandSection) -> Result<f64, IntersectionError> {
+        let world = self.edge.world();
+        let range = section.curve.range;
+        // Where a Face crosses the section, and whether the blend works before that place on it and not beyond.
+        let mut cuts: Vec<(f64, bool)> = Vec::new();
+        for (id, space) in self.faces() {
+            if section.supports.contains(id) || !space.intersects(&section.space) {
+                continue;
+            }
+            let face = world.face(*id);
+            let curve = &section.curve.curve;
+            let cut =
+                curve.intersect_surface(face.surface(), range.lo(), range.hi(), face.uv_box(), section.tolerance)?;
+            for p in &cut.points {
+                let is_contact = |c: &Vec3| c.coincides(p.position, section.tolerance);
+                if p.contact != Contact::Transversal
+                    || section.curve.contacts.iter().any(is_contact)
+                    || face.classify(p.uv) == Containment::Outside
+                {
+                    continue;
+                }
+                let leaves_material = compare_exact(
+                    curve.derivative(p.t).dot(face.normal(p.uv)),
+                    0.0,
+                    "the side on which a curve leaves a Surface that it crosses, which the intersection has decided",
+                ) == Ordering::Greater;
+                cuts.push((p.t, leaves_material == self.convex));
+            }
+        }
+        cuts.sort_by(|a, b| compare_exact(a.0, b.0, "places along one curve in their order, not told apart"));
+        let Some(&(last, ends)) = cuts.last() else {
+            let body = self.lanes[0].face().body();
+            let works = self.exits.contains(&None) || works_at(body, section.middle(), self.convex);
+            return Ok(if works { section.length } else { 0.0 });
+        };
+        let mut works = if ends { 0.0 } else { range.hi() - last };
+        let mut from = range.lo();
+        for (at, ends) in cuts {
+            if ends {
+                works += at - from;
+            }
+            from = at;
+        }
+        Ok(section.length_of(works))
+    }
+
+    /// The Face that stands for `barrier`: of the Faces together the one beyond the Edge across which a contact left.
+    fn face_of(&self, barrier: &Barrier) -> FaceId {
+        let world = self.edge.world();
+        match barrier {
+            Barrier::Wall(wall) => wall.face,
+            Barrier::Faces => {
+                let exits = self.exits.iter().enumerate();
+                let beyond = exits
+                    .filter_map(|(side, exit)| Some((side, exit.as_ref()?)))
+                    .find_map(|(side, exit)| {
+                        let mut faces = exit.over.iter().flat_map(|&x| world.edge(x).faces());
+                        faces.find(|f| !self.strips[side].contains(&f.id()))
+                    });
+                beyond.map_or(self.lanes[0].face().id(), |f| f.id())
+            }
+        }
+    }
+
+    /// A Face of those that end the band around the end of the chain, if any do (see the module).
     ///
     /// # Errors
     /// [`Untold`] where a cut with the Body fails or no cross section stands at the end of the chain.
     ///
     /// # Cost
-    /// The way of the ball until both contacts have left their supports ([`Self::next_exit`]), and up to
-    /// [`PARTS_BETWEEN`] cuts of a section with the Faces near it.
+    /// The way of the ball ([`Self::roll`]) until a contact has left its supports, and beyond that place as long as
+    /// something may still end the band ([`Self::follow`]).
     fn wall(mut self, chain: &Chain) -> Result<Option<FaceId>, Untold> {
         if self.goes_on() {
             return Ok(None);
         }
-        self.exits = [self.left_before_end(0)?, self.left_before_end(1)?];
-        if let Some(wall) = self.wall_with_both_rims()? {
-            return Ok(Some(wall));
-        }
-        if self.exits.contains(&None) {
-            let mut ball = self.ball(chain)?;
-            while self.exits.contains(&None) {
-                if !self.next_exit(&mut ball)? {
-                    return Ok(None);
+        for side in 0..2 {
+            match self.at_end(side)? {
+                AtEnd::On(face) => {
+                    self.goes_onto(side, face);
+                    self.stands[side] = face;
                 }
-                if let Some(wall) = self.wall_with_both_rims()? {
-                    return Ok(Some(wall));
-                }
+                AtEnd::Beside(exit) => self.exits[side] = Some(exit),
             }
         }
-        Ok(self.walls_between_exits()?)
+        let mut barriers = self.barriers();
+        let mut ball: Option<Rolling> = None;
+        loop {
+            let mut open = Vec::new();
+            for barrier in barriers {
+                let ends = match &barrier {
+                    Barrier::Wall(wall) => self.is_ended_by_wall(wall)?,
+                    Barrier::Faces => self.is_ended_by_faces()?,
+                };
+                match ends {
+                    Some(true) => return Ok(Some(self.face_of(&barrier))),
+                    Some(false) => {}
+                    None => open.push(barrier),
+                }
+            }
+            if open.is_empty() {
+                return Ok(None);
+            }
+            barriers = open;
+            let ball = match &mut ball {
+                Some(ball) => ball,
+                None => ball.insert(self.ball(chain)?),
+            };
+            if !self.roll(ball)? {
+                return Ok(None);
+            }
+        }
     }
 }
 
@@ -962,8 +1187,9 @@ impl Builder<'_> {
     /// told: a cut with the Body fails, or no cross section stands at `v`.
     ///
     /// # Cost
-    /// The way of the ball beyond `v` until both contacts have left their supports, with the crossings of both contacts
-    /// with the boundary of their supports per step, and up to [`PARTS_BETWEEN`] cuts of a section with the Faces near it.
+    /// The way of the ball beyond `v` until a contact has left its supports, with the crossings of both contacts with the
+    /// boundary of their supports per step, and from there on as long as Faces take more and more from the band, with the
+    /// cuts of its sections with the Faces near them.
     pub(super) fn check_flat_end(
         &self,
         traced: &[TracedPiece],

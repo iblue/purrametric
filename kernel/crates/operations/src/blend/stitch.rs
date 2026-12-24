@@ -97,6 +97,7 @@ use pm_topology::{
 };
 use pm_trace::{Module, map_slots_until};
 
+use super::definition::works_at;
 use super::sheet::{AcrossTheData, CornerOn, RimUses, Sheet, SheetCurve, SheetCurveKind, inside};
 use super::sheet_body::{Collapses, SheetBody};
 use super::trace::{
@@ -4664,17 +4665,8 @@ fn is_mitred_at(
     if !edge_vertices[a].iter().any(|v| edge_vertices[b].contains(v)) {
         return false;
     }
-    let middle = cut.curve.eval((cut.t0 + cut.t1) / 2.0);
-    let body = world.body(body);
-    let lies = match body.kind() {
-        BodyKind::Solid => Some(body.classify(middle, None)),
-        BodyKind::Sheet => body.side(middle, None),
-    };
-    match lies {
-        Some(Containment3::Inside) => traced.pieces[a].convex && traced.pieces[b].convex,
-        Some(Containment3::Outside) => !traced.pieces[a].convex && !traced.pieces[b].convex,
-        Some(Containment3::OnFace(..)) | None => false,
-    }
+    let [a, b] = [a, b].map(|i| traced.pieces[i].convex);
+    a == b && works_at(world.body(body), cut.curve.eval((cut.t0 + cut.t1) / 2.0), a)
 }
 
 /// Whether `cut` lies, at its middle, beyond the end of the edge of its piece or of the other piece of the cut (their
