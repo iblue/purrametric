@@ -1622,6 +1622,34 @@ fn a_point_projects_onto_an_edge_within_its_range() {
 }
 
 #[test]
+fn a_curve_lies_on_a_face_in_stretches() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let Surface::Plane(plane) = world.face(top).surface().clone() else {
+        panic!("a planar face");
+    };
+    let on_top = |origin: Vec3, direction: Vec3| -> Vec<(f64, f64, bool)> {
+        let line = Curve::Line(Line::new(origin, direction.normalized().expect("not zero")));
+        let (pcurve, _) = line.on_plane(&plane, 0.0, 3.0);
+        let found = world.face(top).stretches(&line, &pcurve, 0.0, 3.0, LINEAR_RESOLUTION);
+        let found = found.expect("lines").into_iter();
+        found.map(|s| (s.t0, s.t1, s.is_along_boundary)).collect()
+    };
+    let is_from_1_to_2 = |found: &[(f64, f64, bool)], boundary: bool| match found {
+        &[(t0, t1, along)] => (t0 - 1.0).abs() < 1e-12 && (t1 - 2.0).abs() < 1e-12 && along == boundary,
+        _ => false,
+    };
+    let through = on_top(Vec3::new(-1.0, 0.5, 1.0), Vec3::X);
+    assert!(is_from_1_to_2(&through, false), "through the middle: {through:?}");
+    let along = on_top(Vec3::new(-1.0, 0.0, 1.0), Vec3::X);
+    assert!(is_from_1_to_2(&along, true), "along an edge: {along:?}");
+    assert_eq!(on_top(Vec3::new(-1.0, 2.0, 1.0), Vec3::X), vec![], "beside the face");
+    let touching = on_top(Vec3::new(-1.0, 1.0, 1.0), Vec3::new(1.0, -1.0, 0.0));
+    assert_eq!(touching, vec![], "a corner touched is no stretch");
+}
+
+#[test]
 fn a_curve_crossing_a_face_enters_and_leaves() {
     let mut world = World::new();
     let body = unit(&mut world);

@@ -1956,6 +1956,73 @@ fn the_silhouette_of_a_cylinder_is_its_sides_from_the_side_and_its_circle_from_a
     assert!(matches!(circle.geometry, EntityGeometry::Circle(CircleEntity { radius, .. }) if near(radius, 3.0)));
 }
 
+/// The outline from the front of a cylinder of radius 3 about z, 4 high, of which an extrusion of a rectangle (x, y,
+/// width, height) of `plane` to both sides took a part: the x and the lower and the upper end of its lines, by x.
+fn outline_cut_by(plane: BasePlane, (x, y, width, height): (f64, f64, f64, f64)) -> Vec<(f64, f64, f64)> {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let round = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let blind = ExtrudeExtent::OneSide(EndCondition::Blind(4.0));
+    let cylinder = extrude_with(&mut part, round, blind, false).expect("extrudes");
+    let tool = sketch_on(&mut part, PlaneChoice::Base(plane), &rectangle(x, y, width, height));
+    let operation = ToolOperation::Remove(vec![body_reference(&part, cylinder)]);
+    let through = ExtrudeExtent::Symmetric(20.0);
+    let cut = extrude_into(&mut part, tool, &[0], through, false, operation).expect("cuts");
+    let mantle = {
+        let state = part.state_after(cut).expect("computed");
+        let mut faces = state.world().faces().iter().map(|(_, f)| f);
+        let mantle = faces.find(|f| matches!(f.surface(), pm_geometry::Surface::Cylinder(_)));
+        Reference::new(state, mantle.expect("a mantle").name().clone()).expect("the face exists")
+    };
+    let silhouette = SketchEdit::AddDerivation {
+        kind: DerivationKind::Silhouette,
+        sources: vec![mantle],
+        construction: true,
+        derived: Derived::default(),
+    };
+    let front = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Front), &[silhouette]);
+    let sketch = solved_sketch(&part, front);
+    let mut lines: Vec<(f64, f64, f64)> = sketch
+        .entities()
+        .map(|(_, entity)| match &entity.geometry {
+            EntityGeometry::Line(line) => {
+                let [a, b] = [line.start, line.end].map(|p| sketch.point(p).position);
+                assert!(near(a.x, b.x), "{a:?} to {b:?} is upright");
+                (a.x, a.y.min(b.y), a.y.max(b.y))
+            }
+            other => panic!("a line, not {other:?}"),
+        })
+        .collect();
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    lines
+}
+
+/// Whether the lines are those of `expected`.
+fn are_lines(found: &[(f64, f64, f64)], expected: &[(f64, f64, f64)]) -> bool {
+    let is_same = |(a, b): (&(f64, f64, f64), &(f64, f64, f64))| near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2);
+    found.len() == expected.len() && found.iter().zip(expected).all(is_same)
+}
+
+#[test]
+fn the_silhouette_of_a_cylinder_ends_where_its_face_ends() {
+    let step = outline_cut_by(BasePlane::Front, (-5.0, 3.0, 4.0, 3.0));
+    assert!(
+        are_lines(&step, &[(-3.0, 0.0, 3.0), (3.0, 0.0, 4.0)]),
+        "a step on the left: {step:?}"
+    );
+    let notch = outline_cut_by(BasePlane::Front, (1.0, 1.0, 4.0, 1.0));
+    assert!(
+        are_lines(&notch, &[(-3.0, 0.0, 4.0), (3.0, 0.0, 4.0)]),
+        "one line across a notch on the right: {notch:?}"
+    );
+    let gone = outline_cut_by(BasePlane::Top, (1.0, -5.0, 4.0, 10.0));
+    assert!(are_lines(&gone, &[(-3.0, 0.0, 4.0)]), "the right is cut off: {gone:?}");
+    let half = outline_cut_by(BasePlane::Top, (-5.0, 0.0, 10.0, 5.0));
+    assert!(
+        are_lines(&half, &[(-3.0, 0.0, 4.0), (3.0, 0.0, 4.0)]),
+        "the edges of half a cylinder are its outline: {half:?}"
+    );
+}
+
 /// Inserts an extrusion of the regions `regions` of the sketch at `sketch` with `operation` and regenerates it;
 /// returns its index or the error of the feature.
 pub(crate) fn extrude_into(

@@ -246,6 +246,19 @@ pub struct Crossing {
     pub kind: Transition,
 }
 
+/// A stretch of a Curve on a Face, inside it or along its boundary ([`FaceAlgorithmsFaceRef::stretches`]).
+///
+/// Invariant: t0 < t1. Established by [`FaceAlgorithmsFaceRef::stretches`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stretch {
+    /// The parameter of the curve where it begins.
+    pub t0: f64,
+    /// Where it ends.
+    pub t1: f64,
+    /// Whether it runs along the boundary, within the tolerances there, else inside the face.
+    pub is_along_boundary: bool,
+}
+
 impl Crossing {
     /// Whether every Lane met here was hit in a point. The bounds of the crossing can still be apart
     /// where hits join at a Vertex or a stretch reaches a Curve end within tolerance.
@@ -690,6 +703,28 @@ pub trait FaceAlgorithmsFaceRef {
         t1: f64,
         tol: f64,
     ) -> Result<Vec<Crossing>, IntersectionError>;
+
+    /// The stretches of `curve` over [t0, t1] on the face, ascending and apart from one another only where the curve
+    /// leaves the face or its kind changes: those inside, between the places where it meets the boundary
+    /// ([`FaceAlgorithmsFaceRef::crossings`], with the tolerance `tol` of the curve), and those along the boundary. A
+    /// place where the curve only touches the face, as short as the tolerances there, is none.
+    ///
+    /// # Preconditions
+    /// As for [`FaceAlgorithmsFaceRef::crossings`].
+    ///
+    /// # Errors
+    /// As for [`FaceAlgorithmsFaceRef::crossings`].
+    ///
+    /// # Cost
+    /// The crossings and a classification per stretch between them.
+    fn stretches(
+        self,
+        curve: &Curve,
+        pcurve: &PCurve,
+        t0: f64,
+        t1: f64,
+        tol: f64,
+    ) -> Result<Vec<Stretch>, IntersectionError>;
 
     /// True if `curve` over [t0, t1], whose curve on the surface of the face is `pcurve`, has a point on the face:
     /// its middle on the face or on its boundary, or a place where it meets the boundary
@@ -1645,6 +1680,17 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         tol: f64,
     ) -> Result<Vec<Crossing>, IntersectionError> {
         crossings::crossings(self, curve, pcurve, t0, t1, tol)
+    }
+
+    fn stretches(
+        self,
+        curve: &Curve,
+        pcurve: &PCurve,
+        t0: f64,
+        t1: f64,
+        tol: f64,
+    ) -> Result<Vec<Stretch>, IntersectionError> {
+        crossings::stretches(self, curve, pcurve, t0, t1, tol)
     }
 
     fn meets(self, curve: &Curve, pcurve: &PCurve, t0: f64, t1: f64, tol: f64) -> Result<bool, IntersectionError> {

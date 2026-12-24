@@ -571,7 +571,8 @@ pub enum ParameterError {
         /// Where the search failed.
         near: Vec3,
     },
-    /// Sketch: the curves in which a face meets the plane of the sketch cannot be found.
+    /// Sketch: the curves in which a face meets the plane of the sketch, or the places where its outline seen from
+    /// there ends, cannot be found.
     SectionFailed {
         /// The face.
         face: Name,

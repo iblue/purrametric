@@ -9,13 +9,11 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometry::{CombTooth, Curve, Line2, PCurve, ParameterAxis, Principal, SurfaceCurve, SurfaceEval};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance, largest_exact, same_parameter,
-    total_order_key,
+    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance, largest_exact, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceRef, Facing};
@@ -275,26 +273,11 @@ pub(crate) fn isoline_combs(
             };
             let pcurve = PCurve::Line2(line);
             let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve.clone())));
-            // The pieces between the places where the line meets the boundary, inside the face.
-            let mut places = vec![t0];
-            for crossing in face.crossings(&curve, &pcurve, t0, t1, LINEAR_RESOLUTION)? {
-                places.push(crossing.t0);
-                places.push(crossing.t1);
-            }
-            places.push(t1);
-            let pieces: Vec<(f64, f64)> = places
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&[a, b]| (a, b))
-                .filter(|&(a, b)| {
-                    !same_parameter(a, b)
-                        && compare_exact(a, b, "places of crossings, ascending along the line") == Ordering::Less
-                        && matches!(
-                            face.try_classify(pcurve_point(&line, (a + b) / 2.0)),
-                            Some(Containment::Inside)
-                        )
-                })
+            let pieces: Vec<(f64, f64)> = face
+                .stretches(&curve, &pcurve, t0, t1, LINEAR_RESOLUTION)?
+                .into_iter()
+                .filter(|stretch| !stretch.is_along_boundary)
+                .map(|stretch| (stretch.t0, stretch.t1))
                 .collect();
             let inside: f64 = pieces.iter().map(|(a, b)| b - a).sum();
             for (a, b) in pieces {
@@ -304,9 +287,4 @@ pub(crate) fn isoline_combs(
         }
     }
     Ok(runs)
-}
-
-/// The point of the line in the parameter plane at t.
-fn pcurve_point(line: &Line2, t: f64) -> Vec2 {
-    line.origin() + line.direction() * t
 }
