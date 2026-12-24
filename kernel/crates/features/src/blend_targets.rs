@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{ANGULAR_RESOLUTION, Vec3};
-use pm_operations::{BlendCell, BlendError, BlendUnsupported, ExtendTarget, SewPartner};
+use pm_operations::{BlendCell, BlendError, BlendFailure, BlendUnsupported, ExtendTarget, SewPartner};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, FaceId, World};
 
@@ -264,11 +264,15 @@ pub(crate) fn between_faces_at(world: &World, edge: EdgeId, t: f64) -> Option<Pa
 
 /// The failure of a blend as the error of the feature: the IDs it names become the names of the objects in `world`,
 /// the world before the blend, where the IDs of the body are those of the error; a parameter on an edge becomes its
-/// point.
+/// point. An edge without a cross section at a place is followed by the given edge from which propagation took it up
+/// ([`BlendFailure::taken_up_from`]), and stands alone where it is a given one.
 ///
 /// # Cost
 /// O(1) lookups per object the error names.
-pub(crate) fn blend_failure(world: &World, error: BlendError) -> FeatureError {
+pub(crate) fn blend_failure(world: &World, failure: BlendFailure) -> FeatureError {
+    let BlendFailure {
+        error, taken_up_from, ..
+    } = failure;
     let cell = |c| match c {
         BlendCell::Blend(e) => world.edge_name(e),
         BlendCell::Corner(v) | BlendCell::End(_, v) => world.vertex_name(v),
@@ -293,7 +297,9 @@ pub(crate) fn blend_failure(world: &World, error: BlendError) -> FeatureError {
             (vec![world.vertex_name(*v)], None)
         }
         BlendError::NoSection(e, _) | BlendError::CannotRunOut(e, _) | BlendError::AngleMisses(e, _) => {
-            (vec![world.edge_name(*e)], error.place_on_edge(world))
+            let edge = world.edge_name(*e);
+            let from = edge.as_ref().and(taken_up_from).and_then(|x| world.edge_name(x));
+            (vec![edge, from], error.place_on_edge(world))
         }
         BlendError::IntersectionFailed(c, partner, why) => (vec![cell(*c), participant(*partner)], Some(why.near())),
         BlendError::WrongMaterial(edge, face, p, _) => (vec![world.edge_name(*edge), world.face_name(*face)], Some(*p)),

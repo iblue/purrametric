@@ -10,6 +10,9 @@
 //! The pieces of a line or an arc of a sketch are curves of their own: those of a line are measured along the first of
 //! them, those of a circle about its axis. Around a closed curve the pieces have no first and no last; there the whole
 //! leaves out the widest gap between them, and nothing where there is none.
+//!
+//! An object several sources of a derivation have, e.g. the edge between two faces that are both converted, is one
+//! object, not two pieces.
 
 use std::cmp::Ordering;
 
@@ -67,11 +70,7 @@ pub(super) fn wholes(
     let mut found = Vec::new();
     for used in in_use.chunk_by(|a, b| a.name == b.name) {
         let name = &used[0].name;
-        let own: Vec<&CurveSource> = curves
-            .iter()
-            .copied()
-            .filter(|&c| source_of(c).as_ref() == Some(name))
-            .collect();
+        let own = distinct(curves.iter().copied().filter(|&c| source_of(c).as_ref() == Some(name)));
         let pieces = match own.len() {
             1 => continue,
             0 => {
@@ -79,11 +78,7 @@ pub(super) fn wholes(
                 let is_piece = |other: Name| {
                     query.admits_name(&other) && matches!(relate(name, &other), Relation::Inside | Relation::Overlaps)
                 };
-                curves
-                    .iter()
-                    .copied()
-                    .filter(|&c| source_of(c).is_some_and(is_piece))
-                    .collect()
+                distinct(curves.iter().copied().filter(|&c| source_of(c).is_some_and(is_piece)))
             }
             _ if used.iter().all(|u| u.ranked) => continue,
             _ => own,
@@ -112,6 +107,20 @@ pub(super) fn wholes(
         }
     }
     found
+}
+
+/// The curves in their order, each once: without those that are an earlier one under the same key at the same place.
+///
+/// # Cost
+/// Quadratic in the number of curves.
+fn distinct<'a>(curves: impl Iterator<Item = &'a CurveSource>) -> Vec<&'a CurveSource> {
+    let mut kept: Vec<&CurveSource> = Vec::new();
+    for curve in curves {
+        if !kept.iter().any(|other| other.key == curve.key && other.lies_on(curve)) {
+            kept.push(curve);
+        }
+    }
+    kept
 }
 
 /// The curves `pieces` on one curve as one source of the object named `source`, with the rank `rank` among its wholes;
@@ -236,6 +245,17 @@ impl CurveSource {
             (Curve::Circle(a), Curve::Circle(b)) => a.coincides(b, tol),
             _ => self.has_curve_of(other),
         }
+    }
+
+    /// Whether `other` lies where this source lies, from end to end within the tolerances of both, whichever way the
+    /// two run.
+    fn lies_on(&self, other: &CurveSource) -> bool {
+        let tol = self.tol + other.tol;
+        let places = |c: &CurveSource| [c.t0, 0.5 * (c.t0 + c.t1), c.t1].map(|t| c.curve.eval(t));
+        let ([a, b, c], [p, q, r]) = (places(self), places(other));
+        self.runs_along(other)
+            && b.coincides(q, tol)
+            && ((a.coincides(p, tol) && c.coincides(r, tol)) || (a.coincides(r, tol) && c.coincides(p, tol)))
     }
 
     /// Where `piece`, which runs along this source, lies on its curve; none for a piece without points at its ends.
@@ -455,6 +475,17 @@ mod tests {
             (0.0, 40.0)
         );
         assert!(wholes(&own, &known(true), |_, _| Relation::Disjoint).is_empty());
+        // An edge that two faces have is there twice, and is one, in whichever direction either has it.
+        let (back, length) = line(Vec3::X * 40.0, Vec3::ZERO);
+        for again in [
+            piece(1, &edge, (0.0, 40.0), (1, 2)),
+            piece(1, &back, (0.0, length), (2, 1)),
+        ] {
+            let twice = [piece(1, &edge, (0.0, 40.0), (1, 2)), again];
+            assert!(wholes(&twice, &known(false), |_, _| Relation::Disjoint).is_empty());
+        }
+        let twice = [(0.0, 15.0, 1, 3), (0.0, 15.0, 1, 3)].map(|(a, b, p, q)| piece(2, &edge, (a, b), (p, q)));
+        assert!(wholes(&twice, &known(false), all_pieces).is_empty(), "one piece twice");
         // Unrelated objects are no pieces.
         let others = [
             piece(2, &edge, (0.0, 15.0), (1, 4)),

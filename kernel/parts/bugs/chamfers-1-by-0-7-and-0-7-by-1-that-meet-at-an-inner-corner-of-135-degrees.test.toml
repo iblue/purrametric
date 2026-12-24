@@ -1,0 +1,12 @@
+description = "The two top Edges at an inner corner of 135° of a prism, chamfered with 1 on the top and 0.7 on the wall, and with 0.7 on the top and 1 on the wall. The deeper chamfer goes on below the shallower one up to the plane of the other wall, and the mitre of both leads through the material past the ends of both contact Curves of one of them."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 12707.186089853716
+area = 4255.58393213731
+centroid = [-2.400793993041842, -3.291817228208477, 29.986554828708975]

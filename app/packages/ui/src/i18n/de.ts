@@ -2348,7 +2348,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.CannotRunOut':
     'Die Fase kann entlang {o0} nicht auslaufen: Die Flächen werden dort tangential, und sie hätte keine Tiefe.',
   'error.Operation.Blend.AngleMisses':
-    'Die Flächen an {o0} knicken höchstens um den Winkel der Fase ab, ihr Schnitt träfe nur eine davon. Einen kleineren Winkel wählen.',
+    'Im angegebenen Winkel erreicht der Schnitt der Fase entlang {o0} die zweite Fläche nicht. Einen kleineren Winkel wählen.',
   'error.Operation.Blend.TooSmall': 'Die Verrundung oder Fase entlang {o0} wird kleiner als die Mindestgröße.',
   'error.Operation.Blend.ChainConflict': 'Zwei Ketten treffen bei {o0} mit verschiedenen Querschnitten aufeinander.',
   'error.Operation.Blend.Consumed':

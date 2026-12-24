@@ -987,10 +987,7 @@ pub(crate) fn first_place<F: Copy>(
             change = larger_exact(change, grown, "the step by the speed against the one by the rate");
         }
         let there = loop {
-            let next = match ahead {
-                Ordering::Greater => smaller_exact(here.t + change, to, "a step against the end of the walk"),
-                Ordering::Less | Ordering::Equal => larger_exact(here.t - change, to, "a step against the end"),
-            };
+            let next = walked_on(here.t, change, to);
             let mut beyond = foot;
             let there = at(next, &mut beyond)?;
             let taken = (there.t - here.t).abs();
@@ -1059,6 +1056,20 @@ pub(crate) fn first_place<F: Copy>(
             }
         }
         here = there;
+    }
+}
+
+/// The parameter of the place of a walk towards `to` that lies `step` farther than the one at `t`, at most `to`.
+///
+/// # Preconditions
+/// `step` ≥ 0.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn walked_on(t: f64, step: f64, to: f64) -> f64 {
+    match compare_exact(to, t, "a place of a walk against its end, whose order is the direction") {
+        Ordering::Greater => smaller_exact(t + step, to, "a step against the end of the walk"),
+        Ordering::Less | Ordering::Equal => larger_exact(t - step, to, "a step against the end of the walk"),
     }
 }
 

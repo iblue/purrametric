@@ -17,9 +17,10 @@
 //!
 //! - **Several pieces.** A curve something uses goes on as the whole from the first piece to the last
 //!   ([`Derived::wholes`]), next to the pieces, so that what lies in its middle or is as long as it stays where it is
-//!   when a slot is cut across the edge. The whole is construction geometry: it runs across the gaps. Where the pieces
-//!   lie on no common curve, the curve goes on in the nearest of them, and is lost where a constraint needs the whole
-//!   ([`Constraint::needs_whole`](crate::Constraint)).
+//!   when a slot is cut across the edge. The whole is construction geometry: it runs across the gaps. It belongs to the
+//!   derivations that offer it; one that yields only some of the pieces, e.g. a face on one side of the slot, has
+//!   those. Where the pieces lie on no common curve, the curve goes on in the nearest of them, and is lost where a
+//!   constraint needs the whole ([`Constraint::needs_whole`](crate::Constraint)).
 //! - **A part of something larger**, e.g. two edges that became one. The first object goes on in the larger one; every
 //!   further one something uses lies on it as well, as construction geometry under its own name. So do two points that
 //!   fall together ([`Derived::double`]).
@@ -29,6 +30,11 @@
 //!   and its end goes on with it: a point something of the user uses that no derivation yields any more goes on in the
 //!   end its curve has there now. A curve seen end on is one point, which goes on with it likewise. A point that was
 //!   taken for itself, as the image of a vertex, is lost with the vertex.
+//!
+//! What several derivations yield as one object goes on in one object for all of them, also where each has another one
+//! that could: the one that has the name already, else the one the first of them finds. The others go on with it, as
+//! parts of something larger do. Only what was the same object before, which the sketch of a file may have twice, each
+//! of a derivation of its own, stays two.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,7 +43,9 @@ use pm_naming::{FIRST_NUMBER, Locator, NO_RANK, Name, NameBody, Reference, Relat
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
 use crate::analysis::analyze;
-use crate::derivation::{Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint, ranked_name};
+use crate::derivation::{
+    Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint, Wholes, ranked_name,
+};
 use crate::entity::{Entity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::{DerivationId, EntityId, SketchObject, SketchPointId};
@@ -385,6 +393,8 @@ struct Update {
     /// The entities that are up to date, and whether a derivation yields them as they are: an entity that is there only
     /// for what uses it, a whole or a part of something larger, is construction geometry.
     entities: BTreeMap<EntityId, bool>,
+    /// The names objects had before that have another one now.
+    renamed: BTreeMap<SketchObject, Name>,
     /// The names of what is lost.
     lost: Vec<Name>,
     /// Whether an object was added or removed.
@@ -402,6 +412,10 @@ impl Update {
 struct Plan<'a> {
     id: DerivationId,
     derived: &'a Derived,
+    /// What the points yielded now are found by.
+    points_now: Vec<Image>,
+    /// What the entities yielded now are found by.
+    entities_now: Vec<Image>,
     /// The points of the derivation before the update.
     had_points: Vec<SketchPointId>,
     /// The entities of the derivation before the update.
@@ -419,6 +433,26 @@ struct Plan<'a> {
     /// The points only wholes have that the sketch asks for, by their position in [`Derived::wholes`], with the one of
     /// the sketch that goes on in it.
     whole_points: Vec<(usize, Option<SketchPointId>)>,
+}
+
+/// What goes on as a whole in an update, whichever derivation offers it.
+struct GoingOnWhole {
+    /// The entities.
+    entities: BTreeSet<EntityId>,
+    /// The points only wholes have, e.g. the middle of an arc.
+    points: BTreeSet<SketchPointId>,
+}
+
+impl GoingOnWhole {
+    /// What goes on as a whole in one of the `plans`.
+    fn of(plans: &[Plan<'_>]) -> GoingOnWhole {
+        let entities = plans.iter().flat_map(|plan| &plan.whole_of).map(|&(e, _)| e);
+        let points = plans.iter().flat_map(|plan| &plan.whole_points).filter_map(|&(_, p)| p);
+        GoingOnWhole {
+            entities: entities.collect(),
+            points: points.collect(),
+        }
+    }
 }
 
 impl Plan<'_> {
@@ -481,7 +515,7 @@ impl TakenName {
         let NameBody::Created { creator, role, sources } = name.stem().body().clone() else {
             return None;
         };
-        let rank = name.links().last().map_or(NO_RANK, |link| link.key().rank);
+        let rank = rank_of(name);
         Some(TakenName {
             creator,
             role,
@@ -489,6 +523,16 @@ impl TakenName {
             rank,
         })
     }
+}
+
+/// Whether an object with this name is named after what the key names, in the same role, whichever derivation took it.
+fn is_named_after(name: &Name, key: &DerivedKey) -> bool {
+    TakenName::of(name).is_some_and(|had| key.is_of(had.role, &had.sources))
+}
+
+/// The rank of `name` among those of one stem.
+fn rank_of(name: &Name) -> u32 {
+    name.links().last().map_or(NO_RANK, |link| link.key().rank)
 }
 
 /// Where a geometry lies whose points lie where `at` says.
@@ -515,6 +559,14 @@ fn place<P>(geometry: &EntityGeometry<P>, at: impl Fn(&P) -> Vec3) -> Place {
             panic!("no derivation yields a spline or a text")
         }
     })
+}
+
+/// `derivations` with `id` in its place in their order; somewhere among them where they are in another one, as a file
+/// may have them.
+fn with(derivations: &[DerivationId], id: DerivationId) -> Vec<DerivationId> {
+    let mut all = derivations.to_vec();
+    all.insert(all.partition_point(|&d| d < id), id);
+    all
 }
 
 /// `derivations` without `id`.
@@ -569,19 +621,22 @@ impl Sketch {
         relate: &impl Fn(&Name, &Name) -> Relation,
     ) -> Result<(Vec<Taken>, bool), SketchError> {
         let mut update = Update::default();
-        let mut plans = Vec::with_capacity(yields.len());
-        for &(id, derived) in yields {
-            assert_eq!(
-                derived.space,
-                self.space(),
-                "a derivation yields for the space of its sketch"
-            );
-            let plan = self.plan(id, derived, relate, &mut update);
-            self.follow(&plan);
-            plans.push(plan);
+        let mut plans: Vec<Plan<'_>> = yields
+            .iter()
+            .map(|&(id, derived)| self.plan_wholes(id, derived))
+            .collect();
+        let wholes = GoingOnWhole::of(&plans);
+        for n in 0..plans.len() {
+            self.plan_rest(&mut plans[n], &wholes, relate, &mut update);
+            self.agree(&mut plans, n, n, &update);
+            self.follow(&plans[n], &mut update);
+        }
+        // What a derivation has nothing for may have got its name from a later one.
+        for n in 0..plans.len() {
+            self.agree(&mut plans, n, yields.len(), &update);
         }
         for n in self.ends_go_on(&mut plans) {
-            self.follow(&plans[n]);
+            self.follow(&plans[n], &mut update);
         }
         let mut taken = Vec::with_capacity(plans.len());
         for plan in &plans {
@@ -606,19 +661,26 @@ impl Sketch {
         Ok((taken, update.changed))
     }
 
-    /// In what of its yield `derived` each object of the derivation `id` goes on. An entity that would go on in one of
-    /// several pieces although a constraint needs the whole is noted as lost.
-    fn plan<'a>(
-        &self,
-        id: DerivationId,
-        derived: &'a Derived,
-        relate: &impl Fn(&Name, &Name) -> Relation,
-        update: &mut Update,
-    ) -> Plan<'a> {
+    /// What the derivation `id`, which yields `derived` now, has in the sketch, and which of it goes on in the wholes
+    /// it offers; the rest goes on in nothing yet ([`Sketch::plan_rest`]).
+    ///
+    /// # Preconditions
+    /// `derived` is for the space of the sketch.
+    fn plan_wholes<'a>(&self, id: DerivationId, derived: &'a Derived) -> Plan<'a> {
+        assert_eq!(
+            derived.space,
+            self.space(),
+            "a derivation yields for the space of its sketch"
+        );
+        // Of several points of one source at one place, the first by its rank is the one the curves run to.
+        let mut had_points = self.derived_points(id);
+        had_points.sort_by_key(|&p| rank_of(&self.point(p).name));
         let mut plan = Plan {
             id,
             derived,
-            had_points: self.derived_points(id),
+            points_now: self.point_images(id, derived),
+            entities_now: self.entity_images(id, derived),
+            had_points,
             had_entities: self.derived_entities(id),
             point_of: vec![None; derived.points.len()],
             entity_of: vec![None; derived.entities.len()],
@@ -627,15 +689,34 @@ impl Sketch {
             whole_of: Vec::new(),
             whole_points: Vec::new(),
         };
-        let had: Vec<Option<Image>> = plan.had_entities.iter().map(|&e| self.entity_image(id, e)).collect();
-        let now = self.entity_images(id, derived);
-        for (&entity, went) in plan.had_entities.iter().zip(tracked(&had, &now, relate)) {
+        if let Some(wholes) = derived.wholes.as_deref() {
+            let had: Vec<Option<Image>> = plan.had_entities.iter().map(|&e| self.entity_image(id, e)).collect();
+            plan.whole_of = self.entities_of_wholes(&plan, wholes, &had);
+            let had: Vec<Option<Image>> = plan.had_points.iter().map(|&p| self.point_image(id, p)).collect();
+            plan.whole_points = self.points_of_wholes(&plan, &wholes.derived, &had);
+        }
+        plan
+    }
+
+    /// In what of its yield each object of the derivation of `plan` goes on that does not go on as a whole. An entity
+    /// that would go on in one of several pieces although a constraint needs the whole is noted as lost.
+    ///
+    /// # Parameters
+    /// - `wholes`: what goes on as a whole for any derivation of the update. This one may yield a piece of it under its
+    ///   name; it is not looked for there.
+    fn plan_rest(
+        &self,
+        plan: &mut Plan<'_>,
+        wholes: &GoingOnWhole,
+        relate: &impl Fn(&Name, &Name) -> Relation,
+        update: &mut Update,
+    ) {
+        let (id, derived) = (plan.id, plan.derived);
+        let looked_for = |&e: &EntityId| self.entity_image(id, e).filter(|_| !wholes.entities.contains(&e));
+        let had: Vec<Option<Image>> = plan.had_entities.iter().map(looked_for).collect();
+        for (&entity, went) in plan.had_entities.iter().zip(tracked(&had, &plan.entities_now, relate)) {
             match went {
                 Tracked::At { at, one_of_pieces } => {
-                    if let Some(whole) = self.whole_for(entity, derived, at) {
-                        plan.whole_of.push((entity, whole));
-                        continue;
-                    }
                     plan.entity_of[at] = Some(entity);
                     let runs_on = !matches!(derived.entities[at].geometry, EntityGeometry::FixedCurve(_));
                     let needs_whole = |c| self.constraint(c).constraint.needs_whole(&entity, runs_on);
@@ -647,25 +728,118 @@ impl Sketch {
                 Tracked::Gone => {}
             }
         }
-        let mut had: Vec<Option<Image>> = plan.had_points.iter().map(|&p| self.point_image(id, p)).collect();
-        let now = self.point_images(id, derived);
-        if let Some(wholes) = derived.wholes.as_deref() {
-            plan.whole_points = self.points_of_wholes(&plan, &wholes.derived, &had, &now);
-            for (point, image) in plan.had_points.iter().zip(&mut had) {
-                if plan.whole_points.iter().any(|(_, had)| had.as_ref() == Some(point)) {
-                    *image = None;
-                }
-            }
-        }
-        for (&point, went) in plan.had_points.iter().zip(tracked(&had, &now, relate)) {
+        let looked_for = |&p: &SketchPointId| self.point_image(id, p).filter(|_| !wholes.points.contains(&p));
+        let had: Vec<Option<Image>> = plan.had_points.iter().map(looked_for).collect();
+        for (&point, went) in plan.had_points.iter().zip(tracked(&had, &plan.points_now, relate)) {
             match went {
                 Tracked::At { at, .. } => plan.point_of[at] = Some(point),
                 // Two points of the user's become one only where they fall together, not where what they lie on does.
-                Tracked::With(at) if derived.double.contains(&at) => plan.points_with.push((point, at)),
+                Tracked::With(at)
+                    if derived.double.contains(&at)
+                        || is_named_after(&self.point(point).name, &derived.points[at].key) =>
+                {
+                    plan.points_with.push((point, at));
+                }
                 Tracked::With(_) | Tracked::Gone => {}
             }
         }
-        plan
+    }
+
+    /// Lets the derivation of the plan at `n` go on in the objects of others where they yield the same as it does (see
+    /// the module): for everything it yields that nothing of its own goes on in, or something that has another name
+    /// yet, the object of that name of another derivation that yields it at the same place. What it had for it goes on
+    /// with that one, unless both were taken from the same object before.
+    ///
+    /// # Parameters
+    /// - `followed`: how many of the plans have been followed ([`Sketch::follow`]), so that what goes on by them has
+    ///   the name of what it goes on in.
+    ///
+    /// # Cost
+    /// O(yields) where everything has its name; else an index of the objects of the sketch, and O(yields) of the other
+    /// derivation per object found by its name.
+    fn agree(&self, plans: &mut [Plan<'_>], n: usize, followed: usize, update: &Update) {
+        let id = plans[n].id;
+        let mut shared = None;
+        let mut of_others =
+            |image: &Image, own: Option<SketchObject>, plans: &[Plan<'_>], is_asked: fn(&SketchObject) -> bool| {
+                self.shareable(id, image, &mut shared)
+                    .filter(is_asked)
+                    .filter(|&theirs| own.is_none_or(|own| !self.were_one(own, theirs, update)))
+                    .find(|&theirs| self.goes_on_at(theirs, &image.place, plans, followed))
+            };
+        for k in 0..plans[n].entity_of.len() {
+            let own = plans[n].entity_of[k];
+            let key = &plans[n].derived.entities[k].key;
+            if own.is_some_and(|e| n < followed || is_named_after(&self.entity(e).name, key)) {
+                continue;
+            }
+            let image = &plans[n].entities_now[k];
+            let is_entity = |object: &SketchObject| matches!(object, SketchObject::Entity(_));
+            if let Some(SketchObject::Entity(theirs)) =
+                of_others(image, own.map(SketchObject::Entity), plans, is_entity)
+            {
+                plans[n].entity_of[k] = Some(theirs);
+                plans[n].entities_with.extend(own.map(|own| (own, k)));
+            }
+        }
+        for k in 0..plans[n].point_of.len() {
+            let own = plans[n].point_of[k];
+            let key = &plans[n].derived.points[k].key;
+            if own.is_some_and(|p| n < followed || is_named_after(&self.point(p).name, key)) {
+                continue;
+            }
+            let image = &plans[n].points_now[k];
+            let is_point = |object: &SketchObject| matches!(object, SketchObject::Point(_));
+            if let Some(SketchObject::Point(theirs)) = of_others(image, own.map(SketchObject::Point), plans, is_point) {
+                plans[n].point_of[k] = Some(theirs);
+                plans[n].points_with.extend(own.map(|own| (own, k)));
+            }
+        }
+    }
+
+    /// Whether two points or two entities were taken from the same object in the same role before the update.
+    fn were_one(&self, a: SketchObject, b: SketchObject, update: &Update) -> bool {
+        let taken_from = |object: SketchObject| {
+            let name = update.renamed.get(&object).or(match object {
+                SketchObject::Point(p) => Some(&self.point(p).name),
+                SketchObject::Entity(e) => Some(&self.entity(e).name),
+                SketchObject::Constraint(_) | SketchObject::Derivation(_) | SketchObject::Pattern(_) => None,
+            });
+            name.and_then(TakenName::of).map(|had| (had.role, had.sources))
+        };
+        taken_from(a) == taken_from(b)
+    }
+
+    /// Whether a point or an entity goes on at `place` by a plan of a derivation it belongs to. By a plan that is not
+    /// followed yet it goes on in what has its name and its rank.
+    ///
+    /// # Parameters
+    /// - `followed`: how many of the plans have been followed.
+    fn goes_on_at(&self, object: SketchObject, place: &Place, plans: &[Plan<'_>], followed: usize) -> bool {
+        let (name, derivations) = match object {
+            SketchObject::Point(p) => (&self.point(p).name, &self.point(p).derivations),
+            SketchObject::Entity(e) => (&self.entity(e).name, &self.entity(e).derivations),
+            SketchObject::Constraint(_) | SketchObject::Derivation(_) | SketchObject::Pattern(_) => return false,
+        };
+        let is_yielded_as = |key: &DerivedKey| rank_of(name) == key.rank && is_named_after(name, key);
+        let place_by = |m: usize, plan: &Plan<'_>| {
+            let found = match (object, m < followed) {
+                (SketchObject::Point(p), true) => plan.point_of.iter().position(|&of| of == Some(p)),
+                (SketchObject::Point(_), false) => plan.derived.points.iter().position(|p| is_yielded_as(&p.key)),
+                (SketchObject::Entity(e), true) => plan.entity_of.iter().position(|&of| of == Some(e)),
+                (_, _) => plan.derived.entities.iter().position(|e| is_yielded_as(&e.key)),
+            };
+            let now = match object {
+                SketchObject::Point(_) => &plan.points_now,
+                _ => &plan.entities_now,
+            };
+            found.map(|at| now[at].place)
+        };
+        plans
+            .iter()
+            .enumerate()
+            .filter(|(_, plan)| derivations.contains(&plan.id))
+            .any(|(m, plan)| place_by(m, plan).is_some_and(|there| there.coincides(place, LINEAR_RESOLUTION)))
     }
 
     /// Lets the ends of curves go on with them (see the module): a point something of the user uses that goes on in
@@ -723,18 +897,37 @@ impl Sketch {
         })
     }
 
-    /// The whole in which the entity goes on that would go on in the entity yielded at `at`, one of its pieces: where
-    /// something uses it and it is what the sketch knows of the source of the whole, not one of several pieces of that
-    /// name it knows already. Its position in the wholes of `derived`.
-    fn whole_for(&self, entity: EntityId, derived: &Derived, at: usize) -> Option<usize> {
-        let wholes = derived.wholes.as_deref()?;
-        let had = TakenName::of(&self.entity(entity).name)?;
-        let piece = &derived.entities[at].key;
-        if !self.is_entity_used(entity) || (had.rank != NO_RANK && piece.is_of(had.role, &had.sources)) {
-            return None;
-        }
-        (0..wholes.pieces.len())
-            .find(|&w| wholes.derived.entities[w].key.is_of(had.role, &had.sources) && wholes.pieces[w].contains(piece))
+    /// The entities of the derivation that go on in one of its `wholes`: those something uses that are what the sketch
+    /// knows of the source of the whole, not one of several pieces of that name it knows already. Each with the
+    /// position of its whole, no whole twice; where a source has several, on curves of their own, the places decide
+    /// ([`tracked`]).
+    ///
+    /// # Parameters
+    /// - `had`: what the entities of the derivation before the update are found by.
+    fn entities_of_wholes(&self, plan: &Plan<'_>, wholes: &Wholes, had: &[Option<Image>]) -> Vec<(EntityId, usize)> {
+        let asks = |entity: EntityId| {
+            let had = TakenName::of(&self.entity(entity).name);
+            self.is_entity_used(entity)
+                && had.is_some_and(|had| {
+                    let is_of = |key: &DerivedKey| key.is_of(had.role, &had.sources);
+                    had.rank == NO_RANK || !wholes.pieces.iter().flatten().any(is_of)
+                })
+        };
+        let asking: Vec<Option<Image>> = plan
+            .had_entities
+            .iter()
+            .zip(had)
+            .map(|(&entity, image)| image.clone().filter(|_| asks(entity)))
+            .collect();
+        let images = self.entity_images(plan.id, &wholes.derived);
+        plan.had_entities
+            .iter()
+            .zip(tracked(&asking, &images, &unrelated))
+            .filter_map(|(&entity, went)| match went {
+                Tracked::At { at, .. } => Some((entity, at)),
+                Tracked::With(_) | Tracked::Gone => None,
+            })
+            .collect()
     }
 
     /// The points only the `wholes` have, e.g. the middle of an arc, that the sketch asks for: those of the wholes in
@@ -743,13 +936,11 @@ impl Sketch {
     ///
     /// # Parameters
     /// - `had`: what the points of the derivation before the update are found by.
-    /// - `now`: what the points yielded now are found by.
     fn points_of_wholes(
         &self,
         plan: &Plan<'_>,
         wholes: &Derived,
         had: &[Option<Image>],
-        now: &[Image],
     ) -> Vec<(usize, Option<SketchPointId>)> {
         let needed: BTreeSet<usize> = plan
             .whole_of
@@ -765,7 +956,10 @@ impl Sketch {
         // As for an entity: one of several points of one name the sketch knows already goes on as such.
         let asks = |point: SketchPointId, image: &Image| {
             TakenName::of(&self.point(point).name).is_some_and(|had| had.rank == NO_RANK)
-                || !now.iter().any(|other| other.stems.contains(&image.stems[0]))
+                || !plan
+                    .points_now
+                    .iter()
+                    .any(|other| other.stems.contains(&image.stems[0]))
         };
         let asking: Vec<Option<Image>> = plan
             .had_points
@@ -789,10 +983,17 @@ impl Sketch {
 
     /// Names every object of a derivation that goes on under another name of its source after the source as it is
     /// called now: by the derivation that took it first, with the rank of what is yielded, or the next one that is
-    /// free.
-    fn follow(&mut self, plan: &Plan<'_>) {
-        let points = plan.point_of.iter().zip(&plan.derived.points);
-        let points = points.filter_map(|(p, now)| p.map(|p| (SketchObject::Point(p), &self.point(p).name, &now.key)));
+    /// free. A point that goes on with another in one is named after that one's source as well, by which it is found
+    /// again. What gets another name is noted in `update` with the one it had.
+    fn follow(&mut self, plan: &Plan<'_>, update: &mut Update) {
+        let itself = plan.point_of.iter().enumerate().filter_map(|(at, &p)| Some((p?, at)));
+        let points = itself.chain(plan.points_with.iter().copied()).map(|(p, at)| {
+            (
+                SketchObject::Point(p),
+                &self.point(p).name,
+                &plan.derived.points[at].key,
+            )
+        });
         let entities = plan.entity_of.iter().zip(&plan.derived.entities);
         let entities =
             entities.filter_map(|(e, now)| e.map(|e| (SketchObject::Entity(e), &self.entity(e).name, &now.key)));
@@ -804,6 +1005,7 @@ impl Sketch {
                 continue;
             }
             leaving.insert(name.clone());
+            update.renamed.entry(object).or_insert_with(|| name.clone());
             let stem = Name::created(had.creator, key.role, key.sources.clone());
             moved.push((object, stem, key.rank));
         }
@@ -828,8 +1030,6 @@ impl Sketch {
     /// [`SketchError::Degenerate`] for a yielded entity that is degenerate.
     fn put(&mut self, plan: &Plan<'_>, update: &mut Update) -> Result<Taken, SketchError> {
         let (id, derived) = (plan.id, plan.derived);
-        let point_images = self.point_images(id, derived);
-        let entity_images = self.entity_images(id, derived);
         let mut shared = None;
         let mut taken = Taken {
             points: Vec::with_capacity(derived.points.len()),
@@ -841,12 +1041,11 @@ impl Sketch {
                 !update.points.contains(&point) || self.point(point).position.coincides(p.position, LINEAR_RESOLUTION)
             };
             let had = plan.point_of[j].filter(is_here);
-            let point = match had.or_else(|| self.shared_point(id, &point_images[j], &mut shared)) {
+            let point = match had.or_else(|| self.shared_point(id, &plan.points_now[j], &mut shared)) {
                 Some(point) => {
-                    let mut derivations = self.point(point).derivations.clone();
+                    let derivations = &self.point(point).derivations;
                     if !derivations.contains(&id) {
-                        derivations.push(id);
-                        self.set_point_derivations(point, derivations);
+                        self.set_point_derivations(point, with(derivations, id));
                     }
                     if update.points.insert(point) {
                         self.set_position(point, p.position);
@@ -862,11 +1061,11 @@ impl Sketch {
             let is_here = |&entity: &EntityId| {
                 !update.entities.contains_key(&entity) || {
                     let at = |p: &SketchPointId| self.point(*p).position;
-                    place(&self.entity(entity).geometry, at).coincides(&entity_images[j].place, LINEAR_RESOLUTION)
+                    place(&self.entity(entity).geometry, at).coincides(&plan.entities_now[j].place, LINEAR_RESOLUTION)
                 }
             };
             let had = plan.entity_of[j].filter(is_here);
-            let entity = match had.or_else(|| self.shared_entity(id, &entity_images[j], &mut shared)) {
+            let entity = match had.or_else(|| self.shared_entity(id, &plan.entities_now[j], &mut shared)) {
                 Some(entity) => {
                     if geometry.is_degenerate() {
                         return Err(SketchError::Degenerate(self.entity(entity).name.clone()));
@@ -878,9 +1077,7 @@ impl Sketch {
                         ..
                     } = self.entity(entity);
                     if !derivations.contains(&id) {
-                        let (mut derivations, construction) = (derivations.clone(), *construction);
-                        derivations.push(id);
-                        self.set_entity_derivations(entity, derivations, construction);
+                        self.set_entity_derivations(entity, with(derivations, id), *construction);
                     }
                     entity
                 }

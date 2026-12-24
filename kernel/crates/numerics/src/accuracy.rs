@@ -131,6 +131,12 @@ pub const PARAMETER_RESOLUTION: f64 = 1e-12;
 /// need more fails instead of softening the model.
 pub const MAX_LOCAL_TOL: f64 = MAX_LOCAL_TOL_FACTOR * LINEAR_RESOLUTION;
 
+/// The smallest sine of the angle at which two objects cut each other in a place that a vertex can hold: an error of
+/// the linear resolution in either moves the cut by it divided by the sine, and no local tolerance exceeds
+/// [`MAX_LOCAL_TOL`]. So the sine must reach the linear resolution over the largest local tolerance, a hundredth: an
+/// angle of about 0.57°. Depends on both.
+pub const MIN_CUT_SINE: f64 = LINEAR_RESOLUTION / MAX_LOCAL_TOL;
+
 /// Upper bound of the local tolerance of an edge or a vertex of a body read from a file, in mm: the minimum size of a
 /// feature at the largest local tolerance, [`MIN_FEATURE_FACTOR`] · [`MAX_LOCAL_TOL`] = 10⁻² mm.
 ///

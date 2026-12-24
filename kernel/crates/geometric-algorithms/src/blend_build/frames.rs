@@ -9,7 +9,7 @@
 //! |---|---|
 //! | not a sphere | its own |
 //! | a sphere, no pole as given in the band | the one given |
-//! | a sphere, a pole as given in the band | the frame of [`Sphere::with_poles_off`] over the points of the edge, where neither of its poles lies in the band |
+//! | a sphere, a pole as given in the band | the frame of [`Sphere::with_poles_off`] over the points of the edge, for a chord measured from it also over the contact points, where neither of its poles lies in the band |
 //! | a sphere, a pole of every frame offered in the band | the one given |
 //! | the band not measured: the other support is a surface without a signed distance in closed form | the one given |
 //!
@@ -17,17 +17,19 @@
 //! the start comes into the solver's frame in [`pm_geometry::BlendDefinition::solved_in`], a place goes back in
 //! [`pm_geometry::BlendDefinition::given_place`], and a contact curve in [`given_curve`].
 
-use pm_geometry::SectionStop;
+use std::f64::consts::{FRAC_PI_2, TAU};
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendDefinition, BlendSupport, BlendSurfaceError, Curve, CurveEval, DomainLimit, EdgeChord, PCurve, Sphere,
-    SupportSide, Surface, SurfaceCurve,
+    BlendDefinition, BlendSupport, BlendSurfaceError, Curve, CurveEval, DomainLimit, EdgeChord, Implicit, Line,
+    NormalSide, PCurve, SectionStop, Sphere, SupportSide, Surface, SurfaceCurve,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, Vec3, atan2, classify, compare_with_tolerance, part_bounds, same_parameter,
+    ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Newton, Vec2, Vec3, classify,
+    compare_with_tolerance, part_bounds, same_parameter, sin_cos,
 };
 
+use super::edge_chord::{ChordTurn, measure_on};
 use crate::GeometricAlgorithmsCurve;
 
 /// The parts into which the edge is cut over the range of a piece for the points whose directions the frame of the
@@ -43,7 +45,8 @@ const FRAME_EDGE_PARTS: usize = 24;
 /// # Cost
 /// Per sphere support, per pole a projection onto the edge and the distances of two points from the other support in
 /// closed form ([`in_band`]); where a pole lies in the band, [`FRAME_EDGE_PARTS`] + 1 points of the edge, the chooser
-/// over them and the same test of its two poles.
+/// over them and the same test of its two poles; for a chord measured from the edge also as many contact points
+/// ([`EdgePlane::contact_on`]).
 pub(crate) fn framed(definition: BlendDefinition) -> BlendDefinition {
     let frames = solver_frames(&definition);
     if frames.iter().all(Option::is_none) {
@@ -78,11 +81,14 @@ fn solver_frame(definition: &BlendDefinition, side: usize) -> Option<Sphere> {
     {
         return None;
     }
-    let rim: Vec<Vec3> = part_bounds(range.0, range.1, FRAME_EDGE_PARTS)
-        .map(|t| definition.edge().eval(t))
-        .collect();
+    let places = || part_bounds(range.0, range.1, FRAME_EDGE_PARTS);
+    let mut rim: Vec<Vec3> = places().map(|t| definition.edge().eval(t)).collect();
     let centre = sphere.frame().origin();
     let towards = rim.iter().fold(Vec3::ZERO, |sum, &p| sum + (p - centre));
+    if let Some(chord) = definition.section().edge_chord() {
+        // The contact points of a chord can lie far around the sphere from the edge.
+        rim.extend(places().filter_map(|t| EdgePlane::at(definition, side, t, chord)?.contact_on(sphere)));
+    }
     let chosen = sphere.with_poles_off(towards, &rim)?;
     (!poles_of(&chosen)
         .into_iter()
@@ -106,7 +112,7 @@ fn poles_of(sphere: &Sphere) -> [Vec3; 2] {
 /// other support. Between the edge and the contact point that ball cuts into the other support, at the contact point it
 /// touches it, and beyond it the ball stands clear of it. The size is the largest of the section along the edge, its
 /// offset on each side for a chord: the band of the widest section. A chord measured from its edge has its band without
-/// a ball ([`in_band_from_edge`]).
+/// a ball ([`EdgePlane`]).
 ///
 /// Not measured, and so not in the band, where the other support is a surface without a signed distance in closed form
 /// ([`Surface::implicit`]).
@@ -139,7 +145,7 @@ fn in_band(definition: &BlendDefinition, side: usize, (t0, t1): (f64, f64), poin
         }
     }
     if let Some(chord) = definition.section().edge_chord() {
-        return in_band_from_edge(definition, side, t, point, chord);
+        return EdgePlane::at(definition, side, t, chord).is_some_and(|plane| plane.holds(point, tol));
     }
     let other = definition.support_at(1 - side);
     let size = definition.section().max_size();
@@ -165,62 +171,133 @@ fn in_band(definition: &BlendDefinition, side: usize, (t0, t1): (f64, f64), poin
     }
 }
 
-/// How far beyond the length of its contact point the band of a chord at an angle is taken on the side whose length the
-/// angle gives, in such lengths: twice as far. The length is measured on the tangent planes of the supports at the
-/// edge, and where they bend the contact point lies farther by a part of the length that stays below the length itself
-/// as long as the chord is short against their radii. A band taken too wide costs a frame of its own that was not
-/// needed.
-const ANGLE_BAND: f64 = 2.0;
-
-/// [`in_band`] for the chord `chord` measured from the edge: whether `point`, on the sphere support `side` and with the
-/// foot `t` on the edge, lies within the length of the contact point of its side from the point of the edge there, on
-/// the side to which the support runs from it. The length beside an angle is that between the tangent planes at the
-/// edge ([`EdgeChord::lengths_at`]), widened by [`ANGLE_BAND`]; where the other support has no signed distance in
-/// closed form it is not measured, and where the chord misses the other tangent plane there is no band.
+/// The plane across the edge at one place of a chamfer measured from it, as the band on a sphere support reads it.
 ///
-/// # Cost
-/// O(1): a point of the edge and beside an angle a distance from the other support in closed form.
-fn in_band_from_edge(definition: &BlendDefinition, side: usize, t: f64, point: Vec3, chord: EdgeChord) -> bool {
-    let (BlendSupport::Surface(Surface::Sphere(sphere), normal), BlendSupport::Surface(other, other_side)) =
-        (definition.support_at(side), definition.support_at(1 - side))
-    else {
-        panic!("a chord lies between two surfaces, and the band of a piece is measured on a sphere support");
-    };
-    let tol = ANGULAR_RESOLUTION * sphere.radius();
-    let d = definition.edge().derivatives(t, 1);
-    let (at, Some(tangent), Some(outward)) = (
-        d.at(0),
-        d.at(1).normalized(),
-        (d.at(0) - sphere.frame().origin()).normalized(),
-    ) else {
-        return false;
-    };
-    let towards_centre = outward * (sphere.frame().sigma() * normal.sign());
-    let on = [SupportSide::Left, SupportSide::Right][side];
-    let length = match chord {
-        EdgeChord::Lengths(lengths) => lengths[side],
-        EdgeChord::LengthAngle {
-            side: given, length, ..
-        } if given == on => length,
-        EdgeChord::LengthAngle { .. } => {
-            let Some(implicit) = other.implicit() else {
-                return false;
-            };
-            let beside = implicit.signed_distance(at).1 * other_side.sign();
-            let opening = atan2(towards_centre.cross(beside).length(), towards_centre.dot(beside));
-            match chord.lengths_at(opening) {
-                Some(lengths) => ANGLE_BAND * lengths[side],
-                None => return false,
+/// Invariant: `tangent` and `runs` are unit vectors perpendicular to each other. Established by [`EdgePlane::at`].
+struct EdgePlane {
+    /// The point of the edge.
+    at: Vec3,
+    tangent: Vec3,
+    /// The direction in which the sphere runs from the edge.
+    runs: Vec3,
+    /// What fixes the contact point on the sphere: its own length, or the point the chord starts at with its turn.
+    contact: BandEnd,
+}
+
+/// What fixes the contact point of a chamfer on a sphere support ([`EdgePlane`]).
+enum BandEnd {
+    /// Its length from the edge.
+    Length(f64),
+    /// The line of the chord from the contact point of the other support.
+    Chord(Vec3, ChordTurn),
+}
+
+impl EdgePlane {
+    /// The plane at `t` of the edge of `definition` for the chord `chord` on the sphere support `side`. Empty where the
+    /// edge has no tangent, and beside an angle where the other support has no signed distance in closed form or does
+    /// not reach the length.
+    ///
+    /// # Cost
+    /// O(1): a point of the edge and beside an angle a few distances from the other support in closed form.
+    fn at(definition: &BlendDefinition, side: usize, t: f64, chord: EdgeChord) -> Option<EdgePlane> {
+        let [
+            BlendSupport::Surface(own, own_side),
+            BlendSupport::Surface(other, other_side),
+        ] = [side, 1 - side].map(|k| definition.support_at(k))
+        else {
+            panic!("a chord measured from its edge lies between two surfaces");
+        };
+        let d = definition.edge().derivatives(t, 1);
+        let (at, tangent) = (d.at(0), d.at(1).normalized()?);
+        let runs = |surface: &Implicit<'_>, normal: &NormalSide, on: SupportSide| {
+            let towards_centre = surface.signed_distance(at).1 * normal.sign();
+            on.quarter_turn(towards_centre, tangent).normalized()
+        };
+        let on = [SupportSide::Left, SupportSide::Right][side];
+        let ((given, length), turn) = measure_on(chord, on);
+        let contact = match turn {
+            None => BandEnd::Length(length),
+            Some(turn) => {
+                let other = other.implicit()?;
+                let along = runs(&other, other_side, given)?;
+                BandEnd::Chord(at_length_in_plane(&other, (at, tangent), along, length)?, turn)
+            }
+        };
+        Some(EdgePlane {
+            at,
+            tangent,
+            runs: runs(&own.implicit()?, own_side, on)?,
+            contact,
+        })
+    }
+
+    /// Whether `point`, a point of the sphere in this plane, lies between the edge and the contact point within `tol`:
+    /// on the side to which the sphere runs from the edge, and within the length of the contact point from it, or
+    /// beside an angle not beyond the line of the chord.
+    ///
+    /// The angle of a chord is below a right one, so that the contact point beside it lies less than half a turn around
+    /// the sphere from the edge, where every point on the way lies on the side to which the sphere runs.
+    fn holds(&self, point: Vec3, tol: f64) -> bool {
+        let way = point - self.at;
+        let within = match &self.contact {
+            BandEnd::Length(length) => compare_with_tolerance(*length, way.length(), tol),
+            BandEnd::Chord(from, turn) => {
+                classify((point - *from).dot(turn.normal(self.at - *from, self.tangent)), tol)
+            }
+        };
+        classify(way.dot(self.runs), tol) != Comparison::Less && within != Comparison::Less
+    }
+
+    /// The contact point on `sphere`, the support of this plane; empty where the sphere does not reach it.
+    ///
+    /// # Cost
+    /// The point at the length, or the closed form of a line against a sphere.
+    fn contact_on(&self, sphere: &Sphere) -> Option<Vec3> {
+        match &self.contact {
+            BandEnd::Length(length) => {
+                at_length_in_plane(&Implicit::Sphere(sphere), (self.at, self.tangent), self.runs, *length)
+            }
+            BandEnd::Chord(from, turn) => {
+                let along = turn.direction(self.at - *from, self.tangent).normalized()?;
+                let whole = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2));
+                // Beyond this way the line has left the sphere.
+                let way = from.dist(sphere.frame().origin()) + sphere.radius();
+                Curve::Line(Line::new(*from, along))
+                    .intersect_surface(&Surface::Sphere(*sphere), 0.0, way, whole, LINEAR_RESOLUTION)
+                    .ok()?
+                    .points
+                    .first()
+                    .map(|hit| hit.position)
             }
         }
+    }
+}
+
+/// The point of `surface` at the distance `length` from its point `at`, in the plane through `at` across `tangent` and
+/// on the side of the direction `runs`, along the surface there: the zero of the signed distance on the circle of that
+/// radius, by Newton in the angle from `runs`. Empty where the surface does not reach the length.
+///
+/// # Preconditions
+/// `tangent` and `runs` are unit vectors perpendicular to each other.
+///
+/// # Cost
+/// A signed distance per step of Newton.
+fn at_length_in_plane(surface: &Implicit<'_>, (at, tangent): (Vec3, Vec3), runs: Vec3, length: f64) -> Option<Vec3> {
+    let across = tangent.cross(runs);
+    let on_circle = |angle: f64| {
+        let (sin, cos) = sin_cos(angle);
+        (
+            at + (runs * cos + across * sin) * length,
+            (across * cos - runs * sin) * length,
+        )
     };
-    let way = point - at;
-    let runs = on.quarter_turn(towards_centre, tangent);
-    let ahead = match classify(way.dot(runs), tol) {
-        Comparison::Greater | Comparison::Within => true,
-        Comparison::Less => false,
+    let distance = |angle: &[f64; 1]| {
+        let (point, turned) = on_circle(angle[0]);
+        let (value, gradient) = surface.signed_distance(point);
+        ([value], [[gradient.dot(turned)]])
     };
-    ahead && compare_with_tolerance(way.length(), length, tol) != Comparison::Greater
+    let [angle] = Newton::solve(distance, [0.0], [-FRAC_PI_2], [FRAC_PI_2], CORRECTOR_TARGET).ok()?;
+    Some(on_circle(angle).0)
 }
 
 /// The distance of `p` from `support` towards the side of the centre of a blend on it: the signed distance in closed
@@ -302,7 +379,7 @@ pub(super) mod tests {
         AnalyticSurface, BlendSection, BlendStart, BlendSurface, Blended, Circle, ExtrusionSurface, Frame, Law, Line,
         NormalSide, PCurveEval, SurfaceEval,
     };
-    use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, cos, sin, sqrt};
+    use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, atan2, cos, sin, sqrt};
 
     use super::*;
     use crate::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended};
@@ -417,6 +494,47 @@ pub(super) mod tests {
         let given = round(ball(IN_THE_BAND), extruded, (0.0, TAU));
         assert!(!in_band(&given, 0, (0.0, TAU), poles_of(&ball(IN_THE_BAND))[0]));
         assert!(framed(given.clone()) == given);
+    }
+
+    #[test]
+    fn the_band_of_a_chord_ends_at_its_contact_point_however_little_the_edge_opens() {
+        // The ball below the plate, which opens by 53.1° against it: from the contact point on the plate, 0.6 inside the
+        // edge, the line of the chord leaves the ball at every angle α. From D = E − 0.6 x it runs along
+        // (cos α, 0, −sin α).
+        let (length, range) = (0.6, (-0.3, 0.3));
+        let start = rim().eval(0.0) - Vec3::X * length;
+        for degrees in [20.0f64, 53.0, 60.0, 80.0] {
+            let angle = degrees.to_radians();
+            let along = Vec3::new(cos(angle), 0.0, -sin(angle));
+            let half = start.dot(along);
+            let contact = start + along * (sqrt(half * half + BALL * BALL - start.dot(start)) - half);
+            let from_z = atan2(contact.x, contact.z);
+            for (beside, holds) in [(-1e-3, true), (1e-3, false)] {
+                let sphere = ball(from_z + beside);
+                let round = round(sphere, plate(), range);
+                let chord = EdgeChord::LengthAngle {
+                    side: SupportSide::Right,
+                    length,
+                    angle,
+                };
+                let inside =
+                    |support: &BlendSupport| BlendSupport::Surface(support.surface().clone(), NormalSide::Negative);
+                let given = BlendDefinition::new(
+                    inside(round.left()),
+                    inside(round.right()),
+                    Arc::new(BlendSection::EdgeChord(chord)),
+                    round.edge().clone(),
+                    range,
+                    *round.start(),
+                )
+                .expect("a circle");
+                assert_eq!(
+                    in_band(&given, 0, range, poles_of(&sphere)[0]),
+                    holds,
+                    "at {degrees}, {beside} beyond the contact point"
+                );
+            }
+        }
     }
 
     /// The same round in two frames of the given sphere. The first

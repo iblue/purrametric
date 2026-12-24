@@ -74,7 +74,7 @@ use std::sync::Arc;
 #[cfg(any(test, feature = "verify-special-cases"))]
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, FaceExtent, settle_uncertain};
+use pm_face_algorithms::{Containment, Containment3, FaceExtent, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, BranchGuess, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, Hints,
@@ -92,8 +92,8 @@ use pm_numerics::{
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BlendKind, BlendSide, BodyId, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneSpec, LoopReroute,
-    LoopSpec, VertexId, World,
+    BlendKind, BlendSide, BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneSpec,
+    LoopReroute, LoopSpec, VertexId, World,
 };
 use pm_trace::{Module, map_slots_until};
 
@@ -1401,17 +1401,13 @@ pub(super) fn boundary<'a>(
 
     // C6, step 1, before C5 changes the world: the cuts that split a piece, every cut an edge on each side where a
     // piece takes it or a face of the body (whose path in C5 may run along it).
-    let mitres_beyond = mitres_beyond_contacts(world, sheet, &cuts, &beyond_contacts, &edge_vertices, &support_pieces);
-    let is_mitre_beyond = |c: &SewCut| match c.other {
-        SewOther::Piece(j) => mitres_beyond.contains(&[c.piece.min(j), c.piece.max(j)]),
-        SewOther::Face(_) => false,
-    };
+    let mitres_beyond = mitres_beyond_contacts(world, body, traced, (&cuts, &beyond_contacts), &edge_vertices);
     let splits_piece: Vec<bool> = cuts
         .iter()
         .enumerate()
         .map(|(k, c)| match c.other {
             SewOther::Face(f) => trims.partitions(k, f).unwrap_or(!beyond_faces[k]),
-            SewOther::Piece(_) => !beyond_contacts[k] || is_mitre_beyond(c),
+            SewOther::Piece(_) => !beyond_contacts[k] || mitres_beyond[k],
         })
         .collect();
     for (k, cut) in cuts.iter_mut().enumerate() {
@@ -1445,7 +1441,7 @@ pub(super) fn boundary<'a>(
         traced,
         &mut sheet_body,
         (&mut cuts, &splits_piece),
-        &is_mitre_beyond,
+        &mitres_beyond,
         &support_pieces,
         &names,
     )?;
@@ -4602,52 +4598,83 @@ fn strips(
     seen.into_iter().collect()
 }
 
-/// The pairs of pieces (the smaller index first) that meet in a mitre beyond the ends of their edges, where no contact
-/// curve of either lies: their blended edges share a vertex of the body, and one of their cuts beyond their contacts
-/// ends on the body. A wall thinner than the radius of the round of its rim holds no contact curve on its end face: the
-/// rounds of a hexagonal bore of r = 10 in a wall 5.1 thick cross from each corner of the bore through the wall, and
-/// each ends at that mitre (library part 00537991).
+/// Per cut whether it belongs to a mitre of two blends beyond the contact curves of one of them (`beyond_contacts`,
+/// [`beyond_its_contacts`]). The surfaces of two blends cut each other in one curve, which the points where it crosses
+/// the body divide into several cuts. Where one of these lies on the side on which both blends work ([`is_mitred_at`]),
+/// the whole curve is their mitre: its other cuts, on the boundary of the body and past it, go on splitting both pieces
+/// where nothing of either stays.
 ///
-/// Both ends of the cut may also be where the piece leaves a face of the body, a cut of it on that face ending
-/// there, without being corners of the sheet. Two edges opposite each other at a vertex of four, the sharp edge of a
-/// block and the mitre between two bands of a chamfer of its rim: the round of the block edge has no contact curve above
-/// the bands, the two rounds meet between the contact curves of the mitre on the bands, and each end of their cut is
-/// where the round of the block edge leaves one band.
+/// | Where the contact curves end before the mitre | The mitre |
+/// |---|---|
+/// | A wall thinner than the radius of the round of its rim has no contact curve on its far side | Crosses the wall from each corner of the rim, along the boundary at first, and leaves it on the far side |
+/// | Two edges opposite each other at a vertex of four, whose rounds roll on two bands of a chamfer | Leads from one band to the other over the mitre of the chamfer |
+/// | Two chamfers of different widths meet over a face that widens beside the shared vertex | Goes on in the material from the contact curve of one to that of the other |
+///
+/// # Preconditions
+/// No face of the body has been replaced yet, and `beyond_contacts` has an entry per cut.
 ///
 /// # Cost
-/// O(cuts) with a comparison of the two or fewer ends of two edges per cut; per cut beyond the contacts between pieces
-/// with a common vertex a walk over the cuts with a classification each.
+/// Per cut beyond the contacts that of [`is_mitred_at`], and a lookup among the pairs of pieces with such a mitre.
 fn mitres_beyond_contacts(
     world: &World,
-    sheet: &Sheet,
-    cuts: &[SewCut],
-    beyond_contacts: &[bool],
+    body: BodyId,
+    traced: &Traced,
+    (cuts, beyond_contacts): (&[SewCut], &[bool]),
     edge_vertices: &[Vec<VertexId>],
-    support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
-) -> BTreeSet<[usize; 2]> {
-    let on_body = |e: usize| sheet.corners.get(e).is_some_and(|c| !matches!(c.on, CornerOn::Nothing));
-    let leaves_a_face = |e: usize, piece: usize| {
-        cuts.iter().any(|c| {
-            c.piece == piece
-                && matches!(c.other, SewOther::Face(_))
-                && c.ends.is_some_and(|ends| ends.contains(&e))
-                && !off_its_face(world, c, support_pieces)
-        })
+) -> Vec<bool> {
+    let pair = |cut: &SewCut| match cut.other {
+        SewOther::Piece(other) => Some([cut.piece.min(other), cut.piece.max(other)]),
+        SewOther::Face(_) => None,
     };
+    let mitred: BTreeSet<[usize; 2]> = cuts
+        .iter()
+        .zip(beyond_contacts)
+        .filter(|&(_, &beyond)| beyond)
+        .filter_map(|(cut, _)| {
+            pair(cut).filter(|&pieces| is_mitred_at(world, body, traced, (cut, pieces), edge_vertices))
+        })
+        .collect();
     cuts.iter()
         .zip(beyond_contacts)
-        .filter_map(|(c, &beyond)| {
-            let SewOther::Piece(j) = c.other else {
-                return None;
-            };
-            (beyond
-                && edge_vertices[c.piece].iter().any(|v| edge_vertices[j].contains(v))
-                && c.ends.is_some_and(|ends| {
-                    ends.iter().any(|&e| on_body(e)) || ends.iter().all(|&e| leaves_a_face(e, c.piece))
-                }))
-            .then_some([c.piece.min(j), c.piece.max(j)])
-        })
+        .map(|(cut, &beyond)| beyond && pair(cut).is_some_and(|pieces| mitred.contains(&pieces)))
         .collect()
+}
+
+/// Whether the blends of the two `pieces` of `cut` both work where it lies: their edges share a vertex of `body`, and
+/// the middle of the cut lies in the material of the body where they are convex, in the air where they are concave. Two
+/// convex blends both take material away there, and what they leave is bounded by the surfaces of both; two concave ones
+/// fill it. On the other side of the boundary of the body nothing is taken away or filled, and on the boundary itself
+/// the blends end.
+///
+/// The extension of a blend beyond its mitre can cut a third blend whose edge has no vertex in common with it. That cut
+/// is no mitre, wherever it lies.
+///
+/// # Preconditions
+/// No face of the body has been replaced yet.
+///
+/// # Cost
+/// A comparison of the two or fewer ends of two edges, and where they share one a classification against the body.
+fn is_mitred_at(
+    world: &World,
+    body: BodyId,
+    traced: &Traced,
+    (cut, [a, b]): (&SewCut, [usize; 2]),
+    edge_vertices: &[Vec<VertexId>],
+) -> bool {
+    if !edge_vertices[a].iter().any(|v| edge_vertices[b].contains(v)) {
+        return false;
+    }
+    let middle = cut.curve.eval((cut.t0 + cut.t1) / 2.0);
+    let body = world.body(body);
+    let lies = match body.kind() {
+        BodyKind::Solid => Some(body.classify(middle, None)),
+        BodyKind::Sheet => body.side(middle, None),
+    };
+    match lies {
+        Some(Containment3::Inside) => traced.pieces[a].convex && traced.pieces[b].convex,
+        Some(Containment3::Outside) => !traced.pieces[a].convex && !traced.pieces[b].convex,
+        Some(Containment3::OnFace(..)) | None => false,
+    }
 }
 
 /// Whether `cut` lies, at its middle, beyond the end of the edge of its piece or of the other piece of the cut (their
@@ -5068,16 +5095,21 @@ fn split_at_cuts(
     traced: &Traced,
     sheet_body: &mut SheetBody,
     (cuts, splits_piece): (&mut [SewCut], &[bool]),
-    is_mitre_beyond: &dyn Fn(&SewCut) -> bool,
+    mitres_beyond: &[bool],
     support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
     names: &[Name],
 ) -> Result<Vec<Region>, BlendError> {
     let mut by_piece = vec![Vec::new(); traced.sheet.pieces.len()];
-    for (cut, &split) in cuts.iter().zip(splits_piece) {
-        if split {
-            by_piece[cut.piece].push(cut);
-            if let SewOther::Piece(j) = cut.other {
-                by_piece[j].push(cut);
+    let mut in_mitres_beyond = BTreeSet::new();
+    for (k, cut) in cuts.iter().enumerate() {
+        if !splits_piece[k] {
+            continue;
+        }
+        by_piece[cut.piece].push(cut);
+        if let SewOther::Piece(j) = cut.other {
+            by_piece[j].push(cut);
+            if mitres_beyond[k] {
+                in_mitres_beyond.extend([cut.piece, j]);
             }
         }
     }
@@ -5088,7 +5120,7 @@ fn split_at_cuts(
             regions.push(Region { piece, face });
             continue;
         }
-        let (on_faces, off_faces): (Vec<_>, Vec<_>) = if on_piece.iter().any(|c| is_mitre_beyond(c)) {
+        let (on_faces, off_faces): (Vec<_>, Vec<_>) = if in_mitres_beyond.contains(&piece) {
             on_piece
                 .into_iter()
                 .partition(|c| !off_its_face(world, c, support_pieces))
@@ -6128,7 +6160,7 @@ impl Material {
     /// remaining obligations keep the uncut World alive, sharing its
     /// unchanged pages.
     fn pending(world: &World, body: BodyId, traced: &Traced) -> Option<Self> {
-        if world.body(body).kind() != pm_topology::BodyKind::Solid {
+        if world.body(body).kind() != BodyKind::Solid {
             return None;
         }
         let mut walls = Vec::new();
@@ -6166,7 +6198,6 @@ impl Material {
     /// surviving region on that wall. Only a strictly negative result needs the
     /// two trim queries and a Body classification.
     fn check(&self, after: &World, body: BodyId, traced: &Traced, faces: &[(usize, FaceId)]) -> Result<(), BlendError> {
-        use pm_face_algorithms::Containment3;
         let solid = self.before.body(body);
         for &(i, id) in &self.walls {
             let piece = &traced.pieces[i];
@@ -6767,7 +6798,7 @@ fn ball_sector(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector>
     // Contact directions without an angle between them span no wedge.
     let n = l.cross(r).normalized()?;
     let beyond = piece.blended.beyond_section(x, u, centre, left);
-    if piece.blended.measured_from_edge() {
+    if piece.blended.edge_chord().is_some() {
         let [Some(a), Some(b)] = piece
             .blended
             .contact_normals(u)?

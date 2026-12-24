@@ -1536,9 +1536,13 @@ impl State {
             .collect()
     }
 
-    /// The edges of a face, loop by loop in the direction of travel, each once.
+    /// The edges of a face, each once, in the order of their names: at which edge a loop starts can change with every
+    /// regeneration, and what is made of the edges in their order, e.g. the side to which an open chain of them is
+    /// offset, does not change with it.
     fn face_edges(&self, face: FaceId) -> Vec<EdgeId> {
-        self.world().edges_and_vertices(&[face]).0
+        let mut edges = self.world().edges_and_vertices(&[face]).0;
+        edges.sort_by_cached_key(|&edge| self.name_of(Located::Edge(edge)));
+        edges
     }
 
     /// A construction curve as curves, taken as a chain of Edges is: one source per piece, named and keyed `Projected`

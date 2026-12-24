@@ -21,8 +21,9 @@
 //! through points.
 //!
 //! **Keys.** An offset entity keeps the key of its entity; a corner point that stays one point keeps the key of the
-//! corner; where an arc joins two pieces, the ends of the pieces are keyed `End` and `Start` by their entities, the
-//! centre and the middle of the arc `Center` and `Mid` by the corner.
+//! corner, and so does the free end of a chain. Where one point becomes several, the ends of the pieces are keyed `End`
+//! and `Start` by their entities: where an arc joins two pieces, whose centre and middle are keyed `Center` and `Mid`
+//! by the corner, and where chains end because more than two entities meet, e.g. at a corner two converted faces share.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -53,6 +54,8 @@ struct Piece {
 struct Chain {
     pieces: Vec<Piece>,
     closed: bool,
+    /// Whether other chains end where this one starts, and where it ends; never for a closed one.
+    meets_others: [bool; 2],
 }
 
 impl Derived {
@@ -176,7 +179,13 @@ impl Derived {
                     reversed: next_start != point,
                 });
             }
-            Chain { pieces, closed }
+            let last = *pieces.last().expect("a chain has a piece");
+            let ends = [self.travel(first).0, self.travel(last).1];
+            Chain {
+                meets_others: ends.map(|point| at[point].len() > 2),
+                pieces,
+                closed,
+            }
         };
         for e in 0..self.entities.len() {
             let Some((start, end)) = self.ends_of(e) else {
@@ -213,6 +222,7 @@ impl Derived {
                         reversed: false,
                     }],
                     closed: true,
+                    meets_others: [false; 2],
                 });
             } else if self.ends_of(e).is_some() && !visited[e] {
                 chains.push(walk(
@@ -336,12 +346,16 @@ impl Derived {
             } else {
                 Some(i - 1)
             };
-            let start_key = if before.is_some_and(|k| rounded[k]) {
+            let parts = [
+                before.map_or(chain.meets_others[0], |k| rounded[k]),
+                rounded[i] || (!chain.closed && i == n - 1 && chain.meets_others[1]),
+            ];
+            let start_key = if parts[0] {
                 role(Token::Start, key_of(i))
             } else {
                 self.points[start].key.clone()
             };
-            let end_key = if rounded[i] {
+            let end_key = if parts[1] {
                 role(Token::End, key_of(i))
             } else {
                 self.points[end].key.clone()
@@ -539,6 +553,49 @@ mod tests {
         clockwise.reverse();
         let offset = polyline(&clockwise, true).offset(-1.0).expect("offsets");
         assert!(near(position(&offset, &key(1)), Vec3::new(1.0, 3.0, 0.0)));
+    }
+
+    #[test]
+    fn chains_that_end_where_more_than_two_lines_meet_part_there() {
+        // Two squares beside each other with one side in common, as two faces with a common edge are yielded.
+        let mut d = Derived::default();
+        let corners = [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (0.0, 10.0),
+            (-10.0, 10.0),
+            (-10.0, 0.0),
+        ];
+        let nodes: Vec<usize> = (1..)
+            .zip(corners)
+            .map(|(k, (x, y))| d.point(key(k), Vec3::new(x, y, 0.0)))
+            .collect();
+        for (k, [a, b]) in (101..).zip([[0, 1], [1, 2], [2, 3], [3, 0], [3, 4], [4, 5], [5, 0]]) {
+            let (start, end) = (nodes[a], nodes[b]);
+            d.entity(key(k), EntityGeometry::Line(LineEntity { start, end }));
+        }
+        // Both chains around a square run counterclockwise: to the left is inside, to the right their outer corners are
+        // rounded.
+        for (distance, rounded) in [(1.0, 0), (-1.0, 4)] {
+            let moved = d.offset(distance).expect("lines");
+            assert_eq!(moved.entities.len(), 7 + rounded);
+            for e in &moved.entities {
+                let EntityGeometry::Line(now) = &e.geometry else {
+                    continue;
+                };
+                let was = d.entities.iter().find(|w| w.key == e.key).expect("a line of the yield");
+                let EntityGeometry::Line(was) = &was.geometry else {
+                    panic!("a line");
+                };
+                let (a, b) = (d.points[was.start].position, d.points[was.end].position);
+                let along = (b - a).normalized().expect("a side");
+                for end in [now.start, now.end] {
+                    let off = along.cross(moved.points[end].position - a).z;
+                    assert!((off - distance).abs() < 1e-9, "{:?} runs at {off} from its side", e.key);
+                }
+            }
+        }
     }
 
     #[test]

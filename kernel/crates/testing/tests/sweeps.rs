@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::GeometricAlgorithmsCurve;
 use pm_geometry::{Curve, CurveEval, Line2, PCurve, Surface, SurfaceCurve};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Vec2, sqrt};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, MODEL_EXTENT, Vec2, acos, asin, gauss_legendre, sin, sqrt};
 use pm_protocol::testing::TestOutcome;
 use pm_testing::{MASS_TARGET, PartTest, SweepPoint, TestRunner, Timing, repository_parts};
 
@@ -19,6 +19,9 @@ use pm_testing::{MASS_TARGET, PartTest, SweepPoint, TestRunner, Timing, reposito
 /// radius of the bug report up to just below the height of the boss, 10, the largest radius a round of its foot can
 /// have without running over its top edge.
 const FOOT_RADII: [f64; 13] = [0.4, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.5];
+
+/// Radii of the same rounds from the height of the boss, 10, up to about the radius of the arc of its outline, 13.3.
+const FOOT_RADII_ABOVE_THE_BOSS: [f64; 5] = [10.0, 10.5, 11.0, 12.0, 13.0];
 
 /// A tenth of a millimetre resolves changes in which cuts of the sheet bound the retained regions on the
 /// approach to a full round and where the mitres of the bore run through the wall.
@@ -486,7 +489,6 @@ fn the_oblique_rim_rolls_through_the_turn_of_the_edge_projection() {
 /// common to the round and the pocket, where the trim runs along the floor.
 #[test]
 fn the_end_round_removes_each_part_of_the_pocket_only_once() {
-    use pm_numerics::asin;
     use std::f64::consts::PI;
 
     // Dimensions of the block, the two lower rounds and the pocket in the top, in mm.
@@ -1221,6 +1223,52 @@ fn the_rounds_of_the_foot_of_a_d_shaped_boss_build_up_to_the_height_of_the_boss(
         .sweep_fillet(&part_test(FOOT_TEST), "Fillet 4", &FOOT_RADII)
         .expect("the part has the fillet");
     assert_builds_following(&points, 1, Volume::Rises);
+}
+
+/// What rounds of the radius `r` along the whole foot of the D-shaped boss of [`FOOT_TEST`] add. Every slice of them is
+/// the outline of the boss moved outwards, with sharp corners where two of them meet in a mitre. Up to the height of
+/// the boss the ball touches its walls; a larger one stands on its top edges, with its centre √(r² − (r − 10)²) beside
+/// the walls.
+fn added_at_the_foot(r: f64) -> f64 {
+    // The outline: a side on the left and one on the right, the lower one, and an arc above.
+    const SIDES: [f64; 2] = [-10.48490464196894, 10.415463977389866];
+    const LOWER: f64 = -24.999394818466197;
+    const CENTRE: [f64; 2] = [-0.03472033228953464, -0.40829976579021476];
+    const ARC: f64 = 13.31568304314146;
+    const HEIGHT: f64 = 10.0;
+    // Exact beyond the accuracy of a volume: the slices are smooth in the angle around the ball.
+    const NODES: usize = 40;
+    let area = |moved: f64| {
+        let arc = ARC + moved;
+        let under = |x: f64| (x * sqrt(arc * arc - x * x) + arc * arc * asin(x / arc)) / 2.0;
+        let [left, right] = [SIDES[0] - moved, SIDES[1] + moved].map(|x| x - CENTRE[0]);
+        under(right) - under(left) + (right - left) * (CENTRE[1] - LOWER + moved)
+    };
+    let below = r - r.min(HEIGHT);
+    let (beside, end) = (sqrt(r * r - below * below), acos(below / r));
+    let (nodes, weights) = gauss_legendre(NODES);
+    let slices = nodes.iter().zip(weights).map(|(x, weight)| {
+        let along = r * sin(end * (x + 1.0) / 2.0);
+        weight * end / 2.0 * (area(beside - along) - area(0.0)) * along
+    });
+    slices.sum()
+}
+
+#[test]
+fn rounds_of_the_foot_of_a_boss_higher_than_the_boss_stand_on_its_top_edges() {
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&part_test(FOOT_TEST), "Fillet 4", &FOOT_RADII_ABOVE_THE_BOSS)
+        .expect("the part has the fillet");
+    assert_builds_following(&points, 1, Volume::Rises);
+    for p in &points[1..] {
+        let grows = p.bodies[0].volume - points[0].bodies[0].volume;
+        let expected = added_at_the_foot(p.value) - added_at_the_foot(points[0].value);
+        assert!(
+            (grows - expected).abs() <= volume_accuracy(&points[0]) + volume_accuracy(p),
+            "r = {}: {grows} against {expected}",
+            p.value
+        );
+    }
 }
 
 #[test]
@@ -2149,10 +2197,11 @@ fn a_round_trimmed_to_one_tangent_contact_obeys_the_overflow_policy() {
 
 #[test]
 fn a_sweep_reports_a_radius_at_which_the_fillet_fails_with_the_body_before_it() {
-    // A round of the foot higher than the boss runs over its top edge, which needs a cliff edge.
+    // The ball of this round reaches past the side of the block: it would stand on the edge there and on the top edge
+    // of the boss at once.
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let points = runner
-        .sweep_fillet(&part_test(FOOT_TEST), "Fillet 4", &[12.0])
+        .sweep_fillet(&part_test(FOOT_TEST), "Fillet 4", &[30.0])
         .expect("the part has the fillet");
     assert_fails_cleanly(&points, 1, "Fillet 4");
 }

@@ -2361,15 +2361,16 @@ impl BlendSurface {
         Some((rate.centre.dot(a), rate.x.dot(a), rate.y.dot(a)))
     }
 
-    /// The first knot of the fit in [u0, u1] at which the band between the contact points does not move forward
-    /// everywhere: a point of the cross section between them whose derivative by u has no positive component along
-    /// the direction a in which the cross section moves, the normal of its plane. There the band folds over itself
-    /// (a swallowtail): for a constant radius r that component is |M′| · (1 − r · κ · cos θ), κ the curvature of the
-    /// path M of the centre and θ the angle between the radius vector to the point and the principal normal of M,
-    /// so it vanishes where the path of the centre is curved more tightly than the radius reaches towards its centre
-    /// of curvature. At the contact points it is the check that a contact curve runs backwards; between them a full
-    /// round of a curved wall folds at its shoulder while both contact curves still run forward. Empty where the band
-    /// moves forward at every knot or a knot has no cross section (where the fit ends, which the domain reports).
+    /// The first knot of the fit from `from` towards `to`, in either direction along u, at which the band between the
+    /// contact points does not move forward everywhere: a point of the cross section between them whose derivative by u
+    /// has no positive component along the direction a in which the cross section moves, the normal of its plane. There
+    /// the band folds over itself (a swallowtail): for a constant radius r that component is |M′| · (1 − r · κ · cos
+    /// θ), κ the curvature of the path M of the centre and θ the angle between the radius vector to the point and the
+    /// principal normal of M, so it vanishes where the path of the centre is curved more tightly than the radius
+    /// reaches towards its centre of curvature. At the contact points it is the check that a contact curve runs
+    /// backwards; between them a full round of a curved wall folds at its shoulder while both contact curves still run
+    /// forward. Empty where the band moves forward at every knot or a knot has no cross section (where the fit ends,
+    /// which the domain reports).
     ///
     /// Along u the component is A + B · cos v + C · sin v with A = M′ · a, B = X′ · a, C = Y′ · a, the derivatives of
     /// the fit at the knot, over the arc of v between the exact contact points: its least value in closed form
@@ -2401,11 +2402,19 @@ impl BlendSurface {
     /// Per knot an exact cross section from `section` and the first derivatives of the fit.
     pub fn band_folds_with(
         &self,
-        u0: f64,
-        u1: f64,
+        from: f64,
+        to: f64,
         section: impl Fn(f64) -> Result<CrossSection, BlendSurfaceError>,
     ) -> Option<f64> {
-        self.knots(u0, u1).into_iter().find(|&u| {
+        let on_the_way = match compare_exact(from, to, "the ends of a way along u, whose order is its direction") {
+            Ordering::Less | Ordering::Equal => self.knots(from, to),
+            Ordering::Greater => {
+                let mut knots = self.knots(to, from);
+                knots.reverse();
+                knots
+            }
+        };
+        on_the_way.into_iter().find(|&u| {
             let Ok(c) = section(u) else {
                 return false;
             };

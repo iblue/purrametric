@@ -1,0 +1,71 @@
+{
+  "test": "bugs/chamfer-2-at-31-degrees-on-a-ball-beside-its-flat",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Chamfer 1",
+    "error": "Operation.Blend.AngleMisses"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 2,
+      "edges": 1,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 33079.35509725354,
+      "area": 5003.9926253118765,
+      "centroid": [
+        -9.39747603848703e-16,
+        -1.1411220903877108e-15,
+        -0.23742849916159514
+      ],
+      "min": [
+        -20.0,
+        -20.0,
+        -20.0
+      ],
+      "max": [
+        20.0,
+        20.0,
+        17.320508075688775
+      ],
+      "faceNames": [
+        "Revolve 1 · Side(Sketch 1 / Arc 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 41,
+        "Projections": 5
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 105,
+        "Projections": 5,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 120,
+        "IsolationParts": 332,
+        "NewtonSolves": 2,
+        "Projections": 19,
+        "RootSteps": 1,
+        "SurfaceEvaluations": 23,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

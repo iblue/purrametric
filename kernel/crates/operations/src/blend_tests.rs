@@ -1329,6 +1329,15 @@ fn the_place_of_a_failure_on_its_edge_is_given_where_the_curve_of_the_edge_is_de
     );
     assert_eq!(BlendError::CannotRunOut(edge, t).place_on_edge(&world), Some(at));
     assert_eq!(BlendError::NoCap(vertex).place_on_edge(&world), None);
+    for error in [
+        BlendError::NoSection(edge, SectionStop::limit(t)),
+        BlendError::CannotRunOut(edge, t),
+        BlendError::AngleMisses(edge, t),
+    ] {
+        assert_eq!(error.sectionless_place(), Some((edge, t)));
+    }
+    assert_eq!(BlendError::NoCap(vertex).sectionless_place(), None);
+    assert_eq!(BlendError::Consumed(edge).sectionless_place(), None);
     let (min, max) = (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0));
     let (_, cut) = crate::sweep_tests::square_ring_cut_by(&mut world, min, max);
     let data = world.edge(cut[0]);
@@ -2612,6 +2621,48 @@ pub(crate) fn d_prism(world: &mut World) -> BodyId {
     body
 }
 
+/// The radius of the arc of the drop-shaped prism ([`drop_prism`]).
+const DROP_RADIUS: f64 = 3.0;
+
+/// The feet of the upright edges of the drop-shaped prism ([`drop_prism`]): its sharp corner at twice the radius from
+/// the centre of the arc, and the points at ±60° in which the lines from it touch the arc.
+pub(crate) fn drop_corners() -> [Vec3; 3] {
+    let touch = |angle: f64| Vec3::new(DROP_RADIUS * cos(angle), DROP_RADIUS * sin(angle), 0.0);
+    [
+        Vec3::new(2.0 * DROP_RADIUS, 0.0, 0.0),
+        touch(PI / 3.0),
+        touch(-PI / 3.0),
+    ]
+}
+
+/// A prism in the shape of a drop, 10 high from z = 0, with its bottom edges: the arc of radius 3 about the origin
+/// from 60° over 180° to −60°, and the lines that touch it at both ends and meet in the corner at (6, 0). The edges of
+/// a rim continue each other tangentially but for that one corner.
+pub(crate) fn drop_prism(world: &mut World) -> (BodyId, Vec<EdgeId>) {
+    let [corner, upper, lower] = drop_corners();
+    let profile = [ProfileLoop {
+        segments: vec![
+            segment(corner, upper, 1),
+            ProfileSegment {
+                curve: Curve::Circle(Circle::new(
+                    Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+                    DROP_RADIUS,
+                )),
+                t0: PI / 3.0,
+                t1: 5.0 * PI / 3.0,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Circle, 2),
+            },
+            segment(lower, corner, 3),
+        ],
+        corners: vec![corner, upper, lower],
+    }];
+    let body = extruded(world, 1, 0.0, &profile, 10.0);
+    name_all(world);
+    let foot = world.body(body).edges().filter(|e| e.middle().z.abs() < 1e-9);
+    (body, foot.map(|e| e.id()).collect())
+}
+
 /// The half width of the square block under the D-shaped boss.
 const D_FLOOR_HALF: f64 = 15.0;
 
@@ -3124,6 +3175,77 @@ fn a_round_wider_than_the_face_beside_it_notches_where_no_cliff_edge_is_allowed(
     assert_eq!(world.body(body).faces().count(), 6);
     let lost = above_the_arc_of_r12(18.0);
     assert_valid_with_volume(&mut world, body, (300.0 - lost) * 10.0);
+}
+
+/// The frame of walls 5 thick and 30 high around a square bore 30 wide about the z axis, and the four rims of the bore
+/// at its top. With `rounded` the outer rim of the wall at y = 20 carries a round of r = 2, so the top of that wall ends
+/// in a smooth edge.
+fn frame_around_a_bore(world: &mut World, rounded: bool) -> (BodyId, Vec<EdgeId>) {
+    let body = block(world, 1, Vec3::new(-20.0, -20.0, 0.0), Vec3::new(20.0, 20.0, 30.0));
+    let bore = block(world, 2, Vec3::new(-15.0, -15.0, -1.0), Vec3::new(15.0, 15.0, 31.0));
+    world.boolean(body, &[bore], BoolOp::Subtract).expect("the bore");
+    name_all(world);
+    if rounded {
+        let outer = edge_between(world, body, Vec3::new(-20.0, 20.0, 30.0), Vec3::new(20.0, 20.0, 30.0));
+        fillet(world, body, &[(vec![outer], 2.0)]).expect("the round of the outer rim");
+        name_all(world);
+    }
+    let corners = [(-15.0, -15.0), (15.0, -15.0), (15.0, 15.0), (-15.0, 15.0)].map(|(x, y)| Vec3::new(x, y, 30.0));
+    let rims = (0..4).map(|k| edge_between(world, body, corners[k], corners[(k + 1) % 4]));
+    (body, rims.collect())
+}
+
+/// How far the arc of radius `r` lies from the wall it touches, `depth` above the touch, for 0 ≤ `depth` ≤ r.
+fn off_the_wall(r: f64, depth: f64) -> f64 {
+    r - sqrt(r * r - depth * depth)
+}
+
+#[test]
+fn the_rounds_of_a_bore_in_walls_thinner_than_them_keep_the_outer_rims_together() {
+    // r = 8 against walls 5 thick: each ball touches the wall of the bore and rolls along the outer rim, its centre 8
+    // from the wall and √(8² − 3²) below the top. The section at the height u above the touches is the square of the
+    // outside less one that has grown by the distance of the arc from the wall.
+    let mut world = World::new();
+    let (body, rims) = frame_around_a_bore(&mut world, false);
+    fillet(&mut world, body, &[(rims, 8.0)]).expect("the rounds along the outer rims");
+    let lost = integral(
+        |u| {
+            let bore = 30.0 + 2.0 * off_the_wall(8.0, u);
+            bore * bore - 900.0
+        },
+        0.0,
+        sqrt(55.0),
+    );
+    assert_valid_with_volume(&mut world, body, 700.0 * 30.0 - lost);
+}
+
+#[test]
+fn the_rounds_of_a_bore_notch_together_where_the_top_of_one_wall_has_no_sharp_far_edge() {
+    // The frame above with its outer rim at y = 20 rounded with r = 2: no ball rolls along the smooth end of the top
+    // there, and that round of the bore notches. The three beside it could keep their outer rims, with centres
+    // 8 − √55 higher: all four notch, their centres 8 below the top. At the depth d the square bore has grown by the
+    // distance of the arc from the wall, through the outer walls as long as that is more than 5.
+    let mut world = World::new();
+    let (body, rims) = frame_around_a_bore(&mut world, true);
+    fillet(&mut world, body, &[(rims, 8.0)]).expect("the rounds through the walls");
+    let through = 8.0 - sqrt(55.0);
+    let section = |d: f64| {
+        let grown = off_the_wall(8.0, 8.0 - d);
+        let outer = 20.0 - if d < 2.0 { off_the_wall(2.0, 2.0 - d) } else { 0.0 };
+        40.0 * (20.0 + outer) - (30.0 + 2.0 * grown) * (15.0 + grown + outer.min(15.0 + grown))
+    };
+    // The depth at which the arc leaves the wall at y = 20 through its round.
+    let (mut lo, mut hi) = (through, 2.0);
+    for _ in 0..60 {
+        let d = (lo + hi) / 2.0;
+        if off_the_wall(8.0, 8.0 - d) + off_the_wall(2.0, 2.0 - d) > 5.0 {
+            lo = d;
+        } else {
+            hi = d;
+        }
+    }
+    let kept = integral(section, through, lo) + integral(section, lo, 2.0) + integral(section, 2.0, 8.0);
+    assert_valid_with_volume(&mut world, body, kept + 700.0 * 22.0);
 }
 
 #[test]
@@ -5021,7 +5143,12 @@ fn a_failure_says_whether_an_older_round_may_explain_it() {
     let face = world.body(body).faces().next().expect("a face of the block").id();
     assert!(BlendError::Unclosed(face, None).may_reach_an_older_round());
     assert!(BlendError::Breakthrough(face).may_reach_an_older_round());
+    // Beside an older round the faces of an edge turn ever less and end tangent to each other.
+    let edge = world.body(body).edges().next().expect("an edge of the block").id();
+    assert!(BlendError::CannotRunOut(edge, 0.0).may_reach_an_older_round());
+    assert!(BlendError::AngleMisses(edge, 0.0).may_reach_an_older_round());
     assert!(!BlendError::ToleranceExceeded(Vec3::ZERO, 0.0).may_reach_an_older_round());
+    assert!(!BlendError::ConsumesBody(edge).may_reach_an_older_round());
 }
 
 #[test]
@@ -5216,6 +5343,115 @@ pub(crate) fn chamfer(
 ) -> Result<BlendResult, BlendError> {
     let section = Arc::new(BlendSection::Chamfer(Law::Constant(left), Law::Constant(right)));
     blend_sections(world, body, &[(edges, section)], BlendOptions::default())
+}
+
+/// What two chamfers take away at the top of a prism where its outline has an inner corner of the opening `opens`, or
+/// give at the foot of a boss at an outer one, each along a wall of the length `along` up to a face across it: `on_top`
+/// and `on_wall` are the lengths of each. At the depth t a chamfer has moved its wall by d = on_top · (1 − t / on_wall)
+/// inwards, and between the two moved lines and the corner lies the area (d₁ d₂ + (d₁² + d₂²) cos(opens) / 2) /
+/// sin(opens) besides the strips along the walls. Below the shallower chamfer the deeper one ends at the plane of the
+/// other wall.
+fn between_two_chamfers(opens: f64, along: f64, chamfers: [(f64, f64); 2]) -> f64 {
+    let [(a1, b1), (a2, b2)] = chamfers;
+    let common = b1.min(b2);
+    let mixed = common * (1.0 - common * ((1.0 / b1 + 1.0 / b2) / 2.0 - common / (3.0 * b1 * b2)));
+    let squares = (a1 * a1 * b1 + a2 * a2 * b2) / 3.0;
+    along * (a1 * b1 + a2 * b2) / 2.0 + (a1 * a2 * mixed + squares * cos(opens) / 2.0) / sin(opens)
+}
+
+#[test]
+fn chamfers_of_any_two_lengths_meet_at_a_corner_of_every_opening_in_the_material_and_in_the_air() {
+    // At an inner corner of the outline of a prism the third edge is concave, and two chamfers of its top that differ
+    // in their lengths on the top and on the walls meet in a mitre that passes the third edge inside the material: from
+    // an opening of about 120° on it runs past the end of both contact curves of one of them there. The foot of a boss
+    // with an outer corner of that angle is the same with material and air exchanged.
+    const ALONG: f64 = 8.0;
+    let (long, short) = (1.0, 0.7);
+    for degrees in (60..=170).step_by(10) {
+        let opens = f64::from(degrees).to_radians();
+        let (sin, cos) = sin_cos(opens);
+        // The second wall runs from the origin at this angle from the first, which runs along +y; `out` points from it
+        // into the opening. The next sides stand square to both, so that they end the chamfers in their planes; of the
+        // boss they meet each other up to a right angle.
+        let (end, out) = ((ALONG * sin, ALONG * cos), (-cos, sin));
+        let far = (end.0 - ALONG * out.0, end.1 - ALONG * out.1);
+        let around = [
+            (0.0, 0.0),
+            (0.0, ALONG),
+            (-3.0 * ALONG, ALONG),
+            (-3.0 * ALONG, far.1.min(-ALONG)),
+            far,
+            end,
+        ];
+        let side = ALONG * (sin / (1.0 + cos)).min(1.0);
+        let mut within = vec![(0.0, 0.0), end, (end.0 + side * out.0, end.1 + side * out.1)];
+        if degrees > 90 {
+            within.push((side, ALONG));
+        }
+        within.push((0.0, ALONG));
+        for outer in [false, true] {
+            let blended = |sections: [BlendSection; 2]| {
+                let mut world = World::new();
+                let body = if outer {
+                    let plate = block(&mut world, 1, Vec3::new(-40.0, -40.0, -5.0), Vec3::new(40.0, 40.0, 0.0));
+                    let boss = prism_at(&mut world, 2, &within, 0.0, 10.0);
+                    world.boolean(plate, &[boss], BoolOp::Unite).expect("a boss on a plate");
+                    plate
+                } else {
+                    prism_at(&mut world, 1, &around, -10.0, 10.0)
+                };
+                name_all(&mut world);
+                let volume = |world: &World| {
+                    let measured = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
+                    measured.volume
+                };
+                let before = volume(&world);
+                let ends = [Vec3::new(0.0, ALONG, 0.0), Vec3::new(end.0, end.1, 0.0)];
+                let edges = ends.map(|end| edge_between(&world, body, Vec3::ZERO, end));
+                let chains: Vec<_> = edges
+                    .into_iter()
+                    .zip(sections.clone())
+                    .map(|(edge, section)| (vec![edge], Arc::new(section)))
+                    .collect();
+                blend_sections(&mut world, body, &chains, BlendOptions::default())
+                    .unwrap_or_else(|failure| panic!("{degrees}°, outer {outer}, {sections:?}: {failure:?}"));
+                name_all(&mut world);
+                assert_eq!(
+                    world.deep_check(Some(body)),
+                    vec![],
+                    "{degrees}°, outer {outer}: {sections:?}"
+                );
+                (volume(&world) - before) * if outer { 1.0 } else { -1.0 }
+            };
+            let expected = |chamfers| between_two_chamfers(opens, ALONG, chamfers);
+            let close = |got: f64, want: f64| {
+                assert!(
+                    (got - want).abs() < 1e-6,
+                    "{degrees}°, outer {outer}: {got} against {want}"
+                );
+            };
+            // Of the four ways to lay the lengths on the sides of both edges, two give both walls the same length.
+            let ways = [[long, short], [short, long]];
+            let mut got: Vec<f64> = ways
+                .iter()
+                .flat_map(|&first| ways.iter().map(move |&second| [first, second]))
+                .map(|lengths| blended(lengths.map(|both| BlendSection::EdgeChord(EdgeChord::Lengths(both)))))
+                .collect();
+            let (top, wall) = ((long, short), (short, long));
+            let mut want = [[top, top], [wall, wall], [top, wall], [wall, top]].map(expected);
+            got.sort_by(f64::total_cmp);
+            want.sort_by(f64::total_cmp);
+            got.into_iter().zip(want).for_each(|(got, want)| close(got, want));
+            // Equal chamfers, of one width and of two.
+            let equal = |width: f64| BlendSection::Chamfer(Law::Constant(width), Law::Constant(width));
+            for (first, second) in [(long, long), (long, short), (short, long)] {
+                close(
+                    blended([equal(first), equal(second)]),
+                    expected([(first, first), (second, second)]),
+                );
+            }
+        }
+    }
 }
 
 /// The block 40 × 40 × 20 with a through hole of radius 5 about the vertical axis through (20, 20), whose rim at the
@@ -5698,7 +5934,7 @@ pub(crate) fn pentagons_lofted(world: &mut World, below: f64, above: f64, z: f64
 
 /// [`pentagons_lofted`] with the fifth corner of the lower pentagon at `below` and that of the upper one at `above`
 /// (x, y): off y = 5 the body is not symmetric about that plane.
-fn pentagons_lofted_with_corners(world: &mut World, below: (f64, f64), above: (f64, f64), z: f64) -> BodyId {
+pub(crate) fn pentagons_lofted_with_corners(world: &mut World, below: (f64, f64), above: (f64, f64), z: f64) -> BodyId {
     use crate::loft::tests::{polygon, sheet};
     let pentagon = |corner: (f64, f64)| [(0.0, 0.0), (10.0, 0.0), corner, (10.0, 10.0), (0.0, 10.0)];
     let sections = [
@@ -6087,6 +6323,22 @@ pub(crate) fn oblique_rod(world: &mut World, r: f64, phi: f64) -> (BodyId, EdgeI
         .expect("the rim of the cut")
         .id();
     (rod, rim)
+}
+
+/// A rod of the radius `r` about the z axis from z = 0 to `height`, halved by the plane y = 0, with the half of y > 0
+/// left: the body and its edge through (r, 0, 0), from which no point of the round side lies farther than 2 r in the
+/// plane across it.
+pub(crate) fn halved_rod(world: &mut World, r: f64, height: f64) -> (BodyId, EdgeId) {
+    let rod = column(world, 1, 0.0, 0.0, r, 0.0, height);
+    let half = block(
+        world,
+        2,
+        Vec3::new(-2.0 * r, -2.0 * r, -1.0),
+        Vec3::new(2.0 * r, 0.0, height + 1.0),
+    );
+    world.boolean(rod, &[half], BoolOp::Subtract).expect("half a rod");
+    name_all(world);
+    (rod, edge_between(world, rod, Vec3::X * r, Vec3::new(r, 0.0, height)))
 }
 
 /// The rounded block of [`rounded_prism`] with every straight side of its profile `against` running opposite to the
@@ -8012,6 +8264,103 @@ fn a_chamfer_without_a_ball_for_the_round_below_a_side_keeps_its_chord_and_runs_
     }
 }
 
+#[test]
+fn a_chamfer_of_two_lengths_wider_than_a_side_that_rises_in_an_inner_round_stands_on_the_round() {
+    // Seen along z, the side y = 0 is 0.5 wide and rises beyond that in a round of 1.5 about (0.5, 1.5); the other side
+    // is x = 0. On the plane of the first side the chord would end under the round, inside the material: it stands on the
+    // round, as far from the edge as its length says. The chamfer takes the quadrilateral of the edge, both contacts and
+    // the end of the side, without the segment between the round and the chord of its part. The same outline cut out of a
+    // block has an inner edge there, and its chamfer fills as much.
+    const WIDTH: f64 = 0.5;
+    const ROUND: f64 = 1.5;
+    let centre = Vec3::new(WIDTH, ROUND, 0.0);
+    let outline = |z: f64| {
+        let corners = [
+            Vec3::ZERO,
+            Vec3::new(0.0, -10.0, 0.0),
+            Vec3::new(10.0, -10.0, 0.0),
+            Vec3::new(10.0, 5.0, 0.0),
+            Vec3::new(WIDTH + ROUND, 5.0, 0.0),
+            Vec3::new(WIDTH + ROUND, ROUND, 0.0),
+            Vec3::new(WIDTH, 0.0, 0.0),
+        ]
+        .map(|corner| corner + Vec3::Z * z)
+        .to_vec();
+        let mut segments: Vec<ProfileSegment> = (0..corners.len())
+            .map(|i| segment(corners[i], corners[(i + 1) % corners.len()], i as u32 + 1))
+            .collect();
+        segments[5] = ProfileSegment {
+            curve: Curve::Circle(Circle::new(
+                Frame::new(centre + Vec3::Z * z, Vec3::Z, Vec3::X).expect("not parallel"),
+                ROUND,
+            )),
+            t0: -PI / 2.0,
+            t1: 0.0,
+            direction: Direction::Against,
+            name: Name::numbered(None, Token::Circle, 6),
+        };
+        [ProfileLoop { segments, corners }]
+    };
+    let taken = |along: f64, down: f64| {
+        // The contact p on the round: |p| = along and |p − centre| = ROUND.
+        let from_edge = centre.dot(centre);
+        let share = (along * along + from_edge - ROUND * ROUND) / 2.0;
+        let across = sqrt(along * along * from_edge - share * share);
+        let (x, y) = (
+            (centre.x * share + centre.y * across) / from_edge,
+            (centre.y * share - centre.x * across) / from_edge,
+        );
+        let chord = sqrt((x - WIDTH) * (x - WIDTH) + y * y);
+        let turned = 2.0 * asin(chord / (2.0 * ROUND));
+        (x * down - WIDTH * y) / 2.0 - ROUND * ROUND * (turned - sin(turned)) / 2.0
+    };
+    let height = 10.0;
+    for inner in [false, true] {
+        for (a, b) in [(1.0, 1.0), (1.2, 0.7), (0.7, 1.2)] {
+            // Which of the two lengths lies on the round is decided by the direction of the edge.
+            let mut got = Vec::new();
+            for lengths in [[a, b], [b, a]] {
+                let mut world = World::new();
+                let body = if inner {
+                    let body = block(
+                        &mut world,
+                        2,
+                        Vec3::new(-5.0, -15.0, 0.0),
+                        Vec3::new(15.0, 10.0, height),
+                    );
+                    let tool = extruded(&mut world, 1, -1.0, &outline(-1.0), height + 2.0);
+                    world.boolean(body, &[tool], BoolOp::Subtract).expect("the pocket");
+                    body
+                } else {
+                    extruded(&mut world, 1, 0.0, &outline(0.0), height)
+                };
+                name_all(&mut world);
+                let volume_of = |world: &World| {
+                    let properties = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
+                    properties.volume
+                };
+                let before = volume_of(&world);
+                let edge = edge_between(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, height));
+                let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths)));
+                blend_sections(&mut world, body, &[(vec![edge], section)], BlendOptions::default())
+                    .unwrap_or_else(|failure| panic!("{lengths:?}, inner {inner}: {failure:?}"));
+                let after = volume_of(&world);
+                assert_valid_with_volume(&mut world, body, after);
+                got.push(if inner { after - before } else { before - after });
+            }
+            let mut expected = [height * taken(a, b), height * taken(b, a)];
+            got.sort_by(f64::total_cmp);
+            expected.sort_by(f64::total_cmp);
+            for (got, expected) in got.iter().zip(expected) {
+                assert!(
+                    (got - expected).abs() < 1e-6,
+                    "{a} and {b}, inner {inner}: {got} against {expected}"
+                );
+            }
+        }
+    }
+}
+
 /// How far the contact points of the chamfer faces `chamfers` of `body` lie from the curves `rim` with their ranges,
 /// the edges the chamfer replaced: the smallest and the largest distance at the contact points where `of` admits the
 /// normal of the face beside the chamfer. A contact point lies on the edge between a chamfer face and a face that is
@@ -8049,6 +8398,76 @@ fn contact_distances(
         }
     }
     (smallest, largest)
+}
+
+#[test]
+fn a_chamfer_of_two_lengths_goes_on_over_the_edge_that_opens_from_a_joint_of_its_chain() {
+    // Both halves of the straight edge at the foot of the loft, whose side faces are tangent at the vertex between the
+    // halves and open above it. The edge between them rises across the halves or leaves their plane to one side, where
+    // the contact on the side passes over it beside the joint. At the share s of a half, from its outer end to the
+    // vertex, the side leaves the vertical by the slope 0.2 · s, and the section of the chamfer has the area
+    // a · b / 2 · 1 / √(1 + 0.04 s²). Where the corner moves along the edge as well, the side faces at one height hold
+    // the same slopes, spread over other parts of the edge, and the chamfer takes the same volume.
+    let (a, b) = (1.0, 0.7);
+    let halves_length = 10.0;
+    // The mean of 1 / √(1 + 0.04 s²) for s from 0 to 1: asinh(0.2) / 0.2.
+    let mean_sine = 0.993_450_551_746_207;
+    let taken = halves_length * a * b / 2.0 * mean_sine;
+    for corner in [(12.0, 5.0), (12.0, 9.0), (8.0, 5.0), (8.0, 9.0)] {
+        for lengths in [[a, b], [b, a]] {
+            let mut world = World::new();
+            let body = pentagons_lofted_with_corners(&mut world, (10.0, 5.0), corner, 0.0);
+            name_all(&mut world);
+            let volume = world
+                .body(body)
+                .mass_properties(VOLUME_TARGET)
+                .expect("converges")
+                .volume;
+            let middle = Vec3::new(10.0, 5.0, 0.0);
+            let halves = [Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0)];
+            let edges = halves.map(|end| edge_between(&world, body, end, middle));
+            let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths)));
+            blend_sections(&mut world, body, &[(edges.to_vec(), section)], BlendOptions::default())
+                .unwrap_or_else(|failure| panic!("{lengths:?} to {corner:?}: {failure:?}"));
+            assert_valid_with_volume(&mut world, body, volume - taken);
+        }
+    }
+}
+
+#[test]
+fn a_chamfer_of_two_lengths_around_a_rim_with_one_corner_meets_itself_there_in_a_mitre() {
+    // The rim of the drop is one chain that ends at its corner from both sides. The faces of its first and last edge
+    // meet there in an edge as sharp as the corner, over which no contact passes: each band ends in the mitre. The
+    // outline inset by d is the drop scaled by 1 − d / r about the centre of the arc, which all its edges touch, so
+    // the chamfer takes the area of the drop times b · (a / r − (a / r)² / 3), a below and b up the walls.
+    let area = DROP_RADIUS * DROP_RADIUS * (sqrt(3.0) + 2.0 * PI / 3.0);
+    for (a, b) in [(1.0, 0.7), (0.7, 1.0)] {
+        let mut taken = Vec::new();
+        for lengths in [[a, b], [b, a]] {
+            let mut world = World::new();
+            let (body, rim) = drop_prism(&mut world);
+            let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths)));
+            blend_sections(&mut world, body, &[(rim, section)], BlendOptions::default()).expect("the chamfer");
+            name_all(&mut world);
+            assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+            let left = world
+                .body(body)
+                .mass_properties(VOLUME_TARGET)
+                .expect("converges")
+                .volume;
+            taken.push(10.0 * area - left);
+        }
+        let expected = |a: f64, b: f64| {
+            let inset = a / DROP_RADIUS;
+            area * b * (inset - inset * inset / 3.0)
+        };
+        // Which side has the first length depends on the direction of the chain.
+        let sides = [[expected(a, b), expected(b, a)], [expected(b, a), expected(a, b)]];
+        assert!(
+            sides.iter().any(|e| (0..2).all(|k| (taken[k] - e[k]).abs() < 1e-6)),
+            "{taken:?} against {sides:?}"
+        );
+    }
 }
 
 #[test]
