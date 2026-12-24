@@ -1,0 +1,12 @@
+description = "Rounds r = 2 up the two hollow corners between a bar and the boss r = 8 at its end, all walls drafted by 2°. The top is flat over the boss and falls away over the bar from just beside the corners, so the contact line leaves the wall of the bar before the corner ends, and no ball follows there: the round notches over the rim of the top up to the end of the corner."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 5815.530875216731
+area = 2561.532765735019
+centroid = [93.73349292041567, 0.000000000000003354627071374242, 5.20682696799649]

@@ -1,0 +1,16 @@
+description = "A chamfer of 2 on a ball r = 20 at 31°, around its flat of radius 10, where the Faces turn by 30°. The flat ends after 20 at the same Edge, on its other side, and the chord has not met it by then: it comes to its plane only 31.6 from the Edge."
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.AngleMisses"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 2
+edges = 1
+vertices = 0
+genus = 0
+volume = 33079.35509725354
+area = 5003.9926253118765
+centroid = [-0.000000000000000939747603848703, -0.0000000000000011411220903877108, -0.23742849916159514]

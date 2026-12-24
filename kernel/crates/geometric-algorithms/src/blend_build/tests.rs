@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use pm_geometry::*;
 use pm_numerics::*;
-use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
+use pm_trace::{Counter, CounterSet, Trace, TraceLevel, monotonic_clock};
 
 use super::{BLEND_MARCH_HALVINGS, Build, SupportPoint, nearest_solution};
 use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
@@ -1886,10 +1886,15 @@ pub(super) fn box_round() -> BlendSurface {
     .expect("a cross section everywhere")
 }
 
-/// How many fits and exact cross sections `f` makes, from the counters of the trace.
-fn solves_of<T>(f: impl FnOnce() -> T) -> (T, [u64; 2]) {
+/// What `f` returns, and what the counters of the trace count while it runs.
+pub(super) fn counted<T>(f: impl FnOnce() -> T) -> (T, CounterSet) {
     let (result, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
-    let counters = record.expect("recorded").counters;
+    (result, record.expect("recorded").counters)
+}
+
+/// How many fits and exact cross sections `f` makes.
+fn solves_of<T>(f: impl FnOnce() -> T) -> (T, [u64; 2]) {
+    let (result, counters) = counted(f);
     (
         result,
         [counters.get(Counter::Fits), counters.get(Counter::BlendSections)],
@@ -2180,8 +2185,7 @@ fn the_contact_curves_lie_on_the_blend_and_on_the_supports() {
 }
 
 fn newton_solves(f: &dyn Fn()) -> u64 {
-    let ((), record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
-    record.expect("recorded").counters.get(Counter::NewtonSolves)
+    counted(f).1.get(Counter::NewtonSolves)
 }
 
 #[test]
@@ -3364,6 +3368,19 @@ fn eccentric_tubes(radius: f64) -> BlendSurface {
         BlendStart::Edge([Vec2::new(0.0, z), Vec2::new(atan2(z, a - radius - shift), 0.0)]),
     )
     .unwrap()
+}
+
+#[test]
+fn the_nearest_fold_of_a_band_is_sought_from_either_end() {
+    let b = eccentric_tubes(1.0);
+    let folds: Vec<f64> = b
+        .knots(0.0, TAU)
+        .into_iter()
+        .filter(|&u| b.band_folds(u, u).is_some())
+        .collect();
+    assert!(folds.len() > 1, "the band folds over a stretch: {folds:?}");
+    assert_eq!(b.band_folds(0.0, TAU), folds.first().copied());
+    assert_eq!(b.band_folds(TAU, 0.0), folds.last().copied());
 }
 
 #[test]

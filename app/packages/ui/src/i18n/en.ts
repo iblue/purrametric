@@ -2256,7 +2256,7 @@ export const en = {
   'error.Operation.Blend.CannotRunOut':
     'The chamfer cannot run out along {o0}: the faces become tangent there and it would have no depth.',
   'error.Operation.Blend.AngleMisses':
-    'The faces at {o0} turn by no more than the angle of the chamfer, so its cut meets only one of them. Choose a smaller angle.',
+    'At its angle, the cut of the chamfer along {o0} does not reach the second face. Choose a smaller angle.',
   'error.Operation.Blend.TooSmall': 'The round or chamfer along {o0} becomes smaller than the minimum size.',
   'error.Operation.Blend.ChainConflict': 'Two chains meet at {o0} with different cross sections.',
   'error.Operation.Blend.Consumed':

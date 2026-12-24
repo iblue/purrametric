@@ -1,0 +1,12 @@
+description = "A chamfer of 0.2 at 29° of an Edge between two plane walls that turn by 30°. The chord nears the second wall by one degree and meets it 5.56 from the Edge."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 16327.349123381078
+area = 4938.415683108464
+centroid = [27.444684721096227, 15.621362688502126, 5.0]

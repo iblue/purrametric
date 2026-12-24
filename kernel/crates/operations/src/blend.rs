@@ -98,6 +98,7 @@
 
 mod cap;
 mod chamfer_corner;
+mod chord;
 mod course;
 mod definition;
 mod interrupted;
@@ -523,9 +524,10 @@ pub enum BlendError {
     /// The supports of a cross section that does not shrink where they become tangent (a chamfer, a conic, a chord
     /// width) become tangent along the edge at t: it keeps its width there and would lie on them.
     CannotRunOut(EdgeId, f64),
-    /// The faces of the edge turn by no more than the angle of a chamfer given by a length and an angle, and least at
-    /// t: from the contact point of the length the chord starts along the other face or away from it, however short the
-    /// length is.
+    /// A chamfer given by a length and an angle whose chord never meets the second face at t: a proof that there is no
+    /// such chamfer. The faces of the edge turn there by no more than the angle, so that the chord runs along the second
+    /// face from the start or away from it, and neither that face, with its surface beyond a sharp rim, nor one that
+    /// goes on smoothly from it bends back to the chord.
     AngleMisses(EdgeId, f64),
     /// Two chains continue each other tangentially at the vertex with different cross sections.
     ChainConflict(VertexId),
@@ -643,9 +645,11 @@ impl BlendError {
     }
 
     /// Whether the failure may come from a ball that does not fit an older round in its way: it found no closed faces,
-    /// broke through what it should have rolled over, found no ball or cap where the older round lies, or reached
-    /// something the sheet does not resolve there. Not an answer about the body as a whole, a radius below the minimum
-    /// size, or an intersection that did not converge, which says nothing about the shape.
+    /// broke through what it should have rolled over, found no ball or cap where the older round lies, reached
+    /// something the sheet does not resolve there, or is a cross section that keeps its width along an edge at which the
+    /// older round lies tangent to the other face, or a chord that misses the older round. Not an answer about the body
+    /// as a whole, a radius below the minimum size, or an intersection that did not converge, which says nothing about
+    /// the shape.
     pub fn may_reach_an_older_round(&self) -> bool {
         self.is_unsewn()
             || matches!(
@@ -656,6 +660,8 @@ impl BlendError {
                     | BlendError::CornerFailed(_)
                     | BlendError::Overflow(..)
                     | BlendError::CannotExtend(..)
+                    | BlendError::CannotRunOut(..)
+                    | BlendError::AngleMisses(..)
                     | BlendError::Unsupported(_)
             )
     }

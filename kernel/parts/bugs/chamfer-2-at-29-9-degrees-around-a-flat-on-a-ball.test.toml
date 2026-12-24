@@ -1,0 +1,12 @@
+description = "A chamfer of 2 on a flat at 29.9°, around a flat that a ball r = 20 has where its Faces turn by 30°. The chord meets the ball 6.28 from the Edge."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 32725.289886025417
+area = 4964.160996642355
+centroid = [-0.0000000000000007297036384785998, -0.0000000000000014964212296336504, -0.41050179423220534]
