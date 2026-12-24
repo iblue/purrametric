@@ -453,24 +453,37 @@ fn ball_growth(
 
 /// See [`crate::GeometricAlgorithmsSurface::inverted_by`].
 pub(crate) fn inverted_by(surface: &Surface, distance: f64) -> bool {
+    let Some(centres) = distance_to_centres(surface) else {
+        return false;
+    };
+    let towards = compare_exact(
+        centres * distance,
+        0.0,
+        "the product of two signed distances along one normal: positive where both go to one side",
+    ) == Ordering::Greater;
+    towards && !Principal::radius_clears(centres.abs(), distance.abs())
+}
+
+/// See [`crate::GeometricAlgorithmsSurface::distance_to_centres`].
+pub(crate) fn distance_to_centres(surface: &Surface) -> Option<f64> {
     match surface {
-        Surface::Cylinder(cylinder) => offset_radius(cylinder.radius(), cylinder.frame().sigma() * distance).is_err(),
-        Surface::Sphere(sphere) => offset_radius(sphere.radius(), sphere.frame().sigma() * distance).is_err(),
-        Surface::Torus(torus) => offset_radius(torus.minor(), torus.frame().sigma() * distance).is_err(),
-        // The points of an offset surface lie both distances from its base along the same normal.
-        Surface::Offset(inner) => inverted_by(inner.base(), inner.distance() + distance),
+        Surface::Cylinder(cylinder) => Some(-cylinder.frame().sigma() * cylinder.radius()),
+        Surface::Sphere(sphere) => Some(-sphere.frame().sigma() * sphere.radius()),
+        Surface::Torus(torus) => Some(-torus.frame().sigma() * torus.minor()),
+        // The points of an offset surface lie at its distance from its base along the same normal.
+        Surface::Offset(inner) => Some(distance_to_centres(inner.base())? - inner.distance()),
         Surface::Blend(blend) => {
-            let Some(radius) = blend.section().constant_size() else {
-                return false;
-            };
+            let radius = blend.section().constant_size()?;
             // A parameter at which the surface has a cross section by its definition.
             let at = match blend.definition().start() {
                 BlendStart::Edge(_) => blend.range().0,
                 BlendStart::Section(u, _) => *u,
                 BlendStart::RunOuts(runs) => runs.start.at(),
             };
-            ball_growth(surface, blend, radius, distance, at)
-                .is_ok_and(|(grow, _)| offset_radius(radius, grow).is_err())
+            // By how much the radius grows when the surface moves by its radius along the normal: towards the centres
+            // it shrinks by it.
+            let (grow, _) = ball_growth(surface, blend, radius, radius, at).ok()?;
+            Some(-grow)
         }
         Surface::Plane(_)
         | Surface::Cone(_)
@@ -478,7 +491,7 @@ pub(crate) fn inverted_by(surface: &Surface, distance: f64) -> bool {
         | Surface::Extrusion(_)
         | Surface::Sweep(_)
         | Surface::Loft(_)
-        | Surface::GuidedLoft(_) => false,
+        | Surface::GuidedLoft(_) => None,
     }
 }
 
@@ -1350,9 +1363,23 @@ mod tests {
                 }
             }
         }
+        // The distance to the centres is the radius, on their side; an offset leaves of it what it has not taken.
+        for frame in [frame(), mirrored()] {
+            let cylinder = Surface::Cylinder(Cylinder::new(frame, 5.0));
+            let centres = -frame.sigma() * 5.0;
+            assert_eq!(distance_to_centres(&cylinder), Some(centres));
+            for distance in [2.0, -2.0] {
+                let base = cylinder.clone();
+                let over = Surface::Offset(Arc::new(OffsetSurface::on(base, distance).expect("a distance")));
+                let left = distance_to_centres(&over).expect("the offset of a cylinder");
+                assert!((left - (centres - distance)).abs() < 1e-12, "{left}");
+                assert!(inverted_by(&over, left) && !inverted_by(&over, 0.5 * left) && !inverted_by(&over, -left));
+            }
+        }
         // A plane and a cone are inverted by no distance: a cone passes its apex in a part only.
         let flat = Surface::Plane(Plane::new(frame()));
         let cone = Surface::Cone(Cone::new(frame(), 5.0, 0.4));
+        assert!(distance_to_centres(&flat).is_none() && distance_to_centres(&cone).is_none());
         assert!(!inverted_by(&flat, 50.0) && !inverted_by(&flat, -50.0));
         assert!(!inverted_by(&cone, 50.0) && !inverted_by(&cone, -50.0));
     }
@@ -1373,6 +1400,7 @@ mod tests {
             );
             let inwards = if inverted[0] { 1.0 } else { -1.0 };
             assert!(inverted_by(&round, inwards * radius));
+            assert_eq!(distance_to_centres(&round), Some(inwards * radius));
             assert!(!inverted_by(&round, inwards * (radius - 0.5)));
         }
         assert!(!inverted_by(&growing_blend(), 5.0) && !inverted_by(&growing_blend(), -5.0));
