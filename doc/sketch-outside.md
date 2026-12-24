@@ -137,6 +137,8 @@ Where a rule leaves a choice, the places decide: the assignment with the least s
 
 **3. Of the pierce points of one curve every one goes on at its own place.** Their ranks count them along the curve and only tell their names apart. If the curve crosses the plane once more, or once less, each finds itself again by rule 2. Where a curve that crossed twice only touches the plane, both points lie at the place of the touch, and part again with it.
 
+**4. What is offered is accepted.** The points and dimensions the kernel offers for an object outside (`snapPoints`, `dimensionCandidates`) and those it accepts for it (`pointOf` and the relations) come from one place: the image of the object in the sketch. The object is named as a whole and stands for the first curve its derivation yields; its centre and its middle are those of that image. A circle seen obliquely has its centre, and so has one seen edge on.
+
 ### What it costs
 
 A derivation keeps per object the list of those that yield it (8 bytes and one ID, usually one). Bringing a derivation up to date is a search by name per object; relations of names are asked only for those not found so, and an assignment only where one source yields several (cubic in their number, a handful). A whole is made only for a source of which something is used and which is in pieces.
@@ -144,6 +146,7 @@ A derivation keeps per object the list of those that yield it (8 bytes and one I
 ### Not included
 
 - Implicit derivations stay when the relation that took them is deleted, as construction geometry.
+- Of a source with several images (a curve that folds) only the first is offered for its centre and its middle.
 
 ## The relation Pierce
 

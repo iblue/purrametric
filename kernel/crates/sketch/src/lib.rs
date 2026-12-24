@@ -164,7 +164,7 @@ pub use profiles::SketchProfile;
 pub use regions::Region;
 pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};
 pub use sketch::{FramePlane, Sketch, SketchSpace};
-pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, SourcePoints, snap_points};
+pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, snap_points};
 pub use solve::DragPull;
 pub use sources::PointOnSource;
 pub use taken::SourceInUse;

@@ -771,6 +771,36 @@ impl<P> EntityGeometry<P> {
         }
     }
 
+    /// The point in the middle of an arc of a circle or an ellipse, which the entity is built on; none for another
+    /// kind.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::{ArcEntity, CircleEntity, EntityGeometry};
+    ///
+    /// let arc = EntityGeometry::Arc(ArcEntity { center: "c", start: "a", mid: "m", end: "b" });
+    /// assert_eq!(arc.mid(), Some(&"m"));
+    /// assert_eq!(EntityGeometry::Circle(CircleEntity { center: "c", radius: 2.0 }).mid(), None);
+    /// ```
+    pub fn mid(&self) -> Option<&P> {
+        match self {
+            EntityGeometry::Arc(a) => Some(&a.mid),
+            EntityGeometry::EllipticalArc(a) => Some(&a.mid),
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => None,
+        }
+    }
+
     /// The centre and the ends of the semi-axes of an ellipse or an arc of one, in this order, or none for another
     /// kind.
     pub fn ellipse_axes(&self) -> Option<[&P; 3]> {

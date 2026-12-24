@@ -21,7 +21,7 @@ use pm_font::FontSource;
 use pm_geometric_algorithms::Turns;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CubicEnds, Curve, Frame};
-use pm_naming::{Name, Reference, Token};
+use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, NearestPlace, Vec2, Vec3, compare_exact, largest_exact};
 use pm_protocol::EnvelopeWriter;
 use pm_protocol::NameId;
@@ -37,7 +37,7 @@ use pm_protocol::sketch::{
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, CopyLoss, CurveOnFaces,
-    Derivation, DerivationId, DerivationKind, Derived, DerivedKey, DerivedPoint, DimensionGeometry, EllipseEntity,
+    Derivation, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry, EllipseEntity,
     EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
     InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
     SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
@@ -592,52 +592,51 @@ impl<'a> Translation<'a> {
         }
     }
 
-    /// The reference of a point a curve is built on: the point of an entity of the sketch, or the point of the
-    /// reference geometry of an object outside it, keyed by its role and the object as the projection keys it.
+    /// The reference of a point a curve is built on: the point of an entity of the sketch, or that of the image of an
+    /// object outside it as [`State::point_in_role`](pm_features::State::point_in_role) finds it.
     ///
     /// # Errors
     /// [`Refusal::BadRequest`] if the entity has no such point, or the object outside the sketch projects to no curve
     /// that has one.
     fn point_of(&self, curve: Name, role: CurvePoint) -> Result<SketchRef, Refusal> {
         let missing = || Refusal::BadRequest(format!("{} has no {role:?}", curve.to_text()));
-        if let Ok(object) = self.scope.sketch.object(&curve) {
-            let SketchObject::Entity(id) = object else {
-                return Err(missing());
-            };
-            let point = match (self.scope.sketch.entity(id).geometry.clone(), role) {
-                (EntityGeometry::Circle(c), CurvePoint::Center) => c.center,
-                (EntityGeometry::Arc(a), CurvePoint::Center) => a.center,
-                (EntityGeometry::Arc(a), CurvePoint::Mid) => a.mid,
-                _ => return Err(missing()),
-            };
-            return Ok(SketchRef::Name(self.scope.sketch.point(point).name.clone()));
-        }
+        let sketch = self.scope.sketch;
         let token = match role {
             CurvePoint::Center => Token::Center,
             CurvePoint::Mid => Token::Mid,
         };
-        let key = DerivedKey::new(token, vec![curve.clone()]);
-        if self
-            .reused
-            .iter()
-            .any(|(n, kind, _)| *n == curve && *kind == DerivationKind::Convert)
-        {
-            let sketch = self.scope.sketch;
-            let point = reference_derivations(sketch, DerivationKind::Convert, &curve)
-                .find_map(|(id, _)| sketch.image_of(id, token, &curve));
-            let Some(SketchObject::Point(point)) = point else {
-                return Err(missing());
-            };
-            return Ok(SketchRef::Name(sketch.point(point).name.clone()));
+        let kind = DerivationKind::Convert;
+        let outside = match sketch.object(&curve) {
+            Ok(_) => None,
+            Err(_) => self.scope.input.locate(&curve),
+        };
+        let input = self.scope.input;
+        if let (Some(object), Some((edit, derived))) = (outside, self.taken(kind, &curve)) {
+            let point = input.point_in_role(object, token, self.scope.faces, derived);
+            let index = yielded_point(derived, point.ok_or_else(missing)?);
+            return Ok(SketchRef::Created { edit, index });
         }
-        let (edit, derived) = self
-            .taken(DerivationKind::Convert, &curve)
-            .expect("every name outside the sketch has its reference geometry or an implicit derivation");
-        let point = derived.points.iter().position(|p| p.key == key).ok_or_else(missing)?;
-        Ok(SketchRef::Created {
-            edit,
-            index: yielded_point(derived, point),
-        })
+        let object = match self.reused.iter().find(|(n, k, _)| *n == curve && *k == kind) {
+            Some((_, _, image)) if outside.is_some() => image,
+            _ => &curve,
+        };
+        let Ok(SketchObject::Entity(entity)) = sketch.object(object) else {
+            return Err(missing());
+        };
+        // The same rule on what the sketch has already of the object.
+        let beside = || {
+            let key = input.point_key_in_role(outside?, token, self.scope.faces);
+            let mut derivations = sketch.entity(entity).derivations.iter();
+            derivations.find_map(|&d| match sketch.image_of(d, key.role, &key.sources[0]) {
+                Some(SketchObject::Point(point)) => Some(point),
+                _ => None,
+            })
+        };
+        let point = point_in_role(&sketch.entity(entity).geometry, role)
+            .copied()
+            .or_else(beside)
+            .ok_or_else(missing)?;
+        Ok(SketchRef::Name(sketch.point(point).name.clone()))
     }
 
     /// The reference of a name: the object of the sketch, or the reference geometry of `kind` of an object outside it,
@@ -663,6 +662,14 @@ impl<'a> Translation<'a> {
 /// The index of point `at` of what a new derivation yields among the objects its edit creates.
 fn yielded_point(derived: &Derived, at: usize) -> usize {
     FIRST_YIELDED + derived.entities.len() + at
+}
+
+/// The point in the role `role` that a curve is built on; none for a curve that has no such point.
+fn point_in_role<P>(geometry: &EntityGeometry<P>, role: CurvePoint) -> Option<&P> {
+    match role {
+        CurvePoint::Center => geometry.center(),
+        CurvePoint::Mid => geometry.mid(),
+    }
 }
 
 /// The derivations of `kind` as construction geometry that the sketch has from the object named `source` alone, as the
@@ -885,9 +892,10 @@ pub fn dimension_view(
 
 /// The dimensions a selection of the open sketch allows, measured, on references of the session's names. A pick
 /// outside the sketch stands for its reference geometry, as in an operation ([`sketch_edits`]): the dimensions are
-/// measured on the sketch with the implicit derivations the picks need, and name the picks themselves, so that adding
-/// one adds them. A pick on another turn of a Surface Sketch is measured as its copy there and named as
-/// [`WireRef::OnTurn`], so that adding the dimension makes the copy.
+/// measured on the sketch with the implicit derivations the picks need, and name what these take as an operation does
+/// ([`outside_reference`]), so that adding one adds them. A pick on another turn of a Surface Sketch is measured as its
+/// copy there and named as [`WireRef::OnTurn`], so that adding the dimension makes the copy. A dimension of something
+/// no operation can name is left out.
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for a name the session never gave or of no object of the sketch or before it; those of
@@ -942,29 +950,57 @@ pub fn dimension_candidates(
             .map_err(|e| Refusal::BadRequest(format!("a pick of no object of the sketch: {e:?}")))?;
         (candidates, back, with_derivations)
     };
-    let pick_of = |name: &Name| {
-        back.iter()
-            .find(|(yielded, _)| yielded == name)
-            .map_or_else(|| name.clone(), |(_, pick)| pick.clone())
-    };
-    let mut reference = |name: &Name| match measuring.original_of(name) {
-        Some((original, turn)) => WireRef::OnTurn {
-            of: TurnedRef::Name {
-                name: names.id(&pick_of(&original)),
+    let mut reference = |name: &Name| -> Option<WireRef> {
+        let (original, turn) = match measuring.original_of(name) {
+            Some((original, turn)) => (original, Some(turn)),
+            None => (name.clone(), None),
+        };
+        let of = match back.iter().find(|(yielded, _)| *yielded == original) {
+            Some((_, pick)) => TurnedRef::Name { name: names.id(pick) },
+            None if scope.sketch.object(&original).is_ok() => TurnedRef::Name {
+                name: names.id(&original),
             },
-            turn,
-        },
-        None => WireRef::Name {
-            name: names.id(&pick_of(name)),
-        },
+            None => outside_reference(&original, names)?,
+        };
+        Some(match (turn, of) {
+            (Some(turn), of) => WireRef::OnTurn { of, turn },
+            (None, TurnedRef::Name { name }) => WireRef::Name { name },
+            (None, TurnedRef::PointOf { curve, role }) => WireRef::PointOf { curve, role },
+            (None, TurnedRef::Created { op, index }) => WireRef::Created { op, index },
+        })
     };
-    Ok(measured
-        .iter()
-        .map(|c| DimensionCandidate {
-            constraint: constraint_spec(&c.constraint, &mut reference),
+    let candidates = measured.iter().filter_map(|c| {
+        let named = constraint_spec(&c.constraint, &mut reference);
+        let named = constraint_of(&named, |reference| reference.ok_or(())).ok()?;
+        Some(DimensionCandidate {
+            constraint: constraint_spec(&named, |reference| *reference),
             dimension: dimension_view(&c.measured, None, None),
         })
-        .collect())
+    });
+    Ok(candidates.collect())
+}
+
+/// How an operation names what a derivation would take into a sketch under `name`: by the object outside the sketch it
+/// is the image of, or as the centre or the middle of that object's curve. The inverse of what [`Translation::named`]
+/// and [`Translation::point_of`] resolve. None for what no operation can name, e.g. the ends of the line a circle is
+/// seen as.
+fn outside_reference(name: &Name, names: &mut NameTable) -> Option<TurnedRef> {
+    let NameBody::Created { role, sources, .. } = name.body() else {
+        return None;
+    };
+    let [source] = sources.as_slice() else {
+        return None;
+    };
+    let role = match role {
+        Token::Projected => return Some(TurnedRef::Name { name: names.id(source) }),
+        Token::Center => CurvePoint::Center,
+        Token::Mid => CurvePoint::Mid,
+        _ => return None,
+    };
+    Some(TurnedRef::PointOf {
+        curve: names.id(source),
+        role,
+    })
 }
 
 /// The points of the open sketch's curves and of the curves outside it that the pointer snaps to, on the session's

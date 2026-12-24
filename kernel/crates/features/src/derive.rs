@@ -88,7 +88,8 @@ use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
     ArcEntity, CircleEntity, CurveOnFaces, DerivationKind, Derived, DerivedAlias, DerivedKey, EllipseEntity,
     EllipticalArcEntity, EntityGeometry, EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity, PointEntity, Region,
-    SketchError, SketchPointId, SketchSegment, SketchSpace, SnapCurve, SourceInUse, SourcePoints, Wholes,
+    Sketch, SketchError, SketchPointId, SketchSegment, SketchSpace, SnapCurve, SnapKind, SnapPoint, SourceInUse,
+    Wholes,
 };
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId, VertexRef};
 
@@ -245,6 +246,16 @@ impl CurveSource {
             center: center.map(|c| frame.local(c)),
         }
     }
+}
+
+/// Where a curve has its middle and its centre, in the coordinates of a frame: off its plane z = 0 by the height of the
+/// curve above it. A pointer finds the two where the curve is drawn.
+#[derive(Clone, Copy)]
+struct SourcePoints {
+    /// The point in the middle of the range of the curve.
+    middle: Vec3,
+    /// The centre of a circle, an ellipse or an arc of either.
+    center: Option<Vec3>,
 }
 
 /// What a derivation yields while it is built: points without duplicate keys, entities in the order of their sources.
@@ -877,6 +888,22 @@ enum Target<'a> {
     Flat(&'a SurfacePlacement),
 }
 
+/// The key of the centre or the middle (`role`) of an entity of a sketch: the image of the point the entity is built
+/// on, else that role of the entity. Into a flat a point of a sketch could lie at another place for every turn its
+/// curves are laid on, so there its curve tells it apart.
+fn entity_point_key(sketch: &Sketch, e: EntityId, role: Token, target: Target<'_>) -> DerivedKey {
+    let entity = sketch.entity(e);
+    let built_on = match role {
+        Token::Center => entity.geometry.center(),
+        Token::Mid => entity.geometry.mid(),
+        _ => panic!("a curve is built on its centre and its middle, not on a point in the role {role:?}"),
+    };
+    match (target, built_on) {
+        (Target::Space, Some(&point)) => projected(&sketch.point(point).name),
+        (Target::Space, None) | (Target::Flat(_), _) => DerivedKey::new(role, vec![entity.name.clone()]),
+    }
+}
+
 impl State {
     /// What a derivation of kind `kind` yields from the objects `hits` of this state for a sketch of `space` in
     /// `frame` (the frame of the sketch): in a planar sketch in its plane z = 0, see the module for `Convert` and
@@ -1043,9 +1070,13 @@ impl State {
         Ok(yielded.derived)
     }
 
-    /// The edges of this state and the curves of its shown sketches as curves a pointer in a sketch snaps to: each
-    /// projected into the plane z = 0 of `frame` as `Convert` projects it, named by the edge or the entity. A curve whose
-    /// image no entity of a sketch can hold offers nothing. A Curve seen as a point offers no Curve snaps.
+    /// The edges of this state and the curves of its shown sketches as curves a pointer in a planar sketch snaps to:
+    /// each as `Convert` projects it into the plane z = 0 of `frame`, named by the edge or the entity, with the points
+    /// of it an operation names by that object: the middle of a straight image, and the centre and the middle of the
+    /// curve where the projection yields them ([`State::point_in_role`]). So what is offered is what an operation that
+    /// names it gets. An object that cannot be projected, or is seen as a point, offers nothing.
+    ///
+    /// An operation takes the first curve for an object whose image is in several pieces, so that one is offered.
     ///
     /// Of a sketch, the entities the model view draws: those that are no construction geometry and no point entity, of
     /// the sketches that are not hidden.
@@ -1062,50 +1093,65 @@ impl State {
     /// One projection per edge of the world and per curve of a shown sketch, O(sketches · hidden) to leave out the
     /// hidden sketches; the list is allocated.
     pub fn snap_curves(&self, frame: &Frame, hidden: &[&Name]) -> Vec<SnapCurve> {
-        let edges = self
-            .world()
-            .edges()
-            .iter()
-            .map(|(id, _)| Source::Curve(Box::new(self.edge_source(id))));
+        let edges = self.world().edges().iter().map(|(id, _)| Located::Edge(id));
         let entities = self
             .sketches()
             .enumerate()
             .filter(|(_, entry)| !hidden.contains(&&entry.name))
             .flat_map(|(s, entry)| {
-                let s = sketch_index(s);
-                entry
-                    .sketch
-                    .entities()
-                    .filter(|(_, e)| !e.construction && !matches!(e.geometry, EntityGeometry::Point(_)))
-                    // An entity of a Surface Sketch whose image is not whole offers nothing to snap to.
-                    .flat_map(move |(e, _)| self.entity_sources(s, e, Target::Space).unwrap_or_default())
+                let drawn = entry.sketch.entities();
+                let drawn = drawn.filter(|(_, e)| !e.construction && !matches!(e.geometry, EntityGeometry::Point(_)));
+                drawn.map(move |(e, _)| Located::SketchEntity(sketch_index(s), e))
             });
-        let mut curves = Vec::new();
-        for source in edges.chain(entities) {
-            let Source::Curve(curve) = &source else {
-                panic!("an edge or an entity with a curve is a curve");
-            };
-            let name = curve.name.clone();
-            let points = curve.source_points(frame);
-            let straight = matches!(curve.curve, Curve::Line(_));
-            let Ok(derived) = projection(vec![source], frame) else {
-                continue;
-            };
-            curves.extend(
-                derived
-                    .entities
-                    .iter()
-                    .filter(|entity| !matches!(entity.geometry, EntityGeometry::Point(_)))
-                    .map(|entity| SnapCurve {
-                        name: name.clone(),
-                        geometry: entity.geometry.map(|&point| derived.points[point].position),
-                        // A segment spanning the extrema of a projected Curve has its own midpoint.
-                        // Halfway around the source can project onto either end of that segment.
-                        source: (straight || !matches!(entity.geometry, EntityGeometry::Line(_))).then_some(points),
-                    }),
-            );
+        edges
+            .chain(entities)
+            .filter_map(|object| self.snap_curve(object, frame))
+            .collect()
+    }
+
+    /// The first curve `Convert` projects from `object` with the points an operation can name by it (see
+    /// [`State::snap_curves`]); none for an object without an image or with a point as its image.
+    ///
+    /// # Preconditions
+    /// `object` is an edge or an entity of a sketch with a curve.
+    fn snap_curve(&self, object: Located, frame: &Frame) -> Option<SnapCurve> {
+        let sources = self.sources_of(object, Target::Space).ok()?;
+        let Source::Curve(curve) = sources.first()? else {
+            return None;
+        };
+        let source = curve.source_points(frame);
+        let is_straight = matches!(curve.curve, Curve::Line(_));
+        let derived = projection(sources, frame).ok()?;
+        let at = |&point: &usize| derived.points[point].position;
+        let geometry = derived.entities.first()?.geometry.map(at);
+        let name = self.name_of(object);
+        let offered = |position: Vec3, seen: Vec3, kind: SnapKind| SnapPoint {
+            position,
+            seen,
+            kind,
+            turn: 0,
+        };
+        let mut points = Vec::new();
+        match &geometry {
+            EntityGeometry::Point(_) => return None,
+            EntityGeometry::Line(line) => {
+                // The middle of a line between the outermost points of a curve seen edge on is that of no curve.
+                let position = (line.start + line.end) * 0.5;
+                let seen = if is_straight { source.middle } else { position };
+                points.push(offered(position, seen, SnapKind::Midpoint { curve: name.clone() }));
+            }
+            _ => {}
         }
-        curves
+        let in_role = |role: Token| self.point_in_role(object, role, None, &derived).as_ref().map(at);
+        if let Some(position) = in_role(Token::Mid) {
+            let kind = SnapKind::ArcMiddle { curve: name.clone() };
+            points.push(offered(position, source.middle, kind));
+        }
+        if let Some(position) = in_role(Token::Center) {
+            let kind = SnapKind::Center { curve: name.clone() };
+            points.push(offered(position, source.center.unwrap_or(position), kind));
+        }
+        Some(SnapCurve { name, geometry, points })
     }
 
     /// The silhouettes of the faces among `hits` seen along the normal of `frame` (see the module), as sources keyed
@@ -1562,6 +1608,86 @@ impl State {
         }
     }
 
+    /// The key of the centre or the middle of the curve of `object` as every derivation of a sketch takes it: that of
+    /// the image of the point of a sketch where the curve is an entity built on one, else the role of the point by its
+    /// curve.
+    ///
+    /// # Parameters
+    /// - `object`: an object of this state with a curve.
+    /// - `role`: [`Token::Center`] or [`Token::Mid`].
+    /// - `faces`: the Faces of the Surface Sketch that takes the curve, if one does.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{Located, State};
+    /// use pm_naming::Token;
+    /// use pm_sketch::DerivedKey;
+    ///
+    /// /// The name of the centre a sketch takes of a curve of the model.
+    /// fn center_key(state: &State, edge: Located) -> DerivedKey {
+    ///     state.point_key_in_role(edge, Token::Center, None)
+    /// }
+    /// ```
+    pub fn point_key_in_role(&self, object: Located, role: Token, faces: Option<&SurfacePlacement>) -> DerivedKey {
+        let target = faces.map_or(Target::Space, Target::Flat);
+        match object {
+            Located::SketchEntity(s, e) => entity_point_key(&self.sketch_at(s).sketch, e, role, target),
+            _ => DerivedKey::new(role, vec![self.name_of(object)]),
+        }
+    }
+
+    /// The centre or the middle of the curve of `object` among what a derivation of it alone yields, by its position:
+    /// the point its first entity is built on in that role, or, where the image is a curve without it (a circle seen
+    /// edge on is a line), the one yielded beside it under [`State::point_key_in_role`]. This is the one rule for the
+    /// points of a curve outside a sketch: what is offered of it, and what an operation takes that names it.
+    ///
+    /// # Parameters
+    /// - `object`, `role`, `faces`: as for [`State::point_key_in_role`].
+    /// - `derived`: what the derivation of `object` yields.
+    ///
+    /// # Returns
+    /// None for a curve that has no such point.
+    ///
+    /// # Cost
+    /// O(points) of `derived`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{FeatureError, Located, State};
+    /// use pm_geometry::Frame;
+    /// use pm_naming::Token;
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{DerivationKind, SketchSpace};
+    ///
+    /// /// Where a sketch in `frame` has the centre of an edge.
+    /// fn center(state: &State, edge: Located, frame: &Frame) -> Result<Option<Vec3>, FeatureError> {
+    ///     let derived = state.derived(DerivationKind::Convert, &[edge], frame, SketchSpace::Planar, None)?;
+    ///     let center = state.point_in_role(edge, Token::Center, None, &derived);
+    ///     Ok(center.map(|point| derived.points[point].position))
+    /// }
+    /// ```
+    pub fn point_in_role(
+        &self,
+        object: Located,
+        role: Token,
+        faces: Option<&SurfacePlacement>,
+        derived: &Derived,
+    ) -> Option<usize> {
+        let first = &derived.entities.first()?.geometry;
+        let built_on = match role {
+            Token::Center => first.center(),
+            Token::Mid => first.mid(),
+            _ => panic!("a curve is built on its centre and its middle, not on a point in the role {role:?}"),
+        };
+        built_on.copied().or_else(|| {
+            let key = self.point_key_in_role(object, role, faces);
+            derived.points.iter().position(|p| p.key == key)
+        })
+    }
+
     /// An edge as a curve: its vertices at the ends, its centre and middle keyed by the edge.
     fn edge_source(&self, edge: EdgeId) -> CurveSource {
         let e = self.world().edge(edge);
@@ -1618,13 +1744,7 @@ impl State {
                 },
             }
         };
-        // Into a flat a named centre or middle could lie at another place for every turn its curves are laid on;
-        // there they are keyed by the curve.
-        let by_point = |p: SketchPointId, role_of_curve: Token| match target {
-            Target::Space => projected(&named(p)),
-            Target::Flat(_) => role(role_of_curve, &entity.name),
-        };
-        let (center, mid) = match &entity.geometry {
+        match &entity.geometry {
             // A plane has no curve and no point to take.
             EntityGeometry::FixedPlane(_) => return Ok(Vec::new()),
             EntityGeometry::Point(p) => {
@@ -1646,12 +1766,13 @@ impl State {
             EntityGeometry::Line(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
-            | EntityGeometry::FixedCurve(_) => (role(Token::Center, &entity.name), role(Token::Mid, &entity.name)),
-            EntityGeometry::Circle(c) => (by_point(c.center, Token::Center), role(Token::Mid, &entity.name)),
-            EntityGeometry::Arc(a) => (by_point(a.center, Token::Center), by_point(a.mid, Token::Mid)),
-            EntityGeometry::Ellipse(el) => (by_point(el.center, Token::Center), role(Token::Mid, &entity.name)),
-            EntityGeometry::EllipticalArc(el) => (by_point(el.center, Token::Center), by_point(el.mid, Token::Mid)),
-        };
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_) => {}
+        }
+        let [center, mid] = [Token::Center, Token::Mid].map(|role| entity_point_key(sketch, e, role, target));
         let Some(c) = sketch.entity_curve(e).ok().flatten() else {
             return Ok(Vec::new());
         };

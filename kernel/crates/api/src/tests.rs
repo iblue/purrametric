@@ -3641,6 +3641,211 @@ fn the_dimensions_of_picks_outside_the_sketch_name_the_picks() {
     assert_eq!(dimensioned.constraints.len(), 1);
 }
 
+/// Inserts a sketch on `placement` behind the features there are, and opens it.
+fn opened_on(ui: &mut Ui, placement: PlaneChoice) -> SketchView {
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch { placement, flip: false },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let feature = inserted.features.last().expect("the sketch").name;
+    sketch(ui.send(RequestBody::OpenSketch { feature, quality: None })).0
+}
+
+/// The point that `role` of `curve`, an object outside the open sketch, gives the start of a new line.
+fn start_of_a_line_from(ui: &mut Ui, curve: NameId, role: CurvePoint) -> [f64; 3] {
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [3.0, 50.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: SketchRef::PointOf { curve, role },
+                    end: created(0),
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let line = drawn.entities.iter().find(|e| e.name == drawn.created[1][0]);
+    let EntitySpec::Line { start, .. } = line.expect("the line").geometry else {
+        panic!("a line")
+    };
+    position(&drawn, start)
+}
+
+/// The place of a point of the open sketch.
+fn position(view: &SketchView, point: NameId) -> [f64; 3] {
+    view.points.iter().find(|p| p.name == point).expect("a point").position
+}
+
+fn close(a: [f64; 3], b: [f64; 3]) -> bool {
+    (0..3).all(|k| (a[k] - b[k]).abs() < 1e-6)
+}
+
+#[test]
+fn the_centre_and_the_middle_of_a_curve_of_an_earlier_sketch_are_accepted_as_they_are_offered() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let top = PlaneChoice::Base { plane: BasePlane::Top };
+    opened_on(&mut ui, top);
+    let point = |x: f64, y: f64| SketchOp::AddPoint { position: [x, y, 0.0] };
+    // A circle about (−20, 0), and an arc from (20, 0) over (30, 9) to (40, 0): (30 − 20)² + y² = (9 − y)² about
+    // (30, y).
+    let y = -19.0 / 18.0;
+    let entity = |geometry| SketchOp::AddEntity {
+        geometry,
+        construction: false,
+    };
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            point(-20.0, 0.0),
+            entity(EntitySpec::Circle {
+                center: created(0),
+                radius: 8.0,
+            }),
+            point(30.0, y),
+            point(20.0, 0.0),
+            point(30.0, 9.0),
+            point(40.0, 0.0),
+            entity(EntitySpec::Arc {
+                center: created(2),
+                start: created(3),
+                mid: created(4),
+                end: created(5),
+            }),
+        ],
+    }));
+    let (circle, arc) = (drawn.created[1][0], drawn.created[6][0]);
+    ui.send(RequestBody::FinishSketch { quality: None });
+    opened_on(&mut ui, top);
+    let offered: Vec<_> = snap_points_of(&mut ui, None)
+        .into_iter()
+        .filter_map(|p| match p.kind {
+            SnapKindView::Center { curve } => Some((curve, CurvePoint::Center, p.position)),
+            SnapKindView::ArcMiddle { curve } => Some((curve, CurvePoint::Mid, p.position)),
+            _ => None,
+        })
+        .collect();
+    let expected = [
+        (circle, CurvePoint::Center, [-20.0, 0.0, 0.0]),
+        (arc, CurvePoint::Center, [30.0, y, 0.0]),
+        (arc, CurvePoint::Mid, [30.0, 9.0, 0.0]),
+    ];
+    assert_eq!(offered.len(), expected.len(), "{offered:?}");
+    for (curve, role, at) in expected {
+        let place = offered.iter().find(|(c, r, _)| (*c, *r) == (curve, role));
+        assert!(close(place.expect("offered").2, at));
+        assert!(close(start_of_a_line_from(&mut ui, curve, role), at), "{role:?}");
+    }
+}
+
+#[test]
+fn a_dimension_to_the_centre_of_a_circular_edge_is_accepted_as_it_is_offered() {
+    let mut ui = Ui::new();
+    let views = circle_extruded(&mut ui);
+    let end = views[0]
+        .faces
+        .iter()
+        .find(|f| ui.text(f.face).contains("· End("))
+        .expect("the end face");
+    let (face, rim) = (end.face, end.edges[0].edge);
+    opened_on(&mut ui, PlaneChoice::On { reference: face });
+    let point = |x: f64, y: f64| SketchOp::AddPoint { position: [x, y, 0.0] };
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            point(-20.0, -10.0),
+            point(0.0, -6.0),
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: created(0),
+                    end: created(1),
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let (start, line) = (drawn.created[0][0], drawn.created[2][0]);
+    // From the line one distance, from its start the direct one and those along the axes.
+    for (pick, count) in [(line, 1), (start, 3)] {
+        let ReplyBody::DimensionCandidates { candidates } = ui.send(RequestBody::DimensionCandidates {
+            picks: [pick, rim].map(|name| DimensionPick { name, turn: 0 }).to_vec(),
+        }) else {
+            panic!("candidates")
+        };
+        assert_eq!(candidates.len(), count);
+        for candidate in candidates {
+            let constraint = candidate.constraint;
+            let ops = vec![SketchOp::AddConstraint {
+                constraint: constraint.clone(),
+            }];
+            let (dimensioned, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+            for (point, at) in [(start, [-20.0, -10.0, 0.0]), (drawn.created[1][0], [0.0, -6.0, 0.0])] {
+                assert!(
+                    close(position(&dimensioned, point), at),
+                    "{constraint:?} has the value it measured"
+                );
+            }
+            ui.send(RequestBody::UndoSketch);
+        }
+    }
+}
+
+#[test]
+fn the_centre_of_a_circular_edge_is_offered_and_accepted_in_a_sketch_at_an_angle_to_it() {
+    let mut ui = Ui::new();
+    let views = circle_extruded(&mut ui);
+    let rims: Vec<NameId> = views[0].faces.iter().flat_map(|f| &f.edges).map(|e| e.edge).collect();
+    let slope = pm_numerics::sqrt(0.5);
+    let (planed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Plane {
+                definition: PlaneDefinition::Fixed {
+                    point: [0.0, 0.0, 40.0],
+                    normal: [slope, 0.0, slope],
+                },
+                flip: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let reference = planed.features[2].name;
+    let opened = opened_on(&mut ui, PlaneChoice::On { reference });
+    let frame = opened.frame;
+    let in_space =
+        |p: [f64; 3]| [0, 1, 2].map(|k| frame.origin[k] + p[0] * frame.x[k] + p[1] * frame.y[k] + p[2] * frame.z[k]);
+    let mut found = Vec::new();
+    for offer in snap_points_of(&mut ui, None) {
+        let SnapKindView::Center { curve } = offer.kind else {
+            continue;
+        };
+        assert!(rims.contains(&curve));
+        assert_eq!(offer.position[2], 0.0, "in the plane of the sketch");
+        let centre = in_space(offer.seen);
+        assert!(
+            close([centre[0], centre[1], 0.0], [0.0; 3]),
+            "seen on the axis: {centre:?}"
+        );
+        found.push(centre[2]);
+        assert!(close(
+            start_of_a_line_from(&mut ui, curve, CurvePoint::Center),
+            offer.position
+        ));
+    }
+    found.sort_by(f64::total_cmp);
+    assert!(
+        found.len() == 2 && found[0].abs() < 1e-6 && (found[1] - 10.0).abs() < 1e-6,
+        "{found:?}"
+    );
+}
+
 #[test]
 fn converting_a_face_bounds_a_region_until_the_derivation_is_removed() {
     let mut ui = Ui::new();
