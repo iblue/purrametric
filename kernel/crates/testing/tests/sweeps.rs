@@ -3563,7 +3563,7 @@ fn the_rolling_band_of_a_drafted_boss_keeps_both_contacts_when_its_interior_fold
 #[test]
 fn the_two_lobes_of_a_cut_solid_round_to_a_common_ridge_in_either_order() {
     use pm_analysis::AnalysisWorld;
-    use pm_face_algorithms::{Convexity, FaceAlgorithmsBodyRef, FaceAlgorithmsEdgeRef};
+    use pm_face_algorithms::{FaceAlgorithmsBodyRef, FaceAlgorithmsEdgeRef};
 
     let test = part_test("bugs/round-of-two-spheres-cut-by-a-revolved-arc-r18");
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
@@ -3594,9 +3594,8 @@ fn the_two_lobes_of_a_cut_solid_round_to_a_common_ridge_in_either_order() {
     assert!(body.crossing_faces().is_none());
     assert!(world.deep_check(Some(body.id())).is_empty());
     assert!(world.fold_check(Some(body.id())).is_empty());
-    let ridges = body.edges().filter(|e| {
-        e.faces().all(|face| face.blend().is_some())
-            && matches!(e.convexity((e.t0() + e.t1()) / 2.0), Convexity::Concave(_))
-    });
+    let ridges = body
+        .edges()
+        .filter(|e| e.faces().all(|face| face.blend().is_some()) && e.middle_convexity().is_concave());
     assert_eq!(ridges.count(), 1);
 }

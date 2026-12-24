@@ -29,7 +29,7 @@
 use std::collections::BTreeMap;
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Containment3, Convexity, EnclosedFace, pair_tolerance};
+use pm_face_algorithms::{Containment, Containment3, EnclosedFace, pair_tolerance};
 use pm_geometric_algorithms::{BranchEnds, Contact, Hints, IntersectionBranch};
 use pm_geometry::SurfaceEval;
 use pm_numerics::{BoxTree, largest_tolerance};
@@ -167,10 +167,7 @@ fn nested(world: &World, outer: BodyId, inner: BodyId) -> Option<Shared> {
         let outside = places(around)
             .into_iter()
             .all(|uv| matches!(on_it.classify(uv), Containment::Outside));
-        let into_material = on_it.lanes().all(|lane| {
-            let edge = lane.edge();
-            matches!(edge.convexity((edge.t0() + edge.t1()) / 2.0), Convexity::Convex(_))
-        });
+        let into_material = on_it.lanes().all(|lane| lane.edge().middle_convexity().is_convex());
         if !inside || !outside || !into_material {
             return None;
         }

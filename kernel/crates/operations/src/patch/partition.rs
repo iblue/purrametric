@@ -9,7 +9,7 @@ use pm_numerics::{Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, FaceId, FaceRef, World};
 
-use crate::{BoolOp, OperationsWorld, solid_offset};
+use crate::{BoolOp, OperationsWorld};
 
 /// Two congruent polygonal Faces of a rib and the flat Face between their free Edges. At every
 /// other Edge, one plane continues from one side to the other. Established by `Partition::of`.
@@ -116,8 +116,8 @@ impl Partition {
                 continue;
             }
             // The material of the rib stands above its neighbours on both sides.
-            if !solid_offset::is_concave(lane.edge())
-                || !solid_offset::is_concave(mate.edge())
+            if !lane.edge().middle_convexity().is_concave()
+                || !mate.edge().middle_convexity().is_concave()
                 || !Self::continuous(left, right)
             {
                 return None;
