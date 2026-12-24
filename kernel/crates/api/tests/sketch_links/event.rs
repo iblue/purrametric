@@ -17,7 +17,7 @@ pub struct Event {
 }
 
 /// The features of the block: its sketch and its extrusion.
-const BLOCK: usize = 2;
+pub const BLOCK: usize = 2;
 
 /// Inserts features right behind the block.
 fn behind_the_block(m: &mut Model, build: impl FnOnce(&mut Bench)) -> Result<(), FeatureFailure> {

@@ -5,7 +5,7 @@
 //!
 //! - `every_link_…_holds_while_…`: the numbers of a part change, by a little, by a lot and
 //!   across the change of a circle to an ellipse, and come back; the part is saved and opened again.
-//! - [`every_link_to_a_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise`]: features before the sketch split,
+//! - `every_link_…_holds_when_the_block_is_cut_joined_or_drawn_otherwise`: features before the sketch split,
 //!   shorten, join or remove the object ([`event`]). The link holds on what is left of it, as the model shows it, and
 //!   fails only where nothing it holds on is left.
 //! - [`every_point_and_dimension_that_is_offered_is_accepted`]: what the kernel offers a pointer and a selection in the
@@ -14,17 +14,30 @@
 //!   Surface Sketch goes with the model ([`derived`]).
 //! - `what_hangs_on_…_stays_where_…`: what hangs on the outline, the offset, the cut and the silhouette of a face stays
 //!   on what the events leave of each edge, corner and side ([`whole`]).
+//! - [`two_faces`]: two faces taken together, which share an edge.
+//! - [`tree`], [`copied`], [`deleted`]: what the user does in the tree of the part to the features before the sketch and
+//!   takes back, copies of the sketch, and what is deleted in it.
+//! - [`random`]: sequences of edits of the sketch and changes of the model as they come.
+//!
+//! Where there are many cases of one kind, one of several runs every time; with the environment variable `SKETCH_ALL`
+//! all of them run.
 
 mod bench;
+mod copied;
+mod deleted;
 mod derived;
 mod event;
 mod later;
 mod link;
 mod offered;
+mod random;
+mod relations;
 mod scene;
 mod shape;
 mod smooth;
 mod space;
+mod tree;
+mod two_faces;
 mod two_points;
 mod whole;
 
@@ -33,9 +46,10 @@ use std::rc::Rc;
 
 use pm_geometry::Frame;
 use pm_naming::Name;
-use pm_sketch::SketchContent;
+use pm_numerics::{Vec2, Vec3};
+use pm_sketch::{ContentPoint, SketchContent};
 
-use bench::{Bench, has_face_in, said};
+use bench::{Bench, has_face_in, pt, said};
 use derived::DERIVED_LINKS;
 use event::{EVENTS, Event};
 use link::{Check, LINKS, Link, Target, View};
@@ -62,6 +76,12 @@ impl Linked {
         let placed = feature.edited_sketch_placed(bench.input(&self.sketch));
         *placed.expect("the plane is there").0.frame()
     }
+}
+
+/// Whether the case with the number `count` is played: one of `share`, or every one where the environment variable
+/// `SKETCH_ALL` is set, as after a change of what the links stand on.
+fn is_played(count: usize, share: usize) -> bool {
+    count.is_multiple_of(share) || std::env::var_os("SKETCH_ALL").is_some()
 }
 
 /// What a row of the tests is called in a report.
@@ -125,12 +145,17 @@ fn measure(bench: &Bench, linked: &Linked, shape: Shape) -> Result<(), String> {
     (linked.check)(&View { sketch, image: &image })
 }
 
-/// Whether two states of a sketch have the same points at the same places.
+/// Whether two states of a sketch have the same points at the same places, in whichever order they have them.
 fn is_same(a: &SketchContent, b: &SketchContent) -> bool {
-    let same = |(p, q): (&pm_sketch::ContentPoint, &pm_sketch::ContentPoint)| {
-        p.name == q.name && p.position.dist(q.position) < CAME_BACK
-    };
-    a.points.len() == b.points.len() && a.points.iter().zip(&b.points).all(same)
+    is_same_within(a, b, CAME_BACK)
+}
+
+/// Whether two states of a sketch have the same points at the same places within `tol`, in whichever order they have
+/// them.
+fn is_same_within(a: &SketchContent, b: &SketchContent, tol: f64) -> bool {
+    let places: BTreeMap<&Name, Vec3> = b.points.iter().map(|p| (&p.name, p.position)).collect();
+    let is_there = |p: &ContentPoint| places.get(&p.name).is_some_and(|q| p.position.dist(*q) < tol);
+    a.points.len() == b.points.len() && a.points.iter().all(is_there)
 }
 
 /// Takes the part of a link through the steps of its scene and back; what goes wrong, with the step.
@@ -282,13 +307,29 @@ fn left(made: Made<'_>, bench: &Bench, linked: &Linked, frame: &Frame) -> Option
     (made.link.fits)(&image).then_some(shape)
 }
 
-/// Runs an event on a part with a link; what goes wrong.
-fn happens(event: &Event, made: Made<'_>, linked: &mut Linked) -> Option<String> {
+/// Where a user who goes on with a sketch puts a point, beside everything in it, in mm.
+const BESIDE: Vec2 = Vec2::new(-70.0, -90.0);
+
+/// Of how many events one is followed by an edit of the sketch.
+const EDITED: usize = 7;
+
+/// Runs an event on a part with a link, after which the user goes on with the sketch if `is_edited`; what goes wrong.
+fn happens(event: &Event, made: Made<'_>, linked: &mut Linked, is_edited: bool) -> Option<String> {
     let frame = linked.frame();
     let regenerated = (event.run)(&mut linked.model);
     let left = left(made, &linked.model.bench, linked, &frame);
     let found = match (regenerated, left) {
-        (Ok(()), Some(shape)) => measure(&linked.model.bench, linked, shape),
+        (Ok(()), Some(shape)) => measure(&linked.model.bench, linked, shape.clone()).and_then(|()| {
+            if !is_edited {
+                return Ok(());
+            }
+            let bench = &mut linked.model.bench;
+            let edited = bench.edit(&linked.sketch, &[pt(BESIDE)]);
+            edited.map_err(|e| format!("not edited afterwards: {e:?}"))?;
+            let regenerated = bench.update();
+            regenerated.map_err(|e| format!("edited afterwards: {}", said(&e.error)))?;
+            measure(&linked.model.bench, linked, shape).map_err(|e| format!("edited afterwards: {e}"))
+        }),
         (Ok(()), None) => Err("holds on what is gone".to_string()),
         (Err(e), Some(_)) => Err(said(&e.error)),
         (Err(_), None) => Ok(()),
@@ -296,11 +337,11 @@ fn happens(event: &Event, made: Made<'_>, linked: &mut Linked) -> Option<String>
     found.err()
 }
 
-#[test]
-fn every_link_to_a_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise() {
+/// Links a sketch in the planes of the block `of` takes to every object by every link, and runs every event.
+fn holds_through_the_events(of: impl Fn(&Place) -> bool) {
     let scene = block();
     let (mut count, mut wrong) = (0, BTreeMap::<String, Vec<String>>::new());
-    for place in &scene.places {
+    for place in scene.places.iter().filter(|place| of(place)) {
         for source in &scene.sources {
             for link in links(place) {
                 let Some(Ok(linked)) = linked(&scene, place, source, link) else {
@@ -315,7 +356,7 @@ fn every_link_to_a_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise()
                 for event in EVENTS {
                     count += 1;
                     let mut linked = linked.clone();
-                    if let Some(found) = happens(event, made, &mut linked) {
+                    if let Some(found) = happens(event, made, &mut linked, is_played(count, EDITED)) {
                         let key = format!("{} | {}", event.name, source.name);
                         let of = wrong.entry(key).or_default();
                         of.push(format!("{} | {}: {found}", place.name, link.name));
@@ -325,6 +366,21 @@ fn every_link_to_a_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise()
         }
     }
     report(count, &wrong);
+}
+
+/// Whether the plane is a base plane, which nothing before the sketch moves.
+fn is_base(place: &Place) -> bool {
+    ["Top", "Front", "Right"].contains(&place.name)
+}
+
+#[test]
+fn every_link_to_a_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise() {
+    holds_through_the_events(is_base);
+}
+
+#[test]
+fn every_link_from_a_plane_at_the_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise() {
+    holds_through_the_events(|place| !is_base(place));
 }
 
 #[test]
