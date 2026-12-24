@@ -431,7 +431,8 @@ impl Sketch {
     /// piece has those of the original: so it is the original there. At a cut the piece gets a handle with its leg
     /// where its derivative there puts it ([`Sketch::put_handle`]); where the original ends, the end stays as it was: a
     /// natural end natural, and a handle moved towards its end by the share of the parameter of the original the piece
-    /// takes, as the parameter of the piece runs over it from 0 to 1 again.
+    /// takes, as the parameter of the piece runs over it from 0 to 1 again. A handle that is held, e.g. that of an
+    /// instance, stays where it is, and the piece gets one of its own there.
     ///
     /// # Preconditions
     /// `from` lies before `to` on the curve, of a closed curve at most a period before it.
@@ -475,21 +476,28 @@ impl Sketch {
                 let mut handles = [None, None];
                 for (k, end) in [from, to].into_iter().enumerate() {
                     let at = self.point(end.point).position;
-                    handles[k] = if end.cut {
+                    let (own, place) = if end.cut {
                         // The derivative by the parameter of the piece.
                         let d = in_plane(curve.curve.derivative(end.t)) * size;
-                        let (handle, leg, [point, name]) =
-                            self.put_handle(end.point, InterpolatingSplineEntity::handle_place(k, at, d));
-                        created.points.push(point);
-                        created.legs.push((end.point, end.t, leg, name));
-                        Some(handle)
+                        (None, InterpolatingSplineEntity::handle_place(k, at, d))
+                    } else if let Some(&h) = spline.handles()[k] {
+                        let place = at + (self.point(h).position - at) * size;
+                        ((!self.is_held(h)).then_some(h), place)
                     } else {
-                        spline.handles()[k].map(|&h| {
-                            let place = self.point(h).position;
-                            self.set_position(h, at + (place - at) * size);
-                            h
-                        })
+                        continue;
                     };
+                    handles[k] = Some(match own {
+                        Some(handle) => {
+                            self.set_position(handle, place);
+                            handle
+                        }
+                        None => {
+                            let (handle, leg, [point, name]) = self.put_handle(end.point, place);
+                            created.points.push(point);
+                            created.legs.push((end.point, end.t, leg, name));
+                            handle
+                        }
+                    });
                 }
                 piece.ends = CubicEnds::Open(handles);
                 EntityGeometry::InterpolatingSpline(piece)

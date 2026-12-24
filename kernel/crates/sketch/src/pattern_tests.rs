@@ -4,14 +4,15 @@
 use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, TAU};
 
-use pm_geometry::CurveEval;
+use pm_geometric_algorithms::GeometricAlgorithmsCurve;
+use pm_geometry::{CubicEnds, CurveEval};
 use pm_naming::Name;
-use pm_numerics::{CONSTRAINT_RESOLUTION, Motion2, Vec2, Vec3, sin_cos};
+use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, Vec2, Vec3, sin_cos};
 
 use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
-use crate::entity::{EntityGeometry, LineEntity};
+use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, PatternId, SketchPointId};
 use crate::pattern::{
@@ -22,7 +23,7 @@ use crate::sketch::Sketch;
 use crate::system::System;
 use crate::test_support::{
     Mantle, Nowhere, SOLVED, arc, assert_rows_match_quotients, circle, condition, constrain, created, dimension, empty,
-    entity, fix, ground, line, named, of_every_kind, point, projected, sketch_name, with_model,
+    entities, entity, fix, ground, line, named, of_every_kind, point, projected, sketch_name, with_model,
 };
 
 /// A direction with a new step.
@@ -1095,6 +1096,45 @@ fn extending_an_instance_moves_its_end_alone_and_extending_a_seed_every_end() {
         .line()
         .end;
     assert!((at(&every, second).x - 18.5).abs() < SOLVED);
+}
+
+#[test]
+fn an_instance_of_a_spline_with_handles_is_split_where_it_is_and_nothing_else_moves() {
+    let mut s = empty();
+    let [a, b, c, out, back] =
+        [(0.0, 0.0), (6.0, 5.0), (14.0, 1.0), (3.0, 6.0), (10.0, -4.0)].map(|(x, y)| point(&mut s, x, y));
+    let spline = InterpolatingSplineEntity {
+        points: vec![a, b, c],
+        ends: CubicEnds::Open([Some(out), Some(back)]),
+        nodes: None,
+    };
+    let seed = entity(&mut s, EntityGeometry::InterpolatingSpline(spline));
+    let (after, _) = repeated(&s, &[seed], row(20.0, 3));
+    let second = instance(&after, seed, (2, 1)).expect("the second");
+    let curve = |s: &Sketch, e: EntityId| s.entity_curve(e).expect("valid").expect("a curve");
+    let whole = curve(&after, second);
+    let split = SketchEdit::Split {
+        entity: named(&after.entity(second).name),
+        at: SplitPlace::Nearest(whole.curve.eval(0.3 * whole.t1)),
+    };
+    let (split, created) = after.edit(&[split]).expect("splits");
+    let pieces: Vec<EntityId> = entities(&split, &created[0])
+        .into_iter()
+        .filter(|&e| matches!(split.entity(e).geometry, EntityGeometry::InterpolatingSpline(_)))
+        .collect();
+    assert_eq!(pieces.len(), 2);
+    for piece in pieces {
+        let piece = curve(&split, piece);
+        for k in 0..=8 {
+            let place = piece.curve.eval(piece.t0 + (piece.t1 - piece.t0) * f64::from(k) / 8.0);
+            let (_, gap) = whole.curve.project(place, whole.t0, whole.t1);
+            assert!(gap < LINEAR_RESOLUTION, "the piece lies {gap} off the instance");
+        }
+    }
+    for (id, p) in after.points().filter(|(id, _)| split.has_point(*id)) {
+        let moved = p.position.dist(split.point(id).position);
+        assert!(moved < SOLVED, "{:?} moved by {moved}", p.name);
+    }
 }
 
 #[test]
