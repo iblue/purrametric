@@ -258,8 +258,10 @@ On 2026-12-23 and 2026-12-24, optimized test build on a machine whose 16 threads
 |---|---|---|---|---|
 | 50 × 20 lines, nothing on the instances | 44 | 0.7–2.7 ms | 0.1–0.5 ms | 4–10 ms |
 | 50 × 20 lines, one point of every instance held | 142 | 1.5–8.5 ms | 0.3–0.7 ms | |
-| 50 × 20 lines, the length of one line of every instance dimensioned | 238 | 17–28 ms | 1.2–1.5 ms | 3 ms |
+| 50 × 20 lines, the length of one line of every instance dimensioned | 238 | 17–28 ms | 0.5–1.5 ms; at an end of a dimensioned line 4–9 ms | 3 ms |
 | 1,000 circles | few | 0.9–2.5 ms | 0.2–0.6 ms | 3–11 ms; drawn by hand 3–6 ms |
+
+What a step of a drag costs depends on what is dragged. A point that no dimension holds, in the seed, in an instance or at the end of the step, takes one or two steps of the solver. An end of a line that is dimensioned in every instance pulls against all 49 dimensions, and the solver takes the line around with it in more steps: 4 ms for a step of the pointer of 0.04 mm, 8–9 ms for one of 0.36 mm.
 
 Making the 50 instances takes 1.6–6.5 ms, the 1,000 circles 1.8–5.6 ms. Through the session, with the regions and the answer to the UI, the 50 instances of 20 lines take 32–52 ms to make (the first ones of a process up to 120 ms), 14–32 ms to edit and 17–64 ms to open from a file; the most a pattern may have of them, 1,000 instances with 20,000 lines, 1.4–1.5 s to make, 0.6–0.8 s to edit and 0.8–0.9 s to open. With a dimension on every instance 16–18 ms of the edit are the analysis, almost all of it its QR: seed, step and all held points are one block of 247 equations. It grows with the third power of what is held, as for every large block (open point 2).
 

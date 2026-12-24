@@ -173,6 +173,7 @@ impl Sketch {
     /// - a point (or the centre of a circle or arc) and a line: its distance from the line;
     /// - two lines: their distance if they are parallel (see [`PARALLEL_SINE`]), else their angle and its supplement.
     ///
+    /// A line whose ends lie on each other has no direction, and offers nothing together with another object.
     /// A horizontal or vertical distance of no extent, a distance between coinciding points and in space the distance
     /// of a point from a line it lies on are left out.
     ///
@@ -235,14 +236,14 @@ impl Sketch {
             _ => None,
         };
         if let (Some(la), Some(lb)) = (line(a), line(b)) {
-            // Lines within the sine a user takes for parallel are offered their distance, not their angle. A line
-            // whose ends lie on each other has no direction and is offered the angles, as one at an angle.
-            let parallel = match (self.direction(la).normalized(), self.direction(lb).normalized()) {
-                (Some(da), Some(db)) => match classify(da.cross(db).length(), PARALLEL_SINE) {
-                    Comparison::Within => true,
-                    Comparison::Less | Comparison::Greater => false,
-                },
-                _ => false,
+            // A line whose ends lie on each other has no direction: it holds neither an angle nor a distance.
+            let (Some(da), Some(db)) = (self.direction(la).normalized(), self.direction(lb).normalized()) else {
+                return Vec::new();
+            };
+            // Lines within the sine a user takes for parallel are offered their distance, not their angle.
+            let parallel = match classify(da.cross(db).length(), PARALLEL_SINE) {
+                Comparison::Within => true,
+                Comparison::Less | Comparison::Greater => false,
             };
             return if parallel {
                 vec![V::LineLineDistance {
@@ -262,6 +263,12 @@ impl Sketch {
             };
         }
         match (self.point_of(a), self.point_of(b), line(a), line(b)) {
+            // A line without a direction has no distance either.
+            (Some(_), _, _, Some(line)) | (_, Some(_), Some(line), _)
+                if self.direction(line).normalized().is_none() =>
+            {
+                Vec::new()
+            }
             (Some(point), _, _, Some(line)) | (_, Some(point), Some(line), _) => {
                 let distance = V::PointLineDistance {
                     point,
@@ -409,7 +416,8 @@ impl Sketch {
             } => {
                 let da = self.direction(line_a);
                 let db = self.direction(line_b) * if supplementary { -1.0 } else { 1.0 };
-                let from = da * (1.0 / da.length());
+                // A dimension on a line a solve left without a length is drawn along the other line.
+                let from = da.normalized().or(db.normalized()).unwrap_or(Vec3::X);
                 let vertex = self.vertex(line_a, line_b);
                 let (value, sweep, normal) = if planar {
                     let (sweep, _, _) = angle_between(da.xy(), db.xy());
@@ -452,7 +460,7 @@ impl Sketch {
             V::ArcAngle { arc, .. } => {
                 let a = self.entity(arc).geometry.arc();
                 let (c, s, m, e) = (self.at(a.center), self.at(a.start), self.at(a.mid), self.at(a.end));
-                let from = (s - c) * (1.0 / (s - c).length());
+                let from = (s - c).normalized().unwrap_or(Vec3::X);
                 let (open, sweep, normal) = if planar {
                     let sign = if arc_counterclockwise(s.xy(), m.xy(), e.xy()) {
                         1.0
@@ -464,7 +472,8 @@ impl Sketch {
                     (open, sign * open, Vec3::Z)
                 } else {
                     // The arc turns about its normal by its opening, from start through mid to end.
-                    let normal = arc_normal(s, m, e).expect("an arc of a solved sketch has three points off one line");
+                    // Where a solve left its points on one line, about any normal.
+                    let normal = arc_normal(s, m, e).unwrap_or_else(|| from.any_perpendicular());
                     let (beta, _, _, _) = angle_about(s - c, e - c, normal);
                     let open = opening(beta);
                     (open, open, normal)
@@ -686,6 +695,34 @@ mod tests {
             &offered(&s, &[c[2][0].clone(), c[8][0].clone()]),
             &[("lineLine", 2.0)]
         ));
+    }
+
+    #[test]
+    fn a_line_without_a_length_offers_nothing_with_another_and_an_angle_on_it_is_still_measured() {
+        let mut edits = line_edits(0, 0.0, 0.0, 0.0, 0.0);
+        edits.extend(line_edits(3, 0.0, 0.0, 5.0, 5.0));
+        let (planar, c) = build(&edits);
+        let mut spatial = Sketch::in_space(planar.name().clone(), *planar.frame(), SketchSpace::Spatial);
+        spatial = spatial.edit(&edits).expect("two lines").0;
+        for s in [planar, spatial] {
+            let lines = [&c[2][0], &c[5][0]].map(|n| s.entity_id(n).expect("a line"));
+            for [a, b] in [lines, [lines[1], lines[0]]] {
+                let picks = [a, b].map(|e| s.entity(e).name.clone());
+                assert_eq!(offered(&s, &picks), []);
+                assert_eq!(offered(&s, &[c[2][0].clone(), c[4][0].clone()]), []);
+                let measured = s.measure_value(&ValueConstraint::Angle {
+                    line_a: a,
+                    line_b: b,
+                    value: 0.0,
+                    supplementary: false,
+                });
+                let DimensionGeometry::Angular { from, normal, .. } = measured.geometry else {
+                    panic!("an angle");
+                };
+                assert!((from.length() - 1.0).abs() < 1e-12 && (normal.length() - 1.0).abs() < 1e-12);
+                assert!(measured.value.is_finite());
+            }
+        }
     }
 
     #[test]

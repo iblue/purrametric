@@ -20,7 +20,8 @@
 //!
 //! An object that finds nothing of its own although what it was taken from is still there, as a part of something
 //! larger in which another object goes on (two edges that became one), or because two objects of it fall together (the
-//! two crossings of a curve that only touches the plane now), is told so: it is not gone.
+//! two crossings of a curve that only touches the plane now, or two points of one vertex, which lay at one place
+//! before), is told so: it is not gone.
 
 use std::collections::BTreeMap;
 
@@ -143,9 +144,9 @@ pub(crate) fn tracked(
     assign(by_relation(in_part), had, now, &mut found, &mut taken);
     let with = |i: usize, rule: fn(Relation) -> bool| related[i].iter().filter(move |(_, r)| rule(*r)).map(|(j, _)| *j);
     found
-        .into_iter()
+        .iter()
         .enumerate()
-        .map(|(i, at)| match (at, &had[i]) {
+        .map(|(i, &at)| match (at, &had[i]) {
             (Some(at), _) => Tracked::At {
                 at,
                 one_of_pieces: unfound[i]
@@ -154,7 +155,19 @@ pub(crate) fn tracked(
             (None, None) => Tracked::Gone,
             (None, Some(image)) => {
                 let wholes = with(i, |r| matches!(r, Relation::Contains | Relation::Overlaps));
-                let doubles = same_name(image).into_iter().filter(|&j| now[j].double);
+                let lay_together = |j: usize| {
+                    let took = found
+                        .iter()
+                        .position(|&at| at == Some(j))
+                        .and_then(|taker| had[taker].as_ref());
+                    took.is_some_and(|taker| {
+                        taker.stems.first() == image.stems.first()
+                            && taker.place.coincides(&image.place, LINEAR_RESOLUTION)
+                    })
+                };
+                let doubles = same_name(image)
+                    .into_iter()
+                    .filter(|&j| now[j].double || lay_together(j));
                 let others: Vec<usize> = doubles.chain(wholes).collect();
                 match others.is_empty() {
                     true => Tracked::Gone,
@@ -361,6 +374,10 @@ mod tests {
         };
         let went = tracked(&had, &[touch], &unrelated);
         assert_eq!((found(&went), went[0]), (vec![None, Some(0)], Tracked::With(0)));
+        // Two that lay at one place are both in the one there is, wherever it lies now.
+        let together = looked_for(&[at(1, 5.0), at(1, 5.0)]);
+        let went = tracked(&together, &[at(1, 11.0)], &unrelated);
+        assert_eq!((found(&went), went[1]), (vec![Some(0), None], Tracked::With(0)));
     }
 
     #[test]

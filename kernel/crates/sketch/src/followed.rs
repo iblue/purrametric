@@ -27,7 +27,7 @@
 //!
 //! **Special positions.** Where two lines at a right angle become parallel, or parallel ones perpendicular, turning
 //! changes nothing at first order, but shrinking does. What holds in general is therefore asked at a place beside the
-//! start, where nothing is at a right angle by chance ([`Carried::beside`]): whether a condition that does not hold can
+//! start, where nothing is at a right angle by chance ([`moved_beside`]): whether a condition that does not hold can
 //! change at all without those that hold, which tells a contradiction. And where the way from the start leads nowhere,
 //! it is sought once more with the first part starting beside it, which tells the side on which it leaves, while what
 //! would vanish keeps its shape.
@@ -66,7 +66,7 @@ const FREE_SHARE: f64 = 1e-6;
 /// thousandth; towards 1 it is drawn out as without its motion.
 const CARRY_WEIGHT: f64 = 1.0 / DRAG_WEIGHT;
 
-/// How far beside their places the points of a group lie for a place beside the start ([`Carried::beside`]), as a share
+/// How far beside their places the points of a group lie for a place beside the start ([`moved_beside`]), as a share
 /// of the reach of the group.
 ///
 /// The residual of a line turned by a small angle φ from a special position falls by about φ² / 2 of its length, so a
@@ -364,16 +364,12 @@ pub(crate) fn followed(
     if least.as_ref().is_some_and(Vec::is_empty) {
         return None;
     }
-    let mut carried = Carried::new(sketch, system, start, shoulders);
-    if direct.is_none() {
-        // Where the direct solve started: there the conditions of the model hold, against which one of the user is
-        // told.
-        let at = system.start();
-        if is_contradiction(&system.evaluate(&at).0, &system.evaluate(&carried.beside(&at)).1) {
-            return None;
-        }
+    // Asked where the direct solve started: there the conditions of the model hold, against which one of the user is told.
+    if direct.is_none() && contradicts_itself(sketch, system, &system.start()) {
+        return None;
     }
-    let beside = carried.beside(start);
+    let mut carried = Carried::new(sketch, system, start, shoulders);
+    let beside = moved_beside(system, &carried.groups, start);
     let mut vanishes = least.clone().unwrap_or_default();
     let mut weights = weights.clone();
     let mut best = None;
@@ -412,6 +408,20 @@ pub(crate) fn followed(
     best
 }
 
+/// Whether the conditions of a system contradict each other as far as its start tells ([`is_contradiction`]): then no
+/// solution is found from there.
+///
+/// # Parameters
+/// - `sketch`: the sketch of `system`.
+/// - `start`: where the solve would start.
+///
+/// # Cost
+/// Three evaluations of the system and one decomposition of the rows that hold at the start.
+pub(crate) fn contradicts_itself(sketch: &Sketch, system: &System, start: &Vector) -> bool {
+    let beside = moved_beside(system, &Group::all(sketch, system, start), start);
+    is_contradiction(&system.evaluate(start).0, &system.evaluate(&beside).1)
+}
+
 /// Whether the conditions contradict each other: one with a residual in `residuals`, those at the start, cannot change
 /// without one that holds there. Asked of `general`, the Jacobian beside the start; a contradiction only among
 /// conditions that do not hold is not told.
@@ -436,11 +446,92 @@ struct Group {
     /// Per point the column of its first coordinate and its place at the start seen from the middle of the group.
     points: Vec<(usize, Vec3)>,
     /// The column of the first of the further unknowns: the translation, a coordinate per dimension, then a and the
-    /// components of b ([`Carried::turns`]).
+    /// components of b ([`Group::turns`]).
     first: usize,
     /// The farthest a point of the group lies from its middle, at least the linear resolution: the length by which a
     /// turn by the angle 1 moves it.
     reach: f64,
+}
+
+impl Group {
+    /// The points of `sketch` that hang together and have unknowns in `system`, two or more each, as they lie at
+    /// `start`.
+    fn all(sketch: &Sketch, system: &System, start: &Vector) -> Vec<Group> {
+        let dimension = system.dimension();
+        let mut groups = Vec::new();
+        for ids in Hanging::of(sketch).groups() {
+            // What follows an instance has no unknowns and moves with its original.
+            let ids = ids.into_iter().filter(|&p| system.has_unknowns(p));
+            let columns: Vec<usize> = ids.map(|p| system.point_column(p)).collect();
+            if columns.len() <= 1 {
+                continue;
+            }
+            let at = |c: usize| Vec3::new(start[c], start[c + 1], if dimension == 3 { start[c + 2] } else { 0.0 });
+            let sum = columns.iter().fold(Vec3::ZERO, |sum, &c| sum + at(c));
+            let middle = sum * (1.0 / columns.len() as f64);
+            let points: Vec<(usize, Vec3)> = columns.into_iter().map(|c| (c, at(c) - middle)).collect();
+            let reach = points.iter().fold(LINEAR_RESOLUTION, |reach, (_, v)| {
+                larger_exact(
+                    reach,
+                    v.length(),
+                    "the reach of a group, a scale of its turn: at a tie either",
+                )
+            });
+            groups.push(Group {
+                points,
+                first: system.unknowns() + groups.len() * Self::unknowns(dimension),
+                reach,
+            });
+        }
+        groups
+    }
+
+    /// The number of the further unknowns of one group in a sketch of `dimension` coordinates per point.
+    fn unknowns(dimension: usize) -> usize {
+        dimension + 1 + Self::turns(dimension).len()
+    }
+
+    /// The axes a group turns about in a sketch of `dimension` coordinates per point.
+    fn turns(dimension: usize) -> &'static [Vec3] {
+        match dimension {
+            2 => &[Vec3::Z],
+            _ => &[Vec3::X, Vec3::Y, Vec3::Z],
+        }
+    }
+}
+
+/// `start` with the points of `groups` moved by [`ASIDE`] that a condition acts on which does not hold there,
+/// each in a direction of its own.
+///
+/// # Cost
+/// One evaluation of the system.
+fn moved_beside(system: &System, groups: &[Group], start: &Vector) -> Vector {
+    let (r, jacobian) = system.evaluate(start);
+    let off: Vec<usize> = (0..r.len())
+        .filter(|&i| exceeds(r[i].abs(), CONSTRAINT_RESOLUTION))
+        .collect();
+    let dimension = system.dimension();
+    let acts_on = |column: usize| {
+        off.iter().any(|&row| {
+            // A condition changes by about the length an unknown it depends on moves.
+            (0..dimension).any(|k| exceeds(jacobian[(row, column + k)].abs(), ANGULAR_RESOLUTION))
+        })
+    };
+    let mut x = start.clone();
+    for group in groups {
+        if !group.points.iter().any(|&(column, _)| acts_on(column)) {
+            continue;
+        }
+        for (i, &(column, _)) in group.points.iter().enumerate() {
+            let turn = ASIDE_TURN * i as f64;
+            // In space alternately above and below as well.
+            let direction = [cos(turn), sin(turn), if i % 2 == 0 { 0.5 } else { -0.5 }];
+            for k in 0..dimension {
+                x[column + k] += ASIDE * group.reach * direction[k];
+            }
+        }
+    }
+    x
 }
 
 /// The unknowns of a system with the motions of its groups after them.
@@ -485,40 +576,13 @@ impl<'a> Carried<'a> {
 
     /// The unknowns of `system` with those of the groups of `sketch`, which stand still at `start`.
     fn new(sketch: &Sketch, system: &'a System, start: &Vector, shoulders: &'a Shoulders) -> Carried<'a> {
-        let dimension = system.dimension();
-        let mut unknowns = system.unknowns();
-        let mut groups = Vec::new();
-        for ids in Hanging::of(sketch).groups() {
-            // What follows an instance has no unknowns and moves with its original.
-            let ids = ids.into_iter().filter(|&p| system.has_unknowns(p));
-            let columns: Vec<usize> = ids.map(|p| system.point_column(p)).collect();
-            if columns.len() <= 1 {
-                continue;
-            }
-            let at = |c: usize| Vec3::new(start[c], start[c + 1], if dimension == 3 { start[c + 2] } else { 0.0 });
-            let sum = columns.iter().fold(Vec3::ZERO, |sum, &c| sum + at(c));
-            let middle = sum * (1.0 / columns.len() as f64);
-            let points: Vec<(usize, Vec3)> = columns.into_iter().map(|c| (c, at(c) - middle)).collect();
-            let reach = points.iter().fold(LINEAR_RESOLUTION, |reach, (_, v)| {
-                larger_exact(
-                    reach,
-                    v.length(),
-                    "the reach of a group, a scale of its turn: at a tie either",
-                )
-            });
-            groups.push(Group {
-                points,
-                first: unknowns,
-                reach,
-            });
-            unknowns += dimension + 1 + Self::turns(dimension).len();
-        }
+        let groups = Group::all(sketch, system, start);
         Carried {
             system,
             shoulders,
+            unknowns: system.unknowns() + groups.len() * Group::unknowns(system.dimension()),
             groups,
             kept: Vec::new(),
-            unknowns,
         }
     }
 
@@ -532,48 +596,6 @@ impl<'a> Carried<'a> {
                 self.kept
                     .push((a, b, way(start, self.system.dimension(), a, b).length()));
             }
-        }
-    }
-
-    /// `start` with the points of the groups moved by [`ASIDE`] that a condition acts on which does not hold there,
-    /// each in a direction of its own.
-    ///
-    /// # Cost
-    /// One evaluation of the system.
-    fn beside(&self, start: &Vector) -> Vector {
-        let (r, jacobian) = self.system.evaluate(start);
-        let off: Vec<usize> = (0..r.len())
-            .filter(|&i| exceeds(r[i].abs(), CONSTRAINT_RESOLUTION))
-            .collect();
-        let dimension = self.system.dimension();
-        let acts_on = |column: usize| {
-            off.iter().any(|&row| {
-                // A condition changes by about the length an unknown it depends on moves.
-                (0..dimension).any(|k| exceeds(jacobian[(row, column + k)].abs(), ANGULAR_RESOLUTION))
-            })
-        };
-        let mut x = start.clone();
-        for group in &self.groups {
-            if !group.points.iter().any(|&(column, _)| acts_on(column)) {
-                continue;
-            }
-            for (i, &(column, _)) in group.points.iter().enumerate() {
-                let turn = ASIDE_TURN * i as f64;
-                // In space alternately above and below as well.
-                let direction = [cos(turn), sin(turn), if i % 2 == 0 { 0.5 } else { -0.5 }];
-                for k in 0..dimension {
-                    x[column + k] += ASIDE * group.reach * direction[k];
-                }
-            }
-        }
-        x
-    }
-
-    /// The axes a group turns about in a sketch of `dimension` coordinates per point.
-    fn turns(dimension: usize) -> &'static [Vec3] {
-        match dimension {
-            2 => &[Vec3::Z],
-            _ => &[Vec3::X, Vec3::Y, Vec3::Z],
         }
     }
 
@@ -596,7 +618,7 @@ impl<'a> Carried<'a> {
             weights.extend(std::iter::repeat_n(CARRY_WEIGHT, self.system.dimension()));
             weights.extend(std::iter::repeat_n(
                 turn,
-                1 + Self::turns(self.system.dimension()).len(),
+                1 + Group::turns(self.system.dimension()).len(),
             ));
         }
         Vector::from_values(weights)
@@ -605,7 +627,7 @@ impl<'a> Carried<'a> {
     /// The quaternion (a, b) of a group.
     fn quaternion(&self, group: &Group, y: &Vector) -> (f64, Vec3) {
         let first = group.first + self.system.dimension();
-        let axes = Self::turns(self.system.dimension()).iter();
+        let axes = Group::turns(self.system.dimension()).iter();
         let b = axes
             .enumerate()
             .fold(Vec3::ZERO, |b, (k, &axis)| b + axis * y[first + 1 + k]);
@@ -655,7 +677,7 @@ impl<'a> Carried<'a> {
             let (a, b) = self.quaternion(group, y);
             for &(column, v) in &group.points {
                 let turned = Turned::of(a, b, v);
-                let by_axes = Self::turns(dimension).iter().map(|&axis| turned.by_axis(axis));
+                let by_axes = Group::turns(dimension).iter().map(|&axis| turned.by_axis(axis));
                 let by_turn: Vec<Vec3> = std::iter::once(turned.by_a()).chain(by_axes).collect();
                 for row in 0..rows {
                     for k in 0..dimension {
@@ -871,7 +893,7 @@ mod tests {
         let shoulders = Shoulders::new(&s, &s, &system, &[]);
         let mut carried = Carried::new(&s, &system, &start, &shoulders);
         carried.keep(&start, Size::shape(&s.entity(free).geometry, free, &system));
-        let beside = carried.beside(&start);
+        let beside = moved_beside(&system, &carried.groups, &start);
         let found = carried.follow(&start, &beside, &ones, (1e-8, 1e-7)).expect("a way");
         let at = |p: SketchPointId| {
             let c = system.point_column(p);
@@ -1094,10 +1116,7 @@ mod tests {
         }
         let system = System::new(&s, &s);
         let start = system.start();
-        let shoulders = Shoulders::new(&s, &s, &system, &[]);
-        let beside = Carried::new(&s, &system, &start, &shoulders).beside(&start);
-        let (residuals, general) = (system.evaluate(&start).0, system.evaluate(&beside).1);
-        assert!(is_contradiction(&residuals, &general));
+        assert!(contradicts_itself(&s, &system, &start));
         // A dimensioned line perpendicular to a parallel one: at the start itself neither can change.
         let mut s = empty();
         let [a, b, c, d] = [(0.0, 0.0), (10.0, 0.0), (0.0, 5.0), (20.0, 5.0)].map(|(x, y)| point(&mut s, x, y));
@@ -1108,14 +1127,12 @@ mod tests {
         constrain(&mut s, Constraint::Geometric(G::Perpendicular { line_a, line_b }));
         let system = System::new(&s, &s);
         let start = system.start();
-        let shoulders = Shoulders::new(&s, &s, &system, &[]);
-        let beside = Carried::new(&s, &system, &start, &shoulders).beside(&start);
         let (residuals, at_start) = system.evaluate(&start);
         assert!(
             is_contradiction(&residuals, &at_start),
             "at the start it looks like one"
         );
-        assert!(!is_contradiction(&residuals, &system.evaluate(&beside).1));
+        assert!(!contradicts_itself(&s, &system, &start));
         let (direct, found) = beyond_the_direct(&s);
         assert!(direct.is_none() && found.is_some());
     }

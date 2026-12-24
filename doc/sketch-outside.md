@@ -150,7 +150,7 @@ Where a rule leaves a choice, the places decide: the assignment with the least s
 | it is cut into pieces that lie on no common curve | goes on in the nearest; lost where a relation needs the whole (a midpoint, an equal length, the angle of an arc, a share of a curve) |
 | it becomes part of something larger | goes on in it; if two became one, the second lies on it as construction geometry, if something uses it |
 | it becomes another kind of curve (a circle seen from the side) | takes the kind; a relation the new kind cannot take fails and names it |
-| its corner is cut off or rounded | the edge goes on between other points, and a point of the user at its end goes on at the end it has now |
+| its corner is cut off or rounded | the edge goes on between other points, and a point of the user at its end goes on at the end it has now; where the sketch has a point of that end already, both lie there from then on |
 | it is a vertex that was taken for itself, and is gone | lost (`Lost`), if something uses it |
 | it is gone | lost, if something uses it; else removed |
 

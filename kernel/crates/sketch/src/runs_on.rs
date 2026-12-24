@@ -170,10 +170,12 @@ impl Sketch {
     }
 
     /// The joint as `before`, which has its curves, has it: at the same point; where that was made since, at the point
-    /// it stands in the place of, which is the same end of the same curves there. None if they had no such point.
+    /// it stands in the place of, which is the same end of the same curves there. None if they had no such point, or if
+    /// it was not on both.
     fn joint_before(&self, joint: Joint, before: &Sketch) -> Option<Joint> {
         if before.try_point(joint.point).is_some() {
-            return Some(joint);
+            let was_on = |curve: &EntityId| before.is_on_curve(joint.point, *curve);
+            return joint.curves.iter().all(was_on).then_some(joint);
         }
         let [a, b] = joint.curves;
         let point = before.common_point(a, b)?;
@@ -207,9 +209,9 @@ impl Sketch {
         })
     }
 
-    /// The joints of this sketch where a curve left the other to a side in `before`, held there by the same constraint,
-    /// in the order of the constraints. Two curves that end there and are held in one direction have a side only where
-    /// they run on in one another, not folded back.
+    /// The joints of this sketch where a curve left the other to a side in `before`, held there by the same constraint
+    /// at the same point ([`Sketch::joint_before`]), in the order of the constraints. Two curves that end there and are
+    /// held in one direction have a side only where they run on in one another, not folded back.
     ///
     /// # Parameters
     /// - `among`: all of them, or those where one of the two curves moved.

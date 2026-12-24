@@ -1314,9 +1314,11 @@ pub trait GeometricAlgorithmsCurve {
     fn flatten(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Option<Flattened>;
 
     /// The parameters in [t0, t1] where the curve crosses or touches the plane z = 0 of `frame`, ascending: at most
-    /// one for a line, two for a conic, in closed form. None for a curve that lies parallel to the plane (in it or
-    /// not), decided by the rule for directions of the tolerance model as in [`GeometricAlgorithmsCurve::flatten`].
-    /// An intersection curve by the general way of [`GeometricAlgorithmsCurve::intersect_surface`] against the plane.
+    /// one for a line, two for a conic, in closed form. An end that lies within `tol` of the plane counts, unless the
+    /// curve comes there from another crossing without leaving `tol`. None for a curve that lies parallel to the plane
+    /// (in it or not), decided by the rule for directions of the tolerance model as in
+    /// [`GeometricAlgorithmsCurve::flatten`]. An intersection curve by the general way of
+    /// [`GeometricAlgorithmsCurve::intersect_surface`] against the plane.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite; `tol` > 0.
