@@ -40,6 +40,7 @@ mod settle;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 
+use pm_geometry::CurveEval;
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3, sin_cos};
 
@@ -430,16 +431,56 @@ impl Sketch {
     /// # Cost
     /// O(constraints).
     pub fn step_dimension(&self, step: EntityId) -> Option<ConstraintId> {
-        let ends = self.entity(step).geometry.ends();
         self.constraints()
-            .find(|(_, c)| match c.constraint {
-                Constraint::Value(ValueConstraint::PointPointDistance { a, b, .. }) => {
-                    ends == Some((a, b)) || ends == Some((b, a))
-                }
-                Constraint::Value(ValueConstraint::ArcAngle { arc, .. }) => arc == step,
-                Constraint::Value(_) | Constraint::Geometric(_) => false,
-            })
+            .find(|(_, c)| self.measures_step(&c.constraint, step))
             .map(|(id, _)| id)
+    }
+
+    /// Whether the constraint is a dimension of the step: the distance of the ends of a line, the opening of an arc.
+    fn measures_step(&self, constraint: &Constraint<SketchPointId, EntityId>, step: EntityId) -> bool {
+        match *constraint {
+            Constraint::Value(ValueConstraint::PointPointDistance { a, b, .. }) => {
+                let ends = self.entity(step).geometry.ends();
+                ends == Some((a, b)) || ends == Some((b, a))
+            }
+            Constraint::Value(ValueConstraint::ArcAngle { arc, .. }) => arc == step,
+            Constraint::Value(_) | Constraint::Geometric(_) => false,
+        }
+    }
+
+    /// Lays the steps that the dimension `id` measures out to the value it has now: the end of a step, and the middle of
+    /// an arc, go there along it from its start. A solve moves everything as little as it can from where it is, so from
+    /// there a new spacing moves the instances and leaves the seeds, as far as nothing else holds the end. Nothing for
+    /// any other constraint, for a point that is held ([`Sketch::is_held`]) and for a step that is no curve where it is.
+    ///
+    /// # Cost
+    /// O(patterns).
+    pub(crate) fn lay_out_steps(&mut self, id: ConstraintId) {
+        let constraint = self.constraint(id).constraint.clone();
+        let Some(value) = constraint.value() else {
+            return;
+        };
+        let steps: Vec<EntityId> = self
+            .patterns()
+            .flat_map(|(_, pattern)| pattern.layout.steps().copied())
+            .filter(|&step| self.measures_step(&constraint, step))
+            .collect();
+        for step in steps {
+            // A line runs by its length and an arc by its angle, both from 0 at the start.
+            let Ok(Some(run)) = self.entity_curve(step) else {
+                continue;
+            };
+            let (_, end) = self.entity(step).geometry.ends().expect("a step has two ends");
+            let mut places = vec![(end, run.curve.eval(value))];
+            if let EntityGeometry::Arc(arc) = &self.entity(step).geometry {
+                places.push((arc.mid, run.curve.eval(value / 2.0)));
+            }
+            for (point, place) in places {
+                if !self.is_held(point) {
+                    self.set_position(point, place);
+                }
+            }
+        }
     }
 
     /// Every instance of a pattern within its number, the seed first, with where the anchor lies in it: the start of the

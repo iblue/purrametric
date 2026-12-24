@@ -592,8 +592,9 @@ impl Sketch {
         })
     }
 
-    /// The sketch with the values of the named dimensions set and nothing else changed: no point moves and nothing is
-    /// solved, the analysis stays that of the last structural change. Fills a gap: the variables of a part set the
+    /// The sketch with the values of the named dimensions set and nothing else changed: nothing is solved, the analysis
+    /// stays that of the last structural change, and no point moves but the end of the step of a pattern, which goes to
+    /// the new spacing so that the solve leaves the seeds where they are. Fills a gap: the variables of a part set the
     /// values of the dimensions they drive into a sketch feature, which solves with them when it regenerates, from the
     /// positions it stores.
     ///
@@ -699,7 +700,8 @@ impl Sketch {
         Ok(())
     }
 
-    /// Sets the value of the dimension `name`, the one place of this rule.
+    /// Sets the value of the dimension `name`, the one place of this rule. The step of a pattern that it measures goes to
+    /// the new value ([`Sketch::lay_out_steps`]); no other point moves.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] for one that is no dimension;
@@ -713,6 +715,7 @@ impl Sketch {
             .ok_or(SketchError::WrongEntityKind(name.clone()))?;
         changed.check_value()?;
         self.set_constraint(id, changed);
+        self.lay_out_steps(id);
         Ok(())
     }
 

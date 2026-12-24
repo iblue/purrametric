@@ -285,6 +285,58 @@ fn a_step_is_geometry_with_its_dimension_which_moves_every_instance() {
     }
 }
 
+/// The dimension of the only step of the pattern, by name.
+fn spacing_of(s: &Sketch, id: PatternId) -> Name {
+    let step = *s.pattern(id).layout.steps().next().expect("the step");
+    let dimension = s.step_dimension(step).expect("its dimension");
+    s.constraint(dimension).name.clone()
+}
+
+#[test]
+fn a_new_spacing_moves_the_instances_and_leaves_a_free_seed() {
+    let mut s = empty();
+    let c = point(&mut s, 12.0, 5.0);
+    let seed = circle(&mut s, c, 2.0);
+    let center = point(&mut s, 3.0, 5.0);
+    for (layout, spacing, expected) in [
+        (row(20.0, 3), 14.0, Vec2::new(40.0, 5.0)),
+        // Twice a quarter turn is a half turn about (3, 5).
+        (about(&s, center, 3, Some(1.0)), FRAC_PI_2, Vec2::new(-6.0, 5.0)),
+    ] {
+        let (made, id) = repeated(&s, &[seed], layout);
+        let name = spacing_of(&made, id);
+        let last = instance(&made, seed, (3, 1)).expect("the last");
+        let place = |s: &Sketch| at(s, *s.entity(last).geometry.center().expect("a circle has a centre"));
+        let stays = |s: &Sketch| {
+            [(c, Vec2::new(12.0, 5.0)), (center, Vec2::new(3.0, 5.0))]
+                .into_iter()
+                .all(|(p, where_it_was)| at(s, p).coincides(where_it_was, SOLVED))
+        };
+        let changed = made.set_value(&name, spacing).expect("solves");
+        assert!(stays(&changed));
+        assert!(place(&changed).coincides(expected, SOLVED));
+        // A variable of the part sets the value without a solve, which comes later.
+        let driven = made.with_values(&[(name, spacing)]).expect("a dimension");
+        let (solved, _) = driven.edit(&[]).expect("solves");
+        assert!(stays(&solved));
+        assert!(place(&solved).coincides(expected, SOLVED));
+    }
+}
+
+#[test]
+fn a_new_spacing_moves_the_seed_where_the_step_is_held_at_its_end() {
+    let mut s = empty();
+    let c = point(&mut s, 12.0, 5.0);
+    let seed = circle(&mut s, c, 2.0);
+    let (mut made, id) = repeated(&s, &[seed], row(20.0, 3));
+    let step = *made.pattern(id).layout.steps().next().expect("the step");
+    let end = made.entity(step).geometry.line().end;
+    fix(&mut made, end);
+    let changed = made.set_value(&spacing_of(&made, id), 14.0).expect("solves");
+    assert!(at(&changed, end).coincides(Vec2::new(32.0, 5.0), SOLVED));
+    assert!(at(&changed, c).coincides(Vec2::new(18.0, 5.0), SOLVED));
+}
+
 #[test]
 fn what_only_instances_use_costs_no_unknown_and_what_holds_one_two() {
     let mut s = empty();
