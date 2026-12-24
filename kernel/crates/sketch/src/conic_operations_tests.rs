@@ -341,6 +341,47 @@ fn the_instances_of_a_conic_have_its_fullness_wherever_it_is_dimensioned_or_drag
 }
 
 #[test]
+fn a_cut_conic_takes_a_pattern_of_its_leg_along_with_the_points_only_that_one_had() {
+    let mut s = empty();
+    let seed = slanted(&mut s, 0.4);
+    let s = solved(&s);
+    let c = points(&s, seed);
+    let is_first_leg = |e: &EntityGeometry<SketchPointId>| matches!(e, EntityGeometry::Line(l) if [l.start, l.end].iter().all(|p| [c.start, c.apex].contains(p)));
+    let leg = s
+        .own_entities()
+        .find(|(_, e)| is_first_leg(&e.geometry))
+        .expect("a leg")
+        .1;
+    let (s, _) = s
+        .edit(&[SketchEdit::AddPattern {
+            seeds: vec![named(&leg.name)],
+            layout: row(20.0, 3),
+            skipped: Vec::new(),
+        }])
+        .expect("repeated");
+    // Cut across its middle, and the half towards the start of the leg taken away: the step of the row begins there.
+    let mut s = s;
+    let half = Vec3::new(0.0, 30.0, 0.0);
+    let middle = placed(&s, seed).shoulder;
+    let (low, high) = (
+        point(&mut s, middle.x, middle.y - half.y),
+        point(&mut s, middle.x, middle.y + half.y),
+    );
+    line(&mut s, low, high);
+    let s = solved(&s);
+    let start = placed(&s, seed).start;
+    let trimmed = SketchEdit::Trim {
+        entity: named(&s.entity(seed).name),
+        pick: start,
+    };
+    let (after, made) = s.edit(&[trimmed]).expect("trimmed");
+    assert_eq!(after.patterns().count(), 0, "its only seed was a leg of the conic");
+    assert_eq!(after.own_entities().filter(|(_, e)| e.instance.is_some()).count(), 0);
+    let piece = after.entity_id(&made[0][0]).expect("the other half");
+    assert!(placed(&after, piece).end.dist(placed(&s, seed).end) < SOLVED);
+}
+
+#[test]
 fn a_conic_is_cut_in_one_instance_alone_and_at_the_seed_in_all() {
     let (s, seed) = repeated(0.4);
     let third = instance(&s, seed, 3).expect("the third");

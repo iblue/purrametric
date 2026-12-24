@@ -102,7 +102,8 @@ pub enum DragPull {
 ///
 /// # Errors
 /// [`SketchError::Degenerate`] with a circle whose radius comes out below 0 and whose size does not fulfil the
-/// constraints, e.g. a difference of radii;
+/// constraints, e.g. a difference of radii, or with a conic that is lost, as its shoulder comes out beyond the chord or
+/// the apex ([`Sketch::lost_conic`]);
 /// [`SketchError::Lost`] with the copies on other turns of a Surface Sketch whose Faces no longer go around;
 /// [`SketchError::Overconstrained`] with the contradicting constraints, if `diagnosis` asks for it and there are
 /// some; otherwise [`SketchError::NotConverged`] with the constraint of the largest residual.
@@ -125,7 +126,7 @@ pub(crate) fn solve(
             _ => Vec::new(),
         },
         conics: match drag {
-            [] => sketch.overturned_conics(before).len(),
+            [] => sketch.overturned_conics(before),
             _ => 0,
         },
         corners: sketch.overturned_corners(before),
@@ -427,10 +428,11 @@ fn solve_with_signs(
 /// system of the sketch as solved replaces `system` then, and is asked whether it holds there.
 ///
 /// # Errors
-/// [`SketchError::Degenerate`] with the first circle of a radius below 0 where it does not.
+/// [`SketchError::Degenerate`] with the first circle of a radius below 0 where it does not, and with the first conic that
+/// is lost ([`Sketch::lost_conic`]).
 ///
 /// # Cost
-/// O(what changed); with a radius below 0 the system is built and evaluated once more.
+/// O(what changed + entities); with a radius below 0 the system is built and evaluated once more.
 fn solved(
     sketch: &Sketch,
     before: &Sketch,
@@ -439,6 +441,9 @@ fn solved(
     pulled: &[SketchPointId],
 ) -> Result<Solved, SketchError> {
     let out = written(sketch, before, &system, &solution.x);
+    if let Some(conic) = out.lost_conic(before) {
+        return Err(SketchError::Degenerate(out.entity(conic).name.clone()));
+    }
     let below = system.radius_columns().find(|&(_, c)| {
         compare_exact(
             solution.x[c],
@@ -581,8 +586,9 @@ impl Sketch {
     /// same.
     ///
     /// # Errors
-    /// [`SketchError::Overconstrained`] if constraints contradict each other, [`SketchError::NotConverged`] if the
-    /// solver finds no solution for another reason.
+    /// [`SketchError::Overconstrained`] if constraints contradict each other, [`SketchError::Degenerate`] with a circle
+    /// or a conic that would be none in the solution, [`SketchError::NotConverged`] if the solver finds no solution for
+    /// another reason.
     ///
     /// # Cost
     /// See the solver: per step O(m²·n + m³) for m equations and n unknowns.
@@ -598,7 +604,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if `point` is no point of this sketch;
-    /// [`SketchError::NotConverged`] if the solver finds no solution.
+    /// [`SketchError::Degenerate`] with a circle or a conic that would be none there, [`SketchError::NotConverged`] if the
+    /// solver finds no solution.
     ///
     /// # Cost
     /// As [`Sketch::solve`], without a decomposition for the analysis.
@@ -617,7 +624,8 @@ impl Sketch {
     /// The points and circles of `pulls` exist in this sketch.
     ///
     /// # Errors
-    /// [`SketchError::NotConverged`] if the solver finds no solution.
+    /// [`SketchError::Degenerate`] with a circle or a conic that would be none there, [`SketchError::NotConverged`] if the
+    /// solver finds no solution.
     ///
     /// # Cost
     /// As [`Sketch::drag`].

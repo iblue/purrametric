@@ -166,7 +166,8 @@ impl Sketch {
     /// The relations on the point `turns` lists on every turn it has a copy on, ascending by ID, each with its
     /// equations and whether they are met along the carrier of `piece`: at [`PLACES_ALONG`] places inside it,
     /// everything else where it is. Asked of the sketch with its patterns up to date, as they are after the edit: what
-    /// went with the entity may have been a seed. A relation that goes with the instances of one holds nothing.
+    /// went with the entity may have been a seed. A relation that goes with the instances of one, or with a pattern left
+    /// without a seed, holds nothing.
     ///
     /// # Errors
     /// As for [`Sketch::settle_cut_off`].
@@ -196,7 +197,8 @@ impl Sketch {
             let t = curve.t0 + (curve.t1 - curve.t0) * f64::from(k) / f64::from(PLACES_ALONG + 1);
             let place = curve.curve.eval(t);
             let mut x = system.start();
-            for &(p, turn) in turns {
+            // A point that goes with a pattern, whose last seed went with the entity, takes its relations along.
+            for &(p, turn) in turns.iter().filter(|&&(p, _)| system.has_unknowns(p)) {
                 let at: Vec3 = match turn {
                     0 => place,
                     turn => self

@@ -272,25 +272,41 @@ impl Sketch {
         self.place_images(shoulders, before);
     }
 
-    /// The conics that turned over against `before`: the apex lies on the other side of the chord or on it, or the
-    /// shoulder not between the two, where it did. Those of the sketch itself, as an image turns over with its original
-    /// and one the model holds is as it is there.
+    /// The number of conics that turned over against `before`: the apex lies on the other side of the chord or on it.
     ///
     /// # Cost
     /// O(entities).
-    pub(crate) fn overturned_conics(&self, before: &Sketch) -> Vec<EntityId> {
+    pub(crate) fn overturned_conics(&self, before: &Sketch) -> usize {
+        let conics = self.conics_since(before);
+        conics.filter(|(_, was, is)| !is.is_on_the_side_of(was)).count()
+    }
+
+    /// The first conic that is none any more, though it was one in `before`: its shoulder does not lie between the chord
+    /// and the apex.
+    ///
+    /// # Cost
+    /// O(entities).
+    pub(crate) fn lost_conic(&self, before: &Sketch) -> Option<EntityId> {
+        let mut conics = self.conics_since(before);
+        conics.find(|(_, _, is)| !is.has_shoulder_between()).map(|(id, ..)| id)
+    }
+
+    /// The conics of the sketch that `before` has as well, by the places of their points there and here. Without images,
+    /// which are as their originals, and without those the model holds.
+    fn conics_since<'a>(
+        &'a self,
+        before: &'a Sketch,
+    ) -> impl Iterator<Item = (EntityId, ConicEntity<Vec3>, ConicEntity<Vec3>)> + 'a {
         let own = self
             .own_entities()
             .filter(|(_, entity)| entity.instance.is_none() && !entity.is_taken());
-        let overturned = own.filter(|&(id, entity)| {
+        own.filter_map(|(id, entity)| {
             let EntityGeometry::Conic(conic) = &entity.geometry else {
-                return false;
+                return None;
             };
-            let is = conic.map(|&p| self.point(p).position);
-            let was = before.conic_as_it_was(id, conic);
-            was.is_some_and(|was| !is.is_on_the_side_of(&was) || !is.has_shoulder_between())
-        });
-        overturned.map(|(id, _)| id).collect()
+            let was = before.conic_as_it_was(id, conic)?;
+            Some((id, was, conic.map(|&p| self.point(p).position)))
+        })
     }
 
     /// Where a drag of `point` alone to `target` pulls it if it is the shoulder of a conic of the sketch: to the foot
