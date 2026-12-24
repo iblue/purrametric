@@ -56,7 +56,7 @@
 
 mod rim;
 
-use pm_geometry::SectionStop;
+use pm_geometry::{SectionRejection, SectionStop};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
@@ -530,8 +530,8 @@ pub(super) fn edge_blend(
                     at,
                     rejection:
                         Some(
-                            pm_geometry::SectionRejection::Spine { settled: true, .. }
-                            | pm_geometry::SectionRejection::March { settled: true, .. },
+                            SectionRejection::Spine { settled: true, .. }
+                            | SectionRejection::March { settled: true, .. },
                         ),
                 }),
             ) => (why, at),
@@ -1189,7 +1189,7 @@ impl TracedPiece {
                 distance,
             )
             .map_err(|miss| {
-                let why = pm_geometry::SectionRejection::Departure {
+                let why = SectionRejection::Departure {
                     side,
                     region: miss.region,
                     bounds: miss.bounds,
@@ -4854,6 +4854,74 @@ fn verify_springs(pieces: &mut [TracedPiece], world: &World) -> Result<(), Blend
     Ok(())
 }
 
+/// Into how many parts a stretch between two contact curves is divided to ask where its chords lead
+/// ([`verify_chords`]). They leave the body first at an end of the stretch, which is asked itself, or where a support
+/// bends the most; what a part between two places hides is left to the check of the material.
+const CHORD_PARTS: usize = 16;
+
+/// Checks that the chord of every chamfer measured from its edge leads from both contact points into the material, on a
+/// concave edge into the air, wherever both lie on their faces. The lengths determine the two points there, one on
+/// each face, and with them the chord. So where it leads out over a face, as over a hollow round whose bottom the
+/// contact point has passed, there is no chamfer of these lengths: a proof, which asks nothing of the rest of the band.
+/// A chord that runs along a face within the linear resolution decides nothing.
+///
+/// # Errors
+/// [`BlendError::NoSection`] as a geometric limit at the place where a chord leads out the farthest, measured at the
+/// other contact point from the tangent plane of the face.
+///
+/// # Cost
+/// Per stretch between two contact curves `CHORD_PARTS` + 1 evaluations of both and of the normals of both faces.
+fn verify_chords(traced: &Traced, world: &World) -> Result<(), BlendError> {
+    let mut farthest: Option<(f64, EdgeId, f64)> = None;
+    for (piece, rim) in traced.pieces.iter().zip(&traced.sheet.pieces) {
+        if piece.blended.edge_chord().is_none() {
+            continue;
+        }
+        let into = if piece.convex { -1.0 } else { 1.0 };
+        let on_faces = |side: BlendSide| {
+            rim.contacts.iter().filter_map(move |&(c, of)| {
+                let curve = &traced.sheet.curves[c];
+                match &curve.kind {
+                    SheetCurveKind::Contact(face, place) if of == side => Some((curve, *face, place)),
+                    _ => None,
+                }
+            })
+        };
+        for left in on_faces(BlendSide::Left) {
+            for right in on_faces(BlendSide::Right) {
+                let Some(stretch) = Range::new(left.0.t0, left.0.t1).overlap(Range::new(right.0.t0, right.0.t1)) else {
+                    continue;
+                };
+                for u in part_bounds(stretch.lo(), stretch.hi(), CHORD_PARTS) {
+                    let points = [left, right].map(|(curve, ..)| curve.curve.eval(u));
+                    for (own, (_, face, place)) in [left, right].into_iter().enumerate() {
+                        let outward = world.face(face).normal(place.eval(u));
+                        let depth = (points[1 - own] - points[own]).dot(outward) * into;
+                        match classify(depth, LINEAR_RESOLUTION) {
+                            Comparison::Within | Comparison::Greater => continue,
+                            Comparison::Less => {}
+                        }
+                        let farther = farthest.is_none_or(|(most, ..)| {
+                            compare_exact(
+                                depth,
+                                most,
+                                "how far two chords lead out, of which the farther is reported; a tie keeps the first",
+                            ) == Ordering::Less
+                        });
+                        if farther {
+                            farthest = Some((depth, piece.edge, u));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    match farthest {
+        Some((_, edge, u)) => Err(BlendError::NoSection(edge, SectionStop::limit(u))),
+        None => Ok(()),
+    }
+}
+
 /// The phase B of the chains in general, see the module; stops where strips of different convexity overlap. `along`
 /// holds the continuations of the edges for this trace, a new one per round, and tells afterwards what it met. `later`
 /// are the edges the call rounds in later rounds, on the body as it is now: an end of a chain where such an edge ends or
@@ -4883,6 +4951,7 @@ pub(super) fn trace(
             Ok(Attempt::Done(mut tracing)) => {
                 if let Tracing::Traced(traced) = &mut tracing {
                     verify_springs(&mut traced.pieces, world)?;
+                    verify_chords(traced, world)?;
                     traced.first_rejection = first;
                 }
                 return Ok(tracing);
@@ -4925,6 +4994,9 @@ pub(super) fn trace(
 /// the chain. Any other failure is reported as it is: on any other chain an end, a run-out or a neighbour may end the
 /// band before such a place, so there the unresolved calculation stays.
 ///
+/// A chamfer measured from its Edge has its contact points at every place of it, on any chain. So its cross section at
+/// the failing place alone may prove that there is none ([`passes_over_its_edge`]).
+///
 /// # Cost
 /// O(edges of the chains), and for an unresolved [`BlendError::NoSection`] on a closed chain the proofs of its Edges
 /// up to the first that proves a limit.
@@ -4932,13 +5004,16 @@ fn reported(world: &World, chains: &[Chain], failure: BlendError) -> BlendError 
     let BlendError::NoSection(edge, stop) = &failure else {
         return failure;
     };
-    let Some(chain) = chains.iter().find(|c| c.closed && c.edges.contains(edge)) else {
-        return failure;
-    };
-    if chain.run_outs.values().flatten().any(Option::is_some) {
+    if stop.rejection.is_none() {
         return failure;
     }
-    if stop.rejection.is_none() {
+    let Some(chain) = chains.iter().find(|c| c.edges.contains(edge)) else {
+        return failure;
+    };
+    if let Some(place) = passes_over_its_edge(world, *edge, chain, stop) {
+        return BlendError::NoSection(*edge, SectionStop::limit(place));
+    }
+    if !chain.closed || chain.run_outs.values().flatten().any(Option::is_some) {
         return failure;
     }
     let first = chain
@@ -4951,6 +5026,43 @@ fn reported(world: &World, chains: &[Chain], failure: BlendError) -> BlendError 
         .chain(before)
         .find_map(|&e| proved_limit(world, e, chain).map(|place| BlendError::NoSection(e, SectionStop::limit(place))))
         .unwrap_or(failure)
+}
+
+/// The place at which the chamfer of `edge` in `chain`, measured from it, has both contact points on its Faces and a
+/// chord between them that does not cut the Edge off ([`BlendSurface::chord_over_the_edge`]): there is none with these
+/// lengths. `stop` is where the construction ended; the place asked lies between the last cross section it had and the
+/// one that failed. Empty where nothing is proven, also where a contact point lies beyond its Face, whose length then
+/// ends on another one.
+///
+/// # Preconditions
+/// `edge` is an Edge of `chain`.
+///
+/// # Cost
+/// The first cross section of a blend surface and a classification on each Face.
+fn passes_over_its_edge(world: &World, edge: EdgeId, chain: &Chain, stop: &SectionStop) -> Option<f64> {
+    let Some(SectionRejection::Solve { at, .. }) = stop.rejection else {
+        return None;
+    };
+    let section = chain.section_along(edge);
+    section.edge_chord()?;
+    let e = world.edge(edge);
+    let place = (stop.at + at) / 2.0;
+    let lanes = support_lanes(e, chain.convex);
+    let contacts = BlendSurface::chord_over_the_edge(
+        lanes.map(|lane| edge_support(lane, chain.convex)),
+        section,
+        e.curve().clone(),
+        (place, e.t1()),
+        lanes.map(|lane| lane.pcurve().eval(place)),
+    )?;
+    lanes
+        .iter()
+        .zip(contacts)
+        .all(|(lane, contact)| match lane.face().try_classify(contact) {
+            Some(Containment::Inside | Containment::Boundary(..)) => true,
+            Some(Containment::Outside) | None => false,
+        })
+        .then_some(place)
 }
 
 /// The place of `edge` at which the supports of its blend in `chain` alone prove that the blend has no cross section
@@ -19021,7 +19133,7 @@ mod tests {
                 upper,
                 stop: SectionStop::unresolved(
                     middle,
-                    pm_geometry::SectionRejection::Solve {
+                    SectionRejection::Solve {
                         at: if upper { e.t1() } else { e.t0() },
                         error: pm_numerics::SolveError::NotConverged,
                     },

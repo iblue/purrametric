@@ -267,6 +267,58 @@ pub(crate) fn defined(
 /// data to a window, and the questions to it that need an exact cross section. The geometry evaluates the surface on
 /// its data; what solves a cross section is here.
 pub trait GeometricAlgorithmsBlendSurface {
+    /// The contact points of the chamfer of `section`, measured from `edge`, at the start of `range`, where the chord
+    /// between them does not cut the edge off: it runs through the edge or over it, as from a hollow support that has
+    /// risen again before its length. The measures determine both points on the supports, and with them the chord. So
+    /// where both lie on the faces of the edge, which the caller knows, there is no such chamfer at this place.
+    ///
+    /// # Returns
+    /// The parameters of the contact points on the supports, left and right. Empty where the chord cuts the edge off by
+    /// more than the linear resolution, where no contact points are found, which proves nothing, and for a section that
+    /// is not measured from its edge ([`BlendSection::edge_chord`]).
+    ///
+    /// # Preconditions
+    /// `range` has increasing ends in the domain of `edge`, and `seeds` are the parameters of `edge` at the start of
+    /// `range` on the supports.
+    ///
+    /// # Cost
+    /// The first cross section of a blend surface: a few Newton solves of four unknowns as the lengths grow.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
+    /// use pm_geometry::{BlendSection, BlendSupport, BlendSurface, Curve, Cylinder, EdgeChord, Frame, Line, NormalSide};
+    /// use pm_geometry::{Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use std::sync::Arc;
+    ///
+    /// // A groove of radius 1 along x in the top z = 0, sunk by half its radius: its wall is √3 wide at the top. From
+    /// // the edge at y = 0 it falls to the bottom and has come up to the top again at the distance √3.
+    /// let groove = Frame::new(Vec3::new(0.0, 0.75f64.sqrt(), 0.5), Vec3::X, Vec3::Y).expect("perpendicular axes");
+    /// let top = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let over_the_edge = |length: f64| {
+    ///     BlendSurface::chord_over_the_edge(
+    ///         [
+    ///             BlendSupport::Surface(Surface::Plane(Plane::new(top)), NormalSide::Negative),
+    ///             BlendSupport::Surface(Surface::Cylinder(Cylinder::new(groove, 1.0)), NormalSide::Positive),
+    ///         ],
+    ///         Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([0.5, length]))),
+    ///         Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+    ///         (0.0, 1.0),
+    ///         [Vec2::ZERO, Vec2::new(210f64.to_radians(), 0.0)],
+    ///     )
+    /// };
+    /// assert!(over_the_edge(1.0).is_none());
+    /// assert!(over_the_edge(1.8).is_some());
+    /// ```
+    fn chord_over_the_edge(
+        supports: [BlendSupport; 2],
+        section: Arc<BlendSection>,
+        edge: Curve,
+        range: (f64, f64),
+        seeds: [Vec2; 2],
+    ) -> Option<[Vec2; 2]>;
+
     /// A place of `edge` in `range` at which the supports `left` and `right` alone prove that a blend with the cross
     /// section `section` has none: where the ball that touches both lies beyond a centre of curvature of one of them
     /// and so crosses that support. How far a construction of the band gets is not asked, and where a Face on a
@@ -827,6 +879,24 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         };
         let build = BlendBuild::new(def.solved_in(frames), None)?;
         Build::of(&build).between_contacts(end)
+    }
+
+    fn chord_over_the_edge(
+        [left, right]: [BlendSupport; 2],
+        section: Arc<BlendSection>,
+        edge: Curve,
+        range: (f64, f64),
+        seeds: [Vec2; 2],
+    ) -> Option<[Vec2; 2]> {
+        section.edge_chord()?;
+        let start = BlendStart::Edge(seeds);
+        let definition = frames::framed(BlendDefinition::new(left, right, section, edge, range, start).ok()?);
+        let build = BlendBuild::new(definition, None).ok()?;
+        let build = Build::of(&build);
+        let first = build.first().ok()?;
+        let [a, b, c, d] = first.x;
+        let places = [Vec2::new(a, b), Vec2::new(c, d)];
+        (!build.edge_lies_beyond(&first)).then(|| [0, 1].map(|side| build.definition.given_place(side, places[side])))
     }
 
     fn proved_limit(
