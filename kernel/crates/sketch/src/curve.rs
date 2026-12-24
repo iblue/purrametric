@@ -453,7 +453,10 @@ impl Sketch {
         if let Ok(object) = self.object(name) {
             return match object {
                 SketchObject::Entity(id) => self.entity_curve(id),
-                SketchObject::Point(_) | SketchObject::Constraint(_) | SketchObject::Derivation(_) => Ok(None),
+                SketchObject::Point(_)
+                | SketchObject::Constraint(_)
+                | SketchObject::Derivation(_)
+                | SketchObject::Pattern(_) => Ok(None),
             };
         }
         let NameBody::Numbered {

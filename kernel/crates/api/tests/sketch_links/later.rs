@@ -14,10 +14,11 @@ use pm_geometry::Surface;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_protocol::sketch::DerivationKindSpec;
-use pm_sketch::SketchObject;
+use pm_sketch::{Region, SketchObject};
 
 use crate::bench::{FOUND, derive, position, said};
 use crate::event::EVENTS;
+use crate::link::repeat_along;
 use crate::scene::{Model, block};
 
 /// The height of the boss on the converted face, in mm.
@@ -167,4 +168,70 @@ fn a_hole_at_a_corner_of_a_converted_face_stays_at_the_corner() {
         }
     }
     assert_none(&wrong);
+}
+
+/// The distance between two instances of the outline, in mm: more than the block is ever long.
+const APART: f64 = 80.0;
+
+/// The middle of the third instance of the outline of the block.
+const IN_THE_THIRD: Vec3 = Vec3 {
+    x: 2.0 * APART + 20.0,
+    y: 10.0,
+    z: 10.0,
+};
+
+#[test]
+fn a_boss_on_an_instance_of_a_converted_outline_stands_as_long_as_the_outline_is_closed() {
+    let (mut model, sketch) = with_outline();
+    let solved = model.bench.solved(&sketch);
+    let frame = *solved.frame();
+    let outline: Vec<Name> = solved.entities().map(|(_, e)| e.name.clone()).collect();
+    let seeds: Vec<_> = outline.iter().map(|n| model.bench.n(n)).collect();
+    model.bench.edited(&sketch, &[repeat_along(seeds, None, APART)]);
+    model.bench.update().expect("three instances more");
+    let within = frame.local(IN_THE_THIRD);
+    let is_third = |r: &Region| r.contains_point(within) == Some(true);
+    let (end, operation) = (EndCondition::Blind(HEIGHT), ToolOperation::NewBody);
+    model.bench.extrude_some(&sketch, is_third, end, operation);
+    model.bench.update().expect("a boss");
+    let (mut renamed, mut wrong) = (0, BTreeMap::new());
+    for event in EVENTS {
+        let mut model = model.clone();
+        let result = (event.run)(&mut model);
+        let bench = &model.bench;
+        // An edge the event takes away is lost to the pattern, and one it adds is not repeated.
+        let entry = bench
+            .part
+            .state_after(bench.at(&sketch))
+            .and_then(|s| s.sketch(&sketch));
+        let is_closed = entry.is_some_and(|entry| entry.regions.iter().any(is_third));
+        let found = match result {
+            Err(_) if !is_closed => Ok(()),
+            Err(e) => Err(said(&e.error)),
+            Ok(()) if !is_closed => Err("stands on an outline that is open".to_string()),
+            Ok(()) => {
+                let known = |n: &Name| bench.solved(&sketch).object(n).is_ok();
+                renamed += usize::from(!outline.iter().any(known));
+                let state = bench.part.current();
+                let bodies = state.bodies().iter().map(|&b| state.world().body(b));
+                let boss = bodies
+                    .map(|b| b.mass_properties(LINEAR_RESOLUTION).expect("converges"))
+                    .find(|m| m.centroid.x > APART)
+                    .expect("the boss");
+                let expected = HEIGHT * 40.0 * 20.0;
+                match (boss.volume - expected).abs() < VOLUME && (boss.centroid.x - IN_THE_THIRD.x).abs() < FOUND {
+                    true => Ok(()),
+                    false => Err(format!("{boss:?} instead of a volume of {expected}")),
+                }
+            }
+        };
+        if let Err(e) = found {
+            wrong.insert(event.name, e);
+        }
+    }
+    assert_none(&wrong);
+    assert!(
+        renamed >= 3,
+        "the edges change their names under the boss, not {renamed} times"
+    );
 }

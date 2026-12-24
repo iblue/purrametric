@@ -7,7 +7,6 @@
 import type { FeatureParameter, FrameView, ParameterGeometryView, Revived } from '@purrametric/protocol';
 import { type AppState, expressionOf, sameParameter, shownAnswer, type Spec } from '@purrametric/store';
 import {
-  emphasisCssColor,
   fillArrowHead,
   nearestOnScreen,
   type OverlayContext,
@@ -25,7 +24,8 @@ import { snapped, stepped, WheelSteps } from '../features/stepping';
 import { type Locale, translate } from '../i18n/i18n';
 import { PRIMARY_BUTTON } from './controller';
 import type { HandlesController, HandlesDependencies } from './handles';
-import { DIMENSION_BOX_HEIGHT, DIMENSION_COLORS, paintValueLabel, valueLabelWidth } from './sketch/dimension-painter';
+import { KNOB_HIT_PX, KNOB_RADIUS_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './knob';
+import { DIMENSION_BOX_HEIGHT, paintValueLabel, valueLabelWidth } from './sketch/dimension-painter';
 import { sampleArc } from './sketch/planar';
 
 /** A number of the open page with where it lies and the value the page shows. */
@@ -42,27 +42,6 @@ export interface ParameterMark {
 
 /** What a mark needs of the 3D view: where a point is seen, and where the pointer meets the plane of a frame. */
 export type MarkView = Pick<Viewer, 'project' | 'pointInFrame'>;
-
-/** The colour of a mark: that of a dimension being placed, set apart from the model and its emphasis. */
-export const MARK_COLOR = DIMENSION_COLORS.preview;
-
-/** The colour of a mark under the pointer or being dragged: that of the emphasis of hovering. */
-export const MARK_HOVER_COLOR = emphasisCssColor('hover');
-
-/** The width of the line or the arc of a mark, in CSS pixels: as thin as a dimension's, not to hide the model. */
-export const MARK_LINE_WIDTH = 1.5;
-
-/** The radius of the knob of a mark, in CSS pixels: large enough to grab, small enough not to hide the model. */
-export const KNOB_RADIUS_PX = 5;
-
-/** The width of the light rim of a knob, in CSS pixels, so that the knob stands out on a face of its colour. */
-export const KNOB_RIM_WIDTH = 1.5;
-
-/** The colour of the rim of a knob. */
-export const KNOB_RIM_COLOR = '#ffffff';
-
-/** How far from the centre of a knob the pointer grabs it, in CSS pixels: the knob and a margin for a shaky hand. */
-export const KNOB_HIT_PX = 9;
 
 /** How far the tip of the arrowhead of a mark lies beyond its knob, in CSS pixels: the knob does not cover the head. */
 export const ARROW_REACH_PX = 16;
@@ -328,24 +307,6 @@ function labelCenter(context: CanvasRenderingContext2D, knob: ScreenPoint, tip: 
   const half = Math.abs(ux) * (valueLabelWidth(context, text) / 2) + Math.abs(uy) * (DIMENSION_BOX_HEIGHT / 2);
   const distance = (length > 0 ? 0 : KNOB_RADIUS_PX) + LABEL_GAP_PX + half;
   return { x: from.x + ux * distance, y: from.y + uy * distance };
-}
-
-/**
- * Draws a knob at `at` in `color` with a light rim, the handle the user grabs: of a mark, or of a connector of a loft.
- *
- * # Preconditions
- * None.
- */
-export function paintKnob(context: CanvasRenderingContext2D, at: ScreenPoint, color: string): void {
-  context.save();
-  context.fillStyle = color;
-  context.beginPath();
-  context.arc(at.x, at.y, KNOB_RADIUS_PX, 0, 2 * Math.PI);
-  context.fill();
-  context.strokeStyle = KNOB_RIM_COLOR;
-  context.lineWidth = KNOB_RIM_WIDTH;
-  context.stroke();
-  context.restore();
 }
 
 /**

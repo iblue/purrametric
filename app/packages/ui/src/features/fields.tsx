@@ -20,6 +20,7 @@ import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '..
 import { errorMessage } from '../i18n/errors';
 import { formatNumber, type MessageKey, messageText } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
+import { inTurn } from '../sketch-turn';
 import {
   displayValue,
   drivenText,
@@ -33,7 +34,7 @@ import {
   withinRange,
 } from './expression';
 import { type Evaluation, useEvaluation } from './evaluation';
-import { itemName, type PickedItem, type SpecField } from './feature-module';
+import { itemName, type ListedField, type PickedItem } from './feature-module';
 import { stepped, WheelSteps } from './stepping';
 
 /** Properties of a section. */
@@ -973,11 +974,12 @@ export function IconSelectField<T extends string>({ label, value, options, chang
   );
 }
 
-/** Properties of a selection box. */
-export interface SelectionBoxProps<S> {
-  readonly field: SpecField<S>;
+/** Properties of a box of picks. */
+export interface PickBoxProps<S> {
+  readonly field: ListedField<S>;
   readonly spec: S;
-  readonly change: (spec: S) => void;
+  /** Takes an item out of the field. */
+  readonly takeOut: (item: PickedItem) => void;
   /**
    * Whether an object that only stands in the field until a pick replaces it (see `SpecField.vacant`) shows as a
    * proposal; by default it does. Not where it is what the user chose earlier, e.g. of an existing feature.
@@ -985,7 +987,11 @@ export interface SelectionBoxProps<S> {
   readonly proposes?: boolean;
 }
 
-/** The text of an item: the short label of an object, the name of a base plane. */
+/** Properties of a selection box. */
+export interface SelectionBoxProps<S> extends Omit<PickBoxProps<S>, 'takeOut'> {
+  readonly change: (spec: S) => void;
+}
+
 /** The key of an item among the items of a field, which holds an object once. */
 function itemKey(item: PickedItem): string | number {
   switch (item.kind) {
@@ -998,6 +1004,7 @@ function itemKey(item: PickedItem): string | number {
   }
 }
 
+/** The text of an item: the short label of an object, the name of a base plane. */
 function useItemText(): (item: PickedItem) => string {
   const t = useTranslate();
   const nameLabel = useNameLabel();
@@ -1084,11 +1091,16 @@ function ListItem({ item, inInput, remove, proposed = false }: ListItemProps) {
 
 /**
  * The objects of a selection field. Clicking the box makes it the active field, which receives the picks of the 3D
- * view; hovering an item emphasizes its object. An item whose removal leaves the parameters as they are (e.g. the Face
- * of the origin of a Surface Sketch) has no button that removes it, nor has one that only stands there until a pick
- * replaces it (see `SpecField.vacant`), above which the hint says what to pick.
+ * view, after those made before (see `inTurn`); hovering an item emphasizes its object. An item whose removal leaves
+ * the parameters as they are (e.g. the Face of the origin of a Surface Sketch) has no button that removes it, nor has
+ * one that only stands there until a pick replaces it (see `SpecField.vacant`), above which the hint says what to pick.
  */
-export function SelectionBox<S>({ field, spec, change, proposes = true }: SelectionBoxProps<S>) {
+export function SelectionBox<S>({ field, spec, change, ...others }: SelectionBoxProps<S>) {
+  return <PickBox field={field} spec={spec} takeOut={(item) => change(field.remove(spec, item))} {...others} />;
+}
+
+/** A selection box (see `SelectionBox`) of a page that takes an item out itself, e.g. once its turn comes. */
+export function PickBox<S>({ field, spec, takeOut, proposes = true }: PickBoxProps<S>) {
   const t = useTranslate();
   const { ui } = useUiContext();
   const active = useUi((state) => state.activeField === field.id);
@@ -1102,18 +1114,18 @@ export function SelectionBox<S>({ field, spec, change, proposes = true }: Select
         className={`pm-selbox${active ? ' active' : ''}`}
         role="listbox"
         aria-label={t(field.label)}
-        onClick={() => ui.setState({ activeField: field.id })}
+        onClick={() => inTurn(ui, () => ui.setState({ activeField: field.id }))}
       >
         {(items.length === 0 || vacant) && <div className="pm-selhint">{t(field.hint)}</div>}
         {items.map((item) => {
-          const removed = vacant ? spec : field.remove(spec, item);
+          const removable = !vacant && field.remove(spec, item) !== spec;
           return (
             <ListItem
               key={itemKey(item)}
               item={item}
               inInput
               proposed={vacant}
-              remove={removed === spec ? null : () => change(removed)}
+              remove={removable ? () => takeOut(item) : null}
             />
           );
         })}

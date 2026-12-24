@@ -87,6 +87,9 @@ export interface SpecField<S> {
   renamed(spec: S, rename: (name: NameId) => NameId): S;
 }
 
+/** What a selection box shows of a field and changes in it (see `SelectionBox`), however the field takes its picks. */
+export type ListedField<S> = Pick<SpecField<S>, 'id' | 'label' | 'hint' | 'items' | 'vacant' | 'remove'>;
+
 /**
  * The lengths or the angles of parameters of type `S` that the 3D view shows as marks to drag, by the names the kernel
  * gives them when it tells where they lie (`FeatureParameter`, with the preview).

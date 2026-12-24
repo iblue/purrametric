@@ -15,6 +15,7 @@ use pm_numerics::{SolveError, Vec3, compare_exact, equal_exact, smaller_exact};
 use crate::curve::beyond_resolution;
 use crate::curve_on_faces::CurveOnFaces;
 use crate::id::{DerivationId, EntityId, SketchPointId};
+use crate::pattern::InstanceOf;
 use crate::text::TextEntity;
 
 /// The copy of a point or an entity of a Surface Sketch on another turn: the original moved by Rᵗᵘʳⁿ, R the motion by
@@ -33,11 +34,11 @@ pub struct TurnCopy<T> {
 /// A point of a sketch: its own object with coordinates. Entities refer to points instead of storing coordinates.
 ///
 /// Invariant: in a planar sketch `position.z` is exactly 0. Established by the sketch, which writes no other z there. A
-/// point of derivations lies where they put it; a copy belongs to no derivation and lies at its original moved by
-/// Rᵗᵘʳⁿ.
+/// point of derivations lies where they put it; a copy lies at its original moved by Rᵗᵘʳⁿ, and an instance at its
+/// original moved by the motion of its instance. At most one of the three is set.
 ///
 /// # Cost
-/// 64 bytes, and an ID per derivation on the heap.
+/// 80 bytes, and an ID per derivation on the heap.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchPoint {
     /// Sketch 1 / Point 7, given when the point is created.
@@ -50,6 +51,8 @@ pub struct SketchPoint {
     pub derivations: Vec<DerivationId>,
     /// The point this one is the copy of on another turn of a Surface Sketch; none for every other point.
     pub copy: Option<TurnCopy<SketchPointId>>,
+    /// The point this one repeats in an instance of a pattern; none for every other point.
+    pub instance: Option<InstanceOf<SketchPointId>>,
 }
 
 impl SketchPoint {
@@ -80,6 +83,9 @@ pub struct Entity {
     /// the kind of its original, the copies of its points on its turn and, for a circle, its radius; it is
     /// construction and no geometry of its own, only what relations name.
     pub copy: Option<TurnCopy<EntityId>>,
+    /// The entity this one repeats in an instance of a pattern; none for every other entity. It has the kind of its
+    /// seed, the images of its points and, for a circle, its radius.
+    pub instance: Option<InstanceOf<EntityId>>,
 }
 
 impl Entity {
@@ -1092,6 +1098,11 @@ impl<P: Clone> EntityGeometry<P> {
 }
 
 impl<P: Clone + PartialEq> EntityGeometry<P> {
+    /// Whether the entity ends at the point ([`EntityGeometry::ends`]).
+    pub(crate) fn ends_at(&self, point: &P) -> bool {
+        self.ends().is_some_and(|(start, end)| start == *point || end == *point)
+    }
+
     /// True if two points that must differ for the kind are the same (the ends of a line, any two of centre, start,
     /// mid and end of an arc, the centre and the ends of the semi-axes of an ellipse, or start, mid and end of an arc
     /// of it, any two of the fit points and the handles of a spline or of the control points of one, the origin and the

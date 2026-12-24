@@ -4,8 +4,8 @@
 //!   of a curve stay, whatever kind it is, and changes the shape of none.
 //! - **The original is deleted, its pieces are new entities** named after it with a link `Piece` and a stored
 //!   number, so references to faces from the original still find the faces from its pieces.
-//! - **Every point stays.** Points of the original that no entity and no constraint uses afterwards (a trimmed end,
-//!   the mid point of an arc, whose pieces get new mid points) are deleted like those of a deleted entity.
+//! - **Every point a piece has stays.** The others (a trimmed end, the mid point of an arc, whose pieces get new mid
+//!   points) are deleted like those of a deleted entity, unless they are needed as told below.
 //! - **The pieces stay on the same carrier:** two pieces of a line get `Collinear`; two pieces of an arc or a circle
 //!   share the centre point, and if they share no end point they get `EqualRadius`.
 //! - **Constraints on the carrier** (direction, radius, centre, distances to the straight line or circle, tangency
@@ -15,11 +15,8 @@
 //!   has nothing left to hold and goes with it. A common point inside the original that no cut falls on stays on
 //!   the carrier, and the condition goes to the first piece, as the constraint that holds the point does.
 //! - **A point on the curve that becomes an end of a piece** holds by construction; the constraint goes.
-//! - **An end that is cut off and stays holds the carrier:** where a constraint is on it, or it is held where it is (the
-//!   origin, a point of the model), it stays on the carrier of the piece that is left (`PointOnCurve`, where the piece
-//!   takes one), as the sharp corner of a round does. What held the straight line or the circle of the original through
-//!   that end holds the piece through it, and the piece has the freedom the original had. An end that only another
-//!   entity ends on is let go.
+//! - **A point of the original that no piece has** goes with its relations, unless something else ends on it or it
+//!   holds the carrier: the piece then keeps the freedom the original had ([`crate::cut_off`]).
 //! - **Constraints on the extent of the original** (`EqualLength`, `Midpoint`, `ArcAngle`) refer to a length no
 //!   piece has; they go.
 //! - **On every turn:** a constraint on the copy of the original on another turn of a Surface Sketch goes to the copy
@@ -100,13 +97,14 @@ struct Created {
     cuts: Vec<SketchPointId>,
 }
 
-/// An entity that is split, on one turn of a Surface Sketch: the original itself, or its copy on another turn.
+/// An entity that is split, where it is: the original itself, its copy on another turn of a Surface Sketch, or what
+/// repeats it in an instance of a pattern.
 struct TurnView {
-    /// The entity on the turn.
+    /// The entity there.
     entity: EntityId,
     /// Its geometry before the split.
     geometry: EntityGeometry<SketchPointId>,
-    /// The pieces on the turn, in the order along it, with their geometry.
+    /// The pieces there, in the order along it, with their geometry.
     pieces: Vec<(EntityId, EntityGeometry<SketchPointId>)>,
 }
 
@@ -713,7 +711,8 @@ impl Sketch {
     /// The pieces lie on the carrier of the original; there are one or two.
     ///
     /// # Errors
-    /// [`SketchError::Degenerate`] with the original if a piece uses one point twice where it needs two.
+    /// [`SketchError::Degenerate`] with the original if a piece uses one point twice where it needs two;
+    /// [`SketchError::Lost`] if the sketch has copies on other turns and does not go around any more.
     fn replace_with_pieces(
         &mut self,
         original: EntityId,
@@ -798,6 +797,27 @@ impl Sketch {
                 pieces: copied,
             });
         }
+        // The pieces of a seed are seeds in its place. Where a relation is on an instance of it, the entities of the
+        // pieces there take it by the same rules; the other instances follow when the patterns are settled.
+        self.replace_seed(original, &ids);
+        for (copy, instance) in self.instances_of_entity(original) {
+            if self.constraints_on_entity(copy).is_empty() {
+                continue;
+            }
+            let mut repeated = Vec::with_capacity(ids.len());
+            for &id in &ids {
+                if let Some(piece) = self.entity_in_instance(instance.pattern, id, instance.steps)? {
+                    repeated.push((piece, self.entity(piece).geometry.clone()));
+                }
+            }
+            if repeated.len() == ids.len() {
+                views.push(TurnView {
+                    entity: copy,
+                    geometry: self.entity(copy).geometry.clone(),
+                    pieces: repeated,
+                });
+            }
+        }
         let mut constraints: Vec<ConstraintId> = views
             .iter()
             .flat_map(|v| self.constraints_on_entity(v.entity))
@@ -831,37 +851,29 @@ impl Sketch {
                 None => self.delete_constraint(c),
             }
         }
-        let held = self.hold_cut_off_ends(&e.geometry, &pieces, ids[0]);
-        created.constraints.extend(held);
         for view in &views[1..] {
             self.delete_entity(view.entity);
         }
         self.remove_entity_only(original);
-        self.retire(&e.geometry, &pieces);
+        self.retire_legs(&e.geometry, &pieces);
+        let had = e.geometry.points();
+        let kept: Vec<SketchPointId> = pieces.iter().flat_map(EntityGeometry::points).collect();
+        // Some went with the legs of a spline already.
+        let cut_off: Vec<SketchPointId> = had
+            .iter()
+            .copied()
+            .filter(|&p| self.has_point(p) && !kept.contains(&p))
+            .collect();
+        let end = pieces[0]
+            .ends()
+            .and_then(|(a, b)| [a, b].into_iter().find(|p| !had.contains(p)));
+        created.constraints.extend(self.settle_cut_off(&cut_off, ids[0], end)?);
+        self.remove_unused(&had);
         names.extend(created.points);
         names.extend(created.legs.into_iter().map(|(_, _, _, leg)| leg));
         names.extend(legs);
         names.extend(created.constraints);
         Ok(names)
-    }
-
-    /// Keeps the ends of the entity `original` that end none of its `pieces` on the carrier of `piece`, the first of
-    /// them, where something holds them (module doc). Returns the names of the new constraints.
-    ///
-    /// # Cost
-    /// O(constraints).
-    fn hold_cut_off_ends(
-        &mut self,
-        original: &EntityGeometry<SketchPointId>,
-        pieces: &[EntityGeometry<SketchPointId>],
-        piece: EntityId,
-    ) -> Vec<Name> {
-        let ends_a_piece = |p: SketchPointId| pieces.iter().filter_map(|g| g.ends()).any(|(a, b)| a == p || b == p);
-        let ends = original.ends().into_iter().flat_map(|(start, end)| [start, end]);
-        let cut_off: Vec<SketchPointId> = ends
-            .filter(|&p| !ends_a_piece(p) && (self.is_held(p) || !self.constraints_on_point(p).is_empty()))
-            .collect();
-        cut_off.into_iter().filter_map(|p| self.hold_on(p, piece)).collect()
     }
 
     /// The piece of `view` that a constraint on the entity of `view` goes to when the entity is split (module doc),
@@ -900,10 +912,9 @@ impl Sketch {
                 let Some(p) = self.common_point(view.entity, other) else {
                     return Some(first);
                 };
-                let ends_at = |g: &EntityGeometry<SketchPointId>| g.ends().is_some_and(|(a, b)| a == p || b == p);
-                match view.pieces.iter().find(|(_, g)| ends_at(g)) {
+                match view.pieces.iter().find(|(_, g)| g.ends_at(&p)) {
                     Some(&(id, _)) => Some(id),
-                    None if ends_at(&view.geometry) => None,
+                    None if view.geometry.ends_at(&p) => None,
                     None => Some(first),
                 }
             }

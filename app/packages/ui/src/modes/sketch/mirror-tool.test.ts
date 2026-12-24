@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { MIRROR_TOOL, mirrorPicks, mirrorSources } from './mirror-tool';
-import { lookupSketch } from './sketch-model';
-import { LINE_1, MODEL, MODEL_LOOKUP, SURFACE_LOOKUP, TEST_LOOKUP, TEST_SKETCH, TOOL_CONTEXT } from './sketch.fixture';
+import { MIRROR_TOOL, mirrorPicks } from './mirror-tool';
+import { LINE_1, MODEL, MODEL_LOOKUP, SURFACE_LOOKUP, TEST_LOOKUP, TOOL_CONTEXT } from './sketch.fixture';
 import type { SketchHit, Snap } from './snap';
 import { instantiate, NO_PREVIEW, type ToolContext, type ToolEvent } from './tools';
 
@@ -45,31 +44,6 @@ function mirror(entities: readonly number[], line: number) {
     line: { type: 'name', name: line },
   };
 }
-
-describe('mirrorSources', () => {
-  it('takes entities once each and leaves out bare points, constraints and unknown names', () => {
-    expect(mirrorSources([CIRCLE, 1, LINE_2, 13, CIRCLE, 9999], TEST_LOOKUP)).toEqual([CIRCLE, LINE_2]);
-  });
-
-  it('takes the point entity on a selected point', () => {
-    const entity = {
-      name: 70,
-      geometry: { type: 'point', point: 7 } as const,
-      construction: false,
-      defined: false,
-      polylines: [],
-      derivation: null,
-      copy: null,
-    };
-    const lookup = lookupSketch({ ...TEST_SKETCH, entities: [...TEST_SKETCH.entities, entity] });
-    expect(mirrorSources([7], lookup)).toEqual([70]);
-  });
-
-  it('takes curves outside the sketch, which the kernel refuses with what to do, and no other object there', () => {
-    const outside = [MODEL.line, MODEL.vertex, MODEL.face, MODEL.plane, MODEL.spline];
-    expect(mirrorSources(outside, MODEL_LOOKUP)).toEqual([MODEL.line, MODEL.spline]);
-  });
-});
 
 describe('mirrorPicks', () => {
   it('follows the choice as long as there is something to mirror', () => {
@@ -176,7 +150,7 @@ describe('MIRROR_TOOL', () => {
     ]);
   });
 
-  it('leaves the selection where every image was there already, and stays with a refusal', () => {
+  it('leaves the selection where only relations were missing, and stays with a refusal', () => {
     expect(instantiate(MIRROR_TOOL).handle({ type: 'applied', created: [[13]] }, selected(LINE_2))).toEqual([
       { type: 'exitTool' },
     ]);

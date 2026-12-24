@@ -26,18 +26,13 @@ import {
   type SpecField,
   type SpecOf,
 } from './feature-module';
-import { type Axis, AxisRow, axisChoiceField, instanceMarkers, MIN_INSTANCES, SkipList } from './pattern';
+import { type Axis, AxisRow, axisChoiceField, instanceMarkers, SkipList } from './pattern';
+import { DEFAULT_LINEAR_COUNT, DEFAULT_LINEAR_SPACING, MIN_INSTANCES } from './pattern-instances';
 import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
 import { modifiedPlaceNumbers, NO_VARY, VaryRows } from './vary';
 
 type LinearSpec = SpecOf<'linearPattern'>;
 type Direction = Revived<LinearDirection>;
-
-/** The spacing of a new pattern in millimetres: a step that shows on a part of usual size. */
-export const DEFAULT_LINEAR_SPACING = 10;
-
-/** The number of instances of a new direction, the bodies themselves included: one copy. */
-export const DEFAULT_LINEAR_COUNT = 2;
 
 /** The direction of a new pattern, and what a direction falls back to when its object is removed. */
 const DEFAULT_DIRECTION: Axis = { type: 'base', axis: 'X' };

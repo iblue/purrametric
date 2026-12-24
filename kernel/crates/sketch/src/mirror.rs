@@ -20,7 +20,8 @@
 //!
 //! **What exists is not made again:** an entity whose image is itself (a line across the axis, a circle around a point
 //! of it), and an image that is there already, of the same kind on the same points (the leg of a spline, which comes
-//! with the image of its spline, or the images of an earlier mirror).
+//! with the image of its spline, or the images of an earlier mirror). A mirror that has nothing at all to make is
+//! refused, so that whoever asks for it learns that everything is there.
 //!
 //! **Fixed on both sides.** A point and a line from outside the sketch get their relation as well: neither moves in a
 //! solve, but both follow the model, and a change that takes the point off the line then contradicts the relation. The
@@ -90,8 +91,8 @@ impl Sketch {
     /// they are given in. The sources stay as they are.
     ///
     /// # Returns
-    /// The names created: per source with a new image its image, followed by the legs of an image that has some
-    /// ([`EntityGeometry::leg_pairs`]), then the new points, then the relations.
+    /// The names created, at least one: per source with a new image its image, followed by the legs of an image that
+    /// has some ([`EntityGeometry::leg_pairs`]), then the new points, then the relations.
     ///
     /// # Preconditions
     /// The sketch is planar; there is at least one source.
@@ -101,7 +102,7 @@ impl Sketch {
     /// longer than the linear resolution, or with an entity without a curve where it was solved;
     /// [`SketchError::NoImage`] with a source that its points do not define: a text or a fixed curve;
     /// [`SketchError::NotOnEntity`] with a fixed point that lies on the fixed line within the linear resolution, but
-    /// farther from it than a relation holds.
+    /// farther from it than a relation holds; [`SketchError::AlreadyMirrored`] with `line` if there is nothing to make.
     ///
     /// # Cost
     /// O(points of the sources · (constraints + points of the sources) + sources · entities on a point), and per source
@@ -159,6 +160,9 @@ impl Sketch {
         for relation in images.relations {
             self.check_constraint(&relation)?;
             made.push(self.insert_constraint(relation).1);
+        }
+        if made.is_empty() {
+            return Err(SketchError::AlreadyMirrored(self.entity(line).name.clone()));
         }
         Ok(made)
     }

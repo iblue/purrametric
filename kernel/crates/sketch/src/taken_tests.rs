@@ -12,7 +12,8 @@ use crate::derivation::{DerivationKind, Derived, DerivedKey, Wholes};
 use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef};
 use crate::entity::{CircleEntity, EllipseEntity, EntityGeometry, FixedCurveEntity, LineEntity, PointEntity};
 use crate::error::SketchError;
-use crate::id::SketchObject;
+use crate::id::{EntityId, SketchObject};
+use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec};
 use crate::sketch::Sketch;
 use crate::taken::SourceInUse;
 use crate::test_support::{Nowhere, SOLVED, build, condition, created, dimension, line_edits, named, position};
@@ -718,4 +719,170 @@ fn a_circle_seen_at_an_angle_keeps_its_centre_for_what_is_concentric_with_it() {
     let (s, c) = related(G::EqualRadius { a, b });
     let refused = s.with_derived(&[tilted], &Nowhere).err();
     assert_eq!(refused, Some(SketchError::WrongEntityKind(c[0][FIRST_YIELDED].clone())));
+}
+
+/// The distance between two instances of the front edge.
+const APART: f64 = 100.0;
+
+/// A row of three instances to the right, with a new step or the one it has.
+fn row_of_three(step: StepSpec<LinearStep<SketchRef>>) -> PatternSpec<SketchRef, SketchRef> {
+    PatternSpec::Linear {
+        first: PatternDirection {
+            step,
+            spacing: Spacing::Step,
+            count: 3,
+        },
+        second: None,
+    }
+}
+
+/// The edit that repeats `seeds` in a row of three.
+fn repeat(seeds: Vec<SketchRef>) -> SketchEdit {
+    SketchEdit::AddPattern {
+        seeds,
+        layout: row_of_three(StepSpec::New(LinearStep {
+            along: None,
+            reverse: false,
+            distance: APART,
+        })),
+        skipped: Vec::new(),
+    }
+}
+
+/// The front edge, repeated in a row of three; the names of the edge, of its line and of the pattern.
+fn repeated_edge() -> (Sketch, [Name; 3]) {
+    let (name, _, _, derived) = front();
+    let (s, c) = build(&[
+        convert(EntityKind::Edge, &name, false, derived),
+        repeat(vec![created(0, FIRST_YIELDED)]),
+    ]);
+    let names = [&name, &c[0][FIRST_YIELDED], &c[1][0]].map(Name::clone);
+    (s, names)
+}
+
+/// What repeats the entity `seed` in the third instance of the pattern `pattern`, found by its name.
+fn third(s: &Sketch, pattern: &Name, seed: EntityId) -> EntityId {
+    let name = Sketch::instance_name(pattern, &s.entity(seed).name, (3, 1));
+    s.entity_id(&name).expect("the third instance")
+}
+
+/// Where the line starts and ends along x.
+fn span(s: &Sketch, line: EntityId) -> [f64; 2] {
+    let line = s.named_geometry(line);
+    [&line.line().start, &line.line().end].map(|end| position(s, end).x)
+}
+
+#[test]
+fn an_instance_is_named_after_its_seed_as_that_is_called_now() {
+    let (s, [name, line, pattern]) = repeated_edge();
+    let (seed, (_, a, b, derived)) = (s.entity_id(&line).expect("a line"), front());
+    let copy = third(&s, &pattern, seed);
+    let renamed = projected_line(&edge(piece(1, 1), face(2)), (&a, x(0.0)), (&b, x(40.0)));
+    let now = s.with_derived(&[renamed], &Nowhere).expect("the edge is there");
+    assert_ne!(now.entity(seed).name, line);
+    assert_eq!(
+        third(&now, &pattern, seed),
+        copy,
+        "the same instance under the new name"
+    );
+    let ends = now.entity(copy).geometry.points();
+    let start = now.entity(seed).geometry.points()[0];
+    assert_eq!(
+        now.point(ends[0]).name,
+        Sketch::instance_name(&pattern, &now.point(start).name, (3, 1))
+    );
+    assert_eq!(now.analysis(), &crate::analysis::analyze_stored(&now));
+    // A sketch that takes the new names over takes those of the instances over.
+    let refreshed = s.refreshed(&now, |_, _| true).expect("another name");
+    assert_eq!(third(&refreshed, &pattern, seed), copy);
+    // One that is skipped and comes back is the same one.
+    let with_skipped = |s: &Sketch, skipped: Vec<(u32, u32)>| {
+        let change = SketchEdit::SetPattern {
+            pattern: named(&pattern),
+            seeds: vec![named(&s.entity(seed).name)],
+            layout: row_of_three(StepSpec::Kept),
+            skipped,
+        };
+        s.edit(&[change]).expect("solves").0
+    };
+    let back = with_skipped(&with_skipped(&now, vec![(3, 1)]), Vec::new());
+    assert_eq!(back.entity(third(&back, &pattern, seed)).name, now.entity(copy).name);
+    // Another edge that gets the old name of the first one is repeated next to it.
+    let (both, c) = now
+        .edit(&[convert(EntityKind::Edge, &name, false, derived)])
+        .expect("solves");
+    let second = c[0][FIRST_YIELDED].clone();
+    let change = SketchEdit::SetPattern {
+        pattern: named(&pattern),
+        seeds: vec![named(&both.entity(seed).name), named(&second)],
+        layout: row_of_three(StepSpec::Kept),
+        skipped: Vec::new(),
+    };
+    let both = both.edit(&[change]).expect("solves").0;
+    let second = both.entity_id(&second).expect("the second edge");
+    assert_ne!(third(&both, &pattern, seed), third(&both, &pattern, second));
+}
+
+#[test]
+fn an_instance_of_an_instance_is_named_after_both_of_its_seeds() {
+    let (s, [_, line, pattern]) = repeated_edge();
+    let seed = s.entity_id(&line).expect("a line");
+    let first = s.entity(third(&s, &pattern, seed)).name.clone();
+    let (s, c) = s.edit(&[repeat(vec![named(&first)])]).expect("solves");
+    let outer = c[0][0].clone();
+    let copy = third(&s, &outer, third(&s, &pattern, seed));
+    let (_, a, b, _) = front();
+    let renamed = projected_line(&edge(piece(1, 1), face(2)), (&a, x(0.0)), (&b, x(40.0)));
+    let now = s.with_derived(&[renamed], &Nowhere).expect("the edge is there");
+    assert_eq!(third(&now, &outer, third(&now, &pattern, seed)), copy);
+    assert_ne!(now.entity(copy).name, s.entity(copy).name);
+}
+
+#[test]
+fn the_instances_of_an_edge_in_pieces_have_the_whole_and_the_pieces() {
+    let (s, [_, line, pattern]) = repeated_edge();
+    let seed = s.entity_id(&line).expect("a line");
+    let now = s.with_derived(&[slotted(true)], &Nowhere).expect("solves");
+    let of_third = |s: &Sketch| {
+        let steps = s.entity(third(s, &pattern, seed)).instance.expect("an instance").steps;
+        let in_third = |e: &crate::entity::Entity| e.instance.is_some_and(|i| i.steps == steps);
+        let ids: Vec<EntityId> = s.entities().filter(|(_, e)| in_third(e)).map(|(id, _)| id).collect();
+        ids.into_iter()
+            .map(|id| {
+                (
+                    span(s, id).map(|x| (x - 2.0 * APART).round()),
+                    s.entity(id).construction,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        of_third(&now),
+        [([0.0, 40.0], true), ([0.0, 15.0], false), ([25.0, 40.0], false)]
+    );
+    // The slot goes again: the instance is what it was.
+    let (_, _, _, derived) = front();
+    let back = now
+        .with_derived(std::slice::from_ref(&derived), &Nowhere)
+        .expect("solves");
+    let whole: Vec<_> = of_third(&back)
+        .into_iter()
+        .filter(|(_, construction)| !construction)
+        .collect();
+    assert_eq!(whole, [([0.0, 40.0], false)]);
+    let stored = s.with_derived(&[derived], &Nowhere).expect("solves");
+    assert_eq!(stored.content().entities, s.content().entities);
+}
+
+#[test]
+fn a_seed_that_is_gone_or_has_no_points_that_define_it_is_reported() {
+    let (s, [name, line, _]) = repeated_edge();
+    let gone = Derived::default();
+    let lost = match s.with_derived(&[gone], &Nowhere) {
+        Err(SketchError::Lost(lost)) => lost,
+        other => panic!("nothing is left to repeat: {other:?}"),
+    };
+    assert!(lost.contains(&line), "{lost:?}");
+    let curved = s.with_derived(&[half_circle(&name)], &Nowhere).err();
+    assert_eq!(curved, Some(SketchError::NotRepeatable(line)));
 }

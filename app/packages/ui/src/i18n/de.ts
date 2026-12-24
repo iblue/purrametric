@@ -429,6 +429,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.bridge':
     'Die Enden zweier Kurven durch einen Spline verbinden, der beide mit gewählter Stetigkeit und Spannung fortsetzt.',
   'tip.tool.mirror': 'Die gewählten Elemente an einer Linie spiegeln. Die Spiegelbilder folgen ihren Originalen.',
+  'tip.tool.linearPattern':
+    'Die gewählten Elemente entlang einer oder zweier Richtungen wiederholen. Der Abstand bleibt als Bemaßung, die Anzahl ist änderbar.',
+  'tip.tool.circularPattern':
+    'Die gewählten Elemente um einen Punkt wiederholen, über die volle Drehung oder um einen Winkel. Die Anzahl ist änderbar.',
   'tip.constraint.horizontal': 'Linien waagerecht machen oder Punkte auf gleiche Höhe bringen.',
   'tip.constraint.vertical': 'Linien senkrecht machen oder Punkte übereinander bringen.',
   'tip.constraint.depth': 'Linien entlang z legen oder Punkte entlang z hintereinander bringen (3D-Skizze).',
@@ -481,6 +485,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.chamfer': 'Skizzenfase',
   'tool.bridge': 'Brückenkurve',
   'tool.mirror': 'Elemente spiegeln',
+  'tool.linearPattern': 'Lineares Skizzenmuster',
+  'tool.circularPattern': 'Kreisförmiges Skizzenmuster',
 
   'constraint.horizontal': 'Waagerecht',
   'constraint.vertical': 'Senkrecht',
@@ -641,6 +647,21 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.mirrorPicks.line': 'Die Linie anklicken, an der gespiegelt wird.',
   'sketch.mirrorPick.line': 'Spiegellinie wählen',
   'sketch.mirrorPick.sources': 'Elemente ändern',
+  'sketch.pattern.entities': 'Elemente',
+  'sketch.pattern.entitiesHint': 'Die Elemente anklicken, die wiederholt werden; ein zweiter Klick nimmt eines heraus.',
+  'sketch.pattern.directionHint.first': 'Waagerecht, oder eine Linie oder gerade Kante anklicken.',
+  'sketch.pattern.directionHint.second': 'Senkrecht, oder eine Linie oder gerade Kante anklicken.',
+  'sketch.pattern.directionHint.kept':
+    'Die seiner Konstruktionslinie, oder eine andere Linie oder gerade Kante anklicken.',
+  'sketch.pattern.center': 'Mittelpunkt',
+  'sketch.pattern.centerHint': 'Einen Punkt anklicken, oder einen Kreis oder Bogen für seinen Mittelpunkt.',
+  'sketch.pattern.spacing.step': 'Bis zur nächsten',
+  'sketch.pattern.spacing.whole': 'Bis zur letzten',
+  'sketch.pattern.fullTurn': 'Volle Drehung',
+  'sketch.pattern.distance': 'Abstand',
+  'sketch.pattern.angle': 'Winkel',
+  'sketch.pattern.sizeAtStep':
+    'Die Konstruktionsgeometrie des Musters in der Skizze legt die Teilung fest. Sie wird dort geändert.',
   'sketch.textString': 'Text',
   'sketch.textFont': 'Schrift',
   'sketch.textHeight': 'Höhe',
@@ -664,6 +685,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.derivations': 'Übernommene Geometrie',
   'sketch.offsetDistance': 'Abstand {distance} mm',
   'sketch.editOffset': 'Abstand ändern',
+  'sketch.patterns': 'Muster',
+  'sketch.editPattern': 'Muster bearbeiten',
+  'sketch.removePattern': 'Muster mit seinen Instanzen löschen',
   'sketch.constraints': 'Constraints der Auswahl',
   'sketch.constraintNamed': '{name} ({kind})',
   'sketch.newConstraint': 'der neue Constraint',
@@ -1500,6 +1524,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Anklicken, wo die Brücke eine Kurve verlässt, an ihrem Ende oder unterwegs, dann, wo sie auf eine andere Kurve trifft. Stetigkeit und Spannung jedes Endes unten einstellen; die Spannung bleibt als Bemaßung der Brücke.',
   'hint.tool.mirror':
     'Elemente wählen, Enter drücken, dann eine Linie der Skizze oder des Modells anklicken. Spiegelbilder und Originale folgen einander.',
+  'hint.tool.linearPattern':
+    'Anklicken, was das aktive Feld aufnimmt. Ein Klick auf den Marker einer Instanz überspringt sie oder holt sie zurück. Dann Enter drücken.',
+  'hint.tool.circularPattern':
+    'Anklicken, was das aktive Feld aufnimmt. Ein Klick auf den Marker einer Instanz überspringt sie oder holt sie zurück. Dann Enter drücken.',
 
   'status.coordinates': 'X {x}   Y {y}',
   'status.coordinatesInSpace': 'X {x}   Y {y}   Z {z}',
@@ -2637,7 +2665,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.NoImage':
     '{o0} hat kein Spiegelbild: Ein Text liefe rückwärts, und eine feste Kurve ist nicht durch Punkte der Skizze bestimmt. Das Element aus der Auswahl nehmen.',
   'error.Sketch.SourceOutside':
-    '{o0} gehört nicht zur Skizze. Das Objekt zuerst mit „Elemente übernehmen“ in die Skizze holen, dann spiegeln.',
+    '{o0} gehört nicht zur Skizze. Das Objekt zuerst mit „Elemente übernehmen“ in die Skizze holen.',
+  'error.Sketch.AlreadyMirrored': 'Die Auswahl ist an {o0} bereits gespiegelt.',
+  'error.Sketch.NotRepeatable':
+    '{o0} lässt sich nicht wiederholen: Eine Kurve, die unverändert aus dem Modell stammt, ist nicht durch Punkte der Skizze bestimmt. Das Element aus der Auswahl nehmen.',
+  'error.Sketch.InstanceCount': 'Ein Muster hat 1 bis {n1} Instanzen (gewünscht: {n0}).',
+  'error.Sketch.SkipSeed': 'Was ein Muster wiederholt, lässt sich nicht überspringen, nur seine Instanzen.',
+  'error.Sketch.PatternOfItself':
+    '{o0} gehört zum Muster selbst oder hängt von ihm ab; das Muster kann ihm nicht folgen. Etwas anderes wählen.',
+  'error.Sketch.FollowsSeed': '{o0} ist eine Instanz eines Musters und folgt ihrem Original. Das Original ändern.',
+  'error.Sketch.StepOfPattern': '{o0} legt die Teilung eines Musters fest und lässt sich nicht abschneiden.',
   'error.Sketch.NotOnFaces': '{o0} liegt nicht auf den Flächen der Skizze. Nur übernehmen, was auf ihnen liegt.',
   'error.Sketch.OverlapsItself':
     '{o0} liegt auf den Flächen über sich selbst: Es läuft um sie herum und auf seinem eigenen Anfang weiter. Das Element kürzer als einen Umlauf machen.',

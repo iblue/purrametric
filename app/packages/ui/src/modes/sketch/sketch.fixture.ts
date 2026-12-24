@@ -5,8 +5,8 @@
 // model before it lie a vertex 200, a straight edge 201, a circular edge 202, a planar face 203, an elliptical edge 204
 // and a curved face 209, all of body 205, and a construction plane 208. The same sketch as a Surface Sketch has turns
 // 40 apart along x and copies the kernel made on turn +1; as one on a cone its turns lie a quarter turn apart about the
-// origin.
-import type { LaidFacesView, NameId, Revived, SketchView } from '@purrametric/protocol';
+// origin. With a pattern the circle is repeated once along x.
+import type { LaidFacesView, NameId, Revived, SketchPatternView, SketchView } from '@purrametric/protocol';
 import type { ViewObject } from '@purrametric/store';
 
 import { DEFAULT_CHAMFER } from './chamfer-tool';
@@ -30,16 +30,16 @@ export const TEST_SKETCH: Revived<SketchView> = {
   space: 'planar',
   frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
   points: [
-    { name: 50, position: [0, 0, 0], defined: true, derivation: null, copy: null },
-    { name: 1, position: [0, 0, 0], defined: true, derivation: null, copy: null },
-    { name: 2, position: [10, 0, 0], defined: false, derivation: null, copy: null },
-    { name: 3, position: [0, 5, 0], defined: false, derivation: null, copy: null },
-    { name: 5, position: [10, 5, 0], defined: false, derivation: null, copy: null },
-    { name: 7, position: [20, 0, 0], defined: false, derivation: null, copy: null },
-    { name: 9, position: [30, 0, 0], defined: false, derivation: null, copy: null },
-    { name: 10, position: [32, 0, 0], defined: false, derivation: null, copy: null },
-    { name: 11, position: [30, 2, 0], defined: false, derivation: null, copy: null },
-    { name: 12, position: [28, 0, 0], defined: false, derivation: null, copy: null },
+    { name: 50, position: [0, 0, 0], defined: true, derivation: null, copy: null, instance: null },
+    { name: 1, position: [0, 0, 0], defined: true, derivation: null, copy: null, instance: null },
+    { name: 2, position: [10, 0, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 3, position: [0, 5, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 5, position: [10, 5, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 7, position: [20, 0, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 9, position: [30, 0, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 10, position: [32, 0, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 11, position: [30, 2, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 12, position: [28, 0, 0], defined: false, derivation: null, copy: null, instance: null },
   ],
   origin: 50,
   entities: [
@@ -51,6 +51,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       polylines: [new Float32Array([0, 0, 0, 10, 0, 0])],
       derivation: null,
       copy: null,
+      instance: null,
     },
     {
       name: 4,
@@ -60,6 +61,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       polylines: [new Float32Array([0, 5, 0, 10, 5, 0])],
       derivation: null,
       copy: null,
+      instance: null,
     },
     {
       name: 6,
@@ -69,6 +71,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       polylines: [NO_POLYLINE],
       derivation: null,
       copy: null,
+      instance: null,
     },
     {
       name: 8,
@@ -78,6 +81,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       polylines: [NO_POLYLINE],
       derivation: null,
       copy: null,
+      instance: null,
     },
   ],
   constraints: [
@@ -98,6 +102,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
   created: [],
   previewed: [],
   derivations: [],
+  patterns: [],
   canUndo: false,
   canRedo: false,
   revision: 0,
@@ -127,6 +132,95 @@ export const RATIO_SKETCH: Revived<SketchView> = {
       },
     },
   ],
+};
+
+/**
+ * The names of a pattern of the circle 6 of the test sketch, every 15 along x, three with the last one skipped: its
+ * step with the dimension of it, and the one instance it has.
+ */
+const PATTERN_NAMES = {
+  name: 80,
+  step: 81,
+  dimension: 83,
+  instances: [{ entity: 84, point: 85 }],
+} as const;
+
+/** The pattern of `PATTERN_SKETCH` with its names, as the kernel sends it. */
+export const PATTERN = {
+  ...PATTERN_NAMES,
+  view: {
+    name: PATTERN_NAMES.name,
+    seeds: [6],
+    layout: {
+      type: 'linear',
+      first: { step: { entity: PATTERN_NAMES.step, dimension: PATTERN_NAMES.dimension, spacing: 'step' }, count: 3 },
+      second: null,
+    },
+    skipped: [{ first: 3, second: 1 }],
+    instances: [
+      { index: { first: 2, second: 1 }, position: [35, 0, 0] },
+      { index: { first: 3, second: 1 }, position: [50, 0, 0] },
+    ],
+  } satisfies Revived<SketchPatternView>,
+};
+
+/** What the objects of the instance of the pattern repeat. */
+function instanceOf(of: NameId) {
+  return { pattern: PATTERN.name, of, index: { first: 2, second: 1 } };
+}
+
+/** The test sketch with the pattern `PATTERN`: its step from the centre of the circle to that of the instance. */
+export const PATTERN_SKETCH: Revived<SketchView> = {
+  ...TEST_SKETCH,
+  points: [
+    ...TEST_SKETCH.points,
+    ...PATTERN.instances.map(({ point }) => ({
+      name: point,
+      position: [35, 0, 0] as const,
+      defined: false,
+      derivation: null,
+      copy: null,
+      instance: instanceOf(7),
+    })),
+  ],
+  entities: [
+    ...TEST_SKETCH.entities,
+    {
+      name: PATTERN.step,
+      geometry: { type: 'line', start: 7, end: 85 },
+      construction: true,
+      defined: false,
+      polylines: [new Float32Array([20, 0, 0, 35, 0, 0])],
+      derivation: null,
+      copy: null,
+      instance: null,
+    },
+    ...PATTERN.instances.map(({ entity, point }) => ({
+      name: entity,
+      geometry: { type: 'circle', center: point, radius: 3 } as const,
+      construction: false,
+      defined: false,
+      polylines: [new Float32Array([38, 0, 0, 35, 3, 0, 32, 0, 0])],
+      derivation: null,
+      copy: null,
+      instance: instanceOf(6),
+    })),
+  ],
+  constraints: [
+    ...TEST_SKETCH.constraints,
+    {
+      name: PATTERN.dimension,
+      constraint: { type: 'pointPointDistance', a: 7, b: 85, value: 15 },
+      dimension: {
+        value: 15,
+        geometry: { type: 'linear', a: [20, 0, 0], b: [35, 0, 0], axis: null },
+        anchor: [27.5, 0, 0],
+        label: [0, -3, 0],
+        expression: null,
+      },
+    },
+  ],
+  patterns: [PATTERN.view],
 };
 
 /** The name of the first line (its number differs from its points', so that tests tell them apart). */
@@ -161,7 +255,7 @@ export const SURFACE_SKETCH: Revived<SketchView> = {
   ...TEST_SKETCH,
   points: [
     ...TEST_SKETCH.points,
-    { name: 60, position: [50, 0, 0], defined: false, derivation: null, copy: { of: 2, turn: 1 } },
+    { name: 60, position: [50, 0, 0], defined: false, derivation: null, copy: { of: 2, turn: 1 }, instance: null },
   ],
   entities: [
     ...TEST_SKETCH.entities,
@@ -173,6 +267,7 @@ export const SURFACE_SKETCH: Revived<SketchView> = {
       polylines: [new Float32Array([40, 0, 0, 50, 0, 0])],
       derivation: null,
       copy: { of: 1000, turn: 1 },
+      instance: null,
     },
   ],
   surface: {
@@ -241,6 +336,9 @@ export const TOOL_CONTEXT: ToolContext = {
   chamfer: DEFAULT_CHAMFER,
   bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
   mirrorPicks: 'sources',
+  editedPattern: null,
+  pattern: null,
+  activeField: null,
   lookup: TEST_LOOKUP,
   outside: NO_OUTSIDE_CURVES,
   sameClick: samePosition,
@@ -305,6 +403,7 @@ export const SPATIAL_SKETCH: Revived<SketchView> = {
       polylines: [],
       derivation: null,
       copy: null,
+      instance: null,
     })),
   ],
 };

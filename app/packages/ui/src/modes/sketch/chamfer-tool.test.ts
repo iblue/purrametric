@@ -25,6 +25,7 @@ function sketchWith(...geometries: readonly ViewGeometry[]) {
         polylines: [],
         derivation: null,
         copy: null,
+        instance: null,
       })),
     ],
   });
@@ -124,7 +125,7 @@ describe('CHAMFER_TOOL', () => {
 
   it('stays on the corner whose preview cuts its lines back, until the chamfer is made or the pointer leaves', () => {
     // As the kernel previews it: the lines end at points 70 and 71, and the corner is a point beside them.
-    const free = { defined: false, derivation: null, copy: null };
+    const free = { defined: false, derivation: null, copy: null, instance: null };
     const drawn = sketchWith({ type: 'line', start: 71, end: 5 }).sketch;
     const previewed = lookupSketch({
       ...drawn,
@@ -162,6 +163,7 @@ describe('CHAMFER_TOOL', () => {
           polylines: [],
           derivation: 90,
           copy: null,
+          instance: null,
         },
       ],
     });
@@ -206,7 +208,7 @@ describe('CHAMFER_TOOL', () => {
 
   it('cuts two ends the kernel pairs as one corner', () => {
     // Line 1001 starts at a point 70 of its own, which the kernel says lies on point 2.
-    const free = { defined: false, derivation: null, copy: null };
+    const free = { defined: false, derivation: null, copy: null, instance: null };
     const { sketch } = sketchWith({ type: 'line', start: 70, end: 5 });
     const lookup = lookupSketch({
       ...sketch,

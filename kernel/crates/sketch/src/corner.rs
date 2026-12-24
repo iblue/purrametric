@@ -4,7 +4,8 @@
 //! **What a corner is.** Two editable segments, Lines or Arcs, end at one point and nothing else is built on it, in a
 //! planar or a spatial sketch. Two separate ends that lie on each other form one as well, if each ends one such segment
 //! and nothing else ([`Sketch::corner_partners`]): they become one point first. A derived segment, a branch, a tangent
-//! or reversing join and two segments that lie in no common plane form none.
+//! or reversing join and two segments that lie in no common plane form none. The step of a pattern that starts there is
+//! no segment, and a segment of an instance becomes one of the user first ([`Sketch::own_entity`]).
 //!
 //! **Cutting back.** Each segment ends at its new place, which lies strictly inside it. The sharp corner stays as a
 //! point on both supporting curves, with everything the user hung on it. A shortened Arc keeps its centre. Its middle
@@ -69,7 +70,7 @@ impl Sketch {
     /// O(n log n) time and O(n) space for n point references in the sketch.
     pub fn corner_partners(&self) -> BTreeMap<SketchPointId, SketchPointId> {
         let mut uses = BTreeMap::new();
-        for (id, entity) in self.entities() {
+        for (id, entity) in self.entities().filter(|&(id, _)| !self.is_step(id)) {
             let geometry = &entity.geometry;
             let editable = !entity.is_taken() && entity.copy.is_none();
             for point in geometry.points() {
@@ -111,12 +112,15 @@ impl Sketch {
     /// # Cost
     /// O(point references) for a shared point, O(n log n) in them to find the partner of a separate end.
     pub(crate) fn corner_at(&mut self, point: SketchPointId) -> Result<Corner, SketchError> {
-        if self.entities_on_point(point).len() == 1
+        if self.segments_at(point).len() == 1
             && let Some(&other) = self.corner_partners().get(&point)
         {
             self.merge(point, other)?;
         }
-        let curves = self.corner_curves(point)?;
+        let [a, b] = self.corner_curves(point)?;
+        self.refuse_seam(a, b)?;
+        let mut curves = [self.own_entity(a)?, self.own_entity(b)?];
+        curves.sort_unstable();
         for &curve in &curves {
             self.refuse_derived(curve)?;
         }
@@ -198,16 +202,18 @@ impl Sketch {
             let middle = arc.mid;
             let halfway = (corner.far_parameter(side) + at[side]) / 2.0;
             let position = corner.chain.pieces()[side].curve.eval(halfway);
-            if !self.is_held(middle)
-                && self.entities_on_point(middle).len() == 1
-                && self.constraints_on_point(middle).is_empty()
-            {
+            let alone = self.entities_on_point(middle).len() == 1 && self.constraints_on_point(middle).is_empty();
+            if alone && !self.is_held(middle) {
                 self.set_position(middle, position);
                 continue;
             }
             let (new, name) = self.insert_point(position);
             created.push(name);
             self.replace_in(curve, middle, new);
+            if alone && self.point(middle).instance.is_some() {
+                // It was the middle of an entity of an instance and nothing else, and goes with it.
+                continue;
+            }
             let on_support = Constraint::Geometric(GeometricConstraint::PointOnCurve { point: middle, curve });
             self.check_constraint(&on_support)?;
             created.push(self.insert_constraint(on_support).1);
@@ -216,14 +222,38 @@ impl Sketch {
     }
 
     /// Puts the point `new` in the place of `old` in the geometry of one entity.
-    fn replace_in(&mut self, entity: EntityId, old: SketchPointId, new: SketchPointId) {
+    pub(crate) fn replace_in(&mut self, entity: EntityId, old: SketchPointId, new: SketchPointId) {
         let geometry = self.entity(entity).geometry.map(|&p| if p == old { new } else { p });
         self.set_geometry(entity, geometry);
     }
 
+    /// The entities on the point that can be segments of a corner there, ascending by ID: all but the steps of
+    /// patterns, which start at a corner of their seeds and shape nothing.
+    fn segments_at(&self, point: SketchPointId) -> Vec<EntityId> {
+        let mut entities = self.entities_on_point(point);
+        entities.retain(|&e| !self.is_step(e));
+        entities
+    }
+
+    /// Refuses a corner where a seed of a pattern runs on into its own next instance.
+    ///
+    /// # Errors
+    /// [`SketchError::FollowsSeed`] with the entity of the instance: cutting the seed back there would cut every
+    /// instance back, and only this corner would be rounded.
+    fn refuse_seam(&self, a: EntityId, b: EntityId) -> Result<(), SketchError> {
+        for (seed, other) in [(a, b), (b, a)] {
+            if let Some(instance) = self.entity(other).instance
+                && self.pattern(instance.pattern).seeds.contains(&seed)
+            {
+                return self.refuse_instance(other);
+            }
+        }
+        Ok(())
+    }
+
     /// The two segments that end at the point, ascending by ID. Any further use excludes a corner.
     fn corner_curves(&self, point: SketchPointId) -> Result<[EntityId; 2], SketchError> {
-        let entities = self.entities_on_point(point);
+        let entities = self.segments_at(point);
         let ends_there = |id| ends_a_segment(&self.entity(id).geometry, point);
         if let Some(&other) = entities.iter().find(|&&e| !ends_there(e)) {
             return Err(SketchError::WrongEntityKind(self.entity(other).name.clone()));
@@ -238,8 +268,7 @@ impl Sketch {
 
 /// True if the point is an end of a Line or an Arc. The centre and the middle of an Arc form no corner.
 fn ends_a_segment(geometry: &EntityGeometry<SketchPointId>, point: SketchPointId) -> bool {
-    matches!(geometry, EntityGeometry::Line(_) | EntityGeometry::Arc(_))
-        && geometry.ends().is_some_and(|(a, b)| a == point || b == point)
+    matches!(geometry, EntityGeometry::Line(_) | EntityGeometry::Arc(_)) && geometry.ends_at(&point)
 }
 
 #[cfg(test)]

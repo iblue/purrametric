@@ -58,6 +58,7 @@ const INDEX: ScreenIndex = {
   midpoints: [{ line: LINE_1, turn: 0, screen: { x: 50, y: 0 }, position: [50, 0, 0] }],
   snapPoints: [],
   labels: [{ constraint: 13, box: { left: 60, top: -30, right: 80, bottom: -20 } }],
+  markers: [],
   // The origin 50 under point 1, its y axis up the screen.
   origin: { name: 50, screen: { x: 0, y: 0 }, ends: [{ x: 0, y: -26 }] },
 };

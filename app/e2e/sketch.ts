@@ -227,6 +227,9 @@ export async function addCircle(page: Page, center: Position, radius: number): P
 /** The half length, the half width and the height of the block of `openSketchOnBlock`, in mm. */
 export const BLOCK = { x: 30, y: 20, height: 20 } as const;
 
+/** The axis (in x and y) and the radius of the round block of `openSketchOnBlock`, in mm; it is as high as `BLOCK`. */
+export const ROUND_BLOCK = { center: [10, 0], radius: 20 } as const;
+
 /** A point of the world. */
 export type WorldPoint = readonly [number, number, number];
 
@@ -241,17 +244,22 @@ export async function worldToPage(page: Page, point: WorldPoint): Promise<{ read
 }
 
 /**
- * Opens the page and starts a new part with a block about the z axis (see `BLOCK`), standing on Top, and opens a sketch
- * in the plane at the height `at`, parallel to Top.
+ * Opens the page and starts a new part with a block standing on Top, about the z axis (see `BLOCK`) or a round one (see
+ * `ROUND_BLOCK`), and opens a sketch in the plane at the height `at`, parallel to Top.
  */
-export async function openSketchOnBlock(page: Page, url: string, at: number): Promise<void> {
+export async function openSketchOnBlock(
+  page: Page,
+  url: string,
+  at: number,
+  shape: 'box' | 'round' = 'box',
+): Promise<void> {
   await page.goto(url);
   await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   page.once('dialog', (dialog) => void dialog.accept());
   await fileCommand(page, 'New');
   await settled(page);
   await page.evaluate(
-    async ([{ x, y, height }, distance]) => {
+    async ([{ x, y, height }, { center, radius }, distance, round]) => {
       const app = window.purrametric;
       if (!app) {
         throw new Error('the build for the tests exposes the app');
@@ -271,15 +279,21 @@ export async function openSketchOnBlock(page: Page, url: string, at: number): Pr
       const outline = await insert({ type: 'sketch', placement: top, flip: false });
       await actions.openSketch(outline);
       await actions.editSketch([
-        { type: 'addPoint', position: [-x, -y, 0] },
-        { type: 'addPoint', position: [x, y, 0] },
+        { type: 'addPoint', position: round ? [center[0], center[1], 0] : [-x, -y, 0] },
+        ...(round ? [] : [{ type: 'addPoint', position: [x, y, 0] } as const]),
         {
           type: 'addShape',
-          shape: {
-            type: 'rectangle',
-            first: { type: 'created', op: 0, index: 0 },
-            opposite: { type: 'created', op: 1, index: 0 },
-          },
+          shape: round
+            ? {
+                type: 'circle',
+                center: { type: 'created', op: 0, index: 0 },
+                on: [center[0] + radius, center[1], 0],
+              }
+            : {
+                type: 'rectangle',
+                first: { type: 'created', op: 0, index: 0 },
+                opposite: { type: 'created', op: 1, index: 0 },
+              },
           construction: false,
         },
       ]);
@@ -302,7 +316,7 @@ export async function openSketchOnBlock(page: Page, url: string, at: number): Pr
       }
       await actions.openSketch(await insert({ type: 'sketch', placement: { type: 'on', reference }, flip: false }));
     },
-    [BLOCK, at] as const,
+    [BLOCK, ROUND_BLOCK, at, shape === 'round'] as const,
   );
   await expect.poll(async () => (await snapshot(page)).mode).toBe('sketch');
   await expect.poll(() => page.evaluate(() => window.purrametricViewer?.moving() ?? true)).toBe(false);

@@ -80,6 +80,7 @@ const SMOOTH_SKETCH: Revived<SketchView> = {
       defined: false,
       derivation: null,
       copy: null,
+      instance: null,
     })),
   ],
   entities: [
@@ -92,6 +93,7 @@ const SMOOTH_SKETCH: Revived<SketchView> = {
       polylines: [],
       derivation: null,
       copy: null,
+      instance: null,
     })),
   ],
 };
@@ -246,7 +248,7 @@ describe('constraintOps at an end of a spline through points', () => {
         ...SMOOTH_SKETCH,
         points: [
           ...SMOOTH_SKETCH.points,
-          { name: point, position: [307, 0, 0], defined: false, derivation: null, copy: null },
+          { name: point, position: [307, 0, 0], defined: false, derivation: null, copy: null, instance: null },
         ],
         entities: [
           ...entities,
@@ -258,6 +260,7 @@ describe('constraintOps at an end of a spline through points', () => {
             polylines: [],
             derivation: null,
             copy: null,
+            instance: null,
           },
         ],
         constraints: [
@@ -404,6 +407,7 @@ describe('constraintOps of a point in the middle of a curve', () => {
       polylines: [],
       derivation: null,
       copy: null,
+      instance: null,
     };
     const closed = lookupSketch(
       {

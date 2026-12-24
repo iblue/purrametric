@@ -141,7 +141,7 @@ What a sketch has taken from the model stays linked to it: curves that meet at a
 2. from the same source under the name it has now,
 3. from a piece of the source, from what the source is a piece of, or from both.
 
-Where a rule leaves a choice, the places decide: the assignment with the least sum of the squares of the distances between where the objects lay and where they lie now. Moving all of them together changes nothing about it, however far they go, and equal distances are taken in their order. The object keeps its ID, and with it everything on it, and takes the name its source has now; the names a part stores are brought up to date with every successful regeneration, so that several changes one after another are followed as well.
+Where a rule leaves a choice, the places decide: the assignment with the least sum of the squares of the distances between where the objects lay and where they lie now. Moving all of them together changes nothing about it, however far they go, and equal distances are taken in their order. Something uses an object where a relation, an entity of the user, a copy on another turn or a pattern does ([sketch-mirror-pattern.md](sketch-mirror-pattern.md#cases), cases 27 to 30). The object keeps its ID, and with it everything on it, and takes the name its source has now; the names a part stores are brought up to date with every successful regeneration, so that several changes one after another are followed as well.
 
 | What happens to the source | What the object does |
 |---|---|

@@ -1221,7 +1221,7 @@ impl State {
             match entry.sketch.object(name) {
                 Ok(SketchObject::Entity(e)) => return Some(Located::SketchEntity(s, e)),
                 Ok(SketchObject::Point(p)) => return Some(Located::SketchPoint(s, p)),
-                Ok(SketchObject::Constraint(_) | SketchObject::Derivation(_)) | Err(_) => {}
+                Ok(SketchObject::Constraint(_) | SketchObject::Derivation(_) | SketchObject::Pattern(_)) | Err(_) => {}
             }
             if let Some(r) = (0..entry.region_count()).position(|r| entry.region_name(r) == name) {
                 return Some(Located::Region(s, sketch_index(r)));

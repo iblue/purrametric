@@ -16,7 +16,7 @@ const DERIVED: Revived<SketchView> = {
 
 /** A point of the user of the test sketch. */
 function pointAt(name: NameId, x: number): Revived<SketchView>['points'][number] {
-  return { name, position: [x, 8, 0], defined: false, derivation: null, copy: null };
+  return { name, position: [x, 8, 0], defined: false, derivation: null, copy: null, instance: null };
 }
 
 /** The test sketch with a spline 510 through points 500, 501, 502 and the end 5 of line 4. */
@@ -34,6 +34,7 @@ function withSpline(ends: SplineEndsSpec<NameId>): SketchLookup {
         polylines: [],
         derivation: null,
         copy: null,
+        instance: null,
       },
     ],
   };
@@ -50,6 +51,7 @@ function pointEntity(name: NameId, point: NameId): Revived<SketchView>['entities
     polylines: [],
     derivation: null,
     copy: null,
+    instance: null,
   };
 }
 
@@ -114,7 +116,10 @@ describe('deletionOps', () => {
     // As "Point 6 of Sketch 5" of the bug report 2026-11-18-182331, which Del did not delete.
     const alone: Revived<SketchView> = {
       ...TEST_SKETCH,
-      points: [...TEST_SKETCH.points, { name: 401, position: [5, 5, 0], defined: false, derivation: null, copy: null }],
+      points: [
+        ...TEST_SKETCH.points,
+        { name: 401, position: [5, 5, 0], defined: false, derivation: null, copy: null, instance: null },
+      ],
     };
     const lookup = lookupSketch(alone, TEST_OUTSIDE);
     expect(deletionOps([401, 1, lookup.origin], lookup)).toEqual([
@@ -132,7 +137,10 @@ describe('deletionOps', () => {
   it('deletes a projected vertex, a point without an entity, with its derivation', () => {
     const projected: Revived<SketchView> = {
       ...TEST_SKETCH,
-      points: [...TEST_SKETCH.points, { name: 400, position: [5, 5, 0], defined: true, derivation: 301, copy: null }],
+      points: [
+        ...TEST_SKETCH.points,
+        { name: 400, position: [5, 5, 0], defined: true, derivation: 301, copy: null, instance: null },
+      ],
     };
     expect(deletionOps([400, 1], lookupSketch(projected, TEST_OUTSIDE))).toEqual([
       { type: 'removeDerivation', derivation: { type: 'name', name: 301 } },
@@ -234,6 +242,7 @@ function withHandle(): SketchLookup {
           polylines: [],
           derivation: null,
           copy: null,
+          instance: null,
         },
       ],
     },
@@ -278,6 +287,7 @@ function withBothSplines(): SketchLookup {
           polylines: [],
           derivation: null,
           copy: null,
+          instance: null,
         },
       ],
     },

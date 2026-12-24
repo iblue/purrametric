@@ -302,7 +302,7 @@ class FakeKernel {
           feature: body.feature,
           space: 'planar',
           frame: FRAME,
-          points: [{ name: 50, position: [0, 0, 0], defined: true, derivation: null, copy: null }],
+          points: [{ name: 50, position: [0, 0, 0], defined: true, derivation: null, copy: null, instance: null }],
           origin: 50,
           entities: [],
           constraints: [],
@@ -311,6 +311,7 @@ class FakeKernel {
           previewed: [],
           revision: 0,
           derivations: [],
+          patterns: [],
           canUndo: false,
           canRedo: false,
           surface: null,
@@ -335,6 +336,7 @@ class FakeKernel {
           defined: true,
           derivation: null,
           copy: null,
+          instance: null,
         }));
         return {
           kind: 'ok',
@@ -769,7 +771,10 @@ describe('createApp', () => {
     const full: SketchView = {
       ...sketch,
       revision: 1,
-      points: [...sketch.points, { name: POINT, position: [1, 2, 0], defined: true, derivation: null, copy: null }],
+      points: [
+        ...sketch.points,
+        { name: POINT, position: [1, 2, 0], defined: true, derivation: null, copy: null, instance: null },
+      ],
       constraints: [{ name: RELATION, constraint: { type: 'fix', point: POINT }, dimension: null }],
     };
     const answerWith = (answered: SketchView) =>

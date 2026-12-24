@@ -112,7 +112,7 @@ impl Sketch {
                 let id = self.entity_on_turn(entity, turn)?;
                 Ok(self.entity(id).name.clone())
             }
-            SketchObject::Constraint(_) | SketchObject::Derivation(_) => {
+            SketchObject::Constraint(_) | SketchObject::Derivation(_) | SketchObject::Pattern(_) => {
                 Err(SketchError::WrongEntityKind(name.clone()))
             }
         }
@@ -133,7 +133,7 @@ impl Sketch {
                 let copy = self.entity(entity).copy?;
                 Some((self.entity(copy.of).name.clone(), copy.turn))
             }
-            SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
+            SketchObject::Constraint(_) | SketchObject::Derivation(_) | SketchObject::Pattern(_) => None,
         }
     }
 
@@ -231,22 +231,25 @@ impl Sketch {
             .collect()
     }
 
-    /// True if an entity, a constraint or a copy on another turn uses the point: it cannot go without them.
+    /// True if an entity, a constraint, a copy on another turn or a pattern about it uses the point: it cannot go
+    /// without them.
     ///
     /// # Cost
-    /// O(entities + constraints + points).
+    /// O(entities + constraints + points + patterns).
     pub(crate) fn is_point_used(&self, p: SketchPointId) -> bool {
         !self.entities_on_point(p).is_empty()
             || !self.constraints_on_point(p).is_empty()
             || !self.copies_of_point(p).is_empty()
+            || self.is_center_of_pattern(p)
     }
 
-    /// True if a constraint or a copy on another turn uses the entity: it cannot go without them.
+    /// True if a constraint, a copy on another turn or a pattern that repeats it uses the entity: it cannot go without
+    /// them.
     ///
     /// # Cost
-    /// O(entities + constraints).
+    /// O(entities + constraints + patterns).
     pub(crate) fn is_entity_used(&self, e: EntityId) -> bool {
-        !self.constraints_on_entity(e).is_empty() || !self.copies_of_entity(e).is_empty()
+        !self.constraints_on_entity(e).is_empty() || !self.copies_of_entity(e).is_empty() || self.is_seed(e)
     }
 
     /// Rᵗᵘʳⁿ, the motion of the turn `turn` of the sketch.
@@ -257,6 +260,31 @@ impl Sketch {
         self.turn_motion()
             .map(|r| r.power(turn))
             .ok_or_else(|| SketchError::NoOtherTurn(name.clone()))
+    }
+
+    /// Nothing, unless the sketch has copies on other turns and does not go around any more: no system can be built of
+    /// it, since nothing says where the copies lie.
+    ///
+    /// # Errors
+    /// [`SketchError::Lost`] with the copies.
+    ///
+    /// # Cost
+    /// One look at the turns of the Faces; without them O(points + entities).
+    pub(crate) fn refuse_lost_copies(&self) -> Result<(), SketchError> {
+        if self.turn_motion().is_some() {
+            return Ok(());
+        }
+        let points = self.points().filter(|(_, p)| p.copy.is_some());
+        let entities = self.entities().filter(|(_, e)| e.copy.is_some());
+        let mut copies: Vec<Name> = points
+            .map(|(_, p)| p.name.clone())
+            .chain(entities.map(|(_, e)| e.name.clone()))
+            .collect();
+        if copies.is_empty() {
+            return Ok(());
+        }
+        copies.sort();
+        Err(SketchError::Lost(copies))
     }
 
     /// The geometry of the copy `copy` of an entity: the kind of the original on the copies of its points on the turn,

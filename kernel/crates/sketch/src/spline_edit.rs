@@ -176,10 +176,9 @@ impl Sketch {
         (points, names)
     }
 
-    /// Retires the old form `old` of a spline after its new forms `new` took its place (the spline itself with another
-    /// form, or its pieces): its legs on pairs that no new form has go, then its points that nothing uses
-    /// ([`Sketch::remove_unused`]).
-    pub(crate) fn retire(&mut self, old: &EntityGeometry<SketchPointId>, new: &[EntityGeometry<SketchPointId>]) {
+    /// Deletes the legs of the old form `old` of a spline on pairs of points that none of its new forms `new` has (the
+    /// spline itself with another form, or its pieces); nothing for an entity without legs.
+    pub(crate) fn retire_legs(&mut self, old: &EntityGeometry<SketchPointId>, new: &[EntityGeometry<SketchPointId>]) {
         let kept: Vec<[SketchPointId; 2]> = new.iter().flat_map(EntityGeometry::leg_pairs).collect();
         let gone: Vec<[SketchPointId; 2]> = old
             .leg_pairs()
@@ -187,7 +186,6 @@ impl Sketch {
             .filter(|&[a, b]| !kept.iter().any(|&k| k == [a, b] || k == [b, a]))
             .collect();
         self.delete_legs(&gone);
-        self.remove_unused(&old.points());
     }
 
     /// Gives the spline `entity` its new form `new` in place of `old`: the legs it lacks, then the old form retired.
@@ -200,7 +198,8 @@ impl Sketch {
     ) -> Vec<Name> {
         self.set_geometry(entity, new.clone());
         let legs = self.add_legs(entity);
-        self.retire(old, &[new]);
+        self.retire_legs(old, &[new]);
+        self.remove_unused(&old.points());
         legs
     }
 

@@ -9,32 +9,12 @@ import { type AppState, shownAnswer } from '@purrametric/store';
 import { useAppState, useNameLabel, useTranslate } from '../context';
 import type { MessageKey } from '../i18n/i18n';
 import { ChoiceField, type ChoiceOption, type CodeOption, DirectionToggle, SelectionBox } from './fields';
+import { sameInstance, toggledSkip, withoutSkip } from './pattern-instances';
 import { pageSeedParameters } from './vary';
 import type { FeatureMarker, PickedObject, SpecField } from './feature-module';
 
-/** The least number of instances along a direction or in an arm: the bodies themselves, no copy. */
-export const MIN_INSTANCES = 1;
-
 /** The index of an instance of a pattern. */
 type Index = Revived<InstanceIndex>;
-
-/** Whether two indices name the same instance. */
-export function sameInstance(a: Index, b: Index): boolean {
-  return a.first === b.first && a.second === b.second;
-}
-
-/**
- * The instances to skip with `index` skipped, if it was not, or brought back, if it was; the others stay in their
- * order, a new one comes last.
- *
- * # Preconditions
- * None.
- */
-export function toggledSkip(skip: readonly Index[], index: Index): readonly Index[] {
-  return skip.some((s) => sameInstance(s, index))
-    ? skip.filter((s) => !sameInstance(s, index))
-    : [...skip, { first: index.first, second: index.second }];
-}
 
 /**
  * The markers of the instances of a pattern with the instances to skip of `spec`: every instance but the seed, skipped
@@ -232,7 +212,8 @@ export interface SkipListProps {
   readonly skip: readonly Index[];
   /** What the empty list says: how the user adds an instance. */
   readonly hint: MessageKey;
-  readonly change: (skip: readonly Index[]) => void;
+  /** Takes the list without the instance the user brought back, and that instance. */
+  readonly change: (skip: readonly Index[], broughtBack: Index) => void;
 }
 
 /**
@@ -254,7 +235,7 @@ export function SkipList({ skip, hint, change }: SkipListProps) {
               className="pm-x"
               title={t('pm.removeItem')}
               aria-label={t('pm.removeItem')}
-              onClick={() => change(skip.filter((s) => !sameInstance(s, index)))}
+              onClick={() => change(withoutSkip(skip, index), index)}
             >
               {t('pm.removeSymbol')}
             </button>

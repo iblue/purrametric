@@ -29,6 +29,7 @@ use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, SketchPointId};
+use crate::pattern::PatternSpec;
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::solve::{Diagnosis, solve};
@@ -109,7 +110,8 @@ impl<P> SplitPlace<P> {
 /// points, then its constraints; `Extend` the constraint that keeps the new end on the target, if the target takes one;
 /// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); `Chamfer`
 /// the line, its two ends and its constraints (see [`SketchEdit::Chamfer`]); `Mirror` the
-/// images, each followed by its legs, then their new points, then the constraints; the others nothing.
+/// images, each followed by its legs, then their new points, then the constraints; `AddPattern` the pattern and its
+/// steps (see [`SketchEdit::AddPattern`]), `SetPattern` its new steps; the others nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchEdit {
     /// A new point; in a planar sketch its z is discarded.
@@ -267,6 +269,36 @@ pub enum SketchEdit {
         /// The line; it may be a source as well.
         line: SketchRef,
     },
+    /// Repeat entities along one or two directions or about a point ([`crate::SketchPattern`]). Creates the pattern,
+    /// then per direction the step, its new points (its end; of an arc its middle and its end), its direction and its
+    /// dimension (of an arc the dimension alone). The instances are there for the next edit, by their names
+    /// ([`Sketch::instance_name`]). Only in a planar sketch.
+    AddPattern {
+        /// The seeds, at least one: entities whose points define them, so no fixed curve.
+        seeds: Vec<SketchRef>,
+        /// Where the instances lie; every step is new.
+        layout: PatternSpec<SketchRef, SketchRef>,
+        /// The instances not to make, by their index from 1.
+        skipped: Vec<(u32, u32)>,
+    },
+    /// Change what a pattern repeats, its numbers, what its steps span and what it skips; its kind stays. The spacing
+    /// is the dimension of the step. Creates what new steps create, as `AddPattern` does.
+    SetPattern {
+        /// The pattern.
+        pattern: SketchRef,
+        /// The seeds from now on.
+        seeds: Vec<SketchRef>,
+        /// The layout from now on, with the steps it keeps and new ones.
+        layout: PatternSpec<SketchRef, SketchRef>,
+        /// The instances not to make from now on, by their index from 1.
+        skipped: Vec<(u32, u32)>,
+    },
+    /// Delete a pattern with its instances and its steps; the seeds stay, and a point of an instance on which an entity
+    /// of the user ends becomes a point of the user.
+    RemovePattern {
+        /// The pattern.
+        pattern: SketchRef,
+    },
     /// Change the value of a dimension; the constraint keeps its name. A typed value replaces an expression: a
     /// dimension that followed one ([`crate::SketchConstraint::expression`]) stops following it. Fills a gap: editing
     /// a dimension is the most frequent change of a sketch, and deleting and adding the constraint would give it a new
@@ -367,6 +399,11 @@ impl Sketch {
             created.push(names);
         }
         work.release_relations();
+        work.lay_out_steps(self);
+        if work.settle_patterns()? {
+            // A relation on an instance that went, or that stands on other points now, may have lost its contact.
+            work.release_relations();
+        }
         work.settle_copies()?;
         let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
         let analysis = analyze(&solved.sketch, &solved.system, &solved.jacobian);
@@ -556,8 +593,9 @@ impl Sketch {
         })
     }
 
-    /// The sketch with the values of the named dimensions set and nothing else changed: no point moves and nothing is
-    /// solved, the analysis stays that of the last structural change. Fills a gap: the variables of a part set the
+    /// The sketch with the values of the named dimensions set and nothing else changed: nothing is solved, the analysis
+    /// stays that of the last structural change, and no point moves but the end of the step of a pattern, which goes to
+    /// the new spacing so that the solve leaves the seeds where they are. Fills a gap: the variables of a part set the
     /// values of the dimensions they drive into a sketch feature, which solves with them when it regenerates, from the
     /// positions it stores.
     ///
@@ -601,6 +639,7 @@ impl Sketch {
         for (name, value) in values {
             sketch.put_value(name, *value)?;
         }
+        sketch.lay_out_steps(self);
         Ok(sketch)
     }
 
@@ -663,7 +702,7 @@ impl Sketch {
         Ok(())
     }
 
-    /// Sets the value of the dimension `name`, the one place of this rule.
+    /// Sets the value of the dimension `name`, the one place of this rule. No point moves.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] for one that is no dimension;
@@ -754,6 +793,67 @@ impl Sketch {
         }
     }
 
+    /// The entities a tool makes images of.
+    ///
+    /// # Errors
+    /// [`SketchError::SourceOutside`] for a name of no object of the sketch; those of [`Sketch::resolve_entity`].
+    fn resolve_sources(&mut self, sources: &[SketchRef], created: &[Vec<Name>]) -> Result<Vec<EntityId>, SketchError> {
+        sources
+            .iter()
+            .map(|source| {
+                self.resolve_entity(source, created).map_err(|error| match error {
+                    SketchError::Unknown(name) => SketchError::SourceOutside(name),
+                    other => other,
+                })
+            })
+            .collect()
+    }
+
+    /// The seeds of a pattern, in a planar sketch.
+    ///
+    /// # Errors
+    /// [`SketchError::PlanarOnly`] in a spatial sketch; those of [`Sketch::resolve_sources`].
+    fn resolve_seeds(&mut self, seeds: &[SketchRef], created: &[Vec<Name>]) -> Result<Vec<EntityId>, SketchError> {
+        self.refuse_spatial(None)?;
+        self.resolve_sources(seeds, created)
+    }
+
+    /// The layout of a pattern on the objects its references denote.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::resolve_point`] and [`Sketch::resolve_entity`].
+    fn resolve_pattern(
+        &mut self,
+        layout: &PatternSpec<SketchRef, SketchRef>,
+        created: &[Vec<Name>],
+    ) -> Result<PatternSpec<SketchPointId, EntityId>, SketchError> {
+        // Every reference is resolved first, since on another turn its copy is made.
+        let (mut points, mut entities) = (Vec::new(), Vec::new());
+        layout.try_map(
+            |p| {
+                points.push(p.clone());
+                Ok::<_, SketchError>(())
+            },
+            |e| {
+                entities.push(e.clone());
+                Ok(())
+            },
+        )?;
+        let points: Vec<SketchPointId> = points
+            .iter()
+            .map(|p| self.resolve_point(p, created))
+            .collect::<Result<_, _>>()?;
+        let entities: Vec<EntityId> = entities
+            .iter()
+            .map(|e| self.resolve_entity(e, created))
+            .collect::<Result<_, _>>()?;
+        let (mut points, mut entities) = (points.into_iter(), entities.into_iter());
+        layout.try_map(
+            |_| Ok(points.next().expect("one point per reference")),
+            |_| Ok(entities.next().expect("one entity per reference")),
+        )
+    }
+
     /// Applies one edit to this working copy and returns the names it created.
     fn apply(&mut self, edit: &SketchEdit, created: &[Vec<Name>]) -> Result<Vec<Name>, SketchError> {
         let point = |s: &mut Sketch, r: &SketchRef| s.resolve_point(r, created);
@@ -822,8 +922,15 @@ impl Sketch {
             }
             SketchEdit::RemoveEntity { entity: e } => {
                 let id = entity(self, e)?;
-                self.refuse_derived(id)?;
-                self.delete_entity(id);
+                let patterns: Vec<_> = self.patterns_of_step(id).collect();
+                match self.entity(id).instance {
+                    Some(instance) => self.skip_instance(instance),
+                    None if !patterns.is_empty() => patterns.into_iter().for_each(|p| self.remove_pattern(p)),
+                    None => {
+                        self.refuse_derived(id)?;
+                        self.delete_entity(id);
+                    }
+                }
                 Ok(Vec::new())
             }
             SketchEdit::RemovePoint { point: p } => {
@@ -839,20 +946,28 @@ impl Sketch {
             SketchEdit::Split { entity: e, at } => {
                 let (e, at) = (entity(self, e)?, at.try_map(|p| point(self, p))?);
                 self.refuse_spatial(Some(e))?;
+                let e = self.own_entity(e)?;
                 self.refuse_derived(e)?;
                 self.split_entity(e, at)
             }
             SketchEdit::Trim { entity: e, pick } => {
                 let e = entity(self, e)?;
                 self.refuse_spatial(Some(e))?;
+                let e = self.own_entity(e)?;
                 self.refuse_derived(e)?;
                 self.trim_entity(e, *pick)
             }
             SketchEdit::Extend { entity: e, end, target } => {
                 let (e, end, target) = (entity(self, e)?, point(self, end)?, entity(self, target)?);
                 self.refuse_spatial(Some(e))?;
+                let e = self.own_entity(e)?;
                 self.refuse_derived(e)?;
-                self.refuse_held(end)?;
+                let end = if self.point(end).instance.is_some() && self.entity(e).geometry.ends_at(&end) {
+                    self.detach_end(e, end)
+                } else {
+                    self.refuse_held(end)?;
+                    end
+                };
                 self.extend_entity(e, end, target)
             }
             SketchEdit::Fillet { corner, radius } => {
@@ -861,34 +976,38 @@ impl Sketch {
             }
             SketchEdit::Chamfer { corner, first, size } => {
                 let (corner, first) = (point(self, corner)?, entity(self, first)?);
+                // The corner makes a side of an instance one of the user; the first one has to be known by it.
+                let first = if self.entity(first).geometry.ends_at(&corner) {
+                    self.own_entity(first)?
+                } else {
+                    first
+                };
                 self.chamfer_corner(corner, first, *size)
             }
             SketchEdit::Mirror { entities, line } => {
                 let line = entity(self, line)?;
                 self.refuse_spatial(Some(line))?;
-                let mut sources = Vec::with_capacity(entities.len());
-                for source in entities {
-                    sources.push(entity(self, source).map_err(|error| match error {
-                        SketchError::Unknown(name) => SketchError::SourceOutside(name),
-                        other => other,
-                    })?);
-                }
+                let sources = self.resolve_sources(entities, created)?;
                 self.mirror(&sources, line)
             }
             SketchEdit::ShowHandle { entity: e, end } => {
                 let (e, end) = (entity(self, e)?, point(self, end)?);
+                self.refuse_instance(e)?;
                 self.show_handle(e, end)
             }
             SketchEdit::InsertSplinePoint { entity: e, near } => {
                 let e = entity(self, e)?;
+                self.refuse_instance(e)?;
                 self.insert_spline_point(e, *near)
             }
             SketchEdit::RaiseSplineDegree { entity: e } => {
                 let e = entity(self, e)?;
+                self.refuse_instance(e)?;
                 self.raise_spline_degree(e)
             }
             SketchEdit::ConvertSpline { entity: e } => {
                 let e = entity(self, e)?;
+                self.refuse_instance(e)?;
                 self.convert_spline(e)
             }
             SketchEdit::Bridge { ends } => {
@@ -906,6 +1025,27 @@ impl Sketch {
                 }
                 let [a, b] = [resolved[0], resolved[1]];
                 self.bridge([a, b])
+            }
+            SketchEdit::AddPattern { seeds, layout, skipped } => {
+                let seeds = self.resolve_seeds(seeds, created)?;
+                let layout = self.resolve_pattern(layout, created)?;
+                self.add_pattern(&seeds, &layout, skipped)
+            }
+            SketchEdit::SetPattern {
+                pattern,
+                seeds,
+                layout,
+                skipped,
+            } => {
+                let id = self.pattern_id(&self.reference(pattern, created)?)?;
+                let seeds = self.resolve_seeds(seeds, created)?;
+                let layout = self.resolve_pattern(layout, created)?;
+                self.set_pattern(id, &seeds, &layout, skipped)
+            }
+            SketchEdit::RemovePattern { pattern } => {
+                let id = self.pattern_id(&self.reference(pattern, created)?)?;
+                self.remove_pattern(id);
+                Ok(Vec::new())
             }
             SketchEdit::SetValue { constraint, value } => {
                 let name = self.reference(constraint, created)?;
@@ -943,6 +1083,7 @@ impl Sketch {
             }
             SketchEdit::SetText { entity: e, content } => {
                 let id = entity(self, e)?;
+                self.refuse_instance(id)?;
                 let EntityGeometry::Text(text) = &self.entity(id).geometry else {
                     return Err(SketchError::WrongEntityKind(self.entity(id).name.clone()));
                 };
@@ -1204,10 +1345,11 @@ impl Sketch {
         for copy in self.copies_of_entity(id) {
             self.delete_entity(copy);
         }
-        // A copy on another turn has no legs of its own: the copies of the legs of its original are copies themselves.
-        let legs = match self.entity(id).copy {
-            Some(_) => Vec::new(),
-            None => self.entity(id).geometry.leg_pairs(),
+        // A copy on another turn has no legs of its own: the copies of the legs of its original are copies themselves,
+        // and those of an entity of an instance are repeated only as seeds.
+        let legs = match (self.entity(id).copy, self.entity(id).instance) {
+            (Some(_), _) | (_, Some(_)) => Vec::new(),
+            (None, None) => self.entity(id).geometry.leg_pairs(),
         };
         self.delete_legs(&legs);
         for c in self.constraints_on_entity(id) {
@@ -1218,6 +1360,24 @@ impl Sketch {
         self.remove_unused(&points);
     }
 
+    /// Deletes a point: of an instance by skipping every instance that has it, with what else is on it
+    /// ([`Sketch::delete_point_and_uses`]); every other one as [`Sketch::delete_own_point`].
+    ///
+    /// # Errors
+    /// Those of [`Sketch::delete_own_point`] for a point of no instance.
+    pub(crate) fn delete_point(&mut self, id: SketchPointId) -> Result<(), SketchError> {
+        if self.point(id).instance.is_none() {
+            return self.delete_own_point(id);
+        }
+        for e in self.entities_on_point(id) {
+            if let Some(instance) = self.entity(e).instance {
+                self.skip_instance(instance);
+            }
+        }
+        self.delete_point_and_uses(id);
+        Ok(())
+    }
+
     /// Deletes a point of the user on every turn (its copies on other turns of a Surface Sketch with it), the entities
     /// that need it there (each as [`Sketch::delete_entity`] deletes it) and the constraints on it; the other entities
     /// on it go on without it ([`EntityGeometry::without_point`]), their copies with them.
@@ -1226,7 +1386,7 @@ impl Sketch {
     /// [`SketchError::Derived`] for a point of a derivation or a copy, [`SketchError::Origin`] for the origin: they
     /// are held where they are ([`Sketch::is_held`]); [`SketchError::NoOtherTurn`] if the point has copies in a
     /// sketch that no longer goes around, whose copies of entities cannot follow.
-    pub(crate) fn delete_point(&mut self, id: SketchPointId) -> Result<(), SketchError> {
+    fn delete_own_point(&mut self, id: SketchPointId) -> Result<(), SketchError> {
         self.refuse_held(id)?;
         let copies = self.copies_of_point(id);
         self.delete_point_and_uses(id);
@@ -1280,20 +1440,21 @@ impl Sketch {
     /// Replaces `remove` by `keep` everywhere and deletes `remove`; a held point among them stays.
     ///
     /// # Errors
-    /// [`SketchError::Derived`] for two held points; [`SketchError::Degenerate`] for an entity whose points would
-    /// coincide, and with `remove` for a point and its own copy on another turn, which never lie at one place.
+    /// [`SketchError::Derived`] for two held points, [`SketchError::FollowsSeed`] if the one that would go is of an
+    /// instance of a pattern; [`SketchError::Degenerate`] for an entity whose points would coincide, and with `remove`
+    /// for a point and its own copy on another turn or its own image in an instance, which never lie at one place.
     pub(crate) fn merge(&mut self, keep: SketchPointId, remove: SketchPointId) -> Result<(), SketchError> {
         if keep == remove {
             return Ok(());
         }
-        let original = |p: SketchPointId| self.point(p).copy.map_or(p, |c| c.of);
-        if original(keep) == original(remove) {
+        if self.root_of(keep) == self.root_of(remove) {
             return Err(SketchError::Degenerate(self.point(remove).name.clone()));
         }
         let (keep, remove) = match (self.is_held(keep), self.is_held(remove)) {
             (true, true) => {
-                let derived = if remove == self.origin() { keep } else { remove };
-                return Err(SketchError::Derived(self.point(derived).name.clone()));
+                let held = if remove == self.origin() { keep } else { remove };
+                self.refuse_held(held)?;
+                unreachable!("the origin is refused by the other point, every other held point by itself");
             }
             (false, true) => (remove, keep),
             (true, false) | (false, false) => (keep, remove),

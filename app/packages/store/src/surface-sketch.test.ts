@@ -38,6 +38,7 @@ function sketchWith(surface: Revived<SurfaceSketchView> | null): Revived<SketchV
     created: [],
     previewed: [],
     derivations: [],
+    patterns: [],
     canUndo: false,
     canRedo: false,
     revision: 0,

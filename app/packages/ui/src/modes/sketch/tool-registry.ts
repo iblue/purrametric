@@ -27,6 +27,7 @@ import {
   TRIM_TOOL,
 } from './editing-tools';
 import { MIRROR_TOOL } from './mirror-tool';
+import { patternTool } from './pattern-tool';
 import { instantiate, type SketchToolId, type ToolInstance } from './tools';
 
 /** The tools that create geometry, whose entities can be construction geometry. */
@@ -119,6 +120,10 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(CHAMFER_TOOL);
     case 'mirror':
       return instantiate(MIRROR_TOOL);
+    case 'linearPattern':
+      return instantiate(patternTool('linear'));
+    case 'circularPattern':
+      return instantiate(patternTool('circular'));
     case 'bridge':
       return instantiate(BRIDGE_TOOL);
   }

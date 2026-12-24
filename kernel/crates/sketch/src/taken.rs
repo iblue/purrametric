@@ -101,6 +101,11 @@ impl Sketch {
         let yields: Vec<(DerivationId, &Derived)> = ids.into_iter().zip(derived).collect();
         let relate = |had: &Name, now: &Name| had.relate(now, locator).relation;
         let (_, mut changed) = work.bring_up_to_date(&yields, &relate)?;
+        work.lay_out_steps(self);
+        if work.settle_patterns()? {
+            work.release_relations();
+            changed = true;
+        }
         changed |= work.settle_copies()?;
         let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
         let mut sketch = solved.sketch;
@@ -111,8 +116,8 @@ impl Sketch {
     }
 
     /// The sources of the derivation `id` after which, each alone, the objects are named that something of the sketch
-    /// uses: constraints, entities of the user or copies on other turns. For those that came into pieces since,
-    /// whoever derives says what they are as a whole ([`Derived::wholes`]).
+    /// uses: constraints, entities of the user, copies on other turns or patterns. For those that came into pieces
+    /// since, whoever derives says what they are as a whole ([`Derived::wholes`]).
     ///
     /// # Parameters
     /// - `id`: the derivation.
@@ -223,7 +228,7 @@ impl Sketch {
         let (name, derivations) = match object {
             SketchObject::Point(p) => (&self.point(p).name, &self.point(p).derivations),
             SketchObject::Entity(e) => (&self.entity(e).name, &self.entity(e).derivations),
-            SketchObject::Constraint(_) | SketchObject::Derivation(_) => return None,
+            SketchObject::Constraint(_) | SketchObject::Derivation(_) | SketchObject::Pattern(_) => return None,
         };
         let sources = TakenName::of(name).map(|had| had.sources);
         let takes_just_it = |d: &DerivationId| {
@@ -529,14 +534,16 @@ impl Sketch {
         derivations.iter().all(|&d| self.derivation(d).construction)
     }
 
-    /// True if a constraint, an entity of the user or a copy on another turn uses the point; what derivations build on
-    /// it does not count.
+    /// True if a constraint, an entity of the user, a copy on another turn or a pattern uses the point; what
+    /// derivations build on it does not count.
     ///
     /// # Cost
     /// O(entities + constraints + points).
     fn is_point_used_by_user(&self, p: SketchPointId) -> bool {
         !self.constraints_on_point(p).is_empty()
             || !self.copies_of_point(p).is_empty()
+            || self.is_center_of_pattern(p)
+            || self.is_repeated_point(p)
             || self
                 .entities_on_point(p)
                 .into_iter()
@@ -898,14 +905,15 @@ impl Sketch {
     }
 
     /// Puts the wholes the sketch asks for in their place, on the points of the pieces at their ends and on points of
-    /// their own (the middle and the centre of an arc).
+    /// their own (the middle and the centre of an arc). A pattern that repeats a whole repeats its pieces next to it.
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for a whole that is degenerate.
     fn put_wholes(&mut self, plan: &Plan<'_>, taken: &Taken, update: &mut Update) -> Result<(), SketchError> {
-        let Some(wholes) = plan.derived.wholes.as_deref().map(|wholes| &wholes.derived) else {
+        let Some(offered) = plan.derived.wholes.as_deref() else {
             return Ok(());
         };
+        let wholes = &offered.derived;
         let mut ids: Vec<Option<SketchPointId>> = wholes
             .points
             .iter()
@@ -932,6 +940,10 @@ impl Sketch {
             }
             self.set_geometry(entity, geometry);
             update.brought(entity, false);
+            let yielded = plan.derived.entities.iter().zip(&taken.entities);
+            let pieces = yielded.filter(|(e, _)| offered.pieces[at].contains(&e.key));
+            let pieces: Vec<EntityId> = pieces.map(|(_, &piece)| piece).collect();
+            self.repeat_pieces(entity, &pieces);
         }
         Ok(())
     }
@@ -1056,7 +1068,10 @@ impl Sketch {
                 let at = Place([self.point(p).position; 3]);
                 at.coincides(&image.place, LINEAR_RESOLUTION).then_some(p)
             }
-            SketchObject::Entity(_) | SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
+            SketchObject::Entity(_)
+            | SketchObject::Constraint(_)
+            | SketchObject::Derivation(_)
+            | SketchObject::Pattern(_) => None,
         })
     }
 
@@ -1069,7 +1084,10 @@ impl Sketch {
                 let there = place(&self.entity(e).geometry, at);
                 there.coincides(&image.place, LINEAR_RESOLUTION).then_some(e)
             }
-            SketchObject::Point(_) | SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
+            SketchObject::Point(_)
+            | SketchObject::Constraint(_)
+            | SketchObject::Derivation(_)
+            | SketchObject::Pattern(_) => None,
         })
     }
 

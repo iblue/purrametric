@@ -4,28 +4,20 @@
 use std::sync::Arc;
 
 use pm_geometry::{CubicEnds, CurveEval, Ellipse, Frame};
-use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_naming::{Name, Token};
 use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Vec3, sqrt};
 
 use crate::constraint::{Constraint, GeometricConstraint as G};
-use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef};
-use crate::entity::{
-    ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity,
-    InterpolatingSplineEntity, LineEntity, PointEntity,
-};
+use crate::entity::{EllipseEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 use crate::test_support::{
-    Nowhere, SOLVED, arc, circle, constrain, empty, entity, ground, line, named, point, sample_text, sketch_name,
+    Nowhere, SOLVED, arc, circle, empty, entities, entity, fix, ground, line, model, named, of_every_kind, point,
+    projected, sample_text, sketch_name, with_model,
 };
 use crate::text::TextEntity;
-
-/// Holds the point where it is.
-fn fix(s: &mut Sketch, p: SketchPointId) {
-    constrain(s, Constraint::Geometric(G::Fix { point: p }));
-}
 
 /// A construction line from (x0, y0) to (x1, y1), held at both ends: what is mirrored at.
 fn axis(s: &mut Sketch, (x0, y0): (f64, f64), (x1, y1): (f64, f64)) -> EntityId {
@@ -56,11 +48,6 @@ fn mirrored(s: &Sketch, sources: &[EntityId], line: EntityId) -> (Sketch, Sketch
         .edit(&[mirror(&before, sources, line)])
         .expect("the sources are mirrored");
     (before, after, created.remove(0))
-}
-
-/// The entities among `names`.
-fn entities(s: &Sketch, names: &[Name]) -> Vec<EntityId> {
-    names.iter().filter_map(|n| s.entity_id(n).ok()).collect()
 }
 
 /// The constraints among `names`.
@@ -103,66 +90,6 @@ fn assert_mirrored(s: &Sketch, source: EntityId, image: EntityId, tolerance: f64
 /// How close the places compared along a curve lie to each other at least: a two thousandth of the longest curve of the
 /// tests (90 mm), halved.
 const ALONG: f64 = 0.03;
-
-/// Every kind of entity its points define, right of the axis x = 0 and nowhere near it.
-fn of_every_kind(s: &mut Sketch) -> Vec<(&'static str, EntityId)> {
-    let mut made = Vec::new();
-    let p = point(s, 30.0, -30.0);
-    made.push(("point", entity(s, EntityGeometry::Point(PointEntity { point: p }))));
-    let (a, b) = (point(s, 5.0, 1.0), point(s, 25.0, 8.0));
-    made.push(("line", line(s, a, b)));
-    let c = point(s, 20.0, 30.0);
-    made.push(("circle", circle(s, c, 6.0)));
-    let half = 5.0 * sqrt(0.5);
-    let on_arc = [(40.0, 0.0), (45.0, 0.0), (40.0 + half, half), (40.0, 5.0)];
-    let [c, s0, m, e] = on_arc.map(|(x, y)| point(s, x, y));
-    made.push(("arc", arc(s, c, s0, m, e)));
-    let [center, major, minor] = [(50.0, 30.0), (58.0, 36.0), (47.0, 34.0)].map(|(x, y)| point(s, x, y));
-    let ellipse = EllipseEntity { center, major, minor };
-    made.push(("ellipse", entity(s, EntityGeometry::Ellipse(ellipse))));
-    let on_ellipse = [
-        (30.0, -10.0),
-        (40.0, -10.0),
-        (30.0, -5.0),
-        (40.0, -10.0),
-        (37.0, -6.429),
-        (30.0, -5.0),
-    ];
-    let [center, major, minor, start, mid, end] = on_ellipse.map(|(x, y)| point(s, x, y));
-    let elliptical = EllipticalArcEntity {
-        center,
-        major,
-        minor,
-        start,
-        mid,
-        end,
-    };
-    made.push((
-        "arc of an ellipse",
-        entity(s, EntityGeometry::EllipticalArc(elliptical)),
-    ));
-    let points = [(5.0, 40.0), (12.0, 48.0), (20.0, 41.0), (26.0, 47.0)].map(|(x, y)| point(s, x, y));
-    let handle = point(s, 7.0, 45.0);
-    let through = InterpolatingSplineEntity {
-        points: points.to_vec(),
-        ends: CubicEnds::Open([Some(handle), None]),
-        nodes: Some(vec![0.0, 0.3, 0.8, 1.0]),
-    };
-    let through = entity(s, EntityGeometry::InterpolatingSpline(through));
-    s.add_legs(through);
-    made.push(("spline through points", through));
-    let control = [(5.0, -40.0), (10.0, -52.0), (22.0, -50.0), (30.0, -38.0), (15.0, -35.0)];
-    let control = ControlPointSplineEntity {
-        points: control.map(|(x, y)| point(s, x, y)).to_vec(),
-        degree: 3,
-        closed: true,
-        knots: Some(vec![0.0, 0.15, 0.4, 0.6, 0.85, 1.0]),
-    };
-    let control = entity(s, EntityGeometry::ControlPointSpline(control));
-    s.add_legs(control);
-    made.push(("spline by control points", control));
-    made
-}
 
 #[test]
 fn every_kind_its_points_define_has_its_image_with_the_freedom_of_the_source_alone() {
@@ -372,8 +299,10 @@ fn what_lies_symmetric_about_the_axis_is_related_and_not_doubled() {
     // the ends of the axis itself and the middle of the arc need none.
     assert_eq!(held.len(), 4 + 3 + 1 + 2);
     assert!(!on(mid));
-    // Mirrored one by one it is the same.
-    for source in sources {
+    // Mirrored one by one it is the same; the axis itself has everything already.
+    let nothing = SketchError::AlreadyMirrored(before.entity(axis).name.clone());
+    assert_eq!(before.edit(&[mirror(&before, &[axis], axis)]).err(), Some(nothing));
+    for source in sources.into_iter().filter(|&source| source != axis) {
         let (_, one, names) = mirrored(&s, &[source], axis);
         assert_eq!(entities(&one, &names), Vec::new(), "{:?}", s.entity(source).name);
     }
@@ -413,9 +342,15 @@ fn mirrored_again_nothing_is_made_and_what_was_added_hangs_on_the_image_that_is_
     let c = point(&mut s, 30.0, 30.0);
     sources.push(circle(&mut s, c, 3.0));
     let (_, once, _) = mirrored(&s, &sources, axis);
-    let (_, twice, names) = mirrored(&once, &sources, axis);
-    assert_eq!(names, Vec::<Name>::new());
-    assert_eq!(once.content(), twice.content());
+    let nothing = SketchError::AlreadyMirrored(once.entity(axis).name.clone());
+    assert_eq!(once.edit(&[mirror(&once, &sources, axis)]).err(), Some(nothing.clone()));
+    // An entity that is its own image gets its relation, and has everything then.
+    let mut about = once.clone();
+    let on_axis = point(&mut about, 0.0, 50.0);
+    let round = circle(&mut about, on_axis, 4.0);
+    let (_, held, names) = mirrored(&about, &[round], axis);
+    assert_eq!((entities(&held, &names).len(), relations(&held, &names).len()), (0, 1));
+    assert_eq!(held.edit(&[mirror(&held, &[round], axis)]).err(), Some(nothing));
     // A line from a corner and one from the middle of the arc, mirrored alone.
     let mut more = once.clone();
     let far = point(&mut more, 33.0, -20.0);
@@ -469,43 +404,6 @@ fn an_oblique_axis_mirrors_as_well_and_another_axis_makes_another_image() {
     let (_, both, names) = mirrored(&after, &[source], upright);
     assert_eq!(entities(&both, &names).len(), 1);
     assert_eq!(both.entities().count(), after.entities().count() + 1);
-}
-
-/// The name of an object of the model.
-fn model(number: u32) -> Name {
-    Name::numbered(Some(Name::numbered(None, Token::Sketch, 9)), Token::Line, number)
-}
-
-/// What the projection of straight edges of the model from and to these places yields: a line each, on its two ends.
-fn projected(lines: &[(u32, Vec3, Vec3)]) -> Derived {
-    let mut derived = Derived::default();
-    for &(number, from, to) in lines {
-        let ends = [(Token::Start, from), (Token::End, to)]
-            .map(|(role, at)| derived.point(DerivedKey::new(role, vec![model(number)]), at));
-        let [start, end] = ends;
-        derived.entity(
-            DerivedKey::new(Token::Projected, vec![model(number)]),
-            EntityGeometry::Line(LineEntity { start, end }),
-        );
-    }
-    derived
-}
-
-/// A sketch with the straight edges of the model taken in by one derivation; the lines by their numbers from 1 on.
-fn with_model(lines: &[(u32, Vec3, Vec3)]) -> (Sketch, Vec<EntityId>) {
-    let (s, names) = empty()
-        .edit(&[SketchEdit::AddDerivation {
-            kind: DerivationKind::Convert,
-            sources: lines
-                .iter()
-                .map(|&(n, ..)| Reference::restore(EntityKind::Edge, model(n)))
-                .collect(),
-            construction: false,
-            derived: projected(lines),
-        }])
-        .expect("the edges are taken in");
-    let taken = entities(&s, &names[0]);
-    (s, taken)
 }
 
 #[test]

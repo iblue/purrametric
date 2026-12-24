@@ -72,6 +72,34 @@ fn a_line_is_mirrored_at_an_edge_of_the_model_as_previewed_and_saved() {
             .any(|i| near(i[0], expected[0]) && near(i[1], expected[1]));
         assert!(found, "{expected:?} among {images:?}");
     }
+    // Mirrored once more there is nothing to make: refused with the line, and undo takes back the mirror before.
+    let last = end.edges.last().expect("an edge").edge;
+    let again = SketchOp::Mirror {
+        entities: vec![SketchRef::Name { name: source }],
+        line: SketchRef::Name { name: last },
+    };
+    let (before, _) = sketch(ui.send(RequestBody::EndSketchPreview));
+    let error = ui.refused(RequestBody::EditSketch { ops: vec![again] });
+    let RequestError::Sketch { error } = error else {
+        panic!("an error of the sketch, got {error:?}");
+    };
+    let taken = before
+        .entities
+        .iter()
+        .find(|e| e.derivation.is_some())
+        .expect("the edge");
+    assert_eq!(
+        (error.code.as_str(), &error.objects[..]),
+        ("Sketch.AlreadyMirrored", &[taken.name][..])
+    );
+    let (undone, _) = sketch(ui.send(RequestBody::UndoSketch));
+    assert_eq!(undone.entities.len(), 1, "the source alone");
+    let (redone, _) = sketch(ui.send(RequestBody::RedoSketch));
+    assert_eq!(
+        (&redone.entities, &redone.constraints, redone.can_redo),
+        (&before.entities, &before.constraints, false),
+        "the refused mirror took no step"
+    );
     // Saved and opened, the image is there with its relations.
     part(ui.send(RequestBody::FinishSketch { quality: None }));
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {

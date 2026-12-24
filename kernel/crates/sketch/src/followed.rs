@@ -245,7 +245,10 @@ pub(crate) fn followed(
     bounds: (f64, f64),
 ) -> Option<GaussNewtonResult> {
     let dimension = system.dimension();
-    let own = sketch.entities().filter(|(_, e)| !e.is_taken() && e.copy.is_none());
+    // An entity of an instance has the size of its original.
+    let own = sketch
+        .entities()
+        .filter(|(_, e)| !e.is_taken() && e.copy.is_none() && e.instance.is_none());
     let sizes: Vec<(EntityId, Size)> = own
         .flat_map(|(id, e)| {
             Size::of(&e.geometry, id, system)
@@ -396,7 +399,12 @@ impl<'a> Carried<'a> {
         let mut unknowns = system.unknowns();
         let mut groups = Vec::new();
         for ids in hanging_together(sketch) {
-            let columns: Vec<usize> = ids.into_iter().map(|p| system.point_column(p)).collect();
+            // What follows an instance has no unknowns and moves with its original.
+            let ids = ids.into_iter().filter(|&p| system.has_unknowns(p));
+            let columns: Vec<usize> = ids.map(|p| system.point_column(p)).collect();
+            if columns.len() <= 1 {
+                continue;
+            }
             let at = |c: usize| Vec3::new(start[c], start[c + 1], if dimension == 3 { start[c + 2] } else { 0.0 });
             let sum = columns.iter().fold(Vec3::ZERO, |sum, &c| sum + at(c));
             let middle = sum * (1.0 / columns.len() as f64);
@@ -606,11 +614,12 @@ impl Turned {
 }
 
 /// The groups of points of the sketch that hang together by the entities on them, those of two points and more, each
-/// ascending, in the order of their first points.
+/// ascending, in the order of their first points. The step of a pattern joins none: it keeps its direction where the
+/// seed it starts at turns.
 ///
 /// # Cost
-/// O(entities · log points) lookups per step to the first point of a group, of which there are few as every group keeps
-/// its first point.
+/// O(entities · patterns), and O(entities · log points) lookups per step to the first point of a group, of which there
+/// are few as every group keeps its first point.
 fn hanging_together(sketch: &Sketch) -> Vec<Vec<SketchPointId>> {
     fn first_of(first: &BTreeMap<SketchPointId, SketchPointId>, mut point: SketchPointId) -> SketchPointId {
         while first[&point] != point {
@@ -619,7 +628,7 @@ fn hanging_together(sketch: &Sketch) -> Vec<Vec<SketchPointId>> {
         point
     }
     let mut first: BTreeMap<SketchPointId, SketchPointId> = sketch.points().map(|(id, _)| (id, id)).collect();
-    for (_, entity) in sketch.entities() {
+    for (_, entity) in sketch.entities().filter(|&(id, _)| !sketch.is_step(id)) {
         let points = entity.geometry.points();
         let mut firsts: Vec<SketchPointId> = points.iter().map(|&p| first_of(&first, p)).collect();
         firsts.sort();
@@ -638,7 +647,10 @@ fn hanging_together(sketch: &Sketch) -> Vec<Vec<SketchPointId>> {
 mod tests {
     use super::*;
     use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
-    use crate::test_support::{arc, constrain, empty, ground, line, point, sketch_name};
+    use crate::edit::SketchEdit;
+    use crate::entity::SketchPoint;
+    use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec, Steps};
+    use crate::test_support::{arc, constrain, empty, ground, line, named, point, sketch_name};
 
     #[test]
     fn a_quaternion_of_any_length_turns_a_place_and_its_derivatives_match_difference_quotients() {
@@ -817,6 +829,63 @@ mod tests {
         for degrees in [85.0, 90.0, 120.0, 179.0] {
             assert!((length(degrees) - 10.0).abs() < 0.02, "{degrees}: {}", length(degrees));
         }
+    }
+
+    #[test]
+    fn a_seed_that_is_followed_takes_its_instances_along() {
+        for is_held in [false, true] {
+            // A line at an angle of half a radian, repeated, then turned by more than a right angle; also with a line
+            // of the user on the last instance, whose point there has unknowns by it.
+            let (s, [a, b]) = turned(0.5);
+            let (free, _) = s.entities().next().expect("the free line");
+            let step = LinearStep {
+                along: None,
+                reverse: false,
+                distance: 40.0,
+            };
+            let repeat = SketchEdit::AddPattern {
+                seeds: vec![named(&s.entity(free).name)],
+                layout: PatternSpec::Linear {
+                    first: PatternDirection {
+                        step: StepSpec::New(step),
+                        spacing: Spacing::Step,
+                        count: 3,
+                    },
+                    second: None,
+                },
+                skipped: Vec::new(),
+            };
+            let (mut s, _) = s.edit(&[repeat]).expect("solves");
+            let of_last = |s: &Sketch, of: SketchPointId| {
+                let steps = Steps::to((3, 1));
+                let is_it = |p: &SketchPoint| p.instance.is_some_and(|i| i.of == of && i.steps == steps);
+                s.points().find(|(_, p)| is_it(p)).expect("a point of the last").0
+            };
+            if is_held {
+                let (start, end) = (of_last(&s, b), point(&mut s, 200.0, 90.0));
+                line(&mut s, start, end);
+            }
+            let (_, angle) = s
+                .constraints()
+                .find(|(_, c)| is_angle(&c.constraint))
+                .expect("the angle");
+            let at = |s: &Sketch, p: SketchPointId| s.point(p).position;
+            let length = at(&s, a).dist(at(&s, b));
+            for degrees in [130.0_f64, 170.0] {
+                let solved = s.set_value(&angle.name, degrees.to_radians()).expect("solves");
+                let left = at(&solved, a).dist(at(&solved, b));
+                assert!(
+                    (left - length).abs() < 0.05,
+                    "{left} of {length} are left at {degrees}, held: {is_held}"
+                );
+                let way = at(&solved, of_last(&solved, b)) - at(&solved, b);
+                assert!((way - Vec3::X * 80.0).length() < 1e-6, "{way:?} at {degrees}");
+            }
+        }
+    }
+
+    fn is_angle(constraint: &Constraint<SketchPointId, EntityId>) -> bool {
+        matches!(constraint, Constraint::Value(V::Angle { .. }))
     }
 
     /// What [`followed`] finds where the direct solve of `s` ends, the solution of that solve if there is one.
