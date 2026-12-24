@@ -1012,13 +1012,15 @@ impl Sketch {
     }
 
     /// Lets the ends of curves go on with them (see the module): a point something of the user uses that goes on in
-    /// nothing any derivation yields, the end of a curve that goes on, goes on in the end that curve has there now.
+    /// nothing any derivation yields, the end of a curve that goes on, goes on in the end that curve has there now, by
+    /// every derivation it belongs to that yields that end.
     ///
     /// # Returns
     /// The positions in `plans` of those in which a point goes on by it.
     ///
     /// # Cost
-    /// O(points · derivations) to find the points left, and O(entities + constraints + points) for each of them.
+    /// O(points · derivations) to find the points left, and O(entities + constraints + points) and the points of the
+    /// derivations it belongs to for each of them.
     fn ends_go_on(&self, plans: &mut [Plan<'_>]) -> BTreeSet<usize> {
         let planned: BTreeSet<DerivationId> = plans.iter().map(|plan| plan.id).collect();
         let mut changed = BTreeSet::new();
@@ -1034,11 +1036,23 @@ impl Sketch {
                 let Some(at) = self.end_now(&plans[n], point) else {
                     continue;
                 };
-                match plans[n].point_of[at] {
-                    None => plans[n].point_of[at] = Some(point),
-                    Some(_) => plans[n].points_with.push((point, at)),
+                let (key, place) = (&plans[n].derived.points[at].key, plans[n].points_now[at].place);
+                for (m, plan) in plans.iter_mut().enumerate() {
+                    let is_end = |j: &usize| {
+                        let is_named_so = plan.derived.points[*j].key.is_of(key.role, &key.sources);
+                        is_named_so && plan.points_now[*j].place.coincides(&place, LINEAR_RESOLUTION)
+                    };
+                    let there = match plan.had_points.contains(&point) {
+                        true => (0..plan.points_now.len()).find(is_end),
+                        false => None,
+                    };
+                    let Some(there) = there else { continue };
+                    match plan.point_of[there] {
+                        None => plan.point_of[there] = Some(point),
+                        Some(_) => plan.points_with.push((point, there)),
+                    }
+                    changed.insert(m);
                 }
-                changed.insert(n);
             }
         }
         changed

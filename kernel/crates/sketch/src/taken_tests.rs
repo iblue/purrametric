@@ -743,6 +743,48 @@ fn two_curves_that_became_one_both_go_on() {
 /// A line of the user's from the vertex of the front edge at the slot, which goes: the vertex is the end of a piece,
 /// and goes on in the end of the whole edge, where the sketch has a vertex already. That is so at every regeneration.
 #[test]
+fn an_end_goes_on_in_one_point_for_everything_that_yields_the_edge() {
+    // The edge taken alone and with a face, and a line of the user from its end.
+    let (name, a, b, derived) = front();
+    let (s, c) = build(&[
+        convert(EntityKind::Face, &face(2), false, derived.clone()),
+        convert(EntityKind::Edge, &name, true, derived.clone()),
+        SketchEdit::AddPoint {
+            position: Vec3::new(44.0, 9.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(0, FIRST_YIELDED + 2),
+                end: created(2, 0),
+            }),
+            construction: false,
+        },
+    ]);
+    assert_eq!(points(&s), 3, "two ends and the point of the user");
+    let ends = |s: &Sketch, of: &Name| {
+        let line = s.named_geometry(s.entity_id(of).expect("the line"));
+        (line.line().start.clone(), line.line().end.clone())
+    };
+    // The corner at the end is cut off, and comes back.
+    let cut = projected_line(&name, (&a, x(0.0)), (&corner(5), x(38.0)));
+    let mut now = s;
+    for (yielded, vertex, at) in [(&cut, corner(5), 38.0), (&cut, corner(5), 38.0), (&derived, b, 40.0)] {
+        now = now
+            .with_derived(&[yielded.clone(), yielded.clone()], &Nowhere)
+            .expect("solves");
+        assert_eq!(points(&now), 3, "one point of the end");
+        let (start, _) = ends(&now, &c[3][0]);
+        assert_eq!(start, ends(&now, &c[0][FIRST_YIELDED]).1, "the end of the edge");
+        assert!(position(&now, &start).coincides(x(at), SOLVED));
+        assert!(
+            start.to_text().ends_with(&format!("Projected({})", vertex.to_text())),
+            "{}",
+            start.to_text()
+        );
+    }
+}
+
+#[test]
 fn an_end_that_goes_on_in_another_vertex_does_so_at_every_regeneration() {
     let mut pieces = slotted(false);
     pieces.wholes = None;
