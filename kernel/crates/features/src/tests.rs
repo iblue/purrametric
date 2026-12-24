@@ -1593,6 +1593,48 @@ fn has_middle(middles: &[Vec3], x: f64, y: f64) -> bool {
 }
 
 #[test]
+fn the_offset_of_two_regions_goes_away_from_the_region_of_each_edge() {
+    // Two rectangles side by side, 4 by 6 each, with the line between them at x = 4.
+    let mut edits = rectangle(0.0, 0.0, 8.0, 6.0);
+    let first = edits.len();
+    for y in [0.0, 6.0] {
+        edits.push(SketchEdit::AddPoint {
+            position: Vec3::new(4.0, y, 0.0),
+        });
+    }
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(first),
+            end: created(first + 1),
+        }),
+        construction: false,
+    });
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let at = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let state = part.state_after(at).expect("computed");
+    let regions = &state.sketches().last().expect("a sketch").regions;
+    assert_eq!(regions.len(), 2);
+    let left = usize::from(regions[0].bounding_box.min.x > 1.0);
+    for (order, between) in [([left, 1 - left], 5.0), ([1 - left, left], 3.0)] {
+        let sources = order.map(|region| region_reference(&part, at, region)).to_vec();
+        let middles = middles_of_offset(&mut part, PlaneChoice::Base(BasePlane::Top), sources);
+        // The outline outward, and the line between them away from the region taken first.
+        for (x, y) in [
+            (2.0, -1.0),
+            (6.0, -1.0),
+            (2.0, 7.0),
+            (6.0, 7.0),
+            (-1.0, 3.0),
+            (9.0, 3.0),
+            (between, 3.0),
+        ] {
+            assert!(has_middle(&middles, x, y), "({x}, {y}) of {order:?}: {middles:?}");
+        }
+        assert_eq!(middles.len(), 7);
+    }
+}
+
+#[test]
 fn a_face_seen_edge_on_does_not_decide_the_side_of_an_offset() {
     // The side of the block along x, which Top sees edge-on, and its lid, in either order: their common edge goes away
     // from the lid.
