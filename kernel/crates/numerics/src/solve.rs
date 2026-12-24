@@ -1104,7 +1104,9 @@ impl GaussNewton {
     /// r(x) = (1 − λ) · r₀ for shares λ that grow from 0 to 1, each from the solution of the share before it with the
     /// steps of minimal weighted norm of the restoring phase of [`GaussNewton::solve`]. A part begins as
     /// [`GN_PART`]; one that is not restored to `target` within [`GN_PART_STEPS`] steps is halved, down to
-    /// [`GN_LEAST_PART`], and doubled again after one that is.
+    /// [`GN_LEAST_PART`], and doubled again after one that is. The last part may end up to `accepted`; from there the
+    /// restoring goes on as in [`GaussNewton::solve`]: where equations depend on each other at the solution, or meet it
+    /// as a double root, the steps come closer by a share of the residual only, and more of them are needed.
     ///
     /// Where the solution lies far from the start, the direct steps of [`GaussNewton::solve`] linearize the equations
     /// where they are far from linear, and end where no step improves the residuals although there is a solution, or in
@@ -1125,7 +1127,8 @@ impl GaussNewton {
     ///
     /// # Cost
     /// 1 / [`GN_PART`] parts of a few steps each, as those of [`GaussNewton::solve`], where every part succeeds; at
-    /// most that many times 1 / [`GN_LEAST_PART`] parts where they have to be small.
+    /// most that many times 1 / [`GN_LEAST_PART`] parts where they have to be small. Up to [`GN_MAX_STEPS`] steps more
+    /// where the last part ends above `target`.
     ///
     /// # Examples
     /// ```
@@ -1197,6 +1200,9 @@ impl GaussNewton {
                     return Err(SolveError::NotConverged);
                 }
             }
+        }
+        if current.norm >= target {
+            current = restore(&mut residuals, current.x, &inverse_weights, target, Budget::FULL)?;
         }
         Ok(GaussNewtonResult {
             x: current.x,
@@ -2547,6 +2553,21 @@ mod tests {
             GaussNewton::follow(contradiction, &start, &start, &one, 1e-8, 1e-7).err(),
             Some(SolveError::NotConverged)
         );
+    }
+
+    #[test]
+    fn a_way_to_a_double_root_ends_at_the_target_and_not_where_it_is_accepted() {
+        // x² = 0 from x = 1: every step halves x, so that a part ends within what is accepted before it is solved.
+        let parabola = |x: &Vector| {
+            (
+                Vector::from_values(vec![x[0] * x[0]]),
+                Matrix::from_rows(1, 1, vec![2.0 * x[0]]),
+            )
+        };
+        let one = Vector::from_values(vec![1.0]);
+        let found = GaussNewton::follow(parabola, &one, &one, &one, 1e-8, 1e-6).expect("a way");
+        assert!(found.residual < 1e-8, "{}", found.residual);
+        assert!(found.x[0].abs() < 1e-4, "{}", found.x[0]);
     }
 
     #[test]
