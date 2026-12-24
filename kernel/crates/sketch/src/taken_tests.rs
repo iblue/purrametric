@@ -5,8 +5,10 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line};
-use pm_naming::{EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, Reference, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_naming::{
+    EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameBody, Reference, SplitGroup, Token,
+};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3};
 
 use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
 use crate::derivation::{DerivationKind, Derived, DerivedKey, OffsetSides, Wholes};
@@ -42,6 +44,18 @@ fn piece(of: u32, number: u32) -> Name {
 
 fn edge(a: Name, b: Name) -> Name {
     Name::edge(vec![a, b])
+}
+
+/// Face 1 as the first of two of its name, told from the other by where they lay: `at` along x and 5 beside that.
+fn first_of_two(at: f64) -> Name {
+    let member = |x: f64| Box3::new(Vec3::new(at + x, 0.0, 0.0), Vec3::new(at + x + 1.0, 1.0, 1.0));
+    let alike = vec![Evidence::Around(Vec::new()); 2];
+    let group = Arc::new(SplitGroup::ranked(alike, vec![member(0.0), member(5.0)]));
+    let cut = Name::numbered(None, Token::Extrude, 2);
+    Name::linked(
+        face(1),
+        Link::new(LinkKind::Twin, cut, group.keys()[0].clone(), Some(group)),
+    )
 }
 
 /// Vertex `number` of the model.
@@ -290,6 +304,34 @@ fn an_object_goes_on_under_the_names_its_source_has_now() {
         Some(SketchError::Lost(vec![line]))
     );
     let _ = name;
+}
+
+#[test]
+fn an_object_keeps_its_name_with_the_evidence_its_source_has_now() {
+    let (a, b) = (corner(1), corner(2));
+    let of = |at: f64| edge(first_of_two(at), face(2));
+    let yielded = |at: f64| projected_line(&of(at), (&a, x(at)), (&b, x(at + 1.0)));
+    let edges = convert(EntityKind::Edge, &of(0.0), false, yielded(0.0));
+    let (s, made) = build(&[edges]);
+    let line = &made[0][1];
+    let evidence = |s: &Sketch| {
+        let name = &s.entity(s.entity_id(line).expect("the same name")).name;
+        [0.0, 3.0].map(|at| match name.body() {
+            NameBody::Created { sources, .. } => sources[0].tells_the_same_as(&of(at)),
+            _ => panic!("the name of a line taken from an edge"),
+        })
+    };
+    assert_eq!(evidence(&s), [true, false]);
+    let now = s
+        .with_derived(&[yielded(3.0)], &Nowhere)
+        .expect("the edge is still there");
+    assert_eq!(evidence(&now), [false, true]);
+    // The stored sketch takes the evidence over where the caller says so, once.
+    assert!(s.refreshed(&now, |_, _| false).is_none());
+    let refreshed = s.refreshed(&now, |_, _| true).expect("other evidence");
+    assert_eq!(evidence(&refreshed), [false, true]);
+    assert_eq!(position(&refreshed, &made[0][2]), position(&s, &made[0][2]));
+    assert!(refreshed.refreshed(&now, |_, _| true).is_none());
 }
 
 #[test]

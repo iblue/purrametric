@@ -664,6 +664,45 @@ impl Name {
         self.same_node(other) || self.links_within() == other.links_within()
     }
 
+    /// Whether the name tells the same as `other`: it is equal to it, and its links, with those of the names it is made
+    /// of, hold the same evidence of their groups ([`Link::group`]), which `==` leaves out. An equal name that does not
+    /// was made in another state of the model, where the members of the groups lay elsewhere, and may be related to a
+    /// third name otherwise ([`Name::relate`]).
+    ///
+    /// # Parameters
+    /// - `other`: the name compared.
+    ///
+    /// # Returns
+    /// True if either may take the place of the other in every use.
+    ///
+    /// # Cost
+    /// O(nodes of both names + members of the groups) comparisons; at once for the same node.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_naming::{Evidence, Link, LinkKind, Name, SplitGroup, Token};
+    /// use pm_numerics::{Box3, Vec3};
+    ///
+    /// let extrude = Name::numbered(None, Token::Extrude, 1);
+    /// let end = Name::created(extrude.clone(), Token::End, vec![]);
+    /// // The first of two alike, which lie `from` along x.
+    /// let first = |from: f64| {
+    ///     let at = |x: f64| Box3::new(Vec3::new(from + x, 0.0, 0.0), Vec3::new(from + x + 1.0, 1.0, 1.0));
+    ///     let group = SplitGroup::ranked(vec![Evidence::Around(vec![]); 2], vec![at(0.0), at(5.0)]);
+    ///     let key = group.keys()[0].clone();
+    ///     Name::linked(end.clone(), Link::new(LinkKind::Twin, extrude.clone(), key, Some(Arc::new(group))))
+    /// };
+    /// assert!(first(0.0).tells_the_same_as(&first(0.0)));
+    /// // Equal, but made where both lay elsewhere.
+    /// assert_eq!(first(0.0), first(20.0));
+    /// assert!(!first(0.0).tells_the_same_as(&first(20.0)));
+    /// ```
+    pub fn tells_the_same_as(&self, other: &Name) -> bool {
+        self.same_node(other) || (self.hash() == other.hash() && order::tell_the_same(self, other))
+    }
+
     /// The kind and the feature of every link of the name and of the names it is made of, sorted.
     fn links_within(&self) -> Vec<(LinkKind, Name)> {
         let mut links = Vec::new();

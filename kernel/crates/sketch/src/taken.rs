@@ -375,6 +375,7 @@ impl Sketch {
     /// This sketch with the objects of its derivations named as `solved` names them, the same sketch after a
     /// regeneration, where `is_refreshed` says that the new name may take the place of the old one; as the references
     /// of a feature are refreshed, so that the names the sketch knows stay close to the model over many small changes.
+    /// An equal name takes the place as well where it holds other evidence ([`Name::tells_the_same_as`]).
     ///
     /// # Parameters
     /// - `solved`: this sketch brought up to date ([`Sketch::with_derived`]), whose objects have the same IDs.
@@ -384,7 +385,7 @@ impl Sketch {
     /// The sketch with the new names; none if every name stays.
     ///
     /// # Cost
-    /// O(points + entities); a clone of the sketch where a name changes.
+    /// O(points + entities + nodes of their names); a clone of the sketch where a name changes.
     pub fn refreshed(&self, solved: &Sketch, is_refreshed: impl Fn(&Name, &Name) -> bool) -> Option<Sketch> {
         let points = self.points().filter(|(_, p)| p.is_taken()).filter_map(|(id, p)| {
             let now = solved.try_point(id).filter(|now| now.is_taken())?;
@@ -396,7 +397,11 @@ impl Sketch {
         });
         let mut names: Vec<(SketchObject, Name)> = Vec::new();
         for (object, had, now) in points.chain(entities) {
-            if had != now && self.object(now).is_err() && is_refreshed(had, now) {
+            let is_other = match had == now {
+                true => !had.tells_the_same_as(now),
+                false => self.object(now).is_err(),
+            };
+            if is_other && is_refreshed(had, now) {
                 names.push((object, now.clone()));
             }
         }
@@ -1195,7 +1200,8 @@ impl Sketch {
     /// Names every object of a derivation that goes on under another name of its source after the source as it is
     /// called now: by the derivation that took it first, with the rank of what is yielded, or the next one that is
     /// free. A point that goes on with another in one is named after that one's source as well, by which it is found
-    /// again. What gets another name is noted in `update` with the one it had.
+    /// again. What gets another name is noted in `update` with the one it had. An object whose source is called as
+    /// before keeps its name, with the evidence the source has now.
     fn follow(&mut self, plan: &Plan<'_>, update: &mut Update) {
         let itself = plan.point_of.iter().enumerate().filter_map(|(at, &p)| Some((p?, at)));
         let points = itself.chain(plan.points_with.iter().copied()).map(|(p, at)| {
@@ -1208,11 +1214,17 @@ impl Sketch {
         let entities = plan.entity_of.iter().zip(&plan.derived.entities);
         let entities =
             entities.filter_map(|(e, now)| e.map(|e| (SketchObject::Entity(e), &self.entity(e).name, &now.key)));
+        let mut names: Vec<(SketchObject, Name)> = Vec::new();
         let mut leaving: BTreeSet<Name> = BTreeSet::new();
         let mut moved: Vec<(SketchObject, Name, u32)> = Vec::new();
         for (object, name, key) in points.chain(entities) {
             let had = TakenName::of(name).expect("an object goes on by its name");
-            if key.is_of(had.role, &had.sources) {
+            if let Some(sources) = key.sources_of(had.role, &had.sources) {
+                let mut then_and_now = had.sources.iter().zip(sources);
+                if !then_and_now.all(|(then, now)| then.tells_the_same_as(now)) {
+                    let stem = Name::created(had.creator, had.role, sources.to_vec());
+                    names.push((object, ranked_name(stem, self.name(), had.rank)));
+                }
                 continue;
             }
             leaving.insert(name.clone());
@@ -1221,7 +1233,6 @@ impl Sketch {
             moved.push((object, stem, key.rank));
         }
         let mut given: BTreeSet<Name> = BTreeSet::new();
-        let mut names = Vec::with_capacity(moved.len());
         for (object, stem, rank) in moved {
             let is_free = |name: &Name| !given.contains(name) && (leaving.contains(name) || self.object(name).is_err());
             let name = free_name(&stem, self.name(), rank, is_free);

@@ -397,7 +397,15 @@ impl DerivedKey {
     /// Whether the object may go by a name of the role `role` from `sources`, whatever its rank: after its own sources
     /// or further ones.
     pub(crate) fn is_of(&self, role: Token, sources: &[Name]) -> bool {
-        self.role == role && (self.sources == sources || self.also.iter().any(|alias| alias.sources == sources))
+        self.sources_of(role, sources).is_some()
+    }
+
+    /// The sources equal to `sources` that the object may go by in the role `role` ([`DerivedKey::is_of`]), as this key
+    /// has them: with the evidence of the state it was yielded from ([`Name::tells_the_same_as`]).
+    pub(crate) fn sources_of(&self, role: Token, sources: &[Name]) -> Option<&[Name]> {
+        let mut own = std::iter::once(&self.sources).chain(self.also.iter().map(|alias| &alias.sources));
+        let equal = own.find(|own| *own == sources).map(Vec::as_slice);
+        equal.filter(|_| self.role == role)
     }
 
     /// The key of the object in the role `role` from the same sources with the same ranks: e.g. the centre of the arc
