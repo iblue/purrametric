@@ -45,7 +45,7 @@ use pm_numerics::{Vec2, Vec3, equal_exact, sin_cos};
 
 use crate::constraint::{Constraint, ValueConstraint};
 use crate::curve::beyond_resolution;
-use crate::entity::EntityGeometry;
+use crate::entity::{ArcEntity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, PatternId, SketchObject, SketchPointId};
 use crate::quantity::{angle_between, arc_counterclockwise, opening};
@@ -664,10 +664,12 @@ impl Sketch {
     /// The motion from the seed of a pattern to the instance `steps` away, by the points it follows from.
     ///
     /// # Parameters
-    /// - `signs`: the sketch before the change that is made, whose positions say in which sense the arc of a step runs,
-    ///   as they do for every sign of a solve ([`crate::system`]); an arc it does not have is taken as it stands here.
-    ///   In a change the points of the step may be moved one after the other, and the sense they have between is
-    ///   none of the step. This sketch itself where nothing changes.
+    /// - `signs`: the sketch that says in which sense the arc of a step runs: in a change that of
+    ///   [`Sketch::signs_since`], as the points of the step may be moved one after the other, and the sense they have
+    ///   between is none of the step; this sketch itself where nothing changes.
+    ///
+    /// # Preconditions
+    /// `signs` has the points of the step.
     pub(crate) fn instance_motion(
         &self,
         pattern: &SketchPattern,
@@ -693,13 +695,12 @@ impl Sketch {
                 ..
             } => {
                 let arc = self.entity(turn.step).geometry.arc();
-                let [_, start, mid, end] = self.arc_as_in(turn.step, signs);
                 InstanceMotion::Turn {
                     center: arc.center,
                     start: arc.start,
                     end: arc.end,
                     times: times(steps.first, turn.spacing, *count),
-                    sense: match arc_counterclockwise(start, mid, end) {
+                    sense: match signs.runs_counterclockwise(arc) {
                         true => 1.0,
                         false => -1.0,
                     },
@@ -720,16 +721,35 @@ impl Sketch {
         }
     }
 
-    /// The centre, the start, the middle and the end of an arc in the plane where it lies in `signs`, on the points it
-    /// has there: a change can give it another end, e.g. where the instance it started at is gone. As it stands here
-    /// where `signs` has no such arc.
+    /// Whether the arc through these points runs counterclockwise as they lie here ([`arc_counterclockwise`]).
     ///
     /// # Preconditions
-    /// The entity is an arc of this sketch.
-    pub(crate) fn arc_as_in(&self, arc: EntityId, signs: &Sketch) -> [Vec2; 4] {
-        let there = if signs.has_entity(arc) { signs } else { self };
-        let arc = there.entity(arc).geometry.arc();
-        [arc.center, arc.start, arc.mid, arc.end].map(|p| there.point(p).position.xy())
+    /// The sketch has its points.
+    pub(crate) fn runs_counterclockwise(&self, arc: &ArcEntity<SketchPointId>) -> bool {
+        let [start, mid, end] = [arc.start, arc.mid, arc.end].map(|p| self.point(p).position.xy());
+        arc_counterclockwise(start, mid, end)
+    }
+
+    /// This sketch, as it goes into the solve of a change, with the points of the steps about a centre where `before`
+    /// has them: the places the sense of a step is taken from, the same the equations take their signs from
+    /// ([`crate::system`]). A point `before` does not have, e.g. the new end of an arc whose old one was removed, is
+    /// where the solve starts with it.
+    ///
+    /// # Cost
+    /// O(patterns), and a copy of the sketch, which shares what does not change.
+    pub(crate) fn signs_since(&self, before: &Sketch) -> Sketch {
+        let mut signs = self.clone();
+        for (_, pattern) in self.patterns() {
+            let PatternLayout::Circular { turn: Some(turn), .. } = &pattern.layout else {
+                continue;
+            };
+            for point in self.entity(turn.step).geometry.points() {
+                if let Some(was) = before.try_point(point) {
+                    signs.set_position(point, was.position);
+                }
+            }
+        }
+        signs
     }
 
     /// The motion that holds a point of an instance at its original; none for every other point.

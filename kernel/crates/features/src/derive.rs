@@ -1803,7 +1803,8 @@ impl State {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_) => {}
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_) => {}
         }
         let [center, mid] = [Token::Center, Token::Mid].map(|role| entity_point_key(sketch, e, role, target));
         let Some(c) = sketch.entity_curve(e).ok().flatten() else {

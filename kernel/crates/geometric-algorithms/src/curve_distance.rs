@@ -2399,6 +2399,84 @@ mod tests {
         }
     }
 
+    /// Asserts that the points of `curve` over [0, 1] are their own feet, and that no place of the curve lies nearer to
+    /// points beside it than their feet.
+    fn assert_feet_are_nearest(curve: &Curve, what: &str) {
+        // The target of Newton is that of the speed where it starts, which may be some times the speed at the foot.
+        let tol = 10.0 * PROJECTION_TARGET;
+        let count = 4000;
+        let places: Vec<Vec3> = (0..=count)
+            .map(|k| curve.eval(f64::from(k) / f64::from(count)))
+            .collect();
+        for k in 0..=200 {
+            let t = f64::from(k) / 200.0;
+            let on = curve.eval(t);
+            let (foot, distance) = project(curve, on, 0.0, 1.0);
+            assert!(distance <= tol, "{what}, {t}: {foot} at {distance}");
+            assert!(curve.eval(foot).dist(on) <= tol, "{what}, {t}: {foot}");
+            for aside in [frame().x() * 0.4, frame().y() * -0.3, frame().z() * 2.0] {
+                let (_, distance) = project(curve, on + aside, 0.0, 1.0);
+                let least = places.iter().map(|p| p.dist(on + aside)).fold(f64::INFINITY, f64::min);
+                assert!(
+                    distance <= least + NEARER_FOOT_MARGIN,
+                    "{what}, {t}: {distance} against {least}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_of_a_conic_is_its_own_foot() {
+        // From nearly the chord, over one with a hook at its end narrower than the way between two start values, to
+        // nearly the two legs, which the curve runs along within a few hundredths of its range.
+        let triangles = [
+            [(3.0, 1.0), (12.0, -9.0), (13.0, 4.0)],
+            [(0.0, 0.0), (60.0, 4.0), (10.0, 0.0)],
+            [(0.0, 0.0), (40.0, 0.05), (100.0, 0.0)],
+        ];
+        for triangle in triangles {
+            let [start, apex, end] = triangle.map(|(a, b)| frame().global(Vec3::new(a, b, 0.0)));
+            for weight in [0.02, 0.7, 1.0, 4.0, 49.0, 999.0] {
+                let conic = NurbsCurve::conic(start, apex, end, weight).expect("regular");
+                assert_feet_are_nearest(&Curve::Nurbs(Arc::new(conic)), &format!("{triangle:?} {weight}"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_conic_has_every_foot_and_no_farthest_place_among_its_feet() {
+        // A slender parabola seen from beside its axis: a foot on each of its two legs, close together, and the vertex
+        // between them no foot, as the point lies beyond its centre of curvature.
+        let at = |a: f64, b: f64| frame().global(Vec3::new(a, b, 0.0));
+        let conic = NurbsCurve::conic(at(0.0, 0.0), at(60.0, 0.5), at(0.0, 1.0), 1.0).expect("regular");
+        let conic = Curve::Nurbs(Arc::new(conic));
+        let point = at(29.0, 0.501);
+        let feet = PreparedCurve::new(&conic, 0.0, 1.0).feet(point);
+        for (t, d) in &feet {
+            let near = [t - 1e-4, t + 1e-4].map(|t| conic.eval(t).dist(point));
+            assert!(near.iter().all(|n| n >= d), "{t} {d} {near:?}");
+        }
+        let sides = [0.0, 0.5].map(|lo| feet.iter().any(|&(t, _)| lo < t && t < lo + 0.5));
+        assert_eq!(sides, [true, true], "{feet:?}");
+        // Seen from the centre of a circle every place is as near.
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let arc = NurbsCurve::conic(at(2.0, 0.0), at(2.0, 2.0), at(0.0, 2.0), w).expect("regular");
+        let (_, distance) = project(&Curve::Nurbs(Arc::new(arc)), at(0.0, 0.0), 0.0, 1.0);
+        assert!((distance - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_point_of_a_rational_cubic_with_large_weights_is_its_own_foot() {
+        let points =
+            [(3.0, 1.0), (12.0, -9.0), (20.0, 2.0), (13.0, 8.0)].map(|(a, b)| frame().global(Vec3::new(a, b, 0.0)));
+        for weight in [0.05, 1.0, 9.0, 49.0, 499.0] {
+            let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots");
+            let weights = vec![1.0, weight, weight, 1.0];
+            let cubic = NurbsCurve::new(Arc::new(knots), points.to_vec(), weights).expect("regular");
+            assert_feet_are_nearest(&Curve::Nurbs(Arc::new(cubic)), &format!("a cubic of {weight}"));
+        }
+    }
+
     #[test]
     fn newton_from_known_derivatives_finds_the_foot_with_the_derivatives_there() {
         // The foot of points around a wave and an ellipse, from start values near and far: that of `newton_foot`, with

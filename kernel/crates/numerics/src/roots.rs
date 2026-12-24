@@ -10,8 +10,8 @@ use pm_trace::{Counter, Trace};
 
 use crate::accuracy::{PARAMETER_RESOLUTION, parameter_resolution_at, same_parameter};
 use crate::bernstein::{
-    BERNSTEIN_CAPACITY, bernstein_elevate, bernstein_product, bernstein_split_left, bernstein_split_right,
-    bernstein_value_and_slope, power_to_bernstein,
+    BERNSTEIN_CAPACITY, InnerProductSpace, bernstein_elevate, bernstein_pair_weight, bernstein_product,
+    bernstein_split_left, bernstein_split_right, bernstein_value_and_slope, power_to_bernstein,
 };
 use crate::compare::{Comparison, compare_exact, compare_with_tolerance};
 use crate::linalg::max_abs;
@@ -462,6 +462,76 @@ impl Polynomial {
         self.b
     }
 
+    /// The slope of the distance of `q` from a rational curve along it, up to positive factors, as a polynomial of its
+    /// parameter over [0, 1]: its sign changes ([`Polynomial::sign_changes`]) are the places where the distance turns,
+    /// the feet of `q` where it changes from negative to positive and the farthest places where from positive to
+    /// negative.
+    ///
+    /// With H the polynomial of the homogeneous control points and D that of the weights the curve is H / D, seen from
+    /// `q` it is X / D with X = H − D q, and half the derivative of (X / D)² is X · (X′ D − X D′) / D³. The numerator
+    /// is the polynomial returned, divided by the degree of the curve. Where a weight is negative and D with it, D³
+    /// turns the sign, but no place where the distance turns.
+    ///
+    /// # Parameters
+    /// - `points`: the homogeneous control points wᵢ Pᵢ of the curve.
+    /// - `weights`: their weights wᵢ, all 1 for a polynomial curve.
+    /// - `q`: the point.
+    ///
+    /// # Returns
+    /// The polynomial of the degree 3p − 1 for a curve of the degree p. It is zero ([`Polynomial::is_zero`]) where
+    /// every place is as far from `q`.
+    ///
+    /// # Preconditions
+    /// As many weights as points, at least two, 3p ≤ [`BERNSTEIN_CAPACITY`].
+    ///
+    /// # Cost
+    /// O(p²), one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Polynomial, Vec2};
+    ///
+    /// // The parabola from (−1, 1) over (0, −1) to (1, 1), y = x²: seen from (0, 1) its two feet lie at x = ∓√0.5 and
+    /// // the farthest place between them in its vertex.
+    /// let parabola = [Vec2::new(-1.0, 1.0), Vec2::new(0.0, -1.0), Vec2::new(1.0, 1.0)];
+    /// let turns = Polynomial::distance_slope(&parabola, &[1.0; 3], Vec2::new(0.0, 1.0)).sign_changes();
+    /// assert_eq!(turns.len(), 3);
+    /// for (t, x) in turns.into_iter().zip([-(0.5_f64.sqrt()), 0.0, 0.5_f64.sqrt()]) {
+    ///     assert!((2.0 * t - 1.0 - x).abs() < 1e-12);
+    /// }
+    /// ```
+    pub fn distance_slope<P: InnerProductSpace>(points: &[P], weights: &[f64], q: P) -> Polynomial {
+        let count = points.len();
+        assert!(
+            count == weights.len() && count >= 2 && 3 * (count - 1) <= BERNSTEIN_CAPACITY,
+            "the distance from a rational curve needs a weight per control point and at least two of them, got {count} \
+             points and {} weights",
+            weights.len()
+        );
+        let p = count - 1;
+        let x = |i: usize| points[i] - q * weights[i];
+        // X′ D − X D′ over the degree p, of the degree 2p − 1.
+        let mut along = [P::ZERO; BERNSTEIN_CAPACITY];
+        for i in 0..p {
+            let (by_x, by_d) = (x(i + 1) - x(i), weights[i + 1] - weights[i]);
+            for j in 0..=p {
+                let share = bernstein_pair_weight((p - 1, i), (p, j));
+                along[i + j] = along[i + j] + (by_x * weights[j] - x(j) * by_d) * share;
+            }
+        }
+        let mut slope = vec![0.0; 3 * p];
+        for i in 0..2 * p {
+            for j in 0..=p {
+                slope[i + j] += along[i].dot(x(j)) * bernstein_pair_weight((2 * p - 1, i), (p, j));
+            }
+        }
+        Polynomial {
+            coefficients: slope,
+            a: 0.0,
+            b: 1.0,
+        }
+    }
+
     /// The roots in [a, b] at which the polynomial changes its sign (and exact zeros at the points of the subdivision),
     /// ascending, as [`Polynomial::real_roots`] finds them but without the touching roots of even multiplicity, which
     /// it finds among the roots of the derivative: where a function whose derivative this is turns.
@@ -812,8 +882,8 @@ fn split_half(c: &[f64]) -> (Vec<f64>, Vec<f64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MODEL_EXTENT;
     use crate::math::{cos, sin};
+    use crate::{MODEL_EXTENT, Vec2};
 
     fn close(a: &[f64], b: &[f64], tol: f64) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= tol)
@@ -826,6 +896,43 @@ mod tests {
         let q = Polynomial::from_bernstein(p.coefficients(), 0.0, 4.0);
         assert_eq!(q, p);
         assert!(close(&q.sign_changes(), &[1.0, 3.0], 1e-12));
+    }
+
+    #[test]
+    fn the_slope_of_the_distance_changes_its_sign_where_the_distance_turns() {
+        // Rational curves of the degrees 1 to 4 with weights from 0.02 to 49, one also negative: the slope is that of
+        // the difference quotient of the distance, times the cube of the weight.
+        let weights = [1.0, 0.02, 49.0, 3.0, 1.0];
+        let points = [(0.0, 0.0), (6.0, 1.0), (3.0, -4.0), (-2.0, 5.0), (4.0, 4.0)].map(|(x, y)| Vec2::new(x, y));
+        for p in 1..=4 {
+            for sign in [1.0, -1.0] {
+                let mut weights = weights[..=p].to_vec();
+                weights[1] *= sign;
+                let homogeneous: Vec<Vec2> = points.iter().zip(&weights).map(|(&point, &w)| point * w).collect();
+                let q = Vec2::new(1.5, -0.7);
+                let slope = Polynomial::distance_slope(&homogeneous, &weights, q);
+                assert_eq!(slope.degree(), 3 * p - 1);
+                let weight = |t: f64| bernstein_value_and_slope(&weights, t).0;
+                let half = |t: f64| {
+                    let way = bernstein_value_and_slope(&homogeneous, t).0 * (1.0 / weight(t)) - q;
+                    0.5 * way.dot(way)
+                };
+                for t in [0.1, 0.35, 0.6, 0.9] {
+                    let quotient = (half(t + 1e-6) - half(t - 1e-6)) / 2e-6;
+                    let expected = quotient * weight(t) * weight(t) * weight(t) / p as f64;
+                    let found = slope.eval(t);
+                    assert!(
+                        (found - expected).abs() <= 1e-4 * (1.0 + expected.abs()),
+                        "{p} {t}: {found} {expected}"
+                    );
+                }
+            }
+        }
+        // Every place of an arc is as far from its centre.
+        let w = 0.6;
+        let arc = [Vec2::new(-0.8, 0.6), Vec2::new(0.0, 1.0), Vec2::new(0.8, 0.6)];
+        let slope = Polynomial::distance_slope(&arc, &[1.0, w, 1.0], Vec2::ZERO);
+        assert!(slope.coefficients().iter().all(|c| c.abs() < 1e-15), "{slope:?}");
     }
 
     #[test]

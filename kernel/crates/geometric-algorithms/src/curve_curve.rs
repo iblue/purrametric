@@ -5711,6 +5711,118 @@ mod tests {
         assert!(x.points[0].t < 1e-9 && x.points[0].s > 1.0 - 1e-9, "{x:?}");
     }
 
+    /// The arc of a conic with the control points `points`, the ends and the apex between them, whose middle point lies
+    /// at the share `rho` of the way from the chord to the apex.
+    fn conic(points: [Vec2; 3], rho: f64) -> Curve {
+        let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("knots of one span"));
+        let points = points.map(|p| p.with_z(0.0)).to_vec();
+        Curve::Nurbs(Arc::new(
+            Nurbs::new(knots, points, vec![1.0, rho / (1.0 - rho), 1.0]).expect("a conic"),
+        ))
+    }
+
+    /// How often the arc of the conic of `points` and `rho` is crossed by `other` over [0, 1], from the changes of the
+    /// sign of its equation b² − 4ω²·a·c between places that follow each other closely, with a, b and c the shares of
+    /// the start, the apex and the end in a point, all positive on the arc alone. None where the count is not sure: a
+    /// crossing at an end of one of them, or a touch.
+    fn crossings_by_equation(points: [Vec2; 3], rho: f64, other: &Curve) -> Option<usize> {
+        const STEPS: usize = 20_000;
+        let [start, apex, end] = points;
+        let whole = (apex - start).cross(end - start);
+        let weight = 2.0 * rho / (1.0 - rho);
+        let shares = |s: f64| {
+            let p = other.eval(s).xy();
+            let of = |u: Vec2, v: Vec2| (u - p).cross(v - p) / whole;
+            [of(apex, end), of(end, start), of(start, apex)]
+        };
+        let value = |s: f64| {
+            let [a, b, c] = shares(s);
+            b * b - weight * weight * a * c
+        };
+        let at = |i: usize| i as f64 / STEPS as f64;
+        let values: Vec<f64> = (0..=STEPS).map(|i| value(at(i))).collect();
+        let mut count = 0;
+        for i in 0..STEPS {
+            if values[i] * values[i + 1] > 0.0 {
+                // A least size of the equation next to zero between places of one side: a touch or two crossings.
+                let is_least = i > 0 && values[i].abs() < values[i - 1].abs().min(values[i + 1].abs());
+                if is_least && values[i].abs() < 1e-4 {
+                    return None;
+                }
+                continue;
+            }
+            let (mut lo, mut hi) = (at(i), at(i + 1));
+            for _ in 0..50 {
+                let middle = (lo + hi) / 2.0;
+                if value(middle) * values[i] > 0.0 {
+                    lo = middle;
+                } else {
+                    hi = middle;
+                }
+            }
+            let [a, b, c] = shares(lo);
+            let is_at_an_end = a.min(c).abs() < 1e-9 || !(1e-6..1.0 - 1e-6).contains(&lo);
+            if is_at_an_end {
+                return None;
+            }
+            count += usize::from(a > 0.0 && b > 0.0 && c > 0.0);
+        }
+        Some(count)
+    }
+
+    #[test]
+    fn two_conics_in_a_plane_meet_in_every_crossing_however_sharp_they_are() {
+        // Every second pair is a conic and its image at a line through it, which meet twice on the line, close to the
+        // other two crossings at a sharp tip.
+        const PAIRS: usize = 4000;
+        let mut random = pm_numerics::SplitMix64::new(3);
+        let (mut counted, mut wrong) = ([0; 5], Vec::new());
+        for pair in 0..PAIRS {
+            let mut place = || Vec2::new(random.between(-20.0, 20.0), random.between(-20.0, 20.0));
+            let mut points = [place(), place(), place()];
+            let mut others = [place(), place(), place()];
+            let mut rho = random.between(0.05, 0.98);
+            let mut other_rho = random.between(0.05, 0.98);
+            if pair % 2 == 1 {
+                let x = random.between(-10.0, 10.0);
+                (others, other_rho) = (points.map(|p| Vec2::new(2.0 * x - p.x, p.y)), rho);
+            }
+            if pair % 4 == 3 {
+                (points, others, rho, other_rho) = (others, points, other_rho, rho);
+            }
+            // A narrow arc folds back onto itself: between two start values the foot on it jumps from one end to the
+            // other, and two crossings lie between them that no slope and no side shows.
+            let is_narrow = |[start, apex, end]: [Vec2; 3]| {
+                let longer = (apex - start).length().max((apex - end).length());
+                (end - start).length() < 0.5 * longer || (apex - start).cross(end - start).abs() < 5.0
+            };
+            if is_narrow(points) || is_narrow(others) {
+                continue;
+            }
+            let (a, b) = (conic(points, rho), conic(others, other_rho));
+            let Some(count) = crossings_by_equation(points, rho, &b) else {
+                continue;
+            };
+            counted[count] += 1;
+            let x = a
+                .intersect_curve_in_plane(&b, (0.0, 1.0), (0.0, 1.0), TOL, Vec3::Z)
+                .expect("converges");
+            if x.points.len() != count {
+                wrong.push((pair, rho, other_rho, count, x.points.len()));
+            }
+        }
+        assert!(
+            counted.iter().all(|&n| n > 10),
+            "every number of crossings occurs: {counted:?}"
+        );
+        assert!(
+            wrong.is_empty(),
+            "{} of {counted:?}: {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(12)]
+        );
+    }
+
     #[test]
     fn lines_circles_and_ellipses_never_meet_themselves_within_a_period() {
         let line = Curve::Line(Line::new(at(0.0, 0.0), dir(1.0, 0.5)));

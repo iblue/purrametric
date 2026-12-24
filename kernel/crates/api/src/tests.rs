@@ -42,6 +42,7 @@ mod evaluate;
 mod extrude_curves;
 mod import_codes;
 mod shared_stretches;
+mod sketch_conic;
 mod sketch_history;
 mod sketch_pattern;
 mod sketch_tools;

@@ -78,12 +78,12 @@ Deleting an entity takes those of its points that no entity and no constraint us
 | 1 | point, line, circle, arc, ellipse, arc of an ellipse, both kinds of spline, conic | image of the same kind (principles 1 and 2) |
 | 2 | half a contour with both ends on the line | closed, one region if the line is construction geometry |
 | 3 | the mirror line itself among the sources; a line on the axis | its own image, not doubled |
-| 4 | a line, an arc, an ellipse or a spline symmetric about the axis | not doubled; its ends are related to each other |
+| 4 | a line, an arc, an ellipse, a spline or a conic symmetric about the axis | not doubled; its ends are related to each other |
 | 5 | a circle around a point of the axis | not doubled; its centre is held on the axis |
 | 6 | the same sources mirrored again about the same line | nothing is made |
 | 7 | mirrored about another line | a second image, with points of its own |
 | 8 | sources that share points | the images share theirs |
-| 9 | a spline with handles or a control polygon | the image has its own handles and legs, each leg once, whether the legs were selected or not |
+| 9 | a spline with handles or a control polygon, a conic with its two legs | the image has its own handles and legs, each leg once, whether the legs were selected or not |
 | 10 | an entity of a derivation (Convert, Offset, the boundary of a Surface Sketch but its fixed curves) | free image tied to fixed points |
 | 11 | relations and dimensions among the sources | not copied: the ties carry them over |
 | 12 | a text, a fixed curve | refused with its name (`NoImage`) |
@@ -178,11 +178,11 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 4 | the number 1 | no instance; the pattern stays and can grow again |
 | 5 | the user deletes an entity or a point of an instance | the whole instance is skipped |
 | 6 | the user deletes a seed | its instances go; with the last seed the pattern |
-| 7 | the user deletes the step, the centre or the pattern | the pattern goes with its instances as in case 2; the seeds stay |
+| 7 | the user deletes the step, the centre or the pattern | the pattern goes with its instances as in case 2; the seeds stay. The sharp corner of a fillet or a chamfer that the user made in one instance becomes a point of the user as well: the relations on it hold what was cut there |
 | 8 | a drag of an instance | pulls its point; seed and step follow, as far as they are free |
 | 9 | a dimension or relation on an instance, also between two of them | allowed; it moves the seed and the step (principle 3) |
 | 10 | trim, split, extend, fillet, chamfer on an instance | its entity becomes one of the user (principle 5) |
-| 11 | the same on a seed | every instance follows (principle 5); where something of the user hangs on the sharp corner of an instance (an end, a dimension, a relation), that corner stays there as the one of the seed does. That holds in a later pattern as well, also where it repeats an entity the user took over in that instance (10) |
+| 11 | the same on a seed | every instance follows (principle 5); where something of the user hangs on the sharp corner of an instance (an end, a dimension, a relation), that corner stays there as the one of the seed does. That holds in a later pattern as well, also where it repeats an entity the user took over in that instance (10), and where the end of a step stands for the corner |
 | 12 | insert a point into a spline, raise its degree, convert it, change a text, on an instance | refused, naming the seed to change |
 | 13 | a text as a seed | allowed: a rigid motion keeps it a text |
 | 14 | a fixed curve as a seed | refused (`NotRepeatable`): its curve would move with unknowns, and the relations on a fixed curve take it as constant |
@@ -190,7 +190,7 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 16 | a seed that is an instance of an earlier pattern | allowed; an instance of the same or a later one is refused. What an edit makes of the instance, the later pattern repeats in its place, with the relations on what it repeats: the pieces of the seed there, what joins two of them, the entity of the user (principle 5) |
 | 17 | a mirror image as a seed; an instance as a source of Mirror | allowed; the second brings the points of the instance into the system |
 | 18 | instances that lie on each other, on the seed or across it | allowed, each is made; the regions take curves on each other as one |
-| 19 | a chain that runs on (principle 4), closed in a full turn | one closed contour that shares its points. The point of the instance at which the seed ends stays also where that instance is skipped or its entity became one of the user; where what the point repeats is deleted, it becomes a point of the user at its place |
+| 19 | a chain that runs on (principle 4), closed in a full turn | one closed contour that shares its points. The point of the instance at which the seed ends stays also where that instance is skipped or its entity became one of the user; where what the point repeats is deleted, it becomes a point of the user at its place. The same holds once that point is the sharp corner of a fillet or a chamfer at the end of the seed |
 | 20 | a Surface Sketch | the motion acts in the flat: true on Faces that unroll; on Faces laid with strain only the first step has the length of its dimension on the Faces |
 | 21 | a 3D sketch | refused (`PlanarOnly`) |
 | 22 | a copy of the sketch (Transform Sketch) | the pattern goes with it, renamed |

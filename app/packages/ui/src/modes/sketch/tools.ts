@@ -37,6 +37,7 @@ export type SketchToolId =
   | 'arc'
   | 'threePointArc'
   | 'tangentArc'
+  | 'conic'
   | 'spline'
   | 'controlPointSpline'
   | 'text'

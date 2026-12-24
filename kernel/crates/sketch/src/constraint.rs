@@ -125,10 +125,10 @@ pub enum GeometricConstraint<P, E> {
         line_b: E,
     },
     /// Two curves tangent (G1): at their common point if the sketch puts a point on both, otherwise anywhere; a fixed
-    /// curve only at such a point (an end, or a point held on it), a spline by control points only at an end where the
-    /// two meet. An edit may name a spline through points for a curve: it
-    /// stands for the leg of its end that lies on the other curve ([`crate::Sketch::relate_spline_ends`]), which the
-    /// constraint in the sketch then holds.
+    /// curve only at such a point (an end, or a point held on it), a conic only at an end of it on the other curve, a
+    /// spline by control points only at an end where the two meet. An edit may name a spline through points for a
+    /// curve: it stands for the leg of its end that lies on the other curve ([`crate::Sketch::relate_spline_ends`]),
+    /// which the constraint in the sketch then holds.
     Tangent {
         /// The first curve.
         curve_a: E,
@@ -136,7 +136,7 @@ pub enum GeometricConstraint<P, E> {
         curve_b: E,
     },
     /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: two lines, two arcs,
-    /// or a spline by control points with a line, an arc, a fixed curve or another one.
+    /// or a spline by control points with a line, an arc, a conic, a fixed curve or another one.
     CurvatureContinuous {
         /// The first curve.
         curve_a: E,
@@ -202,8 +202,8 @@ pub enum GeometricConstraint<P, E> {
         /// The line.
         line: E,
     },
-    /// A point on a curve: on the straight line through a line, on the circle of a circle or an arc.
-    /// On a curve projected to a point entity, the point itself.
+    /// A point on a curve: on the straight line through a line, on the circle of a circle or an arc, on the whole
+    /// ellipse, parabola or hyperbola of an arc of one. On a curve projected to a point entity, the point itself.
     PointOnCurve {
         /// The point.
         point: P,
@@ -310,6 +310,14 @@ pub enum ValueConstraint<P, E> {
         /// The opening angle in (0, 2π).
         value: f64,
     },
+    /// The fullness ρ of a conic: how far its shoulder lies from the middle of its chord towards its apex, as a
+    /// fraction of that way ([`crate::ConicEntity`]).
+    Rho {
+        /// The conic.
+        conic: E,
+        /// The fullness, in (0, 1).
+        value: f64,
+    },
     /// The distance from `a` to `b` as a multiple of a `parts`-th of the distance from `c` to `d`, e.g. the tension
     /// of an end of a bridge: its first leg over the chord between its ends divided by its degree.
     DistanceRatio {
@@ -353,7 +361,9 @@ impl<P, E: PartialEq> Constraint<P, E> {
         use ValueConstraint as V;
         match self {
             Constraint::Geometric(G::Midpoint { curve: on, .. })
-            | Constraint::Value(V::ArcAngle { arc: on, .. } | V::CurveFraction { curve: on, .. }) => on == curve,
+            | Constraint::Value(
+                V::ArcAngle { arc: on, .. } | V::Rho { conic: on, .. } | V::CurveFraction { curve: on, .. },
+            ) => on == curve,
             Constraint::Geometric(G::EqualLength { line_a, line_b }) => line_a == curve || line_b == curve,
             Constraint::Geometric(G::PointOnCurve { curve: on, .. }) => !runs_on && on == curve,
             Constraint::Geometric(
@@ -540,6 +550,10 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                     arc: entity(arc)?,
                     value: *value,
                 },
+                V::Rho { conic, value } => V::Rho {
+                    conic: entity(conic)?,
+                    value: *value,
+                },
                 V::DistanceRatio {
                     a,
                     b,
@@ -624,8 +638,8 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
     }
 
     /// The kind of the number of a dimension, what it measures: a distance, a radius and a diameter are lengths; an
-    /// angle between lines and the opening angle of an arc are angles; a ratio of distances and a place along a curve
-    /// are plain. None for a geometric constraint, which has no number.
+    /// angle between lines and the opening angle of an arc are angles; a ratio of distances, the fullness of a conic
+    /// and a place along a curve are plain. None for a geometric constraint, which has no number.
     ///
     /// # Returns
     /// The kind, which says what an expression entered into the dimension may give and how its value is stored.
@@ -655,7 +669,9 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                 | ValueConstraint::Radius { .. }
                 | ValueConstraint::Diameter { .. } => NumberKind::Length,
                 ValueConstraint::Angle { .. } | ValueConstraint::ArcAngle { .. } => NumberKind::Angle,
-                ValueConstraint::DistanceRatio { .. } | ValueConstraint::CurveFraction { .. } => NumberKind::Plain,
+                ValueConstraint::DistanceRatio { .. }
+                | ValueConstraint::Rho { .. }
+                | ValueConstraint::CurveFraction { .. } => NumberKind::Plain,
             }),
         }
     }
@@ -675,6 +691,7 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                 | ValueConstraint::Radius { value, .. }
                 | ValueConstraint::Diameter { value, .. }
                 | ValueConstraint::ArcAngle { value, .. }
+                | ValueConstraint::Rho { value, .. }
                 | ValueConstraint::DistanceRatio { value, .. }
                 | ValueConstraint::CurveFraction { value, .. } => *value,
             }),
@@ -699,6 +716,7 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
             | ValueConstraint::Radius { value: slot, .. }
             | ValueConstraint::Diameter { value: slot, .. }
             | ValueConstraint::ArcAngle { value: slot, .. }
+            | ValueConstraint::Rho { value: slot, .. }
             | ValueConstraint::DistanceRatio { value: slot, .. }
             | ValueConstraint::CurveFraction { value: slot, .. } => *slot = value,
         }
@@ -722,7 +740,7 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
             | ValueConstraint::DistanceRatio { .. } => ValueRange::Positive,
             ValueConstraint::Angle { .. } => ValueRange::HalfTurn,
             ValueConstraint::ArcAngle { .. } => ValueRange::BelowFullTurn,
-            ValueConstraint::CurveFraction { .. } => ValueRange::Fraction,
+            ValueConstraint::Rho { .. } | ValueConstraint::CurveFraction { .. } => ValueRange::Fraction,
         })
     }
 
@@ -751,7 +769,8 @@ pub enum ValueRange {
     HalfTurn,
     /// The opening angle of an arc: in (0, 2π), an arc of no or of a full turn is no arc.
     BelowFullTurn,
-    /// A fraction of the range of a curve inside it: in (0, 1), its ends are points of their own.
+    /// A fraction between its two ends: in (0, 1). Of the range of a curve, whose ends are points of their own; of the
+    /// way from the chord of a conic to its apex, where at either end no conic is left.
     Fraction,
 }
 
@@ -792,6 +811,7 @@ mod tests {
         for c in [
             Constraint::Geometric(G::Midpoint { point: 1, curve: 'L' }),
             Constraint::Value(V::ArcAngle { arc: 'L', value: 1.0 }),
+            Constraint::Value(V::Rho { conic: 'L', value: 0.4 }),
             Constraint::Value(V::CurveFraction {
                 point: 1,
                 curve: 'L',
@@ -891,6 +911,27 @@ mod tests {
         let changed = c.with_value(3.0).expect("a dimension");
         assert_eq!(changed.value(), Some(3.0));
         assert_eq!(changed.entities(), vec!['C']);
+    }
+
+    #[test]
+    fn the_fullness_of_a_conic_is_a_plain_number_between_0_and_1() {
+        let rho = |value| -> Constraint<u32, char> { Constraint::Value(ValueConstraint::Rho { conic: 'C', value }) };
+        assert_eq!(rho(0.4).number_kind(), Some(NumberKind::Plain));
+        assert_eq!(
+            (rho(0.4).value(), rho(0.4).with_value(0.7)),
+            (Some(0.4), Some(rho(0.7)))
+        );
+        assert_eq!((rho(0.4).entities(), rho(0.4).points()), (vec!['C'], Vec::new()));
+        for value in [0.02, 0.5, 0.98] {
+            assert_eq!(rho(value).check_value(), Ok(()));
+        }
+        for value in [-0.1, 0.0, 1.0, 1.2, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                rho(value).check_value(),
+                Err(SketchError::OutOfRange(ValueRange::Fraction)),
+                "{value}"
+            );
+        }
     }
 
     #[test]

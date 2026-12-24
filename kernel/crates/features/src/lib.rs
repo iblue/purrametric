@@ -191,6 +191,8 @@ mod appearance_tests;
 #[cfg(test)]
 mod chamfer_tests;
 #[cfg(test)]
+mod conic_sketch_tests;
+#[cfg(test)]
 mod consumption_tests;
 #[cfg(test)]
 mod cut_tests;

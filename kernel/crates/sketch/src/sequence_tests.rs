@@ -1,18 +1,23 @@
 //! Random sequences of edits with the tools that cut corners, mirror and repeat entities, in between what a user does
 //! to a sketch anyway: drawing, relating, dimensioning, driving dimensions by a variable, dragging, trimming, removing.
 //! After every edit the sketch is measured from the places of its points alone, without the equations the solver uses.
-//! A sequence depends on its number only, so that one that fails is found again.
+//! A sequence depends on its number only, so that one that fails is found again. Every build runs the first ones, and
+//! [`many_sequences_are_told`] any others.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
+use std::ops::Range;
 
 use pm_expression::{Expression, Quantity, Value};
 use pm_geometry::CurveEval;
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Motion2, SplitMix64, Vec2, Vec3, atan2, sin_cos};
+use pm_numerics::{
+    CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, SplitMix64, Vec2, Vec3, atan2, second_order_reach, sin_cos,
+};
 
 use crate::chamfer::ChamferSize;
+use crate::conic_tests::{Implicit, placed};
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{CircleEntity, EntityGeometry, LineEntity};
@@ -27,6 +32,18 @@ use crate::test_support::{created, empty, named};
 
 /// How many sequences run: enough for every edit with every other, and few enough for a test of every build.
 const SEQUENCES: u64 = 80;
+
+/// The variable of the environment that names the sequences to tell, as `first..end`.
+const CHOSEN: &str = "PM_SEQUENCES";
+
+/// The sequences [`CHOSEN`] names.
+fn chosen() -> Range<u64> {
+    let chosen = std::env::var(CHOSEN).unwrap_or_else(|_| panic!("{CHOSEN}=first..end"));
+    let ends = chosen
+        .split_once("..")
+        .and_then(|(first, end)| Some(first.parse().ok()?..end.parse().ok()?));
+    ends.unwrap_or_else(|| panic!("{CHOSEN} is `first..end`, got {chosen}"))
+}
 
 /// The edits of a sequence: with fewer the images and instances of what is an image or an instance itself are rare,
 /// with more a sketch is so constrained that most edits are refused.
@@ -157,11 +174,11 @@ impl Hand {
         created(edits.len() - 1, 0)
     }
 
-    /// Lines one after the other, a rectangle, an arc or a circle.
+    /// Lines one after the other, a rectangle, an arc, a conic or a circle.
     fn draw(&mut self, s: &Sketch) -> SketchEdits {
         let mut edits = Vec::new();
         let construction = self.once_in(6);
-        let drawn = match self.below(4) {
+        let drawn = match self.below(5) {
             0 => {
                 let mut start = self.end(s, &mut edits);
                 for _ in 0..1 + self.below(3) {
@@ -184,6 +201,29 @@ impl Hand {
                 end: self.end(s, &mut edits),
                 through: self.place(),
             },
+            3 => {
+                let (start, end, apex) = (
+                    self.end(s, &mut edits),
+                    self.end(s, &mut edits),
+                    self.end(s, &mut edits),
+                );
+                let at = |r: &SketchRef| match r {
+                    SketchRef::Created { edit, .. } => match edits[*edit] {
+                        SketchEdit::AddPoint { position } => position,
+                        _ => panic!("only points are made before a shape"),
+                    },
+                    SketchRef::Name(name) => s.point(s.point_id(name).expect("a point of the sketch")).position,
+                    SketchRef::OnTurn { .. } => panic!("a flat sketch has one turn"),
+                };
+                let middle = (at(&start) + at(&end)) * 0.5;
+                let shoulder = middle + (at(&apex) - middle) * self.random.between(0.05, 0.95);
+                Shape::Conic {
+                    start,
+                    end,
+                    apex,
+                    shoulder,
+                }
+            }
             _ => {
                 let circle = CircleEntity {
                     center: self.end(s, &mut edits),
@@ -204,7 +244,9 @@ impl Hand {
     /// A relation between lines, points and curves, or a dimension of what is picked.
     fn relate(&mut self, s: &Sketch) -> Option<SketchEdit> {
         let is_line = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(_));
-        let relation = match self.below(10) {
+        let is_line_or_conic =
+            |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(_) | EntityGeometry::Conic(_));
+        let relation = match self.below(12) {
             0 => G::HorizontalLine {
                 line: self.entity(s, is_line)?,
             },
@@ -221,7 +263,7 @@ impl Hand {
             },
             4 => G::PointOnCurve {
                 point: self.point(s),
-                curve: self.entity(s, is_line)?,
+                curve: self.entity(s, is_line_or_conic)?,
             },
             5 => G::Midpoint {
                 point: self.point(s),
@@ -232,6 +274,7 @@ impl Hand {
                 b: self.point(s),
                 line: self.entity(s, is_line)?,
             },
+            7 | 8 => self.tangent(s)?,
             _ => {
                 let picks: Vec<Name> = s
                     .entities()
@@ -246,6 +289,27 @@ impl Hand {
         };
         let constraint = Constraint::Geometric(relation);
         Some(SketchEdit::AddConstraint { constraint })
+    }
+
+    /// A conic held tangent to what ends where it ends.
+    fn tangent(&mut self, s: &Sketch) -> Option<G<SketchRef, SketchRef>> {
+        let ends = |e: EntityId| s.entity(e).geometry.ends().map(|(a, b)| [a, b]);
+        let conics = s
+            .entities()
+            .filter(|(_, e)| matches!(e.geometry, EntityGeometry::Conic(_)));
+        let pairs: Vec<(EntityId, EntityId)> = conics
+            .flat_map(|(conic, _)| {
+                let own = ends(conic).expect("a conic is open");
+                let meets = move |e: EntityId| ends(e).is_some_and(|other| other.iter().any(|p| own.contains(p)));
+                let others = s.entities().map(|(e, _)| e).filter(move |&e| e != conic && meets(e));
+                others.map(move |other| (conic, other))
+            })
+            .collect();
+        let (conic, other) = self.of(&pairs)?;
+        Some(G::Tangent {
+            curve_a: named(&s.entity(conic).name),
+            curve_b: named(&s.entity(other).name),
+        })
     }
 
     /// Another value for one of the dimensions.
@@ -472,7 +536,7 @@ impl Hand {
             };
         }
         let is_line = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(_));
-        let edit = match self.below(16) {
+        let edit = match self.below(17) {
             0 => return Some(Act::Edit(self.draw(s))),
             1..4 => self.relate(s)?,
             4 => self.value(s)?,
@@ -486,6 +550,10 @@ impl Hand {
             13 => self.cut(s)?,
             14 => SketchEdit::RemoveEntity {
                 entity: self.entity(s, |_| true)?,
+            },
+            15 => SketchEdit::MergePoints {
+                keep: self.point(s),
+                remove: self.point(s),
             },
             _ => {
                 let free: Vec<Name> = s
@@ -529,6 +597,17 @@ fn round(s: &Sketch, e: EntityId) -> Option<(Vec2, f64)> {
     }
 }
 
+/// The direction in which a curve leaves the end `at`, a unit vector; none of one that does not end there.
+fn leaving(s: &Sketch, e: EntityId, at: SketchPointId) -> Option<Vec2> {
+    let curve = s.entity_curve(e).ok()??;
+    let along = match (curve.start == Some(at), curve.end == Some(at)) {
+        (true, _) => curve.curve.derivative(curve.t0),
+        (false, true) => -curve.curve.derivative(curve.t1),
+        (false, false) => return None,
+    };
+    along.xy().normalized()
+}
+
 /// How far `p` lies from the line through two points.
 fn from_line(p: Vec2, [a, b]: [Vec2; 2]) -> f64 {
     (p - a).cross(b - a).abs() / (b - a).length()
@@ -560,10 +639,22 @@ fn off(s: &Sketch, constraint: &Constraint<SketchPointId, EntityId>) -> Option<f
             let [a, b] = line(s, curve)?;
             apart(p(point), (a + b) * 0.5)
         }
-        Constraint::Geometric(G::PointOnCurve { point, curve }) => match round(s, curve) {
-            Some((center, radius)) => (apart(p(point), center) - radius).abs(),
-            None => from_line(p(point), line(s, curve)?),
+        Constraint::Geometric(G::PointOnCurve { point, curve }) => match (round(s, curve), &s.entity(curve).geometry) {
+            (Some((center, radius)), _) => (apart(p(point), center) - radius).abs(),
+            // On the whole conic, beyond its ends as well: to first order.
+            (None, EntityGeometry::Conic(_)) => Implicit::of(s, curve).distance(p(point)),
+            (None, _) => from_line(p(point), line(s, curve)?),
         },
+        Constraint::Geometric(G::Tangent { curve_a, curve_b }) => {
+            // Over the length of the shorter leg of a conic, along which its end is tangent.
+            let legs = |e: EntityId| match &s.entity(e).geometry {
+                EntityGeometry::Conic(c) => apart(p(c.start), p(c.apex)).min(apart(p(c.end), p(c.apex))),
+                _ => f64::INFINITY,
+            };
+            let at = s.common_point(curve_a, curve_b)?;
+            let (a, b) = (leaving(s, curve_a, at)?, leaving(s, curve_b, at)?);
+            a.cross(b).abs() * legs(curve_a).min(legs(curve_b)).min(1.0)
+        }
         Constraint::Value(V::PointPointDistance { a, b, value }) => (apart(p(a), p(b)) - value).abs(),
         Constraint::Value(V::PointLineDistance { point, line: l, value }) => {
             (from_line(p(point), line(s, l)?) - value).abs()
@@ -576,6 +667,10 @@ fn off(s: &Sketch, constraint: &Constraint<SketchPointId, EntityId>) -> Option<f
             // From the start to the middle and on to the end, each the shorter way.
             let [start, middle, end] = [ends.start, ends.mid, ends.end].map(|q| p(q) - p(ends.center));
             ((start.angle(middle) + middle.angle(end)).abs() - value).abs() * start.length()
+        }
+        Constraint::Value(V::Rho { conic, value }) => {
+            let c = placed(s, conic);
+            (c.fullness() - value).abs() * c.apex.dist((c.start + c.end) * 0.5)
         }
         Constraint::Value(V::Diameter { circle, value }) => (2.0 * round(s, circle)?.1 - value).abs(),
         _ => return None,
@@ -632,12 +727,20 @@ fn is_collapsed(s: &Sketch) -> bool {
         EntityGeometry::Line(l) => small(l.start, l.end),
         EntityGeometry::Arc(a) => small(a.start, a.mid) || small(a.mid, a.end) || small(a.start, a.center),
         EntityGeometry::Circle(c) => c.radius < 100.0 * LINEAR_RESOLUTION,
+        EntityGeometry::Conic(c) => {
+            let chord = [place(s, c.start), place(s, c.end)];
+            small(c.start, c.end)
+                || small(c.start, c.apex)
+                || small(c.end, c.apex)
+                || from_line(place(s, c.apex), chord) < 100.0 * LINEAR_RESOLUTION
+        }
         _ => false,
     })
 }
 
 /// Checks a sketch as it stands: every instance lies where its pattern puts it, every pattern has its instances once,
-/// every relation holds, a name is that of one object, and a file with its content gives the same sketch.
+/// every relation holds, every conic is one, a name is that of one object, and a file with its content gives the same
+/// sketch.
 fn assert_sound(s: &Sketch, case: &str) {
     // A place of an instance is off by what its step is off, as many times as it is steps away.
     let allowed = |(i, j): (u32, u32)| OFF * f64::from(i.max(j));
@@ -672,6 +775,16 @@ fn assert_sound(s: &Sketch, case: &str) {
             assert!(off <= OFF, "{case}: {:?} {:?} is {off} off", c.name, c.constraint);
         }
     }
+    for (id, e) in s.entities() {
+        if matches!(e.geometry, EntityGeometry::Conic(_)) {
+            let c = placed(s, id);
+            let middle = (c.start + c.end) * 0.5;
+            let beside = from_line(c.shoulder.xy(), [middle.xy(), c.apex.xy()]);
+            assert!(beside <= OFF, "{case}: the shoulder of {:?} is {beside} beside", e.name);
+            let rho = c.fullness();
+            assert!(0.0 < rho && rho < 1.0, "{case}: {:?} is as full as {rho}", e.name);
+        }
+    }
     let content = s.content();
     let names: Vec<&Name> = s
         .points()
@@ -690,6 +803,30 @@ fn assert_sound(s: &Sketch, case: &str) {
     assert_eq!(read.content(), content, "{case}: the file");
 }
 
+/// How far the ends of the conics may slide along their legs between two solves, in mm: a point that lies on a conic
+/// where this touches its leg, at an end, and on the leg by another relation, leaves the end free along the leg as far
+/// as the conic stays within the resolution of the leg. Each solve ends anywhere within that reach.
+fn slide_along_legs(s: &Sketch) -> f64 {
+    let at = |p: SketchPointId| place(s, p);
+    let slides = s.constraints().filter_map(|(_, c)| {
+        let Constraint::Geometric(G::PointOnCurve { point, curve }) = c.constraint else {
+            return None;
+        };
+        let EntityGeometry::Conic(conic) = &s.entity(curve).geometry else {
+            return None;
+        };
+        let run = s.entity_curve(curve).expect("a conic of the sketch")?;
+        [(conic.start, run.t0), (conic.end, run.t1)]
+            .into_iter()
+            .find_map(|(end, t)| {
+                let bend = run.curve.derivatives(t, 2).curvature()?.length();
+                let reach = second_order_reach(bend, CONSTRAINT_RESOLUTION);
+                (apart(at(point), at(end)) <= 2.0 * reach).then_some(2.0 * reach)
+            })
+    });
+    slides.sum()
+}
+
 /// Checks what an edit leaves alone. Every pattern stays, unless what it repeats is removed. A corner that is cut, an
 /// image and a pattern are added to what is solved already, so that every point stays where it is and every relation
 /// there; a corner that is cut and a pattern, held by their dimensions, leave the sketch the freedom it has.
@@ -700,7 +837,7 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
         SketchEdit::RemoveEntity { .. } | SketchEdit::SetPattern { .. }
     ) {
         let kept: BTreeSet<&Name> = after.patterns().map(|(_, p)| &p.name).collect();
-        for (_, pattern) in before.patterns() {
+        for (_, pattern) in before.patterns().filter(|_| !cuts_the_leg_of_a_seed(before, &edits[0])) {
             assert!(kept.contains(&pattern.name), "{case}: {:?} is gone", pattern.name);
         }
     }
@@ -721,6 +858,7 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
         })
     };
     let mut has_joined = false;
+    let slides = slide_along_legs(before);
     for (id, p) in before.points() {
         if has_moved_along(id) {
             continue;
@@ -737,7 +875,7 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
         let stays = match edits[0] {
             SketchEdit::Mirror { .. } => STAYS_AT_A_TOUCH,
             _ => STAYS,
-        };
+        } + slides;
         assert!(moved <= stays, "{case}: {:?} moves by {moved}", p.name);
     }
     let kept: BTreeSet<&Name> = after.constraints().map(|(_, c)| &c.name).collect();
@@ -812,6 +950,38 @@ fn assert_kept(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     }
 }
 
+/// Whether the edit cuts a conic one of whose legs a pattern repeats: the legs go with the conic, and with the last
+/// seed the pattern does, and what repeats that.
+fn cuts_the_leg_of_a_seed(s: &Sketch, edit: &SketchEdit) -> bool {
+    let (SketchEdit::Trim { entity, .. } | SketchEdit::Split { entity, .. }) = edit else {
+        return false;
+    };
+    let SketchRef::Name(name) = entity else {
+        return false;
+    };
+    let EntityGeometry::Conic(c) = &s.entity(s.entity_id(name).expect("an entity of the sketch")).geometry else {
+        return false;
+    };
+    let is_leg = |e: EntityId| match &s.entity(e).geometry {
+        EntityGeometry::Line(l) => [c.start, c.end]
+            .iter()
+            .any(|&end| [(end, c.apex), (c.apex, end)].contains(&(l.start, l.end))),
+        _ => false,
+    };
+    s.patterns().any(|(_, p)| p.seeds.iter().any(|&seed| is_leg(seed)))
+}
+
+/// Names what is being done where the sketch itself panics, which does not know it.
+struct Doing<'a>(&'a str);
+
+impl Drop for Doing<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("in {}", self.0);
+        }
+    }
+}
+
 /// Plays the sequence `sequence` and checks every sketch it comes to. Returns how many of its edits were done and how
 /// many refused.
 fn play(sequence: u64) -> (u32, u32) {
@@ -828,12 +998,14 @@ fn play(sequence: u64) -> (u32, u32) {
         };
         let Some(act) = act else { continue };
         let case = format!("sequence {sequence}, edit {edit}, {act:?}");
+        let doing = Doing(&case);
         let after = act.apply(&s);
         match (&after, act.apply(&s)) {
             (Ok(a), Ok(b)) => assert_eq!(a.content(), b.content(), "{case}: the same edit twice"),
             (Err(a), Err(b)) => assert_eq!(*a, b, "{case}: the same refusal twice"),
             (a, b) => panic!("{case}: {:?} once and {:?} again", a.is_ok(), b.is_ok()),
         }
+        drop(doing);
         let after = match after {
             Ok(after) => after,
             Err(refusal) => {
@@ -862,7 +1034,8 @@ fn whatever_is_cut_mirrored_and_repeated_the_sketch_stays_sound() {
     assert!(done > refused, "{done} edits done and {refused} refused");
 }
 
-/// Plays the sequences from `SEQUENCES_FROM` up to `SEQUENCES_TO` and names every one that fails with its message.
+/// Plays the sequences the variable [`CHOSEN`] names, e.g. `PM_SEQUENCES=80..5000`, and names every one that fails with
+/// its message.
 ///
 /// One in some thousands fails without a failure of the edit:
 ///
@@ -874,13 +1047,9 @@ fn whatever_is_cut_mirrored_and_repeated_the_sketch_stays_sound() {
 #[test]
 #[ignore = "a long run after a change of the solver or of a tool, not one of every build"]
 fn many_sequences_are_told() {
-    let bound = |name: &str| {
-        let text = std::env::var(name).unwrap_or_else(|_| panic!("{name} is set"));
-        text.parse::<u64>().unwrap_or_else(|_| panic!("{name} is a number"))
-    };
     let mut failed = Vec::new();
     let (mut done, mut refused) = (0, 0);
-    for sequence in bound("SEQUENCES_FROM")..bound("SEQUENCES_TO") {
+    for sequence in chosen() {
         match std::panic::catch_unwind(|| play(sequence)) {
             Ok((d, r)) => (done, refused) = (done + d, refused + r),
             Err(_) => failed.push(sequence),

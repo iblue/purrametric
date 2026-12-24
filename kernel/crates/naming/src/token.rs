@@ -249,10 +249,12 @@ pub enum Token {
     PipeCut = 111,
     /// Feature: a sketch moved, copied or linked by a rigid motion (Transform Sketch).
     TransformSketch = 112,
+    /// Entity of a sketch: an arc of a conic by its ends, the apex where its end tangents meet and its shoulder.
+    Conic = 113,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::TransformSketch as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Conic as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -369,6 +371,7 @@ impl Token {
         Token::CutWithSurface,
         Token::PipeCut,
         Token::TransformSketch,
+        Token::Conic,
     ];
 
     /// The stored value.
@@ -506,6 +509,7 @@ impl Token {
             Token::CutWithSurface => "CutWithSurface",
             Token::PipeCut => "PipeCut",
             Token::TransformSketch => "TransformSketch",
+            Token::Conic => "Conic",
         }
     }
 }
@@ -581,7 +585,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 112] = [
+    const STORED: [(Token, u16); 113] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -694,6 +698,7 @@ mod tests {
         (Token::CutWithSurface, 110),
         (Token::PipeCut, 111),
         (Token::TransformSketch, 112),
+        (Token::Conic, 113),
     ];
 
     #[test]

@@ -1,13 +1,15 @@
 //! The links of the tools that make geometry from what is drawn: a line of the model as the axis of a mirror, a curve
-//! of the model as its source, and a vertex of the model as the corner of a chamfer.
+//! of the model as its source, a vertex of the model as the corner of a chamfer, and the points and ends of a conic.
 
 use pm_numerics::Vec2;
 use pm_protocol::sketch::{DerivationKindSpec, SketchChamferSpec, SketchOp, SketchRef as R};
 use pm_sketch::EntityGeometry;
 
 use crate::bench::{Refused, created, derive, line, pt};
-use crate::link::{BESIDE, Check, Link, Target, at_place, by, is_line, is_point, near};
+use crate::conic::{Corner, drawn_onto, ends_on, mirrored_at, runs_on, shoulder_onto};
+use crate::link::{BESIDE, Check, Link, Target, at_place, by, is_line, is_point, is_round, near, reflected};
 use crate::shape::Kind;
+use crate::smooth::can_be_continued;
 
 /// How much a chamfer cuts off each of its lines, in mm.
 const CUT: f64 = 2.0;
@@ -15,12 +17,6 @@ const CUT: f64 = 2.0;
 /// Where the two ends of the axis of a mirror lie beside the image of what it mirrors, in mm: beyond every object of
 /// the scenes, at a slant.
 const AXIS: [Vec2; 2] = [Vec2 { x: 70.0, y: -10.0 }, Vec2 { x: 80.0, y: 30.0 }];
-
-/// The mirror image of `p` at the line through `on` along the unit vector `along`.
-fn reflected(p: Vec2, on: Vec2, along: Vec2) -> Vec2 {
-    let foot = on + along * (p - on).dot(along);
-    foot * 2.0 - p
-}
 
 /// The mirror image of the source, taken into the sketch, at a line of the user beside it. The image keeps the kind it
 /// starts with, so there is a link per kind.
@@ -139,5 +135,41 @@ pub const TOOLS: &[Link] = &[
                 Ok(())
             })
         },
+    },
+    Link {
+        name: "conic from",
+        fits: is_point,
+        on_end: false,
+        make: |t| drawn_onto(t, Corner::Start),
+    },
+    Link {
+        name: "conic with its apex on",
+        fits: is_point,
+        on_end: false,
+        make: |t| drawn_onto(t, Corner::Apex),
+    },
+    Link {
+        name: "conic with its shoulder on",
+        fits: is_point,
+        on_end: false,
+        make: shoulder_onto,
+    },
+    Link {
+        name: "conic running on where the curve starts",
+        fits: |i| can_be_continued(i.kind(), i),
+        on_end: true,
+        make: runs_on,
+    },
+    Link {
+        name: "conic ending on",
+        fits: |i| is_line(i) || is_round(i),
+        on_end: false,
+        make: ends_on,
+    },
+    Link {
+        name: "conic mirrored at",
+        fits: is_line,
+        on_end: false,
+        make: mirrored_at,
     },
 ];

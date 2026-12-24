@@ -1,4 +1,4 @@
-Status: approved by the maintainer session, to be confirmed by the user; being built. Built are Sketch Chamfer, the relation Equal distance and the area of a curve with weights; Conic is not.
+Status: approved by the maintainer session, to be confirmed by the user; built (Sketch Chamfer, the relation Equal distance, the area of a curve with weights, Conic).
 
 # Sketch Chamfer and Conic
 
@@ -10,6 +10,8 @@ The maintainer session decided these; the user has not confirmed them yet.
 
 1. **`EqualDistance`**, a new relation between two pairs of points, holds the equal chamfer (principle 2 of Sketch Chamfer).
 2. **`Rho`** is a dimension kind of its own (principle 3 of Conic).
+3. **Conic takes four clicks** (start, end, apex, shoulder), and **no dimension is added by itself.**
+4. **A conic keeps its fullness when its triangle moves** (principle 8), and a drag of its shoulder keeps the triangle.
 
 Two more, on Trim and on deleting, are in [sketch-mirror-pattern.md](sketch-mirror-pattern.md).
 
@@ -77,7 +79,7 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 
 **2. The solver keeps the shoulder on the median,** one equation, (P − M) × (A − M) / |A − M| = 0. A conic so has seven degrees of freedom in the plane: six of its triangle and its fullness.
 
-**3. The fullness is a dimension of its own,** `Rho { conic, value }`, plain and in (0, 1), as the opening angle is the dimension of an arc: (P − M) · (A − M) / |A − M| − ρ · |A − M| = 0, a length like every residual. `DistanceRatio` would need the middle of the chord as a point of the sketch, for which nobody has another use.
+**3. The fullness is a dimension of its own,** `Rho { conic, value }`, plain and in (0, 1), as the opening angle is the dimension of an arc: l · ((P − M) · (A − M) / |A − M|² − ρ) = 0, with l the length of the median where the solve starts, so that the residual is a length like every other. The row measures the fraction itself. Written as (P − M) · (A − M) / |A − M| − ρ · |A − M| it also holds for a median of no length, and two different fullnesses on two instances of a pattern were solved by shrinking the conics to nothing. `DistanceRatio` would need the middle of the chord as a point of the sketch, for which nobody has another use.
 
 **4. The curve is the rational quadratic Bézier curve** with the control points S, A, E and the weights 1, ω, 1, ω = ρ / (1 − ρ): `Curve::Nurbs`, exact, over [0, 1]. Everything that takes the curves of a sketch takes it as it takes a spline.
 
@@ -87,36 +89,60 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 
 **7. The control triangle is shown** by two legs, construction lines from the ends to the apex, as the control polygon of a spline: a relation of direction or an angle at an end is one of the leg. They come and go with the conic.
 
+**8. The shoulder goes with its triangle.** The solve moves every point as little as it can, and the equation of a conic keeps the shoulder on the median, not at a fraction of it. Moved by themselves, the ends and the apex would therefore change the fullness with every edit, and an apex that comes near the chord would pass the shoulder. So what is kept small for a shoulder is its way from its place in the triangle (`shoulder.rs`): the solutions are the same, the closest one is that with the fullness the conic had. Where something asks for another fullness (its dimension, a point the curve has to pass), the shoulder gives way and the triangle stays: a move of the shoulder weighs 10⁻⁵ of one of a corner, and once it has moved it is let go there and the solve goes on, so that the triangle gets back what it gave way by. Without the second part a conic of 100 mm moved its ends by up to 0.06 mm at a weight of a thousandth, and an end that lay on another point no longer did. The shoulder is only that light where an equation is off by more than the linear resolution when the solve begins. Beside the end of a conic, where it touches its leg, a residual of 10⁻⁶ mm hardly depends on the fullness, and a light shoulder went a millimetre to even it out.
+
+**9. It stays a conic of the same side.** In a solution a conic vanishes where one of the sides of its triangle does, where its apex comes to lie on the chord or on its other side, or where its shoulder leaves the way between the two. Such a solution is not taken if there is another ([sketch-solver.md](sketch-solver.md)). Where every one leaves the shoulder outside, the change is refused with `Degenerate` and the name of the conic, a step of a drag as well: four points that give no curve would fail at the next regeneration.
+
 ### What the sketch does with it
 
 | Operation | Conic | How, or why not |
 |---|---|---|
 | regions, contours, loops, profiles, snapping to intersections | yes | as `Curve::Nurbs`; needs the area below |
-| dragging | yes | the curve by all points; the shoulder along the median changes the fullness |
-| `Tangent` at an end it shares | yes | principle 6 |
-| G2, G3 at such an end with a spline by control points; Bridge | yes | principle 6 |
-| tangent anywhere else | refused, `WrongEntityKind` | no point there that the solver could take the tangent at; as for a spline |
-| `PointOnCurve` | yes, on the whole conic, as on the circle of an arc | the areas of the triangles Q makes with S, A and E, as the solver has them for P: a_A(Q)² · a_S(P) · a_E(P) = a_A(P)² · a_S(Q) · a_E(Q), taken as a length by its gradient |
+| dragging a corner | yes | the triangle follows, the fullness stays (principle 8) |
+| dragging the shoulder | yes | it goes along the median, to the foot of the pointer, from 0.01 to 0.99; the triangle stays. Where a `Rho` holds the fullness, of this conic or of another instance of its pattern, the triangle comes along instead |
+| dragging the curve | yes | all four points move with the pointer |
+| `Tangent` at an end | yes | principle 6; the other curve has the end as its own point or by `PointOnCurve`, so a circle is taken as well; two conics touch at an end of both |
+| G2, G3 at an end with a spline by control points; Bridge from an end | yes | principle 6 |
+| tangent, G2, G3 or Bridge anywhere else, the shoulder included | refused, `WrongEntityKind`, naming the conic | no point there that the solver could take the tangent at; as for a spline |
+| `PointOnCurve` | yes, on the whole conic, as on the circle of an arc | the signed distance from the foot of the point on the whole conic; exact, also far from the curve and beyond its ends |
 | `Midpoint` | refused | the middle by length has no closed form; as for the arc of an ellipse |
 | `Rho` | yes | principle 3 |
 | radius, equal radius, concentric, arc angle | refused | it has none |
-| split, trim | yes | principle 5; two pieces that meet stay tangent there; `Rho` measures the extent of the original and goes, as `ArcAngle` does |
+| split, trim | yes | principle 5; two pieces that meet stay tangent there; `Rho` measures the extent of the original and goes, as `ArcAngle` does. A cut that would leave a piece without a curve, a few micrometres that are straight within the resolution, is refused with `Degenerate`, as of an arc |
 | extend | refused | as for ellipses and splines; only lines and arcs grow |
 | fillet, chamfer at its end | refused | corners of lines and arcs, of lines |
-| Mirror, Pattern | yes | four points like any others |
+| Offset | yes | a derivation, as of a spline |
+| delete | yes | its legs go with it, and its points that nothing else uses |
+| Mirror, Pattern | yes | four points like any others, and its legs with it |
 | 3D sketch | refused, `PlanarOnly` | the tools of the planar sketch; the equations would hold in space with one row more |
 | Surface Sketch | yes, in the flat | affine, no length in it |
 
+### What else in the sketch meets it
+
+| Case | Result |
+|---|---|
+| its points are linked to the model, and the model moves them | the conic goes along with its fullness, also where the chord passes the place the apex had: the solution is followed from where the model held the points before |
+| the model draws the point of its shoulder out of the triangle | the triangle comes along; it does not turn over |
+| one of its points is merged into a point far away, e.g. the shoulder into a vertex of the model | the conic goes there with its other points, on the side of the chord it had |
+| the image of a mirror | a conic with its own legs, held by its four points; mirrored again with its legs selected, nothing comes twice |
+| the instances of a pattern | conics with legs of their own; a `Rho` on any of them holds all, and a second one of another value is refused (`Overconstrained`) |
+| a piece is trimmed off, and something held the apex or the shoulder that is cut off | a point that did not lie on the curve is not put on the piece: its relations go, unless another entity or the model holds the point. What held an end or a point of the curve stays as `PointOnCurve`, as for an arc, unless the piece is so short that its points do not say any more how the conic runs there: of one of 14 micrometres the start of the whole, 64 mm away, lay 8 mm beside the curve through its points |
+| its fullness is changed from one end of the range to the other | the triangle stays, and so does the side of the chord it lies on |
+| the last click takes a point of the sketch | the conic passes through it, by `PointOnCurve`, as an arc by three points and a circle do; the corners stay |
+| places offered in the view | its four points, and its intersections with other curves; no middle and no centre, for which there is no relation |
+| the apex placed where two lines meet as they go on | `PointOnCurve` on each, by which the conic is tangent to both |
+
 ### What the features do with it
 
-Expected from the code and the other documents, not tried yet. Each row is a test before Conic counts as built; a row that turns out otherwise is named in the report and here.
+Every row is a test through the feature layer (`conic_sketch_tests.rs` of `pm-features`), the last one over the session (`sketch_conic.rs` of `pm-api`).
 
 | Feature | Conic | |
 |---|---|---|
 | Extrude, Sweep, Loft, Planar Surface, Rib, thin walls | yes | as every rational NURBS curve; the conic fillet builds its bands on the same extrusions and sweeps |
 | Revolve | refused, `Unsupported` | a rational curve has no surface of revolution here, as an ellipse ([sketch-spline.md](sketch-spline.md)) |
-| Convert, Offset, Intersection into another sketch | yes | Convert gives a fixed curve of the exact image, which Offset moves |
-| STEP | exact | a rational B-spline |
+| Convert into another sketch, Offset of what it gives | yes | a fixed curve of the exact image, which Offset moves |
+| Intersection of a conic with the plane of another sketch | yes | the points where the curve crosses the plane, as for every curve; a Face over a conic gives its section with the plane by Convert, as every Face does |
+| STEP | exact | a rational B-spline; read back, the solid has the same volume |
 
 ### The area of a rational curve
 
@@ -130,7 +156,7 @@ With it, the regions of a conic with its chord and with a line across it come ou
 |---|---|
 | start, end and apex on a straight line within the resolution | no conic: `NoShape` while drawing, `Degenerate` afterwards |
 | shoulder on the chord, on the apex or beyond | the same |
-| the end lies on the start | `Degenerate`: a conic is open |
+| the end lies on the start | `NoShape` while drawing, `Degenerate` afterwards: a conic is open |
 | the apex on the wrong side, a conic of more than half a turn | does not exist: its end tangents would meet behind it; it is drawn as two |
 | equal legs and ω = the cosine of half the angle the arc turns by | the circular arc, exact, still a conic |
 
@@ -140,13 +166,23 @@ No new ones: `NoShape`, `Degenerate`, `WrongEntityKind`, `PlanarOnly` and `OutOf
 
 ### Cost
 
-Four points, eight unknowns, one equation. Evaluating it is that of a NURBS curve of one span; its area an adaptive quadrature per segment where a line, a circle or a spline has a closed form.
+Four points, eight unknowns, one equation. Evaluating it is that of a NURBS curve of one span; its area an adaptive quadrature per segment where a line, a circle or a spline has a closed form. `PointOnCurve` takes the roots of two polynomials of degree 5 per evaluation.
+
+A row of 100 curves over 100 chords, each chord level and of a given length, each conic with its `Rho`, in millions of instructions per call and in ms (release build, the least of 15 calls on a busy machine):
+
+| 100 of | a changed dimension | a step of a drag | the regions |
+|---|---|---|---|
+| conic | 1794, 126 ms | 94, 12 ms | 103, 9 ms |
+| arc by three points | 2490, 180 ms | 223, 14 ms | 12, 1 ms |
+| spline by control points of degree 2 | 45, 2 ms | 7, 0.4 ms | 81, 6 ms |
+
+A sketch without a conic costs what it did before, within 1.2 %.
 
 ### Data
 
 - `EntityGeometry::Conic(ConicEntity { start, end, apex, shoulder })`, token `Conic`; `ValueConstraint::Rho`; `Shape::Conic { start, end, apex, shoulder: Vec3 }`, which puts the shoulder at the place of the median nearest to the position; `Jet::Conic`.
 - Protocol: the variants in `EntitySpec`, `ConstraintSpec` and `ShapeSpec`. File: both as variants an older kernel refuses, the version stays 1.
-- **In the sketcher:** the tool Conic in the panel Draw, four clicks: start, end, apex, shoulder. From the third on the kernel previews the curve, and the page shows the ρ at the pointer. The smart dimension on a conic offers its ρ, which is edited and driven like every dimension; no dimension is added by itself, as for an arc.
+- **In the sketcher:** the tool Conic in the panel Draw, four clicks: start, end, apex, shoulder. From the third on the kernel previews the curve, and the page shows the ρ at the pointer, which the kernel measures (`Sketch::fullness`, in the view of an entity as `fullness`). From the second click on the tool draws the two tangents, so that what was clicked stays in sight where the pointer sets no curve, below the chord and beyond the apex. The smart dimension on a conic offers its ρ, asked for as "Rho (0 to 1)", which is edited and driven like every dimension; the editor shows two digits, and a value that exists and is left as it is keeps all of its digits, as for every dimension; no dimension is added by itself, as for an arc. A click on a conic with the tool Bridge takes its nearer end.
 
 ## Build order
 

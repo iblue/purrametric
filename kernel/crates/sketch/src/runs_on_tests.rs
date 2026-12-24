@@ -555,7 +555,7 @@ fn an_edge_that_is_new_to_the_sketch_has_not_moved() {
     let hinges = after.hinges(&before, Among::All);
     assert_eq!(hinges.len(), 1);
     for turning in Turning::ALL {
-        assert!(after.turned(&before, &hinges, turning).is_none(), "{turning:?}");
+        assert!(after.turned(&before, &hinges, &[], turning).is_none(), "{turning:?}");
     }
 }
 
