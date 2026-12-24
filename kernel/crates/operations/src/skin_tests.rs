@@ -13,9 +13,9 @@ use pm_geometry::{
     PCurveEval, Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, acos, sin_cos, sin_cos_degrees, sqrt};
+use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, acos, sin_cos, sin_cos_degrees, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, VertexRef, World};
 
 use crate::boolean_tests::extruded_from;
 use crate::boolean_tests::{block, column, column_on, extruded, name_all};
@@ -1593,8 +1593,9 @@ fn slab_with_a_top_divided_along_an_arc(world: &mut World, lean: f64) -> BodyId 
 fn a_step_over_an_arc_of_an_ellipse_ends_in_the_wall_it_runs_into() {
     // The top moves up by 2 on the side of x = 0 of the arc and by 1 beyond it. The step between them is the piece of
     // the elliptic cylinder over the arc; at the wall y = lean (z − 30), which stays, it ends in its section with that
-    // wall: a ruling where the wall is upright, a curve where it leans. An upright wall that moves out by 1 grows on
-    // both sides of the plane across its upper edge, in which a mitre stands over the end of the step.
+    // wall: a ruling where the wall is upright, a curve where it leans inwards. Where the wall leans outwards or an
+    // upright one moves out by 1, both parts of the top grow over its upper edge, each up to the plane across that edge
+    // at the end of the arc, in which a mitre stands over the end of the step.
     let arc_at = |y: f64| 8.0 + 4.0 * sqrt(1.0 - (y / 10.0 - 0.5) * (y / 10.0 - 0.5));
     for (lean, out) in [(0.0, 0.0), (0.5, 0.0), (-0.5, 0.0), (0.0, 1.0)] {
         let mut world = World::new();
@@ -1621,9 +1622,10 @@ fn a_step_over_an_arc_of_an_ellipse_ends_in_the_wall_it_runs_into() {
         let [solid] = offset[..] else {
             panic!("one solid, got {offset:?}");
         };
+        let grows = out > 0.0 || lean < 0.0;
         assert_eq!(
             world.body(solid).faces().count(),
-            if out > 0.0 { 9 } else { 8 },
+            if grows { 9 } else { 8 },
             "{lean}, {out}"
         );
         // The slab, the layer of 1 over all of the top, and the one over the piece before the arc.
@@ -1633,7 +1635,7 @@ fn a_step_over_an_arc_of_an_ellipse_ends_in_the_wall_it_runs_into() {
             let from = lean * (1.0 + (f64::from(i) + 0.5) / f64::from(layers));
             let step = (10.0 - from) / f64::from(parts);
             let area: f64 = (0..parts)
-                .map(|k| arc_at(from + step * (f64::from(k) + 0.5)) * step)
+                .map(|k| arc_at((from + step * (f64::from(k) + 0.5)).max(0.0)) * step)
                 .sum();
             expected += area / f64::from(layers);
         }
@@ -1683,12 +1685,9 @@ fn a_round_step_that_ends_askew_at_a_cut_keeps_its_length() {
         }
         assert!(has_vertex(&world, *stepped, Vec3::new(4.5, side, 22.0)));
         let on_the_round = Vec3::new(4.5, side, 16.0 + sqrt(25.0 - ring(4.5) * ring(4.5)));
-        let miss = world
-            .body(*stepped)
-            .vertices()
-            .map(|v| v.point().dist(on_the_round))
-            .fold(f64::INFINITY, f64::min);
-        assert!(miss < 1e-9, "DBG {side} {miss:e}");
+        // The plane is that across the edge of the round and the cut, which is fitted: its tangent turns the plane.
+        let ends_there = |v: VertexRef<'_>| v.point().coincides(on_the_round, FIT_ACCURACY);
+        assert!(world.body(*stepped).vertices().any(ends_there), "{side}");
     }
     // The step and a mitre at each of its ends more.
     assert_eq!(

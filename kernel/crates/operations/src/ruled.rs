@@ -549,7 +549,7 @@ mod tests {
 
     use pm_geometry::{Circle, Ellipse, KnotVector, Line};
     use pm_naming::{Name, Token};
-    use pm_numerics::{cos, sin, sqrt};
+    use pm_numerics::{FIT_ACCURACY, cos, sin, sqrt};
     use pm_topology::{Direction, World};
 
     use super::*;
@@ -687,7 +687,7 @@ mod tests {
                 for v in [0.0, 0.25, 0.75, 1.0] {
                     let way = section.eval(t) + (at_axis(t) - section.eval(t)) * v;
                     assert!(
-                        loft.eval(share, v).dist(way) < 2e-9,
+                        loft.eval(share, v).coincides(way, FIT_ACCURACY),
                         "{share}, {v}, reversed: {reversed}"
                     );
                 }
