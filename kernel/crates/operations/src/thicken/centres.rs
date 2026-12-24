@@ -22,10 +22,10 @@ use pm_topology::{
     BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World,
 };
 
-use super::{Link, Run, ThickenCell, ThickenError, Thickened, between, side_plan};
+use super::{Link, Run, ThickenCell, ThickenError, Thickened, between, pieces_of, side_plan};
 use crate::planar::PolygonEdges;
 use crate::ruled::{ImagePlaces, SideImage, on_side};
-use crate::{OperationsWorld, SkinCell};
+use crate::{EdgePieces, OperationsWorld, SkinCell, SkinError};
 
 /// The sheet of the centres. Each rim Vertex maps to one Vertex. Each noncollapsed rim Edge maps
 /// to one Edge in the same boundary traversal. Collapsed circular sections have no image Edge.
@@ -317,19 +317,33 @@ impl Side {
         })
     }
 
-    fn bounded(&self, world: &World, centres: &Centres, links: &BTreeMap<VertexId, EdgeId>) -> Option<LoopSpec> {
+    /// The loop of the side between the original Edge and its image at the centres, with the lines `links` from the
+    /// centres to the Vertices of the rim. Of the Edges in `divided` it runs over the pieces.
+    fn bounded(
+        &self,
+        world: &World,
+        centres: &Centres,
+        links: &BTreeMap<VertexId, EdgeId>,
+        divided: &[EdgePieces],
+    ) -> Option<LoopSpec> {
         let mut lanes = Vec::new();
         let mut add = |edge, direction| {
-            let e = world.edge(edge);
-            let (pcurve, off) = on_side(&self.plane, e.curve(), (e.t0(), e.t1()), false)?;
-            if classify(off, floored_tolerance(e.tolerance())) == Comparison::Greater {
-                return None;
+            let mut pieces = pieces_of(divided, edge);
+            if direction == Direction::Against {
+                pieces.reverse();
             }
-            lanes.push(LaneSpec {
-                edge,
-                direction,
-                pcurve,
-            });
+            for edge in pieces {
+                let e = world.edge(edge);
+                let (pcurve, off) = on_side(&self.plane, e.curve(), (e.t0(), e.t1()), false)?;
+                if classify(off, floored_tolerance(e.tolerance())) == Comparison::Greater {
+                    return None;
+                }
+                lanes.push(LaneSpec {
+                    edge,
+                    direction,
+                    pcurve,
+                });
+            }
             Some(())
         };
         add(self.original, self.direction.reversed())?;
@@ -343,7 +357,11 @@ impl Side {
 }
 
 /// Keep the exposed boundary of the thickness on the other side of a sheet, including the Edges of its rim.
-/// The sheet is internal to the combined wall. At zero distance the sheet itself is the exposed boundary.
+/// The sheet is internal to the combined wall. At zero distance the sheet itself is the exposed boundary. Adds the
+/// new Edges of the wall to `seams` and the Edges of the sheet it divided to `divided`.
+///
+/// # Errors
+/// Those of [`between`], in the IDs of the sheet given.
 fn exposed(
     world: &mut World,
     sheet: BodyId,
@@ -351,7 +369,8 @@ fn exposed(
     outer: bool,
     name: &impl Fn(ThickenCell<'_>) -> Name,
     seams: &mut Vec<EdgeId>,
-) -> Option<BodyId> {
+    divided: &mut Vec<EdgePieces>,
+) -> Result<BodyId, ThickenError> {
     let source: Vec<_> = world.body(sheet).faces().map(|f| f.id()).collect();
     if classify(distance, LINEAR_RESOLUTION) == Comparison::Within {
         if !outer {
@@ -364,19 +383,25 @@ fn exposed(
                 world.reverse_shell(shell);
             }
         }
-        return Some(sheet);
+        return Ok(sheet);
     }
     let (front, behind) = if outer { (distance, 0.0) } else { (0.0, distance) };
-    let more = between(world, sheet, front, behind, name).ok()?;
-    seams.extend(more.edges);
+    let more = between(world, sheet, front, behind, name)?;
+    seams.extend(more.solid.edges);
+    divided.extend(more.divided);
     for f in source {
         world.remove_face(f);
     }
-    Some(more.body)
+    Ok(more.solid.body)
 }
 
 /// Continue a wall past a common radius. Nothing is published unless the two exposed skins and all sides
-/// form a closed oriented solid. A failure leaves the input in place.
+/// form a closed oriented solid. A failure leaves the input in place. None where the sheet has no such centres or the
+/// solid does not close.
+///
+/// # Errors
+/// [`SkinError::OverlapsAtRim`] of the wall on the other side of the sheet, and that of the wall beyond the centres, at
+/// the Vertex of the boundary whose image at the centres it names.
 pub(super) fn through(
     world: &mut World,
     sheet: BodyId,
@@ -384,7 +409,7 @@ pub(super) fn through(
     behind: f64,
     face: FaceId,
     name: &impl Fn(ThickenCell<'_>) -> Name,
-) -> Option<Thickened> {
+) -> Option<Result<Thickened, ThickenError>> {
     let face = world.face(face);
     let radius = face.surface().tube_radius()?;
     let reverse = face.facing() == Facing::Inward;
@@ -459,9 +484,21 @@ pub(super) fn through(
             sides.push(Side::at(&work, edge.id())?);
         }
     }
-    let mut seams = Vec::new();
-    let outer = exposed(&mut work, sheet, outside, true, &named, &mut seams)?;
-    let inner = exposed(&mut work, centres.body, inside - radius, false, &named, &mut seams)?;
+    let (mut seams, mut divided) = (Vec::new(), Vec::new());
+    let outer = match exposed(&mut work, sheet, outside, true, &named, &mut seams, &mut divided) {
+        Ok(outer) => outer,
+        Err(error @ ThickenError::Skin(SkinError::OverlapsAtRim(_))) => return Some(Err(error)),
+        Err(_) => return None,
+    };
+    let beyond = inside - radius;
+    let inner = match exposed(&mut work, centres.body, beyond, false, &named, &mut seams, &mut divided) {
+        Ok(inner) => inner,
+        Err(ThickenError::Skin(SkinError::OverlapsAtRim(at))) => {
+            let (&vertex, _) = centres.vertices.iter().find(|&(_, &centre)| centre == at)?;
+            return Some(Err(ThickenError::Skin(SkinError::OverlapsAtRim(vertex))));
+        }
+        Err(_) => return None,
+    };
     let body = work.add_body(BodyKind::Solid, work.body(outer).name().clone());
     let shell = work.add_shell(body);
     for layer in [outer, inner] {
@@ -483,7 +520,7 @@ pub(super) fn through(
         links.insert(v, link);
     }
     for side in &sides {
-        let boundary = side.bounded(&work, &centres, &links)?;
+        let boundary = side.bounded(&work, &centres, &links, &divided)?;
         let edge = work.edge(side.original);
         let side_name = named(ThickenCell::Side {
             edge: Some(edge.id()),
@@ -499,24 +536,34 @@ pub(super) fn through(
         );
     }
     for (_, side) in ruled {
-        let edges = [side.edge, centres.boundary[&side.edge]];
+        let edges = [side.edge, centres.boundary[&side.edge]].map(|edge| pieces_of(&divided, edge));
         let name = named(ThickenCell::Side {
             edge: Some(side.edge),
             name: work.edge(side.edge).name(),
         });
-        seams.push(side.edge);
-        side.build(&mut work, shell, name, edges, |_, link| match link {
-            Link::Line(vertex, _) => links[&vertex],
-            Link::Skin(..) => unreachable!("a side up to the centres is closed by a line at each vertex"),
-        });
+        seams.extend(pieces_of(&divided, side.edge));
+        side.build(
+            &mut work,
+            shell,
+            name,
+            edges.each_ref().map(Vec::as_slice),
+            |_, link| match link {
+                Link::Line(vertex, _) => links[&vertex],
+                Link::Skin(..) => unreachable!("a side up to the centres is closed by a line at each vertex"),
+            },
+        );
     }
     seams.extend(links.into_values());
-    seams.extend(centres.boundary.values().copied());
-    seams.extend(sides.iter().map(|side| side.original));
+    let along_rim = centres
+        .boundary
+        .values()
+        .copied()
+        .chain(sides.iter().map(|side| side.original));
+    seams.extend(along_rim.flat_map(|edge| pieces_of(&divided, edge)));
     work.regroup_shells(body);
     if !work.check_topology(CheckScope::Operation).is_empty() || work.body(body).crossing_faces().is_some() {
         return None;
     }
     *world = work;
-    Some(Thickened { body, edges: seams })
+    Some(Ok(Thickened { body, edges: seams }))
 }

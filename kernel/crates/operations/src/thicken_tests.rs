@@ -689,6 +689,67 @@ fn a_face_that_goes_on_beyond_its_neighbour_is_cut_in_the_plane_across_their_edg
     }
 }
 
+/// The fold of [`fold_whose_rims_part`] with a round of the radius 2 between its faces, a quarter of a cylinder about
+/// the line x = 8, z = −2 from y = 0 to 10: the ground (0,0) (8,0) (8,10) (0,10 + `ground`) of the area 80 + 4 `ground`,
+/// and upright (10,0,−2) (10,0,−8) (10,10 + `wall`,−8) (10,10,−2) of the area 60 + 3 `wall`.
+fn round_whose_rims_part(world: &mut World, ground: f64, wall: f64) -> BodyId {
+    let level = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let upright = Frame::new(Vec3::new(10.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let around = Frame::new(Vec3::new(8.0, 0.0, -2.0), Vec3::Y, Vec3::Z).expect("not parallel");
+    let ends = [(0.0, 0.0), (8.0, 0.0), (8.0, 10.0), (0.0, 10.0 + ground)];
+    let first = flat(world, level, &ends, 1);
+    let ends = [(0.0, -2.0), (0.0, -8.0), (10.0 + wall, -8.0), (10.0, -2.0)];
+    let second = flat(world, upright, &ends, 2);
+    // From straight up (u = 0) to +x.
+    let quarter = [(0.0, 0.0), (FRAC_PI_2, 0.0), (FRAC_PI_2, 10.0), (0.0, 10.0)].map(|(u, v)| Vec2::new(u, v));
+    let round = world
+        .surface_sheet(
+            Surface::Cylinder(Cylinder::new(around, 2.0)),
+            &[quarter.to_vec()],
+            Facing::Outward,
+            name(Token::Face, 3),
+            name(Token::Body, 3),
+        )
+        .expect("corners apart");
+    world
+        .knit(&[first, round, second], false, None)
+        .expect("the faces share the ends of the round")
+        .body
+}
+
+#[test]
+fn a_wall_beyond_the_centres_of_a_round_ends_as_one_at_a_sharp_edge() {
+    // By 3 to the side of the centres, 1 beyond them. The upright face ends in the plane y = 10, the ground goes on
+    // beyond it. Beyond the centres the plates of both overlap in the bar of 1 × 1 along the 10 of the round. The skin
+    // of the ground ends at x = 7 up to y = 10 and goes on beyond at the full width.
+    let whole = |ground: f64, wall: f64| 3.0 * (80.0 + 4.0 * ground + 60.0 + 3.0 * wall) + PI * 10.0 - 10.0;
+    for (ground, wall) in [(0.0, 0.0), (4.0, 0.0), (0.0, 4.0)] {
+        for (front, behind) in [(0.0, 3.0), (1.0, 3.0)] {
+            let mut world = World::new();
+            let sheet = round_whose_rims_part(&mut world, ground, wall);
+            let solid = thickened(&mut world, sheet, front, behind);
+            // In front the round grows to a quarter of a cylinder of the radius 3.
+            let before = front * (80.0 + 4.0 * ground + 60.0 + 3.0 * wall) + PI * (9.0 - 4.0) / 4.0 * 10.0 * front;
+            let v = volume(&world, solid);
+            assert!(
+                (v - whole(ground, wall) - before).abs() < 1e-6,
+                "{ground}, {wall}, {front}: {v}"
+            );
+        }
+    }
+    // Where both go on beyond the plane by slopes of their own, the end is refused, at a vertex of the round.
+    let mut world = World::new();
+    let sheet = round_whose_rims_part(&mut world, 4.0, 2.0);
+    name_all(&mut world);
+    let failed = world.thicken(sheet, 0.0, 3.0, cell);
+    let Err(ThickenError::Skin(SkinError::OverlapsAtRim(vertex))) = failed else {
+        panic!("both rims lean: {failed:?}");
+    };
+    let at = world.vertex(vertex).point();
+    let ends = [Vec3::new(8.0, 10.0, 0.0), Vec3::new(10.0, 10.0, -2.0)];
+    assert!(ends.iter().any(|end| at.coincides(*end, LINEAR_RESOLUTION)), "{at:?}");
+}
+
 /// Two flat faces along a fold at x = 0, z = 0 from y = 0 to 10: the ground (0,0) (0,10) (−10,14) (−10,0) in z = 0,
 /// facing +z, and a face down from the fold to the line x = −`out`, z = −`down` between the planes y = 0 and y = 10,
 /// facing away from what lies below the ground.

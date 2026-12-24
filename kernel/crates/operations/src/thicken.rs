@@ -56,7 +56,7 @@ use pm_topology::{
 use crate::align::chained;
 use crate::ruled::{SideClosing, SideImage, SideMiss, on_side, ruled_side};
 use crate::skin::{self, Closed, FaceImage, Mitre, Plan, Skin, SkinCell, SkinError, SkinFace};
-use crate::{EdgeSplit, OperationsWorld};
+use crate::{EdgePieces, EdgeSplit, OperationsWorld};
 
 mod centres;
 mod turns;
@@ -501,34 +501,41 @@ struct SidePlan {
 
 impl SidePlan {
     /// Close the two images with the links from back to front, in the order
-    /// the original Lane meets their Vertices. The back skin is reversed. `edge_of` gives the Edge of a link.
+    /// the original Lane meets their Vertices. The back skin is reversed. `images` are the Edges of the image in front
+    /// and of the one behind, of a divided one its pieces in the order of its curve. `edge_of` gives the Edge of a link.
     fn build(
         self,
         world: &mut World,
         shell: ShellId,
         name: Name,
-        images: [EdgeId; 2],
+        images: [&[EdgeId]; 2],
         mut edge_of: impl FnMut(&mut World, Link) -> EdgeId,
     ) -> FaceId {
         let (direction, reversed) = (self.direction, self.reversed);
         // In its skin the image runs as the lane does, turned where its curve runs against the old one.
         let in_skin = |k: usize| if reversed[k] { direction.reversed() } else { direction };
         let [in_front, at_back] = self.images;
-        let front = LaneSpec {
-            edge: images[0],
-            direction: in_skin(0).reversed(),
-            pcurve: in_front,
+        let lanes_over = |pieces: &[EdgeId], direction: Direction, pcurve: PCurve| {
+            let mut lanes: Vec<LaneSpec> = pieces
+                .iter()
+                .map(|&edge| LaneSpec {
+                    edge,
+                    direction,
+                    pcurve: pcurve.clone(),
+                })
+                .collect();
+            if direction == Direction::Against {
+                lanes.reverse();
+            }
+            lanes
         };
-        let back = LaneSpec {
-            edge: images[1],
-            direction: in_skin(1),
-            pcurve: at_back,
-        };
+        let front = lanes_over(images[0], in_skin(0).reversed(), in_front);
+        let back = lanes_over(images[1], in_skin(1), at_back);
         let loops = match self.closing {
             // Against the lane in front, down at the vertex the lane starts at, with the lane behind, up at the
             // vertex it ends at.
             Some([from, to]) => {
-                let mut lanes = vec![front];
+                let mut lanes = front;
                 for (link, direction, pcurve) in from.into_iter().rev() {
                     lanes.push(LaneSpec {
                         edge: edge_of(world, link),
@@ -536,7 +543,7 @@ impl SidePlan {
                         pcurve,
                     });
                 }
-                lanes.push(back);
+                lanes.extend(back);
                 for (link, direction, pcurve) in to {
                     lanes.push(LaneSpec {
                         edge: edge_of(world, link),
@@ -547,7 +554,7 @@ impl SidePlan {
                 vec![LoopSpec { lanes }]
             }
             // A ring: the band between its two images, each a loop of its own.
-            None => [front, back].map(|lane| LoopSpec { lanes: vec![lane] }).to_vec(),
+            None => [front, back].map(|lanes| LoopSpec { lanes }).to_vec(),
         };
         let loops = loops
             .into_iter()
@@ -747,10 +754,26 @@ pub(crate) fn thicken(
     );
     match between(world, sheet, front, behind, &name) {
         Err(error @ ThickenError::Skin(SkinError::SurfaceEnds(face))) => {
-            centres::through(world, sheet, front, behind, face, &name).ok_or(error)
+            centres::through(world, sheet, front, behind, face, &name).unwrap_or(Err(error))
         }
-        result => result,
+        result => result.map(|wall| wall.solid),
     }
+}
+
+/// A wall as [`between`] builds it.
+struct Wall {
+    solid: Thickened,
+    /// The edges of the sheet itself that a line runs along ([`AlongRim`]), with the pieces they were divided into.
+    divided: Vec<EdgePieces>,
+}
+
+/// The pieces of the edge `edge` in the order of its curve, where `divided` holds the edges that were divided: the edge
+/// alone where it is none of them.
+fn pieces_of(divided: &[EdgePieces], edge: EdgeId) -> Vec<EdgeId> {
+    divided
+        .iter()
+        .find(|divided| divided.edge == edge)
+        .map_or_else(|| vec![edge], |divided| divided.pieces.clone())
 }
 
 /// Number of equal parts of a line between the images of a vertex at whose bounds [`folded_faces`] compares the faces
@@ -787,7 +810,7 @@ fn between(
     front: f64,
     behind: f64,
     name: &impl Fn(ThickenCell<'_>) -> Name,
-) -> Result<Thickened, ThickenError> {
+) -> Result<Wall, ThickenError> {
     let faces: Vec<FaceId> = world.body(sheet).faces().map(|f| f.id()).collect();
     assert!(!faces.is_empty(), "a sheet has a face");
     // The plans of both skins and of every side, before anything changes.
@@ -893,10 +916,9 @@ fn between(
         })
         .collect();
     let divided = world.split_edges(&splits.iter().map(|&(_, split)| split).collect::<Vec<_>>());
-    let pieces_of = |edge: EdgeId| divided.iter().find(|divided| divided.edge == edge);
     let mut along: Vec<(Link, EdgeId)> = Vec::with_capacity(splits.len());
     for &(AlongRim { line, edge, starts, .. }, split) in &splits {
-        let pieces = &pieces_of(*edge).expect("the edge was divided inside its range").pieces;
+        let pieces = pieces_of(&divided, *edge);
         along.push((*line, if *starts { pieces[0] } else { pieces[pieces.len() - 1] }));
         let deviation = world.vertex(split.vertex).deviation();
         world.vertex_mut(split.vertex).raise_tol(deviation);
@@ -910,10 +932,10 @@ fn between(
                 .1
         }
         // Of a divided edge the piece along no line.
-        None => pieces_of(edge).map_or(edge, |divided| {
-            let rest = |piece: &&EdgeId| along.iter().all(|(_, line)| line != *piece);
-            *divided.pieces.iter().find(rest).expect("a piece per side at the least")
-        }),
+        None => pieces_of(&divided, edge)
+            .into_iter()
+            .find(|piece| along.iter().all(|(_, line)| line != piece))
+            .expect("a line leaves a piece of its edge"),
     };
     // The edges between the images of the vertices of the boundary: the lines between the two layers, each made once,
     // and the new edges of the skins.
@@ -950,6 +972,7 @@ fn between(
         let tol = floored_tolerance(larger_tolerance(old.tolerance(), side.deviation));
         let images = [0, 1].map(|k| edge_in(&skins, k, side.edge));
         let edge = side.edge;
+        let images = images.each_ref().map(std::slice::from_ref);
         let face = side.build(world, shell, side_name, images, |world, link| edge_of(world, link, tol));
         made.push((face, SkinFace::Step(edge)));
     }
@@ -1000,20 +1023,26 @@ fn between(
         if faces.len() == 1
             && let Some(body) = turns::unite(world, solid)
         {
-            return Ok(Thickened {
-                body,
-                edges: between
-                    .into_iter()
-                    .map(|(_, edge)| edge)
-                    .filter(|&edge| world.edges().try_get(edge).is_some())
-                    .collect(),
+            return Ok(Wall {
+                solid: Thickened {
+                    body,
+                    edges: between
+                        .into_iter()
+                        .map(|(_, edge)| edge)
+                        .filter(|&edge| world.edges().try_get(edge).is_some())
+                        .collect(),
+                },
+                divided,
             });
         }
         *world = before;
         return Err(ThickenError::Skin(error));
     }
-    Ok(Thickened {
-        body: solid,
-        edges: between.into_iter().map(|(_, edge)| edge).collect(),
+    Ok(Wall {
+        solid: Thickened {
+            body: solid,
+            edges: between.into_iter().map(|(_, edge)| edge).collect(),
+        },
+        divided,
     })
 }
