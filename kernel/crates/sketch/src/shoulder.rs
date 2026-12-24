@@ -47,10 +47,10 @@ const DRAGGED_FULLNESS: f64 = 0.01;
 /// The weight of moving a shoulder in its triangle, against 1 of moving a corner by as much. What the triangle gives
 /// way for another fullness is about this share of what the shoulder does: a thousandth, which nobody sees.
 ///
-/// Downwards it is bounded by the damping of a solve, which is relative to the heaviest equation
-/// ([`pm_numerics::GN_DAMPING`]): a point far along a flat conic moves by some ten times as much as the shoulder, and
-/// with this weight its equation weighs about 10⁶ against 1 of a coordinate that is held, so that a step still leaves
-/// only 10⁻⁴ of a residual. A tenth of it leaves so much that such a solve no longer ends.
+/// Downwards it is bounded by the damping of a solve ([`pm_numerics::GN_DAMPING`]). Two equations that both act on a
+/// shoulder, e.g. a dimension of the fullness and a point on the curve, are nearly the same for a light one: what tells
+/// them apart is what they ask of the triangle, whose share is about this weight. A step then leaves the damping over
+/// this weight of a residual: 10⁻⁷ here, but a hundredth where the weight is 10⁻⁸, and such a solve ends too early.
 const SHOULDER_WEIGHT: f64 = 1e-3;
 
 /// A shoulder that goes with its triangle, by the columns of the first coordinates of its points.
