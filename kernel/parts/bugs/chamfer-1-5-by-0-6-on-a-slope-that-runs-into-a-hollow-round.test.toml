@@ -1,0 +1,18 @@
+description = "A chamfer of 1.5 on the top and 0.6 on a slope that runs obliquely into a hollow round r = 0.5 and ends there in a point. Near that end the point of the round 0.6 from the Edge lies past the bottom of the round, where it rises again: the chord to it would leave the Body."
+# Computed apart from the kernel: from the point of the slope on, over 1.6 of the Edge, the chord between the points 1.5 and
+# 0.6 from the Edge runs above the round, by up to 0.065.
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.WrongMaterial"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 26
+vertices = 17
+genus = 0
+volume = 25620.1855245113
+area = 5787.850105687264
+centroid = [-7.400301077212086, -10.038166417729656, -6.702938464024214]
