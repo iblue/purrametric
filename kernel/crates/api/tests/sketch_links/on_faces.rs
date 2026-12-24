@@ -10,11 +10,12 @@ use pm_features::prelude::*;
 use pm_features::{Draft, EndCondition, Feature, State, ToolOperation};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, Frame};
-use pm_naming::{Name, Reference};
+use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Box2, Vec2, Vec3, asin, cos, sin, tan};
-use pm_sketch::SketchPoint;
+use pm_protocol::sketch::ConstraintSpec as C;
+use pm_sketch::{SketchObject, SketchPoint};
 
-use crate::bench::{Bench, FOUND, Ground, edge, rectangle, said, vertex};
+use crate::bench::{Bench, FOUND, Ground, con, created, edge, geometry, line, position, pt, rectangle, said, vertex};
 use crate::scene::{Model, Place, Scene, Source, block, round_corner, round_sketch};
 use crate::shape::{Shape, segment};
 use crate::{holds_by_the_links, holds_through_the_steps, linked, links, measure, report};
@@ -433,6 +434,75 @@ fn every_link_on_a_wall_of_a_block_holds_while_it_changes_its_sizes() {
 #[test]
 fn every_link_on_three_walls_holds_while_they_change_their_sizes() {
     holds_through_the_steps(&three_walls());
+}
+
+/// The slot of a column leaves an edge of one name on either side of it. The column moves at once so far that the slot,
+/// which begins at the plane x = 0, cuts it on the side of the seam alone: in space what is left lies far from both, on
+/// the mantle it lies where it lay. What the user hangs on the boundary there, by its corners and by the edge between
+/// them, stays on it.
+fn holds_where_the_slot_leaves_the_other_side<const K: usize>() {
+    /// The corners of the slot on the side of the seam, the two at its bottom first.
+    fn corners(n: &[f64]) -> [Vec3; 4] {
+        let [a, b] = SLOT_SIDES.map(|y| across(n, y)[0]);
+        [(a, SLOT[0]), (b, SLOT[0]), (a, n[3]), (b, n[3])].map(|(angle, height)| on_column(n, angle, height))
+    }
+    let scene = slotted_column::<K>();
+    let mut model = (scene.build)(scene.start);
+    let ground = (scene.places[0].lay)(&mut model, scene.start);
+    let sketch = model.bench.sketch_at(ground);
+    let entry = |bench: &Bench| bench.part.current().sketch(&sketch).expect("solved").clone();
+    let on_the_mantle = |bench: &Bench, p: Vec3| entry(bench).place().point_in_space(p).expect("on the mantle");
+    let solved = entry(&model.bench).sketch;
+    let taken = |corner: Vec3| {
+        let is_it = |p: &&SketchPoint| p.is_taken() && on_the_mantle(&model.bench, p.position).dist(corner) < FOUND;
+        solved.points().map(|(_, p)| p).find(is_it).expect("a corner").clone()
+    };
+    let hung = corners(scene.start).map(taken);
+    let [a, b] = SLOT_SIDES.map(|y| across(scene.start, y)[0]);
+    let bottom = edge(
+        model.bench.input(&sketch),
+        on_column(scene.start, (a + b) / 2.0, SLOT[0]),
+    );
+    let boundary = solved.boundary().expect("the edges of the mantle");
+    let Some(SketchObject::Entity(bottom)) = solved.image_of(boundary, Token::Projected, &bottom) else {
+        panic!("the bottom of the slot on the mantle")
+    };
+    // A line from every corner, and a point on the edge at the bottom.
+    let mut ops = Vec::new();
+    for corner in &hung {
+        let n = ops.len() as u32;
+        ops.push(pt(corner.position.xy() - Vec2::new(1.0, 3.0)));
+        ops.push(line(model.bench.n(&corner.name), created(n)));
+    }
+    let n = ops.len() as u32;
+    ops.push(pt((hung[0].position.xy() + hung[1].position.xy()) * 0.5 + Vec2::Y));
+    ops.push(con(C::PointOnCurve {
+        point: created(n),
+        curve: model.bench.n(&solved.entity(bottom).name),
+    }));
+    let made = model.bench.edited(&sketch, &ops);
+    let moved = [6.0, 12.0, 8.0, 10.0];
+    model
+        .set(&moved)
+        .unwrap_or_else(|e| panic!("it goes on: {}", said(&e.error)));
+    let solved = model.bench.solved(&sketch).clone();
+    for (corner, names) in corners(&moved).into_iter().zip(made.chunks(2)) {
+        let start = position(&solved, &geometry(&solved, &names[1][0]).line().start);
+        let there = on_the_mantle(&model.bench, start);
+        assert!(there.dist(corner) < FOUND, "{there:?}, not {corner:?}");
+    }
+    let on_the_edge = on_the_mantle(&model.bench, position(&solved, &made[n as usize][0]));
+    assert!((on_the_edge.z - SLOT[0]).abs() < FOUND, "{on_the_edge:?}");
+}
+
+#[test]
+fn what_hangs_on_one_side_of_a_slot_stays_there_where_the_column_leaves_the_other_at_once() {
+    holds_where_the_slot_leaves_the_other_side::<0>();
+}
+
+#[test]
+fn what_hangs_on_a_slot_across_the_end_of_the_turn_stays_there_where_the_column_leaves_the_other_side_at_once() {
+    holds_where_the_slot_leaves_the_other_side::<1>();
 }
 
 /// Half the side of a notch, in mm.

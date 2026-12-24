@@ -178,7 +178,10 @@ What a sketch has taken from the model stays linked to it: curves that meet at a
 
 1. from the same source in the same role,
 2. from the same source under the name it has now,
-3. from a piece of the source, from what the source is a piece of, or from both.
+3. from a piece of the source, from what the source is a piece of, or from both,
+4. from one of several alike of which the names do not tell which it is, where the places in the sketch do.
+
+**The fourth rule asks the places of the sketch what the names could not tell from the places in space.** A slot across a column leaves edges of one name on both sides of it, and which of them a reference means is told by how far they moved, normalized to their extent; a column that moves far at once and leaves one of the sides is unclear by that. A Surface Sketch goes along with its Faces, so on the mantle the edge that is left lies where it lay. The measure is the one of the names (at most a quarter of their extent away, and at least twice as near as the next). Where the places do not tell either, the object is lost and the user is told: a visible error is better than a silent swap. A source of a derivation of its own (Convert of that edge) is a reference of the feature and is told as unclear there.
 
 Where a rule leaves a choice, the places decide: the assignment with the least sum of the squares of the distances between where the objects lay and where they lie now. Moving all of them together changes nothing about it, however far they go, and equal distances are taken in their order. Something uses an object where a relation, an entity of the user, a copy on another turn or a pattern does ([sketch-mirror-pattern.md](sketch-mirror-pattern.md#cases), cases 27 to 30). The object keeps its ID, and with it everything on it, and takes the name its source has now; the names a part stores are brought up to date with every successful regeneration, so that several changes one after another are followed as well.
 
