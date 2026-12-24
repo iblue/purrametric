@@ -16,7 +16,7 @@ use pm_numerics::StableHasher;
 
 use crate::NO_RANK;
 use crate::keys::{self, NameKey};
-use crate::link::{Evidence, Link};
+use crate::link::{Evidence, Link, LinkKind};
 use crate::order;
 use crate::token::Token;
 
@@ -612,6 +612,69 @@ impl Name {
         ambiguous
     }
 
+    /// Whether this name and `other`, two names of one object at different times, carry the same links: the same
+    /// features split or doubled the object and the objects it is named after, whatever the keys of the links say. Then
+    /// `other` knows as much as this name and may take its place where the object is referred to. A name with a link
+    /// may also be found as an object without one, a piece as the whole after the split went, one of several twins as
+    /// the only one left; the name without the link could not tell it from the others when they come back.
+    ///
+    /// # Parameters
+    /// - `other`: the name the object has at another time.
+    ///
+    /// # Returns
+    /// True if both names hold links of the same kinds from the same features equally often, outside and in the names
+    /// they are made of. The names a key compares its member by do not count.
+    ///
+    /// # Cost
+    /// O(nodes of both names), two short sorted lists.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Name, Token};
+    ///
+    /// let extrude = Name::numbered(None, Token::Extrude, 1);
+    /// let (side, cap) = (
+    ///     Name::created(extrude.clone(), Token::Side, vec![]),
+    ///     Name::created(extrude, Token::End, vec![]),
+    /// );
+    /// // One of two pieces Extrude 2 cut the side face into, told apart by a number.
+    /// let piece = |number: u32| {
+    ///     let key = Key { evidence: Evidence::Stored(vec![number]), rank: NO_RANK, ambiguous: false };
+    ///     let cut = Name::numbered(None, Token::Extrude, 2);
+    ///     Name::linked(side.clone(), Link::new(LinkKind::Piece, cut, key, None))
+    /// };
+    /// let edge = |face: Name| Name::edge(vec![face, cap.clone()]);
+    /// assert!(edge(piece(1)).has_links_of(&edge(piece(2))));
+    /// assert!(!edge(piece(1)).has_links_of(&edge(side.clone())));
+    /// ```
+    pub fn has_links_of(&self, other: &Name) -> bool {
+        self.same_node(other) || self.links_within() == other.links_within()
+    }
+
+    /// The kind and the feature of every link of the name and of the names it is made of, sorted.
+    fn links_within(&self) -> Vec<(LinkKind, Name)> {
+        let mut links = Vec::new();
+        let mut stack = vec![self];
+        while let Some(name) = stack.pop() {
+            match name.body() {
+                NameBody::Numbered { .. } => {}
+                NameBody::Created { creator, sources, .. } => {
+                    stack.push(creator);
+                    stack.extend(sources);
+                }
+                NameBody::Edge { faces: names }
+                | NameBody::Vertex { around: names }
+                | NameBody::Merged { parts: names } => stack.extend(names),
+                NameBody::Linked { base, link } => {
+                    links.push((link.kind(), link.feature().clone()));
+                    stack.push(base);
+                }
+            }
+        }
+        links.sort();
+        links
+    }
+
     /// Every name of a feature (numbered without owner) that occurs in the name, sorted by name order, e.g. to check a
     /// reordering of features.
     ///
@@ -993,7 +1056,7 @@ mod tests {
     use super::*;
     use crate::FIRST_NUMBER;
     use crate::group::SplitGroup;
-    use crate::link::{Bound, Key, LinkKind, RegionSide};
+    use crate::link::{Bound, Key, RegionSide};
 
     fn feature(kind: Token, k: u32) -> Name {
         Name::numbered(None, kind, k)
@@ -1037,6 +1100,33 @@ mod tests {
         let other = Name::edge(vec![a.clone()]);
         assert!(Name::merged(vec![edge.clone(), piece(&other, split, 2, false)]).is_implicit());
         assert!(!Name::merged(vec![edge, rim]).is_implicit());
+    }
+
+    #[test]
+    fn names_have_the_same_links_wherever_in_them_the_links_are() {
+        let (a, b) = (side(entity(1, Token::Line, 1)), side(entity(1, Token::Line, 2)));
+        let (first, second) = (feature(Token::Extrude, 2), feature(Token::Extrude, 3));
+        let whole = Name::edge(vec![a.clone(), b.clone()]);
+        // The keys do not count, nor on which of the faces the link is, only the features and the kinds.
+        let of_a = |rank: u32| Name::edge(vec![piece(&a, first.clone(), rank, false), b.clone()]);
+        let of_b = Name::edge(vec![a.clone(), piece(&b, first.clone(), 1, false)]);
+        assert!(of_a(1).has_links_of(&of_a(2)) && of_a(1).has_links_of(&of_b));
+        assert!(whole.has_links_of(&whole) && whole.has_links_of(&Name::edge(vec![b.clone(), a.clone()])));
+        for other in [
+            whole.clone(),
+            Name::edge(vec![piece(&a, second.clone(), 1, false), b.clone()]),
+            piece(&of_a(1), second, 1, false),
+        ] {
+            assert!(
+                !of_a(1).has_links_of(&other) && !other.has_links_of(&of_a(1)),
+                "{other:?}"
+            );
+        }
+        // Around a vertex and in a merge as well.
+        let vertex = |n: Name| Name::vertex(vec![n, b.clone()]);
+        assert!(!vertex(a.clone()).has_links_of(&vertex(piece(&a, first.clone(), 1, false))));
+        let merged = |n: Name| Name::merged(vec![n, b.clone()]);
+        assert!(!merged(a.clone()).has_links_of(&merged(piece(&a, first, 1, false))));
     }
 
     #[test]

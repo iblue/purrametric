@@ -30,12 +30,9 @@ use std::cmp::Ordering;
 use pm_naming::{EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameBody, Reference, Token};
 use pm_numerics::{Vec3, compare_exact};
 
-use crate::analysis::analyze;
 use crate::entity::EntityGeometry;
-use crate::error::SketchError;
-use crate::id::{DerivationId, EntityId, SketchObject, SketchPointId};
+use crate::id::{DerivationId, EntityId, SketchPointId};
 use crate::sketch::{Sketch, SketchSpace};
-use crate::solve::{Diagnosis, solve};
 
 /// What a derivation does with its sources. Only the kinds that exist are present.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,6 +108,19 @@ impl DerivationKind {
         }
     }
 
+    /// Whether what the kind yields is the image of its source, of which a sketch has one whichever derivation takes
+    /// it: every kind but an offset, whose curves are geometry of its own.
+    pub(crate) fn shares(self) -> bool {
+        match self {
+            DerivationKind::Convert
+            | DerivationKind::Intersection
+            | DerivationKind::Silhouette
+            | DerivationKind::Plane
+            | DerivationKind::Boundary => true,
+            DerivationKind::Offset { .. } => false,
+        }
+    }
+
     /// True if the kind takes geometry from objects of this kind: a projection from faces (their edges), edges,
     /// vertices, regions of other sketches (their edges), the entities and points of other sketches, and construction
     /// curves and their points; an intersection from the curves among them (faces, edges, regions, entities,
@@ -147,10 +157,10 @@ impl DerivationKind {
 
 /// A derivation of a sketch.
 ///
-/// Invariant: every point and entity whose `derivation` is this one was yielded by it, named by
-/// [`Derivation::yielded_name`]; a held derivation has no sources and is no boundary, every other one has at least one
-/// source, the boundary none. Established by the editing methods of the sketch, by [`Sketch::with_derived`] and by
-/// [`Sketch::from_content`], which checks it.
+/// Invariant: every point and entity that belongs to this derivation was yielded by it, and is named by the derivation
+/// that took it first ([`Derivation::yielded_name`]), also after that one was removed; a held derivation has no sources
+/// and is no boundary, every other one has at least one source, the boundary none. Established by the editing methods
+/// of the sketch, by [`Sketch::with_derived`] and by [`Sketch::from_content`], which checks it.
 ///
 /// # Cost
 /// About 60 bytes inline, a reference per source on the heap.
@@ -193,32 +203,31 @@ impl Derivation {
         )
     }
 
-    /// `created(derivation, role, sources)`, for a rank other than [`NO_RANK`] with a link `Twin` that stores it.
+    /// `created(derivation, role, sources)` with the rank ([`ranked_name`]).
     fn name_of(&self, role: Token, sources: &[Name], rank: u32) -> Name {
-        let stem = Name::created(self.name.clone(), role, sources.to_vec());
-        if rank == NO_RANK {
-            return stem;
-        }
         let NameBody::Numbered {
             owner: Some(sketch), ..
         } = self.name.body()
         else {
             panic!("a derivation is named after its sketch, got {}", self.name.to_text());
         };
-        Name::linked(
-            stem,
-            Link::new(
-                LinkKind::Twin,
-                sketch.clone(),
-                Key {
-                    evidence: Evidence::Stored(vec![rank]),
-                    rank,
-                    ambiguous: false,
-                },
-                None,
-            ),
-        )
+        let stem = Name::created(self.name.clone(), role, sources.to_vec());
+        ranked_name(stem, sketch, rank)
     }
+}
+
+/// The name of an object of a derivation in the sketch `sketch`: `stem` for [`NO_RANK`], for every other rank with a
+/// link `Twin` that stores it.
+pub(crate) fn ranked_name(stem: Name, sketch: &Name, rank: u32) -> Name {
+    if rank == NO_RANK {
+        return stem;
+    }
+    let key = Key {
+        evidence: Evidence::Stored(vec![rank]),
+        rank,
+        ambiguous: false,
+    };
+    Name::linked(stem, Link::new(LinkKind::Twin, sketch.clone(), key, None))
 }
 
 /// What tells an object a derivation yields from the others it yields: its role and the names of its sources, e.g.
@@ -281,6 +290,32 @@ impl DerivedKey {
         }
     }
 
+    /// The key of the object in `role` from `sources` with the rank `rank`: [`NO_RANK`] for the only one
+    /// ([`DerivedKey::new`]), otherwise from [`FIRST_NUMBER`] on ([`DerivedKey::ranked`]).
+    ///
+    /// # Parameters
+    /// - `role`: what the object is of its sources.
+    /// - `sources`: the objects outside the sketch it is taken from.
+    /// - `rank`: its rank among the objects of the same role from the same sources.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{NO_RANK, Name, Token};
+    /// use pm_sketch::DerivedKey;
+    ///
+    /// let edge = vec![Name::numbered(None, Token::Import, 1)];
+    /// let only = DerivedKey::of_rank(Token::Pierce, edge.clone(), NO_RANK);
+    /// assert_eq!(only, DerivedKey::new(Token::Pierce, edge.clone()));
+    /// let second = DerivedKey::of_rank(Token::Pierce, edge.clone(), 2);
+    /// assert_eq!(second, DerivedKey::ranked(Token::Pierce, edge, 2));
+    /// ```
+    pub fn of_rank(role: Token, sources: Vec<Name>, rank: u32) -> DerivedKey {
+        match rank {
+            NO_RANK => DerivedKey::new(role, sources),
+            rank => DerivedKey::ranked(role, sources, rank),
+        }
+    }
+
     /// This key with the further sources `also` of the same object ([`DerivedKey::also`]).
     ///
     /// # Preconditions
@@ -291,6 +326,12 @@ impl DerivedKey {
             "a rank counts from the first number"
         );
         DerivedKey { also, ..self }
+    }
+
+    /// Whether the object may go by a name of the role `role` from `sources`, whatever its rank: after its own sources
+    /// or further ones.
+    pub(crate) fn is_of(&self, role: Token, sources: &[Name]) -> bool {
+        self.role == role && (self.sources == sources || self.also.iter().any(|alias| alias.sources == sources))
     }
 
     /// The key of the object in the role `role` from the same sources with the same ranks: e.g. the centre of the arc
@@ -342,8 +383,9 @@ pub struct DerivedEntity {
 ///
 /// Invariants (preconditions of the methods that take it): the keys of the points are unique, and those of the
 /// entities, and no name of the key of a point is a name of the key of another point ([`Derivation::yielded_names`]),
-/// and likewise for the entities; every index of an entity is below the number of points; positions and radii are
-/// finite; in a planar yield every point lies in z = 0 ([`Derived::point`] puts it there).
+/// and likewise for the entities; every index of an entity and of `double` is below the number of points; positions and
+/// radii are finite; in a planar yield every point lies in z = 0 ([`Derived::point`] puts it there); the wholes are for
+/// the same space.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Derived {
     /// The space of the sketch it is yielded for: planar by default.
@@ -352,6 +394,27 @@ pub struct Derived {
     pub points: Vec<DerivedPoint>,
     /// The entities, in a fixed order as well.
     pub entities: Vec<DerivedEntity>,
+    /// The points, by their indices, in which two of one source and role fall together: where a curve touches the plane
+    /// it otherwise crosses twice. Every point the sketch has of the source lies there, not only the one that goes on
+    /// in it.
+    pub double: Vec<usize>,
+    /// The wholes of curves that are in several pieces now; none where nothing is in pieces.
+    pub wholes: Option<Box<Wholes>>,
+}
+
+/// Curves that are in several pieces now as the wholes they were, each from its first piece to its last. They are not
+/// yielded but offered: the sketch takes a whole where something uses the curve it has of the source
+/// ([`Sketch::sources_in_use`]), and has only the pieces otherwise.
+///
+/// Invariant (a precondition of the methods that take a [`Derived`]): one list of pieces per entity, each of keys of
+/// entities of the yield the wholes belong to; `derived` has no wholes of its own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Wholes {
+    /// The wholes as a derivation would yield them, keyed by the source as the sketch knows it, and ranked where the
+    /// pieces lie on several curves; the points at their ends keyed as those of the pieces there.
+    pub derived: Derived,
+    /// Per entity of `derived` the keys of its pieces.
+    pub pieces: Vec<Vec<DerivedKey>>,
 }
 
 impl Derived {
@@ -363,13 +426,21 @@ impl Derived {
         }
     }
 
+    /// The index of the point with this key, if it is yielded.
+    ///
+    /// # Cost
+    /// O(points) to look for the key.
+    pub(crate) fn point_with(&self, key: &DerivedKey) -> Option<usize> {
+        self.points.iter().position(|p| p.key == *key)
+    }
+
     /// The index of the point with this key, added at `position` (in a planar yield z discarded) if it is new.
     /// Whoever builds what a derivation yields adds its points through here, so that every key occurs once.
     ///
     /// # Cost
     /// O(points) to look for the key.
     pub fn point(&mut self, key: DerivedKey, position: Vec3) -> usize {
-        if let Some(i) = self.points.iter().position(|p| p.key == key) {
+        if let Some(i) = self.point_with(&key) {
             return i;
         }
         let position = match self.space {
@@ -446,258 +517,13 @@ impl Sketch {
         panic!("source {index} of a sketch with {first} sources");
     }
 
-    /// The sketch with every derivation that is not held brought up to date with what it yields now, solved: `derived`
-    /// has one entry per such derivation, in the order of [`Sketch::live_derivations`]; a held derivation keeps what it
-    /// yields. A point or an entity whose name exists already moves or changes its geometry and keeps its ID; a new one
-    /// is added; one the derivation no longer yields is removed. Used by the sketch feature at every regeneration
-    /// instead of [`Sketch::solve`]; without derivations it is that solve.
-    ///
-    /// The solve treats the sketch as it was before as the state before the change: fixed points stay where they were
-    /// and signs keep the sides of the points (see the system of equations), so that a derivation that moves with the
-    /// model takes what is dimensioned to it along. Adding a Point entity for an existing point extends
-    /// the analysis directly. Other additions and removals require a new analysis.
-    ///
-    /// # Preconditions
-    /// `derived` has one entry per derivation that is not held, each with the invariants of [`Derived`].
-    ///
-    /// # Errors
-    /// [`SketchError::Lost`] with the objects the derivations no longer yield although constraints or entities of the
-    /// user still use them; [`SketchError::Degenerate`] for a yielded entity that is degenerate;
-    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it needs the old one; those
-    /// of the solve ([`Sketch::solve`]).
-    ///
-    /// # Cost
-    /// O(yielded objects · (entities + constraints)) for the checks of what is removed and changed, the solve, and a
-    /// QR decomposition if the structure changed.
-    pub fn with_derived(&self, derived: &[Derived]) -> Result<Sketch, SketchError> {
-        let ids: Vec<DerivationId> = self.live_derivations().map(|(id, _)| id).collect();
-        assert_eq!(
-            ids.len(),
-            derived.len(),
-            "one yield per derivation of the sketch that is not held"
-        );
-        let mut work = self.clone();
-        let mut lost = Vec::new();
-        let mut changed = false;
-        for (&id, yielded) in ids.iter().zip(derived) {
-            changed |= work.sync_derivation(id, yielded, &mut lost)?;
-        }
-        if !lost.is_empty() {
-            lost.sort();
-            return Err(SketchError::Lost(lost));
-        }
-        if work.settle_patterns()? {
-            work.release_relations();
-            changed = true;
-        }
-        changed |= work.settle_copies()?;
-        let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
-        let mut sketch = solved.sketch;
-        if changed {
-            sketch.set_analysis(analyze(&sketch, &solved.system, &solved.jacobian));
-        }
-        Ok(sketch)
-    }
-
-    /// Adds a derivation with what it yields and returns the names it created: the derivation, its entities, its
-    /// points, each in the order of `derived`.
-    ///
-    /// # Preconditions
-    /// `sources` is empty for the boundary and only for it; `derived` has the invariants of [`Derived`].
-    ///
-    /// # Errors
-    /// [`SketchError::Degenerate`] for a yielded entity that is degenerate.
-    pub(crate) fn add_derivation(
-        &mut self,
-        kind: DerivationKind,
-        sources: Vec<Reference>,
-        construction: bool,
-        derived: &Derived,
-    ) -> Result<Vec<Name>, SketchError> {
-        assert_eq!(
-            sources.is_empty(),
-            kind == DerivationKind::Boundary,
-            "a derivation takes geometry from at least one source, the boundary from the Faces of the sketch"
-        );
-        let name = self.new_entity_name(kind.token());
-        let id = self.insert_derivation(Derivation {
-            name: name.clone(),
-            kind,
-            sources,
-            construction,
-            held: false,
-        });
-        let mut lost = Vec::new();
-        self.sync_derivation(id, derived, &mut lost)?;
-        assert!(lost.is_empty(), "a new derivation has nothing to lose");
-        let mut created = vec![name];
-        let derivation = self.derivation(id);
-        created.extend(derived.entities.iter().map(|e| derivation.yielded_name(&e.key)));
-        created.extend(derived.points.iter().map(|p| derivation.yielded_name(&p.key)));
-        Ok(created)
-    }
-
-    /// Removes a derivation with its entities, their copies on other turns and the constraints on them. A point of the
-    /// derivation that something of the user still uses (e.g. the end of a line drawn onto a vertex of the model)
-    /// becomes a point of the user at its place, with a new name, and keeps its copies; the others go.
-    pub(crate) fn remove_derivation(&mut self, id: DerivationId) {
-        let entities: Vec<EntityId> = self.derived_entities(id);
-        for e in entities {
-            for copy in self.copies_of_entity(e) {
-                self.delete_entity(copy);
-            }
-            for c in self.constraints_on_entity(e) {
-                self.delete_constraint(c);
-            }
-            self.remove_entity_only(e);
-        }
-        for p in self.derived_points(id) {
-            if !self.is_point_used(p) {
-                self.remove_point(p);
-            } else {
-                let (free, _) = self.insert_point(self.point(p).position);
-                self.replace_point(free, p);
-            }
-        }
-        self.remove_derivation_only(id);
-    }
-
-    /// Changes what a derivation does within its kind (e.g. the distance of an offset) and brings it up to date with
-    /// what it yields then. What it still yields keeps its name, its ID and the constraints on it.
-    ///
-    /// # Preconditions
-    /// The derivation exists; `kind` has the token of its kind; `derived` has the invariants of [`Derived`].
-    ///
-    /// # Errors
-    /// [`SketchError::Lost`] with the objects it no longer yields although constraints or entities of the user still
-    /// use them; [`SketchError::Degenerate`] for a yielded entity that is degenerate; [`SketchError::WrongEntityKind`]
-    /// if an entity changed its kind and a constraint on it needs the old one.
-    ///
-    /// # Cost
-    /// O(yielded objects · (entities + constraints)), as [`Sketch::with_derived`] for one derivation.
-    pub(crate) fn set_derivation_kind(
-        &mut self,
-        id: DerivationId,
-        kind: DerivationKind,
-        derived: &Derived,
-    ) -> Result<(), SketchError> {
-        let derivation = self.derivations_arena_mut().get_mut(id);
-        assert_eq!(
-            derivation.kind.token(),
-            kind.token(),
-            "a derivation keeps its kind, which names it"
-        );
-        derivation.kind = kind;
-        let mut lost = Vec::new();
-        self.sync_derivation(id, derived, &mut lost)?;
-        if !lost.is_empty() {
-            lost.sort();
-            return Err(SketchError::Lost(lost));
-        }
-        Ok(())
-    }
-
-    /// Brings one derivation up to date with what it yields; the objects it no longer yields that the user still uses
-    /// go to `lost`, and stay. True if an object was added or removed.
-    fn sync_derivation(
-        &mut self,
-        id: DerivationId,
-        derived: &Derived,
-        lost: &mut Vec<Name>,
-    ) -> Result<bool, SketchError> {
-        assert_eq!(
-            derived.space,
-            self.space(),
-            "a derivation yields for the space of its sketch"
-        );
-        let mut changed = false;
-        let derivation = self.derivation(id).clone();
-        let mut points: Vec<SketchPointId> = Vec::with_capacity(derived.points.len());
-        for p in &derived.points {
-            let existing = derivation
-                .yielded_names(&p.key)
-                .find_map(|name| match self.object(&name) {
-                    Ok(SketchObject::Point(existing)) => Some(existing),
-                    _ => None,
-                });
-            let point = match existing {
-                Some(existing) => {
-                    self.set_position(existing, p.position);
-                    existing
-                }
-                None => {
-                    changed = true;
-                    self.insert_derived_point(derivation.yielded_name(&p.key), p.position, id)
-                }
-            };
-            points.push(point);
-        }
-        let mut entities: Vec<EntityId> = Vec::with_capacity(derived.entities.len());
-        for e in &derived.entities {
-            let geometry = e.geometry.map(|&i| points[i]);
-            let existing = derivation
-                .yielded_names(&e.key)
-                .find_map(|name| match self.object(&name) {
-                    Ok(SketchObject::Entity(existing)) => Some(existing),
-                    _ => None,
-                });
-            let entity = match existing {
-                Some(existing) => {
-                    if geometry.is_degenerate() {
-                        return Err(SketchError::Degenerate(self.entity(existing).name.clone()));
-                    }
-                    self.set_geometry(existing, geometry);
-                    for c in self.constraints_on_entity(existing) {
-                        self.check_constraint(&self.constraint(c).constraint)?;
-                    }
-                    existing
-                }
-                None => {
-                    let name = derivation.yielded_name(&e.key);
-                    if let EntityGeometry::Point(target) = &geometry {
-                        self.analyze_point_entity(&name, target.point);
-                    } else {
-                        changed = true;
-                    }
-                    let entity = self.insert_checked_entity(name, geometry, derivation.construction)?;
-                    self.set_entity_derivation(entity, id);
-                    entity
-                }
-            };
-            entities.push(entity);
-        }
-        for old in self.derived_entities(id) {
-            if entities.contains(&old) {
-                continue;
-            }
-            if !self.is_entity_used(old) {
-                changed = true;
-                self.remove_entity_only(old);
-            } else {
-                lost.push(self.entity(old).name.clone());
-            }
-        }
-        for old in self.derived_points(id) {
-            if points.contains(&old) {
-                continue;
-            }
-            if !self.is_point_used(old) {
-                changed = true;
-                self.remove_point(old);
-            } else {
-                lost.push(self.point(old).name.clone());
-            }
-        }
-        Ok(changed)
-    }
-
     /// The entities of a derivation, ascending by ID.
     ///
     /// # Cost
     /// O(entities).
-    fn derived_entities(&self, id: DerivationId) -> Vec<EntityId> {
+    pub(crate) fn derived_entities(&self, id: DerivationId) -> Vec<EntityId> {
         self.entities()
-            .filter(|(_, e)| e.derivation == Some(id))
+            .filter(|(_, e)| e.derivations.contains(&id))
             .map(|(e, _)| e)
             .collect()
     }
@@ -706,9 +532,9 @@ impl Sketch {
     ///
     /// # Cost
     /// O(points).
-    fn derived_points(&self, id: DerivationId) -> Vec<SketchPointId> {
+    pub(crate) fn derived_points(&self, id: DerivationId) -> Vec<SketchPointId> {
         self.points()
-            .filter(|(_, p)| p.derivation == Some(id))
+            .filter(|(_, p)| p.derivations.contains(&id))
             .map(|(p, _)| p)
             .collect()
     }
@@ -721,7 +547,8 @@ mod tests {
     use crate::content::SketchContent;
     use crate::edit::SketchEdit;
     use crate::entity::{ArcEntity, LineEntity};
-    use crate::test_support::{SOLVED, build, created, empty, line_edits, named, position};
+    use crate::error::SketchError;
+    use crate::test_support::{Nowhere, SOLVED, build, created, empty, line_edits, named, position};
 
     /// A name of an object of the model, e.g. a vertex or an edge, made up for the tests.
     fn model(number: u32) -> Name {
@@ -751,6 +578,7 @@ mod tests {
                 key: projected(3),
                 geometry: EntityGeometry::Line(LineEntity { start: 0, end: 1 }),
             }],
+            ..Derived::default()
         }
     }
 
@@ -798,7 +626,7 @@ mod tests {
         let (id, derivation) = s.derivations().next().expect("a derivation");
         assert!(derivation.construction);
         assert_eq!(s.sources().len(), 1);
-        assert!(s.entities().all(|(_, e)| e.derivation == Some(id) && e.construction));
+        assert!(s.entities().all(|(_, e)| e.derivations == [id] && e.construction));
         assert_eq!(s.analysis().degrees_of_freedom, 0);
     }
 
@@ -1000,7 +828,7 @@ mod tests {
         assert_eq!(freed.entities().count(), 1);
         let (_, line) = freed.entities().next().expect("the line");
         let end = freed.point(line.geometry.line().end);
-        assert_eq!(end.derivation, None);
+        assert!(!end.is_taken());
         assert!(end.position.coincides(Vec3::new(10.0, 0.0, 0.0), SOLVED));
         assert_eq!(end.name.to_text(), "Sketch 1 / SketchPoint 3");
     }
@@ -1014,7 +842,9 @@ mod tests {
             projected(3),
             EntityGeometry::Point(crate::entity::PointEntity { point: 0 }),
         );
-        let updated = sketch.with_derived(&[derived]).expect("the same projected points");
+        let updated = sketch
+            .with_derived(&[derived], &Nowhere)
+            .expect("the same projected points");
         let (_, point) = updated.entities().next().expect("the projected Point entity");
         assert!(updated.analysis().is_determined(&point.name));
         assert_eq!(updated.analysis(), &crate::analysis::analyze_stored(&updated));
@@ -1025,14 +855,17 @@ mod tests {
         let (s, c) = build(&[convert(diagonal())]);
         let line = s.entity_id(&c[0][1]).expect("the line");
         let moved = s
-            .with_derived(&[segment(Vec3::new(12.0, 0.0, 0.0), Vec3::new(12.0, 8.0, 0.0))])
+            .with_derived(
+                &[segment(Vec3::new(12.0, 0.0, 0.0), Vec3::new(12.0, 8.0, 0.0))],
+                &Nowhere,
+            )
             .expect("up to date");
         assert_eq!(moved.entity_id(&c[0][1]), Ok(line));
         assert_eq!(position(&moved, &c[0][2]), Vec3::new(12.0, 0.0, 0.0));
         // The edge now runs from vertex 1 to a new vertex 4: the end at vertex 2 goes, one at vertex 4 comes.
         let mut other = segment(Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 5.0, 0.0));
         other.points[1].key = projected(4);
-        let changed = s.with_derived(&[other]).expect("up to date");
+        let changed = s.with_derived(&[other], &Nowhere).expect("up to date");
         assert!(changed.object(&c[0][3]).is_err());
         assert_eq!(changed.points().count(), 3);
         assert_eq!(changed.entity_id(&c[0][1]), Ok(line));
@@ -1136,14 +969,14 @@ mod tests {
             rank: NO_RANK,
         }]);
         let kept = s
-            .with_derived(&[shared.clone()])
+            .with_derived(&[shared.clone()], &Nowhere)
             .expect("the line is found under edge 3");
         assert_eq!(kept.entity_id(&c[0][1]), Ok(line));
         assert_eq!(kept.entities().count(), 1);
         let mut lone = shared;
         lone.entities[0].key = projected(9);
         assert_eq!(
-            s.with_derived(&[lone]).err(),
+            s.with_derived(&[lone], &Nowhere).err(),
             Some(SketchError::Lost(vec![c[0][1].clone()]))
         );
         // A new derivation names the object after its first source.
@@ -1175,7 +1008,10 @@ mod tests {
         });
         let (s, c) = build(&edits);
         let jumped = s
-            .with_derived(&[segment(Vec3::new(20.0, 0.0, 0.0), Vec3::new(20.0, 8.0, 0.0))])
+            .with_derived(
+                &[segment(Vec3::new(20.0, 0.0, 0.0), Vec3::new(20.0, 8.0, 0.0))],
+                &Nowhere,
+            )
             .expect("solves");
         assert!((position(&jumped, &c[1][0]).x - 24.0).abs() <= SOLVED);
         assert_eq!(jumped.analysis(), s.analysis(), "nothing was added or removed");
@@ -1198,10 +1034,10 @@ mod tests {
         let nothing = Derived {
             space: SketchSpace::Planar,
             points: diagonal().points,
-            entities: Vec::new(),
+            ..Derived::default()
         };
         assert_eq!(
-            s.with_derived(&[nothing]).err(),
+            s.with_derived(&[nothing], &Nowhere).err(),
             Some(SketchError::Lost(vec![c[0][1].clone()]))
         );
         // An entity that turns into an arc no longer serves a dimension to a line.
@@ -1221,7 +1057,7 @@ mod tests {
             end: 1,
         });
         assert_eq!(
-            s.with_derived(&[arc]).err(),
+            s.with_derived(&[arc], &Nowhere).err(),
             Some(SketchError::WrongEntityKind(c[0][1].clone()))
         );
     }
@@ -1246,6 +1082,7 @@ mod tests {
                     }),
                 })
                 .collect(),
+            ..Derived::default()
         };
         for construction in [false, true] {
             let (s, _) = build(&[SketchEdit::AddDerivation {
@@ -1264,10 +1101,10 @@ mod tests {
         let (s, c) = build(&[convert(diagonal())]);
         let content: SketchContent = s.content();
         assert_eq!(content.derivations.len(), 1);
-        assert_eq!(content.points[0].derivation.as_ref(), Some(&c[0][0]));
+        assert_eq!(content.points[0].derivations, [c[0][0].clone()]);
         let again = Sketch::from_content(s.name().clone(), *s.frame(), content.clone()).expect("builds");
         assert_eq!(again.content(), content);
-        assert!(again.entities().all(|(_, e)| e.derivation.is_some()));
+        assert!(again.entities().all(|(_, e)| e.is_taken()));
     }
 
     #[test]

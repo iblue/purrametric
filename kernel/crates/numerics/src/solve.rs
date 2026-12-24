@@ -144,6 +144,27 @@ pub const GN_SHRINK: f64 = 0.5;
 /// Newton too.
 pub const GN_MAX_SHRINKS: usize = 30;
 
+/// The largest part of the residuals at the start that [`GaussNewton::follow`] takes back at once.
+///
+/// Every part ends where the solution it started from moves least to, and what moves least over a long way is not what
+/// moves least in every moment: a segment turned by an angle w at once gives up the share w² / (1 + w²) of its length,
+/// turned in n parts w² / n. A sixteenth keeps a segment turned by a right angle within about a sixth of its length and
+/// one turned by 30° within two hundredths. Smaller parts keep it better, at one restoring phase each. A power of two,
+/// so that the shares add up exactly.
+pub const GN_PART: f64 = 1.0 / 16.0;
+
+/// The smallest part of the residuals [`GaussNewton::follow`] tries before it gives up: a part that small fails only
+/// where the solutions end, as for contradicting equations. A power of two as [`GN_PART`], of which it is the sixth
+/// half: that many failures in a row, of at most [`GN_PART_STEPS`] steps each, cost less than one restoring phase that
+/// fails.
+pub const GN_LEAST_PART: f64 = GN_PART / 64.0;
+
+/// Most steps in which a part of [`GaussNewton::follow`] has to be restored. From a start close enough Gauss-Newton
+/// converges quadratically: a residual of 1 mm falls to about 10⁻², 10⁻⁴ and 10⁻⁸ mm in three steps, and as many again
+/// leave room for first steps that are slower. A part that needs more did not start close to its solution, and what it
+/// reaches may be another one.
+pub const GN_PART_STEPS: usize = 6;
+
 /// Least share of its decrease on flat solutions that a slide of Gauss-Newton must achieve in the squared weighted
 /// distance to the anchor. A slide t from x lowers that distance by (2s − s²)·|t|² at scale s if the solutions are
 /// flat; on curved solutions Gauss-Newton, which neglects the curvature, overshoots or falls short. A slide with less
@@ -999,7 +1020,7 @@ impl GaussNewton {
                 s + weights[i] * (x[i] - y[i]) * (x[i] + y[i] - 2.0 * anchor[i])
             })
         };
-        let mut current = restore(&mut residuals, start, &inverse_weights, target)?;
+        let mut current = restore(&mut residuals, start, &inverse_weights, target, GN_MAX_STEPS)?;
         if current.norm <= accepted {
             for _ in 0..GN_MAX_STEPS {
                 let d = Vector::from_values((0..n).map(|i| anchor[i] - current.x[i]).collect());
@@ -1021,7 +1042,7 @@ impl GaussNewton {
                 for _ in 0..=GN_MAX_SHRINKS {
                     let candidate = Vector::from_values((0..n).map(|i| current.x[i] + slide[i]).collect());
                     let flat = (2.0 * scale - scale * scale) * length;
-                    if let Ok(next) = restore(&mut residuals, candidate, &inverse_weights, target)
+                    if let Ok(next) = restore(&mut residuals, candidate, &inverse_weights, target, GN_MAX_STEPS)
                         && (next.norm < target || next.norm <= current.norm)
                         && closer(&current.x, &next.x) >= GN_SLIDE_RATIO * flat
                     {
@@ -1047,6 +1068,148 @@ impl GaussNewton {
         }
         Trace::count(Counter::NotConverged, 1);
         Err(SolveError::NotConverged)
+    }
+
+    /// Follows a solution from `start` to r(x) = 0: takes the residuals r₀ at the start back in parts, solving
+    /// r(x) = (1 − λ) · r₀ for shares λ that grow from 0 to 1, each from the solution of the share before it with the
+    /// steps of minimal weighted norm of the restoring phase of [`GaussNewton::solve`]. A part begins as
+    /// [`GN_PART`]; one that is not restored to `target` within [`GN_PART_STEPS`] steps is halved, down to
+    /// [`GN_LEAST_PART`], and doubled again after one that is.
+    ///
+    /// Where the solution lies far from the start, the direct steps of [`GaussNewton::solve`] linearize the equations
+    /// where they are far from linear, and end where no step improves the residuals although there is a solution, or in
+    /// a degenerate one. The parts lead there along a path of solutions on which what holds at the start holds all the
+    /// way. The end of the path is a solution near the start, not the closest one: every part moves the unknowns least,
+    /// so what is free keeps its shape as far as the path allows.
+    ///
+    /// Where the residuals do not change at first order in the direction the path would have to take, as at a maximum,
+    /// it cannot leave the start. `from`, a place beside the start, tells the side on which it leaves: the first part
+    /// is restored from there. Elsewhere `from` is the start itself.
+    ///
+    /// # Preconditions
+    /// Those of [`GaussNewton::solve`], but for an anchor; `from` has the length of `start`.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] where the path ends before it reaches r(x) = 0, as for equations that contradict
+    /// each other; [`SolveError::Singular`] if J·W⁻¹·Jᵀ is zero there.
+    ///
+    /// # Cost
+    /// 1 / [`GN_PART`] parts of a few steps each, as those of [`GaussNewton::solve`], where every part succeeds; at
+    /// most that many times 1 / [`GN_LEAST_PART`] parts where they have to be small.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, GaussNewton, Matrix, Vector};
+    ///
+    /// // The tip (x, y) of a hand of length 1 turned from the x axis to the angle 3: solved for x² + y² = 1 and the
+    /// // angle, followed around the circle.
+    /// let hand = |v: &Vector| {
+    ///     let (x, y) = (v[0], v[1]);
+    ///     let q = x * x + y * y;
+    ///     let angle = pm_numerics::atan2(y, x);
+    ///     (
+    ///         Vector::from_values(vec![q - 1.0, angle - 3.0]),
+    ///         Matrix::from_rows(2, 2, vec![2.0 * x, 2.0 * y, -y / q, x / q]),
+    ///     )
+    /// };
+    /// let (start, weights) = (Vector::from_values(vec![1.0, 0.0]), Vector::from_values(vec![1.0, 1.0]));
+    /// let found = GaussNewton::follow(hand, &start, &start, &weights, CONSTRAINT_TARGET, CONSTRAINT_RESOLUTION);
+    /// let found = found.expect("a way around the circle");
+    /// assert!((found.x[0] - pm_numerics::cos(3.0)).abs() < 1e-7);
+    /// assert!((found.x[1] - pm_numerics::sin(3.0)).abs() < 1e-7);
+    /// ```
+    pub fn follow(
+        mut residuals: impl FnMut(&Vector) -> (Vector, Matrix),
+        start: &Vector,
+        from: &Vector,
+        weights: &Vector,
+        target: f64,
+        accepted: f64,
+    ) -> Result<GaussNewtonResult, SolveError> {
+        assert_eq!(weights.len(), start.len(), "one weight per unknown");
+        assert_eq!(from.len(), start.len(), "a place beside the start has its unknowns");
+        assert!(weights.values().iter().all(|&w| w > 0.0), "weights are positive");
+        assert!(
+            target > 0.0 && target <= accepted,
+            "0 < target <= accepted, got {target} and {accepted}"
+        );
+        let inverse_weights: Vec<f64> = weights.values().iter().map(|w| 1.0 / w).collect();
+        let (left, jacobian) = evaluate(&mut residuals, start);
+        let mut current = Iterate {
+            norm: left.max_abs(),
+            x: from.clone(),
+            jacobian,
+        };
+        let (mut share, mut part) = (0.0, GN_PART);
+        while share < 1.0 {
+            let next = f64::min(share + part, 1.0);
+            // The residuals less the share of those at the start that this part leaves.
+            let mut remaining = |x: &Vector| {
+                let (r, j) = residuals(x);
+                let less = (0..r.len()).map(|i| r[i] - (1.0 - next) * left[i]).collect();
+                (Vector::from_values(less), j)
+            };
+            let restored = restore(
+                &mut remaining,
+                current.x.clone(),
+                &inverse_weights,
+                target,
+                GN_PART_STEPS,
+            )?;
+            // The last part may leave what a solve accepts.
+            if restored.norm < target || (next == 1.0 && restored.norm <= accepted) {
+                (current, share) = (restored, next);
+                part = f64::min(2.0 * part, GN_PART);
+            } else {
+                part *= GN_SHRINK;
+                if part < GN_LEAST_PART {
+                    Trace::count(Counter::NotConverged, 1);
+                    return Err(SolveError::NotConverged);
+                }
+            }
+        }
+        Ok(GaussNewtonResult {
+            x: current.x,
+            jacobian: current.jacobian,
+        })
+    }
+
+    /// The parts of `moves` that the linearized equations J · dx = 0 leave free: of each the move of least norm it
+    /// differs by from one they hold. So a quantity whose gradient has no free part is determined by the equations at
+    /// first order, and an equation whose gradient the others leave no part of cannot change without them.
+    ///
+    /// # Preconditions
+    /// Every move has one entry per column of `jacobian`; `target` > 0.
+    ///
+    /// # Returns
+    /// One part per move, found to about `target`.
+    ///
+    /// # Cost
+    /// One decomposition as in a step of [`GaussNewton::solve`], and a few products per move.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{GaussNewton, Matrix, Vector};
+    ///
+    /// // x + y = c holds the sum and leaves the difference free.
+    /// let sum = Matrix::from_rows(1, 2, vec![1.0, 1.0]);
+    /// let moves = [vec![1.0, 1.0], vec![1.0, 0.0]].map(Vector::from_values);
+    /// let free = GaussNewton::free_parts(&sum, &moves, 1e-9);
+    /// assert!(free[0].max_abs() < 1e-9);
+    /// assert!((free[1][0] - 0.5).abs() < 1e-9 && (free[1][1] + 0.5).abs() < 1e-9);
+    /// ```
+    pub fn free_parts(jacobian: &Matrix, moves: &[Vector], target: f64) -> Vec<Vector> {
+        assert!(target > 0.0, "the target is positive, got {target}");
+        assert!(
+            moves.iter().all(|d| d.len() == jacobian.columns()),
+            "a move has an entry per unknown"
+        );
+        // Equations that depend on nothing hold nothing.
+        let alike = vec![1.0; jacobian.columns()];
+        let Ok(equations) = DampedEquations::new(jacobian, &alike) else {
+            return moves.to_vec();
+        };
+        moves.iter().map(|d| equations.free_part(d, target)).collect()
     }
 
     /// Takes `x`, a solution of r(x) = 0 at the target of its solve, to `floor`: steps of minimal weighted norm from
@@ -1087,7 +1250,7 @@ impl GaussNewton {
         assert!(weights.values().iter().all(|&w| w > 0.0), "weights are positive");
         assert!(floor > 0.0, "the floor is positive, got {floor}");
         let inverse_weights: Vec<f64> = weights.values().iter().map(|w| 1.0 / w).collect();
-        let refined = restore(&mut residuals, x, &inverse_weights, floor)?;
+        let refined = restore(&mut residuals, x, &inverse_weights, floor, GN_MAX_STEPS)?;
         Ok(GaussNewtonResult {
             x: refined.x,
             jacobian: refined.jacobian,
@@ -1102,13 +1265,14 @@ struct Iterate {
     jacobian: Matrix,
 }
 
-/// Phase 1 of [`GaussNewton::solve`]: steps of minimal weighted norm from `x` until the largest residual is below
-/// `target`, the steps run out or no step improves any more; returns the last accepted iterate, solved or not.
+/// Phase 1 of [`GaussNewton::solve`]: at most `steps` steps of minimal weighted norm from `x` until the largest
+/// residual is below `target` or no step improves any more; returns the last accepted iterate, solved or not.
 fn restore(
     residuals: &mut impl FnMut(&Vector) -> (Vector, Matrix),
     x: Vector,
     inverse_weights: &[f64],
     target: f64,
+    steps: usize,
 ) -> Result<Iterate, SolveError> {
     let n = x.len();
     let (mut r, jacobian) = evaluate(residuals, &x);
@@ -1117,7 +1281,7 @@ fn restore(
         x,
         jacobian,
     };
-    for _ in 0..GN_MAX_STEPS {
+    for _ in 0..steps {
         if current.norm < target {
             break;
         }
@@ -1462,6 +1626,9 @@ mod tests {
         // The shortest step tried changes practically nothing.
         let shortest = (0..GN_MAX_SHRINKS).fold(1.0, |f, _| f * GN_SHRINK);
         assert!(shortest < 1e-8);
+        // The parts of a followed solution are powers of two, so that their sums are exact.
+        const { assert!(GN_LEAST_PART * 1024.0 == 1.0 && GN_PART * 16.0 == 1.0) };
+        const { assert!(GN_PART_STEPS < GN_MAX_STEPS) };
     }
 
     #[test]
@@ -2108,6 +2275,85 @@ mod tests {
             "{:?}",
             result.x
         );
+    }
+
+    /// The residual of a hand from the origin to (x, y) at the angle `angle`, as a length: |v| · (the angle of v −
+    /// `angle`), which a hand of no length satisfies as well.
+    fn hand_at(angle: f64) -> impl Fn(&Vector) -> (Vector, Matrix) {
+        move |v| {
+            let (x, y) = (v[0], v[1]);
+            let (length, turn) = (sqrt(x * x + y * y), crate::math::atan2(y, x) - angle);
+            let entries = vec![(x * turn - y) / length, (y * turn + x) / length];
+            (
+                Vector::from_values(vec![length * turn]),
+                Matrix::from_rows(1, 2, entries),
+            )
+        }
+    }
+
+    #[test]
+    fn following_a_solution_turns_a_hand_that_the_direct_solve_shrinks_to_nothing() {
+        let (start, weights) = (Vector::from_values(vec![10.0, 0.0]), Vector::from_values(vec![1.0; 2]));
+        let length = |x: &Vector| sqrt(x[0] * x[0] + x[1] * x[1]);
+        for angle in [0.5, 1.0, 1.5, -1.2] {
+            let followed = GaussNewton::follow(hand_at(angle), &start, &start, &weights, 1e-8, 1e-7).expect("a way");
+            let turned = crate::math::atan2(followed.x[1], followed.x[0]);
+            assert!((turned - angle).abs() < 1e-7, "{turned} instead of {angle}");
+            // The length is a factor of the residual, so every part takes its share of the way from it too: the
+            // logarithm of the length falls by half the square of the angle.
+            let expected = 10.0 * crate::math::exp(-0.5 * angle * angle);
+            assert!((length(&followed.x) - expected).abs() < 0.1 * expected, "at {angle}");
+        }
+        // The closest hand at more than a right angle is the one of no length.
+        let direct = GaussNewton::solve(hand_at(1.8), start.clone(), &start, &weights, 1e-8, 1e-7).expect("solved");
+        assert!(length(&direct.x) < 0.1, "{}", length(&direct.x));
+    }
+
+    #[test]
+    fn following_a_solution_keeps_a_solved_start_and_heavy_unknowns_and_ends_at_a_contradiction() {
+        let sum = |x: &Vector| {
+            (
+                Vector::from_values(vec![x[0] + x[1] - 4.0]),
+                Matrix::from_rows(1, 2, vec![1.0, 1.0]),
+            )
+        };
+        let (ones, solved) = (Vector::from_values(vec![1.0; 2]), Vector::from_values(vec![1.0, 3.0]));
+        let kept = GaussNewton::follow(sum, &solved, &solved, &ones, 1e-8, 1e-7).expect("solved already");
+        assert_eq!(kept.x.values(), solved.values());
+        let heavy = Vector::from_values(vec![1e4, 1.0]);
+        let zero = Vector::from_values(vec![0.0; 2]);
+        let moved = GaussNewton::follow(sum, &zero, &zero, &heavy, 1e-8, 1e-7).expect("a way");
+        assert!(moved.x[0].abs() < 1e-3 && (moved.x[1] - 4.0).abs() < 1e-3);
+        let contradiction = |x: &Vector| {
+            (
+                Vector::from_values(vec![x[0], x[0] - 1.0]),
+                Matrix::from_rows(2, 1, vec![1.0, 1.0]),
+            )
+        };
+        let (start, one) = (Vector::from_values(vec![0.0]), Vector::from_values(vec![1.0]));
+        assert_eq!(
+            GaussNewton::follow(contradiction, &start, &start, &one, 1e-8, 1e-7).err(),
+            Some(SolveError::NotConverged)
+        );
+    }
+
+    #[test]
+    fn a_way_leaves_a_maximum_on_the_side_it_is_told() {
+        // cos x = 0 from x = 0, where the cosine does not change at first order.
+        let cosine = |x: &Vector| {
+            (
+                Vector::from_values(vec![cos(x[0])]),
+                Matrix::from_rows(1, 1, vec![-sin(x[0])]),
+            )
+        };
+        let (start, one) = (Vector::from_values(vec![0.0]), Vector::from_values(vec![1.0]));
+        assert!(GaussNewton::follow(cosine, &start, &start, &one, 1e-8, 1e-7).is_err());
+        for side in [0.05, -0.05] {
+            let beside = Vector::from_values(vec![side]);
+            let found = GaussNewton::follow(cosine, &start, &beside, &one, 1e-8, 1e-7).expect("a way");
+            let quarter = std::f64::consts::FRAC_PI_2;
+            assert!((found.x[0].abs() - quarter).abs() < 1e-7 && found.x[0] * side > 0.0);
+        }
     }
 
     #[test]

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use pm_font::test_support::SampleFonts;
 use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, CubicEnds, Frame, PlaneMetric};
-use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{Motion2, Vec2, Vec3, Vector, sqrt};
+use pm_naming::{EntityKind, Locator, Name, Reference, Token};
+use pm_numerics::{Box3, Motion2, Vec2, Vec3, Vector, sqrt};
 
 use crate::id::SketchObject;
 
@@ -22,6 +22,15 @@ use crate::place::{FacesLaidFlat, PointPlace, SurfacePlace};
 use crate::sketch::Sketch;
 use crate::system::System;
 use crate::text::{TextContent, TextEntity};
+
+/// A state without objects: names relate by their structure and the keys of their links alone.
+pub(crate) struct Nowhere;
+
+impl Locator for Nowhere {
+    fn bounding_box(&self, _: &Name, _: &Name) -> Option<Box3> {
+        None
+    }
+}
 
 /// The ground plane z = 0 of the world.
 pub(crate) fn ground() -> Frame {

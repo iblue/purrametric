@@ -72,7 +72,7 @@ impl Sketch {
         let mut uses = BTreeMap::new();
         for (id, entity) in self.entities().filter(|&(id, _)| !self.is_step(id)) {
             let geometry = &entity.geometry;
-            let editable = entity.derivation.is_none() && entity.copy.is_none();
+            let editable = !entity.is_taken() && entity.copy.is_none();
             for point in geometry.points() {
                 let single = editable && ends_a_segment(geometry, point) && !self.is_held(point);
                 uses.entry(point)
@@ -353,6 +353,6 @@ mod tests {
             let corner = s.point(far).name.clone();
             assert_eq!(wrong(&mut s, far), Some(SketchError::Degenerate(corner)), "{x}");
         }
-        assert!(s.entity(side).derivation.is_none());
+        assert!(!s.entity(side).is_taken());
     }
 }

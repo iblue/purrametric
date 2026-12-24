@@ -32,7 +32,7 @@ pm_arena::define_id! {
 ///
 /// # Cost
 /// 8 bytes, `Copy`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SketchObject {
     /// A point.
     Point(SketchPointId),

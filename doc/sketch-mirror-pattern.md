@@ -164,7 +164,7 @@ A third way, instances computed after the solve and fixed for it like converted 
 
 **5. An edit that changes the extent of an instance makes it one of the user there.** Trim, Split, Extend, Fillet and Chamfer of an entity of an instance first put an entity of the user in its place, on the same points and with its relations (a circle with `EqualRadius` to its seed), and then work on that; the pattern notes that it makes no entity there. The entity of the user is named as a piece of the one it replaces, so that whatever refers to it finds it. It follows the pattern through the points it shares and through the rule of Trim above; the other instances stay as they are. Skipping the instance and bringing it back restores it whole. No second entity stays under it: it would lie on the first one, be picked and bound regions with it. The same edit on a seed changes the seed, and with it every instance: the pieces of a seed take its place among the seeds, and the arc of a fillet or the line of a chamfer between two seeds becomes a seed. The step is never cut: every instance would move.
 
-**6. The names come from the seed and the index.** The pattern is named like its kind in the sketch (`Sketch 1 / Linear Pattern 1`), an instance as in [pattern.md](pattern.md) (`… / Instance 3 / Instance 1`), its entities and points `Copy(seed, instance)`. They do not depend on the number or on what is skipped.
+**6. The names come from the seed and the index.** The pattern is named like its kind in the sketch (`Sketch 1 / Linear Pattern 1`), an instance as in [pattern.md](pattern.md) (`… / Instance 3 / Instance 1`), its entities and points `Copy(seed, instance)`. They do not depend on the number or on what is skipped. Where a seed taken from the model gets another name with its source ([sketch-outside.md](sketch-outside.md#linked-to-the-model)), its instances get theirs from it in the same step, those of an instance that is a seed itself included: so no two objects ever claim one name, and what refers to an instance finds it as it finds the seed.
 
 ### Cases
 
@@ -184,7 +184,7 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 12 | insert a point into a spline, raise its degree, convert it, change a text, on an instance | refused, naming the seed to change |
 | 13 | a text as a seed | allowed: a rigid motion keeps it a text |
 | 14 | a fixed curve as a seed | refused (`NotRepeatable`): its curve would move with unknowns, and the relations on a fixed curve take it as constant |
-| 15 | an entity of a derivation as a seed | allowed: the instances follow the model |
+| 15 | an entity of a derivation as a seed | allowed: the instances follow the model. A pattern is a use of what it repeats, starts at and lies about, as a relation is, so the rules of [sketch-outside.md](sketch-outside.md#linked-to-the-model) hold: cases 27 to 30 |
 | 16 | a seed that is an instance of an earlier pattern | allowed; an instance of the same or a later one is refused |
 | 17 | a mirror image as a seed; an instance as a source of Mirror | allowed; the second brings the points of the instance into the system |
 | 18 | instances that lie on each other, on the seed or across it | allowed, each is made; the regions take curves on each other as one |
@@ -196,6 +196,10 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 24 | trim, split, extend of the step | refused (`StepOfPattern`) |
 | 25 | the corner at which the step starts | rounded as if the step was not there |
 | 26 | the value of the dimension of the step changes | the end of the step goes there and the seeds stay; where the end is held, the seeds move (principle 2) |
+| 27 | the source of a seed, of the direction or of the centre gets another name, moves, or changes its size | the pattern goes along, and the instances are named after the seed as it is called now |
+| 28 | an edge that is a seed is cut into pieces that lie on one curve | the seed stays as the whole, as construction geometry, and the pieces become seeds next to it: every instance shows what the original shows. An edge the cut adds is not repeated |
+| 29 | the source of a seed or of the centre is gone | the sketch reports it (`Lost`), naming it, instead of repeating less without a word |
+| 30 | a seed becomes a curve its points do not define | reported (`NotRepeatable`) |
 
 ### Errors
 
@@ -250,10 +254,12 @@ On 2026-12-23 and 2026-12-24, optimized test build on a machine whose 16 threads
 |---|---|---|---|---|
 | 50 × 20 lines, nothing on the instances | 44 | 0.7–2.7 ms | 0.1–0.5 ms | 4–10 ms |
 | 50 × 20 lines, one point of every instance held | 142 | 1.5–8.5 ms | 0.3–0.7 ms | |
-| 50 × 20 lines, the length of one line of every instance dimensioned | 238 | 21–28 ms | 1.4–1.5 ms | 3 ms |
+| 50 × 20 lines, the length of one line of every instance dimensioned | 238 | 17–28 ms | 1.2–1.5 ms | 3 ms |
 | 1,000 circles | few | 0.9–2.5 ms | 0.2–0.6 ms | 3–11 ms; drawn by hand 3–6 ms |
 
-Making the 50 instances takes 1.6–6.5 ms, the 1,000 circles 1.8–5.6 ms. Through the session, with the regions and the answer to the UI, the 50 instances of 20 lines take 32–52 ms to make (the first ones of a process up to 120 ms), 14–32 ms to edit and 17–64 ms to open from a file; the most a pattern may have of them, 1,000 instances with 20,000 lines, 1.4–1.5 s to make, 0.6–0.8 s to edit and 0.8–0.9 s to open. With a dimension on every instance 17–18 ms of the edit are the analysis, almost all of it its QR: seed, step and all held points are one block of 247 equations. It grows with the third power of what is held, as for every large block (open point 2).
+Making the 50 instances takes 1.6–6.5 ms, the 1,000 circles 1.8–5.6 ms. Through the session, with the regions and the answer to the UI, the 50 instances of 20 lines take 32–52 ms to make (the first ones of a process up to 120 ms), 14–32 ms to edit and 17–64 ms to open from a file; the most a pattern may have of them, 1,000 instances with 20,000 lines, 1.4–1.5 s to make, 0.6–0.8 s to edit and 0.8–0.9 s to open. With a dimension on every instance 16–18 ms of the edit are the analysis, almost all of it its QR: seed, step and all held points are one block of 247 equations. It grows with the third power of what is held, as for every large block (open point 2).
+
+Where the direct solve fails or takes an entity to nothing, the solution is followed ([sketch-solver.md](sketch-solver.md)). Instances are left out of the question what vanishes, as each has the size of its seed, and one that nothing holds has no unknowns there either; the look at a solution that is found costs at most 0.01 ms with 50 instances. Two dimensions that contradict each other are refused after 5 ms without anything on the instances and after 0.24 s with a dimension on every one, of which following takes 0.19 s: each held instance has a motion of its own there.
 
 ## Measurement
 
@@ -280,3 +286,4 @@ Also measured: an arc and its image have as many degrees of freedom as the arc a
 3. **The corner where a chain runs on** (case 23), rounded in every instance: the two trimmed ends of the seed would be tied over the step.
 4. **Dissolve a pattern** into free entities.
 5. **Patterns along a curve** and in the 3D sketch.
+6. **A face as a seed.** The outline of a face that was converted is repeated line by line, so an edge the face gets later is not in the instances (case 28), and a contour that needs it is open there.

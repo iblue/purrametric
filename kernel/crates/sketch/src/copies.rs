@@ -243,12 +243,13 @@ impl Sketch {
             || self.is_center_of_pattern(p)
     }
 
-    /// True if a constraint or a copy on another turn uses the entity: it cannot go without them.
+    /// True if a constraint, a copy on another turn or a pattern that repeats it uses the entity: it cannot go without
+    /// them.
     ///
     /// # Cost
-    /// O(entities + constraints).
+    /// O(entities + constraints + patterns).
     pub(crate) fn is_entity_used(&self, e: EntityId) -> bool {
-        !self.constraints_on_entity(e).is_empty() || !self.copies_of_entity(e).is_empty()
+        !self.constraints_on_entity(e).is_empty() || !self.copies_of_entity(e).is_empty() || self.is_seed(e)
     }
 
     /// Rᵗᵘʳⁿ, the motion of the turn `turn` of the sketch.

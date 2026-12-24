@@ -20,8 +20,8 @@ use crate::pattern::{
 use crate::sketch::Sketch;
 use crate::system::System;
 use crate::test_support::{
-    Mantle, SOLVED, arc, assert_rows_match_quotients, circle, condition, constrain, dimension, empty, entity, fix,
-    ground, line, named, of_every_kind, point, projected, sketch_name, with_model,
+    Mantle, Nowhere, SOLVED, arc, assert_rows_match_quotients, circle, condition, constrain, dimension, empty, entity,
+    fix, ground, line, named, of_every_kind, point, projected, sketch_name, with_model,
 };
 
 /// A direction with a new step.
@@ -1365,13 +1365,10 @@ fn instances_of_a_line_of_the_model_follow_the_model() {
     let (s, taken) = with_model(&edge(2.0));
     let (after, id) = repeated(&s, &taken, row(10.0, 3));
     let copy = instance(&after, taken[0], (3, 1)).expect("the third");
-    assert!(
-        after.entity(copy).derivation.is_none(),
-        "it follows its seed, not the model"
-    );
+    assert!(!after.entity(copy).is_taken(), "it follows its seed, not the model");
     assert_moved(&after, taken[0], copy, &Motion2::translation(Vec2::X * 20.0));
     let moved = after
-        .with_derived(&[projected(&edge(7.0))])
+        .with_derived(&[projected(&edge(7.0))], &Nowhere)
         .expect("the sketch follows");
     assert!(at(&moved, moved.entity(taken[0]).geometry.line().start).coincides(Vec2::new(7.0, 1.0), SOLVED));
     assert_moved(&moved, taken[0], copy, &Motion2::translation(Vec2::X * 20.0));
@@ -1400,7 +1397,7 @@ fn a_fixed_curve_is_not_repeated() {
         on_faces: None,
     });
     let fixed = entity(&mut s, curve);
-    s.set_entity_derivation(fixed, derivation);
+    s.set_entity_derivations(fixed, vec![derivation], false);
     let refused = SketchError::NotRepeatable(s.entity(fixed).name.clone());
     assert_eq!(s.edit(&[add(&s, &[fixed], row(10.0, 3))]).err(), Some(refused));
 }

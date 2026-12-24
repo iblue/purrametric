@@ -29,8 +29,8 @@ pub struct ContentPoint {
     pub name: Name,
     /// The solved position; z is 0.
     pub position: Vec3,
-    /// The name of the derivation it belongs to, if any.
-    pub derivation: Option<Name>,
+    /// The names of the derivations it belongs to ([`crate::SketchPoint::derivations`]).
+    pub derivations: Vec<Name>,
     /// Its place on the Faces of a Surface Sketch ([`Sketch::place_of_point`]); none in every other sketch, for a
     /// point of a derivation, a copy or a point of an instance and for a point the Faces have no place for.
     pub place: Option<PointPlace>,
@@ -56,8 +56,8 @@ pub struct ContentEntity {
     pub geometry: EntityGeometry<Name>,
     /// Construction geometry.
     pub construction: bool,
-    /// The name of the derivation it belongs to, if any.
-    pub derivation: Option<Name>,
+    /// The names of the derivations it belongs to ([`crate::Entity::derivations`]).
+    pub derivations: Vec<Name>,
     /// The entity it is the copy of on another turn of a Surface Sketch, by name; none for every other entity.
     pub copy: Option<TurnCopy<Name>>,
     /// What it repeats in an instance of a pattern, by name; none for every other entity.
@@ -178,7 +178,7 @@ impl Sketch {
                 .map(|(id, p)| ContentPoint {
                     name: p.name.clone(),
                     position: p.position,
-                    derivation: p.derivation.map(|d| self.derivation(d).name.clone()),
+                    derivations: p.derivations.iter().map(|&d| self.derivation(d).name.clone()).collect(),
                     place: self.place_of_point(id),
                     copy: p.copy.map(|c| TurnCopy {
                         of: self.point(c.of).name.clone(),
@@ -198,7 +198,7 @@ impl Sketch {
                     name: e.name.clone(),
                     geometry: self.named_geometry(id),
                     construction: e.construction,
-                    derivation: e.derivation.map(|d| self.derivation(d).name.clone()),
+                    derivations: e.derivations.iter().map(|&d| self.derivation(d).name.clone()).collect(),
                     copy: e.copy.map(|c| TurnCopy {
                         of: self.entity(c.of).name.clone(),
                         turn: c.turn,
@@ -335,43 +335,42 @@ impl Sketch {
             assert!(
                 point.place.is_none()
                     || (content.faces.is_some()
-                        && point.derivation.is_none()
+                        && point.derivations.is_empty()
                         && point.copy.is_none()
                         && point.instance.is_none()),
                 "only a point of a Surface Sketch that follows nothing else has a place"
             );
-            match &point.derivation {
-                Some(d) => {
-                    if point.copy.is_some() || point.instance.is_some() {
-                        return Err(SketchError::WrongEntityKind(point.name));
-                    }
-                    let d = sketch.derivation_id(d)?;
-                    sketch.insert_derived_point(point.name, point.position, d);
+            let follows = [
+                !point.derivations.is_empty(),
+                point.copy.is_some(),
+                point.instance.is_some(),
+            ];
+            if follows.into_iter().filter(|&follows| follows).count() > 1 {
+                return Err(SketchError::WrongEntityKind(point.name));
+            }
+            if !point.derivations.is_empty() {
+                let derivations = sketch.derivation_ids(&point.derivations)?;
+                sketch.insert_derived_point(point.name, point.position, derivations);
+                continue;
+            }
+            let name = point.name.clone();
+            let id = sketch.insert_named_point(point.name, point.position);
+            if let Some(place) = point.place {
+                places.insert(id, place);
+            }
+            if let Some(instance) = point.instance {
+                repeated_points.push((id, instance));
+            }
+            if let Some(copy) = point.copy {
+                let of = sketch.point_id(&copy.of)?;
+                let original = sketch.point(of);
+                if copy.turn == 0 || original.copy.is_some() || original.is_taken() {
+                    return Err(SketchError::WrongEntityKind(name));
                 }
-                None => {
-                    let name = point.name.clone();
-                    let id = sketch.insert_named_point(point.name, point.position);
-                    if let Some(place) = point.place {
-                        places.insert(id, place);
-                    }
-                    if let Some(instance) = point.instance {
-                        if point.copy.is_some() {
-                            return Err(SketchError::WrongEntityKind(name));
-                        }
-                        repeated_points.push((id, instance));
-                    }
-                    if let Some(copy) = point.copy {
-                        let of = sketch.point_id(&copy.of)?;
-                        let original = sketch.point(of);
-                        if copy.turn == 0 || original.copy.is_some() || original.derivation.is_some() {
-                            return Err(SketchError::WrongEntityKind(name));
-                        }
-                        if turn_motion.is_none() {
-                            return Err(SketchError::NoOtherTurn(name));
-                        }
-                        sketch.set_point_copy(id, TurnCopy { of, turn: copy.turn });
-                    }
+                if turn_motion.is_none() {
+                    return Err(SketchError::NoOtherTurn(name));
                 }
+                sketch.set_point_copy(id, TurnCopy { of, turn: copy.turn });
             }
         }
         if let Some(faces) = content.faces {
@@ -383,24 +382,27 @@ impl Sketch {
         for entity in content.entities {
             let geometry = entity.geometry.try_map(|p| sketch.point_id(p))?;
             // Only a derivation yields a fixed curve or plane: the planes of the frame the sketch has with itself.
-            if let (EntityGeometry::FixedCurve(_) | EntityGeometry::FixedPlane(_), None, None) =
-                (&geometry, &entity.derivation, &entity.copy)
+            if let (EntityGeometry::FixedCurve(_) | EntityGeometry::FixedPlane(_), true, None) =
+                (&geometry, entity.derivations.is_empty(), &entity.copy)
             {
                 return Err(SketchError::WrongEntityKind(entity.name));
             }
             let name = entity.name.clone();
             let id = sketch.insert_checked_entity(entity.name, geometry, entity.construction)?;
-            if entity.copy.is_some() && (entity.derivation.is_some() || entity.instance.is_some())
-                || entity.derivation.is_some() && entity.instance.is_some()
-            {
+            let follows = [
+                !entity.derivations.is_empty(),
+                entity.copy.is_some(),
+                entity.instance.is_some(),
+            ];
+            if follows.into_iter().filter(|&follows| follows).count() > 1 {
                 return Err(SketchError::WrongEntityKind(name));
             }
             if let Some(instance) = entity.instance {
                 repeated_entities.push((id, instance));
             }
-            if let Some(d) = &entity.derivation {
-                let d = sketch.derivation_id(d)?;
-                sketch.set_entity_derivation(id, d);
+            if !entity.derivations.is_empty() {
+                let derivations = sketch.derivation_ids(&entity.derivations)?;
+                sketch.set_entity_derivations(id, derivations, entity.construction);
             }
             if let Some(copy) = entity.copy {
                 let of = sketch.entity_id(&copy.of)?;

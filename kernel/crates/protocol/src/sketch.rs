@@ -458,9 +458,9 @@ pub enum SnapKindView {
         /// The arc.
         curve: NameId,
     },
-    /// The centre of a circle or an arc outside the sketch.
+    /// The centre of a circle, an ellipse or an arc of either outside the sketch.
     Center {
-        /// The circle or arc.
+        /// The curve, as it lies in space: its image in the sketch may be another kind.
         curve: NameId,
     },
 }

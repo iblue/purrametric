@@ -330,7 +330,7 @@ pub(crate) fn solved_entry(
 ) -> Result<SketchEntry, FeatureError> {
     let derived = derive(ctx, stored, &frame, faces.as_deref(), first)?;
     let solved = placed_sketch(stored, frame, faces.as_ref())
-        .with_derived(&derived)
+        .with_derived(&derived, ctx.input())
         .map_err(FeatureError::Sketch)?;
     Ok(match faces {
         None => {
@@ -345,8 +345,8 @@ pub(crate) fn solved_entry(
 }
 
 /// What every live derivation of `sketch` yields now from the input of `ctx`, in the plane of `frame`, in the order of
-/// [`Sketch::live_derivations`]; the boundary from the Faces `faces`. The sources are the references of the feature
-/// from `first` on.
+/// [`Sketch::live_derivations`], with the wholes of what the sketch uses that is in pieces now; the boundary from the
+/// Faces `faces`. The sources are the references of the feature from `first` on.
 fn derive(
     ctx: &mut Regeneration<'_>,
     sketch: &Sketch,
@@ -356,7 +356,7 @@ fn derive(
 ) -> Result<Vec<Derived>, FeatureError> {
     let mut index = first;
     let mut derived = Vec::new();
-    for (_, derivation) in sketch.live_derivations() {
+    for (id, derivation) in sketch.live_derivations() {
         if derivation.kind == DerivationKind::Boundary {
             let faces = faces.expect("the boundary belongs to a sketch on Faces");
             derived.push(faces.boundary().clone());
@@ -370,9 +370,10 @@ fn derive(
             hits.extend(ctx.resolve(index, source.kind(), Need::Many)?.hits);
             index += 1;
         }
+        let in_use = sketch.sources_in_use(id);
         derived.push(
             ctx.input()
-                .derived(derivation.kind, &hits, frame, sketch.space(), faces)?,
+                .derived_again(derivation.kind, &hits, frame, sketch.space(), faces, &in_use)?,
         );
     }
     Ok(derived)

@@ -8,8 +8,8 @@
 //!
 //! **Dimensions:** a condition at a point (fix, midpoint, the same centre) has one row per coordinate; a condition
 //! across a direction (parallel, a point on a line, along an axis) one row per component across it: in the plane the
-//! one along z of the cross product, in space two components, those along the axes other than the one the direction is
-//! most aligned with where signs are taken from (see [`Builder::across`]); a scalar condition one row. In space a
+//! one along z of the cross product, in space two, along directions that turn with it ([`Across`]); a scalar condition
+//! one row. In space a
 //! distance from a line and an angle have no side or sense, and the distance of two lines makes them parallel by its
 //! own rows. A planar sketch has no z column, so its rows are those of the plane exactly.
 //!
@@ -51,14 +51,15 @@ use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
 use pm_geometry::{Curve, CurveEval, PlaneMetric, unroll};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::entity::{EntityGeometry, FixedCurveEntity, MIDDLE_SHARE, RoundEntity};
+use crate::entity::{EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::lengths::Lengths;
 use crate::pattern::InstanceMotion;
 use crate::quantity::{
-    Axis, Grad, RowRef, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space,
-    arc_counterclockwise, binormal_curvature_along, binormal_curvature_change_along, cross_over_length,
-    distance_from_line, dot_over_length, on_ellipse, opening, sine_along,
+    Across, Axis, Grad, RowRef, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space,
+    arc_counterclockwise, binormal_curvature, binormal_curvature_along, binormal_curvature_change,
+    binormal_curvature_change_along, cross_over_length, distance_from_line, dot_over_length, on_ellipse, opening, sine,
+    sine_along,
 };
 use crate::sketch::Sketch;
 
@@ -88,29 +89,6 @@ impl At<'_> {
     /// The unknown in `column` itself, e.g. the radius of a circle.
     fn scalar(&self, column: usize) -> Scalar {
         Scalar::column(self.x, column)
-    }
-}
-
-/// The components across a direction that a condition across it has: in the plane the one along z (the cross product
-/// of two vectors in the plane has only z), in space two of the three axes, chosen when the system is built.
-///
-/// Invariant: `count` is 1 or 2, and the first `count` axes differ.
-#[derive(Clone, Copy, Debug)]
-struct Across {
-    axes: [Axis; 2],
-    count: usize,
-}
-
-impl Across {
-    /// The one component of the plane.
-    const PLANE: Across = Across {
-        axes: [Axis::Z, Axis::Z],
-        count: 1,
-    };
-
-    /// The axes, `count` of them.
-    fn axes(&self) -> &[Axis] {
-        &self.axes[..self.count]
     }
 }
 
@@ -438,8 +416,9 @@ enum Equation {
     },
     /// cross(ca − p, cb − p) / |cb − p|, in the plane: two arcs tangent at their common point p.
     CentersAligned { point: usize, a: usize, b: usize },
-    /// The coordinates of a − b: the same centre, and two arcs curvature continuous at a common point.
-    SameCenter { a: usize, b: usize },
+    /// The coordinates of a − b: the same centre, two arcs curvature continuous at a common point, and a point in the
+    /// middle of an arc.
+    SamePlace { a: usize, b: usize },
     /// The length of a − the length of b ([`Lengths::segment`]).
     EqualLength { a: LineColumns, b: LineColumns },
     /// The radius of a − the radius of b, as a dimension holds them ([`RoundColumns::held_radius`]).
@@ -527,8 +506,8 @@ enum Equation {
         motion: InstanceMotion<usize>,
     },
     /// Continuity of `order` (1, 2 or 3) of two curves at their common point, by their jets there (`a` and `b` index
-    /// the jets of the system), both running to the sides their curves come from: the components across their tangent
-    /// (along the axes of `across`) of T_a × T_b (order 1), of κB_a + κB_b (order 2; κB changes its sign with the sense
+    /// the jets of the system), both running to the sides their curves come from: the components across the tangent
+    /// of the first of T_a × T_b (order 1), of κB_a + κB_b (order 2; κB changes its sign with the sense
     /// of travel) or of d(κB_a)/ds − d(κB_b)/ds (order 3), times `scale`, the Taylor factor L^order / order! of a
     /// length L, so that a row is the length by which the curves part over L.
     EndContinuity {
@@ -548,10 +527,10 @@ impl Equation {
             Equation::Parallel { across, .. }
             | Equation::OnLine { across, .. }
             | Equation::OnFixedCurve { across, .. }
-            | Equation::EndContinuity { across, .. } => across.count,
-            Equation::Symmetric { across, .. } => across.count + 1,
+            | Equation::EndContinuity { across, .. } => across.count(),
+            Equation::Symmetric { across, .. } => across.count() + 1,
             Equation::ArcsTangentInSpace { across_radius, .. } => 1 + usize::from(*across_radius),
-            Equation::SameCenter { .. }
+            Equation::SamePlace { .. }
             | Equation::Midpoint { .. }
             | Equation::Fix { .. }
             | Equation::OnTurn { .. }
@@ -631,8 +610,7 @@ impl Equation {
             }
             Equation::Parallel { a, b, across } => {
                 let (da, db) = (a.direction(at, curves), b.direction(at, curves));
-                for &axis in across.axes() {
-                    let (r, ga, gb) = cross_over_length(da.value, db.value, axis);
+                for (r, ga, gb) in across.offset(da.value, db.value) {
                     rows.row(r).spatial(ga, &da).spatial(gb, &db);
                 }
             }
@@ -644,8 +622,7 @@ impl Equation {
             Equation::OnLine { line, point, across } => {
                 let (s, d) = (line.start(at), line.direction(at));
                 let q = at.point(point).minus(&s);
-                for &axis in across.axes() {
-                    let (r, gq, gd) = cross_over_length(q.value, d.value, axis);
+                for (r, gq, gd) in across.offset(q.value, d.value) {
                     rows.row(r).spatial(gq, &q).spatial(gd, &d);
                 }
             }
@@ -655,10 +632,10 @@ impl Equation {
                 let (p, foot) = foot.foot(at, curves);
                 let w = p.value - foot.at;
                 let (t, turn) = unit_tangent(&foot);
-                let (r, bend) = (w.cross(t), w.cross(turn));
-                for &axis in across.axes() {
-                    let i = axis.index();
-                    rows.row(r[i]).spatial(t.cross(axis.unit()) + foot.rate * bend[i], &p);
+                let bend = w.cross(turn);
+                for (r, gr, gt) in across.turn(w.cross(t), t) {
+                    rows.row(r)
+                        .spatial(t.cross(gr) + foot.rate * (bend.dot(gr) + turn.dot(gt)), &p);
                 }
             }
             Equation::LineDistance {
@@ -793,7 +770,7 @@ impl Equation {
                     }
                 }
             }
-            Equation::SameCenter { a, b } => {
+            Equation::SamePlace { a, b } => {
                 for k in 0..at.dimension {
                     rows.row(at.x[a + k] - at.x[b + k])
                         .grad(1.0, &Grad::unit(a + k))
@@ -824,8 +801,7 @@ impl Equation {
                 let (pa, pb) = (at.point(a), at.point(b));
                 let (s, d) = (line.start(at), line.direction(at));
                 let q = pa.midpoint(&pb).minus(&s);
-                for &axis in across.axes() {
-                    let (r, gq, gd) = cross_over_length(q.value, d.value, axis);
+                for (r, gq, gd) in across.offset(q.value, d.value) {
                     rows.row(r).spatial(gq, &q).spatial(gd, &d);
                 }
                 let w = pb.minus(&pa);
@@ -977,11 +953,17 @@ impl Equation {
             } => {
                 let (a, b) = (&jets[a], &jets[b]);
                 let (ca, cb) = (a.derivatives(at), b.derivatives(at));
-                for &axis in across.axes() {
-                    let e = axis.unit();
+                let parting = match order {
+                    1 => sine(ca[0], cb[0]),
+                    2 => binormal_curvature(ca[0], ca[1]) + binormal_curvature(cb[0], cb[1]),
+                    _ => {
+                        binormal_curvature_change(ca[0], ca[1], ca[2]) - binormal_curvature_change(cb[0], cb[1], cb[2])
+                    }
+                };
+                for (_, e, by_tangent) in across.turn(parting, ca[0]) {
                     let zero = Vec3::ZERO;
-                    // The residual and its derivatives by the derivatives of both jets.
-                    let (value, ga, gb) = match order {
+                    // The residual and its derivatives by the derivatives of both jets, e held.
+                    let (value, mut ga, gb) = match order {
                         1 => {
                             let (r, da, db) = sine_along(ca[0], cb[0], e);
                             (r, [da, zero, zero], [db, zero, zero])
@@ -997,6 +979,7 @@ impl Equation {
                             (ra - rb, [a1, a2, a3], [b1 * -1.0, b2 * -1.0, b3 * -1.0])
                         }
                     };
+                    ga[0] = ga[0] + by_tangent;
                     let mut row = rows.row(scale * value);
                     a.spread(at, ga.map(|g| g * scale), &mut row);
                     b.spread(at, gb.map(|g| g * scale), &mut row);
@@ -1169,7 +1152,7 @@ impl System {
                 }
             }
         }
-        // The directions that select independent rows must see the same leg as the first iteration.
+        // Signs see the leg the solve starts from.
         for (handle, position) in sketch.tangent_starts(before) {
             let column = points[&handle];
             for k in 0..dimension {
@@ -1189,6 +1172,7 @@ impl System {
             before,
             points: &points,
             radii: &radii,
+            start: &start,
             signs: &signs,
             equations: Vec::new(),
             owners: Vec::new(),
@@ -1289,7 +1273,7 @@ impl System {
         // What derivations yield stays where they put it, owned by no constraint as the origin: a constraint that
         // contradicts the model is the one in conflict.
         for (id, p) in sketch.points() {
-            if p.derivation.is_some() {
+            if p.is_taken() {
                 builder.push(
                     None,
                     Equation::Fix {
@@ -1300,7 +1284,7 @@ impl System {
             }
         }
         for (id, e) in sketch.entities() {
-            if let (Some(_), EntityGeometry::Circle(c)) = (e.derivation, &e.geometry) {
+            if let (true, EntityGeometry::Circle(c)) = (e.is_taken(), &e.geometry) {
                 builder.push(
                     None,
                     Equation::HeldRadius {
@@ -1361,6 +1345,11 @@ impl System {
         self.points[&id]
     }
 
+    /// Whether the point has unknowns: none of the [`System::followers`] has.
+    pub(crate) fn has_unknowns(&self, id: SketchPointId) -> bool {
+        self.points.contains_key(&id)
+    }
+
     /// The column of the radius of a circle; empty for other entities.
     pub(crate) fn radius_column(&self, id: EntityId) -> Option<usize> {
         self.radii.get(&id).copied()
@@ -1417,6 +1406,8 @@ struct Builder<'a> {
     before: &'a Sketch,
     points: &'a BTreeMap<SketchPointId, usize>,
     radii: &'a BTreeMap<EntityId, usize>,
+    /// The values the solve starts from.
+    start: &'a [f64],
     /// The values signs are taken from: the start, with the positions and radii of `before` where the objects existed
     /// there.
     signs: &'a [f64],
@@ -1462,6 +1453,12 @@ impl Builder<'_> {
         }
     }
 
+    /// The column of the centre of a curve that has one, as the kinds of a constraint are checked when it is added.
+    fn center(&self, e: EntityId) -> usize {
+        let center = self.geometry(e).center();
+        self.column(*center.expect("the entity of a relation of centres has a centre"))
+    }
+
     fn round(&self, e: EntityId) -> RoundColumns {
         match self.geometry(e).round() {
             RoundEntity::Circle(c) => RoundColumns::Circle {
@@ -1481,6 +1478,15 @@ impl Builder<'_> {
     fn signs(&self) -> At<'_> {
         At {
             x: self.signs,
+            dimension: self.dimension,
+            metric: self.metric,
+        }
+    }
+
+    /// The unknowns where the solve starts.
+    fn starts(&self) -> At<'_> {
+        At {
+            x: self.start,
             dimension: self.dimension,
             metric: self.metric,
         }
@@ -1531,39 +1537,18 @@ impl Builder<'_> {
         }
     }
 
-    /// The components a condition across `line` has (see [`Across`]): in space the two axes other than the one its
-    /// direction is most aligned with where signs are taken from, so that the cross product with the direction, which
-    /// is perpendicular to it, keeps its full length in them while the solve turns the line by less than about 45°.
+    /// The directions a condition across `line` is measured along ([`Across`]).
     fn across(&self, line: LineColumns) -> Across {
-        self.across_direction(self.at(line.end) - self.at(line.start))
+        self.across_direction(line.direction(self.starts()).value)
     }
 
-    /// The components a condition across the direction `d` has, `d` where signs are taken from (see
-    /// [`Builder::across`]).
+    /// The directions a condition across a direction is measured along, `d` where the solve starts ([`Across`]): near
+    /// that direction the two hardly turn, so that where a solve moves little, as most do, its last Jacobian is that of
+    /// fixed directions.
     fn across_direction(&self, d: Vec3) -> Across {
-        if self.dimension == 2 {
-            return Across::PLANE;
-        }
-        let along = Axis::ALL
-            .into_iter()
-            .reduce(|a, b| {
-                match compare_exact(
-                    d[b.index()].abs(),
-                    d[a.index()].abs(),
-                    "the axis a stored direction is most aligned with, choosing the basis across it: at a tie either \
-                     keeps the cross product in the other two",
-                ) {
-                    Ordering::Greater => b,
-                    Ordering::Less | Ordering::Equal => a,
-                }
-            })
-            .expect("three axes");
-        let mut others = Axis::ALL.into_iter().filter(|&a| a != along);
-        let first = others.next().expect("two axes besides one of three");
-        let second = others.next().expect("two axes besides one of three");
-        Across {
-            axes: [first, second],
-            count: 2,
+        match self.dimension {
+            2 => Across::Plane,
+            _ => Across::in_space(d),
         }
     }
 
@@ -1780,7 +1765,7 @@ impl Builder<'_> {
         let spline = |e: EntityId| matches!(self.geometry(e), EntityGeometry::ControlPointSpline(_));
         if spline(a) || spline(b) {
             let (ja, jb) = self.jets_at(a, b);
-            let across = self.across_direction(ja.derivatives(self.signs())[0]);
+            let across = self.across_direction(ja.derivatives(self.starts())[0]);
             self.jets.extend([ja, jb]);
             let (ja, jb) = (self.jets.len() - 2, self.jets.len() - 1);
             let length = smaller_exact(
@@ -1812,7 +1797,7 @@ impl Builder<'_> {
         let equation = if self.is_line(a) {
             self.parallel(a, b, None)
         } else {
-            Equation::SameCenter {
+            Equation::SamePlace {
                 a: self.round(a).center_column(),
                 b: self.round(b).center_column(),
             }
@@ -2067,9 +2052,9 @@ impl Builder<'_> {
                 G::Tangent { curve_a, curve_b } => return self.tangent(id, curve_a, curve_b),
                 G::CurvatureContinuous { curve_a, curve_b } => return self.continuous(id, curve_a, curve_b, 2),
                 G::G3 { curve_a, curve_b } => return self.continuous(id, curve_a, curve_b, 3),
-                G::Concentric { a, b } => Equation::SameCenter {
-                    a: self.round(a).center_column(),
-                    b: self.round(b).center_column(),
+                G::Concentric { a, b } => Equation::SamePlace {
+                    a: self.center(a),
+                    b: self.center(b),
                 },
                 G::EqualLength { line_a, line_b } => Equation::EqualLength {
                     a: self.line(line_a),
@@ -2093,7 +2078,11 @@ impl Builder<'_> {
                             point: column,
                             line: self.line(curve),
                         },
-                        EntityGeometry::Arc(_) => self.at_arc_fraction(owner, column, curve, MIDDLE_SHARE),
+                        // An arc has the point in its middle.
+                        EntityGeometry::Arc(arc) => Equation::SamePlace {
+                            a: column,
+                            b: self.column(arc.mid),
+                        },
                         EntityGeometry::FixedCurve(f) => {
                             let middle = f.middle().expect(
                                 "a fixed curve with a midpoint has a middle, as the constraint is checked when it is \

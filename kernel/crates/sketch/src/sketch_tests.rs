@@ -1234,6 +1234,28 @@ fn cut_ellipse() -> (Sketch, Vec<Vec<Name>>) {
     build(&edits)
 }
 
+#[test]
+fn curves_with_a_centre_are_made_concentric_whatever_their_kind_and_others_are_refused() {
+    let (s, c) = cut_ellipse();
+    let mut edits = circle_edits(0, 9.0, 4.0, 2.0);
+    let (ellipse, line) = (&c[3][0], &c[6][0]);
+    let concentric = |b: &Name| {
+        condition(G::Concentric {
+            a: created(1, 0),
+            b: named(b),
+        })
+    };
+    edits.push(concentric(ellipse));
+    let (with, made) = s.edit(&edits).expect("a circle about the centre of an ellipse");
+    let centre = |name: &Name| {
+        let geometry = &with.entity(entity_id(&with, name)).geometry;
+        with.point(*geometry.center().expect("a centre")).position
+    };
+    assert!(centre(ellipse).coincides(centre(&made[1][0]), SOLVED));
+    *edits.last_mut().expect("the relation") = concentric(line);
+    assert_eq!(s.edit(&edits).err(), Some(SketchError::WrongEntityKind(line.clone())));
+}
+
 /// How far the curve of an entity runs off the ellipse of [`cut_ellipse`], in mm at most.
 fn off_the_ellipse(s: &Sketch, name: &Name) -> f64 {
     let (cos, sin) = (0.8, 0.6);

@@ -37,12 +37,12 @@ mod restore;
 mod rule;
 mod settle;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
 use pm_geometry::CurveEval;
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec2, Vec3, sin_cos};
+use pm_numerics::{Vec2, Vec3, equal_exact, sin_cos};
 
 use crate::constraint::{Constraint, ValueConstraint};
 use crate::entity::EntityGeometry;
@@ -416,6 +416,82 @@ impl Sketch {
             .map(|(id, _)| id)
     }
 
+    /// Whether a pattern repeats the entity.
+    ///
+    /// # Cost
+    /// O(seeds of the patterns).
+    pub(crate) fn is_seed(&self, entity: EntityId) -> bool {
+        self.patterns().any(|(_, p)| p.seeds.contains(&entity))
+    }
+
+    /// Whether an instance of a pattern has an image of the point.
+    ///
+    /// # Cost
+    /// O(points).
+    pub(crate) fn is_repeated_point(&self, point: SketchPointId) -> bool {
+        self.points().any(|(_, p)| p.instance.is_some_and(|i| i.of == point))
+    }
+
+    /// Lets every pattern that repeats `seed` repeat `pieces` as well, those it does not repeat yet, right after it: a
+    /// curve of the model that came into pieces stays as the whole next to them, and so it does in every instance.
+    ///
+    /// # Cost
+    /// O(seeds of the patterns · pieces).
+    pub(crate) fn repeat_pieces(&mut self, seed: EntityId, pieces: &[EntityId]) {
+        let of_seed = self.patterns().filter(|(_, p)| p.seeds.contains(&seed));
+        let ids: Vec<PatternId> = of_seed.map(|(id, _)| id).collect();
+        for id in ids {
+            let seeds = &mut self.patterns_arena_mut().get_mut(id).seeds;
+            let new: Vec<EntityId> = pieces.iter().copied().filter(|p| !seeds.contains(p)).collect();
+            let after = seeds.iter().position(|&s| s == seed).expect("the pattern repeats it") + 1;
+            seeds.splice(after..after, new);
+        }
+    }
+
+    /// The names the instances of `renamed` have after it, those of the instances of these included: an instance is
+    /// named after what it repeats ([`Sketch::instance_name`]).
+    ///
+    /// # Parameters
+    /// - `renamed`: points and entities with the names they get.
+    ///
+    /// # Cost
+    /// O(points + entities) per pattern that repeats an instance of another one; nothing in a sketch without patterns.
+    pub(crate) fn names_of_instances(&self, renamed: &[(SketchObject, Name)]) -> Vec<(SketchObject, Name)> {
+        let mut all = Vec::new();
+        if self.patterns().next().is_none() {
+            return all;
+        }
+        let mut originals: BTreeMap<SketchObject, Name> = renamed.iter().cloned().collect();
+        while !originals.is_empty() {
+            let named = |pattern: PatternId, of: SketchObject, steps: Steps| {
+                let original = originals.get(&of)?;
+                Some(Sketch::instance_name(
+                    &self.pattern(pattern).name,
+                    original,
+                    steps.index(),
+                ))
+            };
+            let points = self.points().filter_map(|(id, p)| {
+                let i = p.instance?;
+                Some((
+                    SketchObject::Point(id),
+                    named(i.pattern, SketchObject::Point(i.of), i.steps)?,
+                ))
+            });
+            let entities = self.entities().filter_map(|(id, e)| {
+                let i = e.instance?;
+                Some((
+                    SketchObject::Entity(id),
+                    named(i.pattern, SketchObject::Entity(i.of), i.steps)?,
+                ))
+            });
+            let instances: BTreeMap<SketchObject, Name> = points.chain(entities).collect();
+            all.extend(instances.clone());
+            originals = instances;
+        }
+        all
+    }
+
     /// Whether a circular pattern lies about the point.
     ///
     /// # Cost
@@ -651,33 +727,13 @@ impl Sketch {
             let instance = self.point(id).instance.expect("a point of an instance");
             let at = self.point(instance.of).position.xy();
             let place = self.place_in(instance.pattern, at, instance.steps);
-            if !pm_numerics::equal_exact(
+            if !equal_exact(
                 &self.point(id).position,
                 &place,
                 "a position against the place just computed for it: only a changed one is written",
             ) {
                 self.set_position(id, place);
             }
-        }
-    }
-}
-
-impl<P> EntityGeometry<P> {
-    /// The centre of a circle, an ellipse or an arc of either, and the point of a point entity: the point that stands
-    /// for where the entity is. None for an entity that has no such point.
-    pub(crate) fn center(&self) -> Option<&P> {
-        match self {
-            EntityGeometry::Point(p) => Some(&p.point),
-            EntityGeometry::Circle(c) => Some(&c.center),
-            EntityGeometry::Arc(a) => Some(&a.center),
-            EntityGeometry::Ellipse(e) => Some(&e.center),
-            EntityGeometry::EllipticalArc(e) => Some(&e.center),
-            EntityGeometry::Line(_)
-            | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::ControlPointSpline(_)
-            | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_)
-            | EntityGeometry::FixedPlane(_) => None,
         }
     }
 }

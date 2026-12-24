@@ -31,29 +31,19 @@ use crate::sketch::{Sketch, SketchSpace};
 
 /// A curve to offer points of, placed in the plane of the sketch.
 ///
-/// Invariant: the positions of `geometry` lie in the plane z = 0 of the sketch. The sketch supplies its solved
-/// points directly. For a projection of an Edge or an earlier sketch the state supplies `source` only when
-/// the corresponding points on the original Curve project to the points offered by the image.
+/// Invariant: the positions of `geometry` lie in the plane z = 0 of the sketch, and so do those of `points`. The sketch
+/// supplies its solved points directly; the image of an edge or of an entity of an earlier sketch is supplied by the
+/// state, as a derivation takes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SnapCurve {
     /// The entity of the sketch, or the object outside it.
     pub name: Name,
     /// Its kind at its positions.
     pub geometry: EntityGeometry<Vec3>,
-    /// For the image of a curve outside the plane, where that curve has the points the image offers of it; none for a
-    /// curve in the plane or a segment between projected extrema, whose points lie where its geometry has them.
-    pub source: Option<SourcePoints>,
-}
-
-/// Where a curve outside the plane of a sketch has its middle and its centre, in the coordinates of the sketch: off the
-/// plane z = 0 by the height of the curve above it. A pointer finds the middle and the centre of such a curve where the
-/// curve is drawn, and the point it snaps to is their image in the plane.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SourcePoints {
-    /// The point in the middle of the range of the curve.
-    pub middle: Vec3,
-    /// The centre of a circle, an arc or an ellipse; none for a line.
-    pub center: Option<Vec3>,
+    /// The points of an object outside the sketch that an operation names by the object: its middle
+    /// ([`SnapKind::Midpoint`], [`SnapKind::ArcMiddle`]) and its centre ([`SnapKind::Center`]), on the main turn. None
+    /// for a curve of the sketch, whose centre and middle are points of the sketch or half the sum of two.
+    pub points: Vec<SnapPoint>,
 }
 
 /// The axis through the centre of a circle that a quadrant lies on.
@@ -108,10 +98,10 @@ pub enum SnapKind {
         /// The arc.
         curve: Name,
     },
-    /// The centre of a circle or an arc outside the sketch, a point of its reference geometry. The centre of a circle
-    /// of the sketch is a point of the sketch.
+    /// The centre of a circle, an ellipse or an arc of either outside the sketch, a point of its reference geometry.
+    /// The centre of a circle of the sketch is a point of the sketch.
     Center {
-        /// The circle or arc.
+        /// The curve, as it lies in space: its image may be another kind.
         curve: Name,
     },
 }
@@ -119,7 +109,8 @@ pub enum SnapKind {
 /// A point to snap to.
 ///
 /// Invariant: `position` lies in the plane z = 0; `seen` is `position` but for the middle and the centre of a curve
-/// outside the plane (see [`SourcePoints`]). Established by [`snap_points`].
+/// outside the plane, which a pointer finds where the curve is drawn: off the plane by the height of the curve above
+/// it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SnapPoint {
     /// Where, in the coordinates of the sketch.
@@ -172,7 +163,7 @@ impl Sketch {
             .map(|(_, e)| SnapCurve {
                 name: e.name.clone(),
                 geometry: e.geometry.map(|&p| self.point(p).position),
-                source: None,
+                points: Vec::new(),
             })
             .collect()
     }
@@ -183,9 +174,8 @@ impl Sketch {
 /// Of the curves of the sketch and of those outside it: the quadrants; with an anchor, the tangent points and the feet.
 /// Of the curves of the sketch only: the intersections with each other and with the curves outside it, not those
 /// outside with each other, which would be as many as the model has edges and which relate nothing of the sketch. Of
-/// the curves outside only: the middles and centres; the centre and the middle of an arc of the sketch are points of
-/// it, and the middle of its line is half the sum of two points it holds. An entity without a valid curve at its
-/// positions offers nothing. Where the flat of a Surface Sketch goes around, two curves also meet where one meets a
+/// the curves outside only: the points they are given with ([`SnapCurve::points`]). An entity without a valid curve at
+/// its positions offers nothing. Where the flat of a Surface Sketch goes around, two curves also meet where one meets a
 /// copy of the other on another turn, or of itself, as the regions find them: such a point is offered on both curves,
 /// where each passes it on its own turn. Every turn of `shown` offers the points of the main turn for the anchor seen
 /// from it (module doc).
@@ -221,7 +211,7 @@ impl Sketch {
 /// let circle = SnapCurve {
 ///     name: Name::numbered(None, Token::Circle, 1),
 ///     geometry: EntityGeometry::Circle(CircleEntity { center: Vec3::ZERO, radius: 2.0 }),
-///     source: None,
+///     points: Vec::new(),
 /// };
 /// let points = snap_points(&[circle], &[], None, Turns::None, 0..=0).expect("a single curve intersects nothing");
 /// // The four quadrants.
@@ -247,10 +237,6 @@ pub fn snap_points(
     }
     let (inner, outer) = (placed(inside), placed(outside));
     let crossed = crossings(&inner, &outer, turns)?;
-    let mut middles = Vec::new();
-    for (name, _, curve) in &outer {
-        middle_and_centre(name, curve, &mut middles);
-    }
     let mut points = Vec::new();
     for turn in shown {
         let motion = turns.power(turn);
@@ -290,7 +276,8 @@ pub fn snap_points(
                 }
             }
         }
-        points.extend(middles.iter().map(|point| point.clone().on_turn(&motion, turn)));
+        let given = outer.iter().flat_map(|(_, _, curve)| &curve.points);
+        points.extend(given.map(|point| point.clone().on_turn(&motion, turn)));
     }
     Ok(points)
 }
@@ -450,40 +437,6 @@ fn foot_on_line(name: &Name, curve: &PlacedCurve, line: &Line, anchor: Vec3, tur
     }
 }
 
-/// The middle of a curve outside the sketch and its centre, each seen where the source of the curve has it.
-fn middle_and_centre(name: &Name, curve: &SnapCurve, points: &mut Vec<SnapPoint>) {
-    let mut offer = |position: Vec3, seen: Option<Vec3>, kind: SnapKind| {
-        points.push(SnapPoint {
-            position,
-            seen: seen.unwrap_or(position),
-            kind,
-            turn: 0,
-        });
-    };
-    let middle = curve.source.map(|s| s.middle);
-    let center = curve.source.and_then(|s| s.center);
-    match &curve.geometry {
-        EntityGeometry::Line(line) => offer(
-            (line.start + line.end) * 0.5,
-            middle,
-            SnapKind::Midpoint { curve: name.clone() },
-        ),
-        EntityGeometry::Arc(arc) => {
-            offer(arc.mid, middle, SnapKind::ArcMiddle { curve: name.clone() });
-            offer(arc.center, center, SnapKind::Center { curve: name.clone() });
-        }
-        EntityGeometry::Circle(circle) => offer(circle.center, center, SnapKind::Center { curve: name.clone() }),
-        EntityGeometry::Point(_)
-        | EntityGeometry::Ellipse(_)
-        | EntityGeometry::EllipticalArc(_)
-        | EntityGeometry::InterpolatingSpline(_)
-        | EntityGeometry::ControlPointSpline(_)
-        | EntityGeometry::Text(_)
-        | EntityGeometry::FixedCurve(_)
-        | EntityGeometry::FixedPlane(_) => {}
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use pm_naming::Token;
@@ -504,7 +457,7 @@ mod tests {
         SnapCurve {
             name: name(Token::Line, number),
             geometry: EntityGeometry::Line(LineEntity { start, end }),
-            source: None,
+            points: Vec::new(),
         }
     }
 
@@ -512,7 +465,7 @@ mod tests {
         SnapCurve {
             name: name(Token::Circle, number),
             geometry: EntityGeometry::Circle(CircleEntity { center, radius }),
-            source: None,
+            points: Vec::new(),
         }
     }
 
@@ -527,7 +480,7 @@ mod tests {
                 mid,
                 end: at(0.0, 2.0),
             }),
-            source: None,
+            points: Vec::new(),
         }
     }
 
@@ -705,22 +658,30 @@ mod tests {
     }
 
     #[test]
-    fn curves_outside_the_sketch_offer_their_middles_and_centres() {
-        let outside = [
-            line(1, at(0.0, 0.0), at(4.0, 2.0)),
-            circle(2, at(7.0, 7.0), 1.0),
-            quarter_arc(3),
-        ];
-        let points = snap_points(&[], &outside, None, Turns::None, 0..=0).expect("nothing to intersect");
-        assert_eq!(
-            of_kind(&points, |k| matches!(k, SnapKind::Midpoint { .. })),
-            vec![at(2.0, 1.0)]
-        );
-        assert_eq!(
-            of_kind(&points, |k| matches!(k, SnapKind::Center { .. })),
-            vec![at(7.0, 7.0), Vec3::ZERO]
-        );
-        assert_eq!(of_kind(&points, |k| matches!(k, SnapKind::ArcMiddle { .. })).len(), 1);
+    fn a_curve_outside_the_sketch_offers_the_points_it_is_given_with() {
+        let centre = SnapPoint {
+            position: at(7.0, 7.0),
+            seen: Vec3::new(7.0, 7.0, 3.0),
+            kind: SnapKind::Center {
+                curve: name(Token::Circle, 2),
+            },
+            turn: 0,
+        };
+        let mut raised = circle(2, at(7.0, 7.0), 1.0);
+        raised.points.push(centre.clone());
+        let points = snap_points(&[], std::slice::from_ref(&raised), None, Turns::None, 0..=0).expect("one curve");
+        let given: Vec<&SnapPoint> = points
+            .iter()
+            .filter(|p| matches!(p.kind, SnapKind::Center { .. }))
+            .collect();
+        assert_eq!(given, [&centre], "the image in the plane, seen where the curve has it");
+        // On the turns of a flat they lie where the turn moves them.
+        let turns = Turns::Beside(Motion2::translation(Vec2::new(20.0, 0.0)));
+        let points = snap_points(&[], &[raised], None, turns, 1..=1).expect("one curve");
+        let moved = points.iter().find(|p| matches!(p.kind, SnapKind::Center { .. }));
+        let moved = moved.expect("the centre on turn 1");
+        assert_eq!((moved.position, moved.turn), (at(27.0, 7.0), 1));
+        assert_eq!(moved.seen, Vec3::new(27.0, 7.0, 3.0));
     }
 
     #[test]
@@ -736,51 +697,6 @@ mod tests {
         .expect("lines and an arc intersect");
         assert!(!points.is_empty());
         assert!(points.iter().all(|p| p.seen == p.position), "{points:?}");
-    }
-
-    #[test]
-    fn the_middle_and_the_centre_of_a_curve_off_the_plane_are_seen_where_it_has_them() {
-        let lifted = |x: f64, y: f64| Vec3::new(x, y, 3.0);
-        let mut raised_line = line(1, at(0.0, 0.0), at(4.0, 2.0));
-        raised_line.source = Some(SourcePoints {
-            middle: lifted(2.0, 1.0),
-            center: None,
-        });
-        let mut raised_arc = quarter_arc(2);
-        let mid = match &raised_arc.geometry {
-            EntityGeometry::Arc(arc) => arc.mid,
-            _ => unreachable!("a quarter arc is an arc"),
-        };
-        raised_arc.source = Some(SourcePoints {
-            middle: lifted(mid.x, mid.y),
-            center: Some(lifted(0.0, 0.0)),
-        });
-        let points =
-            snap_points(&[], &[raised_line, raised_arc], None, Turns::None, 0..=0).expect("nothing to intersect");
-        let middle = points
-            .iter()
-            .find(|p| matches!(p.kind, SnapKind::Midpoint { .. }))
-            .expect("the middle of the line");
-        // The point snapped to is the image in the plane; the pointer finds it where the curve has its middle.
-        assert_eq!(middle.position, at(2.0, 1.0));
-        assert_eq!(middle.seen, lifted(2.0, 1.0));
-        let centre = points
-            .iter()
-            .find(|p| matches!(p.kind, SnapKind::Center { .. }))
-            .expect("the centre of the arc");
-        assert_eq!((centre.position, centre.seen), (Vec3::ZERO, lifted(0.0, 0.0)));
-        let arc_middle = points
-            .iter()
-            .find(|p| matches!(p.kind, SnapKind::ArcMiddle { .. }))
-            .expect("the middle of the arc");
-        assert_eq!((arc_middle.position, arc_middle.seen), (mid, lifted(mid.x, mid.y)));
-        // The quadrants lie on the image: seen where they snap.
-        assert!(
-            points
-                .iter()
-                .filter(|p| matches!(p.kind, SnapKind::Quadrant { .. }))
-                .all(|p| p.seen == p.position)
-        );
     }
 
     #[test]

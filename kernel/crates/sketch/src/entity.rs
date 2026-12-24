@@ -34,24 +34,32 @@ pub struct TurnCopy<T> {
 /// A point of a sketch: its own object with coordinates. Entities refer to points instead of storing coordinates.
 ///
 /// Invariant: in a planar sketch `position.z` is exactly 0. Established by the sketch, which writes no other z there. A
-/// point of a derivation lies where the derivation puts it; a copy lies at its original moved by Rᵗᵘʳⁿ, and an instance
-/// at its original moved by the motion of its instance. At most one of the three is set.
+/// point of derivations lies where they put it; a copy lies at its original moved by Rᵗᵘʳⁿ, and an instance at its
+/// original moved by the motion of its instance. At most one of the three is set.
 ///
 /// # Cost
-/// 80 bytes.
+/// 80 bytes, and an ID per derivation on the heap.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchPoint {
     /// Sketch 1 / Point 7, given when the point is created.
     pub name: Name,
     /// The solved coordinates in the coordinate system of the sketch.
     pub position: Vec3,
-    /// The derivation the point belongs to, if it is taken from outside the sketch: the solver holds it where the
-    /// derivation puts it.
-    pub derivation: Option<DerivationId>,
+    /// The derivations the point belongs to, if it is taken from outside the sketch, in the order in which they took
+    /// it: the solver holds it where they put it. Several where what they take shares it, e.g. a vertex and an edge
+    /// that ends there; it goes with the last of them. Empty for a point of the sketch itself.
+    pub derivations: Vec<DerivationId>,
     /// The point this one is the copy of on another turn of a Surface Sketch; none for every other point.
     pub copy: Option<TurnCopy<SketchPointId>>,
     /// The point this one repeats in an instance of a pattern; none for every other point.
     pub instance: Option<InstanceOf<SketchPointId>>,
+}
+
+impl SketchPoint {
+    /// Whether the point is taken from outside the sketch: a derivation yields it.
+    pub fn is_taken(&self) -> bool {
+        !self.derivations.is_empty()
+    }
 }
 
 /// An entity of a sketch.
@@ -64,11 +72,13 @@ pub struct Entity {
     pub name: Name,
     /// The kind and the points.
     pub geometry: EntityGeometry<SketchPointId>,
-    /// Construction geometry: solved like everything else, but part of no region.
+    /// Construction geometry: solved like everything else, but part of no region. An entity of derivations is
+    /// construction geometry if what each of them yields is.
     pub construction: bool,
-    /// The derivation the entity belongs to, if it is taken from outside the sketch: its points and its radius are
-    /// held where the derivation puts them.
-    pub derivation: Option<DerivationId>,
+    /// The derivations the entity belongs to, if it is taken from outside the sketch, in the order in which they took
+    /// it: its points and its radius are held where they put them. Several where they take the same object, e.g. an
+    /// edge alone and with the face it bounds; it goes with the last of them. Empty for an entity of the sketch itself.
+    pub derivations: Vec<DerivationId>,
     /// The entity this one is the copy of on another turn of a Surface Sketch; none for every other entity. A copy has
     /// the kind of its original, the copies of its points on its turn and, for a circle, its radius; it is
     /// construction and no geometry of its own, only what relations name.
@@ -76,6 +86,13 @@ pub struct Entity {
     /// The entity this one repeats in an instance of a pattern; none for every other entity. It has the kind of its
     /// seed, the images of its points and, for a circle, its radius.
     pub instance: Option<InstanceOf<EntityId>>,
+}
+
+impl Entity {
+    /// Whether the entity is taken from outside the sketch: a derivation yields it.
+    pub fn is_taken(&self) -> bool {
+        !self.derivations.is_empty()
+    }
 }
 
 /// The kind of an entity with its points. `P` refers to a point: inside the sketch a [`SketchPointId`], at the
@@ -652,7 +669,7 @@ pub const OPEN_SPLINE_POINTS: usize = 2;
 /// the line between them and enclose nothing.
 pub const CLOSED_SPLINE_POINTS: usize = 3;
 
-/// A circle or an arc: the entities with a centre and a radius, e.g. what `EqualRadius` or `Concentric` refer to.
+/// A circle or an arc: the entities with one radius, e.g. what `EqualRadius` refers to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RoundEntity<'a, P> {
     /// A circle, with a radius of its own.
@@ -728,6 +745,65 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::FixedPlane(_) => {
                 panic!("the entity is a circle or an arc, as the kinds of a constraint are checked when it is added")
             }
+        }
+    }
+
+    /// The centre of a circle, an ellipse or an arc of either, which the entity is built on; none for another kind.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::{CircleEntity, EntityGeometry, LineEntity};
+    ///
+    /// let circle = EntityGeometry::Circle(CircleEntity { center: "c", radius: 2.0 });
+    /// assert_eq!(circle.center(), Some(&"c"));
+    /// assert_eq!(EntityGeometry::Line(LineEntity { start: "a", end: "b" }).center(), None);
+    /// ```
+    pub fn center(&self) -> Option<&P> {
+        match self {
+            EntityGeometry::Circle(c) => Some(&c.center),
+            EntityGeometry::Arc(a) => Some(&a.center),
+            EntityGeometry::Ellipse(e) => Some(&e.center),
+            EntityGeometry::EllipticalArc(a) => Some(&a.center),
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => None,
+        }
+    }
+
+    /// The point in the middle of an arc of a circle or an ellipse, which the entity is built on; none for another
+    /// kind.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::{ArcEntity, CircleEntity, EntityGeometry};
+    ///
+    /// let arc = EntityGeometry::Arc(ArcEntity { center: "c", start: "a", mid: "m", end: "b" });
+    /// assert_eq!(arc.mid(), Some(&"m"));
+    /// assert_eq!(EntityGeometry::Circle(CircleEntity { center: "c", radius: 2.0 }).mid(), None);
+    /// ```
+    pub fn mid(&self) -> Option<&P> {
+        match self {
+            EntityGeometry::Arc(a) => Some(&a.mid),
+            EntityGeometry::EllipticalArc(a) => Some(&a.mid),
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => None,
         }
     }
 

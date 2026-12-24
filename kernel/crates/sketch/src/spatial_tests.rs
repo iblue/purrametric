@@ -13,7 +13,7 @@ use crate::entity::{CircleEntity, EntityGeometry, InterpolatingSplineEntity, Lin
 use crate::error::SketchError;
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
-use crate::test_support::{SOLVED, condition, created, dimension, entity_id, ground, position, sketch_name};
+use crate::test_support::{SOLVED, condition, created, dimension, entity_id, ground, named, position, sketch_name};
 
 /// An empty spatial Sketch 1 on the ground frame.
 fn spatial() -> Sketch {
@@ -856,4 +856,52 @@ fn a_point_on_a_plane_takes_one_row_and_a_line_two() {
         plane: SketchRef::Name(c[2][0].clone()),
     })]);
     assert!(matches!(wrong, Err(SketchError::WrongEntityKind(_))), "{wrong:?}");
+}
+
+#[test]
+fn a_distance_from_a_line_is_measured_in_space_and_changes_nothing_when_it_is_added() {
+    let mut edits = two_lines();
+    // Beside the first line, above it, and on it: (1, 2, 3) + 2 · (3, 1, 4).
+    let places = [
+        Vec3::new(2.0, -7.0, 5.0),
+        Vec3::new(4.0, 3.0, 20.0),
+        Vec3::new(7.0, 4.0, 11.0),
+    ];
+    edits.extend(places.map(|position| SketchEdit::AddPoint { position }));
+    let (s, c) = build(&edits);
+    let line = &c[2][0];
+    let along = direction(&s, line).normalized().expect("a line");
+    for (k, place) in places.into_iter().enumerate() {
+        let candidates = s
+            .dimension_candidates(&[c[6 + k][0].clone(), line.clone()])
+            .expect("known");
+        let distance = (place - Vec3::new(1.0, 2.0, 3.0)).cross(along).length();
+        if k == 2 {
+            assert!(
+                distance < SOLVED && candidates.is_empty(),
+                "a point on the line has no distance to hold"
+            );
+            continue;
+        }
+        let [candidate] = &candidates[..] else {
+            panic!("one distance: {candidates:?}")
+        };
+        assert!((candidate.measured.value - distance).abs() < SOLVED);
+        let constraint = candidate.constraint.map(named, named);
+        let (with, _) = s
+            .edit(&[SketchEdit::AddConstraint { constraint }])
+            .expect("holds already");
+        assert!(position(&with, &c[6 + k][0]).dist(place) < SOLVED, "nothing moves");
+    }
+    // Of two parallel lines the distance is measured alike.
+    let mut edits = line_edits(0, Vec3::ZERO, Vec3::new(3.0, 1.0, 4.0));
+    let aside = Vec3::new(1.0, -3.0, 7.0);
+    edits.extend(line_edits(3, aside, aside + Vec3::new(3.0, 1.0, 4.0)));
+    let (s, c) = build(&edits);
+    let candidates = s
+        .dimension_candidates(&[c[2][0].clone(), c[5][0].clone()])
+        .expect("known");
+    let along = Vec3::new(3.0, 1.0, 4.0).normalized().expect("a direction");
+    assert_eq!(candidates.len(), 1);
+    assert!((candidates[0].measured.value - aside.cross(along).length()).abs() < SOLVED);
 }

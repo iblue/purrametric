@@ -379,7 +379,7 @@ fn a_curve_converted_from_another_surface_sketch_splits_the_faces_exactly_along_
         .expect("the conversion");
     let converted = solved
         .entities()
-        .find(|(_, e)| e.derivation == Some(derivation))
+        .find(|(_, e)| e.derivations.contains(&derivation))
         .map(|(_, e)| e.name.clone())
         .expect("the converted circle, in one piece on the dome");
     let circle_image = image_of(&part, second, first, &circle_name, true);

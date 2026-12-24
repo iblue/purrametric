@@ -151,11 +151,11 @@ pub enum GeometricConstraint<P, E> {
         /// The second curve.
         curve_b: E,
     },
-    /// Circles or arcs with the same centre.
+    /// Circles, ellipses or arcs of them with the same centre ([`crate::EntityGeometry::center`]).
     Concentric {
-        /// The first circle or arc.
+        /// The first curve.
         a: E,
-        /// The second circle or arc.
+        /// The second curve.
         b: E,
     },
     /// Two lines of equal length.
@@ -336,6 +336,63 @@ pub enum ValueConstraint<P, E> {
         /// The fraction, in (0, 1).
         value: f64,
     },
+}
+
+impl<P, E: PartialEq> Constraint<P, E> {
+    /// Whether the constraint holds only on the whole of `curve`, one of its entities, and not on any piece of it: a
+    /// constraint on its length, on its middle or on a share of it does, and one that puts something on the curve does
+    /// where the curve ends at its ends, as a point may lie on another piece. All others hold on the line or the circle
+    /// a piece lies on as well.
+    ///
+    /// # Parameters
+    /// - `curve`: the entity.
+    /// - `runs_on`: whether a point held on the curve may lie beyond its ends, as on a line or an arc; false for a
+    ///   fixed curve.
+    pub(crate) fn needs_whole(&self, curve: &E, runs_on: bool) -> bool {
+        use GeometricConstraint as G;
+        use ValueConstraint as V;
+        match self {
+            Constraint::Geometric(G::Midpoint { curve: on, .. })
+            | Constraint::Value(V::ArcAngle { arc: on, .. } | V::CurveFraction { curve: on, .. }) => on == curve,
+            Constraint::Geometric(G::EqualLength { line_a, line_b }) => line_a == curve || line_b == curve,
+            Constraint::Geometric(G::PointOnCurve { curve: on, .. }) => !runs_on && on == curve,
+            Constraint::Geometric(
+                G::Tangent { curve_a, curve_b }
+                | G::CurvatureContinuous { curve_a, curve_b }
+                | G::G3 { curve_a, curve_b },
+            ) => !runs_on && (curve_a == curve || curve_b == curve),
+            Constraint::Geometric(
+                G::HorizontalLine { .. }
+                | G::HorizontalPoints { .. }
+                | G::VerticalLine { .. }
+                | G::VerticalPoints { .. }
+                | G::DepthLine { .. }
+                | G::DepthPoints { .. }
+                | G::PointOnPlane { .. }
+                | G::LineOnPlane { .. }
+                | G::Parallel { .. }
+                | G::Perpendicular { .. }
+                | G::Collinear { .. }
+                | G::Concentric { .. }
+                | G::EqualDistance { .. }
+                | G::EqualRadius { .. }
+                | G::Symmetric { .. }
+                | G::Fix { .. },
+            )
+            | Constraint::Value(
+                V::PointPointDistance { .. }
+                | V::PointLineDistance { .. }
+                | V::LineLineDistance { .. }
+                | V::HorizontalDistance { .. }
+                | V::VerticalDistance { .. }
+                | V::DepthDistance { .. }
+                | V::Angle { .. }
+                | V::Radius { .. }
+                | V::Diameter { .. }
+                | V::DistanceRatio { .. },
+            ) => false,
+        }
+    }
 }
 
 impl<P: Clone, E: Clone> Constraint<P, E> {
@@ -723,6 +780,59 @@ impl ValueRange {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_constraint_on_a_length_a_middle_or_a_share_needs_the_whole_curve() {
+        use GeometricConstraint as G;
+        use ValueConstraint as V;
+        let needs =
+            |c: Constraint<u32, char>| ['L', 'M'].map(|curve| [true, false].map(|on| c.needs_whole(&curve, on)));
+        let (whole, piece, no) = ([true; 2], [false, true], [false; 2]);
+        // On the curve L alone, whether its line or circle runs on or not.
+        for c in [
+            Constraint::Geometric(G::Midpoint { point: 1, curve: 'L' }),
+            Constraint::Value(V::ArcAngle { arc: 'L', value: 1.0 }),
+            Constraint::Value(V::CurveFraction {
+                point: 1,
+                curve: 'L',
+                value: 0.3,
+            }),
+        ] {
+            assert_eq!(needs(c), [whole, no]);
+        }
+        let equal = G::EqualLength {
+            line_a: 'L',
+            line_b: 'M',
+        };
+        assert_eq!(needs(Constraint::Geometric(equal)), [whole, whole]);
+        // A point beyond the end of a piece still lies on its line, but not on a fixed curve.
+        let on = G::PointOnCurve { point: 1, curve: 'L' };
+        assert_eq!(needs(Constraint::Geometric(on)), [piece, no]);
+        let tangent = G::Tangent {
+            curve_a: 'L',
+            curve_b: 'M',
+        };
+        assert_eq!(needs(Constraint::Geometric(tangent)), [piece, piece]);
+        // The direction, the centre and the radius are those of every piece.
+        for c in [
+            Constraint::Geometric(G::Parallel {
+                line_a: 'L',
+                line_b: 'M',
+            }),
+            Constraint::Geometric(G::Concentric { a: 'L', b: 'M' }),
+            Constraint::Value(V::Radius {
+                circle: 'L',
+                value: 2.0,
+            }),
+            Constraint::Value(V::PointLineDistance {
+                point: 1,
+                line: 'L',
+                value: 2.0,
+            }),
+        ] {
+            assert_eq!(needs(c), [no, no]);
+        }
+    }
 
     #[test]
     fn references_are_listed_in_field_order() {

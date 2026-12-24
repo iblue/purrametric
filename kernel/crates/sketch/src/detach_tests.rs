@@ -13,7 +13,7 @@ use crate::entity::{EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::place::FacesLaidFlat;
 use crate::sketch::{Sketch, SketchSpace};
-use crate::test_support::{Mantle, condition, created, dimension, empty, sketch_name};
+use crate::test_support::{Mantle, Nowhere, condition, created, dimension, empty, sketch_name};
 
 /// The name of model object `number`, e.g. an edge.
 fn model(number: u32) -> Name {
@@ -110,7 +110,7 @@ fn a_held_derivation_keeps_what_it_yields_and_the_solve_keeps_every_point() {
     assert!(copy.sources().is_empty(), "nothing outside the sketch");
     assert_eq!(copy.live_derivations().count(), 0);
     // Brought up to date as its feature does: nothing to derive, and the solve keeps every point where it is.
-    let solved = copy.with_derived(&[]).expect("the copy solves");
+    let solved = copy.with_derived(&[], &Nowhere).expect("the copy solves");
     for ((_, a), (_, b)) in solved.points().zip(sketch.points()) {
         assert_eq!((a.name.clone(), a.position), (b.name.clone(), b.position));
     }
@@ -226,7 +226,7 @@ fn a_copy_of_a_surface_sketch_removes_its_boundary_and_forgets_its_faces() {
         content
             .points
             .iter()
-            .all(|p| p.place.is_none() && p.derivation.is_none())
+            .all(|p| p.place.is_none() && p.derivations.is_empty())
     );
     // The line keeps its end where the boundary ended, now a point of the user.
     let entity = content
@@ -425,7 +425,7 @@ fn laid_on_faces_the_content_gets_a_boundary_its_faces_yield() {
     assert!(copy.boundary().is_some());
     // Laid on its Faces and brought up to date as its feature does: the boundary appears, every point stays.
     let laid = copy.laid_on(Frame::WORLD, mantle);
-    let solved = laid.with_derived(&[mantle_boundary()]).expect("solves");
+    let solved = laid.with_derived(&[mantle_boundary()], &Nowhere).expect("solves");
     assert_eq!(solved.entities().count(), sketch.entities().count() + 1);
     for (_, p) in sketch.points() {
         let name = p.name.renamed(&sketch_name(), &copy_name());

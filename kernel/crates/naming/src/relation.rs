@@ -59,6 +59,27 @@ impl Relation {
         }
     }
 
+    /// The one of two relations that is preferred where an object relates to another in several ways, e.g. under
+    /// several names: `Same` before `Inside`, `Contains`, `Overlaps` and `Unclear`, and `Disjoint` last.
+    ///
+    /// # Parameters
+    /// - `other`: the relation to choose from besides this one.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::Relation;
+    ///
+    /// assert_eq!(Relation::Overlaps.better(Relation::Inside), Relation::Inside);
+    /// assert_eq!(Relation::Disjoint.better(Relation::Unclear), Relation::Unclear);
+    /// ```
+    pub fn better(self, other: Relation) -> Relation {
+        if other.preference() < self.preference() {
+            other
+        } else {
+            self
+        }
+    }
+
     /// The position in the order of preference when looking for the best partner: `Same` first, `Disjoint` last.
     fn preference(self) -> u8 {
         match self {

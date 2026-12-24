@@ -15,7 +15,7 @@
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
-use pm_numerics::{Matrix, Vec2, Vec3, Vector, atan2, compare_exact, sqrt};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Matrix, Vec2, Vec3, Vector, atan2, classify, compare_exact, sqrt};
 
 use pm_geometry::representative_from;
 
@@ -423,8 +423,12 @@ pub(crate) fn length(v: Vec3) -> (f64, Vec3) {
     (n, v * guarded_inverse(n))
 }
 
-/// r = e · (a × b) / (|a| |b|) for the unit vector `e`, a component of the sine of the angle between `a` and `b` (the
-/// tangents of two curves), and its derivatives by `a` and by `b`.
+/// a × b / (|a| |b|): across both `a` and `b`, as long as the sine of the angle between them.
+pub(crate) fn sine(a: Vec3, b: Vec3) -> Vec3 {
+    a.cross(b) * (guarded_inverse(a.length()) * guarded_inverse(b.length()))
+}
+
+/// r = e · (a × b) / (|a| |b|) for the unit vector `e`, a component of [`sine`], and its derivatives by `a` and by `b`.
 pub(crate) fn sine_along(a: Vec3, b: Vec3, e: Vec3) -> (f64, Vec3, Vec3) {
     let (ka, kb) = (guarded_inverse(a.length()), guarded_inverse(b.length()));
     let ec = e.dot(a.cross(b));
@@ -508,6 +512,110 @@ pub(crate) fn cross_over_length(a: Vec3, b: Vec3, axis: Axis) -> (f64, Vec3, Vec
     let da = ca * k;
     let db = cb * k - b * (c * k * k * k);
     (c * k, da, db)
+}
+
+/// The directions along which a condition across a direction is measured (a point on a line or on a curve, parallel
+/// lines, the continuity of curves): in the plane the one along z of a cross product, in space two that turn with the
+/// direction.
+///
+/// In space these are the directions `first` and `along` × `first` across `along`, the direction where the solve
+/// starts, carried to the direction as it is now by the smallest turn between the two. Both and the direction are
+/// perpendicular unit vectors wherever the solve turns it, so a vector without a component along the two lies along
+/// the direction: the condition holds where both components vanish, and nowhere else. The two change steadily with the
+/// direction, but for one that is reversed exactly.
+///
+/// Invariant: `along` and `first` are perpendicular unit vectors.
+///
+/// # Cost
+/// 48 bytes and a tag, `Copy`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Across {
+    /// In the plane z = 0.
+    Plane,
+    /// In space.
+    Space {
+        /// The direction where the solve starts.
+        along: Vec3,
+        /// A direction across it.
+        first: Vec3,
+    },
+}
+
+/// A component of a vector across a direction: its value and its derivatives by the vector and by the direction.
+pub(crate) type Component = (f64, Vec3, Vec3);
+
+impl Across {
+    /// The directions across a direction in space that is `along` where the solve starts; across any direction where
+    /// `along` has no length.
+    pub(crate) fn in_space(along: Vec3) -> Across {
+        let along = along.normalized().unwrap_or(Vec3::Z);
+        Across::Space {
+            along,
+            first: along.any_perpendicular(),
+        }
+    }
+
+    /// The number of components.
+    pub(crate) fn count(&self) -> usize {
+        match self {
+            Across::Plane => 1,
+            Across::Space { .. } => 2,
+        }
+    }
+
+    /// The components across `d` of a vector `v`, e.g. of the way from a line along `d` to a point: in mm for a way in
+    /// mm. In the plane positive where `v` leads to the right of `d`.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub(crate) fn offset(&self, v: Vec3, d: Vec3) -> impl Iterator<Item = Component> {
+        let components = match *self {
+            Across::Plane => [cross_over_length(v, d, Axis::Z); 2],
+            Across::Space { along, first } => components_across(v, d, along, first),
+        };
+        components.into_iter().take(self.count())
+    }
+
+    /// The components of a vector `w` that stands across `d`, a cross product with it as of tangents or of a curvature
+    /// binormal: in the plane the one along z.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub(crate) fn turn(&self, w: Vec3, d: Vec3) -> impl Iterator<Item = Component> {
+        let components = match *self {
+            Across::Plane => [(w.z, Vec3::Z, Vec3::ZERO); 2],
+            Across::Space { along, first } => components_across(w, d, along, first),
+        };
+        components.into_iter().take(self.count())
+    }
+}
+
+/// The components of `v` along the two directions across `d` of [`Across::Space`], with their derivatives by `v` and by
+/// `d`.
+///
+/// With o = `along`, u = d / |d| and s = o + u the smallest turn takes a vector e across o to e − s · 2 (e · u) / |s|².
+/// The derivatives of the two directions e₁ and e₂ = u × e₁ by u are −u ⊗ e₁ + e₂ ⊗ κ and −u ⊗ e₂ − e₁ ⊗ κ with
+/// κ = 2 (u × o) / |s|². Where d is reversed, s = 0, the turn is the half turn about `first`, about which the two do
+/// not turn with d.
+fn components_across(v: Vec3, d: Vec3, along: Vec3, first: Vec3) -> [Component; 2] {
+    let k = guarded_inverse(d.length());
+    let u = d * k;
+    let s = along + u;
+    let (carried, spin) = match classify(s.length(), ANGULAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => (first, Vec3::ZERO),
+        Comparison::Greater => {
+            let share = 2.0 / s.dot(s);
+            (first - s * (first.dot(u) * share), u.cross(along) * share)
+        }
+    };
+    // Perpendicular to u to the last digit also where s is short.
+    let e1 = (carried - u * carried.dot(u)).normalized().unwrap_or(first);
+    let e2 = u.cross(e1);
+    let (r1, r2, lengthwise) = (v.dot(e1), v.dot(e2), v.dot(u));
+    [
+        (r1, e1, (e1 * -lengthwise + spin * r2) * k),
+        (r2, e2, (e2 * -lengthwise - spin * r1) * k),
+    ]
 }
 
 /// r = |a × b| / |b|: the distance of the tip of `a` from the straight line along `b`, in mm, without a side. Returns
@@ -736,6 +844,64 @@ mod tests {
         assert!(close(binormal_curvature(c1, c2), Vec3::new(0.0, 0.0, 0.5)));
         assert!(close(binormal_curvature(c1 * -1.0, c2), Vec3::new(0.0, 0.0, -0.5)));
         assert!(binormal_curvature_change(c1, c2, c3).length() < 1e-15);
+    }
+
+    #[test]
+    fn the_components_across_a_direction_in_space_hide_nothing_wherever_it_has_turned() {
+        let along = Vec3::new(0.6, -0.3, 0.7).normalized().expect("a direction");
+        let across = Across::in_space(along);
+        assert_eq!(across.count(), 2);
+        let sideways = along.any_perpendicular();
+        let v = Vec3::new(1.3, -0.4, 0.8);
+        // Up to a hundredth of a degree short of the reversed direction, near which the two turn ever faster.
+        for angle in [0.0, 0.3, 0.9, 1.7, 2.6, 3.1414] {
+            for about in [0.0, 1.0, 2.5, 4.0] {
+                let side = sideways * pm_numerics::cos(about) + along.cross(sideways) * pm_numerics::sin(about);
+                let d = (along * pm_numerics::cos(angle) + side * pm_numerics::sin(angle)) * 2.3;
+                let components = |v: Vec3, d: Vec3| across.offset(v, d).collect::<Vec<Component>>();
+                let [(r1, v1, d1), (r2, v2, d2)] = components(v, d)[..] else {
+                    panic!("two components")
+                };
+                let whole = v.cross(d).length() / d.length();
+                assert!(
+                    (sqrt(r1 * r1 + r2 * r2) - whole).abs() < 1e-12,
+                    "at {angle} about {about}"
+                );
+                if angle < 3.0 {
+                    assert!(close(v1, numeric(|v| components(v, d)[0].0, v)));
+                    assert!(close(v2, numeric(|v| components(v, d)[1].0, v)));
+                    assert!(
+                        close(d1, numeric(|d| components(v, d)[0].0, d)),
+                        "at {angle} about {about}"
+                    );
+                    assert!(
+                        close(d2, numeric(|d| components(v, d)[1].0, d)),
+                        "at {angle} about {about}"
+                    );
+                }
+            }
+        }
+        // Reversed, exactly and to the last digits, and without a length.
+        for d in [along * -4.0, along * -4.0 + sideways * 1e-13] {
+            let parts: Vec<Component> = across.offset(v, d).collect();
+            let sum = parts.iter().fold(0.0, |s, (r, _, _)| s + r * r);
+            assert!((sqrt(sum) - v.cross(along).length()).abs() < 1e-12);
+            assert!(parts.iter().all(|(_, a, b)| a.is_finite() && b.is_finite()));
+        }
+        assert!(
+            across
+                .offset(v, Vec3::ZERO)
+                .all(|(r, a, b)| r.is_finite() && a.is_finite() && b.is_finite())
+        );
+    }
+
+    #[test]
+    fn the_component_across_a_direction_in_the_plane_is_the_signed_distance() {
+        let (v, d) = (Vec3::new(1.3, -0.4, 0.0), Vec3::new(-0.7, 2.1, 0.0));
+        let parts: Vec<Component> = Across::Plane.offset(v, d).collect();
+        assert_eq!(parts, [cross_over_length(v, d, Axis::Z)]);
+        let parts: Vec<Component> = Across::Plane.turn(v.cross(d), d).collect();
+        assert_eq!(parts, [(v.cross(d).z, Vec3::Z, Vec3::ZERO)]);
     }
 
     #[test]

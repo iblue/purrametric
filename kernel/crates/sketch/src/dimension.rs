@@ -20,7 +20,8 @@ use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, SketchObject, SketchPointId};
 use crate::lengths::Lengths;
 use crate::quantity::{
-    Axis, Scalar, Spatial, angle_about, angle_between, angle_in_space, arc_counterclockwise, guarded_inverse, opening,
+    Axis, Scalar, Spatial, angle_about, angle_between, angle_in_space, arc_counterclockwise, distance_from_line,
+    guarded_inverse, opening,
 };
 use crate::sketch::{Sketch, SketchSpace};
 
@@ -123,7 +124,8 @@ impl Sketch {
     /// - a point (or the centre of a circle or arc) and a line: its distance from the line;
     /// - two lines: their distance if they are parallel (see [`PARALLEL_SINE`]), else their angle and its supplement.
     ///
-    /// A horizontal or vertical distance of no extent, and a distance between coinciding points, are left out.
+    /// A horizontal or vertical distance of no extent, a distance between coinciding points and in space the distance
+    /// of a point from a line it lies on are left out.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a name of no object of this sketch.
@@ -210,11 +212,19 @@ impl Sketch {
             };
         }
         match (self.point_of(a), self.point_of(b), line(a), line(b)) {
-            (Some(p), _, _, Some(l)) | (_, Some(p), Some(l), _) => vec![V::PointLineDistance {
-                point: p,
-                line: l,
-                value: 0.0,
-            }],
+            (Some(point), _, _, Some(line)) | (_, Some(point), Some(line), _) => {
+                let distance = V::PointLineDistance {
+                    point,
+                    line,
+                    value: 0.0,
+                };
+                // In space a distance has no side, so at 0 no direction in which it would change.
+                let is_held = match classify(self.measure_value(&distance).value, LINEAR_RESOLUTION) {
+                    Comparison::Less | Comparison::Within => self.space() == SketchSpace::Planar,
+                    Comparison::Greater => true,
+                };
+                is_held.then_some(distance).into_iter().collect()
+            }
             (Some(p), Some(q), _, _) => self.distances(p, q),
             _ => Vec::new(),
         }
@@ -291,8 +301,14 @@ impl Sketch {
         // The distance of a point from a line, without its side, drawn to its foot.
         let from_line = |p: SketchPointId, line: EntityId| {
             let (s, _) = self.line_ends(line);
-            let direction = Spatial::constant(self.direction(line));
-            let value = lengths.across_line(&point(p), &point(s), &direction).value.abs();
+            let direction = self.direction(line);
+            let value = match self.space() {
+                SketchSpace::Planar => {
+                    let across = lengths.across_line(&point(p), &point(s), &Spatial::constant(direction));
+                    across.value.abs()
+                }
+                SketchSpace::Spatial => distance_from_line(self.at(p) - self.at(s), direction).0,
+            };
             linear(value, self.at(p), self.foot(self.at(p), line), None)
         };
         let planar = self.space() == SketchSpace::Planar;

@@ -184,7 +184,7 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::PatternOfItself`] with a pattern whose step, centre or seed follows from its own instances;
     /// [`SketchError::WrongEntityKind`] if a seed changed its kind and a relation on an instance of it needs the old
-    /// one.
+    /// one; [`SketchError::NotRepeatable`] with a seed that became a curve its points do not define.
     ///
     /// # Cost
     /// O(points + entities) per pattern and O(log) per point of an instance; O(constraints) more where something goes.
@@ -200,6 +200,9 @@ impl Sketch {
     }
 
     /// Settles one pattern, the ones before it settled already.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::settle_patterns`].
     fn settle_pattern(&mut self, id: PatternId) -> Result<bool, SketchError> {
         let mut pattern = self.pattern(id).clone();
         pattern.seeds.retain(|&seed| self.has_entity(seed));
@@ -218,6 +221,9 @@ impl Sketch {
             *self.patterns_arena_mut().get_mut(id) = pattern.clone();
         }
         self.refuse_circle(id)?;
+        for &seed in &pattern.seeds {
+            self.refuse_unrepeatable(seed)?;
+        }
         let mut images = Images::of(self, id);
         let mut entities: BTreeMap<(EntityId, Steps), EntityId> = self
             .entities()

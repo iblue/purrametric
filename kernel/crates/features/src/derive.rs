@@ -14,7 +14,9 @@
 //! so that two edges that meet at a vertex share the point there; a point without a source point (the centre and the
 //! middle of an arc of an edge, the ends of the semi-axes of an ellipse, the outermost points of a conic or a
 //! B-spline seen edge-on) is keyed by its role and the curve. A vertex or a point of another sketch becomes a point.
-//! A curve seen end on keeps the points of its ends and its own name on a point entity at their image.
+//! A curve seen end on keeps the points of its ends and its own name on a point entity at their image. A curve seen
+//! edge-on has the images of the points at its ends, and of the centre and the middle of a conic, next to its line, so
+//! that they are there however the plane is tilted.
 //!
 //! A region of another sketch stands, as a face does, for its edges: the pieces of the entities on its loops, loop by
 //! loop, each projected as the piece it is (an arc of a circle, a line between the nodes of the regions). A piece is
@@ -54,11 +56,16 @@
 //! ranked along it, the point where two pieces meet keyed `Corner` by the curve and ranked by the piece that ends
 //! there.
 //!
+//! **Wholes.** A curve the sketch uses that is in several pieces now is also offered as the whole it was
+//! ([`wholes::wholes`], [`pm_sketch::Derived::wholes`]).
+//!
 //! **Silhouette**: the outline of a curved face seen along the normal of the sketch, where the face turns away from
 //! the eye. Of a cylinder, the generators where its normal is perpendicular to the normal of the sketch, as far as the
 //! face reaches (two lines, or one, of a part of a cylinder), keyed `Side` by the face; of a cylinder whose axis runs
 //! along the normal, its circle (or the arc the face covers). A plane has no outline of its own (its edges are its
 //! outline, which `Convert` takes). The silhouettes of the other surfaces are not supported.
+
+mod wholes;
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -69,19 +76,20 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CUT_TOLERANCE, FlatImage, FlatPiece, Flattened, Flattening, Turns};
 use pm_geometry::{
-    Curve, CurveEval, FIT_SAMPLES_PER_SPAN, Frame, Nurbs, NurbsCurve, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
-    representative_from,
+    Circle, Curve, CurveEval, FIT_SAMPLES_PER_SPAN, Frame, Line, Nurbs, NurbsCurve, PCurve, PCurveEval, Plane, Surface,
+    SurfaceEval, representative_from,
 };
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance, total_order_key,
+    compare_exact, compare_with_tolerance, part_bounds, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
     ArcEntity, CircleEntity, CurveOnFaces, DerivationKind, Derived, DerivedAlias, DerivedKey, EllipseEntity,
     EllipticalArcEntity, EntityGeometry, EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity, PointEntity, Region,
-    SketchError, SketchPointId, SketchSegment, SketchSpace, SnapCurve, SourcePoints,
+    Sketch, SketchError, SketchPointId, SketchSegment, SketchSpace, SnapCurve, SnapKind, SnapPoint, SourceInUse,
+    Wholes,
 };
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId, VertexRef};
 
@@ -90,6 +98,8 @@ use crate::plane_choice::ChosenPlane;
 use crate::reference::Located;
 use crate::state::{RangedCurve, State, sketch_index};
 use crate::surface_placement::SurfacePlacement;
+
+use wholes::Whole;
 
 /// A curve to project with the names of what lies on it.
 struct CurveSource {
@@ -165,9 +175,10 @@ impl CurveSource {
     }
 
     /// Whether the image of the part [a, b] of the curve lies on `arc`, an arc of the image of another part, within the
-    /// tolerance of the curve: at [`COVER_PLACES`] places between the ends of the part, the distance of its image from
-    /// `arc` times the sine at which the faces cross there ([`CurveSource::crossing_sine`]) is at most twice the
-    /// tolerance (the sum of the tolerances of the two parts, which are one edge).
+    /// tolerance of the curve: at the ends of the part, where it reaches farthest beyond a shorter arc, and at
+    /// [`COVER_PLACES`] places between them, the distance of its image from `arc` times the sine at which the faces
+    /// cross there ([`CurveSource::crossing_sine`]) is at most twice the tolerance (the sum of the tolerances of the
+    /// two parts, which are one edge).
     ///
     /// # Parameters
     /// - `local`: the curve in the coordinates of the frame.
@@ -176,8 +187,7 @@ impl CurveSource {
     fn is_covered_by(&self, local: &NurbsCurve, arc: &std::sync::Arc<NurbsCurve>, (a, b): (f64, f64)) -> bool {
         let (_, length) = arc.knots().range();
         let arc = Curve::Nurbs(std::sync::Arc::clone(arc));
-        (1..=COVER_PLACES).all(|k| {
-            let t = a + (b - a) * (k as f64) / ((COVER_PLACES + 1) as f64);
+        part_bounds(a, b, COVER_PLACES + 1).all(|t| {
             let image = local.eval(t).xy().with_z(0.0);
             let (_, apart) = arc.project(image, 0.0, length);
             match classify(apart * self.crossing_sine(t), 2.0 * self.tol) {
@@ -209,6 +219,14 @@ impl CurveSource {
         }
     }
 
+    /// Whether the curve only touches the plane z = 0 of `frame` where it meets it at `t`: it runs along the plane
+    /// there as far as its size tells.
+    fn touches(&self, frame: &Frame, t: f64) -> bool {
+        let size = self.curve.bounding_box(self.t0, self.t1).diagonal();
+        let along = self.curve.derivative(t).normalized();
+        along.is_some_and(|along| along.is_perpendicular_within(frame.z(), size, self.tol))
+    }
+
     /// The key of an object of the image in role `role` that has no source point: the sources and the rank of the
     /// image's key.
     fn keyed(&self, role: Token) -> DerivedKey {
@@ -228,6 +246,16 @@ impl CurveSource {
             center: center.map(|c| frame.local(c)),
         }
     }
+}
+
+/// Where a curve has its middle and its centre, in the coordinates of a frame: off its plane z = 0 by the height of the
+/// curve above it. A pointer finds the two where the curve is drawn.
+#[derive(Clone, Copy)]
+struct SourcePoints {
+    /// The point in the middle of the range of the curve.
+    middle: Vec3,
+    /// The centre of a circle, an ellipse or an arc of either.
+    center: Option<Vec3>,
 }
 
 /// What a derivation yields while it is built: points without duplicate keys, entities in the order of their sources.
@@ -282,10 +310,22 @@ impl Yield<'_> {
                 let end = self.point(b.0.clone(), b.1);
                 self.entity(key, EntityGeometry::Line(LineEntity { start, end }));
             }
-            (Flattened::Segment(a, b), _) => {
+            (Flattened::Segment(a, b), ends) => {
                 let start = self.point_at(source.keyed(Token::Start), a);
                 let end = self.point_at(source.keyed(Token::End), b);
                 self.entity(key, EntityGeometry::Line(LineEntity { start, end }));
+                // The points of the curve have their images whatever becomes of the curve.
+                let points = source.source_points(self.frame);
+                if let Some(center) = points.center {
+                    self.point_at(source.center.clone(), center.xy());
+                }
+                if let Some([a, b]) = ends {
+                    self.point(a.0.clone(), a.1);
+                    self.point(b.0.clone(), b.1);
+                    if points.center.is_some() {
+                        self.point_at(source.mid.clone(), points.middle.xy());
+                    }
+                }
             }
             (
                 Flattened::Circle {
@@ -848,6 +888,22 @@ enum Target<'a> {
     Flat(&'a SurfacePlacement),
 }
 
+/// The key of the centre or the middle (`role`) of an entity of a sketch: the image of the point the entity is built
+/// on, else that role of the entity. Into a flat a point of a sketch could lie at another place for every turn its
+/// curves are laid on, so there its curve tells it apart.
+fn entity_point_key(sketch: &Sketch, e: EntityId, role: Token, target: Target<'_>) -> DerivedKey {
+    let entity = sketch.entity(e);
+    let built_on = match role {
+        Token::Center => entity.geometry.center(),
+        Token::Mid => entity.geometry.mid(),
+        _ => panic!("a curve is built on its centre and its middle, not on a point in the role {role:?}"),
+    };
+    match (target, built_on) {
+        (Target::Space, Some(&point)) => projected(&sketch.point(point).name),
+        (Target::Space, None) | (Target::Flat(_), _) => DerivedKey::new(role, vec![entity.name.clone()]),
+    }
+}
+
 impl State {
     /// What a derivation of kind `kind` yields from the objects `hits` of this state for a sketch of `space` in
     /// `frame` (the frame of the sketch): in a planar sketch in its plane z = 0, see the module for `Convert` and
@@ -893,6 +949,39 @@ impl State {
         space: SketchSpace,
         faces: Option<&SurfacePlacement>,
     ) -> Result<Derived, FeatureError> {
+        self.derived_again(kind, hits, frame, space, faces, &[])
+    }
+
+    /// What a derivation that a sketch has already yields from the objects `hits` now, as [`State::derived`], with the
+    /// wholes of the curves the sketch uses that are in several pieces now ([`Derived::wholes`]). An offset, which is
+    /// made of the pieces as they meet, and a sketch on Faces have none.
+    ///
+    /// # Parameters
+    /// - `kind`, `hits`, `frame`, `space`, `faces`: as for [`State::derived`].
+    /// - `in_use`: the objects the sketch uses something of, by the names it knows them by
+    ///   ([`pm_sketch::Sketch::sources_in_use`]).
+    ///
+    /// # Returns
+    /// The yield with its wholes.
+    ///
+    /// # Preconditions
+    /// Those of [`State::derived`]; `in_use` is sorted.
+    ///
+    /// # Errors
+    /// Those of [`State::derived`]; a whole that has no image is left out.
+    ///
+    /// # Cost
+    /// That of [`State::derived`], and per object in use that is in pieces its relations to the objects of today and
+    /// the image of the whole.
+    pub fn derived_again(
+        &self,
+        kind: DerivationKind,
+        hits: &[Located],
+        frame: &Frame,
+        space: SketchSpace,
+        faces: Option<&SurfacePlacement>,
+        in_use: &[SourceInUse],
+    ) -> Result<Derived, FeatureError> {
         let target = faces.map_or(Target::Space, Target::Flat);
         // What the objects offer; with `cuts`, a face also the curves in which it meets the plane of the sketch.
         let sources_with = |cuts: bool| -> Result<Vec<Source>, FeatureError> {
@@ -922,9 +1011,16 @@ impl State {
                 DerivationKind::Boundary => panic!("the boundary is yielded by the Faces of a Surface Sketch"),
             };
         }
+        // What `image` makes of the sources, and of each of their wholes.
+        let with_wholes = |sources: Vec<Source>, image: fn(Vec<Source>, &Frame) -> Result<Derived, ParameterError>| {
+            let wholes = wholes::wholes(&sources, in_use, |had, now| had.relate(now, self).relation);
+            let mut derived = image(sources, frame).map_err(FeatureError::Parameter)?;
+            derived.wholes = offered(wholes, space, |whole| image(vec![whole], frame));
+            Ok(derived)
+        };
         if space == SketchSpace::Spatial {
             return match kind {
-                DerivationKind::Convert => in_space(sources()?, frame).map_err(FeatureError::Parameter),
+                DerivationKind::Convert => with_wholes(sources()?, in_space),
                 DerivationKind::Plane => self.fixed_planes(hits, frame),
                 DerivationKind::Boundary => panic!("the boundary is yielded by the Faces of a Surface Sketch"),
                 DerivationKind::Offset { .. } | DerivationKind::Intersection | DerivationKind::Silhouette => {
@@ -933,13 +1029,16 @@ impl State {
             };
         }
         match kind {
-            DerivationKind::Convert => projection(sources_with(true)?, frame).map_err(FeatureError::Parameter),
+            DerivationKind::Convert => with_wholes(sources_with(true)?, projection),
             DerivationKind::Offset { distance } => projection(sources_with(true)?, frame)
                 .map_err(FeatureError::Parameter)?
                 .offset(distance)
                 .map_err(FeatureError::Sketch),
             DerivationKind::Intersection => crossings(&sources()?, frame).map_err(FeatureError::Parameter),
-            DerivationKind::Silhouette => self.silhouette(hits, frame).map_err(FeatureError::Parameter),
+            DerivationKind::Silhouette => with_wholes(
+                self.silhouettes(hits, frame).map_err(FeatureError::Parameter)?,
+                projection,
+            ),
             DerivationKind::Plane => Err(FeatureError::Sketch(SketchError::SpatialOnly(self.name_of(hits[0])))),
             DerivationKind::Boundary => panic!("the boundary is yielded by the Faces of a Surface Sketch"),
         }
@@ -971,9 +1070,13 @@ impl State {
         Ok(yielded.derived)
     }
 
-    /// The edges of this state and the curves of its shown sketches as curves a pointer in a sketch snaps to: each
-    /// projected into the plane z = 0 of `frame` as `Convert` projects it, named by the edge or the entity. A curve whose
-    /// image no entity of a sketch can hold offers nothing. A Curve seen as a point offers no Curve snaps.
+    /// The edges of this state and the curves of its shown sketches as curves a pointer in a planar sketch snaps to:
+    /// each as `Convert` projects it into the plane z = 0 of `frame`, named by the edge or the entity, with the points
+    /// of it an operation names by that object: the middle of a straight image, and the centre and the middle of the
+    /// curve where the projection yields them ([`State::point_in_role`]). So what is offered is what an operation that
+    /// names it gets. An object that cannot be projected, or is seen as a point, offers nothing.
+    ///
+    /// An operation takes the first curve for an object whose image is in several pieces, so that one is offered.
     ///
     /// Of a sketch, the entities the model view draws: those that are no construction geometry and no point entity, of
     /// the sketches that are not hidden.
@@ -990,55 +1093,78 @@ impl State {
     /// One projection per edge of the world and per curve of a shown sketch, O(sketches · hidden) to leave out the
     /// hidden sketches; the list is allocated.
     pub fn snap_curves(&self, frame: &Frame, hidden: &[&Name]) -> Vec<SnapCurve> {
-        let edges = self
-            .world()
-            .edges()
-            .iter()
-            .map(|(id, _)| Source::Curve(Box::new(self.edge_source(id))));
+        let edges = self.world().edges().iter().map(|(id, _)| Located::Edge(id));
         let entities = self
             .sketches()
             .enumerate()
             .filter(|(_, entry)| !hidden.contains(&&entry.name))
             .flat_map(|(s, entry)| {
-                let s = sketch_index(s);
-                entry
-                    .sketch
-                    .entities()
-                    .filter(|(_, e)| !e.construction && !matches!(e.geometry, EntityGeometry::Point(_)))
-                    // An entity of a Surface Sketch whose image is not whole offers nothing to snap to.
-                    .flat_map(move |(e, _)| self.entity_sources(s, e, Target::Space).unwrap_or_default())
+                let drawn = entry.sketch.entities();
+                let drawn = drawn.filter(|(_, e)| !e.construction && !matches!(e.geometry, EntityGeometry::Point(_)));
+                drawn.map(move |(e, _)| Located::SketchEntity(sketch_index(s), e))
             });
-        let mut curves = Vec::new();
-        for source in edges.chain(entities) {
-            let Source::Curve(curve) = &source else {
-                panic!("an edge or an entity with a curve is a curve");
-            };
-            let name = curve.name.clone();
-            let points = curve.source_points(frame);
-            let straight = matches!(curve.curve, Curve::Line(_));
-            let Ok(derived) = projection(vec![source], frame) else {
-                continue;
-            };
-            curves.extend(
-                derived
-                    .entities
-                    .iter()
-                    .filter(|entity| !matches!(entity.geometry, EntityGeometry::Point(_)))
-                    .map(|entity| SnapCurve {
-                        name: name.clone(),
-                        geometry: entity.geometry.map(|&point| derived.points[point].position),
-                        // A segment spanning the extrema of a projected Curve has its own midpoint.
-                        // Halfway around the source can project onto either end of that segment.
-                        source: (straight || !matches!(entity.geometry, EntityGeometry::Line(_))).then_some(points),
-                    }),
-            );
-        }
-        curves
+        edges
+            .chain(entities)
+            .filter_map(|object| self.snap_curve(object, frame))
+            .collect()
     }
 
-    /// The silhouettes of the faces among `hits` in the plane z = 0 of `frame` (see the module).
-    fn silhouette(&self, hits: &[Located], frame: &Frame) -> Result<Derived, ParameterError> {
-        let mut derived = Derived::default();
+    /// The first curve `Convert` projects from `object` with the points an operation can name by it (see
+    /// [`State::snap_curves`]); none for an object without an image or with a point as its image.
+    ///
+    /// # Preconditions
+    /// `object` is an edge or an entity of a sketch with a curve.
+    fn snap_curve(&self, object: Located, frame: &Frame) -> Option<SnapCurve> {
+        let sources = self.sources_of(object, Target::Space).ok()?;
+        let Source::Curve(curve) = sources.first()? else {
+            return None;
+        };
+        let source = curve.source_points(frame);
+        let is_straight = matches!(curve.curve, Curve::Line(_));
+        let derived = projection(sources, frame).ok()?;
+        let at = |&point: &usize| derived.points[point].position;
+        let geometry = derived.entities.first()?.geometry.map(at);
+        let name = self.name_of(object);
+        let offered = |position: Vec3, seen: Vec3, kind: SnapKind| SnapPoint {
+            position,
+            seen,
+            kind,
+            turn: 0,
+        };
+        let mut points = Vec::new();
+        match &geometry {
+            EntityGeometry::Point(_) => return None,
+            EntityGeometry::Line(line) => {
+                // The middle of a line between the outermost points of a curve seen edge on is that of no curve.
+                let position = (line.start + line.end) * 0.5;
+                let seen = if is_straight { source.middle } else { position };
+                points.push(offered(position, seen, SnapKind::Midpoint { curve: name.clone() }));
+            }
+            _ => {}
+        }
+        let in_role = |role: Token| self.point_in_role(object, role, None, &derived).as_ref().map(at);
+        if let Some(position) = in_role(Token::Mid) {
+            let kind = SnapKind::ArcMiddle { curve: name.clone() };
+            points.push(offered(position, source.middle, kind));
+        }
+        if let Some(position) = in_role(Token::Center) {
+            let kind = SnapKind::Center { curve: name.clone() };
+            points.push(offered(position, source.center.unwrap_or(position), kind));
+        }
+        Some(SnapCurve { name, geometry, points })
+    }
+
+    /// The silhouettes of the faces among `hits` seen along the normal of `frame` (see the module), as sources keyed
+    /// `Side` by the face, ranked by their angle where there are two, their ends keyed `Start` and `End` and the centre
+    /// and the middle of one seen along the axis `Center` and `Mid` the same way.
+    ///
+    /// # Errors
+    /// [`ParameterError::SilhouetteUnsupported`] for a face whose surface has no supported silhouette.
+    ///
+    /// # Cost
+    /// O(1) per face, and a box of it.
+    fn silhouettes(&self, hits: &[Located], frame: &Frame) -> Result<Vec<Source>, ParameterError> {
+        let mut sources = Vec::new();
         for &hit in hits {
             let Located::Face(f) = hit else {
                 panic!("a silhouette takes faces");
@@ -1066,39 +1192,35 @@ impl State {
             let axis = cylinder.frame();
             let n = frame.z();
             let at = |u: f64, v: f64| cylinder.eval(u, v);
+            let side = |curve: Curve, (t0, t1): (f64, f64), closed: bool, rank: u32| {
+                let in_role = |role: Token| DerivedKey::of_rank(role, vec![name.clone()], rank);
+                let ends = [(Token::Start, curve.eval(t0)), (Token::End, curve.eval(t1))];
+                Source::Curve(Box::new(CurveSource {
+                    name: name.clone(),
+                    key: in_role(Token::Side),
+                    curve,
+                    t0,
+                    t1,
+                    tol: LINEAR_RESOLUTION,
+                    ends: (!closed).then(|| ends.map(|(role, at)| (in_role(role), at))),
+                    center: in_role(Token::Center),
+                    mid: in_role(Token::Mid),
+                    on_faces: None,
+                    faces: Vec::new(),
+                }))
+            };
             let size = face.bounding_box(&Transform::IDENTITY).diagonal();
             if axis.z().is_parallel_within(n, size, LINEAR_RESOLUTION) {
-                // Seen along the axis: the circle of the cylinder, or the arc the face covers.
-                let center = derived.point(role(Token::Center, &name), frame.local(axis.origin()));
-                let key = role(Token::Side, &name);
-                // A face whose angle reaches a full turn within the angular resolution covers the whole circle; a box
-                // wider than a turn covers it as well.
+                // Seen along the axis: the circle of the cylinder, or the arc the face covers. A face whose angle
+                // reaches a full turn within the angular resolution covers the whole circle; a box wider than a turn
+                // covers it as well.
                 let full = match compare_with_tolerance(u1 - u0, TAU, ANGULAR_RESOLUTION) {
                     Comparison::Less => false,
                     Comparison::Within | Comparison::Greater => true,
                 };
-                if full {
-                    derived.entity(
-                        key,
-                        EntityGeometry::Circle(CircleEntity {
-                            center,
-                            radius: cylinder.radius(),
-                        }),
-                    );
-                } else {
-                    let start = derived.point(role(Token::Start, &name), frame.local(at(u0, v0)));
-                    let mid = derived.point(role(Token::Mid, &name), frame.local(at((u0 + u1) / 2.0, v0)));
-                    let end = derived.point(role(Token::End, &name), frame.local(at(u1, v0)));
-                    derived.entity(
-                        key,
-                        EntityGeometry::Arc(ArcEntity {
-                            center,
-                            start,
-                            mid,
-                            end,
-                        }),
-                    );
-                }
+                let around = Frame::from_axes(axis.origin() + axis.z() * v0, axis.x(), axis.y(), axis.z());
+                let circle = Curve::Circle(Circle::new(around, cylinder.radius()));
+                sources.push(side(circle, (u0, if full { u0 + TAU } else { u1 }), full, NO_RANK));
                 continue;
             }
             // The generators where r(u) · n = 0: cos u (x · n) + sin u (y · n) = 0, half a period apart.
@@ -1123,23 +1245,18 @@ impl State {
             });
             let ranked = generators.len() > 1;
             for (rank, u) in (FIRST_NUMBER..).zip(generators) {
-                let key = |token| {
-                    if ranked {
-                        DerivedKey::ranked(token, vec![name.clone()], rank)
-                    } else {
-                        role(token, &name)
-                    }
-                };
-                let (a, b) = (frame.local(at(u, v0)), frame.local(at(u, v1)));
-                if a.xy().coincides(b.xy(), LINEAR_RESOLUTION) {
-                    continue;
+                let (a, b) = (at(u, v0), at(u, v1));
+                // One as short as a point is no outline.
+                let seen = |p: Vec3| frame.local(p).xy();
+                if let (false, Some((line, length))) =
+                    (seen(a).coincides(seen(b), LINEAR_RESOLUTION), Line::from_to(a, b))
+                {
+                    let rank = if ranked { rank } else { NO_RANK };
+                    sources.push(side(Curve::Line(line), (0.0, length), false, rank));
                 }
-                let start = derived.point(key(Token::Start), a);
-                let end = derived.point(key(Token::End), b);
-                derived.entity(key(Token::Side), EntityGeometry::Line(LineEntity { start, end }));
             }
         }
-        Ok(derived)
+        Ok(sources)
     }
 
     /// The curves in which the surface of the face meets the plane z = 0 of `frame`, within the face, as sources
@@ -1168,11 +1285,11 @@ impl State {
             .into_iter()
             .enumerate()
             .map(|(i, piece)| {
-                let rank = FIRST_NUMBER + u32::try_from(i).expect("a face has fewer cuts than u32 counts");
-                let in_role = |role: Token| match single {
-                    true => DerivedKey::new(role, vec![name.clone()]),
-                    false => DerivedKey::ranked(role, vec![name.clone()], rank),
+                let rank = match single {
+                    true => NO_RANK,
+                    false => FIRST_NUMBER + u32::try_from(i).expect("a face has fewer cuts than u32 counts"),
                 };
+                let in_role = |role: Token| DerivedKey::of_rank(role, vec![name.clone()], rank);
                 let ends = (!piece.closed).then(|| {
                     [
                         (in_role(Token::Start), piece.curve.eval(piece.t0)),
@@ -1491,6 +1608,86 @@ impl State {
         }
     }
 
+    /// The key of the centre or the middle of the curve of `object` as every derivation of a sketch takes it: that of
+    /// the image of the point of a sketch where the curve is an entity built on one, else the role of the point by its
+    /// curve.
+    ///
+    /// # Parameters
+    /// - `object`: an object of this state with a curve.
+    /// - `role`: [`Token::Center`] or [`Token::Mid`].
+    /// - `faces`: the Faces of the Surface Sketch that takes the curve, if one does.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{Located, State};
+    /// use pm_naming::Token;
+    /// use pm_sketch::DerivedKey;
+    ///
+    /// /// The name of the centre a sketch takes of a curve of the model.
+    /// fn center_key(state: &State, edge: Located) -> DerivedKey {
+    ///     state.point_key_in_role(edge, Token::Center, None)
+    /// }
+    /// ```
+    pub fn point_key_in_role(&self, object: Located, role: Token, faces: Option<&SurfacePlacement>) -> DerivedKey {
+        let target = faces.map_or(Target::Space, Target::Flat);
+        match object {
+            Located::SketchEntity(s, e) => entity_point_key(&self.sketch_at(s).sketch, e, role, target),
+            _ => DerivedKey::new(role, vec![self.name_of(object)]),
+        }
+    }
+
+    /// The centre or the middle of the curve of `object` among what a derivation of it alone yields, by its position:
+    /// the point its first entity is built on in that role, or, where the image is a curve without it (a circle seen
+    /// edge on is a line), the one yielded beside it under [`State::point_key_in_role`]. This is the one rule for the
+    /// points of a curve outside a sketch: what is offered of it, and what an operation takes that names it.
+    ///
+    /// # Parameters
+    /// - `object`, `role`, `faces`: as for [`State::point_key_in_role`].
+    /// - `derived`: what the derivation of `object` yields.
+    ///
+    /// # Returns
+    /// None for a curve that has no such point.
+    ///
+    /// # Cost
+    /// O(points) of `derived`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{FeatureError, Located, State};
+    /// use pm_geometry::Frame;
+    /// use pm_naming::Token;
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{DerivationKind, SketchSpace};
+    ///
+    /// /// Where a sketch in `frame` has the centre of an edge.
+    /// fn center(state: &State, edge: Located, frame: &Frame) -> Result<Option<Vec3>, FeatureError> {
+    ///     let derived = state.derived(DerivationKind::Convert, &[edge], frame, SketchSpace::Planar, None)?;
+    ///     let center = state.point_in_role(edge, Token::Center, None, &derived);
+    ///     Ok(center.map(|point| derived.points[point].position))
+    /// }
+    /// ```
+    pub fn point_in_role(
+        &self,
+        object: Located,
+        role: Token,
+        faces: Option<&SurfacePlacement>,
+        derived: &Derived,
+    ) -> Option<usize> {
+        let first = &derived.entities.first()?.geometry;
+        let built_on = match role {
+            Token::Center => first.center(),
+            Token::Mid => first.mid(),
+            _ => panic!("a curve is built on its centre and its middle, not on a point in the role {role:?}"),
+        };
+        built_on.copied().or_else(|| {
+            let key = self.point_key_in_role(object, role, faces);
+            derived.points.iter().position(|p| p.key == key)
+        })
+    }
+
     /// An edge as a curve: its vertices at the ends, its centre and middle keyed by the edge.
     fn edge_source(&self, edge: EdgeId) -> CurveSource {
         let e = self.world().edge(edge);
@@ -1547,13 +1744,7 @@ impl State {
                 },
             }
         };
-        // Into a flat a named centre or middle could lie at another place for every turn its curves are laid on;
-        // there they are keyed by the curve.
-        let by_point = |p: SketchPointId, role_of_curve: Token| match target {
-            Target::Space => projected(&named(p)),
-            Target::Flat(_) => role(role_of_curve, &entity.name),
-        };
-        let (center, mid) = match &entity.geometry {
+        match &entity.geometry {
             // A plane has no curve and no point to take.
             EntityGeometry::FixedPlane(_) => return Ok(Vec::new()),
             EntityGeometry::Point(p) => {
@@ -1575,12 +1766,13 @@ impl State {
             EntityGeometry::Line(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
-            | EntityGeometry::FixedCurve(_) => (role(Token::Center, &entity.name), role(Token::Mid, &entity.name)),
-            EntityGeometry::Circle(c) => (by_point(c.center, Token::Center), role(Token::Mid, &entity.name)),
-            EntityGeometry::Arc(a) => (by_point(a.center, Token::Center), by_point(a.mid, Token::Mid)),
-            EntityGeometry::Ellipse(el) => (by_point(el.center, Token::Center), role(Token::Mid, &entity.name)),
-            EntityGeometry::EllipticalArc(el) => (by_point(el.center, Token::Center), by_point(el.mid, Token::Mid)),
-        };
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_) => {}
+        }
+        let [center, mid] = [Token::Center, Token::Mid].map(|role| entity_point_key(sketch, e, role, target));
         let Some(c) = sketch.entity_curve(e).ok().flatten() else {
             return Ok(Vec::new());
         };
@@ -1916,6 +2108,35 @@ fn node_key(node: Vec3) -> [i64; 3] {
     ]
 }
 
+/// The images of `wholes` as `image` makes them, for a sketch of `space` ([`Derived::wholes`]); one that has none, or
+/// that falls apart where it folds, is left out. None without one.
+fn offered(
+    wholes: Vec<Whole>,
+    space: SketchSpace,
+    image: impl Fn(Source) -> Result<Derived, ParameterError>,
+) -> Option<Box<Wholes>> {
+    let mut all = Wholes {
+        derived: Derived::in_space(space),
+        pieces: Vec::new(),
+    };
+    for Whole { source, pieces } in wholes {
+        let Ok(derived) = image(Source::Curve(Box::new(source))) else {
+            continue;
+        };
+        if let [entity] = &derived.entities[..] {
+            let points: Vec<usize> = derived
+                .points
+                .into_iter()
+                .map(|p| all.derived.point(p.key, p.position))
+                .collect();
+            all.derived
+                .entity(entity.key.clone(), entity.geometry.map(|&i| points[i]));
+            all.pieces.push(pieces);
+        }
+    }
+    (!all.pieces.is_empty()).then(|| Box::new(all))
+}
+
 /// The projection of the sources into the plane z = 0 of `frame` (`Convert`).
 ///
 /// # Errors
@@ -1975,12 +2196,12 @@ fn crossings(sources: &[Source], frame: &Frame) -> Result<Derived, ParameterErro
                 })?;
         let ranked = crossings.len() > 1;
         for (rank, &t) in (FIRST_NUMBER..).zip(&crossings) {
-            let key = if ranked {
-                DerivedKey::ranked(Token::Pierce, vec![c.name.clone()], rank)
-            } else {
-                role(Token::Pierce, &c.name)
-            };
-            derived.point(key, frame.local(c.curve.eval(t)));
+            let rank = if ranked { rank } else { NO_RANK };
+            let key = DerivedKey::of_rank(Token::Pierce, vec![c.name.clone()], rank);
+            let point = derived.point(key, frame.local(c.curve.eval(t)));
+            if c.touches(frame, t) {
+                derived.double.push(point);
+            }
         }
     }
     Ok(derived)
@@ -2121,6 +2342,40 @@ mod tests {
         assert!(derived.points[start].position.dist(Vec3::new(1.0, 0.1, 0.0)) < 1e-9);
         assert!(derived.points[end].position.dist(Vec3::ZERO) < 1e-4);
         assert_eq!(derived.points.len(), 3, "the two vertices and the fold");
+    }
+
+    #[test]
+    fn of_two_arcs_the_one_that_reaches_farther_stays_wherever_it_lies_along_the_curve() {
+        // The parabola y = x² / 10 again, with x = (t + 1 − e)²: the fold lies off the middle, so that one arc ends at
+        // x = 1.01² and the other at 0.99², beyond every place between the ends of the longer one.
+        let far = 1.01 * 1.01;
+        for e in [0.99, 1.01] {
+            let square = e * e;
+            let derived = yield_of(bezier_over_z(
+                [square, -4.0 * e, 4.0, 0.0, 0.0, 0.0],
+                [
+                    square * square / 10.0,
+                    -0.8 * square * e,
+                    2.4 * square,
+                    -3.2 * e,
+                    1.6,
+                    0.0,
+                ],
+            ));
+            let [entity] = &derived.entities[..] else {
+                panic!("one arc: {:?}", derived.entities)
+            };
+            let EntityGeometry::FixedCurve(arc) = &entity.geometry else {
+                panic!("a fixed curve");
+            };
+            let ends = arc.ends.expect("its points").map(|p| derived.points[p].position);
+            let reaches = |p: Vec3| p.dist(Vec3::new(far, far * far / 10.0, 0.0)) < 1e-9;
+            assert!(ends.into_iter().any(reaches), "the whole image at {e}: {ends:?}");
+            assert!(
+                ends.into_iter().any(|p| p.dist(Vec3::ZERO) < 1e-4),
+                "from the fold at {e}: {ends:?}"
+            );
+        }
     }
 
     #[test]

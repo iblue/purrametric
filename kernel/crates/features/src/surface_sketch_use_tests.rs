@@ -227,7 +227,7 @@ fn a_curve_across_edges_converts_into_a_chain_of_pieces_joined_at_ranked_corners
     let source = reference_to(&part, sketch, &line);
     let converted = converted_in_space(&mut part, vec![source]);
     // Lid, round, side: three pieces after the line, ranked along it, an arc across the round.
-    let pieces: Vec<_> = converted.entities().filter(|(_, e)| e.derivation.is_some()).collect();
+    let pieces: Vec<_> = converted.entities().filter(|(_, e)| e.is_taken()).collect();
     let kinds: Vec<&str> = pieces
         .iter()
         .map(|(_, e)| match e.geometry {
@@ -273,7 +273,7 @@ fn a_closed_curve_across_edges_converts_into_a_closed_chain_joined_at_corners() 
     let converted = converted_in_space(&mut part, vec![source]);
     let curves: Vec<_> = converted
         .entities()
-        .filter(|(_, e)| e.derivation.is_some())
+        .filter(|(_, e)| e.is_taken())
         .map(|(id, _)| converted.entity_curve(id).expect("solved").expect("a curve"))
         .collect();
     // Four crossings, and where the circle closes on the lid or the side, unless it closes on an Edge.
@@ -493,7 +493,7 @@ fn yielded(part: &Part, at: usize) -> (Vec<YieldedEntity>, Vec<(Name, Vec3)>) {
         .expect("a derivation");
     let entities = sketch
         .entities()
-        .filter(|(_, e)| e.derivation == Some(id))
+        .filter(|(_, e)| e.derivations.contains(&id))
         .map(|(e, entity)| {
             let curve = sketch.entity_curve(e).expect("solved").expect("a curve");
             (entity.name.clone(), entity.geometry.clone(), curve)
@@ -501,7 +501,7 @@ fn yielded(part: &Part, at: usize) -> (Vec<YieldedEntity>, Vec<(Name, Vec3)>) {
         .collect();
     let points = sketch
         .points()
-        .filter(|(_, p)| p.derivation == Some(id))
+        .filter(|(_, p)| p.derivations.contains(&id))
         .map(|(_, p)| (p.name.clone(), p.position))
         .collect();
     (entities, points)
@@ -970,7 +970,7 @@ fn converted_image(part: &Part, sketch: usize) -> (Curve, f64, f64) {
         .expect("the conversion");
     let (e, entity) = solved
         .entities()
-        .find(|(_, e)| e.derivation == Some(derivation))
+        .find(|(_, e)| e.derivations.contains(&derivation))
         .expect("the converted curve");
     let curve = solved.entity_curve(e).expect("solved").expect("a curve");
     let state = part.state_after(sketch).expect("computed");

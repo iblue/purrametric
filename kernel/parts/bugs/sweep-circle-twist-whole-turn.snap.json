@@ -12,12 +12,12 @@
       "edges": 4,
       "vertices": 0,
       "genus": 1,
-      "volume": 364886.78555233893,
-      "area": 63808.04473595909,
+      "volume": 364886.7855523388,
+      "area": 63808.0447359591,
       "centroid": [
-        -7.105427357601002e-15,
-        -1.6104770709063453e-6,
-        1.9283446198072995e-17
+        1.9539925233402755e-14,
+        -1.6104769957824214e-6,
+        1.5359174317179343e-16
       ],
       "min": [
         -124.0205986424971,
@@ -47,19 +47,20 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 50,
+        "CurveEvaluations": 51,
         "LeafCopies": 2,
+        "MatrixRounds": 37,
         "Projections": 4
       }
     },
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 2794,
+        "CurveEvaluations": 3215,
         "NewtonSolves": 250,
         "NewtonSteps": 708,
         "Projections": 254,
-        "SurfaceEvaluations": 2314
+        "SurfaceEvaluations": 2202
       }
     }
   ]

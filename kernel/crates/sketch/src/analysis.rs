@@ -11,10 +11,10 @@
 //! The analysis runs after every structural change, not after dragging: rank, null space and redundancy depend on the
 //! structure, not on the values, and the dense QR costs O(m·n²), seconds at 2,000 unknowns.
 
-use pm_naming::Name;
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use pm_naming::Name;
 use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, Freedom, Matrix, Vector, classify, compare_exact};
 
 use crate::entity::EntityGeometry;
@@ -34,6 +34,22 @@ pub struct SketchAnalysis {
 }
 
 impl SketchAnalysis {
+    /// Replaces the names of objects that are called something else now.
+    ///
+    /// # Parameters
+    /// - `renamed`: the new name of every such object by its old one.
+    ///
+    /// # Cost
+    /// A lookup per determined object, and sorting them.
+    pub(crate) fn rename(&mut self, renamed: &BTreeMap<Name, Name>) {
+        for name in &mut self.determined {
+            if let Some(new) = renamed.get(name) {
+                *name = new.clone();
+            }
+        }
+        self.determined.sort();
+    }
+
     /// True if the point or entity is determined.
     ///
     /// # Cost

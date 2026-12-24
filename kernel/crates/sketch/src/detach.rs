@@ -288,7 +288,7 @@ impl SketchContent {
                 .iter()
                 .map(|p| ContentPoint {
                     name: name(&p.name),
-                    derivation: p.derivation.as_ref().map(name),
+                    derivations: p.derivations.iter().map(name).collect(),
                     copy: p.copy.as_ref().map(|c| TurnCopy {
                         of: name(&c.of),
                         turn: c.turn,
@@ -303,7 +303,7 @@ impl SketchContent {
                 .map(|e| ContentEntity {
                     name: name(&e.name),
                     geometry: e.geometry.map(name),
-                    derivation: e.derivation.as_ref().map(name),
+                    derivations: e.derivations.iter().map(name).collect(),
                     copy: e.copy.as_ref().map(|c| TurnCopy {
                         of: name(&c.of),
                         turn: c.turn,

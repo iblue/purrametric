@@ -48,6 +48,6 @@ curve: NameId, } | { "type": "arcMiddle",
  */
 curve: NameId, } | { "type": "center", 
 /**
- * The circle or arc.
+ * The curve, as it lies in space: its image in the sketch may be another kind.
  */
 curve: NameId, };
