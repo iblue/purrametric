@@ -518,22 +518,20 @@ pub(super) fn end_in_one_point(
     let rims = [(corners[0].into, true), (corners[1].out, false)];
     [0, 1].into_iter().all(|k| {
         let ((lane, entering), other) = (rims[k], rims[1 - k]);
-        let own = end_of(lane, entering);
-        let runs_on = match compare_parameters(at[k], own) {
-            Comparison::Greater => own_end(lane, entering) == 1,
-            Comparison::Less => own_end(lane, entering) == 0,
-            Comparison::Within => return true,
+        let Some(runs_on) = is_past_end(lane, entering, at[k]) else {
+            return true;
         };
         let image = image_along(lane, &moving[index[&lane.face().id()]]);
-        part_bounds(own, at[k], EDGE_PLACES).take(EDGE_PLACES).all(|t| {
-            let place = image.point(t);
-            let side = place.and_then(|(place, _)| side_over(node, other, &moving[index[&other.0.face().id()]], place));
-            match side {
-                Some(Comparison::Within) => true,
-                Some(Comparison::Greater) => !runs_on,
-                Some(Comparison::Less) | None => false,
-            }
-        })
+        part_bounds(end_of(lane, entering), at[k], EDGE_PLACES)
+            .take(EDGE_PLACES)
+            .all(|t| {
+                let of = &moving[index[&other.0.face().id()]];
+                match image.point(t).and_then(|(place, _)| side_over(node, other, of, place)) {
+                    Some((_, Comparison::Within)) => true,
+                    Some((_, Comparison::Greater)) => !runs_on,
+                    Some((_, Comparison::Less)) | None => false,
+                }
+            })
     })
 }
 
@@ -615,6 +613,16 @@ fn end_of(lane: LaneRef<'_>, entering: bool) -> f64 {
     [edge.t0(), edge.t1()][own_end(lane, entering)]
 }
 
+/// Whether the parameter `t` lies beyond the end of the edge of `lane` at the vertex the lane ends at (`entering`) or
+/// starts at, where a curve along the edge runs on; none where it is that end.
+fn is_past_end(lane: LaneRef<'_>, entering: bool, t: f64) -> Option<bool> {
+    match compare_parameters(t, end_of(lane, entering)) {
+        Comparison::Greater => Some(own_end(lane, entering) == 1),
+        Comparison::Less => Some(own_end(lane, entering) == 0),
+        Comparison::Within => None,
+    }
+}
+
 /// The image of the edge of `lane` on the offset of its face `of`.
 fn image_along<'a>(lane: LaneRef<'_>, of: &'a Moving) -> LiftedCurve<'a> {
     LiftedCurve {
@@ -628,12 +636,17 @@ fn image_along<'a>(lane: LaneRef<'_>, of: &'a Moving) -> LiftedCurve<'a> {
 
 /// Where the point `point` lies as seen from the side over the edge of `lane`, a lane of the face `of` that ends at the
 /// vertex of `node` (`entering`) or starts there: over the face (`Greater`), beyond its edge (`Less`), or in the side
-/// (`Within`), which holds the normals of the face along the edge and is met nearest the point from the vertex on. None
-/// where the image of the edge on the offset has no foot of the point.
+/// (`Within`), which holds the normals of the face along the edge and is met nearest the point from the vertex on; with
+/// the parameter of the edge there. None where the image of the edge on the offset has no foot of the point.
 ///
 /// # Cost
 /// One foot on the image and a normal of the face.
-fn side_over(node: &Node<'_>, (lane, entering): (LaneRef<'_>, bool), of: &Moving, point: Vec3) -> Option<Comparison> {
+fn side_over(
+    node: &Node<'_>,
+    (lane, entering): (LaneRef<'_>, bool),
+    of: &Moving,
+    point: Vec3,
+) -> Option<(f64, Comparison)> {
     let image = image_along(lane, of);
     let (t, foot) = image.foot_of(point, end_of(lane, entering)).ok()?;
     let (_, along) = image.point(t)?;
@@ -643,21 +656,27 @@ fn side_over(node: &Node<'_>, (lane, entering): (LaneRef<'_>, bool), of: &Moving
     };
     let inward = of.normal_of(lane.pcurve().eval(t)).cross(along).normalized()?;
     let tol = larger_tolerance(node.tolerance(), lane.edge().tolerance());
-    Some(classify((point - foot).dot(inward), tol))
+    Some((t, classify((point - foot).dot(inward), tol)))
 }
 
 /// Whether what lies between the image `image` of the vertex of `node` on the offset of the face `of` and the point
-/// `tip` of that offset beside it lies above the face, seen from its edge of `lane` at the vertex ([`side_over`]): at
-/// [`EDGE_PLACES`] parts of the line between the two, whose end at the tip has to lie clear of the side over the edge.
+/// `tip` of that offset before its other edge at the vertex, in the plane across that edge, lies above the face, seen
+/// from its edge of `lane` there ([`side_over`]): at [`EDGE_PLACES`] parts of the line between the two, whose end at the
+/// tip has to lie clear of the side over the edge. A part whose nearest place on the image is the end of the edge at the
+/// vertex, from which the image would run on, lies above the face: the line leaves the edge backwards there, and only
+/// in a corner of more than half the turn does an edge leave the vertex away from what lies across the other.
 ///
 /// # Cost
 /// [`EDGE_PLACES`] feet on the image of the edge.
-fn lies_over(node: &Node<'_>, lane: (LaneRef<'_>, bool), of: &Moving, image: Vec3, tip: Vec3) -> bool {
+fn lies_over(node: &Node<'_>, (lane, entering): (LaneRef<'_>, bool), of: &Moving, image: Vec3, tip: Vec3) -> bool {
     part_bounds(0.0, 1.0, EDGE_PLACES).enumerate().skip(1).all(|(k, part)| {
-        match side_over(node, lane, of, image + (tip - image) * part) {
-            Some(Comparison::Greater) => true,
-            Some(Comparison::Within) => k < EDGE_PLACES,
-            Some(Comparison::Less) | None => false,
+        let Some((t, side)) = side_over(node, (lane, entering), of, image + (tip - image) * part) else {
+            return false;
+        };
+        match (is_past_end(lane, entering, t), side) {
+            (Some(true), _) | (_, Comparison::Greater) => true,
+            (_, Comparison::Within) => k < EDGE_PLACES,
+            (_, Comparison::Less) => false,
         }
     })
 }
@@ -702,12 +721,10 @@ fn flat_beside(
     if !(foot.coincides(tip, tol) && between.is_some_and(|(point, _)| across.holds(point, tol))) {
         return None;
     }
-    let runs_on = match compare_parameters(at, from) {
-        Comparison::Greater => own_end(lane, entering) == 1,
-        Comparison::Less => own_end(lane, entering) == 0,
-        Comparison::Within => return None,
-    };
-    Some(Flat { at, runs_on })
+    Some(Flat {
+        at,
+        runs_on: is_past_end(lane, entering, at)?,
+    })
 }
 
 /// The new points of the vertex of `node` ([`VertexPlan`]) where its corners end as `ends` tell: the tips and the
