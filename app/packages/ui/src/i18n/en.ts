@@ -2315,7 +2315,7 @@ export const en = {
   'error.Operation.Thicken.VertexSplits':
     'The offset faces no longer meet in one point at {o0}: a new edge would have to appear there.',
   'error.Operation.Thicken.OverlapsAtRim':
-    'At {o0} an edge meets the boundary of the surface. The offset faces beside it overlap there, and one of them ends before the other: such an end cannot be built yet.',
+    'At {o0} an edge meets the boundary of the surface. The offset faces beside it overlap there in a way that cannot be built yet.',
   'error.Operation.Thicken.EdgeLost': 'The offset faces at {o0} no longer meet along an edge.',
   'error.Operation.Thicken.Steps':
     'The faces at {o0} meet smoothly but move by different distances: their offsets no longer meet.',
@@ -2418,7 +2418,7 @@ export const en = {
   'error.Operation.Offset.VertexSplits':
     'The moved faces no longer meet in one point at {o0}: a new edge would have to appear there.',
   'error.Operation.Offset.OverlapsAtRim':
-    'At {o0} an edge meets the boundary of the surface. The moved faces beside it overlap there, and one of them ends before the other: such an end cannot be built yet.',
+    'At {o0} an edge meets the boundary of the surface. The moved faces beside it overlap there in a way that cannot be built yet.',
   'error.Operation.Offset.EdgeLost': 'The moved faces at {o0} no longer meet along an edge.',
   'error.Operation.Offset.Steps':
     'The faces at {o0} meet smoothly but are moved differently: moved, they no longer meet.',

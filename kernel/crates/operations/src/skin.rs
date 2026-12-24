@@ -135,8 +135,9 @@ pub enum SkinError {
     VertexSplits(VertexId),
     /// The offsets of two faces that cut into each other end apart at the vertex, where the edge between the two ends
     /// at the boundary of the sheet: the offset of one face ends beside its boundary edge, which leans out of the plane
-    /// across the edge, before that of the other, which goes on up to the side over it ([`mitre`]). The offsets exist;
-    /// their ends are not covered.
+    /// across the edge, before that of the other, which goes on up to the side over it. Or the faces of an edge that ends
+    /// there part, and the wall over the edge meets the wall over a face beside it again beyond its end ([`mitre`]). The
+    /// offsets exist; their ends are not covered.
     OverlapsAtRim(VertexId),
     /// Two loops of the face cross each other: some points of one lie on the other side of the other than before and
     /// some do not, so the face keeps a region its loops do not bound. Or they have passed each other everywhere, so

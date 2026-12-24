@@ -2085,9 +2085,10 @@ pub trait OperationsWorld {
     /// offset folds over itself inside the new face (a round whose path of centres bends more tightly than its grown
     /// balls); [`SkinError::EdgeLost`] where the offsets of the faces of a sharp edge do not meet near it, or a curve
     /// ends before the new vertex of its edge; [`SkinError::VertexSplits`] where the new edges of a vertex do not meet
-    /// in one point and no rule splits it into several; [`SkinError::OverlapsAtRim`] where the offsets of two faces
-    /// that cut into each other end apart at the boundary beside a boundary edge that leans out of the plane across the
-    /// edge between them; [`SkinError::Collapses`] where an edge keeps no length or turns around;
+    /// in one point and no rule splits it into several; [`SkinError::OverlapsAtRim`] where an edge between two faces
+    /// ends at the boundary, and their offsets cut into each other and end apart beside a boundary edge that leans out
+    /// of the plane across it, or part and what lies over the edge meets the offset of a face again beside its end;
+    /// [`SkinError::Collapses`] where an edge keeps no length or turns around;
     /// [`SkinError::LoopsPass`] where the loops of a new face cross. The world is unchanged then.
     ///
     /// # Cost
@@ -2677,7 +2678,7 @@ pub trait OperationsWorld {
     /// # Errors
     /// [`ThickenError::Skin`] where a skin fails, also with [`SkinError::VertexSplits`] where the wall over an edge
     /// ends in a face of its own at a vertex of the boundary beside a second skin, with [`SkinError::OverlapsAtRim`]
-    /// where the normal of a face at a vertex of the boundary leaves the wall over the face beside it, or
+    /// also where the normal of a face at a vertex of the boundary leaves the wall over the face beside it, or
     /// [`SkinError::Crosses`] when Faces with no shared Edge or Vertex meet along a Curve, or when the two sides at a
     /// Vertex of the boundary lie on each other there. [`ThickenError::SidesDoNotClose`] where an edge between the
     /// images of a vertex of the boundary does not lie on a side face beside it; [`ThickenError::SideFails`] where a

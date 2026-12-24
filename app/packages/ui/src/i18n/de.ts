@@ -2425,7 +2425,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Thicken.VertexSplits':
     'Die versetzten Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
   'error.Operation.Thicken.OverlapsAtRim':
-    'Bei {o0} trifft eine Kante auf den Rand der Fläche. Die versetzten Flächen neben ihr überlappen sich dort, und eine endet vor der anderen: Ein solches Ende lässt sich noch nicht bauen.',
+    'Bei {o0} trifft eine Kante auf den Rand der Fläche. Die versetzten Flächen neben ihr überlappen sich dort auf eine Weise, die sich noch nicht bauen lässt.',
   'error.Operation.Thicken.EdgeLost': 'Die versetzten Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
   'error.Operation.Thicken.Steps':
     'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden weit versetzt: Ihre Offsets treffen sich nicht mehr.',
@@ -2540,7 +2540,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.VertexSplits':
     'Die verschobenen Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
   'error.Operation.Offset.OverlapsAtRim':
-    'Bei {o0} trifft eine Kante auf den Rand der Fläche. Die verschobenen Flächen neben ihr überlappen sich dort, und eine endet vor der anderen: Ein solches Ende lässt sich noch nicht bauen.',
+    'Bei {o0} trifft eine Kante auf den Rand der Fläche. Die verschobenen Flächen neben ihr überlappen sich dort auf eine Weise, die sich noch nicht bauen lässt.',
   'error.Operation.Offset.EdgeLost': 'Die verschobenen Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
   'error.Operation.Offset.Steps':
     'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden verschoben: Verschoben treffen sie sich nicht mehr.',

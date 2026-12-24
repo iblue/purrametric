@@ -39,6 +39,12 @@
 //! | one is flat, its image ends before its end (the boundary edge leaves the vertex on the side of the mitre) | the side lies on its half of the mitre, facing it: the half beyond the line from the vertex to the tip is left, a face of its own |
 //! | both are flat | the two sides, which meet in the line from the vertex to the tip |
 //!
+//! The wall over the edge meets the wall over the faces beside it in its mitre only. Seen from the image of the vertex
+//! on a face, the offset goes on beyond the edge by a strip that ends in the mitre, a quarter of the turn around that
+//! image. Where the face itself reaches over that quarter, because its boundary edge or the image of that leaves the
+//! vertex over the strip, or where the strips beyond two edges of a face share a part of the turn, the two walls meet
+//! again beside the mitre and hold a part of space twice: not covered ([`SkinError::OverlapsAtRim`]).
+//!
 //! **Faces that cut into each other.** The offset of a face lies above the face, and the new edge above both: it ends
 //! where the first of the two ends. The other offset goes on there, up to the side over the boundary edge of the face
 //! that has ended. A face **stops** in the plane across the edge where its boundary edge is flat beside the edge and
@@ -260,15 +266,17 @@ pub(super) fn joints(
 /// The ends of the offsets at the vertex of `node`, one of the boundary of a sheet, by the rule of the module, from the
 /// images of the vertex and the points of the new edges beside it (`known`): [`Ends::Mitred`]; [`Ends::Overlapping`]
 /// where the faces of an edge cut into each other and it does not lie at an end of the fan, where its face stops, while
-/// its other face stops or goes on; [`Ends::Corners`] where the rule says nothing: [`joints`] has none, or an edge
-/// parts seen from one of its faces and is cut seen from the other.
+/// its other face stops or goes on, or where the wall over an edge whose faces part meets another wall beside its mitre
+/// ([`Strip`]); [`Ends::Corners`] where the rule says nothing: [`joints`] has none, or an edge parts seen from one of its
+/// faces and is cut seen from the other.
 ///
 /// # Preconditions
 /// `corners` are an open fan around the one vertex of `node`, in its order.
 ///
 /// # Cost
-/// Per corner its image of the vertex, [`joints`], per boundary edge beside a tip [`EDGE_PLACES`] + 1 points of the
-/// edge and of its image and one foot on the image, and per edge that is cut as many feet for the face that goes on.
+/// Per corner its image of the vertex, [`joints`], per boundary edge beside a tip twice [`EDGE_PLACES`] + 1 points of
+/// the edge and of its image and one foot on the image, and per edge that is cut as many feet for the face that goes
+/// on.
 pub(super) fn rim_ends<'w>(
     node: &Node<'w>,
     corners: &[Corner<'w>],
@@ -345,6 +353,40 @@ pub(super) fn rim_ends<'w>(
             (true, true) => None,
         }
     });
+    // Faces that share a normal at the vertex go around it together: per group of them what lies beyond its two ends.
+    let mut first: usize = 0;
+    for last in 0..corners.len() {
+        if matches!(joints.get(last), Some(Joint::Shared)) {
+            continue;
+        }
+        let strips = [
+            first
+                .checked_sub(1)
+                .and_then(|before| Strip::beyond(joints.get(before)?, images[first])),
+            joints.get(last).and_then(|joint| Strip::beyond(joint, images[last])),
+        ];
+        let tol = node.tolerance();
+        let meets = match &strips {
+            [None, None] => false,
+            [Some(one), Some(other)] => one.shares_with(other, tol),
+            [Some(strip), None] => {
+                last + 1 == corners.len() && beside[1].is_none() && {
+                    let lane = corners[last].out;
+                    strip.is_left_over_by((lane, false), &moving[index[&lane.face().id()]], tol)
+                }
+            }
+            [None, Some(strip)] => {
+                first == 0 && beside[0].is_none() && {
+                    let lane = corners[first].into;
+                    strip.is_left_over_by((lane, true), &moving[index[&lane.face().id()]], tol)
+                }
+            }
+        };
+        if meets {
+            return Ends::Overlapping;
+        }
+        first = last + 1;
+    }
     Ends::Mitred(FanEnds {
         corners: corners.to_vec(),
         images,
@@ -352,6 +394,108 @@ pub(super) fn rim_ends<'w>(
         flat,
         step: None,
     })
+}
+
+/// The strip by which the offset of a face goes on beyond an edge at the vertex, up to the new edge, where the faces of
+/// that edge part: beside the image of the vertex on the face the quarter of its tangent plane between two directions.
+struct Strip {
+    /// The unit direction beyond the edge, from that image to the tip.
+    out: Vec3,
+    /// The unit direction of the edge, away from the vertex.
+    along: Vec3,
+    /// The distance of the tip from that image.
+    width: f64,
+}
+
+impl Strip {
+    /// The strip beyond the edge of `joint`, seen from the image `image` of the vertex on one of its faces. None where
+    /// the joint has no tip apart from that image, or its faces cut into each other.
+    fn beyond(joint: &Joint, image: Vec3) -> Option<Strip> {
+        let Joint::Tip { point, across, .. } = joint else {
+            return None;
+        };
+        if joint.is_cut() {
+            return None;
+        }
+        let (line, width) = Line::from_to(image, *point)?;
+        Some(Strip {
+            out: line.direction(),
+            along: -across.frame().z(),
+            width,
+        })
+    }
+
+    /// Whether the strips `self` and `other` beyond the two edges of one face at the vertex, or of faces with one normal
+    /// there, share a part of the turn around the image of the vertex: whether each points to the side of the edge of
+    /// the other, as where the face has more than half the turn. Also where they only touch within `tol`: the two
+    /// mitres lie in one plane then and face each other.
+    fn shares_with(&self, other: &Strip, tol: f64) -> bool {
+        let width = larger_tolerance(self.width, other.width);
+        self.out.side_within(other.along, width, tol) != Comparison::Less
+    }
+
+    /// Whether the face `of` reaches over the strip, whose other end at the vertex is the boundary edge of `lane` (it
+    /// ends there where `entering`, and starts there otherwise): whether that edge or its image on the offset leaves
+    /// the vertex over the strip ([`leaves_towards`]). Also where it runs along an end of the strip within `tol` and its
+    /// places do not tell on which side.
+    ///
+    /// # Preconditions
+    /// The boundary edge is not flat beside the edge of the strip.
+    fn is_left_over_by(&self, (lane, entering): (LaneRef<'_>, bool), of: &Moving, tol: f64) -> bool {
+        let edge = lane.edge();
+        let tol = larger_tolerance(tol, edge.tolerance());
+        let own = own_end(lane, entering);
+        let ends = [edge.t0(), edge.t1()];
+        let range = (ends[own], ends[1 - own]);
+        let image = image_along(lane, of);
+        let on_edge = |t: f64| Some((edge.curve().eval(t), edge.curve().derivative(t)));
+        let on_image = |t: f64| image.point(t);
+        let curves: [&dyn Fn(f64) -> Option<(Vec3, Vec3)>; 2] = [&on_edge, &on_image];
+        curves.into_iter().any(|curve| {
+            let towards = |way: Vec3| leaves_towards(curve, range, way, self.width, tol);
+            match (towards(self.out), towards(self.along)) {
+                (None, _) | (_, None) => true,
+                (Some(Comparison::Less), _) | (_, Some(Comparison::Less)) => false,
+                (Some(Comparison::Greater | Comparison::Within), Some(Comparison::Greater | Comparison::Within)) => {
+                    true
+                }
+            }
+        })
+    }
+}
+
+/// The side to which `curve`, which gives its point and its derivative at a parameter, leaves the first end of `range`
+/// towards the second, seen along the unit vector `way`: that of its direction there, told over the length `size`
+/// within `tol`, and where that runs across `way` the side of the first of [`EDGE_PLACES`] places along it that lies
+/// off the plane across `way` through that end. `Within` where none does; none where the curve has no point or no
+/// direction.
+///
+/// # Cost
+/// Up to [`EDGE_PLACES`] + 1 points of the curve.
+fn leaves_towards(
+    curve: &dyn Fn(f64) -> Option<(Vec3, Vec3)>,
+    range: (f64, f64),
+    way: Vec3,
+    size: f64,
+    tol: f64,
+) -> Option<Comparison> {
+    let (from, velocity) = curve(range.0)?;
+    let direction = match compare_parameters(range.0, range.1) {
+        Comparison::Less => velocity,
+        Comparison::Greater => -velocity,
+        Comparison::Within => return None,
+    };
+    match direction.normalized()?.side_within(way, size, tol) {
+        Comparison::Within => {}
+        side => return Some(side),
+    }
+    for t in part_bounds(range.0, range.1, EDGE_PLACES).skip(1) {
+        match classify((curve(t)?.0 - from).dot(way), tol) {
+            Comparison::Within => {}
+            side => return Some(side),
+        }
+    }
+    Some(Comparison::Within)
 }
 
 /// Whether the offsets of the two faces of an edge that cut into each other at the vertex of `node` of the boundary end

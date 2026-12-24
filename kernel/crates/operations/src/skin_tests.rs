@@ -588,11 +588,91 @@ fn fold_with_rim(world: &mut World, rim: Vec<crate::ProfileSegment>) -> BodyId {
     world.knit(&[ground, wall], false, None).expect("the fold").body
 }
 
+/// The rim of [`fold_with_rim`] from the end (10, 10) of the fold back over the wall to (20, `end`), on to (20, 14) and
+/// to (0, 14).
+fn turned_back_to(end: f64) -> Vec<crate::ProfileSegment> {
+    let corners = [(10.0, 10.0), (20.0, end), (20.0, 14.0), (0.0, 14.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    (0..3)
+        .map(|k| segment(corners[k], corners[k + 1], 4 + k as u32))
+        .collect()
+}
+
+#[test]
+fn a_face_that_reaches_over_the_strip_beyond_its_edge_is_refused_at_the_vertex() {
+    // The rim of the ground turns back over the wall to (20, 9), in front of the plane y = 10 across the fold. By 1
+    // outwards the ground goes on beyond the fold to x = 11 up to y = 10, where its offset lies already beyond the
+    // rim: the wall over the ground and the one over the fold share a wedge. By 1 inwards nothing goes on.
+    let mut world = World::new();
+    let fold = fold_with_rim(&mut world, turned_back_to(9.0));
+    let faces = faces_of(&world, fold);
+    let before = sizes(&world);
+    let failed = world.offset_faces(&faces, 1.0, |_| name(Token::Body, 9)).err();
+    let Some(SkinError::OverlapsAtRim(vertex)) = failed else {
+        panic!("the offset covers itself: {failed:?}");
+    };
+    assert!(
+        world
+            .vertex(vertex)
+            .point()
+            .coincides(Vec3::new(10.0, 10.0, 0.0), LINEAR_RESOLUTION)
+    );
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+    let skins = world
+        .offset_faces(&faces, -1.0, |_| name(Token::Body, 9))
+        .expect("the ground goes on beyond the wall");
+    assert_eq!(counts(&world, skins[0].body), (2, 10, 9));
+    let found = area(&world, skins[0].body);
+    assert!(near(found, 185.0 + 80.0 - 20.0), "{found}");
+}
+
+#[test]
+fn the_strips_beyond_two_edges_of_a_face_that_looks_inwards_are_refused_at_their_vertex() {
+    // An L-shaped ground, whose corner V = (10, 10, 0) looks into it, with a wall down from either side of that corner.
+    // The walls part from V downwards. By 1 outwards the ground goes on beyond both edges, and both strips cover the
+    // square beside V.
+    let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    let faces = [
+        vec![
+            at(0.0, 0.0, 0.0),
+            at(20.0, 0.0, 0.0),
+            at(20.0, 10.0, 0.0),
+            at(10.0, 10.0, 0.0),
+            at(10.0, 20.0, 0.0),
+            at(0.0, 20.0, 0.0),
+        ],
+        vec![
+            at(10.0, 10.0, 0.0),
+            at(20.0, 10.0, 0.0),
+            at(20.0, 10.0, -8.0),
+            at(12.0, 10.0, -8.0),
+        ],
+        vec![
+            at(10.0, 20.0, 0.0),
+            at(10.0, 10.0, 0.0),
+            at(10.0, 12.0, -8.0),
+            at(10.0, 20.0, -8.0),
+        ],
+    ];
+    let mut world = World::new();
+    let sheet = flat_faces(&mut world, &faces, false);
+    let given = faces_of(&world, sheet);
+    let failed = world.offset_faces(&given, 1.0, |_| name(Token::Body, 9)).err();
+    let Some(SkinError::OverlapsAtRim(vertex)) = failed else {
+        panic!("the strips share a square: {failed:?}");
+    };
+    assert!(
+        world
+            .vertex(vertex)
+            .point()
+            .coincides(at(10.0, 10.0, 0.0), LINEAR_RESOLUTION)
+    );
+}
+
 #[test]
 fn a_sheet_ends_where_the_normals_at_its_rim_end() {
     // The wall ends in the plane y = 10 across the fold, the ground goes on beyond it: along a slanted rim, along the
-    // arc of a rounded corner that is tangent to the fold, or along a rim that turns back at the fold, in the plane
-    // itself. By 1 inwards the offset of the ground is cut by that of the wall in a strip of 1 × 10 along the fold, not
+    // arc of a rounded corner that is tangent to the fold, along a rim that turns back at the fold, in the plane itself,
+    // or along one that turns back less, with a wedge between it and the plane. By 1 inwards the offset of the ground is cut by that of the wall in a strip of 1 × 10 along the fold, not
     // beyond it: a free edge in the plane y = 10 leads from the end of the new fold to the image of the vertex. By 1
     // outwards both offsets run on to the new fold, 10 long, and the strip is added. There the same free edge bounds
     // the ground; where the rim turns back it runs on up to the new fold instead.
@@ -614,10 +694,12 @@ fn a_sheet_ends_where_the_normals_at_its_rim_end() {
         segment(corner(20.0, 10.0), corner(20.0, 14.0), 5),
         segment(corner(20.0, 14.0), corner(0.0, 14.0), 6),
     ];
+    let wedged = turned_back_to(11.0);
     for (rim, ground, inwards, outwards) in [
         (slanted, 120.0, (2, 8, 7), (2, 8, 7)),
         (rounded, 140.0 - 16.0 + 4.0 * PI, (2, 9, 8), (2, 9, 8)),
         (turned, 180.0, (2, 10, 9), (2, 9, 8)),
+        (wedged, 175.0, (2, 10, 9), (2, 10, 9)),
     ] {
         let mut base = World::new();
         let fold = fold_with_rim(&mut base, rim);

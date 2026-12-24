@@ -34,6 +34,13 @@ The wall over E ends in its **mitre**, the quadrilateral V, P_T, tip, P_W in the
 | one is flat and leaves V on the side of the mitre, so that its image ends at the tip before its own end | the side over it covers its half of the mitre and faces into it; the other half, V, tip, P, is a Face of its own |
 | both are flat | the two sides, which meet in the line from V to the tip |
 
+**Where the wall meets the mitre again.** The wall over E and the walls over T and W meet in the mitre only. Seen from P_T, the offset of T goes on beyond E by a strip up to the new Edge, a quarter of the turn around P_T that ends in the mitre. Two walls share a part of space, and the outer boundary is no longer made of the Faces of this rule, where
+
+- the boundary Edge of T, or its image on the offset, leaves V over that strip. Both are asked, because the side over a boundary Edge of a curved Face turns between them: the Edge may leave V beside the strip and its image over it;
+- the strips beyond two Edges of T share a part of the turn, which is the case where T has more than half the turn between them.
+
+Such an end is not covered: `OverlapsAtRim` with V.
+
 With more than two Faces at V each Edge between two of them has its own row. A Face between two such Edges ends in the planes across both, with its image of V between them. An Edge whose Faces have one normal at V is no such Edge: its Faces share their image of V.
 
 ### The Faces cut into each other
@@ -82,6 +89,7 @@ A step is a smooth Edge whose Faces T and W move by different distances (Hollow,
 |---|---|---|
 | Faces that cut into each other at an end beside a side that leans (last row of the table above), or at an Edge that does not lie at the rim of the fan of V | `OverlapsAtRim` | the arrangement of the offsets with the sides over the boundary Edges |
 | the wall over a Face that passes the Face beside it at V (an acute angle) | `OverlapsAtRim` | the same |
+| a wall that meets the mitre of the wall beside it again | `OverlapsAtRim` | the same |
 | a mitre that is a Face of its own beside a wall on the other side of the sheet | `VertexSplits` | a corner of the mitre inside the wall is no corner: the union of the walls of both sides |
 | a boundary Edge that turns back along the mitre (its interior angle is 270°) in a thickened sheet: two sides lie on each other in a triangle | `Crosses` | the same |
 
