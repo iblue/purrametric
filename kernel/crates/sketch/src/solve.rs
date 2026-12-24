@@ -546,16 +546,19 @@ impl Sketch {
     }
 
     /// Pulls the point towards `target` (its z discarded) and solves, without analysis: the point is anchored at the
-    /// target with a high weight, the rest at where it is, and the solution is the one closest to these anchors. For
-    /// dragging with the mouse, called many times per second; the result is for display, and the end of a drag enters
-    /// the history as one step (see [`Sketch::edit`] with no edits, which solves and analyses).
+    /// target with a high weight, the rest at where it is, and the solution is the one closest to these anchors; where
+    /// that loses something, e.g. turns a rounded corner over, the one of a pointer that went there slowly
+    /// ([`Sketch::dragged`]). For dragging with the mouse, called many times per second; the result is for display, and
+    /// the end of a drag enters the history as one step (see [`Sketch::edit`] with no edits, which solves and
+    /// analyses).
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if `point` is no point of this sketch;
     /// [`SketchError::NotConverged`] if the solver finds no solution.
     ///
     /// # Cost
-    /// As [`Sketch::solve`], without a decomposition for the analysis.
+    /// As [`Sketch::solve`], without a decomposition for the analysis; where something is lost, a solve per part of the
+    /// way of the pointer more, 16 as a rule.
     pub fn drag(&self, point: &Name, target: Vec3) -> Result<Sketch, SketchError> {
         let p = self.point_id(point)?;
         self.drag_pulls(&[DragPull::Point { point: p, target }])
@@ -573,7 +576,7 @@ impl Sketch {
     /// # Cost
     /// As [`Sketch::drag`].
     pub fn drag_pulls(&self, pulls: &[DragPull]) -> Result<Sketch, SketchError> {
-        solve(self, self, pulls, Diagnosis::Worst).map(|s| s.sketch)
+        self.dragged(pulls)
     }
 
     /// What dragging an entity of this sketch from `grab` to `target` pulls, taken on the sketch as it was before the

@@ -217,6 +217,61 @@ fn free_along(system: &System, x: &Vector, sizes: &[(usize, usize, Vec3)]) -> Ve
     free(&held, &gradients)
 }
 
+/// The sizes of the entities of the user, each with its entity. An entity of an instance has the size of its original.
+///
+/// # Cost
+/// O(entities).
+fn own_sizes(sketch: &Sketch, system: &System) -> Vec<(EntityId, Size)> {
+    sketch
+        .entities()
+        .filter(|(_, e)| !e.is_taken() && e.copy.is_none() && e.instance.is_none())
+        .flat_map(|(id, e)| {
+            Size::of(&e.geometry, id, system)
+                .into_iter()
+                .map(move |size| (id, size))
+        })
+        .collect()
+}
+
+/// The entities of `sizes` that vanish from `start` to `x` (see the module), one per size that does.
+///
+/// # Cost
+/// O(sizes) where enough is left of each; else that of [`free_along`].
+fn vanishing(system: &System, sizes: &[(EntityId, Size)], start: &Vector, x: &Vector) -> Vec<EntityId> {
+    let (mut vanishing, mut little, mut of) = (Vec::new(), Vec::new(), Vec::new());
+    for &(entity, size) in sizes {
+        match (size.fate(start, x, system.dimension()), size) {
+            (Fate::Stays, _) => {}
+            (Fate::Dwindles(along), Size::Distance(a, b)) => {
+                little.push((a, b, along));
+                of.push(entity);
+            }
+            (Fate::Vanishes | Fate::Dwindles(_), _) => vanishing.push(entity),
+        }
+    }
+    if !little.is_empty() {
+        let is_free = free_along(system, x, &little);
+        vanishing.extend(
+            of.into_iter()
+                .zip(is_free)
+                .filter_map(|(entity, free)| free.then_some(entity)),
+        );
+    }
+    vanishing
+}
+
+/// The entities of the user that vanish from `before` to `after` (see the module), one per size that does.
+///
+/// # Preconditions
+/// Both have the same points, entities and constraints.
+///
+/// # Cost
+/// The systems of both; where little is left of a size, that of [`free_along`] more.
+pub(crate) fn vanished(before: &Sketch, after: &Sketch) -> Vec<EntityId> {
+    let (was, system) = (System::new(before, before), System::new(after, before));
+    vanishing(&system, &own_sizes(after, &system), &was.start(), &system.start())
+}
+
 /// The solution followed from the start of a solve, where the direct one is none, or takes an entity of the user to
 /// nothing (see the module). Of the direct solution and those found the one in which the fewest entities vanish, the
 /// first of equal ones.
@@ -243,41 +298,8 @@ pub(crate) fn followed(
     direct: Option<&Vector>,
     bounds: (f64, f64),
 ) -> Option<GaussNewtonResult> {
-    let dimension = system.dimension();
-    // An entity of an instance has the size of its original.
-    let own = sketch
-        .entities()
-        .filter(|(_, e)| !e.is_taken() && e.copy.is_none() && e.instance.is_none());
-    let sizes: Vec<(EntityId, Size)> = own
-        .flat_map(|(id, e)| {
-            Size::of(&e.geometry, id, system)
-                .into_iter()
-                .map(move |size| (id, size))
-        })
-        .collect();
-    // The entities that vanish in a solution, one per size that does.
-    let vanishing = |x: &Vector| -> Vec<EntityId> {
-        let (mut vanishing, mut little, mut of) = (Vec::new(), Vec::new(), Vec::new());
-        for &(entity, size) in &sizes {
-            match (size.fate(start, x, dimension), size) {
-                (Fate::Stays, _) => {}
-                (Fate::Dwindles(along), Size::Distance(a, b)) => {
-                    little.push((a, b, along));
-                    of.push(entity);
-                }
-                (Fate::Vanishes | Fate::Dwindles(_), _) => vanishing.push(entity),
-            }
-        }
-        if !little.is_empty() {
-            let is_free = free_along(system, x, &little);
-            vanishing.extend(
-                of.into_iter()
-                    .zip(is_free)
-                    .filter_map(|(entity, free)| free.then_some(entity)),
-            );
-        }
-        vanishing
-    };
+    let sizes = own_sizes(sketch, system);
+    let vanishing = |x: &Vector| vanishing(system, &sizes, start, x);
     let mut least = direct.map(vanishing);
     if least.as_ref().is_some_and(Vec::is_empty) {
         return None;
