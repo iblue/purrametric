@@ -1,0 +1,381 @@
+//! Tests of the question whether Faces of the Body end a band around the Vertex at which its chain ends, on bodies whose
+//! walls are planes and cylinders, so that it is known by hand where both contacts come to.
+
+use std::sync::Arc;
+
+use pm_analysis::prelude::*;
+use pm_face_algorithms::prelude::*;
+use pm_geometry::{BlendSection, Circle, Curve, Frame, Law};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, sin_cos, sqrt};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, Direction, EdgeId, FaceId, World};
+
+use super::ChainEnd;
+use crate::blend::definition::chains_of_whole_edges;
+use crate::blend::trace::{Continuations, Tracing, trace};
+use crate::blend_tests::{blend_sections, edge_between};
+use crate::boolean_tests::{block, column, extruded_from, name_all, prism_at};
+use crate::prelude::*;
+use crate::tests::segment;
+use crate::{
+    BlendChainSpec, BlendError, BlendOptions, BoolOp, ProfileLoop, ProfileSegment, Propagation, SectionCourses,
+};
+
+/// The block of the tests, from the origin.
+const BLOCK: Vec3 = Vec3::new(40.0, 10.0, 10.0);
+
+/// Where the Edge of the block along x, at y = 0 and z = 10, ends in these tests.
+const END: Vec3 = Vec3::new(10.0, 0.0, 10.0);
+
+/// The size of the blends: the contact on the top runs at y = 2, the one on the front at z = 8.
+const SIZE: f64 = 2.0;
+
+/// The volume of a body, to this relative accuracy.
+const VOLUME_TARGET: f64 = 1e-9;
+
+/// A chamfer and a round of [`SIZE`].
+fn sections() -> [BlendSection; 2] {
+    let size = Law::Constant(SIZE);
+    [
+        BlendSection::Chamfer(size.clone(), size.clone()),
+        BlendSection::circular(size),
+    ]
+}
+
+/// The blend of the Edges named and no others.
+fn options() -> BlendOptions {
+    BlendOptions {
+        propagation: Propagation::None,
+        ..BlendOptions::default()
+    }
+}
+
+/// The Face that ends the blend of `edge` in `section` around its end at `p`, whether the kernel closes it there with
+/// Faces of the Body or refuses a flat Face in front of them; none where a flat Face may stand there.
+fn wall_at(world: &World, (body, edge): (BodyId, EdgeId), section: &BlendSection, p: Vec3) -> Option<FaceId> {
+    let spec = BlendChainSpec {
+        edges: vec![edge],
+        section: Arc::new(section.clone()),
+        skip_unblendable: false,
+        courses: SectionCourses::default(),
+    };
+    let options = options();
+    let chains = chains_of_whole_edges(world, body, &[spec], (|_| false, options.propagation.kink()))
+        .expect("the Edge can be blended");
+    let end = world
+        .edge(edge)
+        .vertices()
+        .find(|v| v.point().coincides(p, LINEAR_RESOLUTION))
+        .expect("an end of the Edge")
+        .id();
+    match trace(world, &chains, &[], &options, &Continuations::new()) {
+        Err(BlendError::WallBeyondEnd(v, wall)) => {
+            assert_eq!(v, end, "the other end of the Edge is closed by the Body");
+            Some(wall)
+        }
+        Ok(Tracing::Traced(traced)) => {
+            let k = usize::from(world.edge(edge).end().is_some_and(|v| v.id() == end));
+            let holds = |p: &super::TracedPiece| {
+                let at = [world.edge(edge).t0(), world.edge(edge).t1()][k];
+                p.range.0 <= at && at <= p.range.1
+            };
+            let i = traced.pieces.iter().position(holds).expect("a piece at the end");
+            let asked = ChainEnd::of(world, &traced.pieces, &chains[0], (i, k), end).wall(&chains[0]);
+            asked.unwrap_or_else(|_| panic!("the question at {p:?} has an answer"))
+        }
+        Ok(Tracing::Overlap(..)) => panic!("one blend overlaps nothing"),
+        Err(other) => panic!("{section:?}: {other:?}"),
+    }
+}
+
+/// The Face of `body` whose plane or side holds the point `p` inside its boundary.
+fn face_at(world: &World, body: BodyId, p: Vec3) -> FaceId {
+    let holds = |f: &pm_topology::FaceRef<'_>| {
+        f.distance_below(p, LINEAR_RESOLUTION)
+            .is_some_and(|d| d < LINEAR_RESOLUTION)
+    };
+    let mut faces = world.body(body).faces().filter(holds);
+    let face = faces.next().expect("a Face at the point").id();
+    assert!(faces.next().is_none(), "{p:?} lies inside one Face");
+    face
+}
+
+/// The Edge from (0, 0, 10) to [`END`].
+fn edge_to_end(world: &World, body: BodyId) -> EdgeId {
+    edge_between(world, body, Vec3::new(0.0, 0.0, BLOCK.z), END)
+}
+
+/// `body` without what lies beyond the plane through [`END`] on the side of `normal`.
+fn cut_beyond(world: &mut World, n: u32, body: BodyId, normal: Vec3) -> BodyId {
+    const HALF: f64 = 200.0;
+    let across = if normal.cross(Vec3::X).length() > 0.5 {
+        Vec3::X
+    } else {
+        Vec3::Y
+    };
+    let frame = Frame::new(END, normal, across).expect("not parallel");
+    let corners =
+        [(-HALF, -HALF), (HALF, -HALF), (HALF, HALF), (-HALF, HALF)].map(|(x, y)| END + frame.x() * x + frame.y() * y);
+    let loops = [ProfileLoop {
+        segments: (0..4)
+            .map(|i| segment(corners[i], corners[(i + 1) % 4], i as u32 + 1))
+            .collect(),
+        corners: corners.to_vec(),
+    }];
+    let tool = extruded_from(world, n, frame, &loops, HALF);
+    let done = world.boolean(body, &[tool], BoolOp::Subtract).expect("a cut body");
+    let [body] = done.bodies[..] else {
+        panic!("one solid, got {:?}", done.bodies);
+    };
+    body
+}
+
+#[test]
+fn the_side_across_an_edge_ends_its_blend_at_both_ends() {
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, BLOCK);
+    name_all(&mut world);
+    let far = Vec3::new(BLOCK.x, 0.0, BLOCK.z);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, BLOCK.z), far);
+    for section in &sections() {
+        for (p, inside) in [
+            (Vec3::new(0.0, 0.0, BLOCK.z), Vec3::new(0.0, 5.0, 5.0)),
+            (far, Vec3::new(BLOCK.x, 5.0, 5.0)),
+        ] {
+            let wall = face_at(&world, body, inside);
+            assert_eq!(wall_at(&world, (body, edge), section, p), Some(wall), "{section:?}");
+        }
+    }
+}
+
+#[test]
+fn a_wall_carried_on_ends_a_blend_before_its_vertex_up_to_the_middle_of_the_edge() {
+    // The front turns outwards at the Vertex. The contact on the front ends there; the one on the top lies inside it,
+    // and the plane beyond the corner, carried on into the block, has cut it SIZE / tan before the Vertex: 4.3 at 25°,
+    // and beyond the middle of the Edge at 20°.
+    for (turn, reaches) in [(25.0, true), (20.0, false)] {
+        let (sin, cos) = sin_cos(f64::to_radians(turn));
+        let far = (END.x + 20.0 * cos, -20.0 * sin);
+        let mut world = World::new();
+        let corners = [(0.0, 0.0), (END.x, 0.0), far, (far.0, BLOCK.y), (0.0, BLOCK.y)];
+        let body = prism_at(&mut world, 1, &corners, 0.0, BLOCK.z);
+        name_all(&mut world);
+        let edge = edge_to_end(&world, body);
+        let beyond = face_at(&world, body, Vec3::new(END.x + 10.0 * cos, -10.0 * sin, 5.0));
+        for section in &sections() {
+            let wall = wall_at(&world, (body, edge), section, END);
+            assert_eq!(wall, reaches.then_some(beyond), "{turn}°, {section:?}");
+        }
+    }
+}
+
+#[test]
+fn a_wall_that_both_contacts_pass_by_ends_nothing() {
+    // A groove along z in the front, 1 deep: the contact on the front ends at its rim, the one on the top passes behind
+    // it, 2 from the Edge. Beyond the groove the front goes on, and with it the line of the Edge: the end of the block
+    // ends that part, not the one before the groove.
+    let mut world = World::new();
+    let plate = block(&mut world, 1, Vec3::ZERO, BLOCK);
+    let half_width = 3.0;
+    let groove = column(&mut world, 2, END.x + half_width, -4.0, 5.0, -1.0, 12.0);
+    let done = world.boolean(plate, &[groove], BoolOp::Subtract).expect("a groove");
+    name_all(&mut world);
+    let body = done.bodies[0];
+    let edge = edge_to_end(&world, body);
+    for section in &sections() {
+        assert_eq!(wall_at(&world, (body, edge), section, END), None, "{section:?}");
+    }
+}
+
+#[test]
+fn a_contact_that_runs_around_the_body_comes_to_no_wall() {
+    // The same groove in the mantle of a shaft: the contact on its end passes behind the groove and runs around.
+    let mut world = World::new();
+    let shaft = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 10.0);
+    let groove = column(&mut world, 2, 12.0, 0.0, 3.0, -1.0, 12.0);
+    let done = world.boolean(shaft, &[groove], BoolOp::Subtract).expect("a groove");
+    name_all(&mut world);
+    let body = done.bodies[0];
+    // Both circles meet at x² + y² = 100 and (x − 12)² + y² = 9.
+    let x = (100.0 - 9.0 + 144.0) / 24.0;
+    let y = sqrt(100.0 - x * x);
+    let ends = [Vec3::new(x, y, 10.0), Vec3::new(x, -y, 10.0)];
+    let rim = world
+        .body(body)
+        .edges()
+        .find(|e| {
+            let on = |p: Vec3| e.vertices().any(|v| v.point().coincides(p, LINEAR_RESOLUTION));
+            ends.into_iter().all(on) && e.middle().coincides(Vec3::new(-10.0, 0.0, 10.0), LINEAR_RESOLUTION)
+        })
+        .expect("the rest of the rim")
+        .id();
+    for section in &sections() {
+        for p in ends {
+            assert_eq!(wall_at(&world, (body, rim), section, p), None, "{section:?} at {p:?}");
+        }
+    }
+}
+
+#[test]
+fn a_chain_that_goes_on_ends_by_the_choice_of_its_edges() {
+    // The front turns by an angle at the Vertex, inwards, so that the plane beyond comes to the contact on the top
+    // SIZE / tan beyond it, on a block long enough for that. Up to 2° the next Edge continues the chain, also without
+    // any turn; beyond, that plane is a wall.
+    for (turn, ends) in [(0.0, false), (1.0, false), (3.0, true)] {
+        let (sin, cos) = sin_cos(f64::to_radians(turn));
+        let far = (END.x + 150.0 * cos, 150.0 * sin);
+        let mut world = World::new();
+        let corners = [(0.0, 0.0), (END.x, 0.0), far, (far.0, 20.0), (0.0, 20.0)];
+        let body = prism_at(&mut world, 1, &corners, 0.0, BLOCK.z);
+        name_all(&mut world);
+        let edge = edge_to_end(&world, body);
+        let beyond = face_at(&world, body, Vec3::new(END.x + 5.0 * cos, 5.0 * sin, 5.0));
+        for section in &sections() {
+            let wall = wall_at(&world, (body, edge), section, END);
+            assert_eq!(wall, ends.then_some(beyond), "{turn}°, {section:?}");
+        }
+    }
+}
+
+#[test]
+fn a_wall_beyond_a_face_that_continues_a_support_has_its_rim_on_both() {
+    // The front turns inwards by 30° at the Vertex, and the top is two Faces in one plane, which meet in the line x =
+    // 10 through it: the wall has its rim on the farther one.
+    let (sin, cos) = sin_cos(f64::to_radians(30.0));
+    let mut world = World::new();
+    let near = block(&mut world, 1, Vec3::ZERO, Vec3::new(END.x, 20.0, BLOCK.z));
+    let far = (END.x + 30.0 * cos, 30.0 * sin);
+    let corners = [(END.x, 0.0), far, (far.0, 20.0), (END.x, 20.0)];
+    let beyond = prism_at(&mut world, 2, &corners, 0.0, BLOCK.z);
+    let done = world.boolean(near, &[beyond], BoolOp::Unite).expect("one block");
+    name_all(&mut world);
+    let body = done.bodies[0];
+    let edge = edge_to_end(&world, body);
+    let tops = [5.0, 20.0].map(|x| face_at(&world, body, Vec3::new(x, 15.0, BLOCK.z)));
+    assert_ne!(tops[0], tops[1], "two Faces in one plane");
+    let wall = face_at(&world, body, Vec3::new(END.x + 10.0 * cos, 10.0 * sin, 5.0));
+    for section in &sections() {
+        assert_eq!(wall_at(&world, (body, edge), section, END), Some(wall), "{section:?}");
+    }
+}
+
+/// A pin of radius 10 along z up to z = 10 that stands in a bore of the same radius, 1.04 beside it along x, of a plate
+/// from z = 5 on. With the arc of its rim that lies free in the bore, and the ends of that arc.
+fn pin_in_a_wide_bore(world: &mut World) -> (BodyId, EdgeId, [Vec3; 2]) {
+    let pin = column(world, 1, 0.0, 0.0, 10.0, 0.0, 10.0);
+    let plate = block(world, 2, Vec3::new(-20.0, -20.0, 5.0), Vec3::new(20.0, 20.0, 20.0));
+    let bore = column(world, 3, 1.04, 0.0, 10.0, 0.0, 30.0);
+    let bored = world.boolean(plate, &[bore], BoolOp::Subtract).expect("a bore");
+    let done = world.boolean(pin, &bored.bodies, BoolOp::Unite).expect("a pin in it");
+    name_all(world);
+    let body = done.bodies[0];
+    let x: f64 = 0.52;
+    let y = sqrt(100.0 - x * x);
+    let ends = [Vec3::new(x, -y, 10.0), Vec3::new(x, y, 10.0)];
+    (body, edge_between(world, body, ends[0], ends[1]), ends)
+}
+
+#[test]
+fn a_blend_is_refused_in_front_of_a_wall_far_beyond_its_vertex() {
+    // Beyond the Vertex the bore runs into the pin, by 1.04 over a quarter turn: the contact on the side of the pin
+    // leaves it at the Vertex, the one on its end 13 farther along the rim, across the rim of the bore.
+    let mut world = World::new();
+    let (body, arc, ends) = pin_in_a_wide_bore(&mut world);
+    let bore = face_at(&world, body, Vec3::new(11.04, 0.0, 8.0));
+    let round = BlendSection::circular(Law::Constant(1.0));
+    let before = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET)
+        .expect("converges")
+        .volume;
+    let refused = blend_sections(&mut world, body, &[(vec![arc], Arc::new(round.clone()))], options());
+    let Err(BlendError::WallBeyondEnd(v, wall)) = refused else {
+        panic!("a flat end would stand in front of the bore: {refused:?}");
+    };
+    assert_eq!(wall, bore);
+    assert!(
+        ends.iter()
+            .any(|p| world.vertex(v).point().coincides(*p, LINEAR_RESOLUTION))
+    );
+    let after = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET)
+        .expect("converges")
+        .volume;
+    assert_eq!(before, after, "a failure leaves the body");
+}
+
+/// The block with its Edge along x cut down beyond [`END`] by two planes that fall by `fall` along it, one from the top
+/// and one from the front, whose rims there lean from the section by `leans` on the way across.
+fn falling_ridge(world: &mut World, fall: f64, leans: [f64; 2]) -> (BodyId, EdgeId) {
+    let body = block(world, 1, Vec3::ZERO, BLOCK);
+    let normal = |across: Vec3, out: Vec3, lean: f64| (Vec3::X * fall - across * (fall * lean) + out).normalized();
+    let above = normal(Vec3::Y, Vec3::Z, leans[0]).expect("a normal");
+    let before = normal(-Vec3::Z, -Vec3::Y, leans[1]).expect("a normal");
+    let body = cut_beyond(world, 2, body, above);
+    let body = cut_beyond(world, 3, body, before);
+    name_all(world);
+    (body, edge_to_end(world, body))
+}
+
+#[test]
+fn two_faces_end_a_blend_that_leaves_its_supports_over_both() {
+    // Beyond the Vertex the ridge falls by a half between two planes. Their rims stand in the section, so that both
+    // contacts leave in it and go through a plane each; or the rim on the top leans by half the way across, and the
+    // contact there leaves 1 farther on than the one on the front.
+    for leans in [[0.0, 0.0], [0.5, 0.0], [0.0, 0.5]] {
+        let mut world = World::new();
+        let (body, edge) = falling_ridge(&mut world, 0.5, leans);
+        for section in &sections() {
+            let wall = wall_at(&world, (body, edge), section, END).expect("both planes end the band");
+            let normal = world.face(wall).normal(world.face(wall).inner_point());
+            assert!(
+                normal.x > 0.1 && (normal.z > 0.5 || normal.y < -0.5),
+                "one of both planes: {normal:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_ball_that_does_not_fit_a_round_of_its_support_goes_no_farther() {
+    // Behind the groove the top goes over into a wall in a round of radius 1, narrower than the ball: its contact comes
+    // to the smooth Edge there and would run back on the round.
+    let mut world = World::new();
+    let plate = block(&mut world, 1, Vec3::ZERO, BLOCK);
+    let groove = column(&mut world, 2, END.x + 3.0, -4.0, 5.0, -1.0, 12.0);
+    let (from, to) = (Vec3::new(29.0, 0.0, 10.0), Vec3::new(30.0, 0.0, 11.0));
+    let corners = [
+        from,
+        to,
+        Vec3::new(30.0, 0.0, 20.0),
+        Vec3::new(40.0, 0.0, 20.0),
+        Vec3::new(40.0, 0.0, 10.0),
+    ];
+    let axis = Frame::new(Vec3::new(29.0, 0.0, 11.0), -Vec3::Y, -Vec3::Z).expect("not parallel");
+    let mut segments = vec![ProfileSegment {
+        curve: Curve::Circle(Circle::new(axis, 1.0)),
+        t0: 0.0,
+        t1: std::f64::consts::FRAC_PI_2,
+        direction: Direction::Along,
+        name: segment(from, to, 1).name,
+    }];
+    segments.extend((1..5).map(|i| segment(corners[i], corners[(i + 1) % 5], i as u32 + 1)));
+    let loops = [ProfileLoop {
+        segments,
+        corners: corners.to_vec(),
+    }];
+    let side = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("not parallel");
+    let riser = extruded_from(&mut world, 3, side, &loops, BLOCK.y);
+    let grooved = world.boolean(plate, &[groove], BoolOp::Subtract).expect("a groove");
+    let done = world
+        .boolean(grooved.bodies[0], &[riser], BoolOp::Unite)
+        .expect("a wall on the block");
+    world.merge_faces_along(&done.edges);
+    name_all(&mut world);
+    let body = done.bodies[0];
+    let edge = edge_to_end(&world, body);
+    for section in &sections() {
+        assert_eq!(wall_at(&world, (body, edge), section, END), None, "{section:?}");
+    }
+}

@@ -2359,6 +2359,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Verrundung oder Fase entlang {o0} läuft über die Kante {o1}, die sich nicht erhalten lässt. Einen anderen Überlauf oder ein kleineres Maß wählen.',
   'error.Operation.Blend.CannotExtend': 'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß wählen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
+  'error.Operation.Blend.WallBeyondEnd':
+    'Die Verrundung oder Fase müsste über {o0} hinaus bis {o1} reichen, lässt sich aber nicht bis dorthin fortsetzen.',
+  'error.Operation.Blend.UntoldEnd': 'Wie die Verrundung oder Fase bei {o0} endet, konnte nicht bestimmt werden.',
   'error.Operation.Blend.CornerFailed': 'Die Ecke bei {o0} ließ sich nicht bauen.',
   'error.Operation.Blend.IntersectionFailed': 'Ein Schnitt der Verrundung oder Fase ist gescheitert.',
   'error.Operation.Blend.WrongMaterial':

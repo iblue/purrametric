@@ -6,11 +6,14 @@
 //! needs no continuation of the edge for that, no fit and no band, so that nothing fails but the ball itself.
 //!
 //! **Course.** The centre of a ball that touches both supports runs along a curve of its own, whatever planes its
-//! cross sections are taken in. From the end of the edge on the walk takes them across a straight course, the line
-//! through the centre along the way it goes there, and lays a new one before the way has turned far from it
-//! ([`COURSE_STRETCH`]). A chord measured from its edge ([`pm_geometry::EdgeChord`]) stands in the plane across that edge
-//! and nowhere else: it is walked along the edge and what continues it. A size that changes along the edge goes on by
-//! its course over the length walked.
+//! cross sections are taken in, and so does the centre of a chamfer, which lies at its offsets from both. From the end
+//! of the edge on the walk takes them across a straight course, the line through the centre along the way it goes
+//! there, and lays a new one before the way has turned far from it ([`COURSE_STRETCH`]). A size that changes along the
+//! edge goes on by its course over the length walked.
+//!
+//! **Beyond an edge a chord is measured from.** Such a chamfer ([`pm_geometry::EdgeChord`]) has no edge there to be
+//! measured from. It goes on with the offsets at which its two contact points at the end of the edge are the feet of
+//! one centre ([`by_offsets`]): between two planes with the lengths it had, and over supports that bend with them.
 //!
 //! **Steps.** The march of the blend surface ([`super::system`]) finds the cross sections: a step is as long as the
 //! ball turns little over it, the whole way where the supports are straight. Between two of them the centre and the
@@ -23,12 +26,12 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BallCurve, BlendBuild, BlendCourse, BlendDefinition, BlendSection, BlendStart, BlendSupport, BlendSurfaceError,
-    Circle, Continuation, Curve, CurveEval, DomainLimit, Frame, Line, NurbsCurve, NurbsCurve2, PCurve, PCurveEval,
-    SectionRejection, SectionSolution, SectionStop, Segment, SurfaceEval,
+    Circle, Curve, CurveEval, Frame, Law, Line, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, SectionRejection,
+    SectionSolution, SectionStop, Segment, SurfaceEval,
 };
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Range, SolveError, Vec2, Vec3, classify, compare_exact, floored_tolerance,
-    larger_exact, same_parameter,
+    Comparison, LINEAR_RESOLUTION, Range, SolveError, Vec2, Vec3, classify, compare_exact, compare_with_tolerance,
+    floored_tolerance, larger_exact, same_parameter,
 };
 
 use super::Build;
@@ -110,19 +113,18 @@ impl WalkDirection {
 
 /// The ball of a blend, or its chord, on its way beyond an end of the edge ([`Self::advance`]).
 ///
-/// The parameter of the walk begins at that of the end of the edge. Beyond it it counts the length along the straight
-/// courses, for a chord measured from the edge the parameter of the edge itself; it is monotone, and one place has the
-/// same parameter in every step.
+/// The parameter of the walk begins at that of the end of the edge and counts the length along the straight courses
+/// from there on; it is monotone, and one place has the same parameter in every step.
 ///
 /// Invariant: `at` is a cross section of the definition of `build`, whose contact points lie on `supports` at `places`.
-/// Established by [`SectionWalk::stand`], and kept by [`SectionWalk::go_to`].
+/// Established by [`SectionWalk::new`], and kept by [`SectionWalk::lay_course`] and [`SectionWalk::go_to`].
 pub struct SectionWalk {
     /// The supports as the caller gave them, left and right.
     supports: [BlendSupport; 2],
-    /// The cross section over the edge.
+    /// The cross section over the edge, a ball or a chamfer by offsets.
     section: Arc<BlendSection>,
-    /// The edge, its range and what continues it.
-    edge: (Curve, Range, Option<Arc<dyn Continuation>>),
+    /// The range of the edge, over which a size that changes has its course.
+    edge: Range,
     direction: WalkDirection,
     /// The length over which a new course runs in the parameter: that of the edge where the size changes along it, so
     /// that it changes on by the same course, and the size where it does not.
@@ -130,6 +132,8 @@ pub struct SectionWalk {
     build: BlendBuild,
     at: SectionSolution,
     places: [Vec2; 2],
+    /// Whether the course of `build` leads on from there.
+    laid: bool,
     /// How far the next go leads.
     stride: f64,
 }
@@ -171,11 +175,9 @@ pub struct SectionCurve {
 /// Why a walk ends ([`SectionWalk::advance`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WalkEnd {
-    /// No cross section follows the last one: the supports become tangent, the ball fits between them no more, or a
-    /// support ends. With the error of the solve that failed first.
+    /// No cross section follows the last one, not even within the linear resolution: the supports become tangent, the
+    /// ball fits between them no more, or a support ends. With the error of the solve that failed there.
     NoSection(SolveError),
-    /// The edge along which a chord is measured goes on no farther, for this reason.
-    EdgeEnds(DomainLimit),
     /// The centre stands still, so that no course leads on.
     Stands,
 }
@@ -390,14 +392,43 @@ impl SectionStep {
     }
 }
 
+/// The chamfer by offsets whose contact points lie at `places` on `supports`, with its centre: that of the points
+/// nearest to each other on the normals there, which meet in it where the normals lie in one plane. An offset is below
+/// 0 where the centre lies beyond its support. Empty where the normals are parallel, as where one support goes over
+/// into the other.
+///
+/// # Preconditions
+/// Both supports are surfaces.
+///
+/// # Cost
+/// The evaluation of both supports.
+fn by_offsets(supports: &[BlendSupport; 2], places: [Vec2; 2]) -> Option<(BlendSection, Vec3)> {
+    let foot = |side: usize| match &supports[side] {
+        BlendSupport::Surface(surface, centre) => {
+            let at = places[side];
+            (surface.eval(at.x, at.y), surface.normal(at.x, at.y) * centre.sign())
+        }
+        BlendSupport::Curve(_) => unreachable!("a walk rolls on two surfaces ([`SectionWalk::new`])"),
+    };
+    let ((left, up_left), (right, up_right)) = (foot(0), foot(1));
+    if up_left.is_parallel_within(up_right, left.dist(right), LINEAR_RESOLUTION) {
+        return None;
+    }
+    let (on_left, on_right) = Vec3::nearest_on_lines(left, up_left, right, up_right);
+    let centre = (left + up_left * on_left + right + up_right * on_right) * 0.5;
+    Some((
+        BlendSection::Chamfer(Law::Constant(on_left), Law::Constant(on_right)),
+        centre,
+    ))
+}
+
 impl SectionWalk {
     /// The walk beyond the end of `edge` in `direction`, from the cross section there.
     ///
     /// # Parameters
     /// - `supports`: left and right, as for a [`BlendDefinition`].
     /// - `section`: the cross section over `range`; of a round only its ball counts.
-    /// - `edge`, `range`, `continuation`: the edge and what continues it beyond the ends of its data; without one a
-    ///   chord measured from the edge ends there.
+    /// - `edge`, `range`: the edge.
     /// - `places`: the places of the contact points of the cross section at the end of the edge on both supports.
     ///
     /// # Preconditions
@@ -405,14 +436,15 @@ impl SectionWalk {
     ///
     /// # Errors
     /// [`BlendSurfaceError::Unsupported`] for a cross section a blend surface does not have;
-    /// [`BlendSurfaceError::NoSection`] where none stands at the end of the edge.
+    /// [`BlendSurfaceError::NoSection`] where none stands at the end of the edge, and for a chord measured from the edge
+    /// between supports whose normals are parallel there.
     ///
     /// # Cost
     /// A solve of the first cross section; for a size that changes the length of the edge.
     pub fn new(
         supports: [BlendSupport; 2],
         section: &Arc<BlendSection>,
-        edge: (Curve, Range, Option<Arc<dyn Continuation>>),
+        (edge, range): (&Curve, Range),
         direction: WalkDirection,
         places: [Vec2; 2],
     ) -> Result<SectionWalk, BlendSurfaceError> {
@@ -420,17 +452,26 @@ impl SectionWalk {
             supports.iter().all(|s| matches!(s, BlendSupport::Surface(..))),
             "a walk beyond the end of an edge rolls on two surfaces"
         );
-        let section = match section.as_ref() {
-            BlendSection::Ball { size, .. } => Arc::new(BlendSection::Ball {
-                size: size.clone(),
-                curve: BallCurve::Arc,
-            }),
-            BlendSection::Chamfer(..) | BlendSection::EdgeChord(_) => section.clone(),
-        };
-        let range = edge.1;
         let [_, end] = direction.ordered([range.lo(), range.hi()]);
-        let (build, at) = Self::solved(&supports, &section, &edge, (end, places))?;
         let size = section.max_size();
+        let (section, course) = match section.as_ref() {
+            BlendSection::Ball { size, .. } => {
+                let round = BlendSection::Ball {
+                    size: size.clone(),
+                    curve: BallCurve::Arc,
+                };
+                (Arc::new(round), (edge.clone(), range))
+            }
+            BlendSection::Chamfer(..) => (section.clone(), (edge.clone(), range)),
+            BlendSection::EdgeChord(_) => {
+                let none = || unsolved(end, SolveError::Singular);
+                let (offsets, centre) = by_offsets(&supports, places).ok_or_else(none)?;
+                let along = edge.derivative(end).normalized().ok_or_else(none)?;
+                let line = Curve::Line(Line::new(centre - along * end, along));
+                (Arc::new(offsets), (line, Range::spanning(end, direction.on(end, size))))
+            }
+        };
+        let (build, at) = Self::solved(&supports, &section, &course, (end, places))?;
         let length = if section.is_constant() {
             size
         } else {
@@ -440,10 +481,11 @@ impl SectionWalk {
         };
         Ok(SectionWalk {
             supports,
-            section,
-            edge,
+            edge: range,
             direction,
             length,
+            laid: false,
+            section,
             build,
             at,
             places,
@@ -459,7 +501,7 @@ impl SectionWalk {
     fn solved(
         supports: &[BlendSupport; 2],
         section: &Arc<BlendSection>,
-        (course, range, continuation): &(Curve, Range, Option<Arc<dyn Continuation>>),
+        (course, range): &(Curve, Range),
         (at, places): (f64, [Vec2; 2]),
     ) -> Result<(BlendBuild, SectionSolution), BlendSurfaceError> {
         let [left, right] = supports.clone();
@@ -471,7 +513,7 @@ impl SectionWalk {
             (range.lo(), range.hi()),
             BlendStart::Section(at, places),
         )?;
-        let build = BlendBuild::new(framed(definition), continuation.clone())?;
+        let build = BlendBuild::new(framed(definition), None)?;
         let first = Build::of(&build).first().map_err(|error| unsolved(at, error))?;
         Ok((build, first))
     }
@@ -484,6 +526,14 @@ impl SectionWalk {
         self.at.u
     }
 
+    /// The contact points of the cross section the walk has come to, left and right.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn contacts(&self) -> [Vec3; 2] {
+        self.at.contacts
+    }
+
     /// The next steps on the way: on one course, as far as the stride of the walk, but not beyond `limit`.
     ///
     /// # Preconditions
@@ -493,10 +543,12 @@ impl SectionWalk {
     /// At least one step, in the order of the walk, each beginning where the one before ends.
     ///
     /// # Errors
-    /// [`WalkEnd`] where not a single step leads on.
+    /// [`WalkEnd`] where the way ends: no cross section stands farther on than [`LINEAR_RESOLUTION`] from the one the
+    /// walk has come to.
     ///
     /// # Cost
-    /// The march of the cross sections, one more in the middle of each step, and one more per halving of a step.
+    /// The march of the cross sections, one more in the middle of each step, and one more per halving of a step; towards
+    /// the end of the way again for each share of the way that no step leads over.
     pub fn advance(&mut self, limit: f64) -> Result<Vec<SectionStep>, WalkEnd> {
         let rest = self.direction.way(self.at.u, limit);
         assert!(
@@ -505,107 +557,82 @@ impl SectionWalk {
             "a walk goes on from {} to a place ahead, got {limit}",
             self.at.u
         );
-        self.lay_course()?;
-        let to = match compare_exact(self.stride, rest, "ways in the parameter, the shorter of which is gone") {
-            Ordering::Less => self.direction.on(self.at.u, self.stride),
-            Ordering::Equal | Ordering::Greater => limit,
-        };
-        let to = self.within_course(to)?;
-        let from = self.at.u;
-        let mut trail = Vec::new();
-        let march = Build::of(&self.build).march_trailed(&self.at, to, Some(&mut trail), None);
-        let mut failed = march.err().map(|stopped| stopped.error);
-        let mut steps = Vec::new();
-        let mut parted = false;
-        for next in trail {
-            if let Err(error) = self.go_to(&next, STEP_HALVINGS, &mut steps) {
-                failed = Some(error);
-                break;
+        loop {
+            if !self.laid {
+                self.lay_course()?;
             }
-            if self.parts_from_course() {
-                parted = true;
-                break;
+            let from = self.at.u;
+            let to = match compare_exact(self.stride, rest, "ways in the parameter, the shorter of which is gone") {
+                Ordering::Less => self.direction.on(from, self.stride),
+                Ordering::Equal | Ordering::Greater => limit,
+            };
+            let mut trail = Vec::new();
+            let march = Build::of(&self.build).march_trailed(&self.at, to, Some(&mut trail), None);
+            let mut failed = march.err().map(|stopped| stopped.error);
+            let mut steps = Vec::new();
+            let mut parted = false;
+            for next in trail {
+                if let Err(error) = self.go_to(&next, STEP_HALVINGS, &mut steps) {
+                    failed = Some(error);
+                    break;
+                }
+                if self.parts_from_course() {
+                    parted = true;
+                    break;
+                }
             }
+            self.laid = failed.is_none() && !parted;
+            let gone = self.direction.way(from, self.at.u);
+            if self.laid {
+                self.stride *= STRIDE_GROWTH;
+                return Ok(steps);
+            }
+            // The shortest step the march has tried in vain is a share of the way asked. Where that leads no farther than
+            // the linear resolution, no shorter one tells more.
+            let tried = self.direction.way(from, to) / f64::from(1u32 << super::system::BLEND_MARCH_HALVINGS);
+            if let Some(error) = failed {
+                match compare_with_tolerance(gone + tried, 0.0, LINEAR_RESOLUTION) {
+                    Comparison::Less | Comparison::Within => return Err(WalkEnd::NoSection(error)),
+                    Comparison::Greater => {}
+                }
+            }
+            if !steps.is_empty() {
+                self.stride = gone;
+                return Ok(steps);
+            }
+            self.stride = tried;
         }
-        if steps.is_empty() {
-            return Err(failed.map_or(WalkEnd::Stands, WalkEnd::NoSection));
-        }
-        self.stride = if failed.is_some() || parted {
-            self.direction.way(from, self.at.u)
-        } else {
-            self.stride * STRIDE_GROWTH
-        };
-        Ok(steps)
-    }
-
-    /// The place `to` ahead, or the end of the course where it ends before that.
-    ///
-    /// # Errors
-    /// [`WalkEnd::EdgeEnds`] where the walk stands at that end.
-    fn within_course(&self, to: f64) -> Result<f64, WalkEnd> {
-        let course = BlendCourse::of(self.build.definition(), self.build.data());
-        let ahead = Range::spanning(self.at.u, to);
-        let domain = course.domain(ahead.lo(), ahead.hi());
-        let [_, limit] = self.direction.ordered([domain.start, domain.end]);
-        let Some(limit) = limit else {
-            return Ok(to);
-        };
-        let end = domain
-            .range
-            .map(|held| self.direction.ordered([held.lo(), held.hi()])[1]);
-        end.filter(|&end| !same_parameter(end, self.at.u))
-            .ok_or(WalkEnd::EdgeEnds(limit))
     }
 
     /// Whether the way of the centre has turned as far from the straight course as [`COURSE_STRETCH`] allows. The
     /// parameter counts the length along the course, so that the rate of the centre is as long as the way is longer.
     fn parts_from_course(&self) -> bool {
-        self.section.edge_chord().is_none()
-            && compare_exact(
-                self.at.ball_rate.length(),
-                COURSE_STRETCH,
-                "where a new course begins, which changes no cross section",
-            ) == Ordering::Greater
+        compare_exact(
+            self.at.ball_rate.length(),
+            COURSE_STRETCH,
+            "where a new course begins, which changes no cross section",
+        ) == Ordering::Greater
     }
 
-    /// Lay the course of the next go through the cross section the walk has come to: straight along the way of the
-    /// centre there, or for a chord measured from the edge along that.
+    /// Lay the course of the next go through the cross section the walk has come to, straight along the way of the
+    /// centre there.
     ///
     /// # Errors
     /// [`WalkEnd::Stands`] where the centre goes nowhere; [`WalkEnd::NoSection`] where no cross section stands there, as
     /// after a change of support that does not join smoothly.
     fn lay_course(&mut self) -> Result<(), WalkEnd> {
         let u = self.at.u;
-        if self.section.edge_chord().is_some() {
-            let (edge, range, continuation) = &self.edge;
-            let [begin, _] = self.direction.ordered([range.lo(), range.hi()]);
-            let course = (edge.clone(), Range::spanning(begin, u), continuation.clone());
-            return self.stand(&self.section.clone(), &course);
-        }
         let heading = self.at.ball_rate.normalized().ok_or(WalkEnd::Stands)?;
         let line = Curve::Line(Line::new(self.at.ball - heading * u, heading));
         let range = Range::spanning(u, self.direction.on(u, self.length));
         // The share of the length of the edge at the smaller end of the course: 0 and 1 at the ends of the edge.
         let gone = |end: f64| self.direction.way(end, u) / self.length;
         let share = match self.direction {
-            WalkDirection::Up => 1.0 + gone(self.edge.1.hi()),
-            WalkDirection::Down => -1.0 - gone(self.edge.1.lo()),
+            WalkDirection::Up => 1.0 + gone(self.edge.hi()),
+            WalkDirection::Down => -1.0 - gone(self.edge.lo()),
         };
         let section = BlendSection::restricted(&self.section, share, share + 1.0);
-        self.stand(&section, &(line, range, None))
-    }
-
-    /// Take the cross section the walk has come to across `course`, an end of whose range is the station.
-    ///
-    /// # Errors
-    /// [`WalkEnd::NoSection`] where none stands there.
-    fn stand(
-        &mut self,
-        section: &Arc<BlendSection>,
-        course: &(Curve, Range, Option<Arc<dyn Continuation>>),
-    ) -> Result<(), WalkEnd> {
-        let start = (self.at.u, self.places);
-        let (build, at) = Self::solved(&self.supports, section, course, start)
+        let (build, at) = Self::solved(&self.supports, &section, &(line, range), (u, self.places))
             .map_err(|_| WalkEnd::NoSection(SolveError::NotConverged))?;
         self.build = build;
         self.at = at;
@@ -681,6 +708,7 @@ impl SectionWalk {
         self.move_to(&at);
         self.places[side] = place;
         self.supports[side] = support;
+        self.laid = false;
         self.stride = self.section.max_size();
         Ok(())
     }

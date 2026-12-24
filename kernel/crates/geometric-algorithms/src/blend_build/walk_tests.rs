@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use pm_geometry::test_support::blend_fixtures::{box_edge_as_data, box_parts, circular, rim_parts};
+use pm_geometry::test_support::blend_fixtures::{box_parts, circular, rim_parts};
 use pm_geometry::{
-    BlendSection, BlendSupport, Cone, Continuation, Curve, CurveEval, Cylinder, DomainLimit, EdgeChord, Frame, Law,
-    Line, NormalSide, PCurveEval, Plane, Sample, Surface, SurfaceEval,
+    BlendSection, BlendSupport, BlendSurfaceError, Cone, Curve, CurveEval, Cylinder, EdgeChord, Frame, Law, Line,
+    NormalSide, PCurveEval, Plane, Sample, Surface, SurfaceEval,
 };
 use pm_numerics::{LINEAR_RESOLUTION, Range, Vec2, Vec3, part_bounds, sqrt};
 
@@ -57,7 +57,7 @@ fn on_the_box(section: Arc<BlendSection>, r: f64, (at, direction): (f64, WalkDir
     SectionWalk::new(
         inside([&front, &top]),
         &section,
-        (edge, Range::new(0.0, 5.0), None),
+        (&edge, Range::new(0.0, 5.0)),
         direction,
         seeds,
     )
@@ -111,7 +111,7 @@ fn a_ball_rolls_around_a_rim_over_more_than_a_turn_and_its_contacts_stay_on_both
     let mut walk = SectionWalk::new(
         inside([&mantle, &top]),
         &circular(Law::Constant(r)),
-        (rim, Range::new(0.0, end), None),
+        (&rim, Range::new(0.0, end)),
         WalkDirection::Up,
         seeds,
     )
@@ -176,7 +176,7 @@ fn a_ball_that_turns_back_before_the_tip_of_a_cone_is_followed_around() {
     let mut walk = SectionWalk::new(
         inside([&cone, &plane]),
         &circular(Law::Constant(r)),
-        (edge, Range::new(0.0, along), None),
+        (&edge, Range::new(0.0, along)),
         WalkDirection::Up,
         seeds,
     );
@@ -233,27 +233,22 @@ fn a_size_that_changes_along_the_edge_changes_on_beyond_it_until_it_is_gone() {
 }
 
 #[test]
-fn a_chord_measured_from_its_edge_is_walked_along_what_continues_the_edge() {
+fn a_chord_measured_from_its_edge_goes_on_between_two_planes_with_the_same_lengths() {
     let lengths = [1.0, 2.0];
     let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths)));
-    let (front, top, edge, beyond) = box_edge_as_data((-4.0, 14.0));
+    let (front, top, edge) = box_parts();
     let on_faces = |x: f64| [Vec3::new(x, 0.0, 10.0 - lengths[0]), Vec3::new(x, lengths[1], 10.0)];
-    for (end, direction, limit, reach) in [
-        (10.0, WalkDirection::Up, 20.0, 14.0),
-        (0.0, WalkDirection::Down, -20.0, -4.0),
-    ] {
-        let continuation: Arc<dyn Continuation> = beyond.clone();
+    for (end, direction, limit) in [(5.0, WalkDirection::Up, 25.0), (0.0, WalkDirection::Down, -20.0)] {
         let mut walk = SectionWalk::new(
             inside([&front, &top]),
             &section,
-            (edge.clone(), Range::new(0.0, 10.0), Some(continuation)),
+            (&edge, Range::new(0.0, 5.0)),
             direction,
             places([&front, &top], on_faces(end)),
         )
         .expect("a chord on both faces");
         let (steps, stopped) = walked(&mut walk, limit);
-        assert_eq!(stopped, Some(WalkEnd::EdgeEnds(DomainLimit::Singular)));
-        assert_eq!(walk.station(), reach);
+        assert_eq!(stopped, None);
         for (step, u) in looked_at(&steps) {
             let [left, right] = on_faces(u);
             assert!(step.contact_point(0, u).coincides(left, MATCH));
@@ -263,6 +258,49 @@ fn a_chord_measured_from_its_edge_is_walked_along_what_continues_the_edge() {
             assert!(chord.curve.eval(chord.range.middle()).coincides(middle, MATCH));
         }
     }
+}
+
+#[test]
+fn a_chord_with_its_centre_beyond_a_support_goes_on_as_any_other() {
+    // Two faces that meet at 45°, the lengths 4 and 1 along them: the normal at the far contact point meets the other
+    // one behind the second face.
+    let slope = pm_numerics::sin_cos(std::f64::consts::FRAC_PI_4);
+    let (floor, ramp) = (Vec3::Y, Vec3::new(0.0, slope.1, slope.0));
+    let plane =
+        |along: Vec3, out: Vec3| Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, out, along).expect("a frame")));
+    // The material lies between both, above the floor and below the ramp.
+    let (left, right) = (plane(floor, -Vec3::Z), plane(ramp, Vec3::X.cross(ramp)));
+    let contacts = |x: f64| [Vec3::X * x + floor * 4.0, Vec3::X * x + ramp];
+    let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    let mut walk = SectionWalk::new(
+        inside([&left, &right]),
+        &Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([4.0, 1.0]))),
+        (&edge, Range::new(0.0, 5.0)),
+        WalkDirection::Up,
+        places([&left, &right], contacts(5.0)),
+    )
+    .expect("a chord on both faces");
+    let (steps, stopped) = walked(&mut walk, 50.0);
+    assert_eq!(stopped, None);
+    for (step, u) in looked_at(&steps) {
+        for (side, contact) in contacts(u).into_iter().enumerate() {
+            assert!(step.contact_point(side, u).coincides(contact, MATCH));
+        }
+    }
+}
+
+#[test]
+fn no_chord_goes_on_from_an_edge_whose_supports_go_over_into_each_other() {
+    let flat = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    let walk = SectionWalk::new(
+        inside([&flat, &flat]),
+        &Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 1.0]))),
+        (&edge, Range::new(0.0, 5.0)),
+        WalkDirection::Up,
+        places([&flat, &flat], [Vec3::new(5.0, -1.0, 0.0), Vec3::new(5.0, 1.0, 0.0)]),
+    );
+    assert!(matches!(walk.err(), Some(BlendSurfaceError::NoSection(_))));
 }
 
 #[test]

@@ -1320,6 +1320,12 @@ impl Coded for BlendError {
             BlendError::NoCap(_) => {
                 data.segment("NoCap");
             }
+            BlendError::WallBeyondEnd(..) => {
+                data.segment("WallBeyondEnd");
+            }
+            BlendError::UntoldEnd(_) => {
+                data.segment("UntoldEnd");
+            }
             BlendError::CornerFailed(_) => {
                 data.segment("CornerFailed");
             }

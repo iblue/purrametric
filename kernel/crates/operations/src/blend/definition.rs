@@ -2306,6 +2306,17 @@ pub(super) fn smooth_for_ball(edge: EdgeRef<'_>, t: f64, radius: f64) -> bool {
     })
 }
 
+/// Whether the two faces of `edge` go on into each other at t but for a crease of at most `angle`, in radians: by its
+/// stored flag, or where they open there by no more.
+///
+/// # Cost
+/// That of [`smooth_for_ball`].
+pub(super) fn opens_within(edge: EdgeRef<'_>, t: f64, angle: f64) -> bool {
+    smooth_across(edge, t, |opening| {
+        compare_with_tolerance(opening, angle, ANGULAR_RESOLUTION) != Comparison::Greater
+    })
+}
+
 /// The largest angle at which an edge goes on and a crease lies across a chain for [`ends_in_a_crease`], in radians: 30
 /// degrees. A rectangle swept along a line and an arc tangent to it creases by up to 17 degrees at a twist of 90 degrees
 /// (measured on a part of 59 by 24 mm with a radius of 62 mm), and the balls of the blends reach over the crease from

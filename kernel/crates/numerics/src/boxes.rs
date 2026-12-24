@@ -621,6 +621,34 @@ impl Box3 {
         .length()
     }
 
+    /// The distance of `p` from the farthest point of the box, one of its corners: an upper bound of the distance of `p`
+    /// from anything inside the box.
+    ///
+    /// # Preconditions
+    /// The box is not empty.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Box3, Vec3};
+    ///
+    /// let b = Box3::from_points([Vec3::new(-3.0, 0.0, 0.0), Vec3::new(0.0, 4.0, 12.0)]);
+    /// // The farthest corner is (−3, 4, 12), neither the least nor the largest one.
+    /// assert_eq!(b.farthest_from(Vec3::ZERO), 13.0);
+    /// ```
+    pub fn farthest_from(&self, p: Vec3) -> f64 {
+        assert!(!self.is_empty(), "the empty box has no farthest point");
+        let far = |lo: f64, x: f64, hi: f64| (x - lo).abs().max((x - hi).abs());
+        Vec3::new(
+            far(self.min.x, p.x, self.max.x),
+            far(self.min.y, p.y, self.max.y),
+            far(self.min.z, p.z, self.max.z),
+        )
+        .length()
+    }
+
     /// The distance between the boxes: 0 where they share a point, otherwise that between their nearest points, a
     /// lower bound of the distance between any two points of them.
     ///
@@ -1090,6 +1118,16 @@ mod tests {
         );
         assert_eq!(a.distance_to(Vec3::new(1.0, 1.0, 1.0)), 0.0);
         assert_eq!(a.distance_to(Vec3::new(5.0, 1.0, 6.0)), 5.0);
+        // From a point the farthest corner is the one on the other side in every coordinate, also from inside the box.
+        for p in [
+            Vec3::new(1.0, 1.0, 1.0),
+            Vec3::new(5.0, 1.0, 6.0),
+            Vec3::new(-4.0, 7.0, 0.5),
+        ] {
+            let far = a.corners().map(|c| c.dist(p)).into_iter().fold(0.0, f64::max);
+            assert_eq!(a.farthest_from(p), far);
+            assert!(a.distance_to(p) < a.farthest_from(p));
+        }
     }
 
     #[test]
