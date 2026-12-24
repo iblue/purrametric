@@ -2776,38 +2776,6 @@ impl Surface {
         }
         let (left_surface, right_surface) = (left.surface(), right.surface());
         let no_section = Ok(Err(BlendSurfaceError::NoSection(SectionStop::limit(t0))));
-        if let Some(chord) = section.edge_chord() {
-            if near.is_some() {
-                return Err(NotFolded::ChordOnACurve);
-            }
-            let tangent = edge.derivative(t0).normalized().ok_or(NotFolded::EdgeWithoutTangent)?;
-            let cross = cut.edge_chord(chord, tangent);
-            Trace::step(Module::Geometry, "fold.symmetry", || {
-                (
-                    format!(
-                        "{:?}, both supports keep their shape: {left_surface}, {right_surface}; {chord:?} of the edge",
-                        cut.symmetry
-                    ),
-                    vec![drawn_curve("blended-edge", edge, t0, t1)],
-                )
-            });
-            Trace::step(Module::Geometry, "fold.section", || {
-                let (plane, near_edge) = (&cut.plane, cut.plane.coordinates(cut.e_point));
-                let supports = cut.supports.map(|(support, _)| support);
-                let mut values = plane.drawn(supports, [None, None], &[], None, chord.lever(), None, near_edge);
-                if let Some(cross) = &cross {
-                    let feet: Vec<Vec3> = cross.feet.iter().map(|&q| plane.point(q)).collect();
-                    values.push(Tagged::value("contact.point", TracedPoints::new(feet.clone())));
-                    values.push(Tagged::value("chord", TracedPolyline::new(feet)));
-                }
-                ("the contact points measured from the edge".to_string(), values)
-            });
-            let Some(cross) = cross else {
-                return no_section;
-            };
-            let supports = [left_surface, right_surface];
-            return Ok(Surface::fold_chord(&cross, supports, cut.e_point, t0, t1));
-        }
         // The ball of a width is the ball of the radius solved in the plane of the cross section, the same along the
         // whole edge, since the motion keeps the supports.
         let resolved;
@@ -2824,30 +2792,55 @@ impl Surface {
             }
             BlendSection::Ball { .. } | BlendSection::Chamfer(..) | BlendSection::EdgeChord(_) => section,
         };
-        let distances = section
-            .constant_offsets()
-            .expect("the courses of the section are constant and its ball has a radius");
-        // A circle has one radius: both distances are it.
+        // A circle has one radius: both distances from the centre are it.
         let ball = section.constant_size();
         if ball.is_none() && near.is_some() {
             return Err(NotFolded::ChordOnACurve);
         }
-        let size = larger_exact(
-            distances[0],
-            distances[1],
-            "stored sizes of the cross section, the larger of which is its lever; a tie changes nothing",
-        );
         let symmetry = cut.symmetry;
         Trace::step(Module::Geometry, "fold.symmetry", || {
-            let shape = match ball {
-                Some(radius) => format!("r = {radius}"),
-                None => format!("offsets {}, {}", distances[0], distances[1]),
+            let shape = match (ball, section.constant_offsets()) {
+                (Some(radius), _) => format!("r = {radius}"),
+                (None, Some([left, right])) => format!("offsets {left}, {right}"),
+                (None, None) => format!("{section:?}"),
             };
             (
                 format!("{symmetry:?}, both supports keep their shape: {left_surface}, {right_surface}; {shape}"),
                 vec![drawn_curve("blended-edge", edge, t0, t1)],
             )
         });
+        if let Some(chord) = section.edge_chord() {
+            let tangent = edge.derivative(t0).normalized().ok_or(NotFolded::EdgeWithoutTangent)?;
+            let cross = cut.edge_chord(chord, tangent);
+            Trace::step(Module::Geometry, "fold.chord", || {
+                let (plane, near_edge) = (&cut.plane, cut.plane.coordinates(cut.e_point));
+                let supports = cut.supports.map(|(support, _)| support);
+                let mut values = plane.drawn(supports, [None, None], &[], None, chord.lever(), None, near_edge);
+                if let Some(cross) = &cross {
+                    let feet: Vec<Vec3> = cross.feet.iter().map(|&q| plane.point(q)).collect();
+                    values.push(Tagged::value("contact.point", TracedPoints::new(feet.clone())));
+                    values.push(Tagged::value("chord", TracedPolyline::new(feet)));
+                }
+                let text = match &cross {
+                    Some(_) => "a contact point on each support, measured from the edge",
+                    None => "a support without its contact point",
+                };
+                (text.to_string(), values)
+            });
+            let Some(cross) = cross else {
+                return no_section;
+            };
+            let supports = [left_surface, right_surface];
+            return Ok(Surface::fold_chord(&cross, supports, cut.e_point, t0, t1));
+        }
+        let distances = section
+            .constant_offsets()
+            .expect("the courses of the section are constant and its ball has a radius");
+        let size = larger_exact(
+            distances[0],
+            distances[1],
+            "stored sizes of the cross section, the larger of which is its lever; a tie changes nothing",
+        );
         let (e_point, plane) = (cut.e_point, &cut.plane);
         let [(sl, _), (sr, _)] = cut.supports;
         let e2 = plane.coordinates(e_point);
@@ -3707,9 +3700,14 @@ impl Blended {
                 CrossShape::Chord { middle, .. } => *middle,
             };
             let normal = self.surface.normal(s.x, s.y);
+            let outward = if self.measured_from_edge() {
+                "towards the edge"
+            } else {
+                "away from the centre"
+            };
             (
                 format!(
-                    "normal {normal:?}, away from the centre {:?}: reversed {}",
+                    "normal {normal:?}, {outward} {:?}: reversed {}",
                     self.shoulder, self.normal_reversed
                 ),
                 vec![
