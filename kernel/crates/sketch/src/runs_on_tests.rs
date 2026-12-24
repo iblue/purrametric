@@ -7,6 +7,7 @@ use std::sync::Arc;
 use pm_geometry::{Circle, CubicEnds, Curve, CurveEval, Frame};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
+use pm_trace::{Span, Trace, TraceItem, TraceLevel};
 
 use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
@@ -14,6 +15,7 @@ use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef};
 use crate::entity::{
     ArcEntity, ControlPointSplineEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity,
 };
+use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::runs_on::{Among, Turning};
 use crate::sketch::{Sketch, SketchSpace};
@@ -414,6 +416,39 @@ fn a_fold_that_the_dimensions_ask_for_is_taken() {
         .with_derived(&[taken(SketchSpace::Planar, Edge::Line, &half)], &Nowhere)
         .expect("solves");
     assert!(position(&moved, &c[1][0]).dist(Vec3::X * 10.0) < ALIKE);
+}
+
+#[test]
+fn a_start_in_which_the_constraints_contradict_each_other_is_not_solved_from() {
+    // A line on from the edge and one across it, both with a length, and the far end held where only the edge as drawn
+    // puts it.
+    let length = |a, b, value| dimension(V::PointPointDistance { a, b, value });
+    let edits = [
+        at(10.0, 0.0),
+        line(joint(), created(1, 0)),
+        condition(tangent(edge(), created(2, 0))),
+        length(joint(), created(1, 0), 10.0),
+        at(10.0, 5.0),
+        line(created(1, 0), created(5, 0)),
+        condition(G::Perpendicular {
+            line_a: created(2, 0),
+            line_b: created(6, 0),
+        }),
+        length(created(1, 0), created(5, 0), 5.0),
+        condition(G::Fix { point: created(5, 0) }),
+    ];
+    let (s, _) = drawn(SketchSpace::Planar, Edge::Line, edits.to_vec());
+    for degrees in [40.0_f64, 130.0] {
+        let motion = Transform::from_rotation(Vec3::Z, degrees.to_radians());
+        let derived = [taken(SketchSpace::Planar, Edge::Line, &motion)];
+        let solve = || s.with_derived(&derived, &Nowhere);
+        let (moved, record) = Trace::record(TraceLevel::Steps, String::new(), || 0, solve);
+        let entries = record.expect("recorded").entries;
+        let is_solve = |item: &TraceItem| matches!(item, TraceItem::Begin(Span::SketchSolve));
+        let count = entries.iter().filter(|entry| is_solve(&entry.item)).count();
+        assert!(matches!(moved, Err(SketchError::Overconstrained(_))), "{degrees}°");
+        assert_eq!(count, 1, "{degrees}°");
+    }
 }
 
 #[test]

@@ -24,7 +24,7 @@ use pm_trace::{Module, Span, Trace};
 use crate::analysis::{conflicts, worst};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
-use crate::followed::followed;
+use crate::followed::{contradicts_itself, followed};
 use crate::id::{EntityId, SketchPointId};
 use crate::runs_on::{Among, Turning};
 use crate::sketch::Sketch;
@@ -73,7 +73,8 @@ pub enum DragPull {
 /// solution is followed from the stored state instead ([`followed`]). And where a curve leaves another one to another
 /// side than in `before`, or nothing was found, the solve starts again with what hangs there turned along, from one
 /// start after the other ([`Turning::ALL`], [`Sketch::turned`]), until no curve changes its side. The solution in which
-/// the fewest do is taken, of equal ones the first.
+/// the fewest do is taken, of equal ones the first. As long as nothing was found, a start is left out where the
+/// constraints contradict each other there ([`contradicts_itself`]).
 ///
 /// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
 /// resolution is still solved.
@@ -86,7 +87,8 @@ pub enum DragPull {
 /// # Cost
 /// Per step of Gauss-Newton one evaluation of the system per shrinking and O(m²·n + m³); where the solution has to be
 /// followed, the cost of [`followed`] more; for a failure with [`Diagnosis::Conflicts`] one QR decomposition more.
-/// Without a drag the cost of [`Sketch::hinges`], and where a curve changed its side all of it once more per start.
+/// Without a drag the cost of [`Sketch::hinges`], and where a curve changed its side all of it once more per start; of a
+/// start that is left out, that of [`contradicts_itself`] alone.
 pub(crate) fn solve(
     sketch: &Sketch,
     before: &Sketch,
@@ -113,8 +115,13 @@ pub(crate) fn solve(
     let mut fewest = first.as_ref().map_or(usize::MAX, |_| flips);
     let mut best = first;
     for turning in Turning::ALL {
-        let turned = sketch.turned(before, &hinges, turning);
-        let Some(Ok(second)) = turned.map(|turned| solve_from(&turned, before, drag, Diagnosis::Worst)) else {
+        let Some(turned) = sketch.turned(before, &hinges, turning) else {
+            continue;
+        };
+        if best.is_err() && is_hopeless(&turned, before) {
+            continue;
+        }
+        let Ok(second) = solve_from(&turned, before, drag, Diagnosis::Worst) else {
             continue;
         };
         let flips = flips_in(&second.sketch).unwrap_or(0);
@@ -126,6 +133,16 @@ pub(crate) fn solve(
         }
     }
     best
+}
+
+/// Whether the constraints of `sketch` contradict each other in its stored state ([`contradicts_itself`]), so that no
+/// solve finds a solution from there.
+///
+/// # Cost
+/// That of the system and of [`contradicts_itself`].
+fn is_hopeless(sketch: &Sketch, before: &Sketch) -> bool {
+    let system = System::with_pulled(sketch, before, &[]);
+    contradicts_itself(sketch, &system, &system.start())
 }
 
 /// Solves `sketch` from its stored state as [`solve`] says, without a second start for what changed its side.
