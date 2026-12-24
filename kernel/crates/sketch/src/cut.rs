@@ -988,9 +988,10 @@ impl Sketch {
                     return Some(first);
                 }
                 // At the common point of the two, where the solver formulates the relation: the piece that ends there.
-                // An end of the original that no piece has was trimmed away, and the relation goes with it; a point
-                // inside the original stays on the carrier, on whose first piece its constraint holds it.
-                let Some(p) = self.common_point(view.entity, other) else {
+                // Two curves that share both ends have it at the one that comes first in the relation. An end of the
+                // original that no piece has was trimmed away, and the relation goes with it; a point inside the
+                // original stays on the carrier, on whose first piece its constraint holds it.
+                let Some(p) = self.common_point(*curve_a, *curve_b) else {
                     return Some(first);
                 };
                 match view.pieces.iter().find(|(_, g)| g.ends_at(&p)) {

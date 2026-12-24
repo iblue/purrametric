@@ -13,7 +13,7 @@ use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as
 use crate::edit::{SketchEdit, SplitPlace};
 use crate::entity::{ConicEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
-use crate::id::{EntityId, SketchPointId};
+use crate::id::{EntityId, SketchObject, SketchPointId};
 use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec, Steps};
 use crate::shape::Shape;
 use crate::sketch::Sketch;
@@ -829,4 +829,56 @@ fn a_conic_that_comes_out_as_none_in_the_edit_that_draws_it_is_refused() {
     let (_, names) = s.edit(std::slice::from_ref(&draw)).expect("it is drawn");
     let refused = s.edit(&[draw, put]).err();
     assert_eq!(refused, Some(SketchError::Degenerate(names[0][0].clone())));
+}
+
+#[test]
+fn a_tangency_of_a_cut_conic_with_a_curve_between_its_ends_stays_at_the_end_it_is_at() {
+    let ends = [Vec2::ZERO, Vec2::new(60.0, 0.0)];
+    for (is_first, held) in [(true, ends[0]), (false, ends[1])] {
+        let mut s = empty();
+        let bow = conic(&mut s, ends[0], ends[1], Vec2::new(20.0, 50.0), 0.5);
+        let c = points(&s, bow);
+        // The arc runs back from the end of the conic to its start; the tangency is at the end that comes first in it.
+        let (through, center) = (point(&mut s, 30.0, -20.0), point(&mut s, 30.0, 12.5));
+        let back = arc(&mut s, center, c.end, through, c.start);
+        for corner in [c.start, c.end, c.apex] {
+            fix(&mut s, corner);
+        }
+        let (curve_a, curve_b) = if is_first { (bow, back) } else { (back, bow) };
+        let tangent = by_name(&s, Constraint::Geometric(G::Tangent { curve_a, curve_b }));
+        let before = s.edit(&[tangent]).expect("the arc turns").0;
+        let at = placed(&before, bow).shoulder;
+        let split = SketchEdit::Split {
+            entity: named(&before.entity(bow).name),
+            at: SplitPlace::Nearest(at),
+        };
+        let after = before.edit(&[split]).expect("the shoulder is no end").0;
+        let (_, relation) = after
+            .constraints()
+            .find(|(_, r)| {
+                matches!(r.constraint, Constraint::Geometric(G::Tangent { curve_a, curve_b })
+                    if [curve_a, curve_b].contains(&again(&before, back, &after)))
+            })
+            .expect("the tangency of the arc stays");
+        let Constraint::Geometric(G::Tangent { curve_a, curve_b }) = relation.constraint else {
+            unreachable!("found as a tangency")
+        };
+        let piece = if is_first { curve_a } else { curve_b };
+        let piece = placed(&after, piece);
+        assert!(
+            [piece.start, piece.end]
+                .iter()
+                .any(|p| (p.xy() - held).length() < SOLVED),
+            "the piece at {held:?}, not {piece:?}"
+        );
+        for (_, p) in before.points() {
+            if let Ok(SketchObject::Point(now)) = after.object(&p.name) {
+                assert!(
+                    after.point(now).position.dist(p.position) < 1e-6,
+                    "{} moved",
+                    p.name.to_text()
+                );
+            }
+        }
+    }
 }
