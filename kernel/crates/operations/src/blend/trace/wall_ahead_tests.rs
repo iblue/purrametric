@@ -427,20 +427,21 @@ fn hollow_of(world: &mut World, body: BodyId) -> BodyId {
 #[test]
 fn a_concave_blend_ends_where_the_convex_one_between_the_same_faces_does() {
     // In the hollow of a body the ball rolls on the same Faces as around it, in the air instead of the material.
-    let two_faces = |world: &mut World| falling_ridge(world, 0.5, [0.5, 0.0]).0;
-    let long_ledge = |world: &mut World| overhang(world, 10.0).0;
-    let short_ledge = |world: &mut World| overhang(world, 2.0).0;
-    let bodies: [(&dyn Fn(&mut World) -> BodyId, bool); 3] =
-        [(&two_faces, true), (&long_ledge, false), (&short_ledge, true)];
-    for (i, (made, ends)) in bodies.into_iter().enumerate() {
-        let mut world = World::new();
-        let body = made(&mut world);
-        let hollow = hollow_of(&mut world, body);
-        let edge = edge_to_end(&world, hollow);
+    let assert_ends = |world: &mut World, body: BodyId, ends: bool| {
+        let hollow = hollow_of(world, body);
+        let edge = edge_to_end(world, hollow);
         for section in &sections() {
-            let wall = wall_at(&world, (hollow, edge), section, END);
-            assert_eq!(wall.is_some(), ends, "body {i}, {section:?}: {wall:?}");
+            let wall = wall_at(world, (hollow, edge), section, END);
+            assert_eq!(wall.is_some(), ends, "{section:?}: {wall:?}");
         }
+    };
+    let mut world = World::new();
+    let (ridge, _) = falling_ridge(&mut world, 0.5, [0.5, 0.0]);
+    assert_ends(&mut world, ridge, true);
+    for (length, ends) in [(10.0, false), (2.0, true)] {
+        let mut world = World::new();
+        let (ledge, _) = overhang(&mut world, length);
+        assert_ends(&mut world, ledge, ends);
     }
 }
 
