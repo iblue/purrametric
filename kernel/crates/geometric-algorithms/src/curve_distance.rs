@@ -770,7 +770,7 @@ impl PreparedCurve {
     }
 
     /// True if span `i` of a NURBS curve is proven at once to hold no place within `distance` of `point`
-    /// ([`SquaredDistance::is_beyond`]), which its box, wider than the curve, did not show.
+    /// ([`pm_geometry::SquaredDistance::is_beyond`]), which its box, wider than the curve, did not show.
     ///
     /// # Cost
     /// On the first ask of a span its squared distance ([`Nearness::of`]); then O(degree).
