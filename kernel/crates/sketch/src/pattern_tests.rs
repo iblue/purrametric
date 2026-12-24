@@ -982,6 +982,46 @@ fn what_hangs_on_the_corner_of_an_instance_stays_when_the_corner_of_the_seed_is_
 }
 
 #[test]
+fn what_hangs_on_the_corner_of_an_instance_of_an_instance_stays_and_goes_with_it() {
+    let mut s = empty();
+    let [far, corner, up, beside] = [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0), (1.0, 60.0)].map(|(x, y)| point(&mut s, x, y));
+    let seeds = [line(&mut s, far, corner), line(&mut s, corner, up)];
+    let (s, _) = repeated(&s, &seeds, row(10.0, 3));
+    // A column of the second instance, whose third instance has a dimension on its corner.
+    let second = seeds.map(|seed| instance(&s, seed, (2, 1)).expect("the second"));
+    let column = PatternSpec::Circular {
+        center: named(&s.point(beside).name),
+        count: 4,
+        turn: None,
+    };
+    let (s, _) = repeated(&s, &second, column);
+    let there = instance(&s, second[0], (3, 1)).expect("the third of the second");
+    let sharp = s.entity(there).geometry.line().end;
+    let between = s.entity(second[0]).geometry.line().end;
+    let length = s.point(sharp).position.dist(s.point(beside).position);
+    let held = dimension(V::PointPointDistance {
+        a: named(&s.point(beside).name),
+        b: named(&s.point(sharp).name),
+        value: length,
+    });
+    let (s, names) = s.edit(&[held]).expect("the dimension holds");
+    let round = SketchEdit::Fillet {
+        corner: named(&s.point(corner).name),
+        radius: 1.0,
+    };
+    let after = edited(&s, round);
+    assert_eq!(freedom(&after), freedom(&s));
+    assert!(after.has_point(sharp) && after.has_point(between));
+    assert!(after.constraint_id(&names[0][0]).is_ok());
+    let opened = |s: &Sketch| Sketch::from_content(sketch_name(), ground(), s.content()).expect("opens");
+    assert_eq!(opened(&after).content(), after.content());
+    // Without the dimension neither the corner there nor the one it is an image of is left.
+    let without = after.remove_constraint(&names[0][0]).expect("removes");
+    assert!(!without.has_point(sharp) && !without.has_point(between));
+    assert_eq!(opened(&without).content(), without.content());
+}
+
+#[test]
 fn a_refused_edit_of_an_instance_names_the_instance_and_no_piece_of_it() {
     let mut s = empty();
     let [far, corner, center, mid, end] =
