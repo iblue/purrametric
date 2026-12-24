@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A slot rises by 0.3 along x through a block up to its top, with a round r = 4 at the foot of its wall. The upper Edge of the wall gets a chamfer of 4 on the top at 60°, whose other contact point lies 6.93 down the wall. Towards the end of the Edge the round comes up to the top and leaves the wall no height: no chamfer has this size there, and the round built again after it must not make it longer."
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 105875.63862094369
+area = 17733.699558174925
+centroid = [12.539085452186479, -1.3577211716356172, -15.761725635655944]

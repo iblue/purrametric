@@ -2265,7 +2265,7 @@ export const en = {
   'error.Operation.Blend.UnresolvedSection': 'Could not determine the cross section along {o0}.',
   'error.Operation.Blend.Overflow':
     'The round or chamfer along {o0} runs over the edge {o1}, which cannot be kept. Choose another overflow or a smaller size.',
-  'error.Operation.Blend.CannotExtend': 'A surface would have to grow beyond its end. Choose a smaller size.',
+  'error.Operation.Blend.CannotExtend': 'A surface would have to grow beyond its end. A smaller size may help.',
   'error.Operation.Blend.NoCap': 'The round or chamfer cannot be closed at {o0}.',
   'error.Operation.Blend.CornerFailed': 'The corner at {o0} could not be built.',
   'error.Operation.Blend.IntersectionFailed': 'An intersection of the round or chamfer failed.',
