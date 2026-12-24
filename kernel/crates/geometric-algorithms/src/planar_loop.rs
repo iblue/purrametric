@@ -348,8 +348,9 @@ impl<'a> PlanarLoop<'a> {
         let left = normal.cross(along);
         let mut sum = 0;
         for piece in self.pieces {
+            let range = (piece.t0, piece.t1);
             let x = ray
-                .intersect_curve(piece.curve, 0.0, reach, piece.t0, piece.t1, LINEAR_RESOLUTION)
+                .intersect_curve_in_plane(piece.curve, (0.0, reach), range, LINEAR_RESOLUTION, normal)
                 .ok()?;
             if !x.overlaps.is_empty() {
                 return None;
@@ -419,7 +420,7 @@ mod tests {
     use std::f64::consts::{PI, TAU};
     use std::sync::Arc;
 
-    use pm_geometry::{Circle, Ellipse, Frame, Line2, PCurve, Plane, Surface, SurfaceCurve};
+    use pm_geometry::{Circle, Ellipse, Frame, KnotVector, Line2, Nurbs, PCurve, Plane, Surface, SurfaceCurve};
     use pm_numerics::Vec2;
 
     use super::*;
@@ -472,6 +473,38 @@ mod tests {
             corners: &corners,
         };
         assert!((ring.signed_area(Vec3::Z, 1e-9).expect("closed forms") + 16.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_ray_just_below_the_top_of_a_curve_crosses_it_twice() {
+        // A skew arch closed by its chord, whose top lies between two of the values at which the curve is sampled.
+        let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("knots of one span"));
+        let points = [(0.0, 0.0), (4.0, 8.0), (10.0, 2.0)].map(|(x, y)| Vec3::new(x, y, 1.0));
+        for weight in [0.4, 1.0, 2.5] {
+            let arch = Nurbs::new(knots.clone(), points.to_vec(), vec![1.0, weight, 1.0]).expect("a curve");
+            let arch = Curve::Nurbs(Arc::new(arch));
+            let (chord, length) = line(points[0], points[2]);
+            let pieces = [(&chord, length, false), (&arch, 1.0, true)].map(|(curve, t1, reversed)| PlanarPiece {
+                curve,
+                t0: 0.0,
+                t1,
+                reversed,
+            });
+            let ring = PlanarLoop {
+                pieces: &pieces,
+                corners: &[points[0], points[2]],
+            };
+            let places = (0..=1000).map(|i| arch.eval(f64::from(i) / 1000.0));
+            let top = places.max_by(|a, b| a.y.total_cmp(&b.y)).expect("places");
+            for below in [1.0, 0.1, 0.01, 1e-3] {
+                let winding = |x: f64| ring.winding(Vec3::new(x, top.y - below, 1.0), Vec3::X, Vec3::Z, 30.0);
+                assert_eq!(
+                    (winding(-5.0), winding(top.x)),
+                    (Some(0), Some(1)),
+                    "{weight}, {below} below"
+                );
+            }
+        }
     }
 
     #[test]
