@@ -169,6 +169,23 @@ impl Sketch {
         both.iter().any(|leaving| leaving.is_end).then_some(both)
     }
 
+    /// The joint as `before`, which has its curves, has it: at the same point; where that was made since, at the point
+    /// it stands in the place of, which is the same end of the same curves there. None if they had no such point.
+    fn joint_before(&self, joint: Joint, before: &Sketch) -> Option<Joint> {
+        if before.try_point(joint.point).is_some() {
+            return Some(joint);
+        }
+        let [a, b] = joint.curves;
+        let point = before.common_point(a, b)?;
+        let ends_on = |sketch: &Sketch, point: SketchPointId| {
+            joint.curves.map(|curve| {
+                let points = sketch.entity(curve).geometry.points();
+                points.into_iter().position(|p| p == point)
+            })
+        };
+        (ends_on(before, point) == ends_on(self, joint.point)).then_some(Joint { point, ..joint })
+    }
+
     /// Whether the entity is in `before` as it is here, with its points at the same places.
     fn is_where_it_was(&self, entity: EntityId, before: &Sketch) -> bool {
         let geometry = &self.entity(entity).geometry;
@@ -207,7 +224,8 @@ impl Sketch {
                 return None;
             }
             let joint = self.joint(constraint)?;
-            let (now, was) = (self.leavings(joint), before.leavings(joint)?);
+            let now = self.leavings(joint);
+            let was = before.leavings(self.joint_before(joint, before)?)?;
             let side_of = |leavings: [Leaving; 2]| joint.side(leavings.map(|leaving| leaving.along));
             let was_side = side_of(was);
             let had_side = match was_side {

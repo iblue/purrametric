@@ -240,9 +240,10 @@ impl<'a> Start<'a> {
         mut pivot: Option<SketchPointId>,
         mut motion: Transform,
     ) -> (EntityId, Option<SketchPointId>, Transform) {
-        while let (Some((of, was)), Some((_, now))) =
-            (self.before.motion_of_image(curve), self.laid.motion_of_image(curve))
-        {
+        while let (Some((of, was)), Some((_, now))) = (
+            self.before.motion_of_image(curve, self.before),
+            self.laid.motion_of_image(curve, self.before),
+        ) {
             let [image, original] = [curve, of].map(|e| self.sketch.entity(e).geometry.points());
             let place = pivot.and_then(|pivot| image.iter().position(|&p| p == pivot));
             pivot = place.and_then(|i| original.get(i).copied());
@@ -264,7 +265,7 @@ impl<'a> Start<'a> {
             }
             for (point, _) in self.sketch.points() {
                 if self.follows_carried(point) {
-                    self.laid.place_images([point]);
+                    self.laid.place_images([point], self.before);
                     if self
                         .sketch
                         .original_of_image(point)

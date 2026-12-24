@@ -156,3 +156,64 @@ pub enum SketchError {
     /// The derivation is held: it has no sources to derive from again, so what it does cannot change. The derivation.
     Held(Name),
 }
+
+impl SketchError {
+    /// The same failure with every object it names as `f` names it.
+    ///
+    /// # Cost
+    /// One call of `f` per name.
+    pub(crate) fn map_names(self, f: impl Fn(Name) -> Name) -> SketchError {
+        use SketchError as E;
+        let all = |names: Vec<Name>| names.into_iter().map(&f).collect();
+        match self {
+            E::Overconstrained(names) => E::Overconstrained(all(names)),
+            E::ArcDiameterTooSmall(name) => E::ArcDiameterTooSmall(f(name)),
+            E::NotConverged(name) => E::NotConverged(name.map(f)),
+            E::Unknown(name) => E::Unknown(f(name)),
+            E::WrongEntityKind(name) => E::WrongEntityKind(f(name)),
+            E::Degenerate(name) => E::Degenerate(f(name)),
+            E::WrongQuantity { dimension, found } => E::WrongQuantity {
+                dimension: f(dimension),
+                found,
+            },
+            E::NotOnEntity { point, entity } => E::NotOnEntity {
+                point: f(point),
+                entity: f(entity),
+            },
+            E::NoIntersection(name) => E::NoIntersection(f(name)),
+            E::IntersectionFailed { a, b } => E::IntersectionFailed { a: f(a), b: f(b) },
+            E::Crowded(names) => E::Crowded(all(names)),
+            E::BelowMinimumSize(names) => E::BelowMinimumSize(all(names)),
+            E::NotAChain(names) => E::NotAChain(all(names)),
+            E::Derived(name) => E::Derived(f(name)),
+            E::NotOffsettable(name) => E::NotOffsettable(f(name)),
+            E::WallTooThick(name) => E::WallTooThick(f(name)),
+            E::WallCornerOpen(names) => E::WallCornerOpen(all(names)),
+            E::WallReverses(names) => E::WallReverses(all(names)),
+            E::PlanarOnly(name) => E::PlanarOnly(name.map(f)),
+            E::SpatialOnly(name) => E::SpatialOnly(f(name)),
+            E::Lost(names) => E::Lost(all(names)),
+            E::KnotMultiplicity(name) => E::KnotMultiplicity(f(name)),
+            E::DegreeLimit(name) => E::DegreeLimit(f(name)),
+            E::NotCubic(name) => E::NotCubic(f(name)),
+            E::NoOtherTurn(name) => E::NoOtherTurn(f(name)),
+            E::OverlapsItself(name) => E::OverlapsItself(f(name)),
+            E::LeavesFaces(name) => E::LeavesFaces(f(name)),
+            E::NotOnFaces(name) => E::NotOnFaces(f(name)),
+            E::NoImage(name) => E::NoImage(f(name)),
+            E::SourceOutside(name) => E::SourceOutside(f(name)),
+            E::AlreadyMirrored(name) => E::AlreadyMirrored(f(name)),
+            E::NotRepeatable(name) => E::NotRepeatable(f(name)),
+            E::PatternOfItself(name) => E::PatternOfItself(f(name)),
+            E::FollowsSeed(name) => E::FollowsSeed(f(name)),
+            E::StepOfPattern(name) => E::StepOfPattern(f(name)),
+            E::Held(name) => E::Held(f(name)),
+            E::OutOfRange(_)
+            | E::NoShape
+            | E::PolygonSides { .. }
+            | E::Origin
+            | E::InstanceCount { .. }
+            | E::SkipSeed => self,
+        }
+    }
+}

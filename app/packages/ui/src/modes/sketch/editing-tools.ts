@@ -16,6 +16,7 @@ import {
 } from './dimensions';
 import { offTurn } from './flat';
 import { patternMadeOf } from './pattern-draft';
+import { isSource } from './picks';
 import {
   canBeCutBack,
   curveEnds,
@@ -309,7 +310,7 @@ function pickTool(
     preview: () => NO_PREVIEW,
     anchor: () => null,
     marksSnap: () => false,
-    prefers: (_, lookup) => changeable(takes, lookup),
+    prefers: (_, { lookup }) => changeable(takes, lookup),
   };
 }
 
@@ -319,6 +320,11 @@ function changeable(takes: (geometry: ViewGeometry) => boolean, lookup: SketchLo
     const geometry = lookup.entity(curve)?.geometry;
     return geometry !== undefined && takes(geometry) && !isFixed(curve, lookup);
   };
+}
+
+/** The curves of `takes` and every point of the sketch, for a tool to which a click on a point says something else. */
+function pointsAnd(takes: (curve: NameId) => boolean, lookup: SketchLookup): (object: NameId) => boolean {
+  return (object) => lookup.point(object) !== null || takes(object);
 }
 
 /** Trims the entity under the pointer: the kernel removes the piece between its intersections nearest the click. */
@@ -331,13 +337,16 @@ export const TRIM_TOOL = pickTool(
 /**
  * Inserts a point into the spline under the pointer (through points or by control points), at the point of its curve
  * nearest the click: the kernel gives a spline through points a fit point there and one by control points a control
- * point more, and the curve stays.
+ * point more, and the curve stays. A click on a point of the sketch inserts none beside it.
  */
-export const INSERT_SPLINE_POINT_TOOL = pickTool('insertSplinePoint', isSpline, (entity, position) => ({
-  type: 'insertSplinePoint',
-  entity,
-  position,
-}));
+export const INSERT_SPLINE_POINT_TOOL: SketchTool<null> = {
+  ...pickTool('insertSplinePoint', isSpline, (entity, position) => ({
+    type: 'insertSplinePoint',
+    entity,
+    position,
+  })),
+  prefers: (_, { lookup }) => pointsAnd(changeable(isSpline, lookup), lookup),
+};
 
 /** How many pieces a split creates; the new point between them is the next object it creates. */
 const SPLIT_PIECES = 2;
@@ -394,7 +403,8 @@ export const SPLIT_TOOL: SketchTool<SplitState> = {
   preview: () => NO_PREVIEW,
   anchor: () => null,
   marksSnap: ({ splits }) => splits,
-  prefers: (_, lookup) => changeable(hasTwoEnds, lookup),
+  // At a point it splits what the point lies on, and at an end nothing.
+  prefers: (_, { lookup }) => pointsAnd(changeable(hasTwoEnds, lookup), lookup),
 };
 
 /** The batch that rounds the corner `point` with the radius of the context. */
@@ -436,7 +446,7 @@ export const FILLET_TOOL: SketchTool<FilletState> = {
   preview: () => NO_PREVIEW,
   anchor: () => null,
   marksSnap: ({ pointed }) => pointed !== null,
-  prefers: ({ pointed }, lookup) => cornersToCut(pointed, lookup, canBeCutBack),
+  prefers: ({ pointed }, { lookup }) => cornersToCut(pointed, lookup, canBeCutBack),
   revised: () => ({ pointed: null }),
 };
 
@@ -561,8 +571,15 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
   preview: ({ picked }) => (picked ? { ...NO_PREVIEW, picked: [picked.entity, picked.end] } : NO_PREVIEW),
   anchor: () => null,
   marksSnap: () => false,
-  // The curve to extend to may be any.
-  prefers: ({ picked }, lookup) => (picked === null ? changeable(isExtendable, lookup) : null),
+  prefers: ({ picked }, { lookup }) => {
+    if (picked !== null) {
+      // The curve to extend to may be any. The end itself lies on it in the preview.
+      return (name) => name === picked.end || isSource(name, lookup);
+    }
+    const extendable = changeable(isExtendable, lookup);
+    // A point several curves end at names none of them: there the curve under the pointer does.
+    return (name) => extendable(name) || pickedEnd({ kind: 'point', name, turn: 0 }, lookup, isExtendable) !== null;
+  },
   revised: (state, lookup) =>
     state.picked && lookup.entity(state.picked.entity) && lookup.point(state.picked.end) ? state : NO_END,
 };

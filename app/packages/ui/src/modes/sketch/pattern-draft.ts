@@ -23,8 +23,8 @@ import {
   sameInstance,
 } from '../../features/pattern-instances';
 import type { InstanceMark } from './painter';
-import { centerAt, centerUnder, imageSources, lineUnder, type PickedCenter } from './picks';
-import type { Seen, SketchLookup } from './sketch-model';
+import { centerAt, centerUnder, imageSources, isLine, isSource, lineUnder, type PickedCenter } from './picks';
+import { type Seen, type SketchLookup, stepsOf } from './sketch-model';
 import type { ToolInput } from './tools';
 
 /** The two kinds of patterns, each with a tool of its own: along one or two directions, or about a point. */
@@ -376,14 +376,6 @@ export function instanceMarks(
 }
 
 /**
- * The entities that are the steps of a pattern: a construction line per direction, or the construction arc of its turn.
- */
-function stepsOf({ layout }: Revived<SketchPatternView>): readonly NameId[] {
-  const steps = layout.type === 'linear' ? [layout.first.step, layout.second?.step] : [layout.turn];
-  return steps.flatMap((step) => (step ? [step.entity] : []));
-}
-
-/**
  * The pattern an entity is an instance of, or a step of; none for one it repeats, which is drawn by the user, and for
  * one of no pattern.
  *
@@ -429,6 +421,8 @@ export interface PatternField extends ListedField<PatternDraft> {
    * The draft with what lies under the pointer picked, or taken out if the field holds it; none if it takes none of it.
    */
   pick(draft: PatternDraft, input: ToolInput, lookup: SketchLookup): PatternDraft | null;
+  /** Whether a click means the curve `name`, also where an axis of the origin is drawn on it; none if not given. */
+  readonly takes?: (name: NameId, lookup: SketchLookup) => boolean;
 }
 
 /** The field of the entities to repeat. */
@@ -439,6 +433,7 @@ const SEEDS: PatternField = {
   items: ({ seeds }) => seeds.map((name) => ({ kind: 'name', name })),
   remove: (draft, item) =>
     item.kind === 'name' ? changedPattern(draft, { seeds: draft.seeds.filter((name) => name !== item.name) }) : draft,
+  takes: isSource,
   pick(draft, { hit }, lookup) {
     const [picked] = imageSources(hit?.kind === 'curve' || hit?.kind === 'point' ? [hit.name] : [], lookup);
     if (picked === undefined) {
@@ -490,6 +485,7 @@ function directionField(slot: PatternSlot, kept: boolean): PatternField {
       return along ? [{ kind: 'name', name: along.name }] : [];
     },
     remove: (draft) => withDirection(draft, slot, { along: null }),
+    takes: isLine,
     pick(draft, { hit }, lookup) {
       const line = lineUnder(hit, lookup);
       if (line === null) {

@@ -3,6 +3,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
+use pm_naming::Name;
 use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Vec3, atan2, sin_cos, sqrt};
 
 use crate::chamfer::{CHAMFER_CREATES, ChamferSize};
@@ -11,10 +12,11 @@ use crate::edit::SketchEdit;
 use crate::entity::{EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
+use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::test_support::{
-    arc, assert_rows_match_quotients, build, condition, created, dimensioned_rectangle, empty, ground, line, named,
-    point, sketch_name,
+    arc, assert_rows_match_quotients, build, condition, constrain, created, dimensioned_rectangle, empty, entity_id,
+    ground, line, named, point, position, rectangle, sketch_name,
 };
 
 /// A corner at (0, 0) of a line of the length 10 along x and one of the length 12 at the angle `opening` from it.
@@ -185,6 +187,29 @@ fn the_sharp_corner_stays_with_its_dimensions_and_the_distances_are_edited() {
         free.analysis().degrees_of_freedom,
         after.analysis().degrees_of_freedom + 1
     );
+}
+
+#[test]
+fn a_chamfer_that_leaves_next_to_nothing_of_a_side_keeps_the_freedom_of_the_sketch() {
+    // A corner of a horizontal line of 20 and a vertical one of 30 that ends on the origin, chamfered so that less and
+    // less is left of the vertical one: the sharp corner lies on its extension with a lever of up to 30,000.
+    let mut s = empty();
+    let (end, corner) = (point(&mut s, 20.0, 30.0), point(&mut s, 0.0, 30.0));
+    let origin = s.origin();
+    let (level, upright) = (line(&mut s, end, corner), line(&mut s, corner, origin));
+    constrain(&mut s, Constraint::Geometric(G::HorizontalLine { line: level }));
+    constrain(&mut s, Constraint::Geometric(G::VerticalLine { line: upright }));
+    let (s, _) = s.edit(&[]).expect("the sketch solves as it is drawn");
+    let freedom = s.analysis().degrees_of_freedom;
+    assert_eq!(freedom, 2, "the length of each line");
+    for left in [3.0, 0.3, 0.06, 0.01, 0.001] {
+        let size = ChamferSize::Distances {
+            first: 6.0,
+            second: 30.0 - left,
+        };
+        let (after, _) = chamfered(&s, corner, level, size);
+        assert_eq!(after.analysis().degrees_of_freedom, freedom, "{left} mm are left");
+    }
 }
 
 #[test]
@@ -375,5 +400,217 @@ fn equal_distances_hold_between_any_points_and_their_rows_match_difference_quoti
         assert_rows_match_quotients(&s);
         let dragged = s.drag(&names[3][0], Vec3::new(4.0, 9.0, 0.0)).expect("drags");
         assert!(near(between(&dragged, p[1], p[2]), between(&dragged, p[1], p[3])));
+    }
+}
+
+/// Every point of `before` with its name and place, which `after` must still have there.
+fn assert_unmoved(before: &Sketch, after: &Sketch) {
+    for (_, p) in before.points() {
+        let now = position(after, &p.name);
+        assert!(
+            now.coincides(p.position, CONSTRAINT_RESOLUTION),
+            "{:?}: {now:?}",
+            p.name
+        );
+    }
+}
+
+/// The two ways to cut a corner.
+fn cuts(corner: &Name, first: &Name) -> [SketchEdit; 2] {
+    let corner = named(corner);
+    [
+        SketchEdit::Fillet {
+            corner: corner.clone(),
+            radius: 1.0,
+        },
+        SketchEdit::Chamfer {
+            corner,
+            first: named(first),
+            size: ChamferSize::Equal { distance: 1.0 },
+        },
+    ]
+}
+
+/// The sketch after each of the two cuts of the corner, with nothing that was there moved.
+fn cut_unmoved(s: &Sketch, corner: &Name, first: &Name) -> [Sketch; 2] {
+    cuts(corner, first).map(|cut| {
+        let (after, _) = s.edit(&[cut]).expect("the corner is cut");
+        assert_unmoved(s, &after);
+        after
+    })
+}
+
+#[test]
+fn the_corners_of_a_polygon_are_cut_one_after_the_other_and_it_stays_as_it_is() {
+    let (s, created) = build(&[
+        SketchEdit::AddPoint {
+            position: Vec3::new(1.0, 2.0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(4.0, 6.0, 0.0),
+        },
+        SketchEdit::AddShape {
+            shape: Shape::Polygon {
+                center: created(0, 0),
+                corner: created(1, 0),
+                sides: 6,
+            },
+            construction: false,
+        },
+    ]);
+    // The sides share their ends in turn; the corner a side starts at is the first one's end after another turn.
+    let sides: Vec<Name> = created[2]
+        .iter()
+        .filter(|name| {
+            s.entity_id(name)
+                .is_ok_and(|e| matches!(s.entity(e).geometry, EntityGeometry::Line(_)))
+        })
+        .cloned()
+        .collect();
+    assert_eq!(sides.len(), 6);
+    let corner_of = |side: &Name| {
+        s.point(s.entity(entity_id(&s, side)).geometry.line().start)
+            .name
+            .clone()
+    };
+    for way in 0..2 {
+        let mut now = s.clone();
+        for side in &sides {
+            let [round, straight] = cut_unmoved(&now, &corner_of(side), side);
+            now = if way == 0 { round } else { straight };
+        }
+        assert_eq!(now.analysis().degrees_of_freedom, s.analysis().degrees_of_freedom);
+        assert_eq!(now.regions().expect("regions").len(), 1);
+    }
+}
+
+#[test]
+fn an_equal_length_and_a_middle_stay_those_of_the_sharp_segment() {
+    // A square by an equal length, with a point in the middle of its lower side, and an arc at its upper right corner
+    // with a point in its middle and an opening angle.
+    let mut edits = rectangle(1.0, 2.0, 11.0, 12.0);
+    let (bottom, right) = (created(4, 0), created(5, 0));
+    let first = edits.len();
+    edits.extend([
+        condition(G::EqualLength {
+            line_a: bottom.clone(),
+            line_b: right,
+        }),
+        SketchEdit::AddPoint {
+            position: Vec3::new(6.0, 2.0, 0.0),
+        },
+        condition(G::Midpoint {
+            point: created(first + 1, 0),
+            curve: bottom,
+        }),
+    ]);
+    let (s, names) = build(&edits);
+    let (equal, middle) = (&names[first][0], &names[first + 2][0]);
+    let free = s.analysis().degrees_of_freedom;
+    for corner in [0, 1] {
+        for after in cut_unmoved(&s, &names[corner][0], &names[4][0]) {
+            assert_eq!(after.analysis().degrees_of_freedom, free);
+            // The relations are there under their names and still hold: the square stays one when a corner is dragged.
+            for name in [equal, middle] {
+                let c = after.constraint_id(name).expect("the relation");
+                assert!(matches!(
+                    after.constraint(c).constraint,
+                    Constraint::Geometric(G::EqualDistance { .. })
+                ));
+            }
+            let dragged = after
+                .drag(&names[2][0], Vec3::new(15.0, 13.0, 0.0))
+                .expect("the corner follows");
+            let [a, b, c] = [0, 1, 2].map(|k: usize| position(&dragged, &names[k][0]));
+            assert!(near(a.dist(b), b.dist(c)), "{} and {}", a.dist(b), b.dist(c));
+            assert!(near(a.dist(b), 2.0 * a.dist(position(&dragged, &names[first + 1][0]))));
+        }
+    }
+}
+
+#[test]
+fn a_point_in_the_middle_of_an_arc_stays_when_its_end_is_rounded_and_its_opening_angle_goes() {
+    let mut s = empty();
+    let half = 5.0 * sqrt(0.5);
+    let [far, center, start, mid, end, held] = [
+        (1.0, -9.0),
+        (1.0, 1.0),
+        (6.0, 1.0),
+        (1.0 + half, 1.0 + half),
+        (1.0, 6.0),
+        (1.0 + half, 1.0 + half),
+    ]
+    .map(|(x, y)| point(&mut s, x, y));
+    let bow = arc(&mut s, center, start, mid, end);
+    let side = line(&mut s, end, far);
+    let middle = constrain(
+        &mut s,
+        Constraint::Geometric(G::Midpoint {
+            point: held,
+            curve: bow,
+        }),
+    );
+    let angle = constrain(
+        &mut s,
+        Constraint::Value(V::ArcAngle {
+            arc: bow,
+            value: FRAC_PI_2,
+        }),
+    );
+    let names = [middle, angle].map(|c| s.constraint(c).name.clone());
+    let (s, _) = s.edit(&[]).expect("solves");
+    let [round, _] = cuts(&s.point(end).name, &s.entity(side).name);
+    let (after, _) = s.edit(&[round]).expect("the corner is rounded");
+    // The middle of the arc itself is its own and moves with it.
+    for p in [far, center, start, end, held] {
+        let (before, now) = (s.point(p).position, after.point(p).position);
+        assert!(now.coincides(before, CONSTRAINT_RESOLUTION), "{before:?} and {now:?}");
+    }
+    assert!(after.constraint_id(&names[0]).is_ok());
+    assert!(after.constraint_id(&names[1]).is_err());
+}
+
+#[test]
+fn the_diagonals_of_a_rectangle_about_its_centre_stay_at_its_sharp_corners() {
+    let (s, names) = build(&[
+        SketchEdit::AddPoint {
+            position: Vec3::new(4.0, 3.0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(14.0, 9.0, 0.0),
+        },
+        SketchEdit::AddShape {
+            shape: Shape::CenterRectangle {
+                center: created(0, 0),
+                corner: created(1, 0),
+            },
+            construction: false,
+        },
+    ]);
+    let sides: Vec<Name> = names[2]
+        .iter()
+        .filter(|name| s.entity_id(name).is_ok_and(|e| !s.entity(e).construction))
+        .cloned()
+        .collect();
+    assert_eq!(sides.len(), 4);
+    for way in 0..2 {
+        let mut now = s.clone();
+        for side in &sides {
+            let start = s.entity(entity_id(&s, side)).geometry.line().start;
+            let [round, straight] = cut_unmoved(&now, &s.point(start).name, side);
+            now = if way == 0 { round } else { straight };
+        }
+        assert_eq!(now.analysis().degrees_of_freedom, s.analysis().degrees_of_freedom);
+        assert_eq!(now.regions().expect("regions").len(), 1);
+        // The rectangle still lies about its centre.
+        let dragged = now
+            .drag(&names[1][0], Vec3::new(17.0, 11.0, 0.0))
+            .expect("the corner follows");
+        let ends = |side: &Name| {
+            let l = s.entity(entity_id(&s, side)).geometry.line();
+            [l.start, l.end].map(|p| position(&dragged, &s.point(p).name))
+        };
+        let middle = (ends(&sides[0])[0] + ends(&sides[2])[0]) * 0.5;
+        assert!(middle.coincides(position(&dragged, &names[0][0]), CONSTRAINT_RESOLUTION));
     }
 }
