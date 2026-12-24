@@ -554,7 +554,8 @@ fn the_rim_of_a_cone_in_two_pieces_is_whole_from_one_notch_around_to_it() {
         let out = (there - Vec3::new(scene.start[0], scene.start[1], there.z))
             .normalized()
             .expect("off the axis");
-        // A notch along the axes reaches from its angle farther to the one side than to the other, by less than its half.
+        // A notch along the axes reaches from its angle farther to the one side than to the other, by less than its
+        // half.
         let near = NOTCH / scene.start[2];
         let is_opposite = |angle: &f64| out.dist(Vec3::new(-cos(*angle), -sin(*angle), 0.0)) < near;
         assert!(

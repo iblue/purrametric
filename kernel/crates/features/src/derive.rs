@@ -1062,8 +1062,8 @@ impl State {
     /// What a derivation yields for the sketch `sketch` from the objects `hits` now, as [`State::derived`]: for one the
     /// sketch has already with the wholes of the curves the sketch uses that are in several pieces now
     /// ([`Derived::wholes`]), and in a Surface Sketch with what the sketch has of the objects on the turn nearest to
-    /// where the sketch has it ([`Sketch::turned_sources`]). An offset, which is made of the pieces as they meet, has no
-    /// wholes.
+    /// where the sketch has it ([`Sketch::turned_sources`]). An offset, which is made of the pieces as they meet, has
+    /// no wholes.
     ///
     /// # Parameters
     /// - `kind`, `hits`: as for [`State::derived`].
@@ -1588,8 +1588,8 @@ impl State {
             .collect())
     }
 
-    /// Those of `hits`, the objects one source of a derivation is now, that a sketch takes: in a plane and in space all,
-    /// on Faces the ones that lie on them. An Edge that was cut in pieces together with its Face so goes on in the
+    /// Those of `hits`, the objects one source of a derivation is now, that a sketch takes: in a plane and in space
+    /// all, on Faces the ones that lie on them. An Edge that was cut in pieces together with its Face so goes on in the
     /// pieces at the Faces the sketch has. Where none lies on the Faces it is all of them, for the derivation to name
     /// what lies elsewhere ([`State::derived`]).
     ///
