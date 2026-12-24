@@ -42,6 +42,7 @@ use pm_features::{
     SketchFeature, SketchPlacement, SketchResult, SubdFeature, SubdMatch, TransformPlacement,
 };
 use pm_font::FontSource;
+use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve, Plane};
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -53,7 +54,7 @@ use pm_protocol::sketch::ConstraintSpec;
 use pm_sketch::{
     ArcEntity, CircleEntity, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces, ContentPoint,
     ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity,
-    FixedPlaneEntity, InterpolatingSplineEntity, LineEntity, PointEntity, PointPlace, Sketch, SketchContent,
+    FixedPlaneEntity, InterpolatingSplineEntity, KeptTurns, LineEntity, PointEntity, PointPlace, Sketch, SketchContent,
     SketchSpace, SurfacePlace, TextEntity, TurnCopy,
 };
 use pm_subd::{
@@ -604,6 +605,17 @@ struct PlaneMotionFile {
     shift: [f64; 2],
 }
 
+/// How the flat of a Surface Sketch goes around ([`Turns`]).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum TurnsFile {
+    /// By a translation, whose angle is 0 up to the rounding of its construction.
+    Beside(PlaneMotionFile),
+    /// By a rotation, whose angle is unrolled: the way around turns the flat by it, by more than half a revolution
+    /// where the turn is that wide.
+    About(PlaneMotionFile),
+}
+
 /// The ranges of carried parameters as the file writes them.
 fn ranges_file(parameters: &CarriedParameters) -> [Option<[f64; 2]>; 2] {
     parameters.ranges.map(|r| r.map(|r| [r.lo(), r.hi()]))
@@ -660,8 +672,11 @@ struct SketchFile {
     /// The derivations; missing in files written before sketches had them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     derivations: Vec<DerivationFile>,
-    /// R of a Surface Sketch, the motion by which its flat goes around; missing in every other sketch and where the
-    /// flat does not go around.
+    /// How the flat of a Surface Sketch goes around; missing in every other sketch and where the flat does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    turns: Option<TurnsFile>,
+    /// What files written before `turns` have in its place, and a sketch read from one until it is edited: the motion
+    /// by which the flat goes around, its angle the shorter way round ([`KeptTurns::Shorter`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     turn_motion: Option<PlaneMotionFile>,
     points: Vec<PointFile>,
@@ -1672,6 +1687,45 @@ fn kind_file(kind: EntityKind) -> KindFile {
     }
 }
 
+/// A motion of the plane with its angle, unrolled or not.
+fn motion_file(motion: Motion2, angle: f64) -> PlaneMotionFile {
+    PlaneMotionFile {
+        angle,
+        shift: motion.shift().into(),
+    }
+}
+
+/// How the flat of a Surface Sketch goes around as the file writes it; none where it does not, and where only the
+/// motion is known, which the file keeps as it is.
+fn turns_file(turns: &KeptTurns) -> Option<TurnsFile> {
+    match *turns {
+        KeptTurns::Known(Turns::Beside(motion)) => Some(TurnsFile::Beside(motion_file(motion, motion.angle()))),
+        KeptTurns::Known(Turns::About { motion, angle, .. }) => Some(TurnsFile::About(motion_file(motion, angle))),
+        KeptTurns::Known(Turns::None) | KeptTurns::Shorter(_) => None,
+    }
+}
+
+/// How the flat of the sketch named `name` goes around, as its file says.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a motion that is none, and for a rotation that does not rotate.
+fn kept_turns(file: &SketchFile, name: &Name) -> Result<KeptTurns, Refusal> {
+    let no_motion = || Refusal::BadRequest(format!("the sketch of {} goes around by no motion", name.to_text()));
+    let motion = |&PlaneMotionFile { angle, shift }: &PlaneMotionFile| {
+        let shift = Vec2::from(shift);
+        let is_motion = angle.is_finite() && shift.is_finite();
+        is_motion.then(|| Motion2::new(angle, shift)).ok_or_else(no_motion)
+    };
+    let turns = match (&file.turns, &file.turn_motion) {
+        (None, None) => Turns::None,
+        (Some(TurnsFile::Beside(by)), None) => Turns::Beside(motion(by)?),
+        (Some(TurnsFile::About(by)), None) => Turns::about(motion(by)?, by.angle).ok_or_else(no_motion)?,
+        (None, Some(by)) => return Ok(KeptTurns::Shorter(motion(by)?)),
+        (Some(_), Some(_)) => return Err(no_motion()),
+    };
+    Ok(KeptTurns::Known(turns))
+}
+
 /// The file form of the content of a sketch.
 fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
     let content = sketch.content();
@@ -1682,10 +1736,11 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
         },
         counters: counter_files(&content.counters),
         next_piece: content.next_piece,
-        turn_motion: content.faces.and_then(|f| f.turn_motion).map(|r| PlaneMotionFile {
-            angle: r.angle(),
-            shift: r.shift().into(),
-        }),
+        turns: content.faces.and_then(|f| turns_file(&f.turns)),
+        turn_motion: match content.faces.map(|f| f.turns) {
+            Some(KeptTurns::Shorter(r)) => Some(motion_file(r, r.angle())),
+            Some(KeptTurns::Known(_)) | None => None,
+        },
         derivations: content
             .derivations
             .iter()
@@ -2674,28 +2729,16 @@ impl<'f> NameReader<'f> {
         let mut counters = counters(&file.counters)?;
         let mut entities: Vec<ContentEntity> = entities;
         spline_handles(&name, &derivatives, &mut points, &mut entities, &mut counters)?;
-        let turn_motion = match &file.turn_motion {
-            None => None,
-            Some(_) if !on_faces => {
-                return Err(Refusal::BadRequest(format!(
-                    "the sketch of {} goes around Faces, but lies on none",
-                    name.to_text()
-                )));
-            }
-            Some(PlaneMotionFile { angle, shift }) => {
-                let shift = Vec2::from(*shift);
-                if !angle.is_finite() || !shift.is_finite() {
-                    return Err(Refusal::BadRequest(format!(
-                        "the sketch of {} goes around by no motion",
-                        name.to_text()
-                    )));
-                }
-                Some(Motion2::new(*angle, shift))
-            }
-        };
+        let turns = kept_turns(file, &name)?;
+        if !on_faces && turns != KeptTurns::Known(Turns::None) {
+            return Err(Refusal::BadRequest(format!(
+                "the sketch of {} goes around Faces, but lies on none",
+                name.to_text()
+            )));
+        }
         let content = SketchContent {
             space,
-            faces: on_faces.then_some(ContentFaces { turn_motion }),
+            faces: on_faces.then_some(ContentFaces { turns }),
             counters,
             next_piece: file.next_piece.max(FIRST_NUMBER),
             derivations,

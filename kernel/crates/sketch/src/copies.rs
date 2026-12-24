@@ -252,6 +252,34 @@ impl Sketch {
         !self.constraints_on_entity(e).is_empty() || !self.copies_of_entity(e).is_empty() || self.is_seed(e)
     }
 
+    /// Counts the turns of the copies the other way: a copy k turns on becomes one −k turns on, for an R that is the
+    /// inverse of the one before. Every copy stays where it is.
+    ///
+    /// # Cost
+    /// O(points + entities).
+    pub(crate) fn count_turns_the_other_way(&mut self) {
+        let points: Vec<_> = self.points().filter_map(|(id, p)| Some((id, p.copy?))).collect();
+        for (id, copy) in points {
+            self.set_point_copy(
+                id,
+                TurnCopy {
+                    turn: -copy.turn,
+                    ..copy
+                },
+            );
+        }
+        let entities: Vec<_> = self.entities().filter_map(|(id, e)| Some((id, e.copy?))).collect();
+        for (id, copy) in entities {
+            self.set_entity_copy(
+                id,
+                TurnCopy {
+                    turn: -copy.turn,
+                    ..copy
+                },
+            );
+        }
+    }
+
     /// Rᵗᵘʳⁿ, the motion of the turn `turn` of the sketch.
     ///
     /// # Errors

@@ -7,21 +7,23 @@
 //! the flat goes around), the place of every point, the point of a place carried from other Faces, and the metric in
 //! which it measures its lengths.
 //!
-//! **Carrying** ([`Sketch::laid_on`]): with p the position of a point and k its turn, q = R_old⁻ᵏ(p) is where it lay
-//! on the old main turn. Its place gives the point q′ on the new main turn; of q′, R_new(q′) and R_new⁻¹(q′) the one
-//! nearest q is taken, and R_newᵏ of it is the start value of the next solve. The main turn lies at the origin before
-//! and after the change, so q and its new counterpart lie close even where R changed much. A point without a place
+//! **Carrying** ([`Sketch::laid_on`]): the place of a point gives the point q of the new main turn, and the copy
+//! R_newᵏ(q) that lies as many turns from the origin as the point did ([`Turns::turn_nearest`]) is the start value of
+//! the next solve. Turns and not lengths say which copy that is: the origin is carried as well, so a point lies as many
+//! turns from it before and after the change, however much wider or narrower a turn became. A point without a place
 //! (beyond the reach of the old flat) or whose place has no point on the new Faces keeps its position, as in every
 //! planar sketch; so does every point of a derivation, which the derivation places anew. A copy of a point on another
 //! turn has no place of its own: it starts at its original moved by R_newᵏ.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::f64::consts::{PI, TAU};
 use std::fmt;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, Frame, PlaneMetric};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Motion2, Vec2, Vec3, compare_with_tolerance};
+use pm_numerics::{Motion2, Vec2, compare_exact};
 
 use crate::entity::TurnCopy;
 use crate::id::SketchPointId;
@@ -97,16 +99,67 @@ pub(crate) enum FacesMemory {
     Kept(Arc<KeptPlaces>),
 }
 
-/// The places of the points of a Surface Sketch and R, as its content kept them.
+/// The places of the points of a Surface Sketch and how its flat went around, as its content kept them.
 ///
 /// Invariant: every point with a place is a point of the user of the sketch. Established by
 /// [`Sketch::from_content`].
 #[derive(Debug)]
 pub(crate) struct KeptPlaces {
-    /// R of the Faces the places were taken on.
-    pub(crate) turn_motion: Option<Motion2>,
+    /// The turns of the Faces the places were taken on.
+    pub(crate) turns: KeptTurns,
     /// The place of every point that had one, by point.
     pub(crate) places: BTreeMap<SketchPointId, PointPlace>,
+}
+
+/// How the flat of a Surface Sketch went around at its last solve, as its content keeps it.
+///
+/// # Cost
+/// 80 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KeptTurns {
+    /// As the Faces gave it.
+    Known(Turns),
+    /// By this rotation R, kept without its unrolled angle and directed so that the shorter way round about its centre
+    /// sets out from the origin to +x. On Faces whose turn is wider than half a revolution, where the way around is the
+    /// longer one, that is the direction against the one in which the turns are counted. What a file from before the
+    /// angle was kept says.
+    Shorter(Motion2),
+}
+
+impl KeptTurns {
+    /// R as it was kept; none where the flat did not go around.
+    pub(crate) fn motion(&self) -> Option<Motion2> {
+        match self {
+            KeptTurns::Known(turns) => turns.motion(),
+            KeptTurns::Shorter(motion) => Some(*motion),
+        }
+    }
+
+    /// The turns as they are counted on Faces laid flat, with whether what was kept counts them the other way. Where
+    /// the angle was not kept, a turn was wider than half a revolution if one of `now` is, the turns of the Faces the
+    /// sketch is laid on next.
+    pub(crate) fn counted(&self, now: &Turns) -> (Turns, bool) {
+        let motion = match self {
+            KeptTurns::Known(turns) => return (*turns, false),
+            KeptTurns::Shorter(motion) => motion,
+        };
+        let shorter = motion.angle();
+        let is_wide = matches!(
+            now,
+            Turns::About { angle, .. }
+                if compare_exact(angle.abs(), PI, "the angle of a turn against half a revolution") == Ordering::Greater
+        );
+        // The way around the other side, run in the direction the turns are counted in.
+        let longer = match compare_exact(shorter, 0.0, "the sense of a rotation as it was kept") {
+            Ordering::Greater => TAU - shorter,
+            Ordering::Less | Ordering::Equal => -TAU - shorter,
+        };
+        let turns = match is_wide {
+            true => Turns::about(motion.inverse(), longer),
+            false => Turns::about(*motion, shorter),
+        };
+        (turns.unwrap_or(Turns::Beside(*motion)), is_wide)
+    }
 }
 
 impl Sketch {
@@ -141,7 +194,17 @@ impl Sketch {
     pub fn turn_motion(&self) -> Option<Motion2> {
         match self.faces_memory()? {
             FacesMemory::Laid(faces) => faces.turns().motion(),
-            FacesMemory::Kept(kept) => kept.turn_motion,
+            FacesMemory::Kept(kept) => kept.turns.motion(),
+        }
+    }
+
+    /// How the flat of a Surface Sketch went around at its last solve, as its content keeps it; that it does not in
+    /// every other sketch.
+    pub(crate) fn kept_turns(&self) -> KeptTurns {
+        match self.faces_memory() {
+            Some(FacesMemory::Laid(faces)) => KeptTurns::Known(faces.turns()),
+            Some(FacesMemory::Kept(kept)) => kept.turns,
+            None => KeptTurns::Known(Turns::None),
         }
     }
 
@@ -178,45 +241,30 @@ impl Sketch {
     /// Per point a [`FacesLaidFlat::place_of`] on the old Faces and a [`FacesLaidFlat::point_at`] on `faces`.
     pub fn laid_on(&self, frame: Frame, faces: Arc<dyn FacesLaidFlat>) -> Sketch {
         assert!(self.boundary().is_some(), "only a Surface Sketch is laid on Faces");
-        let old = self.turn_motion();
-        let new = faces.turns().motion();
-        let power = |motion: Option<Motion2>, k: i32| motion.map_or(Motion2::IDENTITY, |r| r.power(k));
+        let turns = faces.turns();
+        let (was, counts_the_other_way) = self.kept_turns().counted(&turns);
         let mut moved = Vec::new();
         for (id, point) in self.points() {
-            let Some(place) = self.place_of_point(id) else {
-                continue;
-            };
-            let Some(carried) = faces.point_at(&place.place) else {
-                continue;
-            };
-            let p = Vec2::new(point.position.x, point.position.y);
-            let q = power(old, -place.turn).apply(p);
-            let candidates = match new {
-                None => vec![carried],
-                Some(r) => vec![carried, r.apply(carried), r.inverse().apply(carried)],
-            };
-            let mut nearest = carried;
-            for candidate in candidates {
-                match compare_with_tolerance((candidate - q).length(), (nearest - q).length(), LINEAR_RESOLUTION) {
-                    Comparison::Less => nearest = candidate,
-                    // Halfway between two copies: the earlier, the carried point before its copies.
-                    Comparison::Within | Comparison::Greater => {}
-                }
+            let place = self.place_of_point(id);
+            if let Some(on_main_turn) = place.and_then(|place| faces.point_at(&place.place)) {
+                let turn = turns.turn_nearest(on_main_turn, was.coordinate(point.position.xy()));
+                moved.push((id, turns.power(turn).apply(on_main_turn).with_z(0.0)));
             }
-            let start = power(new, place.turn).apply(nearest);
-            moved.push((id, Vec3::new(start.x, start.y, 0.0)));
         }
         let mut sketch = self.with_frame(frame);
         for (id, position) in moved {
             sketch.set_position(id, position);
         }
-        if let Some(r) = new {
+        if counts_the_other_way {
+            sketch.count_turns_the_other_way();
+        }
+        if let Some(r) = turns.motion() {
             let copies: Vec<(SketchPointId, TurnCopy<SketchPointId>)> =
                 sketch.points().filter_map(|(id, p)| p.copy.map(|c| (id, c))).collect();
             for (id, copy) in copies {
                 let original = sketch.point(copy.of).position;
-                let start = r.power(copy.turn).apply(Vec2::new(original.x, original.y));
-                sketch.set_position(id, Vec3::new(start.x, start.y, 0.0));
+                let start = r.power(copy.turn).apply(original.xy());
+                sketch.set_position(id, start.with_z(0.0));
             }
         }
         let repeated: Vec<SketchPointId> = sketch

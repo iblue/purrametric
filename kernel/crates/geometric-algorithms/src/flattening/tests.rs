@@ -2978,3 +2978,73 @@ fn a_screw_flight_short_of_a_revolution_lies_flat_nearly_unstrained() {
     let helix = 0.9 * TAU * pm_numerics::sqrt(FLIGHT_RADII.1 * FLIGHT_RADII.1 + rise * rise);
     assert!((length / helix - 1.0).abs() < 1e-2, "{length} against {helix}");
 }
+
+#[test]
+fn a_way_around_sets_out_the_same_way_however_wide_a_turn_is() {
+    // Cones whose flats turn by less than half a revolution (2π · sin 0.52 ≈ 0.99π) and by more: one turn on is the
+    // same way around the cone, that in which its angle grows, which sets out to +x at the origin.
+    for alpha in [0.4, 0.52, 0.53, 0.6, 0.8] {
+        let flat = cone_halves(alpha, 0.5);
+        let turns = flat.turns();
+        assert!(matches!(turns, Turns::About { .. }), "α {alpha}: {turns:?}");
+        assert!(turns.coordinate(Vec2::new(0.1, 0.0)) > 0.0, "α {alpha}: {turns:?}");
+        let coordinate = |u: f64| turns.coordinate(flat.point(usize::from(u > PI), Vec2::new(u, 1.0)));
+        assert!(coordinate(1.0) > coordinate(0.5), "α {alpha}");
+    }
+}
+
+#[test]
+fn the_turns_of_a_motion_alone_are_those_of_the_flat() {
+    for alpha in [0.4, 0.6, 0.8] {
+        let turns = cone_halves(alpha, 0.5).turns();
+        let Turns::About { motion, angle, .. } = turns else {
+            panic!("turns about a point, got {turns:?}")
+        };
+        let restored = Turns::about(motion, angle).expect("a rotation");
+        for p in [Vec2::ZERO, Vec2::new(0.7, 0.2), Vec2::new(-1.5, 0.4)] {
+            assert!(
+                (restored.coordinate(p) - turns.coordinate(p)).abs() < 1e-9,
+                "α {alpha}: {p:?}"
+            );
+        }
+    }
+    assert_eq!(Turns::about(Motion2::translation(Vec2::X), 0.0), None);
+}
+
+#[test]
+fn the_nearest_turn_is_counted_in_turns_and_not_in_lengths() {
+    let beside = |width: f64| Turns::Beside(Motion2::translation(Vec2::new(width, 0.0)));
+    let about = |angle: f64| Turns::about(Motion2::rotation_about(Vec2::new(0.0, 9.0), angle), angle);
+    // A place a share of a turn from the origin goes on there whatever the width of the turn was and is.
+    let flats = [
+        beside(80.0),
+        beside(9.0),
+        about(0.5).expect("a rotation"),
+        about(2.9).expect("a rotation"),
+    ];
+    for was in &flats {
+        for is in &flats {
+            for share in [-0.45, -0.1, 0.0, 0.3, 0.49] {
+                let at = |turns: &Turns, share: f64| match turns {
+                    Turns::About { angle, .. } => Motion2::rotation_about(Vec2::new(0.0, 9.0), angle * share),
+                    _ => Motion2::translation(turns.power(1).shift() * share),
+                };
+                let coordinate = was.coordinate(at(was, share).apply(Vec2::ZERO));
+                for k in [-1, 0, 1] {
+                    let copy = share + f64::from(k);
+                    // Beyond half a revolution from the origin lies the cut.
+                    if matches!(is, Turns::About { angle, .. } if (angle * copy).abs() > PI) {
+                        continue;
+                    }
+                    let p = at(is, copy).apply(Vec2::ZERO);
+                    assert_eq!(
+                        is.turn_nearest(p, coordinate),
+                        -k,
+                        "{was:?} to {is:?}: {share}, copy {k}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(Turns::None.turn_nearest(Vec2::new(5.0, 1.0), 3.0), 0);
+}

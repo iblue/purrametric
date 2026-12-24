@@ -18,7 +18,7 @@ use crate::scene::{Model, Place, Scene, Source, round_corner, round_sketch};
 use crate::shape::{Shape, segment};
 
 /// The height of the origin of the sketches above the Top plane, in mm.
-const LEVEL: f64 = 4.0;
+pub const LEVEL: f64 = 4.0;
 
 /// The heights a slot through the column lies between: its bottom, and above every column.
 const SLOT: [f64; 2] = [7.0, 60.0];
@@ -37,8 +37,14 @@ const ALONG: f64 = 7.0;
 /// The angle between the axis and the side of the cone, in rad.
 const DRAFT: f64 = 0.3;
 
+/// The draft of the cone, which has its tip above.
+const NARROWING: Draft = Draft {
+    angle: DRAFT,
+    outward: false,
+};
+
 /// The Face a point lies on.
-fn face_at(state: &State, p: Vec3) -> Reference {
+pub fn face_at(state: &State, p: Vec3) -> Reference {
     let world = state.world();
     let is_on = |id| {
         let lanes = world.face(id).loops().flat_map(|l| l.lanes());
@@ -51,7 +57,7 @@ fn face_at(state: &State, p: Vec3) -> Reference {
 }
 
 /// The place on a column of the numbers `n` at an angle about its axis and a height.
-fn on_column(n: &[f64], angle: f64, height: f64) -> Vec3 {
+pub fn on_column(n: &[f64], angle: f64, height: f64) -> Vec3 {
     Vec3::new(n[0] + n[2] * cos(angle), n[1] + n[2] * sin(angle), height)
 }
 
@@ -187,7 +193,7 @@ fn slotted_column<const K: usize>() -> Scene {
 
 /// A cone upright on the Top plane, narrower on top; its numbers are the two coordinates of its axis, its radius below
 /// and its height.
-fn cone() -> Scene {
+pub fn cone() -> Scene {
     /// The radius at a height.
     fn radius(n: &[f64], height: f64) -> f64 {
         n[2] - height * tan(DRAFT)
@@ -228,7 +234,7 @@ fn cone() -> Scene {
             };
             let length = EndCondition::Blind(n[3]);
             let extrude = model.bench.extrude(&model.sketch, length, ToolOperation::NewBody);
-            drafted(&mut model.bench, &extrude, Some(DRAFT));
+            drafted(&mut model.bench, &extrude, Some(NARROWING));
             model.extrude = Some(extrude);
             model.bench.update().expect("a cone");
             model
@@ -258,13 +264,12 @@ fn cone() -> Scene {
     }
 }
 
-/// Gives an extrusion a draft that narrows it, or none.
-fn drafted(bench: &mut Bench, extrude: &Name, angle: Option<f64>) {
+/// Gives an extrusion a draft, or none.
+pub fn drafted(bench: &mut Bench, extrude: &Name, draft: Option<Draft>) {
     let at = bench.at(extrude);
     let Feature::Extrude(feature) = bench.part.features()[at].clone() else {
         panic!("an extrusion")
     };
-    let draft = angle.map(|angle| Draft { angle, outward: false });
     bench
         .part
         .replace(at, Feature::Extrude(feature.with_drafts(draft, None)));

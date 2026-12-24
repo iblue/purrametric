@@ -5,7 +5,10 @@
 //! A motion is stored as the cosine and sine of its angle and its shift, not as the angle, so that composing and
 //! inverting stay exact up to the rounding of a few products and the angle is only computed where it is asked for.
 
+use std::cmp::Ordering;
+
 use crate::boxes::Box2;
+use crate::compare::compare_exact;
 use crate::math::{atan2, sin_cos, sqrt};
 use crate::matrix3::Mat3;
 use crate::transform::Transform;
@@ -226,6 +229,37 @@ impl Motion2 {
         atan2(self.sin, self.cos)
     }
 
+    /// The point the motion keeps, the centre of its rotation: c with M(c) = c, from (I − Rot)·c = shift. The smaller
+    /// the angle, the farther off it lies and the less exactly the motion says where.
+    ///
+    /// # Returns
+    /// None for a motion that does not rotate at all.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Motion2, Vec2};
+    ///
+    /// let center = Vec2::new(3.0, -1.0);
+    /// let kept = Motion2::rotation_about(center, 0.5).fixed_point().expect("a rotation");
+    /// assert!(kept.coincides(center, 1e-14));
+    /// assert_eq!(Motion2::translation(Vec2::X).fixed_point(), None);
+    /// ```
+    pub fn fixed_point(&self) -> Option<Vec2> {
+        let (a, b) = (1.0 - self.cos, self.sin);
+        // (I − Rot) = [[a, b], [−b, a]]; its determinant a² + b² is 2 − 2 cos of the angle.
+        let det = a * a + b * b;
+        match compare_exact(det, 0.0, "the determinant of I − Rot, zero only for no rotation at all") {
+            Ordering::Greater => {
+                let s = self.shift;
+                Some(Vec2::new((a * s.x - b * s.y) / det, (b * s.x + a * s.y) / det))
+            }
+            Ordering::Less | Ordering::Equal => None,
+        }
+    }
+
     /// The motion as a rigid motion of space that keeps the plane z = 0: the rotation about the z axis by the angle of
     /// the motion, then its shift within the plane.
     ///
@@ -406,6 +440,18 @@ mod tests {
         assert!(m.apply(c).coincides(c, 1e-15));
         assert!(m.apply(c + Vec2::X).coincides(c + Vec2::Y, 1e-15));
         assert!((m.angle() - FRAC_PI_2).abs() < 1e-15);
+    }
+
+    #[test]
+    fn the_fixed_point_is_the_centre_of_every_rotation() {
+        for angle in [1e-4, 0.3, FRAC_PI_2, PI, -PI + 0.01, -0.2] {
+            let c = Vec2::new(2.0, -1.0);
+            let kept = Motion2::rotation_about(c, angle).fixed_point().expect("a rotation");
+            // The error of the shift, a few ulps, over the angle.
+            assert!(kept.coincides(c, 1e-14 / angle.abs()), "{angle}: {kept:?}");
+        }
+        assert_eq!(Motion2::IDENTITY.fixed_point(), None);
+        assert_eq!(Motion2::translation(Vec2::new(4.0, 1.0)).fixed_point(), None);
     }
 
     #[test]

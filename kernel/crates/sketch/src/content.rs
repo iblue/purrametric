@@ -11,7 +11,7 @@ use std::sync::Arc;
 use pm_expression::Expression;
 use pm_geometry::Frame;
 use pm_naming::{Name, NameCounters, Reference};
-use pm_numerics::{Motion2, Vec3};
+use pm_numerics::Vec3;
 
 use crate::analysis::analyze_stored;
 use crate::constraint::Constraint;
@@ -19,7 +19,7 @@ use crate::derivation::{Derivation, DerivationKind};
 use crate::entity::{EntityGeometry, TurnCopy};
 use crate::error::SketchError;
 use crate::pattern::{PatternLayout, Steps};
-use crate::place::{FacesMemory, KeptPlaces, PointPlace};
+use crate::place::{FacesMemory, KeptPlaces, KeptTurns, PointPlace};
 use crate::sketch::{Sketch, SketchSpace};
 
 /// A point of the content: its name and its solved position in the coordinates of the sketch.
@@ -43,8 +43,8 @@ pub struct ContentPoint {
 /// What the content of a Surface Sketch keeps of its Faces besides the places of its points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContentFaces {
-    /// R: the motion by which the flat goes around, none where it does not ([`Sketch::turn_motion`]).
-    pub turn_motion: Option<Motion2>,
+    /// How the flat goes around ([`Sketch::turns`]).
+    pub turns: KeptTurns,
 }
 
 /// An entity of the content, on the names of its points.
@@ -158,7 +158,7 @@ impl Sketch {
         SketchContent {
             space: self.space(),
             faces: self.faces_memory().map(|_| ContentFaces {
-                turn_motion: self.turn_motion(),
+                turns: self.kept_turns(),
             }),
             counters: self.counters().clone(),
             next_piece: self.next_piece(),
@@ -329,7 +329,7 @@ impl Sketch {
         let mut places = BTreeMap::new();
         // What the instances repeat is known once every object is there.
         let (mut repeated_points, mut repeated_entities) = (Vec::new(), Vec::new());
-        let turn_motion = content.faces.and_then(|f| f.turn_motion);
+        let turn_motion = content.faces.and_then(|f| f.turns.motion());
         for point in content.points {
             assert!(
                 point.place.is_none()
@@ -374,7 +374,7 @@ impl Sketch {
         }
         if let Some(faces) = content.faces {
             sketch.set_faces_memory(FacesMemory::Kept(Arc::new(KeptPlaces {
-                turn_motion: faces.turn_motion,
+                turns: faces.turns,
                 places,
             })));
         }

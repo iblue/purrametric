@@ -198,7 +198,7 @@ pub use pattern::{
     PatternDirection, PatternLayout, PatternPlace, PatternSpec, SketchPattern, Spacing, StepSpec, Steps,
 };
 pub use pieces::SketchPiece;
-pub use place::{FacesLaidFlat, PointPlace, SurfacePlace};
+pub use place::{FacesLaidFlat, KeptTurns, PointPlace, SurfacePlace};
 pub use profiles::SketchProfile;
 pub use regions::Region;
 pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};

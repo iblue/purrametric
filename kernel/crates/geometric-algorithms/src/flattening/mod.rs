@@ -271,6 +271,42 @@ pub enum Turns {
 }
 
 impl Turns {
+    /// The turns about the point a rotation keeps: those of a flat known by its R alone, e.g. from a file.
+    ///
+    /// # Parameters
+    /// - `motion`: R.
+    /// - `angle`: the angle of R, unrolled ([`Turns::About`]).
+    ///
+    /// # Returns
+    /// None for a motion that does not rotate, which turns about no point.
+    ///
+    /// # Preconditions
+    /// `angle` is an angle of `motion`: one of those that differ from [`Motion2::angle`] by whole revolutions.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::Turns;
+    /// use pm_numerics::{Motion2, Vec2};
+    ///
+    /// // Two thirds of a revolution about (0, 5), the origin straight below the centre.
+    /// let motion = Motion2::rotation_about(Vec2::new(0.0, 5.0), 4.0);
+    /// let turns = Turns::about(motion, 4.0).expect("a rotation");
+    /// assert!((turns.coordinate(Vec2::new(5.0, 5.0)) - std::f64::consts::FRAC_PI_2 / 4.0).abs() < 1e-12);
+    /// assert_eq!(Turns::about(Motion2::translation(Vec2::X), 0.0), None);
+    /// ```
+    pub fn about(motion: Motion2, angle: f64) -> Option<Turns> {
+        let center = motion.fixed_point()?;
+        Some(Turns::About {
+            motion,
+            center,
+            angle,
+            middle: atan2(-center.y, -center.x),
+        })
+    }
+
     /// R, none without a band.
     pub fn motion(&self) -> Option<Motion2> {
         match self {
@@ -338,6 +374,36 @@ impl Turns {
     /// O(1).
     pub fn turn_of(&self, p: Vec2) -> i32 {
         turn_of_coordinate(self.coordinate(p))
+    }
+
+    /// The turn k whose copy Rᵏ p of the point `p` lies nearest to the turn coordinate `coordinate`
+    /// ([`Turns::coordinate`]), so that what lies there goes on there when the flat is laid out anew: how far around a
+    /// place lies is counted in turns, since a length in the flat says it only for a turn of one width. Halfway between
+    /// two copies the one farther along R; 0 without R.
+    ///
+    /// # Parameters
+    /// - `p`: a point of the flat within the reach.
+    /// - `coordinate`: a turn coordinate of this flat, or of the one it replaces.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::Turns;
+    /// use pm_numerics::{Motion2, Vec2};
+    ///
+    /// let beside = |width: f64| Turns::Beside(Motion2::translation(Vec2::new(width, 0.0)));
+    /// // Just before the end of a turn 100 wide; on a turn 10 wide the same place comes out just after it.
+    /// let lay = beside(100.0).coordinate(Vec2::new(49.0, 0.0));
+    /// assert_eq!(beside(10.0).turn_nearest(Vec2::new(-4.9, 0.0), lay), 1);
+    /// assert_eq!(beside(10.0).turn_nearest(Vec2::new(4.9, 0.0), lay), 0);
+    /// ```
+    pub fn turn_nearest(&self, p: Vec2, coordinate: f64) -> i32 {
+        match self {
+            Turns::None => 0,
+            Turns::Beside(_) | Turns::About { .. } => turn_of_coordinate(coordinate - self.coordinate(p)),
+        }
     }
 
     /// The turn coordinate of `p` ([`Turns::coordinate`]), its angle about the centre of a rotation unrolled within

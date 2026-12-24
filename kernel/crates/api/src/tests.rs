@@ -4806,12 +4806,12 @@ fn a_surface_sketch_lies_on_the_mantle_refuses_a_sharp_face_and_survives_the_fil
             "{x} {y} {z} on the mantle"
         );
     }
-    // The file keeps the Faces, the place of the origin, the boundary, R and the place of every point of the user
-    // with its turn, and writes them again as it read them.
+    // The file keeps the Faces, the place of the origin, the boundary, how the flat goes around and the place of every
+    // point of the user with its turn, and writes them again as it read them.
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    for kept in ["\"turnMotion\"", "\"place\"", "\"turn\":1"] {
+    for kept in ["\"turns\":{\"beside\":", "\"place\"", "\"turn\":1"] {
         assert!(content.contains(kept), "{kept} in the file");
     }
     let mut fresh = Ui::new();
@@ -4867,6 +4867,34 @@ fn a_surface_sketch_lies_on_the_mantle_refuses_a_sharp_face_and_survives_the_fil
             panic!("a bad file, got {error:?}")
         };
         assert!(detail.contains("place"), "{detail}");
+    }
+    // A flat that goes around by a rotation that does not rotate, one that goes around by two motions, and a sketch in
+    // a plane that goes around, are bad files.
+    let straight = content.replacen("\"turns\":{\"beside\":", "\"turns\":{\"about\":", 1);
+    let twice = content.replacen(
+        "\"turns\":",
+        "\"turnMotion\":{\"angle\":0.0,\"shift\":[1.0,0.0]},\"turns\":",
+        1,
+    );
+    let around = content.replacen(
+        "\"points\":",
+        "\"turns\":{\"beside\":{\"angle\":0.0,\"shift\":[1.0,0.0]}},\"points\":",
+        1,
+    );
+    for bad in [straight, twice, around] {
+        assert_ne!(bad, content);
+        let mut probe = Ui::new();
+        probe.send(RequestBody::Hello {
+            version: PROTOCOL_VERSION,
+        });
+        let error = probe.refused(RequestBody::OpenPart {
+            content: bad,
+            quality: None,
+        });
+        let RequestError::BadRequest { detail } = &error else {
+            panic!("a bad file, got {error:?}")
+        };
+        assert!(detail.contains("goes around"), "{detail}");
     }
     assert_eq!(
         sketch_again

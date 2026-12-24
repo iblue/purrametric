@@ -3,13 +3,14 @@
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
+use pm_geometric_algorithms::Turns;
 use pm_geometry::Frame;
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Motion2, Vec2, Vec3};
 
 use crate::derivation::Derived;
 use crate::edit::SketchEdit;
 use crate::id::SketchPointId;
-use crate::place::{FacesLaidFlat, PointPlace};
+use crate::place::{FacesLaidFlat, KeptTurns, PointPlace};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{Mantle, sketch_name};
 
@@ -89,7 +90,7 @@ fn on_a_wider_mantle_a_point_keeps_its_angle_its_height_and_its_turn() {
 #[test]
 fn a_place_carried_onto_another_turn_comes_back_to_the_turn_where_it_lay() {
     // A point near the end of the main turn, and new Faces that put every carried place a turn on or back, as a seam
-    // that moved does: of the copies, the one nearest where the point lay is taken.
+    // that moved does: of the copies, the one as many turns from the origin as the point lay is taken.
     let (sketch, points) = on(Mantle::of(1.0), &[Vec2::new(PI - 0.1, 0.0)]);
     for moved in [-1, 1] {
         let faces = Arc::new(Mantle { radius: 1.0, moved });
@@ -162,5 +163,49 @@ fn the_sizes_of_the_places_and_the_sketch() {
             size_of::<Sketch>()
         ),
         (64, 72, 80, 24, 864)
+    );
+}
+
+#[test]
+fn a_point_stays_on_its_turn_however_much_wider_or_narrower_a_turn_becomes() {
+    for (from, to) in [(10.0, 10.0), (8.0, 14.0), (10.0, 4.0), (14.0, 0.5), (0.5, 60.0)] {
+        for angle in [-3.0, -1.5, 0.0, 1.5, 3.0, 3.3, -9.0] {
+            let (sketch, points) = on(Mantle::of(from), &[Vec2::new(from * angle, 1.0)]);
+            let laid = sketch.laid_on(Frame::WORLD, Mantle::of(to));
+            let now = at(&laid, points[0]);
+            assert!(
+                (now - Vec2::new(to * angle, 1.0)).length() < 1e-9,
+                "radius {from} to {to}: {angle} rad came to {} rad",
+                now.x / to
+            );
+        }
+    }
+}
+
+#[test]
+fn turns_kept_the_shorter_way_round_are_counted_the_other_way_where_a_turn_is_wider_than_half_a_revolution() {
+    // The flat of a cone about its tip at (0, 9), as its content was kept before the angle was: R directed so that the
+    // shorter way round sets out to +x.
+    let center = Vec2::new(0.0, 9.0);
+    let around = |angle: f64, share: f64| Motion2::rotation_about(center, angle * share).apply(Vec2::ZERO);
+    for angle in [2.0, 3.0, 4.0, 5.5] {
+        let is_wide = angle > PI;
+        let kept = Motion2::rotation_about(center, if is_wide { TAU - angle } else { angle });
+        let now = Turns::about(Motion2::rotation_about(center, angle), angle).expect("a rotation");
+        let (was, counts_the_other_way) = KeptTurns::Shorter(kept).counted(&now);
+        assert_eq!(counts_the_other_way, is_wide, "{angle}");
+        for share in [-0.4, 0.0, 0.3] {
+            assert!(
+                (was.coordinate(around(angle, share)) - share).abs() < 1e-12,
+                "{angle}: {share}"
+            );
+        }
+        // The angle kept, nothing is left to find out.
+        assert_eq!(KeptTurns::Known(now).counted(&Turns::None), (now, false));
+    }
+    let beside = Motion2::translation(Vec2::new(7.0, 0.0));
+    assert_eq!(
+        KeptTurns::Shorter(beside).counted(&Turns::Beside(beside)),
+        (Turns::Beside(beside), false)
     );
 }
