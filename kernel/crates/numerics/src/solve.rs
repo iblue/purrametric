@@ -9,7 +9,7 @@
 
 use pm_trace::{Counter, Trace};
 
-use crate::linalg::{Cholesky, Matrix, SINGULAR_PIVOT, Vector, max_abs};
+use crate::linalg::{Cholesky, Matrix, SINGULAR_PIVOT, SymmetricEnvelope, Vector, max_abs};
 use crate::{LowerBound, Range, UpperBound};
 
 /// How a solver failed.
@@ -1422,42 +1422,45 @@ impl<'w> DampedEquations<'w> {
     /// [`SolveError::Singular`] if J·W⁻¹·Jᵀ is zero.
     ///
     /// # Cost
-    /// O(m · (n + m · z) + m³) for m equations in n unknowns with z entries that are not zero each, the last term only
-    /// within the envelope of J·W⁻¹·Jᵀ ([`Matrix::cholesky`]); a matrix of m² entries and n numbers, freed at the end.
+    /// O(m · n) for the entries that are not zero, and for z of them per equation and the envelope of J·W⁻¹·Jᵀ (row a
+    /// from the first equation that shares an unknown with a) O(z) per entry of the envelope and its decomposition
+    /// ([`SymmetricEnvelope::cholesky_raised`]), at most O(m² · z + m³); the envelope and 2 n numbers, freed at the
+    /// end.
     fn new(j: &Matrix, inverse_weights: &'w [f64]) -> Result<DampedEquations<'w>, SolveError> {
         let (m, n) = (j.rows(), j.columns());
         let rows = SparseRows::of(j);
-        let mut gram = Matrix::zeros(m, m);
+        // Per unknown the first equation that holds it.
+        let mut first_with = vec![m; n];
+        let first: Vec<usize> = (0..m)
+            .map(|a| {
+                rows.row(a).fold(a, |first, (k, _)| {
+                    first_with[k] = first_with[k].min(a);
+                    first.min(first_with[k])
+                })
+            })
+            .collect();
+        let mut gram = SymmetricEnvelope::zeros(first);
         // Row a of J·W⁻¹, zero but at the entries of the row at hand.
         let mut weighted = vec![0.0; n];
         for a in 0..m {
             for (k, value) in rows.row(a) {
                 weighted[k] = value * inverse_weights[k];
             }
-            for b in 0..=a {
-                let s = rows.row(b).fold(0.0, |s, (k, value)| s + weighted[k] * value);
-                gram[(a, b)] = s;
-                gram[(b, a)] = s;
+            for b in gram.first(a)..=a {
+                gram.add(a, b, rows.row(b).fold(0.0, |s, (k, value)| s + weighted[k] * value));
             }
             for (k, _) in rows.row(a) {
                 weighted[k] = 0.0;
             }
         }
-        let lengths: Vec<f64> = (0..m).map(|a| f64::max(crate::sqrt(gram[(a, a)]), 1.0)).collect();
-        for a in 0..m {
-            for b in 0..m {
-                gram[(a, b)] /= lengths[a] * lengths[b];
-            }
-        }
-        let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram[(a, a)]));
-        for a in 0..m {
-            gram[(a, a)] += GN_DAMPING * largest;
-        }
+        let lengths: Vec<f64> = (0..m).map(|a| f64::max(crate::sqrt(gram.at(a, a)), 1.0)).collect();
+        gram.scale_down(&lengths);
+        let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram.at(a, a)));
         Ok(DampedEquations {
             rows,
             inverse_weights,
             lengths,
-            decomposed: gram.cholesky()?,
+            decomposed: gram.cholesky_raised(GN_DAMPING * largest)?,
         })
     }
 
