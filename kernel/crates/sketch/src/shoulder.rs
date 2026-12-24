@@ -195,6 +195,20 @@ impl Shoulders {
         self.shoulders.is_empty()
     }
 
+    /// Puts every shoulder in `y`, unknowns of the solve in which the points were moved from `start` each by itself,
+    /// back where it is in its triangle at `start`: it goes with the corners alone.
+    ///
+    /// # Cost
+    /// O(1) per shoulder.
+    pub(crate) fn stay(&self, y: &mut Vector, start: &Vector) {
+        for shoulder in &self.shoulders {
+            for k in 0..self.dimension {
+                let column = shoulder.points.shoulder + k;
+                y[column] = start[column];
+            }
+        }
+    }
+
     /// The unknowns of the system at the unknowns `y` of the solve.
     pub(crate) fn carried(&self, y: &Vector) -> Vector {
         let mut x = y.values().to_vec();

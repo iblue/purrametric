@@ -370,7 +370,8 @@ pub(crate) fn followed(
         return None;
     }
     let mut carried = Carried::new(sketch, system, start, shoulders);
-    let beside = moved_beside(system, &carried.groups, start);
+    let mut beside = moved_beside(system, &carried.groups, start);
+    shoulders.stay(&mut beside, start);
     let mut vanishes = least.clone().unwrap_or_default();
     let mut weights = weights.clone();
     let mut best = None;

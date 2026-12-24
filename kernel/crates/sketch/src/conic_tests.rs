@@ -612,6 +612,42 @@ fn a_conic_keeps_its_fullness_where_nothing_holds_it() {
 }
 
 #[test]
+fn a_conic_that_has_to_turn_from_a_right_angle_keeps_its_fullness() {
+    // At a right angle nothing tells the side to turn to: the way is sought from a place beside the start, where every
+    // point lies a little elsewhere.
+    for rho in FULLNESSES {
+        for (upright, held) in [(true, false), (true, true), (false, false), (false, true)] {
+            let mut s = empty();
+            let (start, end) = (Vec2::new(3.0, 1.0), Vec2::new(13.0, 4.0));
+            let apex = match upright {
+                true => Vec2::new(3.0, 9.0),
+                false => Vec2::new(8.0, 1.0),
+            };
+            let id = conic(&mut s, start, end, apex, rho);
+            let of = points(&s, id);
+            let leg = s.leg([of.start, of.apex]).expect("a leg");
+            if held {
+                fix(&mut s, of.start);
+            }
+            let across = geometric(match upright {
+                true => G::HorizontalLine { line: leg },
+                false => G::VerticalLine { line: leg },
+            });
+            constrain(&mut s, across);
+            let after = solved(&s);
+            let what = format!("{rho}, {upright}, {held}: {:?}", placed(&after, id));
+            let leg = placed(&after, id).apex - placed(&after, id).start;
+            assert!(leg.length() > 1.0, "{what}");
+            assert!(
+                (fullness(&after, id) - rho).abs() < 1e-7,
+                "{} for {what}",
+                fullness(&after, id)
+            );
+        }
+    }
+}
+
+#[test]
 fn a_drag_of_the_shoulder_changes_the_fullness_alone() {
     let mut s = empty();
     let id = slanted(&mut s, 0.4);
