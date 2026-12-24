@@ -441,7 +441,8 @@ export const ASSEMBLY_COMMANDS: readonly Command[] = [
   command({
     id: 'componentLinearPattern',
     icon: 'componentLinearPattern',
-    label: 'command.componentLinearPattern',
+    label: 'token.LinearPattern',
+    searchLabel: 'token.ComponentLinearPattern',
     tip: 'tip.componentLinearPattern',
     enabled: inAssembly,
     run: ({ app, ui, state }) =>
@@ -454,7 +455,8 @@ export const ASSEMBLY_COMMANDS: readonly Command[] = [
   command({
     id: 'componentCircularPattern',
     icon: 'componentCircularPattern',
-    label: 'command.componentCircularPattern',
+    label: 'token.CircularPattern',
+    searchLabel: 'token.ComponentCircularPattern',
     tip: 'tip.componentCircularPattern',
     enabled: inAssembly,
     run: ({ app, ui, state }) =>

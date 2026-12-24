@@ -108,7 +108,7 @@ Two unknowns and two equations per image point. For S sources with P points in a
 
 ### In the sketcher
 
-**Mirror Entities** (panel Modify) is a tool. With entities selected when it is chosen, they are its sources and it asks for the line at once; otherwise a click adds or removes an entity, and Enter or the button on the page goes on to the line. Escape goes back from the line to the entities, then leaves the tool. Over a line, of the sketch or outside it, the kernel previews the whole image; the click makes it. The page lists the sources and says what is asked for next. Afterwards the images are the selection and the tool is left; a click made before that was seen, e.g. the second of a double click on the line, does nothing. If an undo takes all sources away, the tool asks for entities again.
+**Mirror Entities** (panel Modify) is a tool. With entities selected when it is chosen, they are its sources and it asks for the line at once; otherwise a click adds or removes an entity, and Enter or the button on the page goes on to the line. Escape goes back from the line to the entities, then leaves the tool. Over a line, of the sketch or outside it, the kernel previews the whole image; the click makes it. The page lists the sources and says what is asked for next. Afterwards the images are the selection and the tool is left; what only repeats the click on the line, e.g. the second of a double click, goes with the tool, so that the images stay selected. Whether a click picks entities or the line is what the clicks, keys and buttons before it left, not a setting the click carries: entities, Enter and the line may follow each other faster than the kernel answers. If an undo takes all sources away, the tool asks for entities again.
 
 ## Pattern
 

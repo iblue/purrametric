@@ -334,8 +334,8 @@ describe('the frame on an assembly', () => {
   it('offers a circular pattern of components the rows of a circular pattern of features', async () => {
     const rendered = await assemblyShell();
     rendered.app.actions.select([11]);
-    await waitFor(() => expect(commandEnabled(t('command.componentCircularPattern'))).toBe(true));
-    fireEvent.click(barCommand(t('command.componentCircularPattern')));
+    await waitFor(() => expect(commandEnabled(t('token.CircularPattern'))).toBe(true));
+    fireEvent.click(barCommand(t('token.CircularPattern')));
     const axis = await screen.findByRole('combobox', { name: t('pattern.worldAxis') });
     expect(axis.textContent).toContain(t('pattern.worldAxis.Z'));
     fireEvent.click(screen.getByRole('checkbox', { name: t('pattern.useSecond') }));

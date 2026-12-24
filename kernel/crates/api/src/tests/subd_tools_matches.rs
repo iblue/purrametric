@@ -129,7 +129,7 @@ fn a_cage_finished_with_a_match_follows_its_target_when_the_sketch_changes() {
             target,
         }));
     }
-    sketch(ui.send(RequestBody::EndDrag));
+    sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
     let (closed, _) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     assert!(
         closed.features.iter().all(|f| f.status == FeatureStatus::Ok),

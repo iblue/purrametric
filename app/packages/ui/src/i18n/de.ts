@@ -26,7 +26,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'panel.copies': 'Kopien',
   'panel.combine': 'Kombinieren',
   'panel.draw': 'Zeichnen',
-  'panel.constrain': 'Bedingungen',
+  'panel.constrain': 'Constraints',
   'panel.derive': 'Ableiten',
   'panel.aids': 'Hilfen',
   'panel.cage': 'Käfig',
@@ -216,7 +216,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.xray': 'Röntgenblick',
   'command.finishSketch': 'Skizze beenden',
   'command.cancelSketch': 'Änderungen der Skizze verwerfen',
-  'command.construction': 'Konstruktionsgeometrie',
+  'command.construction': 'Konstruktion',
   'command.convertEntities': 'Elemente übernehmen',
   'command.intersectionPoints': 'Durchstoßpunkte',
   'command.offsetEntities': 'Elemente versetzen',
@@ -283,9 +283,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.copySketch': 'Die ausgewählte Skizze in die Zwischenablage legen; Einfügen macht eine Kopie davon.',
   'tip.pasteSketch':
     'Eine Kopie der Skizze in der Zwischenablage machen, auf der ausgewählten Ebene oder Fläche oder dort, wo sie liegt, und an ihren Platz ziehen.',
-  'tip.spatialSketch': 'Eine 3D-Skizze zeichnen: Punkte, Linien und Splines im Raum, auf den Arbeitsebenen des Teils.',
+  'tip.spatialSketch':
+    'Eine 3D-Skizze zeichnen: Punkte, Linien und Splines im Raum, auf den Arbeitsebenen des Bauteils.',
   'tip.constructionPoint':
-    'Einen Konstruktionspunkt auf einer Kante oder einer Kurve eines Sketches erzeugen, bei einem Anteil ihrer Länge.',
+    'Einen Konstruktionspunkt auf einer Kante oder einer Kurve einer Skizze erzeugen, bei einem Anteil ihrer Länge.',
   'tip.helix':
     'Eine Helix um die Achse eines Kreises oder Kreisbogens einer Skizze oder einer kreisförmigen Kante erzeugen, die auf ihm beginnt.',
   'tip.projectCurve':
@@ -314,6 +315,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.mirror': 'Körper an einer Ebene spiegeln, als eigene Körper oder mit ihren Originalen vereinigt.',
   'tip.linearPattern': 'Körper entlang einer oder zweier Richtungen kopieren, jede Kopie ein eigener Körper.',
   'tip.circularPattern': 'Körper um eine Achse kopieren, jede Kopie ein eigener Körper.',
+  'search.construction': 'Konstruktionsgeometrie',
   'search.transform': 'Transformation (Verschieben und Kopieren)',
   'tip.transform': 'Körper verschieben, drehen oder kopieren; eine Kopie ist ein eigener Körper.',
   'tip.deleteFace':
@@ -391,7 +393,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.lookAtPlane': 'Senkrecht auf die Ebene schauen.',
   'tip.basePlanes':
     'Die Grundebenen immer zeigen. Sonst erscheinen sie, solange das Bauteil keinen Körper hat, wo eine Ebene gewählt wird, und beim Hover.',
-  'tip.origin': 'Den Ursprung zeigen oder verbergen, im Modell und im offenen Sketch.',
+  'tip.origin': 'Den Ursprung zeigen oder verbergen, im Modell und in der offenen Skizze.',
   'tip.standardView': 'Das Modell aus einer Standardrichtung ansehen.',
   'tip.viewSelector':
     'Die Ansichtsauswahl um das Modell zeigen: Ein Klick auf eine ihrer Flächen blickt von dort auf das Modell, Alt erreicht die Flächen auf der Rückseite.',
@@ -609,8 +611,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'strain.largest.length': '{value} %',
   'strain.largest.angle': '{value}°',
   'command.angleRaster': 'Winkelraster',
-  'tip.grid': 'Im Sketch ein Raster zeigen und freie Positionen darauf fangen.',
-  'tip.angleRaster': 'Linien von ihrem Start aus in Schritten von 15° fangen. Erzeugt keine Relation.',
+  'tip.grid': 'In der Skizze ein Raster zeigen und freie Positionen darauf fangen.',
+  'tip.angleRaster': 'Linien von ihrem Anfang aus in Schritten von 15° fangen. Erzeugt keinen Constraint.',
   'command.sketchComb': 'Krümmungskamm',
   'tip.sketchComb': 'Die Krümmung entlang der Splines der Skizze als Kamm zeigen, während sie sich ändern.',
   'command.showHandles': 'Griffe zeigen',
@@ -646,7 +648,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.loadFont': 'Schrift laden…',
   'sketch.gridSnap': 'Am Raster fangen',
   'sketch.angleRaster': 'In Schritten von 15° fangen',
-  'sketch.snapHint': 'Strg halten, um frei zu platzieren: kein Fangen, keine Relationen.',
+  'sketch.snapHint': 'Strg halten, um frei zu platzieren: kein Fangen, keine Constraints.',
   'sketch.snapSection': 'Fangen',
   'sketch.status': 'Status',
   'sketch.status.under': 'Unterbestimmt',
@@ -664,7 +666,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.editOffset': 'Abstand ändern',
   'sketch.constraints': 'Constraints der Auswahl',
   'sketch.constraintNamed': '{name} ({kind})',
-  'sketch.newConstraint': 'die neue Bedingung',
+  'sketch.newConstraint': 'der neue Constraint',
   'sketch.removeConstraint': 'Constraint löschen',
 
   'toolBody.regionsSection': 'Profil',
@@ -734,11 +736,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'extrude.directionSection': 'Richtung der Extrusion',
   'extrude.direction': 'Richtung',
   'extrude.directionHint':
-    'Eine Kante, eine Linie oder einen Kreis eines Sketches, eine Fläche oder eine Ebene wählen; ohne sie geht die ' +
-    'Extrusion entlang der Normale des Sketches.',
+    'Eine Kante, eine Linie oder einen Kreis einer Skizze, eine Fläche oder eine Ebene wählen; ohne sie geht die ' +
+    'Extrusion entlang der Normale der Skizze.',
   'revolve.axis': 'Achse',
   'revolve.axisHint':
-    'Eine Linie oder einen Kreis eines Sketches, eine gerade oder kreisförmige Kante oder eine Rotationsfläche wählen.',
+    'Eine Linie oder einen Kreis einer Skizze, eine gerade oder kreisförmige Kante oder eine Rotationsfläche wählen.',
   'revolve.extentSection': 'Winkel',
   'revolve.angle': 'Winkel',
   'revolve.totalAngle': 'Gesamtwinkel',
@@ -751,7 +753,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sweep.pathHint': 'Skizzenkurven, Kanten oder Konstruktionskurven wählen, die eine Kette bilden.',
   'sweep.direction': 'Richtung für Kurven im Raum',
   'sweep.directionHint':
-    'Eine Kante, eine Linie oder einen Kreis eines Sketches, eine Fläche oder eine Ebene wählen: Entlang einer Kurve ' +
+    'Eine Kante, eine Linie oder einen Kreis einer Skizze, eine Fläche oder eine Ebene wählen: Entlang einer Kurve ' +
     'des Pfads im Raum, die keine Helix ist, bleibt das Profil zu dieser Richtung ausgerichtet. Ohne sie dreht sich ' +
     'das Profil nicht um eine solche Kurve. Kurven in einer Ebene und Helixen behalten ihre eigene.',
   'sweep.twist': 'Verdrehung',
@@ -956,9 +958,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'plane.thirdPoint': 'Dritter Punkt',
   'plane.line': 'Linie',
   'plane.lineHint':
-    'Eine gerade Kante oder eine Linie eines Sketches wählen, oder einen Kreis, einen Bogen oder eine runde Fläche für die Achse.',
+    'Eine gerade Kante oder eine Linie einer Skizze wählen, oder einen Kreis, einen Bogen oder eine runde Fläche für die Achse.',
   'plane.curve': 'Kurve',
-  'plane.curveHint': 'Eine Kante, eine Kurve eines Sketches oder eine Konstruktionskurve wählen.',
+  'plane.curveHint': 'Eine Kante, eine Kurve einer Skizze oder eine Konstruktionskurve wählen.',
   'plane.firstPlane': 'Erste Ebene',
   'plane.secondPlane': 'Zweite Ebene',
   'plane.from': 'Gemessen von',
@@ -966,10 +968,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'plane.angle': 'Winkel',
   'plane.otherBisector': 'Die andere Ebene dazwischen',
   'pointChoice.hint':
-    'Einen Vertex, einen Punkt eines Sketches oder einer Konstruktionskurve, einen Konstruktionspunkt oder den Ursprung wählen.',
+    'Einen Vertex, einen Punkt einer Skizze oder einer Konstruktionskurve, einen Konstruktionspunkt oder den Ursprung wählen.',
   'point.definitionSection': 'Definition',
   'point.curve': 'Kurve',
-  'point.curveHint': 'Eine Kante, eine Kurve eines Sketches oder eine Konstruktionskurve wählen.',
+  'point.curveHint': 'Eine Kante, eine Kurve einer Skizze oder eine Konstruktionskurve wählen.',
   'point.share': 'Beim Anteil ihrer Länge',
   'helix.definitionSection': 'Definition',
   'helix.circle': 'Kreis',
@@ -1186,14 +1188,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'transformSketch.lossNote': 'Diese kann die Kopie nicht so übernehmen, wie sie in {source} sind:',
   'transformSketch.loss.held': '{derivation} behält die Geometrie, die es jetzt hat, folgt aber nicht mehr {sources}.',
   'transformSketch.loss.boundary': 'Der Rand der Flächen ({derivation}) entfällt.',
-  'transformSketch.loss.boundaryConstraints.one': '{count} Bedingung am Rand der Flächen entfällt.',
-  'transformSketch.loss.boundaryConstraints.other': '{count} Bedingungen am Rand der Flächen entfallen.',
+  'transformSketch.loss.boundaryConstraints.one': '{count} Constraint am Rand der Flächen entfällt.',
+  'transformSketch.loss.boundaryConstraints.other': '{count} Constraints am Rand der Flächen entfallen.',
   'transformSketch.loss.turnPoints.one': '{count} Punkt auf einem anderen Umlauf der Flächen wird ein eigener Punkt.',
   'transformSketch.loss.turnPoints.other': '{count} Punkte auf anderen Umläufen der Flächen werden eigene Punkte.',
   'transformSketch.loss.turnCurves.one': '{count} kopierte Kurve auf einem anderen Umlauf der Flächen entfällt.',
   'transformSketch.loss.turnCurves.other': '{count} kopierte Kurven auf anderen Umläufen der Flächen entfallen.',
-  'transformSketch.loss.turnConstraints.one': '{count} Bedingung über die Umläufe der Flächen hinweg entfällt.',
-  'transformSketch.loss.turnConstraints.other': '{count} Bedingungen über die Umläufe der Flächen hinweg entfallen.',
+  'transformSketch.loss.turnConstraints.one': '{count} Constraint über die Umläufe der Flächen hinweg entfällt.',
+  'transformSketch.loss.turnConstraints.other': '{count} Constraints über die Umläufe der Flächen hinweg entfallen.',
   'transformSketch.confirm': 'Die Kopie ohne sie machen',
   'transformSketch.lossPending': 'Es wird geprüft, was die Kopie übernimmt …',
   'draft.section': 'Formschräge',
@@ -1347,10 +1349,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'pattern.second': 'Richtung 2',
   'pattern.direction': 'Richtung',
   'pattern.directionHint':
-    'Eine Kante, eine Linie oder einen Kreis eines Sketches, eine Fläche oder eine Ebene wählen, oder eine Achse der Welt.',
+    'Eine Kante, eine Linie oder einen Kreis einer Skizze, eine Fläche oder eine Ebene wählen, oder eine Achse der Welt.',
   'pattern.axis': 'Achse',
   'pattern.axisHint':
-    'Eine gerade oder kreisförmige Kante, eine Linie oder einen Kreis eines Sketches oder eine runde Fläche wählen, oder eine Achse der Welt.',
+    'Eine gerade oder kreisförmige Kante, eine Linie oder einen Kreis einer Skizze oder eine runde Fläche wählen, oder eine Achse der Welt.',
   'pattern.worldAxis': 'Achse der Welt',
   'pattern.worldAxis.none': 'Gewähltes Objekt',
   'pattern.worldAxis.X': 'X-Achse',
@@ -1360,20 +1362,20 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'pattern.count': 'Anzahl',
   'pattern.dimension': 'Bemaßung',
   'pattern.dimension.none': 'Keine',
-  'pattern.varySketch': 'Sketch variieren',
+  'pattern.varySketch': 'Skizze variieren',
   'pattern.increment': 'Zuwachs des Abstands',
   'pattern.angleIncrement': 'Zuwachs des Winkels',
   'pattern.extent': 'Instanzen',
   'pattern.extent.spacing': 'Abstand und Anzahl',
   'pattern.extent.upTo': 'Bis Referenz',
   'pattern.reference': 'Referenz',
-  'pattern.referenceHint': 'Einen Vertex, einen Punkt eines Sketches, eine ebene Fläche oder eine Ebene wählen.',
+  'pattern.referenceHint': 'Einen Vertex, einen Punkt einer Skizze, eine ebene Fläche oder eine Ebene wählen.',
   'pattern.offset': 'Abstand zur Referenz',
   'pattern.given': 'Vorgegeben',
   'pattern.given.spacing': 'Abstand',
   'pattern.given.count': 'Anzahl der Instanzen',
   'pattern.from': 'Bezug am Seed',
-  'pattern.fromHint': 'Die Mitte des Seeds, oder einen Vertex oder einen Punkt eines Sketches wählen.',
+  'pattern.fromHint': 'Die Mitte des Seeds, oder einen Vertex oder einen Punkt einer Skizze wählen.',
   'pattern.useSecond': 'Zweite Richtung',
   'pattern.seedOnly': 'Nur das Original mustern',
   'pattern.symmetric': 'Symmetrisch',
@@ -1461,43 +1463,41 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Flächen, Kanten oder Bereiche wählen; einen Befehl wählen. Mittlere Maustaste: drehen, rechte: verschieben, ' +
     'Rad: zoomen.',
   'hint.feature': 'Objekte für das aktive Feld der Seite wählen; OK übernimmt das Feature.',
-  'hint.tool.select': 'Klicken wählt (Strg für mehrere), Punkte ziehen, Bemaßung doppelklicken zum Ändern.',
+  'hint.tool.select':
+    'Ein Klick wählt (Strg für mehrere), Ziehen bewegt Punkte, ein Doppelklick auf eine Bemaßung ändert sie.',
   'hint.tool.line':
-    'Anfang klicken, dann die Enden. Ein Klick auf einen Punkt oder eine Kurve, ein Doppelklick, Enter oder Esc beendet den Linienzug.',
-  'hint.tool.rect': 'Erste Ecke klicken, dann die gegenüberliegende Ecke.',
-  'hint.tool.centerRect': 'Mittelpunkt klicken, dann eine Ecke.',
-  'hint.tool.slot': 'Die Mittelpunkte beider Enden klicken, dann einen Punkt, der die Breite bestimmt.',
-  'hint.tool.circle': 'Mittelpunkt klicken, dann einen Punkt auf dem Kreis.',
-  'hint.tool.polygon': 'Mittelpunkt klicken, dann eine Ecke. Die Zahl der Seiten steht unten.',
+    'Den Anfang anklicken, dann die Enden. Ein Klick auf einen Punkt oder eine Kurve, ein Doppelklick, Enter oder Esc beendet den Linienzug.',
+  'hint.tool.rect': 'Die erste Ecke anklicken, dann die gegenüberliegende Ecke.',
+  'hint.tool.centerRect': 'Den Mittelpunkt anklicken, dann eine Ecke.',
+  'hint.tool.slot': 'Die Mittelpunkte beider Enden anklicken, dann einen Punkt, der die Breite bestimmt.',
+  'hint.tool.circle': 'Den Mittelpunkt anklicken, dann einen Punkt auf dem Kreis.',
+  'hint.tool.polygon': 'Den Mittelpunkt anklicken, dann eine Ecke. Die Zahl der Seiten wird unten eingestellt.',
   'hint.tool.ellipse':
-    'Mittelpunkt und Ende einer Halbachse klicken, dann einen Punkt, der die Länge der anderen bestimmt.',
-  'hint.tool.arc': 'Mittelpunkt, Anfang und Ende klicken. Die Bewegung des Zeigers bestimmt die Richtung.',
+    'Den Mittelpunkt anklicken, das Ende einer Halbachse, dann einen Punkt, der die Länge der anderen bestimmt.',
+  'hint.tool.arc': 'Mittelpunkt, Anfang und Ende anklicken. Die Bewegung des Zeigers bestimmt die Richtung.',
   'hint.tool.tangentArc':
-    'Das Ende einer Linie oder eines Bogens oder eine beliebige Stelle einer Kurve klicken, dann das Ende des Bogens.',
-  'hint.tool.threePointArc': 'Anfang und Ende klicken, dann einen Punkt, durch den der Bogen läuft.',
+    'Das Ende einer Linie oder eines Bogens oder eine beliebige Stelle einer Kurve anklicken, dann das Ende des Bogens.',
+  'hint.tool.threePointArc': 'Anfang und Ende anklicken, dann einen Punkt, durch den der Bogen läuft.',
   'hint.tool.text': 'Klicken, wo der Text beginnt, dann tippen. Der Punkt über dem Anfang dreht und skaliert den Text.',
   'hint.tool.spline':
-    'Die Punkte klicken, durch die die Kurve läuft; Doppelklick, Enter oder Esc beendet sie, ein Klick auf den ' +
-    'ersten Punkt schließt sie.',
+    'Die Punkte anklicken, durch die die Kurve läuft; Doppelklick, Enter oder Esc beendet sie, ein Klick auf den ersten Punkt schließt sie.',
   'hint.tool.controlPointSpline':
-    'Die Kontrollpunkte klicken; Doppelklick, Enter oder Esc beendet den Spline, ein Klick auf den ersten Punkt ' +
-    'schließt ihn. Der Grad steht unten; solange es wenige Punkte sind, ist er ihre Zahl weniger eins.',
+    'Die Kontrollpunkte anklicken; Doppelklick, Enter oder Esc beendet den Spline, ein Klick auf den ersten Punkt schließt ihn. Der Grad wird unten eingestellt; solange es wenige Punkte sind, ist er um eins kleiner als ihre Zahl.',
   'hint.tool.point': 'Klicken, um einen Punkt zu setzen.',
   'hint.tool.dimension':
-    'Kreis oder Bogen, zwei Punkte, Punkt und Linie oder zwei Linien klicken; für die Länge einer Linie sie und dann ' +
-    'daneben klicken.',
-  'hint.tool.trim': 'Das Stück eines Elements klicken, das entfernt wird.',
+    'Kreis oder Bogen, zwei Punkte, Punkt und Linie oder zwei Linien anklicken; für die Länge einer Linie diese anklicken und dann daneben klicken.',
+  'hint.tool.trim': 'Das Stück eines Elements anklicken, das entfernt werden soll.',
   'hint.tool.split':
-    'Eine Linie oder einen Bogen an der Teilungsstelle klicken, oder einen Punkt, um zu teilen, worauf er liegt.',
-  'hint.tool.insertSplinePoint': 'Einen Spline an der Stelle klicken, an der ein Punkt hinzukommt.',
+    'Eine Linie, einen Bogen oder einen offenen Spline an der Teilungsstelle anklicken, oder einen Punkt, um alles zu teilen, worauf er liegt.',
+  'hint.tool.insertSplinePoint': 'Einen Spline an der Stelle anklicken, an der ein Punkt hinzukommen soll.',
   'hint.tool.fillet':
     'Eine Ecke anklicken, an der zwei Linien oder Bögen zusammentreffen. Die Ecke bleibt als Punkt auf beiden Kurven.',
   'hint.tool.chamfer':
     'Eine Ecke anklicken, an der zwei Linien zusammentreffen. Der erste Abstand liegt auf der Linie, die dem Zeiger näher ist. Die Ecke bleibt als Punkt auf beiden Linien.',
   'hint.tool.extend':
-    'Eine Linie oder einen Bogen nahe dem Ende klicken, das verlängert wird, dann die Kurve, bis zu der es reichen soll.',
+    'Eine Linie oder einen Bogen nahe dem Ende anklicken, das verlängert werden soll, dann die Kurve, bis zu der es reichen soll.',
   'hint.tool.bridge':
-    'Eine Kurve nahe dem Ende klicken, an dem die Brücke beginnt, dann eine Kurve nahe dem Ende, zu dem sie führt. Stetigkeit und Spannung jedes Endes unten einstellen; die Spannung bleibt als Bemaßung der Brücke.',
+    'Anklicken, wo die Brücke eine Kurve verlässt, an ihrem Ende oder unterwegs, dann, wo sie auf eine andere Kurve trifft. Stetigkeit und Spannung jedes Endes unten einstellen; die Spannung bleibt als Bemaßung der Brücke.',
   'hint.tool.mirror':
     'Elemente wählen, Enter drücken, dann eine Linie der Skizze oder des Modells anklicken. Spiegelbilder und Originale folgen einander.',
 
@@ -1601,7 +1601,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'dimension.driven': 'Σ {dimension}',
   'field.driven': '= {expression}',
   'field.drivenMark': 'Σ',
-  'expression.unknownName': '{name} ist keine Variable des Teils.',
+  'expression.unknownName': '{name} ist keine Variable des Bauteils.',
   'dimension.ratio': '×{value}',
   'dimension.diameter': '⌀{value}',
   'dimension.radius': 'R{value}',
@@ -1906,10 +1906,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.DraftOnSurface':
     'Eine Fläche hat keine Formschräge: Ihre Konturen haben kein Außen. Die Formschräge ausschalten.',
   'error.Parameter.DraftOblique':
-    'Eine Formschräge braucht die Extrusion entlang der Normale des Sketches. Die Richtung entfernen oder die ' +
+    'Eine Formschräge braucht die Extrusion entlang der Normale der Skizze. Die Richtung entfernen oder die ' +
     'Formschräge ausschalten.',
   'error.Parameter.DirectionInSketchPlane':
-    'Die Richtung liegt in der Ebene des Sketches, das Profil überstriche kein Volumen. Eine andere Richtung wählen.',
+    'Die Richtung liegt in der Ebene der Skizze, das Profil überstriche kein Volumen. Eine andere Richtung wählen.',
   'error.Parameter.ConicShapeOutOfRange': 'Rho eines Kegelschnitts als Querschnitt muss zwischen 0 und 1 liegen.',
   'error.Parameter.CurvatureShapeOutOfRange':
     'Die Form eines krümmungsstetigen Querschnitts muss zwischen 0,1 und 1 liegen.',
@@ -1937,8 +1937,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.PlaneUndetermined':
     'Diese Referenzen bestimmen keine Ebene, z. B. Punkte auf einer Linie, oder eine Linie entlang der Normale der Ebene, von der aus der Winkel gemessen wird.',
   'error.Parameter.NoAxis':
-    '{o0} hat keine Achse. Eine gerade Kante oder eine Linie eines Sketches wählen, oder einen Kreis oder Bogen.',
-  'error.Parameter.NoCurve': '{o0} ist keine Kurve. Eine Kante oder eine Kurve eines Sketches wählen.',
+    '{o0} hat keine Achse. Eine gerade Kante oder eine Linie einer Skizze wählen, oder einen Kreis oder Bogen.',
+  'error.Parameter.NoCurve': '{o0} ist keine Kurve. Eine Kante oder eine Kurve einer Skizze wählen.',
   'error.Parameter.ScaleNotPositive': 'Der Faktor der Skalierung muss über 0 liegen (er ist {n0}).',
   'error.Parameter.ShareOutOfRange': 'Der Anteil der Länge muss zwischen 0 und 1 liegen (er ist {n0}).',
   'error.Parameter.HelixSize':
@@ -1961,9 +1961,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.EntryPointOutside': 'Eintrag {n0} nennt den Kontrollpunkt ({n1}, {n2}), den sein Netz nicht hat.',
   'error.Parameter.LengthUnmeasured': 'Die Länge von {o0} konnte nicht gemessen werden.',
   'error.Parameter.NoDirection':
-    '{o0} gibt keine Richtung. Eine gerade oder kreisförmige Kante, eine Linie oder einen Kreis eines Sketches, eine ebene oder runde Fläche oder eine Ebene wählen.',
+    '{o0} gibt keine Richtung. Eine gerade oder kreisförmige Kante, eine Linie oder einen Kreis einer Skizze, eine ebene oder runde Fläche oder eine Ebene wählen.',
   'error.Parameter.NoAxisLine':
-    '{o0} gibt keine Drehachse. Eine gerade oder kreisförmige Kante, eine Linie oder einen Kreis eines Sketches oder eine Zylinder-, Kegel- oder Torusfläche wählen.',
+    '{o0} gibt keine Drehachse. Eine gerade oder kreisförmige Kante, eine Linie oder einen Kreis einer Skizze oder eine Zylinder-, Kegel- oder Torusfläche wählen.',
   'error.Parameter.InstanceCountZero': 'Jede Richtung braucht mindestens eine Instanz.',
   'error.Parameter.MotionUndetermined': 'Eine Zahl der Bewegung ist keine endliche Zahl.',
   'error.Parameter.CopySpace':
@@ -1978,16 +1978,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.ReferenceParallel': 'Die Richtung läuft entlang der Ebene der Referenz und erreicht sie nie.',
   'error.Parameter.ReferenceBehind': 'Die Referenz liegt abzüglich des Abstands nicht vor dem Seed ({n0} mm).',
   'error.Parameter.TooManyInstances': 'Der Abstand ergibt bis zur Referenz zu viele Instanzen.',
-  'error.Parameter.VarySketchWithoutDimension': 'Sketch variieren braucht eine Bemaßung eines Sketches als Richtung.',
+  'error.Parameter.VarySketchWithoutDimension': '„Skizze variieren“ braucht eine Bemaßung einer Skizze als Richtung.',
   'error.Parameter.GeometryVaried':
-    'Ein Geometriemuster kopiert, was seine Features gebaut haben, und berechnet nichts davon neu: Es kann ihre Zahlen und Sketche nicht variieren.',
+    'Ein Geometriemuster kopiert, was seine Features gebaut haben, und berechnet nichts davon neu: Es kann ihre Zahlen und Skizzen nicht variieren.',
   'error.Parameter.IncrementNotApplicable':
     'Ein Zuwachs braucht einen vorgegebenen Abstand: nicht bis Referenz, nicht bei gleichmäßiger Verteilung.',
   'error.Parameter.VariedNotSeed': '{o0} wird vom Pattern nicht kopiert; nur Zahlen seiner Features können variieren.',
   'error.Parameter.NoSuchParameter': '{o0} hat diese Zahl so nicht.',
   'error.Parameter.SeedNotBefore': '{o0} steht nicht vor diesem Feature. Nur Features darüber im Baum kopieren.',
   'error.Parameter.NotPatternable':
-    '{o0} lässt sich nicht kopieren: Es ändert keinen Körper, oder nichts daran bewegt sich mit einer Kopie (kein Sketch, kein Objekt eines vorher kopierten Features).',
+    '{o0} lässt sich nicht kopieren: Es ändert keinen Körper, oder nichts daran bewegt sich mit einer Kopie (keine Skizze, kein Objekt eines vorher kopierten Features).',
   'error.Instance': 'Instanz ({n0}, {n1}), {o0}: {error}',
   'error.Image': 'Spiegelbild, {o0}: {error}',
   'error.Parameter.AngleNotPositive': 'Der Winkel muss größer als 0 sein.',
@@ -2565,7 +2565,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.Overconstrained.one': 'Die Skizze ist überbestimmt: {o0} widerspricht dem, was schon gilt.',
   'error.Sketch.Overconstrained.other': 'Die Skizze ist überbestimmt: {objects} widersprechen sich.',
   'error.Sketch.ArcDiameterTooSmall':
-    'Die festen Endpunkte von {o0} liegen weiter auseinander als der Durchmesser. Vergrößere den Radius oder löse einen Endpunkt.',
+    'Die festen Endpunkte von {o0} liegen weiter auseinander als der Durchmesser. Den Radius vergrößern oder einen Endpunkt lösen.',
   'error.Sketch.NotConverged': 'Die Skizze ließ sich nicht lösen.',
   'error.Sketch.Unknown': 'Ein Objekt der Skizze gibt es nicht (ein Fehler der Anwendung).',
   'error.Sketch.WrongEntityKind': '{o0} hat dafür die falsche Art.',
@@ -2590,8 +2590,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.Derived':
     '{o0} ist aus dem Modell übernommen und folgt ihm; ändern lässt es sich nur über das, woraus es übernommen ist.',
   'error.Sketch.Lost':
-    'Das Modell liefert {objects} nicht mehr, die Skizze verwendet sie aber noch. Das Verwendende entfernen oder die ' +
-    'Geometrie neu wählen.',
+    'Das Modell liefert {objects} nicht mehr, die Skizze verwendet sie aber noch. Entfernen, was sie verwendet, oder die Geometrie neu wählen.',
   'error.Sketch.NotOffsettable':
     'Der Versatz von {o0} entartet: Ein Bogen würde verschwinden, oder Nachbarn treffen sich nicht mehr. Einen ' +
     'kleineren Abstand oder die andere Seite wählen.',
@@ -2611,7 +2610,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.WrongQuantity.Angle': 'Der Ausdruck von {o0} ist ein Winkel, die Bemaßung aber keiner.',
   'error.Sketch.WrongQuantity.Plain': 'Der Ausdruck von {o0} hat keine Einheit, die Bemaßung braucht aber eine.',
   'error.Expression.Syntax': 'Der Ausdruck ist nicht lesbar: Operatoren, Klammern und Zahlen prüfen.',
-  'error.Expression.UnknownName': 'Der Ausdruck nennt etwas, das keine Variable des Teils ist.',
+  'error.Expression.UnknownName': 'Der Ausdruck nennt etwas, das keine Variable des Bauteils ist.',
   'error.Expression.Quantities':
     'Die Größen des Ausdrucks passen dort nicht zusammen, z. B. eine Länge plus ein Winkel oder eine Länge mal eine Länge.',
   'error.Expression.WrongQuantity.Length': 'Der Ausdruck ist eine Länge, diese Zahl aber keine.',
@@ -2632,21 +2631,21 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Variable.Upstream': 'Die Variable nennt eine Variable, die keinen Wert hat.',
   'error.Variable.InUse': 'Eine entfernte Variable wird noch verwendet.',
   'error.Driver.Missing': 'Eine Zahl des Features, die einem Ausdruck folgt, gibt es nicht.',
-  'error.Sketch.LeavesFaces': '{o0} verlässt die Flächen seiner Skizze. Es auf den Flächen halten.',
+  'error.Sketch.LeavesFaces': '{o0} verlässt die Flächen seiner Skizze. Das Element auf den Flächen halten.',
   'error.Sketch.Held':
-    '{o0} behält die Geometrie, mit der es kopiert wurde, und folgt nichts; entfernen Sie es, um Geometrie neu aus dem Modell zu übernehmen.',
+    '{o0} behält die Geometrie, mit der es kopiert wurde, und folgt nichts. Zuerst löschen, um Geometrie neu aus dem Modell zu übernehmen.',
   'error.Sketch.NoImage':
     '{o0} hat kein Spiegelbild: Ein Text liefe rückwärts, und eine feste Kurve ist nicht durch Punkte der Skizze bestimmt. Das Element aus der Auswahl nehmen.',
   'error.Sketch.SourceOutside':
     '{o0} gehört nicht zur Skizze. Das Objekt zuerst mit „Elemente übernehmen“ in die Skizze holen, dann spiegeln.',
   'error.Sketch.NotOnFaces': '{o0} liegt nicht auf den Flächen der Skizze. Nur übernehmen, was auf ihnen liegt.',
   'error.Sketch.OverlapsItself':
-    '{o0} liegt auf den Flächen über sich selbst: Es läuft um sie herum und auf seinem eigenen Anfang weiter. Es kürzer als einmal herum machen.',
+    '{o0} liegt auf den Flächen über sich selbst: Es läuft um sie herum und auf seinem eigenen Anfang weiter. Das Element kürzer als einen Umlauf machen.',
   'error.Sketch.NoOtherTurn':
-    '{o0} hat keine andere Umdrehung: Nur eine Skizze auf Flächen, die ringsum laufen, wiederholt sich. Es auf seiner Umdrehung verwenden.',
+    '{o0} hat keinen anderen Umlauf: Nur eine Skizze auf Flächen, die ringsum laufen, wiederholt sich. Das Element auf seinem eigenen Umlauf verwenden.',
   'error.Sketch.NotCubic':
     'Nur ein kubischer Kontrollpunkt-Spline wird ohne Formänderung zu einem Spline durch Punkte. {o0} ist nicht kubisch.',
-  'error.Sketch.SpatialOnly': '{o0} gilt nur in einer räumlichen Skizze.',
+  'error.Sketch.SpatialOnly': '{o0} gibt es nur in einer 3D-Skizze.',
   'error.Sketch.InvalidSpline': 'Der Spline ist ungültig.',
   'error.Internal.InvalidId': 'Interner Fehler des Kernels (ungültige ID). Das Bauteil ist unverändert.',
   'error.Internal.LocalInvariant': 'Interner Fehler des Kernels (verletzte Topologie). Das Bauteil ist unverändert.',
@@ -2667,7 +2666,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.assembly': 'Baugruppe',
   'bug.note': 'Was hast du versucht, und was ging schief?',
   'bug.hint':
-    'Der Report enthält das Teil, was du gerade versuchst (den offenen Sketch oder die offene Seite), die markierten ' +
+    'Der Report enthält das Teil, was du gerade versuchst (die offene Skizze oder die offene Seite), die markierten ' +
     'Objekte mit ihren Notizen und die letzten Anfragen und Meldungen.',
   'bug.send': 'Report speichern',
   'bug.writing': 'Der Report wird gespeichert …',
@@ -3782,9 +3781,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.editInContext': 'Das Bauteil der gewählten Komponente im Kontext der Baugruppe bearbeiten.',
   'command.exitInContext': 'Teil verlassen',
   'tip.exitInContext': 'Die Bearbeitung des Bauteils beenden und zur Baugruppe zurückkehren.',
-  'command.componentLinearPattern': 'Lineares Komponentenmuster',
   'tip.componentLinearPattern': 'Komponenten entlang einer oder zweier Richtungen kopieren.',
-  'command.componentCircularPattern': 'Kreisförmiges Komponentenmuster',
   'tip.componentCircularPattern': 'Komponenten um eine Achse kopieren.',
   'command.mirrorComponents': 'Komponenten spiegeln',
   'tip.mirrorComponents': 'Die Spiegelbilder von Komponenten an einer Ebene platzieren.',

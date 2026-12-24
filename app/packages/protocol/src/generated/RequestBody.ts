@@ -144,7 +144,11 @@ grab: [number, number, number],
 /**
  * Where the pointer is, in the sketch's coordinates.
  */
-target: [number, number, number], } | { "type": "endDrag" } | { "type": "undoSketch" } | { "type": "redoSketch" } | { "type": "finishSketch", 
+target: [number, number, number], } | { "type": "endDrag", 
+/**
+ * The operations, in order.
+ */
+ops: Array<SketchOp>, } | { "type": "undoSketch" } | { "type": "redoSketch" } | { "type": "finishSketch", 
 /**
  * The quality of the meshes of the views the reply changes; none for the kernel's default.
  */

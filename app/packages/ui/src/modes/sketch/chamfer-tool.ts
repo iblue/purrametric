@@ -1,9 +1,9 @@
 // The chamfer tool of the sketcher: a click on a corner of two lines cuts it as the page measures it. The kernel
 // previews the chamfer with its dimensions at the corner under the pointer.
-import type { SketchChamferSpec } from '@purrametric/protocol';
+import type { NameId, SketchChamferSpec } from '@purrametric/protocol';
 import { named, SketchBatch } from '@purrametric/store';
 
-import { cornerUnder, type PointedCorner } from './corner';
+import { cornersToCut, cornerUnder, type PointedCorner } from './corner';
 import { canBeCutBack, type SketchLookup } from './sketch-model';
 import { NO_PREVIEW, send, type SketchTool, type ToolStep } from './tools';
 
@@ -55,12 +55,11 @@ export interface ChamferState {
 }
 
 /**
- * Whether the chamfer tool can cut a corner, so that it is marked and previewed: one of two lines that can be cut back.
- * Along an arc the distance from the corner would be no length of it.
+ * Whether the chamfer tool can cut the corner of two curves, so that it is marked and previewed: two lines that can be
+ * cut back. Along an arc the distance from the corner would be no length of it.
  */
-function cuts(pointed: PointedCorner, lookup: SketchLookup): boolean {
-  const lines = pointed.curves.every((name) => lookup.entity(name)?.geometry.type === 'line');
-  return lines && canBeCutBack(pointed.curves, lookup);
+function cuts(curves: readonly NameId[], lookup: SketchLookup): boolean {
+  return curves.every((name) => lookup.entity(name)?.geometry.type === 'line') && canBeCutBack(curves, lookup);
 }
 
 /** The batch that cuts the corner as the page measures it. */
@@ -96,11 +95,12 @@ export const CHAMFER_TOOL: SketchTool<ChamferState> = {
     }
     const pointed = cornerUnder(event.input, context.lookup, state.pointed);
     const effects = pointed && event.type === 'down' ? [send(chamferBatch(pointed, context.chamfer))] : [];
-    return { state: { pointed: pointed && cuts(pointed, context.lookup) ? pointed : null }, effects };
+    return { state: { pointed: pointed && cuts(pointed.curves, context.lookup) ? pointed : null }, effects };
   },
   draft: ({ pointed }, _cursor, context) => pointed && chamferBatch(pointed, context.chamfer),
   preview: () => NO_PREVIEW,
   anchor: () => null,
   marksSnap: ({ pointed }) => pointed !== null,
+  prefers: ({ pointed }, lookup) => cornersToCut(pointed, lookup, cuts),
   revised: () => ({ pointed: null }),
 };

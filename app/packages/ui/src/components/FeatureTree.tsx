@@ -20,6 +20,7 @@ import { FEATURES, openFeature, openPlacedOn, placementCommands } from '../featu
 import { pickIntoDraft } from '../features/pages';
 import { treeNote } from '../features/transform-sketch-feature';
 import { framePlaneOf } from '../modes/sketch/sketch-model';
+import { inTurn } from '../sketch-turn';
 import { TreeRow, type TreeTag } from './TreeRow';
 import { errorMessage, warningMessage } from '../i18n/errors';
 import { messageText } from '../i18n/i18n';
@@ -134,7 +135,7 @@ export function FeatureTree() {
     if (modeKind === 'editFeature') {
       pickIntoDraft(app, ui, { kind: 'basePlane', plane });
     } else if (modeKind === 'sketch' && inSketch !== null) {
-      app.actions.toggleSelected(inSketch);
+      inTurn(ui, () => app.actions.toggleSelected(inSketch));
     }
   };
 

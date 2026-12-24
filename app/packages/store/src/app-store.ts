@@ -237,8 +237,8 @@ export interface AppState {
   /** The open sketch, while the mode is `sketch`. */
   readonly sketch: Revived<SketchView> | null;
   /**
-   * How many requests that change the history of the open sketch (an edit, the end of a drag, an undo, a redo) wait for
-   * their answer: while there are any, `sketch` is not yet what the user will see.
+   * How many changes of the history of the open sketch (an edit, the end of a drag, an undo, a redo) or of its being open
+   * wait for their answer: while there are any, `sketch` is not yet what the user will see.
    */
   readonly sketchChanges: number;
   /** The open cage with its surface and the state of its mode, while the mode is `subd`. */
@@ -744,8 +744,12 @@ export interface AppActions {
    * a line moves with the pointer, a circle or an arc takes the radius out to it.
    */
   dragEntity(entity: NameId, grab: SketchPosition, target: SketchPosition): Promise<SketchOpResult>;
-  /** Ends a drag: the dragged sketch becomes one step of the history. */
-  endDrag(): Promise<SketchOpResult>;
+  /**
+   * Ends a drag: the sketch as dragged, with a batch of operations applied to it, becomes one step of the history. The
+   * operations are what letting go means, e.g. the relation with what a point was dropped on. If the kernel refuses them,
+   * the user is told why and the drag alone becomes the step.
+   */
+  endDrag(ops: readonly Op[]): Promise<SketchOpResult>;
   undoSketch(): Promise<void>;
   redoSketch(): Promise<void>;
   /** Closes the open sketch; its feature takes the edited sketch, and the sketch's profile as a whole is selected. */
@@ -1376,11 +1380,14 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState(({ sketchChanges }) => ({ sketchChanges: sketchChanges + by }));
   };
 
-  /** As `sketchRequest`, for a request that changes the history of the open sketch: counted until its answer. */
-  const sketchChange = async (body: Revived<RequestBody>): Promise<SketchOpResult> => {
+  /**
+   * Does `change`, whose requests change the history of the open sketch or close it, counted as one change until it is
+   * done.
+   */
+  const sketchChange = async <T>(change: () => Promise<T>): Promise<T> => {
     countSketchChanges(1);
     try {
-      return await sketchRequest(body);
+      return await change();
     } finally {
       countSketchChanges(-1);
     }
@@ -2273,7 +2280,7 @@ export function createApp(dependencies: AppDependencies): App {
     openSketch,
 
     editSketch(ops) {
-      return sketchChange({ type: 'editSketch', ops });
+      return sketchChange(() => sketchRequest({ type: 'editSketch', ops }));
     },
 
     async createSubd() {
@@ -2483,23 +2490,25 @@ export function createApp(dependencies: AppDependencies): App {
       );
     },
 
-    endDrag() {
-      return sketchChange({ type: 'endDrag' });
+    endDrag(ops) {
+      return sketchChange(async () => {
+        const ended = await sketchRequest({ type: 'endDrag', ops });
+        // The operations were refused, which leaves the drag in progress.
+        return ended.kind === 'refused' && ops.length > 0 ? sketchRequest({ type: 'endDrag', ops: [] }) : ended;
+      });
     },
 
     async undoSketch() {
-      await sketchChange({ type: 'undoSketch' });
+      await sketchChange(() => sketchRequest({ type: 'undoSketch' }));
     },
 
     async redoSketch() {
-      await sketchChange({ type: 'redoSketch' });
+      await sketchChange(() => sketchRequest({ type: 'redoSketch' }));
     },
 
-    finishSketch,
+    finishSketch: () => sketchChange(finishSketch),
 
-    cancelSketch() {
-      return closeSketch({ type: 'cancelSketch' });
-    },
+    cancelSketch: () => sketchChange(() => closeSketch({ type: 'cancelSketch' })),
 
     notify,
 

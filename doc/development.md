@@ -323,6 +323,8 @@ npm run e2e:wasm   # the same tests against the kernel as WebAssembly in a web w
 
 The tests run against the app as built for them (`npm run dev:native -- --built`: optimized as for production, with the app on the window for the tests to read), which Vite's preview server serves. The gate runs `npm run e2e`: the tests take as long on either kernel, and the debug server is there when the kernel's tests are built (alone, `npm run e2e` builds it, in the profile `dev`), where the WebAssembly module takes minutes. The end-to-end tests run side by side, one page per two threads of the processors and at most six (each page takes up to about 0.65 GiB, and everything runs under a limit of 6 GiB), each page with its own kernel: a session of the debug server, which handles the requests of different sessions side by side and those of one session one after the other, or an instance of the WebAssembly module.
 
+A run tests the code of the worktree it runs in: it always starts its servers itself, on two ports that belong to the worktree (from its path, 20000 to 29999), so that runs in two worktrees do not meet. Starting takes a few seconds once the kernel is built. If a run that was killed left a server behind, the next one ends at once and names the port.
+
 For the end-to-end tests Playwright needs its browser once: `npx playwright install chromium`.
 
 Desktop app, in the directory `desktop/` (it builds the kernel into its own build directory, in its own profiles):

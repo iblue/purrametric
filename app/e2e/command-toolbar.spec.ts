@@ -57,6 +57,48 @@ for (const width of WINDOW_WIDTHS) {
   });
 }
 
+/**
+ * The labels of the buttons of the tab that is open that are cut off: those whose text is higher than the two lines a
+ * button has for it.
+ */
+async function cutLabels(page: Page): Promise<readonly (string | null)[]> {
+  return page
+    .locator('.cm-btn > span')
+    .evaluateAll((labels) =>
+      labels.filter((label) => label.scrollHeight > label.clientHeight + 1).map((label) => label.textContent),
+    );
+}
+
+for (const language of ['en', 'de'] as const) {
+  test(`every button of the command toolbar shows its whole label, in ${language}`, async ({ page, kernel }) => {
+    await page.setViewportSize({ width: WINDOW_WIDTHS[0], height: WINDOW_HEIGHT });
+    await page.goto(appUrl(kernel));
+    await connected(page);
+    await page.getByRole('combobox', { name: 'Language', exact: true }).selectOption(language);
+    const cut: (string | null)[] = [];
+    let seen = 0;
+    const visitTabs = async () => {
+      const tabs = page.locator('.cm-tabs [role=tab]');
+      const count = await tabs.count();
+      for (let index = 0; index < count; index += 1) {
+        // oxlint-disable-next-line no-await-in-loop
+        await tabs.nth(index).click();
+        // oxlint-disable-next-line no-await-in-loop
+        cut.push(...(await cutLabels(page)));
+        seen += 1;
+      }
+    };
+    await visitTabs();
+    // The commands of the assembly are in a tab an assembly shows.
+    await page.evaluate(() => window.purrametric?.actions.newAssembly('A'));
+    await settled(page);
+    const ofParts = seen;
+    await visitTabs();
+    expect(seen - ofParts, 'the assembly has a tab of its own').toBeGreaterThan(0);
+    expect(cut).toEqual([]);
+  });
+}
+
 test('a SubD tool the bar does not show runs from the menu of its panel and becomes the first button of the panel', async ({
   page,
   kernel,

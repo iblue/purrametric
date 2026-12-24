@@ -41,6 +41,24 @@ export function cornerUnder(
 }
 
 /**
+ * Which points of the sketch a tool prefers that cuts back the curves of a corner where it `cuts` them: the corners of
+ * such curves, and the one it points at, whose curves its own preview has cut back already.
+ *
+ * # Cost
+ * That of `cornerCurves` per point asked for.
+ */
+export function cornersToCut(
+  pointed: PointedCorner | null,
+  lookup: SketchLookup,
+  cuts: (curves: readonly NameId[], lookup: SketchLookup) => boolean,
+): (point: NameId) => boolean {
+  return (point) => {
+    const curves = cornerCurves(point, lookup);
+    return pointed?.corner === point || (curves !== null && cuts(curves, lookup));
+  };
+}
+
+/**
  * The direction from a corner, as found on its turn, to the end of a curve that is farther from it, of length 1: the
  * other end, whether the curve ends at the corner, beside it or is cut back from it. Zero for a curve the sketch has not.
  */

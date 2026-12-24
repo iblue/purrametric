@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { answer, EnvironmentDouble, MemoryPreferences } from '../components/shell.fixture';
 import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import { createUiStore, initialStlSettings, keepStlSettings } from '../ui-store';
-import { currentCommandContext } from './current-context';
+import { currentCommandContext } from './command';
 import {
   DEFAULT_STL_SETTINGS,
   exportStlFiles,

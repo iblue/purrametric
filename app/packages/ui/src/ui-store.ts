@@ -228,10 +228,11 @@ export interface UiState {
   /** The sketcher's tool. */
   readonly sketchTool: SketchToolId;
   /**
-   * Resolves once the tools of the open sketch took every click and key made so far, or null if none waits; never if the
-   * sketch closes before. A command that belongs after them, e.g. an undo, waits for it. None outside a sketch.
+   * Has an act done in its turn after everything the user did in the open sketch before it: at once, or, while clicks and
+   * keys wait for the kernel, after them. An act within an act belongs to it and is done at once. None outside a sketch;
+   * an act that waits when the sketch closes is done then. See `inTurn`.
    */
-  readonly sketchInput: (() => Promise<void> | null) | null;
+  readonly sketchTurn: ((act: () => void) => void) | null;
   /** Whether the drawing tools create construction geometry. */
   readonly construction: boolean;
   /** The font and the height of the text the text tool places. */
@@ -652,7 +653,7 @@ export function createUiStore(
     commandTab: recalled?.commandTab ?? 'features',
     featureTab: recalled?.featureTab ?? 'features',
     sketchTool: 'select',
-    sketchInput: null,
+    sketchTurn: null,
     construction: false,
     textDraft: { font: DEFAULT_TEXT_FONT, height: DEFAULT_TEXT_HEIGHT },
     editedText: null,

@@ -707,8 +707,9 @@ const WHERE_CURVES_MEET: ReadonlySet<ViewConstraint['type']> = new Set([
 /**
  * Where a constraint holds, on the screen, for its badges: at each point it names; if it names curves alone, at the end
  * two of them share where it says how they meet there (see `WHERE_CURVES_MEET`), else in the middle of each; of equal
- * distances in the middle of each distance. An object that cannot move, taken from the model or the origin, bears no badge beside one that can; on several turns an object
- * bears it on the main one. Empty for a constraint of which nothing is drawn.
+ * distances in the middle of each distance. An object that cannot move, taken from the model or the origin, bears no
+ * badge beside one that can; on several turns an object bears it on the main one. Empty for a constraint of which
+ * nothing is drawn.
  *
  * # Cost
  * O(points + entities + curves drawn) once, then O(objects of the constraint), and O(points of the curves it names) alone.

@@ -103,8 +103,11 @@ export type ToolEffect =
       readonly grab: SketchPosition;
       readonly target: SketchPosition;
     }
-  /** End the drag: the sketch as dragged becomes a step of the history. */
-  | { readonly type: 'endDrag' }
+  /**
+   * End the drag: the sketch as dragged becomes a step of the history, with the operations that letting go means, e.g. the
+   * relation with what the point was dropped on.
+   */
+  | { readonly type: 'endDrag'; readonly ops: readonly Op[] }
   /** Select objects, or toggle them in the selection. */
   | { readonly type: 'select'; readonly names: readonly NameId[]; readonly toggle: boolean }
   /** Let the user type a value: of a dimension, or the distance of an offset. */
@@ -189,7 +192,10 @@ export interface ToolContext {
   readonly chamfer: ChamferOptions;
   /** The options of the first and the second end of the bridge the bridge tool makes. */
   readonly bridgeEnds: readonly [BridgeEndOptions, BridgeEndOptions];
-  /** What a click of the mirror tool was chosen to pick (see `mirrorPicks`). */
+  /**
+   * What a click of the mirror tool was chosen to pick (see `mirrorPicks`), by the tool, its keys and its page before
+   * the event: no setting that a click carries from when it was made.
+   */
   readonly mirrorPicks: MirrorPicks;
   /** The selected objects. */
   readonly selection: readonly NameId[];
@@ -266,6 +272,12 @@ export interface SketchTool<S> {
   marksSnap?(state: S): boolean;
   /** What the pointer can snap to now; everything if not given. */
   snapScope?(state: S): SnapScope;
+  /**
+   * Which objects of the sketch a click means now, those the tool can work on: of several curves in its reach, and of
+   * several points at one place (see `hitTest`). The nearest, whatever it is, if not given or none is among them, so
+   * that a click on another one says why it is refused.
+   */
+  prefers?(state: S, lookup: SketchLookup): ((object: NameId) => boolean) | null;
   /** The positions placed already that a click on them means again (see `SnapOptions.placed`); none if not given. */
   placed?(state: S): readonly SketchPosition[];
   /**
@@ -295,6 +307,8 @@ export interface ToolInstance {
   marksSnap(): boolean;
   /** See `SketchTool.snapScope`. */
   snapScope(): SnapScope;
+  /** See `SketchTool.prefers`. */
+  prefers(lookup: SketchLookup): ((object: NameId) => boolean) | null;
   /** See `SketchTool.placed`. */
   placed(): readonly SketchPosition[];
   /** Takes over a change of the history of the sketch that no batch of the tool made (see `SketchTool.revised`). */
@@ -330,6 +344,7 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     excluded: (lookup) => tool.excluded?.(state, lookup) ?? NOTHING_EXCLUDED,
     marksSnap: () => tool.marksSnap?.(state) ?? true,
     snapScope: () => tool.snapScope?.(state) ?? WHOLE_SCOPE,
+    prefers: (lookup) => tool.prefers?.(state, lookup) ?? null,
     placed: () => tool.placed?.(state) ?? [],
     revise(lookup) {
       state = tool.revised?.(state, lookup) ?? state;
