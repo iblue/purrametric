@@ -51,10 +51,10 @@ use pm_numerics::{ANGULAR_RESOLUTION, Box3, Motion2, Vec2, Vec3, compare_exact};
 use pm_protocol::feature::{FeatureParameter, FeatureSpec, SketchResult as WireSketchResult, SurfaceOrigin};
 use pm_protocol::sketch::ConstraintSpec;
 use pm_sketch::{
-    ArcEntity, CircleEntity, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces, ContentPoint,
-    ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity,
-    FixedPlaneEntity, InterpolatingSplineEntity, LineEntity, PointEntity, PointPlace, Sketch, SketchContent,
-    SketchSpace, SurfacePlace, TextEntity, TurnCopy,
+    ArcEntity, CircleEntity, ConicEntity, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces,
+    ContentPoint, ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry,
+    FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity, LineEntity, PointEntity, PointPlace, Sketch,
+    SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy,
 };
 use pm_subd::{
     Cage, CageContent, EdgeContent, FaceContent, MatchContinuity, Sharpness, Symmetry, SymmetryKind, VertexContent,
@@ -821,6 +821,13 @@ enum GeometryFile {
         start: NameIndex,
         mid: NameIndex,
         end: NameIndex,
+    },
+    /// Added without a new version of the format, as the spline.
+    Conic {
+        start: NameIndex,
+        end: NameIndex,
+        apex: NameIndex,
+        shoulder: NameIndex,
     },
     /// Added without a new version of the format: an older kernel refuses a file with it as an unknown variant
     /// instead of misreading it.
@@ -1765,6 +1772,12 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                         mid: table.name(&el.mid),
                         end: table.name(&el.end),
                     },
+                    EntityGeometry::Conic(c) => GeometryFile::Conic {
+                        start: table.name(&c.start),
+                        end: table.name(&c.end),
+                        apex: table.name(&c.apex),
+                        shoulder: table.name(&c.shoulder),
+                    },
                     EntityGeometry::InterpolatingSpline(s) => GeometryFile::InterpolatingSpline {
                         points: s.points.iter().map(|p| table.name(p)).collect(),
                         ends: SplineEndsFile::of(&s.ends, |h| table.name(h)),
@@ -2527,6 +2540,17 @@ impl<'f> NameReader<'f> {
                             start: r(start)?,
                             mid: r(mid)?,
                             end: r(end)?,
+                        }),
+                        GeometryFile::Conic {
+                            start,
+                            end,
+                            apex,
+                            shoulder,
+                        } => EntityGeometry::Conic(ConicEntity {
+                            start: r(start)?,
+                            end: r(end)?,
+                            apex: r(apex)?,
+                            shoulder: r(shoulder)?,
                         }),
                         GeometryFile::InterpolatingSpline { points, ends, nodes } => {
                             let mut handle = |k: usize, end: &Option<SplineEndFile>| match end {

@@ -7,6 +7,7 @@
 //! | arc | `Circle` around `center` with radius \|start − center\|, x towards start, z the normal (mid − start) × (end − start) over its length (in a planar sketch ±z of the sketch: +z if start → mid → end turns counterclockwise) | [0, φ], φ the angle from start to end about that z, in (0, 2π) |
 //! | ellipse | `Ellipse` around `center`, x along the longer of the semi-axes to `major` and `minor`, z that of the sketch | [0, 2π], counterclockwise |
 //! | arc of an ellipse | `Ellipse` as for the ellipse, z as for an arc | [t(start), t(end)] with t the parameter of a point, the end within a period after the start |
+//! | conic | `Nurbs`: the rational quadratic of `start`, `apex` and `end` with the weights 1, ρ / (1 − ρ), 1 ([`NurbsCurve::conic`]), ρ its fullness ([`ConicEntity::fullness`]) | [0, 1], from start to end, the shoulder at 0.5 |
 //! | spline | `Nurbs`: the cubic B-spline through the fit points at their centripetal nodes ([`NurbsCurve::interpolating`]), its ends as given, or periodic | [0, 1], from the first fit point to the last (of a closed one back to the first) |
 //! | spline by control points | `Nurbs`: the B-spline of its degree over the control points and its knots ([`ControlPointSplineEntity::knot_vector`]), clamped or periodic | [0, 1], from the first control point to the last (of a closed one around) |
 //! | text | no single curve: one curve per stroke, a `Line` or a quadratic Bézier `Nurbs` (see the texts) | a line over its length, a quadratic piece over [0, 1], in the direction of the outline |
@@ -21,7 +22,7 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Circle, Curve, CurveEval, Ellipse, Frame, Line, NurbsCurve, centripetal_nodes, representative_from,
+    Circle, ConicArc, Curve, CurveEval, Ellipse, Frame, Line, NurbsCurve, centripetal_nodes, representative_from,
     representative_up_to,
 };
 use pm_naming::{Name, NameBody, Token};
@@ -30,7 +31,7 @@ use pm_numerics::{
 };
 
 use crate::area_sense;
-use crate::entity::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity};
+use crate::entity::{ConicEntity, ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
@@ -125,8 +126,9 @@ pub(crate) struct Degenerate;
 ///
 /// # Errors
 /// [`Degenerate`] for a line or a radius not above the linear resolution, an arc whose start, mid and end lie on a
-/// straight line or whose length is not above the linear resolution, a spline with consecutive fit points within the
-/// linear resolution of each other or whose curve is not regular.
+/// straight line or whose length is not above the linear resolution, a conic without a triangle or whose shoulder does
+/// not lie between the chord and the apex, a spline with consecutive fit points within the linear resolution of each
+/// other or whose curve is not regular.
 ///
 /// # Cost
 /// O(1), a few square roots and one arc tangent; for a spline of n fit points O(n) and the allocations of its
@@ -140,6 +142,7 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
             t1: f.t1,
             closed: f.ends.is_none(),
         })),
+        EntityGeometry::Conic(c) => conic_curve(c).map(Some),
         EntityGeometry::InterpolatingSpline(s) => spline_curve(s).map(Some),
         EntityGeometry::ControlPointSpline(s) => control_point_curve(s).map(Some),
         EntityGeometry::Line(l) => {
@@ -224,6 +227,31 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
             }))
         }
     }
+}
+
+/// The curve of a conic whose points lie at the given positions, by the table of the module.
+///
+/// # Errors
+/// [`Degenerate`] where two corners of its triangle lie within the linear resolution of each other, the three on a
+/// straight line ([`arc_normal`]), or the shoulder not between the chord and the apex
+/// ([`ConicEntity::has_shoulder_between`]): there the curve is not told from its chord or from its legs.
+fn conic_curve(conic: &ConicEntity<Vec3>) -> Result<PlacedCurve, Degenerate> {
+    let &ConicEntity { start, end, apex, .. } = conic;
+    let meets = |a: Vec3, b: Vec3| a.coincides(b, LINEAR_RESOLUTION);
+    if meets(start, end) || meets(start, apex) || meets(end, apex) || arc_normal(start, apex, end).is_none() {
+        return Err(Degenerate);
+    }
+    if !conic.has_shoulder_between() {
+        return Err(Degenerate);
+    }
+    let weight = ConicArc::weight_of(conic.fullness());
+    let curve = NurbsCurve::conic(start, apex, end, weight).map_err(|_| Degenerate)?;
+    Ok(PlacedCurve {
+        curve: Curve::Nurbs(Arc::new(curve)),
+        t0: 0.0,
+        t1: 1.0,
+        closed: false,
+    })
 }
 
 /// The parameters at the fit points of a spline that lie at the given positions: its own nodes, or the centripetal ones;
@@ -370,7 +398,7 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Degenerate`] if the entity gives no valid curve at its solved position: a line or a radius not
     /// above the linear resolution, an arc whose start, mid and end lie on a straight line or whose length is not
-    /// above the linear resolution.
+    /// above the linear resolution, a conic or a spline without a curve there (see the table).
     ///
     /// # Cost
     /// O(1), a few square roots and one arc tangent.

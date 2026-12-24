@@ -11,7 +11,7 @@ import { commandAction, ErrorBox, PageHeader } from '../../components/PageHeader
 import { useCommandContext } from '../../components/use-commands';
 import { useNameLabel, useOwnNameLabel, useTranslate, useUi, useUiContext } from '../../context';
 import { CONTINUITY_OPTIONS } from '../../evaluate/settings';
-import { CheckField, ChoiceField, MeasureField, Section, WholeNumberField } from '../../features/fields';
+import { CheckField, ChoiceField, MeasureField, Section, ValueRow, WholeNumberField } from '../../features/fields';
 import { requestErrorMessage } from '../../i18n/errors';
 import { formatNumber, type MessageKey } from '../../i18n/i18n';
 import { Icon } from '../../icons';
@@ -25,7 +25,7 @@ import { constraintLabel } from './labels';
 import { MirrorFields } from './mirror-fields';
 import { PatternList, PatternPage } from './pattern-page';
 import { patternOnPage } from './pattern-tool';
-import { constrainedNames, lookupSketch, selectedText } from './sketch-model';
+import { constrainedNames, lookupSketch, previewedFullness, selectedText } from './sketch-model';
 import { SelectedTextFields, TextDraftFields } from './text-section';
 import { DRAWING_TOOLS } from './tool-registry';
 import {
@@ -99,6 +99,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
   const selected = new Set(state.selection);
   const lookup = lookupSketch(sketch, viewObjects(state.views.Base));
   const text = selectedText(state.selection, lookup);
+  const fullness = tool === 'conic' ? previewedFullness(lookup) : null;
   const derivationsOfSelection = sketch.derivations.filter(
     (derivation) =>
       selected.has(derivation.name) ||
@@ -150,6 +151,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
             change={(splineDegree) => ui.setState({ splineDegree })}
           />
         )}
+        {fullness !== null && <ValueRow label="constraint.rho" value={formatNumber(locale, fullness)} />}
         {tool === 'fillet' && (
           <MeasureField
             label="sketch.filletRadius"

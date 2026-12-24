@@ -71,11 +71,12 @@ impl Way {
 }
 
 impl Sketch {
-    /// The corners of the sketch that were cut, in the order of their points and the segments on them.
+    /// The points that constraints hold on the curves of two segments or more, with these in the order of the
+    /// constraints: what a corner that was cut leaves, whatever joins the ends of its segments since.
     ///
     /// # Cost
-    /// O(constraints), and where a point lies on two curves or more O(entities · log entities).
-    pub(crate) fn cut_corners(&self) -> Vec<CutCorner> {
+    /// O(constraints).
+    pub(crate) fn sharp_corners(&self) -> BTreeMap<SketchPointId, Vec<EntityId>> {
         let mut on: BTreeMap<SketchPointId, Vec<EntityId>> = BTreeMap::new();
         for (_, c) in self.constraints() {
             if let Constraint::Geometric(GeometricConstraint::PointOnCurve { point, curve }) = c.constraint
@@ -85,6 +86,15 @@ impl Sketch {
             }
         }
         on.retain(|_, curves| curves.len() > 1);
+        on
+    }
+
+    /// The corners of the sketch that were cut, in the order of their points and the segments on them.
+    ///
+    /// # Cost
+    /// O(constraints), and where a point lies on two curves or more O(entities · log entities).
+    pub(crate) fn cut_corners(&self) -> Vec<CutCorner> {
+        let on = self.sharp_corners();
         if on.is_empty() {
             return Vec::new();
         }

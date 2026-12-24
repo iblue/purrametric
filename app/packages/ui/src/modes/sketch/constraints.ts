@@ -85,7 +85,7 @@ interface Parts {
   readonly rounds: readonly NameId[];
   /** Lines, circles and arcs. */
   readonly curves: readonly NameId[];
-  /** The curves that take nothing but a point on them: ellipses and arcs of them. */
+  /** The curves that take nothing but a point on them, wherever they run: ellipses, arcs of them and conics. */
   readonly pointOnly: readonly NameId[];
   /**
    * The curves the sketch has as they are (fixed curves), of the sketch or outside it (see `outsideKind`): they
@@ -126,7 +126,7 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
       rounds.push(name);
     } else if (geometry?.type === 'fixedCurve' || kind === 'fixedCurve') {
       fixedCurves.push(name);
-    } else if ((geometry && isElliptical(geometry)) || kind === 'ellipse') {
+    } else if ((geometry && (isElliptical(geometry) || geometry.type === 'conic')) || kind === 'ellipse') {
       pointOnly.push(name);
     } else {
       other = true;
@@ -149,13 +149,14 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * - tangent: two curves, at least one of them round; or two curves of the sketch that are tangent at a point of both
  *   (see `smoothAtEnd`): a spline by control points with a curve that continues it at an end they share, a fixed curve
  *   with a line or an arc at a point the sketch puts on both, never two fixed curves, which both come from the model;
- *   or an open spline through points with the curve it ends on (see `atSplineEnd`);
+ *   a conic at an end of it that lies on a line, a circle, an arc, a fixed curve or another conic; or an open spline
+ *   through points with the curve it ends on (see `atSplineEnd`);
  * - curvature continuous (G2), G3: two curves of the sketch at an end they share, two lines, two arcs, or a spline by
  *   control points with any curve that continues there (see `continuesAtEnd`); G3 includes G2,
  *   and G2 includes tangency, so the user picks one level;
  * - equal radius, concentric: two or more circles or arcs, each related to one of them;
- * - point on curve: one or more points and a curve, an ellipse or a fixed curve among them, of the sketch or outside
- *   it, each point on the curve, where the curve or every point can move;
+ * - point on curve: one or more points and a curve, an ellipse, a conic or a fixed curve among them, of the sketch or
+ *   outside it, each point on the curve, where the curve or every point can move;
  * - pierce: a point of the sketch and one curve outside it of any kind (an edge, a curve of an earlier sketch, a
  *   construction curve), which becomes the point where the curve pierces the plane of the sketch (the kernel takes the
  *   nearest, and refuses a curve that pierces it nowhere);
@@ -205,14 +206,15 @@ function added(constraints: readonly OpConstraint[], lookup: SketchLookup): read
 type Smoothness = Extract<ConstraintKind, 'tangent' | 'curvatureContinuous' | 'g3'>;
 
 /**
- * Whether a curve continues another at a common end by a relation of smoothness: a line, an arc, a fixed curve and a
- * spline by control points, whose derivatives at an end the solver has; not a spline through points, whose derivatives
- * at an end follow from all its points.
+ * Whether a curve continues another at a common end by a relation of smoothness: a line, an arc, a conic, a fixed curve
+ * and a spline by control points, whose derivatives at an end the solver has; not a spline through points, whose
+ * derivatives at an end follow from all its points.
  */
 function continuesAtEnd(geometry: ViewGeometry): boolean {
   return (
     geometry.type === 'line' ||
     geometry.type === 'arc' ||
+    geometry.type === 'conic' ||
     geometry.type === 'fixedCurve' ||
     geometry.type === 'controlPointSpline'
   );
@@ -226,6 +228,7 @@ function continuesAtEnd(geometry: ViewGeometry): boolean {
  *   (see `continuesAtEnd`);
  * - tangency of a fixed curve with a line or an arc, at a point the sketch puts on both (see `commonPoint`): an end
  *   they share, or e.g. the end of the line held on the fixed curve, where the kernel takes the tangent of the curve;
+ *   and of a conic with these, a circle or another conic, where an end of it lies on the other curve;
  * - G2 and G3 of two lines or of two arcs at an end they share. A line and an arc can never be curvature continuous,
  *   so G2 and G3 relate them only through a spline.
  *
@@ -242,13 +245,16 @@ function smoothAtEnd(kind: Smoothness, selection: readonly NameId[], lookup: Ske
   const pair = [a, b];
   const continuing = pair.every(continuesAtEnd);
   const withSpline = pair.some((curve) => curve.type === 'controlPointSpline');
+  const withConic = pair.some((curve) => curve.type === 'conic');
   const fixed = pair.filter((curve) => curve.type === 'fixedCurve').length;
+  // A circle has no end to continue at, but the end of a conic may lie on it.
+  const touching = withConic && pair.every((curve) => continuesAtEnd(curve) || curve.type === 'circle');
   const atSharedEnd = sharedEnd(a, b) !== null;
   const takes =
     kind === 'tangent'
-      ? continuing &&
+      ? (continuing || touching) &&
         fixed < pair.length &&
-        (withSpline ? atSharedEnd : fixed > 0 && commonPoint(curveA, curveB, lookup) !== null)
+        (withSpline ? atSharedEnd : (fixed > 0 || withConic) && commonPoint(curveA, curveB, lookup) !== null)
       : atSharedEnd && ((a.type === b.type && (a.type === 'line' || a.type === 'arc')) || (continuing && withSpline));
   return takes ? [{ type: kind, curveA: named(curveA), curveB: named(curveB) }] : [];
 }
@@ -265,9 +271,9 @@ function endsThroughPoints(geometry: ViewGeometry | undefined): boolean {
  * Whether a curve is one that an open spline through points `spline` of the sketch relates its end to by `kind`: the
  * kernel relates the leg of that end, a line, so the curve is one a line takes the relation with. Tangent: a line, a
  * circle, an arc or a curve the sketch takes as it is (a fixed curve), of the sketch or outside it, wherever the end
- * of the spline lies on it; another open spline through points; a spline by control points of the sketch at an end it
- * shares with the spline, where alone it has a tangent to relate. Perpendicular: a line of the sketch or outside it,
- * or another open spline through points.
+ * of the spline lies on it; another open spline through points; a spline by control points or a conic of the sketch at
+ * an end it shares with the spline, where alone it has a tangent to relate. Perpendicular: a line of the sketch or
+ * outside it, or another open spline through points.
  */
 function takesSplineEnd(kind: Direction, curve: NameId, spline: ViewGeometry, lookup: SketchLookup): boolean {
   const object = lookup.outside(curve);
@@ -286,7 +292,7 @@ function takesSplineEnd(kind: Direction, curve: NameId, spline: ViewGeometry, lo
     kind === 'tangent' &&
     (isRound(geometry) ||
       geometry.type === 'fixedCurve' ||
-      (geometry.type === 'controlPointSpline' && !geometry.closed && sharedEnd(spline, geometry) !== null))
+      ((geometry.type === 'controlPointSpline' || geometry.type === 'conic') && sharedEnd(spline, geometry) !== null))
   );
 }
 

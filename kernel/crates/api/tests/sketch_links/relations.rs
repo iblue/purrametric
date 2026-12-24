@@ -34,6 +34,38 @@ fn round(s: &Sketch, entity: EntityId) -> Option<(Vec3, f64)> {
     }
 }
 
+/// The start, the end, the apex and the shoulder of a conic; none of another entity.
+fn conic(s: &Sketch, entity: EntityId) -> Option<[Vec3; 4]> {
+    match &s.entity(entity).geometry {
+        EntityGeometry::Conic(c) => Some([c.start, c.end, c.apex, c.shoulder].map(|p| place(s, p))),
+        _ => None,
+    }
+}
+
+/// The point of the median of the triangle of a conic at the fraction `rho` of the way from the chord to the apex.
+fn on_median([start, end, apex, _]: [Vec3; 4], rho: f64) -> Vec3 {
+    let middle = (start + end) * 0.5;
+    middle + (apex - middle) * rho
+}
+
+/// How far `p` lies from the whole conic, which its arc runs on along beyond both ends, to first order. With a, b and c
+/// the shares of the start, the apex and the end in `p`, the conic is b² = (2ω)²·a·c, where ω = ρ / (1 − ρ).
+fn from_whole([start, end, apex, shoulder]: [Vec3; 4], p: Vec3) -> f64 {
+    let normal = (apex - start).cross(end - start);
+    let share = |from: Vec3, to: Vec3, q: Vec3| (to - from).cross(q - from).dot(normal) / normal.dot(normal);
+    let middle = (start + end) * 0.5;
+    let rho = shoulder.dist(middle) / apex.dist(middle);
+    let weight = 2.0 * rho / (1.0 - rho);
+    let value = |q: Vec3| {
+        let (a, b, c) = (share(apex, end, q), share(end, start, q), share(start, apex, q));
+        b * b - weight * weight * a * c
+    };
+    // The equation is quadratic, so that central differences are its derivatives, with any step.
+    let step = start.dist(end);
+    let slope = |along: Vec3| (value(p + along * step) - value(p - along * step)) / (2.0 * step);
+    value(p).abs() / Vec2::new(slope(Vec3::X), slope(Vec3::Y)).length()
+}
+
 /// How far `p` lies from the straight line through two points.
 fn from_line(p: Vec3, [a, b]: [Vec3; 2]) -> f64 {
     (p - a).cross(b - a).length() / (b - a).length()
@@ -44,8 +76,58 @@ fn angle(a: Vec3, b: Vec3) -> f64 {
     pm_numerics::atan2(a.cross(b).length(), a.dot(b))
 }
 
-/// How far two circles, or a line and a circle, are from touching.
+/// How far a conic is from touching a line, a circle or an arc at one of its ends: the end from the curve, or the leg
+/// there from its tangent.
+fn conic_from_touching(s: &Sketch, conic: [Vec3; 4], other: EntityId) -> Option<f64> {
+    let [start, end, apex, _] = conic;
+    let at = |end: Vec3| -> Option<f64> {
+        if let Some((center, radius)) = round(s, other) {
+            let from_end = (end.dist(center) - radius).abs();
+            return Some(from_end.max((from_line(center, [end, apex]) - radius).abs()));
+        }
+        let ends = line(s, other)?;
+        let (leg, along) = (apex - end, ends[1] - ends[0]);
+        let turned = leg.cross(along).length() / leg.length().max(along.length());
+        Some(from_line(end, ends).max(turned))
+    };
+    Some(at(start)?.min(at(end)?))
+}
+
+/// Whether two conics leave a point with the same tangent and the same curvature, as a conic and its image across the
+/// normal of one of its ends do: which of the two lies inside there the regions do not tell.
+pub fn osculate(s: &Sketch, a: EntityId, b: EntityId) -> bool {
+    // The curvature at an end is |a × e| / (2ω²·|a|³), with a from the end to the apex, e to the other end and
+    // ω = ρ / (1 − ρ).
+    let ends = |entity: EntityId| -> Option<[(Vec3, Vec3, f64); 2]> {
+        let [start, end, apex, shoulder] = conic(s, entity)?;
+        let middle = (start + end) * 0.5;
+        let rho = shoulder.dist(middle) / apex.dist(middle);
+        let weight = rho / (1.0 - rho);
+        Some([(start, end), (end, start)].map(|(at, other)| {
+            let leg = apex - at;
+            let reach = leg.length();
+            let curvature = leg.cross(other - at).z / (2.0 * weight * weight * reach * reach * reach);
+            (at, leg * (1.0 / reach), curvature)
+        }))
+    };
+    let (Some(a), Some(b)) = (ends(a), ends(b)) else {
+        return false;
+    };
+    a.iter().any(|(p, u, k)| {
+        let same = |(q, v, l): &(Vec3, Vec3, f64)| {
+            p.dist(*q) < 1e-5 && u.dist(*v) < 1e-6 && (k - l).abs() < 1e-6 * k.abs().max(l.abs())
+        };
+        b.iter().any(same)
+    })
+}
+
+/// How far two circles, a line and a circle, or a conic and one of them are from touching.
 fn from_touching(s: &Sketch, a: EntityId, b: EntityId) -> Option<f64> {
+    match (conic(s, a), conic(s, b)) {
+        (Some(conic), None) => return conic_from_touching(s, conic, b),
+        (None, Some(conic)) => return conic_from_touching(s, conic, a),
+        _ => {}
+    }
     if let (Some((p, r)), Some((q, t))) = (round(s, a), round(s, b)) {
         let apart = p.dist(q);
         return Some((apart - (r + t)).abs().min((apart - (r - t).abs()).abs()));
@@ -102,6 +184,7 @@ pub fn off(s: &Sketch, relation: &Constraint<SketchPointId, EntityId>) -> Option
             (foot + (foot - p(a))).dist(p(b))
         }
         Constraint::Geometric(G::PointOnCurve { point, curve }) => match (line(s, curve), round(s, curve)) {
+            _ if let Some(conic) = conic(s, curve) => from_whole(conic, p(point)),
             (Some(line), _) => from_line(p(point), line),
             (_, Some((center, radius))) => (p(point).dist(center) - radius).abs(),
             (None, None) => {
@@ -134,6 +217,10 @@ pub fn off(s: &Sketch, relation: &Constraint<SketchPointId, EntityId>) -> Option
             let is = if supplementary { PI - between } else { between };
             (is - value).abs() * shorter(a, b)
         }
+        Constraint::Value(V::Rho { conic: of, value }) => {
+            let conic = conic(s, of)?;
+            conic[3].dist(on_median(conic, value))
+        }
         Constraint::Value(V::Radius { circle, value }) => (round(s, circle)?.1 - value).abs(),
         Constraint::Value(V::Diameter { circle, value }) => (2.0 * round(s, circle)?.1 - value).abs(),
         _ => return None,
@@ -149,6 +236,10 @@ pub fn has_collapsed(s: &Sketch) -> bool {
         EntityGeometry::Line(l) => small(l.start, l.end),
         EntityGeometry::Arc(a) => small(a.start, a.mid) || small(a.mid, a.end) || small(a.start, a.center),
         EntityGeometry::Circle(c) => c.radius < 0.01,
+        EntityGeometry::Conic(c) => {
+            let chord = [c.start, c.end].map(|p| place(s, p));
+            small(c.start, c.end) || from_line(place(s, c.apex), chord) < 0.01
+        }
         _ => false,
     })
 }
