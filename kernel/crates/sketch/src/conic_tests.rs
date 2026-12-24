@@ -1085,6 +1085,42 @@ fn a_trim_leaves_the_conic_up_to_the_cut_and_lets_go_of_its_fullness() {
 }
 
 #[test]
+fn a_conic_that_runs_along_its_legs_is_cut_at_a_line_across_and_not_beside_its_ends() {
+    // Beside an end the conic stays within the resolution of its leg over many times that length.
+    for size in [0.1, 1.0, 30.0] {
+        for rho in [0.5, 0.9, 0.98, 0.999] {
+            let mut s = empty();
+            let (start, end) = (Vec2::new(964.4, -1092.6) * size, Vec2::new(-1200.0, 300.0) * size);
+            let id = conic(&mut s, start, end, Vec2::ZERO, rho);
+            let [below, above] = [-2000.0, 2000.0].map(|y| point(&mut s, -300.0 * size, y * size));
+            line(&mut s, below, above);
+            let s = solved(&s);
+            // Picked near the apex, right of the line, and near the end, left of it.
+            for (at, kept) in [(0.5, end), (0.9999, start)] {
+                let what = format!("{size}, {rho}, {at}");
+                let pick = curve_of(&s, id).eval(at);
+                let after = s
+                    .trim(&s.entity(id).name, pick)
+                    .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                let pieces: Vec<EntityId> = after
+                    .own_entities()
+                    .filter(|(_, e)| matches!(e.geometry, EntityGeometry::Conic(_)))
+                    .map(|(piece, _)| piece)
+                    .collect();
+                assert_eq!(pieces.len(), 1, "{what}");
+                let c = placed(&after, pieces[0]);
+                let [own, cut] = match kept == end {
+                    true => [c.end, c.start],
+                    false => [c.start, c.end],
+                };
+                assert!((own.xy() - kept).length() < 1e-6, "{what}: {c:?}");
+                assert!((cut.x + 300.0 * size).abs() < 1e-6, "{what}: {c:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn the_middle_of_a_conic_leaves_two_pieces_that_do_not_meet() {
     let mut s = empty();
     let id = slanted(&mut s, 0.5);
