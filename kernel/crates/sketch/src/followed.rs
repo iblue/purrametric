@@ -524,8 +524,9 @@ impl<'a> Carried<'a> {
         let evaluate = |y: &Vector| self.evaluate(y);
         let followed = GaussNewton::follow(evaluate, &start, &from, &weights, target, accepted)?;
         let x = self.positions(&followed.x);
-        let (_, jacobian) = self.system.evaluate(&x);
-        Ok(GaussNewtonResult { x, jacobian })
+        let (residuals, jacobian) = self.system.evaluate(&x);
+        let residual = residuals.max_abs();
+        Ok(GaussNewtonResult { x, jacobian, residual })
     }
 
     /// The unknowns of `system` with those of the groups of `sketch`, which stand still at `start`.

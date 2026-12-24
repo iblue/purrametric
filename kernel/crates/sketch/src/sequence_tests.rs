@@ -40,9 +40,14 @@ const PAPER: f64 = 100.0;
 /// place measured here depends on a few.
 const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
 
-/// How far a point may move that an edit leaves alone, in mm: the solve after the edit moves it by the residuals the
-/// solve before left, which add up over the relations that hold it.
-const STAYS: f64 = 20.0 * LINEAR_RESOLUTION;
+/// How far a point may move that a cut corner or a pattern leaves alone, in mm. The sketch is solved before the edit,
+/// and what the edit adds holds where it is put, so nothing has to move but by rounding.
+const STAYS: f64 = LINEAR_RESOLUTION;
+
+/// How far a mirror may move a point, in mm. It holds a point on its line that lies there within the linear resolution.
+/// Where a curve touches the line at that point, the place along the line is open by the root of what is missing:
+/// √(2 · 1e-5 · 45) for a radius as large as the sketches, 3e-2.
+const STAYS_AT_A_TOUCH: f64 = 3e-2;
 
 /// The steps of a drag, each solved from the one before it as while the pointer moves.
 const DRAG_STEPS: u32 = 5;
@@ -624,7 +629,11 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
             continue;
         };
         let moved = apart(place(after, now), place(before, id));
-        assert!(moved <= STAYS, "{case}: {:?} moves by {moved}", p.name);
+        let stays = match edits[0] {
+            SketchEdit::Mirror { .. } => STAYS_AT_A_TOUCH,
+            _ => STAYS,
+        };
+        assert!(moved <= stays, "{case}: {:?} moves by {moved}", p.name);
     }
     let kept: BTreeSet<&Name> = after.constraints().map(|(_, c)| &c.name).collect();
     for (_, c) in before.constraints() {
@@ -642,41 +651,67 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     }
 }
 
+/// Plays the sequence `sequence` and checks every sketch it comes to. Returns how many of its edits were done and how
+/// many refused.
+fn play(sequence: u64) -> (u32, u32) {
+    let (mut done, mut refused) = (0, 0);
+    let mut hand = Hand {
+        random: SplitMix64::new(sequence),
+    };
+    let mut s = empty();
+    for edit in 0..EDITS {
+        let act = if edit < DRAWN_FIRST {
+            Some(Act::Edit(hand.draw(&s)))
+        } else {
+            hand.any(&s)
+        };
+        let Some(act) = act else { continue };
+        let case = format!("sequence {sequence}, edit {edit}, {act:?}");
+        let after = act.apply(&s);
+        match (&after, act.apply(&s)) {
+            (Ok(a), Ok(b)) => assert_eq!(a.content(), b.content(), "{case}: the same edit twice"),
+            (Err(a), Err(b)) => assert_eq!(*a, b, "{case}: the same refusal twice"),
+            (a, b) => panic!("{case}: {:?} once and {:?} again", a.is_ok(), b.is_ok()),
+        }
+        let Ok(after) = after else {
+            refused += 1;
+            continue;
+        };
+        done += 1;
+        if is_collapsed(&after) {
+            break;
+        }
+        assert_sound(&after, &case);
+        assert_added(&s, &act, &after, &case);
+        s = after;
+    }
+    (done, refused)
+}
+
 #[test]
 fn whatever_is_cut_mirrored_and_repeated_the_sketch_stays_sound() {
-    let (mut done, mut refused) = (0, 0);
-    for sequence in 0..SEQUENCES {
-        let mut hand = Hand {
-            random: SplitMix64::new(sequence),
-        };
-        let mut s = empty();
-        for edit in 0..EDITS {
-            let act = if edit < DRAWN_FIRST {
-                Some(Act::Edit(hand.draw(&s)))
-            } else {
-                hand.any(&s)
-            };
-            let Some(act) = act else { continue };
-            let case = format!("sequence {sequence}, edit {edit}, {act:?}");
-            let after = act.apply(&s);
-            match (&after, act.apply(&s)) {
-                (Ok(a), Ok(b)) => assert_eq!(a.content(), b.content(), "{case}: the same edit twice"),
-                (Err(a), Err(b)) => assert_eq!(*a, b, "{case}: the same refusal twice"),
-                (a, b) => panic!("{case}: {:?} once and {:?} again", a.is_ok(), b.is_ok()),
-            }
-            let Ok(after) = after else {
-                refused += 1;
-                continue;
-            };
-            done += 1;
-            if is_collapsed(&after) {
-                break;
-            }
-            assert_sound(&after, &case);
-            assert_added(&s, &act, &after, &case);
-            s = after;
-        }
-    }
+    let played = (0..SEQUENCES).map(play);
+    let (done, refused) = played.fold((0, 0), |(done, refused), (d, r)| (done + d, refused + r));
     // Most of what is drawn at random can be done, so that the sequences test edits and not refusals.
     assert!(done > refused, "{done} edits done and {refused} refused");
+}
+
+/// Plays the sequences from `SEQUENCES_FROM` up to `SEQUENCES_TO` and names every one that fails with its message.
+#[test]
+#[ignore = "a long run after a change of the solver or of a tool, not one of every build"]
+fn many_sequences_are_told() {
+    let bound = |name: &str| {
+        let text = std::env::var(name).unwrap_or_else(|_| panic!("{name} is set"));
+        text.parse::<u64>().unwrap_or_else(|_| panic!("{name} is a number"))
+    };
+    let mut failed = Vec::new();
+    let (mut done, mut refused) = (0, 0);
+    for sequence in bound("SEQUENCES_FROM")..bound("SEQUENCES_TO") {
+        match std::panic::catch_unwind(|| play(sequence)) {
+            Ok((d, r)) => (done, refused) = (done + d, refused + r),
+            Err(_) => failed.push(sequence),
+        }
+    }
+    assert!(failed.is_empty(), "{done} done, {refused} refused, failed: {failed:?}");
+    println!("{done} done, {refused} refused");
 }

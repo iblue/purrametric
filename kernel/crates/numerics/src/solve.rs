@@ -964,6 +964,9 @@ pub struct GaussNewtonResult {
     pub x: Vector,
     /// J at the solution, for the analysis (rank, null space, dependent rows).
     pub jacobian: Matrix,
+    /// The largest absolute residual at the solution: below the target of the solve, or up to the accepted one where no
+    /// step came closer.
+    pub residual: f64,
 }
 
 /// Gauss-Newton with minimal norm, for over- and underdetermined systems of many equations, e.g. a sketch.
@@ -1090,6 +1093,7 @@ impl GaussNewton {
             return Ok(GaussNewtonResult {
                 x: current.x,
                 jacobian: current.jacobian,
+                residual: current.norm,
             });
         }
         Trace::count(Counter::NotConverged, 1);
@@ -1197,6 +1201,7 @@ impl GaussNewton {
         Ok(GaussNewtonResult {
             x: current.x,
             jacobian: current.jacobian,
+            residual: current.norm,
         })
     }
 
@@ -1280,6 +1285,7 @@ impl GaussNewton {
         Ok(GaussNewtonResult {
             x: refined.x,
             jacobian: refined.jacobian,
+            residual: refined.norm,
         })
     }
 }

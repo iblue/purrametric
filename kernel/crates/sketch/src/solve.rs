@@ -97,7 +97,9 @@ pub enum DragPull {
 /// constraints contradict each other there ([`contradicts_itself`]); a solution shows that they do not.
 ///
 /// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
-/// resolution is still solved.
+/// resolution is still solved. Without a drag, a stored state whose residuals are within the sketch resolution itself
+/// is the solution where the solve does not reach the target from it: a sketch that was solved as well as it can be
+/// stays where it is, however often it is solved.
 ///
 /// The radius of a circle is an unknown that may pass 0, e.g. where a line that touches the circle is dragged across
 /// its centre. The solution is then the circle of the size of that radius, touched from the other side ([`solved`]).
@@ -364,6 +366,25 @@ fn solve_with_signs(
             target,
             CONSTRAINT_RESOLUTION,
         );
+        let is_reached = result.as_ref().is_ok_and(|solution| {
+            compare_exact(
+                solution.residual,
+                target,
+                "the largest residual of a solution against the target of its solve, as the solver compares them",
+            ) == Ordering::Less
+        });
+        if drag.is_empty() && !is_reached {
+            let (residuals, jacobian) = system.evaluate(&start);
+            let residual = residuals.max_abs();
+            if is_met(residual) {
+                let there = GaussNewtonResult {
+                    x: start,
+                    jacobian,
+                    residual,
+                };
+                return solved(sketch, before, system, there, &pulled);
+            }
+        }
         if drag.is_empty() {
             let direct = result.as_ref().ok().map(|solution| &solution.x);
             let bounds = (target, CONSTRAINT_RESOLUTION);
@@ -425,18 +446,23 @@ fn solved(
     };
     let system = System::with_pulled(&out, &out, pulled);
     let (residuals, jacobian) = system.evaluate(&system.start());
-    match compare_exact(
-        residuals.max_abs(),
-        CONSTRAINT_RESOLUTION,
-        "the largest residual against the one a solve accepts",
-    ) {
-        Ordering::Less | Ordering::Equal => Ok(Solved {
+    match is_met(residuals.max_abs()) {
+        true => Ok(Solved {
             sketch: out,
             system,
             jacobian,
         }),
-        Ordering::Greater => Err(SketchError::Degenerate(sketch.entity(circle).name.clone())),
+        false => Err(SketchError::Degenerate(sketch.entity(circle).name.clone())),
     }
+}
+
+/// Whether the largest residual is that of a solution: not above the one a solve accepts ([`CONSTRAINT_RESOLUTION`]).
+fn is_met(largest: f64) -> bool {
+    compare_exact(
+        largest,
+        CONSTRAINT_RESOLUTION,
+        "the largest residual against the one a solve accepts",
+    ) != Ordering::Greater
 }
 
 /// `sketch` with the solved positions and the sizes of the solved radii of `x`, and the points of instances that have
@@ -653,7 +679,47 @@ impl Sketch {
 mod tests {
     use super::*;
     use crate::constraint::{Constraint, GeometricConstraint};
-    use crate::test_support::{circle, constrain, empty, point};
+    use crate::edit::SketchEdit;
+    use crate::test_support::{circle, constrain, empty, line, named, point};
+
+    #[test]
+    fn a_solved_sketch_stays_where_it_is_however_often_it_is_solved() {
+        // A rounded corner whose sharp corner and the middle of whose arc are mirrored about a line through the far end
+        // of one side: the corner has to become straight, where both come to lie on each other. There a residual
+        // within the resolution leaves the places open by its square root, and a further solve would go on from them.
+        for height in [5.0, 10.0, 20.0] {
+            let mut s = empty();
+            let places = [(-48.0, -6.0), (0.0, 0.0), (38.0, height), (33.0, 4.0)];
+            let [far, corner, end, other] = places.map(|(x, y)| point(&mut s, x, y));
+            line(&mut s, far, corner);
+            line(&mut s, corner, end);
+            let axis = line(&mut s, far, other);
+            let name = |s: &Sketch, p: SketchPointId| s.point(p).name.clone();
+            let fillet = SketchEdit::Fillet {
+                corner: named(&name(&s, corner)),
+                radius: 35.0,
+            };
+            let (s, _) = s.edit(&[fillet]).expect("it fits");
+            let round = s.entities().find_map(|(_, e)| match &e.geometry {
+                EntityGeometry::Arc(arc) => Some(arc.mid),
+                _ => None,
+            });
+            let mirrored = Constraint::Geometric(GeometricConstraint::Symmetric {
+                a: named(&name(&s, corner)),
+                b: named(&name(&s, round.expect("the round"))),
+                line: named(&s.entity(axis).name),
+            });
+            let (solved, _) = s
+                .edit(&[SketchEdit::AddConstraint { constraint: mirrored }])
+                .expect("a straight corner");
+            let places = |s: &Sketch| s.points().map(|(_, p)| p.position).collect::<Vec<_>>();
+            let mut again = solved.clone();
+            for _ in 0..5 {
+                again = again.edit(&[]).expect("it is solved").0;
+                assert_eq!(places(&again), places(&solved), "height {height}");
+            }
+        }
+    }
 
     #[test]
     fn a_radius_below_zero_is_refused_where_no_circle_of_its_size_fulfils_the_constraints() {
@@ -670,8 +736,9 @@ mod tests {
             let system = System::new(&s, &s);
             let mut x = system.start();
             x[system.radius_column(ring).expect("a circle has a radius")] = radius;
-            let jacobian = system.evaluate(&x).1;
-            solved(&s, &s, system, GaussNewtonResult { x, jacobian }, &[])
+            let (residuals, jacobian) = system.evaluate(&x);
+            let residual = residuals.max_abs();
+            solved(&s, &s, system, GaussNewtonResult { x, jacobian, residual }, &[])
         };
         assert_eq!(
             at(-7.0).err(),

@@ -10,7 +10,7 @@ A dimension, a relation or a changed model moves a sketch as little as it has to
 
 ## Principle
 
-**1. The closest solution is taken, unless an entity vanishes in it.** The solve moves the points as little as it can in sum (`GaussNewton::solve`). This is what the user sees in nearly every edit, and it is fast.
+**1. The closest solution is taken, unless an entity vanishes in it.** The solve moves the points as little as it can in sum (`GaussNewton::solve`). This is what the user sees in nearly every edit, and it is fast. Where the constraints hold already as well as the solve aims for (`CONSTRAINT_TARGET`), nothing moves, to the bit: an edit that only adds what holds where it is put, e.g. a chamfer, an image or a pattern, leaves every point where it is. Where they hold within the resolution at which a sketch counts as solved (`CONSTRAINT_RESOLUTION`), e.g. in a file with rounded numbers, the solve takes them to its target. Where it does not get there, the sketch stays as it stands, so that a sketch that is solved again and again does not creep. That matters where a condition is met only at its extreme, e.g. a distance as long as the lines between its ends: a residual within the resolution leaves the place open by its square root there, up to a tenth of a millimetre.
 
 **2. A solution in which an entity vanishes is not taken if there is another.** The rows of the constraints hold as well for an entity of no size: an angle for a line of no length, a tangency for a circle of radius 0, equal distances for an arc whose points fall together. Where an entity has to turn, the closest solution leads there: a free line turned by w comes out with cos w of its length, and from a right angle on with none.
 
@@ -105,6 +105,7 @@ This is asked of an edit alone, because only an edit can be refused. What the us
 
 | The direct solve | Little is left of | What is taken |
 |---|---|---|
+| does not reach its target, but the constraints hold within the resolution as it is, and nothing is dragged | – | the sketch as it stands (1) |
 | finds a solution | nothing | the direct solution |
 | finds a solution | only sizes the constraints determine in the direction they have now | the direct solution |
 | finds a solution | a size that could be longer | the solution that is followed, if fewer entities vanish in it; else the direct one |
