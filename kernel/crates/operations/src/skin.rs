@@ -4970,14 +4970,6 @@ fn one_point(
     })
 }
 
-/// The other direction.
-fn opposite(direction: Direction) -> Direction {
-    match direction {
-        Direction::Along => Direction::Against,
-        Direction::Against => Direction::Along,
-    }
-}
-
 /// The step face at the step edge `edge` ([`StepPlan`]) with the images `images` (each with its plan and its range):
 /// the ruled side between the images of the edge on the images of its two faces ([`ruled_side`]), bounded by the two images and
 /// by the corners that close it at the vertices of the edge ([`step_vertex_plan`]). Each image runs in it against the
@@ -5008,7 +5000,7 @@ fn step_plan(
     };
     let (on_a, on_b) = (image_on(a)?, image_on(b)?);
     // The images run in the step against their lanes in the faces: the image on a from the vertex it ends at in a.
-    let (dir_a, dir_b) = (opposite(a.direction()), opposite(b.direction()));
+    let (dir_a, dir_b) = (a.direction().reversed(), b.direction().reversed());
     // The end of the edge at which the image on a ends, as it runs in the step.
     let end_a = match dir_a {
         Direction::Along => 1,
@@ -6462,7 +6454,7 @@ fn lanes_cross(loops: &[Vec<SideLane<'_>>]) -> bool {
 fn new_direction(lane: LaneRef<'_>, image: Image, edge: &EdgePlan) -> Direction {
     let own = |lane: LaneRef<'_>| {
         if edge.reversed {
-            opposite(lane.direction())
+            lane.direction().reversed()
         } else {
             lane.direction()
         }
@@ -6477,7 +6469,7 @@ fn new_direction(lane: LaneRef<'_>, image: Image, edge: &EdgePlan) -> Direction 
         .lanes()
         .find(|other| edge.lanes.iter().any(|(id, _)| *id == other.id()))
         .expect("a ring drawn into an edge lies beside the lane of the face across that edge");
-    opposite(own(beside))
+    own(beside).reversed()
 }
 
 /// The range of the new edge `image` of `edge` between its new vertices, in the direction of its new curve: the
