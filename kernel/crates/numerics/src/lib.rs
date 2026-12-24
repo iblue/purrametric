@@ -88,11 +88,11 @@ pub use accuracy::{
     FIT_ACCURACY, LINEAR_RESOLUTION, MAX_IMPORT_TOL, MAX_LOCAL_TOL, MEASURE_ACCURACY, MIN_FEATURE_FACTOR, MODEL_EXTENT,
     MODEL_SPACING, NORMAL_ROUNDING, PARAMETER_RESOLUTION, RESIDUAL_ROUNDING, SKETCH_LENGTH_ACCURACY,
     SKETCH_METRIC_TARGET, TARGET_DIVISOR, TENTH, TRANSVERSE_FIT_ACCURACY, UMBILIC_RESOLUTION, agrees_to_order_within,
-    ball_half_angle, capped_tolerance, compare_parameters, exceeds_local_tolerance, exceeds_stored_tolerance,
-    first_order_reach, floored_tolerance, is_regular_within, is_same_curvature_within, is_same_normal_within,
-    is_sliver, is_tangent_within, larger_tolerance, largest_tolerance, nth_order_reach, parameter_resolution_at,
-    parameter_step, residual_rounding_at, same_parameter, second_order_angle, second_order_reach, second_order_step,
-    single_precision_rounding, total_order_key, touch_zone,
+    ball_half_angle, capped_tolerance, compare_parameters, crossing_zone, exceeds_local_tolerance,
+    exceeds_stored_tolerance, first_order_reach, floored_tolerance, is_regular_within, is_same_curvature_within,
+    is_same_normal_within, is_sliver, is_tangent_within, larger_tolerance, largest_tolerance, nth_order_reach,
+    parameter_resolution_at, parameter_step, residual_rounding_at, same_parameter, second_order_angle,
+    second_order_reach, second_order_step, single_precision_rounding, total_order_key, touch_zone, zone_side,
 };
 pub use antiderivative::Antiderivative;
 pub use assignment::least_assignment;

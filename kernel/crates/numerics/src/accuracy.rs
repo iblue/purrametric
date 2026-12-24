@@ -692,8 +692,37 @@ pub fn second_order_angle(curvature_difference: f64, tol: f64) -> f64 {
     sqrt(2.0 * curvature_difference.abs() * tol)
 }
 
+/// Where the offset `gap` from the middle of a zone that reaches `reach` to either side lies against it:
+/// [`classify`]\(gap, reach), and everywhere `Within` where the zone has no bound. Such a zone has a crossing or a touch
+/// of two curves or surfaces that do not part ([`first_order_reach`], [`second_order_reach`], [`nth_order_reach`]).
+///
+/// # Preconditions
+/// `gap` is not NaN; `reach` ≥ 0, which may be infinite.
+///
+/// # Cost
+/// O(1).
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{Comparison, first_order_reach, zone_side};
+///
+/// // Two planes that cross at 30° stay within 0.01 of each other up to 0.02 beside their line.
+/// let reach = first_order_reach(0.5, 0.01);
+/// assert_eq!(zone_side(0.019, reach), Comparison::Within);
+/// assert_eq!(zone_side(0.021, reach), Comparison::Greater);
+/// // Parallel planes on each other part nowhere.
+/// assert_eq!(zone_side(1000.0, first_order_reach(0.0, 0.01)), Comparison::Within);
+/// ```
+pub fn zone_side(gap: f64, reach: f64) -> Comparison {
+    if reach == f64::INFINITY {
+        assert!(!gap.is_nan(), "an offset from the middle of a zone is a number");
+        return Comparison::Within;
+    }
+    classify(gap, reach)
+}
+
 /// Where the offset `gap` from a point at which two curves or surfaces touch lies against the zone of the touch, along
-/// a direction in which their curvatures differ by `curvature_difference`: [`classify`]\(gap, d) with the width
+/// a direction in which their curvatures differ by `curvature_difference`: [`zone_side`]\(gap, d) with the width
 /// d = √(2 · tol / |Δκ|) of the zone ([`second_order_reach`]). `Within` where |gap| ≤ d, there the two stay within
 /// the tolerance `tol` of each other by their second order and the measurement does not part them; otherwise the side
 /// of the point on which `gap` lies (`Greater` for a distance beyond the zone). Everywhere `Within` where the
@@ -706,12 +735,25 @@ pub fn second_order_angle(curvature_difference: f64, tol: f64) -> f64 {
 /// O(1), one square root.
 pub fn touch_zone(gap: f64, curvature_difference: f64, tol: f64) -> Comparison {
     assert!(tol.is_finite(), "a tolerance is finite, got {tol}");
-    let reach = second_order_reach(curvature_difference, tol);
-    if reach.is_infinite() {
-        assert!(!gap.is_nan(), "an offset from a touch is a number");
-        return Comparison::Within;
-    }
-    classify(gap, reach)
+    zone_side(gap, second_order_reach(curvature_difference, tol))
+}
+
+/// Where the offset `gap` from a curve along which two surfaces cross lies against the zone of the crossing, across the
+/// curve: [`zone_side`]\(gap, d) with the width d of the zone. At the distance x from the curve the surfaces lie at most
+/// x · |sin α| + ½ · |Δκ| · x² apart, `sine` the sine of the angle α between them there and `curvature_difference` the
+/// difference Δκ of their normal curvatures across it, or a bound of that; d is where this reaches the tolerance `tol`
+/// ([`second_order_step`]). At a large angle it is the zone of the first order, tol / |sin α| ([`first_order_reach`]);
+/// where the surfaces touch it is that of the touch, √(2 · tol / |Δκ|) ([`touch_zone`]). Everywhere `Within` where they
+/// neither part nor bend apart, as two planes on each other.
+///
+/// # Preconditions
+/// `gap`, `sine` and `curvature_difference` are not NaN; `tol` ≥ 0 and finite.
+///
+/// # Cost
+/// O(1), one square root.
+pub fn crossing_zone(gap: f64, sine: f64, curvature_difference: f64, tol: f64) -> Comparison {
+    assert!(tol.is_finite(), "a tolerance is finite, got {tol}");
+    zone_side(gap, second_order_step(tol, -sine.abs(), curvature_difference.abs()))
 }
 
 /// True if two surfaces that meet along an edge agree to the order `order` within the tolerance `tol` over the lever
@@ -1491,6 +1533,52 @@ mod tests {
             Comparison::Within,
             "equal curvatures never part"
         );
+    }
+
+    #[test]
+    fn a_zone_without_a_bound_holds_every_gap() {
+        for gap in [-3.0, -1.0, -0.5, 0.0, 0.5, 1.0, 3.0] {
+            assert_eq!(zone_side(gap, 1.0), classify(gap, 1.0), "{gap}");
+            assert_eq!(zone_side(gap, f64::INFINITY), Comparison::Within, "{gap}");
+        }
+        assert_eq!(zone_side(f64::INFINITY, f64::INFINITY), Comparison::Within);
+        assert_eq!(
+            zone_side(1e-300, 0.0),
+            Comparison::Greater,
+            "a zone of no width holds its middle only"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a number")]
+    fn a_gap_that_is_no_number_lies_in_no_zone() {
+        zone_side(f64::NAN, f64::INFINITY);
+    }
+
+    #[test]
+    fn a_crossing_has_a_zone_also_where_the_surfaces_touch() {
+        let tol = 1e-5;
+        // At a large angle the zone of the first order: 1e-5 / 0.5 = 2e-5, which the bend changes by 4e-11 only.
+        assert_eq!(crossing_zone(1.99e-5, 0.5, 0.1, tol), Comparison::Within);
+        assert_eq!(crossing_zone(2.01e-5, 0.5, 0.1, tol), Comparison::Greater);
+        assert_eq!(
+            crossing_zone(-2.01e-5, -0.5, -0.1, tol),
+            Comparison::Less,
+            "the side of the angle and of the bend does not matter, that of the gap is told"
+        );
+        // Where they touch, the zone of the second order: √(2 · 1e-5 / 0.2) = 0.01.
+        assert_eq!(crossing_zone(0.0099, 0.0, 0.2, tol), Comparison::Within);
+        assert_eq!(crossing_zone(0.0101, 0.0, 0.2, tol), Comparison::Greater);
+        for gap in [0.001, 0.0099, 0.0101, 1.0] {
+            assert_eq!(crossing_zone(gap, 0.0, 0.2, tol), touch_zone(gap, 0.2, tol), "{gap}");
+        }
+        // Between, the root of 1e-5 − 1e-3 · x − 0.1 · x² = 0: x = 2 · 1e-5 / (√(1e-6 + 4e-6) + 1e-3) = 0.00618.
+        let x = 2.0 * tol / (sqrt(1e-6 + 4e-6) + 1e-3);
+        assert!((x - 0.00618).abs() < 1e-5, "{x}");
+        assert_eq!(crossing_zone(0.99 * x, 1e-3, 0.2, tol), Comparison::Within);
+        assert_eq!(crossing_zone(1.01 * x, 1e-3, 0.2, tol), Comparison::Greater);
+        // Neither parting nor bending apart, they lie on each other within the tolerance there.
+        assert_eq!(crossing_zone(1.0, 0.0, 0.0, tol), Comparison::Within);
     }
 
     #[test]

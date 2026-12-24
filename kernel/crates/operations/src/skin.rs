@@ -66,8 +66,9 @@ use pm_geometry::{
 use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MODEL_EXTENT, Range,
-    Transform, Vec2, Vec3, classify, compare_exact, compare_parameters, equal_exact, exceeds_local_tolerance,
-    floored_tolerance, larger_exact, larger_tolerance, part_bound, same_parameter, second_order_step, smaller_exact,
+    Transform, Vec2, Vec3, classify, compare_exact, compare_parameters, crossing_zone, equal_exact,
+    exceeds_local_tolerance, floored_tolerance, larger_exact, larger_tolerance, part_bound, same_parameter,
+    smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -808,25 +809,6 @@ impl FacePlan {
             .fundamental_forms()
             .map_or(0.0, |forms| forms.principal().largest_magnitude())
     }
-}
-
-/// Whether a point `distance` from a curve along which two surfaces cross lies on the crossing within what the surfaces
-/// are tolerated, `tol`: within the zone in which they stay within `tol` of each other across it, by their first and
-/// second order. At the distance x across the curve they part by x · sin α, `sine` that of the angle α between them
-/// there, and their bending apart by at most ½ · κ · x², `bend` the bound κ of the difference of their normal
-/// curvatures; the zone ends where that reaches `tol` ([`second_order_step`]). At a large angle it is the zone of the
-/// first order, tol / sin α ([`pm_numerics::first_order_reach`]); where they touch it is that of the second order,
-/// √(2 · tol / κ); where they neither part nor bend apart, as two planes on each other, they lie on each other within
-/// `tol` there and every point does.
-///
-/// # Preconditions
-/// `distance` ≥ 0, `sine` ≥ 0, `bend` ≥ 0, `tol` ≥ 0.
-///
-/// # Cost
-/// O(1).
-fn on_crossing(distance: f64, sine: f64, bend: f64, tol: f64) -> bool {
-    let zone = second_order_step(tol, -sine, bend);
-    zone.is_infinite() || classify(distance, zone) != Comparison::Greater
 }
 
 /// The new geometry of an edge.
@@ -2005,7 +1987,7 @@ fn crease_places(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], [a, b]: [&Moving; 2
 /// tolerance of the plan holds each of four distances whose sum bounds how far the exact image under the first face
 /// lies from the exact offset of the second ([`CREASE_PLAN_TERMS`]): so where that distance exceeds four times what a
 /// plan may hold at one of the places of the crease ([`crease_places`]), either way, no plan holds it, and it is cut
-/// before one is made. The tolerance of the image and the zone of the crossing ([`on_crossing`]) part at small angles
+/// before one is made. The tolerance of the image and the zone of the crossing ([`crossing_zone`]) part at small angles
 /// in opposite directions: of two pieces of a round that part along their edge by 0.003 rad, offset by 2, the image
 /// lies 1.2·10⁻⁵ from the other offset, while their crossing is determined to 0.005 only by offsets within 2·10⁻⁵.
 ///
@@ -3378,7 +3360,7 @@ fn kept_direction(old: Vec3, before: [Vec3; 2], images: [Vec3; 2]) -> Option<Vec
 /// `places` ([`beside`], [`drawn_beside`]): beside the edge, and for the edge a face of two edges draws its edges into
 /// also beside the edge drawn into it (empty otherwise). It is followed from the place nearest to the middle of its
 /// edge, of the edge that stays where two are equally near ([`GeometricAlgorithmsSurface::branch_near`]), runs through
-/// that place within the zone of the crossing of the offsets there ([`on_crossing`]: where they cross at a small
+/// that place within the zone of the crossing of the offsets there ([`crossing_zone`]: where they cross at a small
 /// angle, the tolerances of the offsets move their crossing far along the plane across), and runs straight through a
 /// place at an end where the offsets are tangent. `lanes` are its lanes in the faces of the skin
 /// ([`lanes_around`]): for the edge a face of two edges that vanishes draws its edges into, the lane of the face across
@@ -3724,13 +3706,10 @@ fn edge_plan(
     // where those distances put it.
     let sine = a.normal(guess.uv_a).cross(b.normal(guess.uv_b)).length();
     let bend = a.bend_at(guess.uv_a) + b.bend_at(guess.uv_b);
-    if !on_crossing(
-        branch.curve.eval(at_start).dist(from.position),
-        sine,
-        bend,
-        tol + branch.tolerance(),
-    ) {
-        return Err(lost);
+    let beside = branch.curve.eval(at_start).dist(from.position);
+    match crossing_zone(beside, sine, bend, tol + branch.tolerance()) {
+        Comparison::Less | Comparison::Within => {}
+        Comparison::Greater => return Err(lost),
     }
     let reversed = compare_exact(
         branch.curve.derivatives(at_start, 1).at(1).dot(along),
@@ -7570,7 +7549,7 @@ fn merged_at(world: &mut World, skin: &mut Skin, vertices: &BTreeSet<VertexId>) 
 mod tests {
     use std::f64::consts::{PI, TAU};
 
-    use pm_numerics::{sin_cos, sqrt};
+    use pm_numerics::sin_cos;
 
     use super::*;
 
@@ -7812,24 +7791,6 @@ mod tests {
         assert_eq!(against.in_turn(1, 6.0), 6.0 - TAU);
         // A branch that does not close keeps the parameter.
         assert_eq!(on_a_circle(None, false).in_turn(0, 6.0), 6.0);
-    }
-
-    #[test]
-    fn a_crossing_has_a_zone_also_where_the_surfaces_touch() {
-        let tol = 1e-5;
-        // At a large angle the zone of the first order: 1e-5 / 0.5 = 2e-5, which the bend changes by 4e-11 only.
-        assert!(on_crossing(1.99e-5, 0.5, 0.1, tol));
-        assert!(!on_crossing(2.01e-5, 0.5, 0.1, tol));
-        // Where they touch, the zone of the second order: √(2 · 1e-5 / 0.2) = 0.01.
-        assert!(on_crossing(0.0099, 0.0, 0.2, tol));
-        assert!(!on_crossing(0.0101, 0.0, 0.2, tol));
-        // Between, the root of 1e-5 − 1e-3 · x − 0.1 · x² = 0: x = 2 · 1e-5 / (√(1e-6 + 4e-6) + 1e-3) = 0.00618.
-        let x = 2.0 * tol / (sqrt(1e-6 + 4e-6) + 1e-3);
-        assert!((x - 0.00618).abs() < 1e-5, "{x}");
-        assert!(on_crossing(0.99 * x, 1e-3, 0.2, tol));
-        assert!(!on_crossing(1.01 * x, 1e-3, 0.2, tol));
-        // Neither parting nor bending apart, they lie on each other within the tolerance there.
-        assert!(on_crossing(1.0, 0.0, 0.0, tol));
     }
 
     #[test]
