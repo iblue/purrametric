@@ -22,6 +22,7 @@
 use crate::accuracy::CONSTRAINT_RESOLUTION;
 use crate::compare::{Comparison, classify};
 use crate::linalg::{Matrix, Vector, max_abs};
+use crate::math::sqrt;
 
 /// Relative size below which a pivot of the QR decomposition of the Jacobian of a system of constraints, or a
 /// component of a direction of its null space, counts as zero in the analysis.
@@ -118,7 +119,7 @@ impl Matrix {
         let values = (0..self.rows())
             .flat_map(|i| {
                 let row = self.row(i);
-                let length = row.iter().fold(0.0, |s, x| s + x * x).sqrt().max(1.0);
+                let length = sqrt(row.iter().fold(0.0, |s, x| s + x * x)).max(1.0);
                 row.iter().map(move |x| x / length)
             })
             .collect();
