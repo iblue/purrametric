@@ -1764,11 +1764,18 @@ pub(crate) fn max_distance_between(
     t1: f64,
     limit: Option<f64>,
 ) -> DistanceCheck {
-    max_distance_from(a, b, &samples(a, t0, t1), limit)
+    max_distance_with(a, b, (t0, t1), limit, |_, _| None)
 }
 
-/// [`max_distance_between`] over the range of the ascending start values `ts`.
-fn max_distance_from(a: &Curve, b: &impl DistanceTarget, ts: &[f64], limit: Option<f64>) -> DistanceCheck {
+/// [`max_distance_between`] over the range `[t0, t1]`, with one place more between two neighbouring start values where
+/// `between` names one: it gets both, the smaller first, each with the separation there.
+fn max_distance_with(
+    a: &Curve,
+    b: &impl DistanceTarget,
+    (t0, t1): (f64, f64),
+    limit: Option<f64>,
+    between: impl Fn((f64, &Separation), (f64, &Separation)) -> Option<f64>,
+) -> DistanceCheck {
     if let Some(tol) = limit {
         assert!(
             compare_exact(tol, 0.0, "a tolerance as given, a precondition") == Ordering::Greater,
@@ -1794,12 +1801,15 @@ fn max_distance_from(a: &Curve, b: &impl DistanceTarget, ts: &[f64], limit: Opti
         Comparison::Less | Comparison::Within => true,
         Comparison::Greater => false,
     };
-    for &t in ts {
+    for t in samples(a, t0, t1) {
         let here = separation(a, b, t);
         if beyond(here.distance) {
             return DistanceCheck::Exceeds(a.eval(t), here.distance);
         }
         largest = largest_of(largest, here.distance);
+        let named = previous
+            .as_ref()
+            .and_then(|(tp, before)| between((*tp, before), (t, &here)));
         let maximum = |(tp, before): (f64, Separation)| {
             let lever = (t - tp).abs();
             // The values against the slopes: each distance lies within the target of its projection, so their
@@ -1832,7 +1842,7 @@ fn max_distance_from(a: &Curve, b: &impl DistanceTarget, ts: &[f64], limit: Opti
                 (true, true) => None,
             }
         };
-        if let Some(x) = previous.and_then(maximum) {
+        for x in [named, previous.and_then(maximum)].into_iter().flatten() {
             let d = separation(a, b, x).distance;
             if beyond(d) {
                 return DistanceCheck::Exceeds(a.eval(x), d);
@@ -1888,13 +1898,13 @@ fn maximum_from_meeting(a: &Curve, b: &impl DistanceTarget, meet: f64, falls: f6
     }
 }
 
-/// The largest distance of `a` over [t0, t1] from `b` over [s0, s1]: [`max_distance_between`] with one start value
-/// more, the middle between the places of `a` nearest to the ends of `b`. Where `b` nearly closes, `a` can run on over
-/// the gap between its ends, and a gap narrower than the spacing of the start values lies between two at which the
-/// curves meet.
+/// The largest distance of `a` over [t0, t1] from `b` over [s0, s1]: [`max_distance_between`], and where `b` nearly
+/// closes, the gap between its ends as well. `a` can run on over it, and a gap narrower than the spacing of the start
+/// values lies between two at which the curves meet. Their feet then lie at the two ends of `b`, farther apart than
+/// half of its range; there the place of `a` in the middle between those nearest to the ends of `b` is looked at.
 ///
 /// # Cost
-/// That of [`max_distance_between`] and three projections.
+/// That of [`max_distance_between`]; three projections more where feet lie that far apart.
 pub(crate) fn max_distance_to_piece(
     a: &Curve,
     b: &Curve,
@@ -1908,19 +1918,20 @@ pub(crate) fn max_distance_to_piece(
         is_finite_range(t0, t1) && is_finite_range(s0, s1),
         "the largest distance needs finite ranges, got [{t0}, {t1}] and [{s0}, {s1}]"
     );
-    let onto_a = PreparedCurve::new(a, t0, t1);
-    let [from, to] = [s0, s1].map(|s| onto_a.project(b.eval(s)).0);
-    let gap = (from + to) / 2.0;
-    let mut starts = samples(a, t0, t1);
-    let before = starts.partition_point(|&t| {
-        compare_exact(t, gap, "start values in ascending order; a tie leaves the order") == Ordering::Less
-    });
-    // The first and the last start value are the ends of the range, which hold every foot between them.
-    let is_new = |t: Option<&f64>| t.is_some_and(|&t| !same_parameter(t, gap));
-    if is_new(starts.get(before)) && before > 0 && is_new(starts.get(before - 1)) {
-        starts.insert(before, gap);
-    }
-    max_distance_from(a, &PreparedCurve::new(b, s0, s1), &starts, Some(tol))
+    let over_the_gap = |(before, was): (f64, &Separation), (t, here): (f64, &Separation)| {
+        let apart = compare_exact(
+            (here.s - was.s).abs(),
+            (s1 - s0) / 2.0,
+            "whether a gap is looked for: feet half of the range apart are none of neighbouring places but at a gap, \
+             and looking in vain changes nothing",
+        );
+        (apart == Ordering::Greater).then(|| {
+            let onto_a = PreparedCurve::new(a, before, t);
+            let [from, to] = [s0, s1].map(|s| onto_a.project(b.eval(s)).0);
+            (from + to) / 2.0
+        })
+    };
+    max_distance_with(a, &PreparedCurve::new(b, s0, s1), (t0, t1), Some(tol), over_the_gap)
 }
 
 /// The largest distance of `a` over [t0, t1] from the whole of `b`.
