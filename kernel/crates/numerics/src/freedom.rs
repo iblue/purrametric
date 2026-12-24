@@ -11,6 +11,11 @@
 //! columns. The threshold of the rank stays relative to the largest pivot of the whole matrix
 //! ([`Matrix::largest_column_norm`]), so that a block counts the same pivots as zero as the whole decomposition.
 //!
+//! An equation that changes by more than its unknowns do is divided by the length of its gradient first
+//! ([`Matrix::with_rows_shortened`]): the distance of a point from the extension of a short line changes by thousands
+//! where the line turns, and a threshold relative to that would count what other equations hold as free. Neither the
+//! null space nor which rows depend on others changes with the length of a row.
+//!
 //! Comparisons with operators: none; components of directions are classified against [`ANALYSIS_RATIO`] times the
 //! largest component of their direction.
 
@@ -26,7 +31,7 @@ use crate::linalg::{Matrix, Vector, max_abs};
 /// at the exact solution differ by about the residual per millimetre of lever; a smaller threshold would count
 /// redundant constraints as independent only because the solution is not exact. The constraint resolution per
 /// millimetre is that bound; genuine pivots of systems whose sizes lie between the minimum feature size and metres are
-/// orders of magnitude larger. Depends on the constraint resolution.
+/// orders of magnitude larger, as no row is longer than 1 when they are taken. Depends on the constraint resolution.
 pub const ANALYSIS_RATIO: f64 = CONSTRAINT_RESOLUTION;
 
 /// The directions in which the unknowns of a solved system can still move: a basis of the null space of its Jacobian,
@@ -53,14 +58,14 @@ struct FreeBlock {
 impl Matrix {
     /// The directions in which the unknowns of a solved system can still move, from its Jacobian (this matrix, one row
     /// per equation and one column per unknown): per block ([`Matrix::blocks`]) a basis of its null space by QR with
-    /// the threshold [`ANALYSIS_RATIO`] times the largest column norm of the whole matrix. Each direction is scaled so
+    /// the threshold [`ANALYSIS_RATIO`] times the largest column norm of the whole matrix, no row longer than 1. Each direction is scaled so
     /// that its largest component has the magnitude 1, and a component within [`ANALYSIS_RATIO`] of that counts as
     /// zero: the unknown does not move along the direction. An unknown that no equation touches is a block of its own
     /// and moves.
     ///
     /// # Cost
-    /// O(m · n) for the blocks, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)) for its QR decomposition and O(nᵦ² · rᵦ) for its
-    /// null space.
+    /// O(m · n) for the blocks and a copy of the matrix, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)) for its QR
+    /// decomposition and O(nᵦ² · rᵦ) for its null space.
     ///
     /// # Examples
     /// ```
@@ -74,12 +79,13 @@ impl Matrix {
     /// assert_eq!(freedom.rank_of(&[0, 1]), 1);
     /// ```
     pub fn freedom(&self) -> Freedom {
-        let threshold = ANALYSIS_RATIO * self.largest_column_norm();
+        let rows = self.with_rows_shortened();
+        let threshold = ANALYSIS_RATIO * rows.largest_column_norm();
         let mut place = vec![(0, 0); self.columns()];
         let mut blocks = Vec::new();
-        for block in self.blocks() {
+        for block in rows.blocks() {
             // One basis direction of the null space of the block per row.
-            let mut directions = self
+            let mut directions = rows
                 .submatrix(&block.rows, &block.columns)
                 .qr()
                 .null_space(threshold)
@@ -102,12 +108,29 @@ impl Matrix {
         Freedom { blocks, place }
     }
 
-    /// The rows of a Jacobian that depend on earlier rows ([`Matrix::dependent_rows`]) with the threshold
-    /// [`ANALYSIS_RATIO`] times the largest column norm of the whole matrix, block by block, ascending: the redundant
-    /// equations of a system.
+    /// This matrix with every row longer than 1 divided by its length: the equations that change by more than their
+    /// unknowns do, scaled to change as much. A shorter row stays: at a special position it is rounding alone, and its
+    /// direction means nothing.
     ///
     /// # Cost
-    /// O(m · n) for the blocks, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)).
+    /// O(m · n) and a copy of the matrix.
+    fn with_rows_shortened(&self) -> Matrix {
+        let values = (0..self.rows())
+            .flat_map(|i| {
+                let row = self.row(i);
+                let length = row.iter().fold(0.0, |s, x| s + x * x).sqrt().max(1.0);
+                row.iter().map(move |x| x / length)
+            })
+            .collect();
+        Matrix::from_rows(self.rows(), self.columns(), values)
+    }
+
+    /// The rows of a Jacobian that depend on earlier rows ([`Matrix::dependent_rows`]) with the threshold
+    /// [`ANALYSIS_RATIO`] times the largest column norm of the whole matrix, no row longer than 1, block by block,
+    /// ascending: the redundant equations of a system.
+    ///
+    /// # Cost
+    /// O(m · n) for the blocks and a copy of the matrix, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)).
     ///
     /// # Examples
     /// ```
@@ -118,12 +141,15 @@ impl Matrix {
     /// assert_eq!(jacobian.redundant_rows(), vec![1]);
     /// ```
     pub fn redundant_rows(&self) -> Vec<usize> {
-        let threshold = ANALYSIS_RATIO * self.largest_column_norm();
-        let mut rows: Vec<usize> = self
+        let shortened = self.with_rows_shortened();
+        let threshold = ANALYSIS_RATIO * shortened.largest_column_norm();
+        let mut rows: Vec<usize> = shortened
             .blocks()
             .into_iter()
             .flat_map(|block| {
-                let dependent = self.submatrix(&block.rows, &block.columns).dependent_rows(threshold);
+                let dependent = shortened
+                    .submatrix(&block.rows, &block.columns)
+                    .dependent_rows(threshold);
                 dependent.into_iter().map(move |row| block.rows[row])
             })
             .collect();
@@ -135,8 +161,8 @@ impl Matrix {
     /// system whose constraints have several rows each, whatever their order. With L an orthonormal basis of the left
     /// null space (the dependencies among the rows, the trailing columns of Q), removing the rows S lowers the rank by
     /// |S| − rank(L_S), so a group is removable where its rows of L have full rank: each of its rows is a combination
-    /// of the rows outside it. The rank of the Jacobian is decided with [`ANALYSIS_RATIO`] times its largest column
-    /// norm, as in [`Matrix::freedom`]; the rank of L_S, whose columns are unit vectors, with [`ANALYSIS_RATIO`].
+    /// of the rows outside it. The rank of the Jacobian is decided as in [`Matrix::freedom`]; the rank of L_S, whose
+    /// columns are unit vectors, with [`ANALYSIS_RATIO`].
     ///
     /// # Preconditions
     /// Every row of a group is a row of the Jacobian.
@@ -154,8 +180,9 @@ impl Matrix {
     /// assert_eq!(jacobian.removable_groups(&[vec![0], vec![1], vec![2]]), vec![true, true, false]);
     /// ```
     pub fn removable_groups(&self, groups: &[Vec<usize>]) -> Vec<bool> {
-        let qr = self.qr();
-        let rank = qr.rank(ANALYSIS_RATIO * self.largest_column_norm());
+        let shortened = self.with_rows_shortened();
+        let qr = shortened.qr();
+        let rank = qr.rank(ANALYSIS_RATIO * shortened.largest_column_norm());
         let dependencies: Vec<Vector> = (rank..self.rows()).map(|j| qr.q_column(j)).collect();
         groups
             .iter()
@@ -326,6 +353,31 @@ mod tests {
         let whole = jacobian.dependent_rows(ANALYSIS_RATIO * jacobian.qr().largest_pivot());
         assert_eq!(jacobian.redundant_rows(), whole);
         assert_eq!(whole, vec![2], "the doubled first row");
+    }
+
+    #[test]
+    fn a_row_far_longer_than_the_others_hides_neither_what_they_hold_nor_that_they_are_independent() {
+        // x + y = 0 and x + (1 + 1/500) y = 0 hold x and y, 2400 z − 2400 w = 0 leaves z and w one motion, and u is
+        // held twice by rows as long.
+        let long = 2400.0;
+        let jacobian = Matrix::from_rows(
+            5,
+            5,
+            vec![
+                1.0, 1.0, 0.0, 0.0, 0.0, //
+                1.0, 1.002, 0.0, 0.0, 0.0, //
+                0.0, 0.0, long, -long, 0.0, //
+                0.0, 0.0, 0.0, 0.0, long, //
+                0.0, 0.0, 0.0, 0.0, long,
+            ],
+        );
+        let freedom = jacobian.freedom();
+        assert_eq!(freedom.directions(), 1);
+        let moves: Vec<bool> = (0..5).map(|c| freedom.moves(c)).collect();
+        assert_eq!(moves, [false, false, true, true, false]);
+        assert_eq!(jacobian.redundant_rows(), vec![4]);
+        let groups: Vec<Vec<usize>> = (0..5).map(|row| vec![row]).collect();
+        assert_eq!(jacobian.removable_groups(&groups), [false, false, false, true, true]);
     }
 
     #[test]

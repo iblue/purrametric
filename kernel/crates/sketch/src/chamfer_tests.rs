@@ -190,6 +190,29 @@ fn the_sharp_corner_stays_with_its_dimensions_and_the_distances_are_edited() {
 }
 
 #[test]
+fn a_chamfer_that_leaves_next_to_nothing_of_a_side_keeps_the_freedom_of_the_sketch() {
+    // A corner of a horizontal line of 20 and a vertical one of 30 that ends on the origin, chamfered so that less and
+    // less is left of the vertical one: the sharp corner lies on its extension with a lever of up to 30,000.
+    let mut s = empty();
+    let (end, corner) = (point(&mut s, 20.0, 30.0), point(&mut s, 0.0, 30.0));
+    let origin = s.origin();
+    let (level, upright) = (line(&mut s, end, corner), line(&mut s, corner, origin));
+    constrain(&mut s, Constraint::Geometric(G::HorizontalLine { line: level }));
+    constrain(&mut s, Constraint::Geometric(G::VerticalLine { line: upright }));
+    let (s, _) = s.edit(&[]).expect("the sketch solves as it is drawn");
+    let freedom = s.analysis().degrees_of_freedom;
+    assert_eq!(freedom, 2, "the length of each line");
+    for left in [3.0, 0.3, 0.06, 0.01, 0.001] {
+        let size = ChamferSize::Distances {
+            first: 6.0,
+            second: 30.0 - left,
+        };
+        let (after, _) = chamfered(&s, corner, level, size);
+        assert_eq!(after.analysis().degrees_of_freedom, freedom, "{left} mm are left");
+    }
+}
+
+#[test]
 fn two_ends_on_each_other_are_one_corner_and_construction_lines_make_a_construction_chamfer() {
     let mut s = empty();
     let ends = [
