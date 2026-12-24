@@ -41,6 +41,8 @@ The wall over E ends in its **mitre**, the quadrilateral V, P_T, tip, P_W in the
 
 Such an end is not covered: `OverlapsAtRim` with V.
 
+V tells only how the boundary Edge leaves it. One that leaves V beside the strip, by however small an angle, leaves a wedge open between the mitre and the side over it, and both stand where this rule puts them. Where it bends over the strip farther on, the finished Body shows it: Thicken asks which Faces cut each other (`Crosses`, with the two), and the check at the end of every feature finds the boundary of an offset Face that crosses itself (`LoopsCross`).
+
 With more than two Faces at V each Edge between two of them has its own row. A Face between two such Edges ends in the planes across both, with its image of V between them. An Edge whose Faces have one normal at V is no such Edge: its Faces share their image of V.
 
 ### The Faces cut into each other

@@ -15,7 +15,7 @@ use pm_topology::{BodyId, BodyKind, CheckScope, Direction, FaceId, FaceRef, Faci
 
 use crate::boolean_tests::{block, name_all, tube};
 use crate::prelude::*;
-use crate::skin_tests::{round_on_a_tilted_floor, strip};
+use crate::skin_tests::{area, bent_back_at, fold_with_rim, round_on_a_tilted_floor, strip};
 use crate::tests::{circle, faces_only, sheet, slot};
 use crate::{SkinError, SkinFace, ThickenCell, ThickenError};
 
@@ -715,6 +715,30 @@ fn round_whose_rims_part(world: &mut World, ground: f64, wall: f64) -> BodyId {
         .knit(&[first, round, second], false, None)
         .expect("the faces share the ends of the round")
         .body
+}
+
+#[test]
+fn a_rim_that_bends_over_the_mitre_farther_on_is_refused_with_the_two_sides_that_cut() {
+    // The wall over the fold ends at (10, 10, 0) in the plane y = 10, in the square from there to (11, 10, 1). The rim
+    // of the ground leaves that corner away from the wall. Where it comes back to y = 10 at x = 11.5, the wall is the
+    // ground, 1 thick, the wall below the fold and the square prism along the fold; at x = 10.8 the side over it cuts
+    // the square.
+    let mut world = World::new();
+    let fold = fold_with_rim(&mut world, bent_back_at(11.5));
+    let given = area(&world, fold);
+    let body = thickened(&mut world, fold, 1.0, 0.0);
+    assert_eq!(counts(&world, body), (12, 27, 17));
+    assert!((volume(&world, body) - (given + 10.0)).abs() < 1e-6);
+
+    let mut world = World::new();
+    let fold = fold_with_rim(&mut world, bent_back_at(10.8));
+    name_all(&mut world);
+    let failed = world.thicken(fold, 1.0, 0.0, cell);
+    assert!(
+        matches!(failed, Err(ThickenError::Skin(SkinError::Crosses(..)))),
+        "{failed:?}"
+    );
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
 }
 
 #[test]

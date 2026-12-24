@@ -4,6 +4,7 @@
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, SQRT_2};
 use std::sync::Arc;
 
+use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve};
@@ -33,7 +34,7 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-6
 }
 
-fn area(world: &World, body: BodyId) -> f64 {
+pub(crate) fn area(world: &World, body: BodyId) -> f64 {
     world.body(body).area(1e-9).expect("converges")
 }
 
@@ -559,7 +560,7 @@ fn a_rim_ends_above_its_vertex_and_a_new_edge_in_the_plane_across_the_old_one() 
 
 /// Two faces along a fold at x = 10, z = 0 from y = 0 to 10, facing +z and +x: the ground from (0,0) and (10,0) up to the
 /// fold, from its end (10,10) along `rim` to (0,14) and back, and the wall upright below the fold down to z = −8.
-fn fold_with_rim(world: &mut World, rim: Vec<crate::ProfileSegment>) -> BodyId {
+pub(crate) fn fold_with_rim(world: &mut World, rim: Vec<crate::ProfileSegment>) -> BodyId {
     let corner = |x: f64, y: f64| Vec3::new(x, y, 0.0);
     let mut segments = vec![
         segment(corner(0.0, 0.0), corner(10.0, 0.0), 1),
@@ -595,6 +596,62 @@ fn turned_back_to(end: f64) -> Vec<crate::ProfileSegment> {
     (0..3)
         .map(|k| segment(corners[k], corners[k + 1], 4 + k as u32))
         .collect()
+}
+
+/// The rim of [`fold_with_rim`] from the end (10, 10) of the fold along an arc of radius 2 that leaves it away from the
+/// wall and comes back to y = 10 at x = `back`, on to where the arc runs at 45 degrees, and to (20, 14) and (0, 14).
+pub(crate) fn bent_back_at(back: f64) -> Vec<crate::ProfileSegment> {
+    let half = (back - 10.0) / 2.0;
+    let about = Vec3::new(10.0 + half, 10.0 - sqrt(4.0 - half * half), 0.0);
+    let circle = Circle::new(Frame::new(about, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
+    let end = circle.eval(FRAC_PI_4);
+    vec![
+        crate::ProfileSegment {
+            t0: FRAC_PI_4,
+            t1: PI - acos(half / 2.0),
+            curve: Curve::Circle(circle),
+            direction: pm_topology::Direction::Against,
+            name: name(Token::Arc, 4),
+        },
+        segment(end, Vec3::new(20.0, 14.0, 0.0), 5),
+        segment(Vec3::new(20.0, 14.0, 0.0), Vec3::new(0.0, 14.0, 0.0), 6),
+    ]
+}
+
+#[test]
+fn a_rim_that_bends_over_the_strip_farther_on_is_found_by_the_check_of_the_sheet() {
+    // By 1 outwards the ground goes on beyond the fold to x = 11 up to y = 10. The rim leaves the end of the fold away
+    // from that strip, so nothing at the vertex tells whether it comes back over it: at x = 11.5 it passes beyond the
+    // strip, and the offset is the ground with 10 mm² more and the wall 9 high. At x = 10.8 it cuts the end of the
+    // strip: the image of the ground covers a place twice, and its boundary crosses itself there.
+    for (back, whole) in [(11.5, true), (10.8, false)] {
+        let mut world = World::new();
+        let fold = fold_with_rim(&mut world, bent_back_at(back));
+        let given = area(&world, fold);
+        let faces = faces_of(&world, fold);
+        let skins = world
+            .offset_faces(&faces, 1.0, |_| name(Token::Body, 9))
+            .expect("the vertex tells nothing against it");
+        let skin = &skins[0];
+        assert_eq!(counts(&world, skin.body), (2, 10, 9), "{back}");
+        name_all(&mut world);
+        let found = world.deep_check(Some(skin.body));
+        if whole {
+            assert_eq!(found, vec![]);
+            assert!(near(area(&world, skin.body), given + 10.0 + 10.0));
+        } else {
+            let ground = skin
+                .faces
+                .iter()
+                .map(|&(_, image)| world.face(image))
+                .find(|image| image.normal(image.inner_point()).coincides(Vec3::Z, 1e-9))
+                .expect("the image of the ground");
+            assert!(
+                matches!(found[..], [DeepCheckError::LoopsCross { face, .. }] if face == ground.id()),
+                "{found:?}"
+            );
+        }
+    }
 }
 
 #[test]
