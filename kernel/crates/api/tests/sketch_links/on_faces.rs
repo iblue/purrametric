@@ -34,8 +34,8 @@ pub const COLUMN: [f64; 4] = [30.0, 12.0, 8.0, 10.0];
 
 /// The angles about the axis of the column at which the sketches have their origin, counted from its seam: so that the
 /// middle of the edge of the slot at the seam lies just within an end of the main turn at first and passes it in the
-/// steps, so that this edge lies across the end, and so that its middle lies on the end as exactly as it can, as near to
-/// the origin one way round as the other.
+/// steps, so that this edge lies across the end, and so that its middle lies on the end as exactly as it can, as near
+/// to the origin one way round as the other.
 const ORIGINS: [f64; 3] = [PI - 0.02, PI - 0.5, PI];
 
 /// How far the origin of the sketch on three walls lies from where the first of them begins, in mm: beyond that wall in
@@ -442,9 +442,9 @@ fn every_link_on_three_walls_holds_while_they_change_their_sizes() {
 }
 
 /// The slot of a column leaves an edge of one name on either side of it. What the user hangs on the boundary at the one
-/// of the seam, by its corners and by the edge between them, stays on it through the steps of the scene, also in the part
-/// opened from its file. At last the column moves at once so far that the slot, which begins at the plane x = 0, cuts it
-/// on the side of the seam alone: in space what is left lies far from both, on the mantle it lies where it lay.
+/// of the seam, by its corners and by the edge between them, stays on it through the steps of the scene, also in the
+/// part opened from its file. At last the column moves at once so far that the slot, which begins at the plane x = 0,
+/// cuts it on the side of the seam alone: in space what is left lies far from both, on the mantle it lies where it lay.
 fn holds_where_the_slot_leaves_the_other_side<const K: usize>() {
     /// The corners of the slot on the side of the seam, the two at its bottom first.
     fn corners(n: &[f64]) -> [Vec3; 4] {

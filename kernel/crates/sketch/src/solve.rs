@@ -268,8 +268,8 @@ fn is_hopeless(sketch: &Sketch, before: Before<'_>) -> bool {
 
 /// Solves `sketch` from its stored state as [`solve`] says, without a second start for what was turned over.
 ///
-/// `was` is the sketch in which what hangs together in `sketch` lay together: [`Before::laid`] where the change moved some of
-/// it and the rest is where it was, `sketch` itself where all of it has gone along.
+/// `was` is the sketch in which what hangs together in `sketch` lay together: [`Before::laid`] where the change moved
+/// some of it and the rest is where it was, `sketch` itself where all of it has gone along.
 ///
 /// The opening angle of an arc in the plane is measured in the sense in which the arc runs as signs are taken
 /// ([`System::after`]), and the instances of a pattern about a centre lie in the sense of the arc of its step. The
