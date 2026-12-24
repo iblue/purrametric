@@ -27,8 +27,9 @@
 
 use std::cmp::Ordering;
 
+use pm_geometry::CurveEval;
 use pm_naming::{EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameBody, Reference, Token};
-use pm_numerics::{Vec3, compare_exact};
+use pm_numerics::{Vec3, compare_exact, same_parameter};
 
 use crate::entity::EntityGeometry;
 use crate::id::{DerivationId, EntityId, SketchPointId};
@@ -519,7 +520,8 @@ impl Derived {
     /// Adds an entity on points of this yield, once per key: an entity with a key already present is left out.
     ///
     /// # Preconditions
-    /// Every index of `geometry` is below the number of points.
+    /// Every index of `geometry` is below the number of points; a fixed curve without ends repeats with its range
+    /// ([`crate::FixedCurveEntity`]).
     ///
     /// # Cost
     /// O(entities) to look for the key.
@@ -528,6 +530,15 @@ impl Derived {
             geometry.points().iter().all(|&i| i < self.points.len()),
             "an entity of a yield lies on its points"
         );
+        if let EntityGeometry::FixedCurve(f) = &geometry
+            && f.ends.is_none()
+        {
+            let repeats = f
+                .curve
+                .period()
+                .is_some_and(|period| same_parameter(period, f.t1 - f.t0));
+            assert!(repeats, "a closed curve of a yield repeats with its range");
+        }
         if self.entities.iter().all(|e| e.key != key) {
             self.entities.push(DerivedEntity { key, geometry });
         }

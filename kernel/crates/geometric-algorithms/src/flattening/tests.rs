@@ -1934,7 +1934,7 @@ fn the_image_of_a_curve_of_a_patch_lies_on_the_main_turn_where_it_starts() {
     // A slanted line of the parameter plane, in the period after the window of the main turn (u from −π to π about the
     // origin) and on into the next: a line in the flat, exact, brought back by one turn.
     let line = PCurve::Line2(Line2::new(Vec2::new(TAU + 2.0, 0.5), Vec2::new(1.0, 0.5)));
-    let image = flat.image_of(0, &line, (0.0, 2.0), 0.0).expect("an exact image");
+    let image = flat.image_of(0, &line, (0.0, 2.0), 0.0, false).expect("an exact image");
     assert!(image.exact && matches!(image.curve, PCurve::Line2(_)));
     for t in [0.0, 0.7, 2.0] {
         let on_its_turn = flat.point(0, line.eval(t));
@@ -1947,13 +1947,15 @@ fn the_image_of_a_curve_of_a_patch_lies_on_the_main_turn_where_it_starts() {
     let start = flat.place_of(image.point(0.0), None).expect("a place");
     assert_eq!(start.turn, 0, "the start lies on the main turn");
     // Laid by its end, which lies one period on again: one turn further back than the copy laid by its start.
-    let by_end = flat.image_of(0, &line, (0.0, 2.0), 2.0).expect("an exact image");
+    let by_end = flat.image_of(0, &line, (0.0, 2.0), 2.0, false).expect("an exact image");
     let end = flat.place_of(by_end.point(2.0), None).expect("a place");
     assert_eq!(end.turn, 0, "the end lies on the main turn");
     assert!(by_end.point(0.0).coincides(r.inverse().apply(image.point(0.0)), 1e-9));
     // The curve of a lane has the image of the lane.
     let ring = &flat.patches()[0].loops[0][0];
-    let own = flat.image_of(0, &ring.pcurve, ring.range, ring.range.0).expect("exact");
+    let own = flat
+        .image_of(0, &ring.pcurve, ring.range, ring.range.0, true)
+        .expect("exact");
     let lane = &flat.lanes()[0];
     for t in [ring.range.0, 1.0, ring.range.1] {
         assert!(own.point(t).coincides(lane.point(t), 1e-12));
@@ -1961,13 +1963,34 @@ fn the_image_of_a_curve_of_a_patch_lies_on_the_main_turn_where_it_starts() {
     // An oblique segment of a cone has no exact image: fitted within the accuracy.
     let cone = oblique_cone();
     let chord = PCurve::Line2(Line2::new(Vec2::new(0.2, 0.1), Vec2::new(0.5, 0.8)));
-    let fitted = cone.image_of(0, &chord, (0.0, 1.0), 0.0).expect("fitted");
+    let fitted = cone.image_of(0, &chord, (0.0, 1.0), 0.0, false).expect("fitted");
     assert!(!fitted.exact);
     for i in 0..=50 {
         let t = f64::from(i) / 50.0;
         let exact = cone.point(0, chord.eval(t));
         assert!((fitted.point(t) - exact).length() <= FIT_ACCURACY, "{t}");
     }
+}
+
+#[test]
+fn the_image_of_a_curve_that_closes_goes_on_over_its_start() {
+    // A circle on an oblique cone, whose image is fitted: a part of it that runs past the end of the range lies on it
+    // as well. Taken as a curve that only ends where it starts, its image ends there.
+    let cone = oblique_cone();
+    let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(0.4, 0.5), Vec2::X, Vec2::Y), 0.2));
+    let of = |closes: bool| {
+        let image = cone.image_of(0, &circle, (0.0, TAU), 0.0, closes);
+        image.expect("fitted")
+    };
+    let closed = of(true);
+    assert!(!closed.exact);
+    assert_eq!(closed.curve.period(), Some(TAU));
+    for i in 0..=100 {
+        let t = TAU * f64::from(i) / 50.0;
+        let exact = cone.point(0, circle.eval(t));
+        assert!((closed.point(t) - exact).length() <= FIT_ACCURACY, "{t}");
+    }
+    assert_eq!(of(false).curve.period(), None);
 }
 
 #[test]

@@ -152,6 +152,7 @@ pub struct FixedPlaneEntity {
 ///
 /// Invariant: it belongs to a derivation; its curve is a line, a circle, an ellipse or a NURBS curve, no curve on a
 /// surface (which the derivation fits); its range ascends; its ends lie at the ends of the curve over the range;
+/// without ends, the range is the period of the curve, which goes on over its start wherever it is cut;
 /// `on_faces`, where present, is kept for this curve over this range, and only a fixed curve of a Surface Sketch (and
 /// its copies on other turns) has one. Established by the derivation that yields it (Convert of a curve for which the
 /// sketch has no entity built from points, the boundary of a Surface Sketch or an offset of a fixed Curve).

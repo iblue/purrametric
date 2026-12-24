@@ -815,13 +815,14 @@ fn a_point_held_on_a_curve_that_ends_is_not_moved_to_another_piece() {
     // Two pieces that lie on no common curve, so that nobody offers the whole.
     let mut now = half_circle(&edge(piece(1, 1), face(2)));
     let far = Curve::Line(Line::new(Vec3::new(0.0, 9.0, 0.0), Vec3::X));
+    let ends = [(7, 0.0), (8, 1.0)].map(|(vertex, t)| now.point(projected(face(vertex)), far.eval(t)));
     now.entity(
         projected(edge(piece(1, 2), face(2))),
         EntityGeometry::FixedCurve(FixedCurveEntity {
             curve: Arc::new(far),
             t0: 0.0,
             t1: 1.0,
-            ends: None,
+            ends: Some(ends),
             on_faces: None,
         }),
     );

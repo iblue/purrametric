@@ -696,7 +696,7 @@ impl SurfacePlacement {
     }
 
     /// The image in the flat of the curve `pcurve` in the parameter plane of patch `f` over `range`, on the main turn
-    /// at its parameter `at` ([`Flattening::image_of`]).
+    /// at its parameter `at`, a closed curve where it `closes` ([`Flattening::image_of`]).
     ///
     /// # Errors
     /// [`ParameterError::FlatteningFails`] naming the Face where the image cannot be fitted.
@@ -712,9 +712,10 @@ impl SurfacePlacement {
         pcurve: &PCurve,
         range: (f64, f64),
         at: f64,
+        closes: bool,
     ) -> Result<FlatImage, FeatureError> {
         self.flattening
-            .image_of(f, pcurve, range, at)
+            .image_of(f, pcurve, range, at, closes)
             .map_err(|_| self.flattening_fails(f))
     }
 

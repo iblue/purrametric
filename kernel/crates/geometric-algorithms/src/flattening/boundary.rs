@@ -142,7 +142,15 @@ impl Flattening {
     /// at its parameter `at`, as the lanes are laid at their middles ([`Flattening::lanes`]): the copy whose point at
     /// `at` lies on the main turn ([`Flattening::turn_at`]), wherever the parameters of the curve put it; exact where
     /// the development and the placement keep the kind of the curve, otherwise fitted within
-    /// [`pm_numerics::FIT_ACCURACY`].
+    /// [`pm_numerics::FIT_ACCURACY`]. The image of a curve that `closes` is a closed curve where it ends in the plane
+    /// where it starts, as the image of a lane whose edge has no vertex: it repeats with the range.
+    ///
+    /// # Parameters
+    /// - `f`: the patch.
+    /// - `pcurve`: the curve in the parameter plane of the patch.
+    /// - `range`: its range.
+    /// - `at`: the parameter at which the image lies on the main turn.
+    /// - `closes`: true if the curve closes smoothly on the surface over the range, as an Edge without Vertices does.
     ///
     /// # Errors
     /// [`FlatteningError::NotComputed`] naming the patch where the fit fails.
@@ -160,9 +168,10 @@ impl Flattening {
         pcurve: &PCurve,
         range: (f64, f64),
         at: f64,
+        closes: bool,
     ) -> Result<FlatImage, FlatteningError> {
         let map = &self.maps[f];
-        let image = FlatImage::of(map, f, pcurve, range, false)?;
+        let image = FlatImage::of(map, f, pcurve, range, closes)?;
         match self.turn_at(f, pcurve.eval(at)) {
             0 => Ok(image),
             turn => image

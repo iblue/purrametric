@@ -90,7 +90,7 @@ use pm_geometry::{
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance, part_bounds, total_order_key,
+    compare_exact, compare_with_tolerance, part_bounds, same_parameter, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
@@ -682,7 +682,9 @@ pub(crate) fn boundary_derived(
             turn => {
                 let range = (edge.t0(), edge.t1());
                 let middle = (range.0 + range.1) / 2.0;
-                let image = flattening.image_of(f, pcurve, range, middle).map_err(|_| failed())?;
+                let image = flattening
+                    .image_of(f, pcurve, range, middle, edge.is_ring())
+                    .map_err(|_| failed())?;
                 turned_in_reach(flattening.turns(), turn, &image, range, middle, failed)?
             }
         };
@@ -1658,7 +1660,7 @@ impl State {
             let range = (edge.t0(), edge.t1());
             let middle = (range.0 + range.1) / 2.0;
             let pcurve = faces.lane_curve(f, lane);
-            let image = faces.laid_image(f, pcurve, range, middle)?;
+            let image = faces.laid_image(f, pcurve, range, middle, edge.is_ring())?;
             let laid = flat.image(&name, f, &image, range, middle)?;
             return Ok(Some(
                 self.edge_sources(edge, laid_from(&self.curve_on_face(lane, pcurve), laid)),
@@ -1807,7 +1809,8 @@ impl State {
             let f = flat.faces.patch_of(&on.face, &on.surface).ok_or_else(not_on_faces)?;
             let range = (piece.t0, piece.t1);
             let middle = (range.0 + range.1) / 2.0;
-            let image = flat.faces.laid_image(f, &on.pcurve, range, middle)?;
+            // A piece of a curve ends at points of the curve, also where it closes.
+            let image = flat.faces.laid_image(f, &on.pcurve, range, middle, false)?;
             let laid = flat.image(name, f, &image, range, middle)?;
             let kept = CurveOnFaces {
                 face: on.face.clone(),
@@ -2051,6 +2054,8 @@ fn laid_into(
     if !Range::new(t0, t1).covered_by(pieces.iter().map(|p| p.flat.range)) {
         return Err(FeatureError::Sketch(SketchError::LeavesFaces(name.clone())));
     }
+    // A closed curve that lies on one Face without a cut closes on it.
+    let closes = pieces.len() == 1 && curve.period().is_some_and(|period| same_parameter(period, t1 - t0));
     let ours = flat.faces;
     let turns = ours.flattening().turns();
     let mut laid: Vec<LaidCurve> = Vec::new();
@@ -2077,7 +2082,7 @@ fn laid_into(
             Ordering::Less | Ordering::Equal => (u0, u1),
             Ordering::Greater => (u1, u0),
         };
-        let mut image = ours.laid_image(f, &pcurve, range, u0)?;
+        let mut image = ours.laid_image(f, &pcurve, range, u0, closes)?;
         if let Some(k) = last_end.and_then(|end| turns.turn_onto(image.point(u0), end, CUT_TOLERANCE)) {
             image = image
                 .moved(&turns.power(k), range)

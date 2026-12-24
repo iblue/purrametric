@@ -378,13 +378,15 @@ fn a_line_whose_end_is_held_on_a_fixed_curve_is_tangent_to_it_there_wherever_the
     ] {
         let dimension = sketch.dimension();
         let mut derived = Derived::in_space(sketch.space());
+        let ends = [(2, 0.0), (3, 1.0)]
+            .map(|(vertex, t)| derived.point(DerivedKey::new(Token::Projected, vec![model(vertex)]), curve.eval(t)));
         derived.entity(
             DerivedKey::new(Token::Projected, vec![model(1)]),
             EntityGeometry::FixedCurve(FixedCurveEntity {
                 curve: Arc::new(curve.clone()),
                 t0: 0.0,
                 t1: 1.0,
-                ends: None,
+                ends: Some(ends),
                 on_faces: None,
             }),
         );
@@ -973,4 +975,19 @@ fn a_fixed_curve_that_ends_where_it_starts_is_an_open_curve_with_one_point_at_bo
         assert!(path.chain.is_closed());
         assert_eq!(path.corners.len(), 1);
     }
+}
+
+#[test]
+#[should_panic(expected = "a closed curve of a yield repeats with its range")]
+fn a_curve_that_does_not_run_on_over_its_start_is_no_closed_curve_of_a_yield() {
+    Derived::default().entity(
+        DerivedKey::new(Token::Projected, vec![Name::numbered(None, Token::Import, 1)]),
+        EntityGeometry::FixedCurve(FixedCurveEntity {
+            curve: Arc::new(drop()),
+            t0: 0.0,
+            t1: 1.0,
+            ends: None,
+            on_faces: None,
+        }),
+    );
 }

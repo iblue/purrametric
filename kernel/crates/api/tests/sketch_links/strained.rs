@@ -14,7 +14,7 @@ use pm_protocol::sketch::{
 use pm_sketch::ContentPoint;
 use pm_topology::{Face, FaceId};
 
-use crate::bench::{Bench, Ground, con, created, derive, line, pt};
+use crate::bench::{Bench, Ground, circle, con, created, derive, line, pt};
 use crate::is_same_within;
 use crate::scene::{MIDDLE, Model, Scene, block, curved_block, cylinder};
 
@@ -37,6 +37,9 @@ const ROUND: f64 = 1.5;
 
 /// The wall of the curved block that no formula unrolls.
 const CURVED_WALL: &str = "Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)";
+
+/// Where the wall of the curved block is met beside its hole along x, in mm.
+const BESIDE_THE_HOLE: f64 = 30.0;
 
 /// A part, the Faces of it that a sketch lies on, and the numbers the part takes on.
 struct OnFaces {
@@ -209,6 +212,20 @@ fn what_is_taken_of_the_rounding_of_a_curved_edge_lies_on_its_edges_while_the_bl
     });
 }
 
+#[test]
+fn what_is_taken_of_a_curved_wall_with_a_hole_lies_on_its_edges_while_the_block_changes() {
+    holds(&OnFaces {
+        scene: curved_block(),
+        change: |_, _| (),
+        faces: &[CURVED_WALL],
+        steps: &[
+            &[41.0, 20.0, 27.5, 30.0],
+            &[40.0, 20.0, 12.0, 30.0],
+            &[70.0, 35.0, 50.0, 45.0],
+        ],
+    });
+}
+
 /// Cuts a hole in the shape of a drop through the curved block: the loop of a spline that crosses itself, one Edge that
 /// ends where it starts, with a corner.
 fn drop_through(bench: &mut Bench, _: &[f64]) {
@@ -266,4 +283,52 @@ fn what_is_taken_of_the_walls_all_around_a_block_lies_on_their_edges_while_the_b
             &[40.0, 20.0, 80.0, 0.0],
         ],
     });
+}
+
+#[test]
+fn a_circle_of_another_sketch_on_a_curved_wall_stays_a_closed_curve_wherever_a_line_ends_on_it() {
+    let scene = curved_block();
+    let mut model = (scene.build)(scene.start);
+    let bench = &mut model.bench;
+    let on_wall = |bench: &Bench| {
+        let state = bench.part.current();
+        let mut faces = state.world().faces().iter();
+        let (_, wall) = faces
+            .find(|(_, f)| f.name().to_text() == CURVED_WALL)
+            .expect("the wall");
+        let wall = Reference::new(state, wall.name().clone()).expect("the wall");
+        Ground::Faces(
+            vec![wall],
+            Vec3::new(BESIDE_THE_HOLE, scene.start[2], scene.start[3] / 2.0),
+        )
+    };
+    let ground = on_wall(bench);
+    let first = bench.sketch_at(ground);
+    let center = Vec2::new(0.5, 0.25);
+    let made = bench.edited(&first, &[pt(center), circle(created(0), center + Vec2::X * 2.0)]);
+    let taken = bench.id(&made[1][0]);
+    // On every side of the circle: the piece from the point around to it runs over the start of the circle.
+    for side in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
+        let ground = on_wall(bench);
+        let second = bench.sketch_at(ground);
+        let ops = [
+            derive(K::Convert, &[taken], false),
+            pt(center + side * 2.5 + Vec2::new(0.1, 0.1)),
+            pt(center + side * 4.0),
+            line(created(1), created(2)),
+            con(C::PointOnCurve {
+                point: created(1),
+                curve: R::Name { name: taken },
+            }),
+        ];
+        bench.edited(&second, &ops);
+        let [drawn, regions] = [&first, &second].map(|sketch| {
+            let entry = bench.part.current().sketch(sketch).expect("solved");
+            entry.region_count()
+        });
+        assert_eq!(
+            regions, drawn,
+            "the regions of the circle, with a line that ends on it at {side:?}"
+        );
+    }
 }

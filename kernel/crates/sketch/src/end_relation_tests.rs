@@ -707,13 +707,15 @@ fn a_spline_whose_end_is_held_on_a_curve_of_the_model_is_tangent_to_it_there() {
     // ends, as a click on the curve leaves it.
     let curve = curve_in_space();
     let mut derived = Derived::in_space(SketchSpace::Spatial);
+    let ends = [(2, 0.0), (3, 1.0)]
+        .map(|(vertex, t)| derived.point(DerivedKey::new(Token::Projected, vec![model(vertex)]), curve.eval(t)));
     derived.entity(
         DerivedKey::new(Token::Projected, vec![model(1)]),
         EntityGeometry::FixedCurve(FixedCurveEntity {
             curve: Arc::new(curve.clone()),
             t0: 0.0,
             t1: 1.0,
-            ends: None,
+            ends: Some(ends),
             on_faces: None,
         }),
     );
