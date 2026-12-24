@@ -60,6 +60,7 @@ mod run_out;
 mod section;
 mod support;
 mod system;
+mod walk;
 
 pub use blended::GeometricAlgorithmsBlended;
 pub(crate) use blended::blend_opening;
@@ -71,6 +72,7 @@ pub use opening::ExposedSection;
 pub use ridge::BlendRidge;
 pub use run_out::run_out_opening;
 pub use system::BLEND_MARCH_HALVINGS;
+pub use walk::{ContactPath, SectionCurve, SectionStep, SectionWalk, WalkDirection, WalkEnd};
 
 #[cfg(test)]
 mod blended_tests;
@@ -98,6 +100,8 @@ mod spine_tests;
 pub(crate) mod tests;
 #[cfg(test)]
 mod tube_tests;
+#[cfg(test)]
+mod walk_tests;
 #[cfg(test)]
 mod width_tests;
 
