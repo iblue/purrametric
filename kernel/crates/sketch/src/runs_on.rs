@@ -9,16 +9,18 @@
 //! leaves the other to the side it did before the change ([`Sketch::hinges`]), and where one does not, the solve starts
 //! once more with what hangs there turned along ([`Sketch::turned`]).
 
-use std::collections::BTreeSet;
+mod start;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveEval;
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Transform, Vec3, classify, compare_with_tolerance, equal_exact};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec3, classify, compare_with_tolerance, equal_exact};
 
 use crate::constraint::{Constraint, GeometricConstraint as G};
-use crate::followed::hanging_together;
+use crate::curve::EntityCurve;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::{Sketch, SketchSpace};
+
+pub(crate) use start::Turning;
 
 /// Two curves with a point on both at which one of them ends, and a constraint on their directions there.
 #[derive(Clone, Copy, Debug)]
@@ -29,48 +31,41 @@ struct Joint {
     across: bool,
 }
 
-/// The directions of the two curves of a joint, unit vectors: of a curve that ends there the one into it, of one that
-/// runs through the point the one along it.
+/// How a curve leaves a point on it.
 #[derive(Clone, Copy, Debug)]
-struct Directions {
-    of: [Vec3; 2],
-    /// Whether both curves end there.
-    are_ends: bool,
+struct Leaving {
+    /// The place of the point.
+    at: Vec3,
+    /// The direction there, a unit vector: into the curve where it ends at the point, else along it.
+    along: Vec3,
+    /// Whether the curve ends there.
+    is_end: bool,
+    /// The fraction of the range of the curve at which the point lies ([`EntityCurve::fraction_at`]).
+    fraction: f64,
 }
 
-/// A joint whose curves moved, with the turns that would have kept them to their sides.
+/// A joint one of whose curves left the other to a side before a change, with how they leave it before and after.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Hinge {
-    /// The joint, where it is, and where it was.
-    point: SketchPointId,
-    at: Vec3,
-    was_at: Vec3,
-    /// The two curves, the one that turned less first.
-    turns: [Turn; 2],
-    /// Whether one curve leaves the other to another side than it did.
+    joint: Joint,
+    /// The side before; never `Within`.
+    side: Comparison,
+    was: [Leaving; 2],
+    /// None where a curve has no direction there any more, as one that vanished.
+    now: Option<[Leaving; 2]>,
+    /// The one of the curves that turned less, the first where neither did.
+    turned_less: usize,
+    /// Whether one curve leaves the other to another side than it did, or has no direction there any more.
     pub(crate) has_flipped: bool,
 }
 
-/// The turn that takes a curve along with the other one of its joint.
-#[derive(Clone, Copy, Debug)]
-struct Turn {
-    curve: EntityId,
-    /// Its direction before the change.
-    from: Vec3,
-    /// The direction in which it leaves the other curve, as that one is now, to the side it did.
-    to: Vec3,
-}
-
-/// What a start turns along ([`Sketch::turned`]).
+/// Which hinges of a sketch are asked for ([`Sketch::hinges`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Turning {
-    /// What hangs on the model: at every hinge the curve that no derivation yields, where one yields the other.
-    OnTheModel,
-    /// At every hinge that flipped the curve that turned less, which gave way where the other one was made to turn; the
-    /// other one where nothing hangs on that.
-    GaveWay,
-    /// At every hinge that flipped the curve that turned more; the other one where nothing hangs on that.
-    TurnedMore,
+pub(crate) enum Among {
+    /// Those one of whose curves moved.
+    Moved,
+    /// All.
+    All,
 }
 
 impl Joint {
@@ -100,11 +95,34 @@ impl Joint {
     }
 }
 
+impl Leaving {
+    /// How `curve` leaves the point at the parameter `t`, which lies `at`; none where it has no direction there.
+    ///
+    /// # Parameters
+    /// - `end`: 1 if the curve starts there, −1 if it ends there; none for a place inside.
+    fn of(curve: &EntityCurve, t: f64, at: Vec3, end: Option<f64>) -> Option<Leaving> {
+        Some(Leaving {
+            at,
+            along: (curve.curve.derivative(t) * end.unwrap_or(1.0)).normalized()?,
+            is_end: end.is_some(),
+            fraction: curve.fraction_at(t),
+        })
+    }
+}
+
 impl Sketch {
     /// The joint of a constraint, if it holds the directions of two curves at a point on both. Perpendicular curves
     /// have sides in a plane alone.
     fn joint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Option<Joint> {
-        let (curves, across) = match *constraint {
+        let (curves, across) = self.held_in_direction(constraint)?;
+        let point = self.common_point(curves[0], curves[1])?;
+        Some(Joint { point, curves, across })
+    }
+
+    /// The two curves whose directions the constraint holds where they meet, with whether at a right angle; none for a
+    /// constraint of another kind.
+    fn held_in_direction(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Option<([EntityId; 2], bool)> {
+        match *constraint {
             Constraint::Geometric(
                 G::Tangent { curve_a, curve_b }
                 | G::CurvatureContinuous { curve_a, curve_b }
@@ -117,164 +135,107 @@ impl Sketch {
                     line_a: curve_a,
                     line_b: curve_b,
                 },
-            ) => ([curve_a, curve_b], false),
+            ) => Some(([curve_a, curve_b], false)),
             Constraint::Geometric(G::Perpendicular { line_a, line_b }) if self.space() == SketchSpace::Planar => {
-                ([line_a, line_b], true)
+                Some(([line_a, line_b], true))
             }
-            _ => return None,
-        };
-        let point = self.common_point(curves[0], curves[1])?;
-        Some(Joint { point, curves, across })
+            _ => None,
+        }
     }
 
-    /// The directions of the curves of `joint` in this sketch; none where neither ends there, or where one of them has
-    /// no curve or no direction there.
-    fn directions(&self, joint: Joint) -> Option<Directions> {
-        let direction = |entity: EntityId| -> Option<(Vec3, bool)> {
-            let curve = self.entity_curve(entity).ok().flatten()?;
-            let (along, is_end) = if curve.start == Some(joint.point) {
-                (curve.curve.derivative(curve.t0), true)
-            } else if curve.end == Some(joint.point) {
-                (-curve.curve.derivative(curve.t1), true)
-            } else {
-                let at = match self.fraction_of(joint.point, entity) {
-                    Some(fraction) => curve.parameter_at(fraction),
-                    None => {
-                        curve
-                            .curve
-                            .project(self.point(joint.point).position, curve.t0, curve.t1)
-                            .0
-                    }
-                };
-                (curve.curve.derivative(at), false)
-            };
-            Some((along.normalized()?, is_end))
+    /// How the curve of `entity` leaves the point, which lies on it: at the fraction a dimension holds it at, else at
+    /// its foot on the curve; none for an entity without a curve or a direction there.
+    fn leaving(&self, entity: EntityId, point: SketchPointId) -> Option<Leaving> {
+        let curve = self.entity_curve(entity).ok().flatten()?;
+        let at = self.point(point).position;
+        if curve.start == Some(point) {
+            return Leaving::of(&curve, curve.t0, at, Some(1.0));
+        }
+        if curve.end == Some(point) {
+            return Leaving::of(&curve, curve.t1, at, Some(-1.0));
+        }
+        let t = match self.fraction_of(point, entity) {
+            Some(fraction) => curve.parameter_at(fraction),
+            None => curve.curve.project(at, curve.t0, curve.t1).0,
         };
-        let [(a, a_ends), (b, b_ends)] = [direction(joint.curves[0])?, direction(joint.curves[1])?];
-        (a_ends || b_ends).then_some(Directions {
-            of: [a, b],
-            are_ends: a_ends && b_ends,
-        })
+        Leaving::of(&curve, t, at, None)
+    }
+
+    /// How the curves of `joint` leave its point in this sketch; none where neither ends there, or where one of them
+    /// has no curve or no direction there.
+    fn leavings(&self, joint: Joint) -> Option<[Leaving; 2]> {
+        let [a, b] = joint.curves;
+        let both = [self.leaving(a, joint.point)?, self.leaving(b, joint.point)?];
+        both.iter().any(|leaving| leaving.is_end).then_some(both)
     }
 
     /// Whether the entity is in `before` as it is here, with its points at the same places.
     fn is_where_it_was(&self, entity: EntityId, before: &Sketch) -> bool {
         let geometry = &self.entity(entity).geometry;
-        let is_there = |&point: &SketchPointId| {
-            before.try_point(point).is_some_and(|was| {
-                equal_exact(
-                    &was.position,
-                    &self.point(point).position,
-                    "a place against its copy from before the solve: moved or not",
-                )
-            })
-        };
-        before.try_entity(entity).is_some_and(|was| was.geometry == *geometry) && geometry.points().iter().all(is_there)
+        before.try_entity(entity).is_some_and(|was| was.geometry == *geometry)
+            && geometry
+                .points()
+                .iter()
+                .all(|&point| self.point_is_where_it_was(point, before))
+    }
+
+    /// Whether the point is in `before` at the same place as here.
+    fn point_is_where_it_was(&self, point: SketchPointId, before: &Sketch) -> bool {
+        before.try_point(point).is_some_and(|was| {
+            equal_exact(
+                &was.position,
+                &self.point(point).position,
+                "a place against its copy from before the solve: moved or not",
+            )
+        })
     }
 
     /// The joints of this sketch where a curve left the other to a side in `before`, held there by the same constraint,
-    /// and one of the two moved, in the order of the constraints. Two curves that end there and are held in one
-    /// direction have a side only where they run on in one another, not folded back.
+    /// in the order of the constraints. Two curves that end there and are held in one direction have a side only where
+    /// they run on in one another, not folded back.
+    ///
+    /// # Parameters
+    /// - `among`: all of them, or those where one of the two curves moved.
     ///
     /// # Cost
-    /// O(constraints), and per relation of the kinds of the module at a point on both curves the point
-    /// ([`Sketch::common_point`]) and, where one of the curves moved, both here and in `before`.
-    pub(crate) fn hinges(&self, before: &Sketch) -> Vec<Hinge> {
-        let mut hinges = Vec::new();
-        for (id, held) in self.constraints() {
-            let Some(joint) = self.joint(&held.constraint) else {
-                continue;
-            };
-            if before
-                .try_constraint(id)
-                .is_none_or(|was| was.constraint != held.constraint)
-                || joint.curves.iter().all(|&curve| self.is_where_it_was(curve, before))
-            {
-                continue;
+    /// O(constraints), and per relation of the kinds of the module on curves `among` asks for their point
+    /// ([`Sketch::common_point`]) and their directions there, both here and in `before`.
+    pub(crate) fn hinges(&self, before: &Sketch, among: Among) -> Vec<Hinge> {
+        let hinge = |constraint: &Constraint<SketchPointId, EntityId>| {
+            let (curves, _) = self.held_in_direction(constraint)?;
+            if among == Among::Moved && curves.iter().all(|&curve| self.is_where_it_was(curve, before)) {
+                return None;
             }
-            let (Some(now), Some(was)) = (self.directions(joint), before.directions(joint)) else {
-                continue;
-            };
-            let (side, was_side) = (joint.side(now.of), joint.side(was.of));
+            let joint = self.joint(constraint)?;
+            let (now, was) = (self.leavings(joint), before.leavings(joint)?);
+            let side_of = |leavings: [Leaving; 2]| joint.side(leavings.map(|leaving| leaving.along));
+            let was_side = side_of(was);
             let had_side = match was_side {
                 Comparison::Less => true,
                 Comparison::Within => false,
-                Comparison::Greater => joint.across || !now.are_ends,
+                Comparison::Greater => joint.across || !was.iter().all(|leaving| leaving.is_end),
             };
-            if !had_side {
-                continue;
-            }
-            let [a, b] = [0, 1].map(|k| Turn {
-                curve: joint.curves[k],
-                from: was.of[k],
-                to: joint.direction_of(k, now.of[1 - k], was_side),
-            });
-            let [kept_a, kept_b] = [0, 1].map(|k| was.of[k].dot(now.of[k]));
-            hinges.push(Hinge {
-                point: joint.point,
-                at: self.point(joint.point).position,
-                was_at: before.point(joint.point).position,
-                turns: match compare_with_tolerance(kept_a, kept_b, ANGULAR_RESOLUTION) {
-                    Comparison::Greater | Comparison::Within => [a, b],
-                    Comparison::Less => [b, a],
-                },
-                has_flipped: side != Comparison::Within && side != was_side,
-            });
-        }
-        hinges
-    }
-
-    /// This sketch with what hangs on curves of `hinges` turned along: per hinge that `turning` takes the points that
-    /// hang together with the curve it takes there, without passing through the joint or a point that is held, moved
-    /// with the joint and turned about it as the other curve turned, and the joint itself unless it is held. A point
-    /// moves with the first hinge that takes it.
-    ///
-    /// # Parameters
-    /// - `hinges`: those of the solution of this sketch, or of this sketch itself if it has none.
-    /// - `turning`: which hinges, and which of their curves.
-    ///
-    /// # Returns
-    /// None if no point can be moved.
-    ///
-    /// # Cost
-    /// Per hinge the groups of the points that hang together (O(entities · log points)).
-    pub(crate) fn turned(&self, hinges: &[Hinge], turning: Turning) -> Option<Sketch> {
-        let about = match self.space() {
-            SketchSpace::Planar => Some(Vec3::Z),
-            SketchSpace::Spatial => None,
+            had_side.then_some(Hinge {
+                joint,
+                side: was_side,
+                was,
+                now,
+                turned_less: now.map_or(0, |now| {
+                    let [kept_a, kept_b] = [0, 1].map(|k| was[k].along.dot(now[k].along));
+                    match compare_with_tolerance(kept_a, kept_b, ANGULAR_RESOLUTION) {
+                        Comparison::Greater | Comparison::Within => 0,
+                        Comparison::Less => 1,
+                    }
+                }),
+                has_flipped: now
+                    .map(side_of)
+                    .is_none_or(|side| side != Comparison::Within && side != was_side),
+            })
         };
-        let mut turned = self.clone();
-        let mut moved: BTreeSet<SketchPointId> = BTreeSet::new();
-        for hinge in hinges {
-            let [less, more] = hinge.turns;
-            let is_taken = |turn: Turn| self.entity(turn.curve).is_taken();
-            let candidates = match turning {
-                Turning::OnTheModel if is_taken(less) != is_taken(more) => {
-                    let hanging = if is_taken(less) { more } else { less };
-                    [Some(hanging), None]
-                }
-                Turning::GaveWay if hinge.has_flipped => [Some(less), Some(more)],
-                Turning::TurnedMore if hinge.has_flipped => [Some(more), Some(less)],
-                _ => continue,
-            };
-            let groups = hanging_together(self, |point| point != hinge.point && !self.is_held(point));
-            let hanging = |turn: Turn| {
-                let points = self.entity(turn.curve).geometry.points();
-                let group = groups.iter().find(|group| points.iter().any(|p| group.contains(p)))?;
-                Some((turn, group))
-            };
-            let Some((turn, group)) = candidates.into_iter().flatten().find_map(hanging) else {
-                continue;
-            };
-            let along = Transform::from_turn_between(Vec3::ZERO, turn.from, turn.to, about);
-            let joint = Some(&hinge.point).filter(|&&point| !self.is_held(point));
-            for &point in group.iter().chain(joint) {
-                if moved.insert(point) {
-                    let seen = self.point(point).position - hinge.was_at;
-                    turned.set_position(point, hinge.at + along.apply_vector(seen));
-                }
-            }
-        }
-        (!moved.is_empty()).then_some(turned)
+        let held_before = self.constraints().filter(|(id, held)| {
+            let was = before.try_constraint(*id);
+            was.is_some_and(|was| was.constraint == held.constraint)
+        });
+        held_before.filter_map(|(_, held)| hinge(&held.constraint)).collect()
     }
 }

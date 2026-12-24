@@ -71,8 +71,10 @@ mod error;
 mod fillet;
 mod followed;
 mod graph;
+mod hanging;
 mod history;
 mod id;
+mod images;
 mod lengths;
 mod loops;
 mod mirror;
@@ -146,6 +148,8 @@ mod spline_tests;
 
 #[cfg(test)]
 mod far_start_tests;
+#[cfg(test)]
+mod runs_on_images_tests;
 #[cfg(test)]
 mod runs_on_tests;
 #[cfg(test)]

@@ -29,6 +29,7 @@
 //! line it lies on otherwise cannot be held there and is refused; two such points are no image of each other.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::PI;
 
 use pm_naming::Name;
 use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify};
@@ -39,7 +40,7 @@ use crate::entity::{ArcEntity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::loops::SketchSegment;
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 
 /// The line images are mirrored at.
 ///
@@ -167,6 +168,25 @@ impl Sketch {
         Ok(made)
     }
 
+    /// The motion that takes a point to the one a `Symmetric` about the straight line through `line` holds to it: in
+    /// the plane the reflection at the line, in space the half turn about it. None for a line that is not longer than
+    /// the linear resolution, and for no line.
+    ///
+    /// # Preconditions
+    /// The entity exists in this sketch.
+    pub(crate) fn symmetry_at(&self, line: EntityId) -> Option<Transform> {
+        let ends = self.line(line).ok()?;
+        let (origin, end) = (self.point(ends.start).position, self.point(ends.end).position);
+        if origin.coincides(end, LINEAR_RESOLUTION) {
+            return None;
+        }
+        let direction = (end - origin).normalized()?;
+        Some(match self.space() {
+            SketchSpace::Planar => Transform::from_reflection(origin, Vec3::Z.cross(direction)),
+            SketchSpace::Spatial => Transform::from_rotation_about(origin, direction, PI),
+        })
+    }
+
     /// The axis along the line `line`.
     ///
     /// # Errors
@@ -175,15 +195,15 @@ impl Sketch {
     fn mirror_axis(&self, line: EntityId) -> Result<Axis, SketchError> {
         let ends = self.line(line)?;
         let (origin, end) = (self.point(ends.start).position, self.point(ends.end).position);
-        if origin.coincides(end, LINEAR_RESOLUTION) {
+        let Some(reflection) = self.symmetry_at(line) else {
             return Err(SketchError::Degenerate(self.entity(line).name.clone()));
-        }
+        };
         let direction = (end - origin) * (1.0 / end.dist(origin));
         Ok(Axis {
             line,
             origin,
             direction,
-            reflection: Transform::from_reflection(origin, Vec3::Z.cross(direction)),
+            reflection,
             fixed: self.is_fixed(ends.start) && self.is_fixed(ends.end),
         })
     }

@@ -84,6 +84,20 @@ fn sum(a: Derivative, b: Derivative) -> Derivative {
 }
 
 impl<K: Copy> InstanceMotion<K> {
+    /// The points the motion follows from.
+    pub fn points(&self) -> impl Iterator<Item = K> + use<K> {
+        let ends = |s: StepShift<K>| [Some(s.from), Some(s.to)];
+        let points: [Option<K>; MOST_POINTS] = match *self {
+            InstanceMotion::Shift { first, second } => {
+                let ([a, b], [c, d]) = (ends(first), second.map_or([None, None], ends));
+                [a, b, c, d]
+            }
+            InstanceMotion::Turn { center, start, end, .. } => [Some(center), Some(start), Some(end), None],
+            InstanceMotion::Share { center, .. } => [Some(center), None, None, None],
+        };
+        points.into_iter().flatten()
+    }
+
     /// The same motion with every point named by `f`.
     pub fn map<Q>(&self, f: impl Fn(K) -> Q) -> InstanceMotion<Q> {
         let shift = |s: &StepShift<K>| StepShift {
@@ -300,6 +314,20 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_points_a_motion_follows_from_are_those_it_has_derivatives_by() {
+        for m in motions() {
+            let mut points: Vec<usize> = m.points().collect();
+            let moved = m.moved(Vec2::new(4.0, 4.0), |k| PLACES[k]);
+            let mut by: Vec<usize> = moved.by_points().map(|(k, _)| k).collect();
+            for named in [&mut points, &mut by] {
+                named.sort();
+                named.dedup();
+            }
+            assert_eq!(points, by, "{m:?}");
         }
     }
 

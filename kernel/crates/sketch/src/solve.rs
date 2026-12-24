@@ -26,7 +26,7 @@ use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::followed;
 use crate::id::{EntityId, SketchPointId};
-use crate::runs_on::{Hinge, Turning};
+use crate::runs_on::{Among, Turning};
 use crate::sketch::Sketch;
 use crate::system::System;
 
@@ -67,10 +67,13 @@ pub enum DragPull {
 
 /// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). The
 /// solution is the one closest to the stored state with what `drag` pulls at its target, weighted with
-/// [`DRAG_WEIGHT`]. Without a drag, where the solver finds no such solution or one in which an entity of the user
-/// vanishes, the solution is followed from the stored state instead ([`followed`]). And where a curve leaves another
-/// one in it to another side than in `before`, it is sought once more with what hangs there turned along
-/// ([`Sketch::turned`]), and taken from there if fewer do.
+/// [`DRAG_WEIGHT`].
+///
+/// Without a drag that solution is not always taken. Where there is none, or an entity of the user vanishes in it, the
+/// solution is followed from the stored state instead ([`followed`]). And where a curve leaves another one to another
+/// side than in `before`, or nothing was found, the solve starts again with what hangs there turned along, from one
+/// start after the other ([`Turning::ALL`], [`Sketch::turned`]), until no curve changes its side. The solution in which
+/// the fewest do is taken, of equal ones the first.
 ///
 /// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
 /// resolution is still solved.
@@ -82,9 +85,8 @@ pub enum DragPull {
 ///
 /// # Cost
 /// Per step of Gauss-Newton one evaluation of the system per shrinking and O(m²·n + m³); where the solution has to be
-/// followed, the cost of [`followed`] more; for a failure with
-/// [`Diagnosis::Conflicts`] one QR decomposition more. Without a drag the cost of [`Sketch::hinges`], and where a curve
-/// changed its side all of it up to three times more.
+/// followed, the cost of [`followed`] more; for a failure with [`Diagnosis::Conflicts`] one QR decomposition more.
+/// Without a drag the cost of [`Sketch::hinges`], and where a curve changed its side all of it once more per start.
 pub(crate) fn solve(
     sketch: &Sketch,
     before: &Sketch,
@@ -95,24 +97,35 @@ pub(crate) fn solve(
     if !drag.is_empty() {
         return first;
     }
-    let hinges = first.as_ref().map_or(sketch, |solved| &solved.sketch).hinges(before);
-    let flipped = |hinges: &[Hinge]| hinges.iter().filter(|hinge| hinge.has_flipped).count();
-    let flips = flipped(&hinges);
-    if hinges.is_empty() || (first.is_ok() && flips == 0) {
-        return first;
-    }
-    let from_turned = |turning: Turning| {
-        let turned = sketch.turned(&hinges, turning)?;
-        let second = solve_from(&turned, before, drag, Diagnosis::Worst).ok()?;
-        (first.is_err() || flipped(&second.sketch.hinges(before)) < flips).then_some(second)
+    let flips_in = |sketch: &Sketch| {
+        let moved = sketch.hinges(before, Among::Moved);
+        (!moved.is_empty()).then(|| moved.iter().filter(|hinge| hinge.has_flipped).count())
     };
-    match [Turning::OnTheModel, Turning::GaveWay, Turning::TurnedMore]
-        .into_iter()
-        .find_map(from_turned)
-    {
-        Some(second) => Ok(second),
-        None => first,
+    let found = first.as_ref().map_or(sketch, |solved| &solved.sketch);
+    let Some(flips) = flips_in(found) else {
+        return first;
+    };
+    let hinges = match (&first, flips) {
+        (Ok(_), 0) => return first,
+        _ => found.hinges(before, Among::All),
+    };
+    // No solution is worse than one with any number of flips.
+    let mut fewest = first.as_ref().map_or(usize::MAX, |_| flips);
+    let mut best = first;
+    for turning in Turning::ALL {
+        let turned = sketch.turned(before, &hinges, turning);
+        let Some(Ok(second)) = turned.map(|turned| solve_from(&turned, before, drag, Diagnosis::Worst)) else {
+            continue;
+        };
+        let flips = flips_in(&second.sketch).unwrap_or(0);
+        if flips < fewest {
+            (fewest, best) = (flips, Ok(second));
+        }
+        if fewest == 0 {
+            break;
+        }
     }
+    best
 }
 
 /// Solves `sketch` from its stored state as [`solve`] says, without a second start for what changed its side.
@@ -258,7 +271,7 @@ fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
             out.set_radius(id, x[c]);
         }
     }
-    out.place_instances(system.followers());
+    out.place_images(system.followers());
     out
 }
 

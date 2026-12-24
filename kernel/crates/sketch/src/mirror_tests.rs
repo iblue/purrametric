@@ -606,3 +606,24 @@ fn a_sketch_in_space_has_no_mirror() {
     let refused = s.edit(&[mirror(&s, &[source], axis)]).err();
     assert_eq!(refused, Some(SketchError::PlanarOnly(Some(name))));
 }
+
+#[test]
+fn the_symmetry_at_a_line_is_a_reflection_in_the_plane_and_a_half_turn_in_space() {
+    for (mut s, below) in [(empty(), 5.0), (Sketch::new_spatial(sketch_name(), ground()), -5.0)] {
+        // The line x = 1; what is mirrored lies 5 above the plane, which the half turn takes below it.
+        let (a, b) = (point(&mut s, 1.0, -3.0), point(&mut s, 1.0, 8.0));
+        let across = line(&mut s, a, b);
+        let symmetry = s.symmetry_at(across).expect("a line of length");
+        let (place, image) = (Vec3::new(4.0, 2.0, 5.0), Vec3::new(-2.0, 2.0, below));
+        assert!(symmetry.apply_point(place).dist(image) < 1e-12);
+        let on = Vec3::new(1.0, 4.0, 0.0);
+        assert!(symmetry.apply_point(on).dist(on) < 1e-12);
+        let twice = symmetry.then(&symmetry);
+        assert!(twice.apply_point(place).dist(place) < 1e-12);
+        // Nothing to mirror at: a line of no length, and no line.
+        s.set_position(b, Vec3::new(1.0, -3.0 + 0.5 * LINEAR_RESOLUTION, 0.0));
+        assert_eq!(s.symmetry_at(across), None);
+        let round = circle(&mut s, a, 2.0);
+        assert_eq!(s.symmetry_at(round), None);
+    }
+}

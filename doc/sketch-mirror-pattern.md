@@ -93,6 +93,7 @@ Deleting an entity takes those of its points that no entity and no constraint us
 | 16 | the source or the image is deleted | the other side stays, free; points and relations go by the rule of deleting |
 | 17 | the line is deleted | the image stays, free |
 | 18 | the source is trimmed, rounded or split afterwards | the image keeps its extent and follows the points it is tied to: the positions are linked, not the structure |
+| 19 | the source turns with the model by more than a right angle, and a curve runs on from the image or stands on it | the curve goes along with the image and keeps its side ([sketch-solver.md](sketch-solver.md), 7) |
 
 ### Errors
 
@@ -201,6 +202,7 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 28 | an edge that is a seed is cut into pieces that lie on one curve | the seed stays as the whole, as construction geometry, and the pieces become seeds next to it: every instance shows what the original shows. An edge the cut adds is not repeated |
 | 29 | the source of a seed or of the centre is gone | the sketch reports it (`Lost`), naming it, instead of repeating less without a word |
 | 30 | a seed becomes a curve its points do not define | reported (`NotRepeatable`) |
+| 31 | a curve of the user runs on from an instance or stands on it, and the seed turns, or a new number of the step takes the instance past its other end | the curve goes along with the instance and keeps its side, the seed stays where the user or the model has it ([sketch-solver.md](sketch-solver.md), 7) |
 
 ### Errors
 
@@ -233,7 +235,7 @@ For I instances of a seed with E entities and P points, of which U points are us
 - `SketchPattern { name, seeds, layout, skipped, taken }` with `PatternLayout::Linear { first, second }` (the second is optional; each `LinearDirection { step, spacing, count }`) and `PatternLayout::Circular { center, count, turn }` (no turn is the full turn, else `AngularDirection { step, spacing }`), `Spacing::{Step, Whole}`; `taken` holds what the user took over (principle 5). Invariant: seeds, steps and centre exist and are no instances of this or a later pattern.
 - `SketchPoint::instance` and `Entity::instance`: the pattern, the original and the steps to it. At most one of derivation, copy on a turn and instance is set.
 - The end of a step from instance to instance is the image of its start and no point of its own; a step over the whole row or range has an end of its own.
-- `Equation::InInstance`: two rows, P − M(S), with the derivatives by S and by the points of the step, for the points something else holds. The others have no unknown: `Sketch::place_instances` places them after the solve, and `Freedom::changes` in `pm-numerics` tells whether a free direction moves them.
+- `Equation::InInstance`: two rows, P − M(S), with the derivatives by S and by the points of the step, for the points something else holds. The others have no unknown: `Sketch::place_images` places them after the solve, and `Freedom::changes` in `pm-numerics` tells whether a free direction moves them.
 - `Sketch::lay_out_steps`, before every solve that follows an edit, new values or a change of the derivations: puts the steps where principle 2 says.
 - `Sketch::settle_patterns`, after every batch, when the sketch is opened and when its derivations change: makes, updates and removes the instances. Within a batch the objects of an instance that goes stay, so that a later operation may still name them.
 - Edits: `AddPattern` (seeds; per direction where along, the value, the number and the spacing; the skipped instances; it makes the pattern, then per step the construction line or arc, its new points, its direction and its dimension), `SetPattern` (all of it anew; a step is kept or new), `RemovePattern`. Module `pattern.rs` with `pattern/make.rs` for the edits, `pattern/motion.rs` for M(i, j), `pattern/settle.rs`, `pattern/rule.rs` for principle 5 and `pattern/restore.rs` for the file.

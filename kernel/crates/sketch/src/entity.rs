@@ -1010,6 +1010,52 @@ impl<P: Clone> EntityGeometry<P> {
         }
     }
 
+    /// The points of an open spline by the end they lie next to, counted along the spline: those of its start, then
+    /// those of its end, each from the end inwards. The middle one of an odd number is in both, a handle goes with its
+    /// end. A spline bends between the two; none for every other kind, whose shape its points hold together.
+    ///
+    /// # Cost
+    /// Two allocations of half of the points each.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::CubicEnds;
+    /// use pm_sketch::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
+    ///
+    /// let polygon = ControlPointSplineEntity { points: vec![1, 2, 3, 4, 5], degree: 3, closed: false, knots: None };
+    /// let halves = EntityGeometry::ControlPointSpline(polygon).halves();
+    /// assert_eq!(halves, Some([vec![1, 2, 3], vec![5, 4, 3]]));
+    /// let through = EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+    ///     points: vec![1, 2],
+    ///     ends: CubicEnds::Open([Some(8), Some(9)]),
+    ///     nodes: None,
+    /// });
+    /// assert_eq!(through.halves(), Some([vec![1, 8], vec![2, 9]]));
+    /// assert_eq!(EntityGeometry::Line(LineEntity { start: 1, end: 2 }).halves(), None);
+    /// ```
+    pub fn halves(&self) -> Option<[Vec<P>; 2]> {
+        self.ends()?;
+        let (along, handles) = match self {
+            EntityGeometry::InterpolatingSpline(s) => (&s.points, s.handles()),
+            EntityGeometry::ControlPointSpline(s) => (&s.points, [None, None]),
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => return None,
+        };
+        let half = along.len().div_ceil(2);
+        let [first, last] = handles.map(|handle| handle.into_iter().cloned());
+        Some([
+            along.iter().take(half).cloned().chain(first).collect(),
+            along.iter().rev().take(half).cloned().chain(last).collect(),
+        ])
+    }
+
     /// The common end point of two lines or arcs: the start of `self` if `other` begins or ends there, otherwise
     /// the end of `self` if it does; empty if they share no end point or one of them has none.
     pub fn shared_end(&self, other: &EntityGeometry<P>) -> Option<P>
