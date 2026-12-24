@@ -535,7 +535,9 @@ impl Sketch {
             .collect()
     }
 
-    /// Refuses a pattern whose step, centre or seed follows from one of its own instances.
+    /// Refuses a pattern whose step, centre or seed follows from one of its own instances. A seed may end on an
+    /// instance of a pattern that is settled later and whose original is gone: that point follows from nothing and is
+    /// freed when its pattern is settled.
     ///
     /// # Errors
     /// [`SketchError::PatternOfItself`] with the pattern.
@@ -568,7 +570,7 @@ impl Sketch {
         }
         let mut seen: BTreeSet<SketchPointId> = BTreeSet::new();
         while let Some(point) = open.pop() {
-            if !seen.insert(point) {
+            if !self.has_point(point) || !seen.insert(point) {
                 continue;
             }
             let p = self.point(point);

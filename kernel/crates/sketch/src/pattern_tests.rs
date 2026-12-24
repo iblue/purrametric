@@ -789,6 +789,48 @@ fn a_seed_that_is_cut_where_its_own_instance_begins_ends_there() {
 }
 
 #[test]
+fn a_seed_of_two_patterns_is_cut_where_its_instance_in_the_later_one_begins() {
+    // The four lines about the origin as before, and an earlier pattern that repeats the seed about another point: it
+    // is settled while the seed ends on an instance of its old start, which is gone.
+    let mut s = empty();
+    let ends = [(10.0, 0.0), (-5.0, 15.0)].map(|(x, y)| point(&mut s, x, y));
+    let seed = line(&mut s, ends[0], ends[1]);
+    let beside = Vec2::new(100.0, 0.0);
+    let center = point(&mut s, beside.x, beside.y);
+    let (once, first) = repeated(&s, &[seed], about(&s, center, 2, None));
+    let (both, second) = repeated(&once, &[seed], about(&once, once.origin(), 4, None));
+    let after = edited(
+        &both,
+        SketchEdit::Trim {
+            entity: named(&both.entity(seed).name),
+            pick: Vec3::new(8.0, 2.0, 0.0),
+        },
+    );
+    for (id, center, count) in [(first, beside, 2), (second, Vec2::ZERO, 4)] {
+        let [left] = after.pattern(id).seeds[..] else {
+            panic!("one piece is left")
+        };
+        let segment = after.entity(left).geometry.line();
+        assert!(
+            after.point(segment.start).instance.is_none(),
+            "what it repeated is gone"
+        );
+        assert!(at(&after, segment.start).coincides(Vec2::new(0.0, 10.0), SOLVED));
+        assert!(at(&after, segment.end).coincides(Vec2::new(-5.0, 15.0), SOLVED));
+        for k in 1..count {
+            let steps = Steps { first: k, second: 0 };
+            let copy = after.entities().find(|(_, e)| {
+                e.instance
+                    .is_some_and(|i| i.pattern == id && i.of == left && i.steps == steps)
+            });
+            let turn = Motion2::rotation_about(center, f64::from(k) * TAU / f64::from(count));
+            assert_moved(&after, left, copy.expect("an instance of each step").0, &turn);
+        }
+    }
+    assert_eq!(read_again(&after).content(), after.content());
+}
+
+#[test]
 fn in_a_row_that_runs_on_the_chain_ends_one_beyond_the_last() {
     let mut s = empty();
     let p = [(0.0, 5.0), (4.0, 9.0), (10.0, 5.0)].map(|(x, y)| point(&mut s, x, y));
