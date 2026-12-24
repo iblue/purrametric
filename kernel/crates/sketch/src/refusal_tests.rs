@@ -164,3 +164,52 @@ fn a_regeneration_and_the_opening_of_a_sketch_go_on_without_a_size() {
         Err(SketchError::WrongEntityKind(_))
     ));
 }
+
+/// A horizontal line of the length 10 from a fixed start at (0, 0), a line across at x = 20 with fixed ends, and the
+/// names of what the edits made: the lines are of the edits 2 and 5, the length of edit 8.
+fn line_short_of_another() -> (Sketch, Vec<Vec<Name>>) {
+    let mut edits = line_edits(0, 0.0, 0.0, 10.0, 0.0);
+    edits.extend(line_edits(3, 20.0, -5.0, 20.0, 5.0));
+    edits.push(condition(Relation::Fix { point: created(0, 0) }));
+    edits.push(condition(Relation::HorizontalLine { line: created(2, 0) }));
+    edits.push(dimension(Value::PointPointDistance {
+        a: created(0, 0),
+        b: created(1, 0),
+        value: 10.0,
+    }));
+    edits.push(condition(Relation::Fix { point: created(3, 0) }));
+    edits.push(condition(Relation::Fix { point: created(4, 0) }));
+    build(&edits)
+}
+
+#[test]
+fn a_refused_extension_names_the_length_it_contradicts() {
+    let (s, c) = line_short_of_another();
+    let extend = SketchEdit::Extend {
+        entity: named(&c[2][0]),
+        end: named(&c[1][0]),
+        target: named(&c[5][0]),
+    };
+    let refused = s.edit(&[extend]);
+    let Err(SketchError::Against(names)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(names.contains(&c[8][0]), "the length: {names:?}");
+    assert!(names.iter().all(|name| s.object(name).is_ok()), "{names:?}");
+}
+
+#[test]
+fn a_refused_relation_is_named_itself() {
+    let (s, c) = line_short_of_another();
+    // The end of the line put on the other one, as the extension does, but asked for as such.
+    let on = condition(Relation::PointOnCurve {
+        point: named(&c[1][0]),
+        curve: named(&c[5][0]),
+    });
+    let refused = s.edit(&[on]);
+    let Err(SketchError::Overconstrained(names)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(s.object(&names[0]).is_err(), "the relation of the edit: {names:?}");
+}

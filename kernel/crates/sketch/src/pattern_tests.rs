@@ -1638,6 +1638,28 @@ fn a_pattern_of_instances_follows_both() {
 }
 
 #[test]
+fn a_refused_change_of_a_pattern_names_what_holds_an_instance() {
+    let mut s = empty();
+    let (seed, _) = slanted(&mut s);
+    let (s, _) = repeated(&s, &[seed], row(20.0, 2));
+    // The step ends at the start of the instance, and a new step takes that point with it.
+    let end = |entity: EntityId| s.point(s.entity(entity).geometry.line().end).name.clone();
+    let of_the_instance = instance(&s, seed, (2, 1)).expect("the instance");
+    let hold = |point: Name| SketchEdit::AddConstraint {
+        constraint: Constraint::Geometric(G::Fix { point: named(&point) }),
+    };
+    let (s, held) = s
+        .edit(&[hold(end(seed)), hold(end(of_the_instance))])
+        .expect("both lie there");
+    let refused = s.edit(&[change(&s, row(30.0, 2), &[])]);
+    let Err(SketchError::Against(names)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(names.contains(&held[1][0]), "the instance is held: {names:?}");
+    assert!(names.iter().all(|name| s.object(name).is_ok()), "{names:?}");
+}
+
+#[test]
 fn a_step_on_an_instance_of_its_own_is_refused() {
     let mut s = empty();
     let (seed, _) = slanted(&mut s);

@@ -1393,6 +1393,9 @@ impl Coded for SketchError {
             SketchError::Overconstrained(constraints) => {
                 data.segment("Overconstrained").objects(constraints);
             }
+            SketchError::Against(constraints) => {
+                data.segment("Against").objects(constraints);
+            }
             SketchError::ArcDiameterTooSmall(arc) => {
                 data.segment("ArcDiameterTooSmall").objects([arc]);
             }

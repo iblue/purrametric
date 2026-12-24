@@ -1,12 +1,13 @@
 //! What a refused edit names. The user sees the sketch as it was before the edit, so a refusal names objects of that
-//! one, or a constraint the edit was to add. What a tool of the edit made beside that, e.g. the distances of a chamfer
-//! or the point that keeps an extended line on its target, is not there after the refusal.
+//! one, or a constraint the edit was to add as such. What a tool of the edit made beside that, e.g. the distances of a
+//! chamfer or the point that keeps an extended line on its target, is not there after the refusal.
 
 use pm_naming::Name;
 
 use crate::edit::SketchEdit;
 use crate::error::SketchError;
-use crate::followed::{Collapse, collapse};
+use crate::followed::{Collapse, collapse, contradicted};
+use crate::id::ConstraintId;
 use crate::sketch::Sketch;
 use crate::solve::Solved;
 
@@ -43,6 +44,51 @@ impl Sketch {
             true => SketchError::Overconstrained(names),
             false => SketchError::Degenerate(work.entity(entity).name.clone()),
         })
+    }
+
+    /// The refusal `refusal` of the edits `edits` of this sketch as the user can take it, `work` being the sketch with
+    /// them. Constraints that contradict the others are named as they are if the user sees all of them
+    /// ([`Sketch::is_seen`]). If a tool made one of them in this edit, the refusal names the constraints of this sketch
+    /// they contradict instead ([`contradicted`]).
+    ///
+    /// # Parameters
+    /// - `created`: per edit the names of what it created.
+    ///
+    /// # Returns [`SketchError::Against`] with those constraints where a tool made one of the contradicting ones;
+    /// `refusal` itself where it did not, where none of this sketch is found, and for every other failure.
+    ///
+    /// # Cost
+    /// O(1) where it stays as it is, else that of [`contradicted`].
+    pub(crate) fn told(
+        &self,
+        refusal: SketchError,
+        work: &Sketch,
+        edits: &[SketchEdit],
+        created: &[Vec<Name>],
+    ) -> SketchError {
+        let SketchError::Overconstrained(names) = &refusal else {
+            return refusal;
+        };
+        if names.iter().all(|name| self.is_seen(name, edits, created)) {
+            return refusal;
+        }
+        let conflicting: Vec<ConstraintId> = work
+            .constraints()
+            .filter(|(_, constraint)| names.contains(&constraint.name))
+            .map(|(id, _)| id)
+            .collect();
+        let mut held: Vec<Name> = contradicted(work, self, &conflicting)
+            .into_iter()
+            .map(|id| work.constraint(id).name.clone())
+            .chain(names.iter().cloned())
+            .filter(|name| self.object(name).is_ok())
+            .collect();
+        held.sort();
+        held.dedup();
+        match held.is_empty() {
+            true => refusal,
+            false => SketchError::Against(held),
+        }
     }
 
     /// Whether the user sees the constraint `name` while `edits` are refused: it is one of this sketch, or one the

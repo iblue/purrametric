@@ -385,10 +385,11 @@ impl Sketch {
     ///
     /// # Errors
     /// The first error of an edit (see the single methods), or of the solve: [`SketchError::Overconstrained`] with
-    /// the contradicting constraints, [`SketchError::NotConverged`]. Underdetermined is no error. Where an entity that
-    /// has a size has none with the edits, [`SketchError::Overconstrained`] with the constraints that hold it at
-    /// nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]). A piece the batch cut off an
-    /// entity of this sketch is not there after a refusal: the error names the entity.
+    /// the contradicting constraints, [`SketchError::Against`] with those of this sketch that a constraint contradicts
+    /// which a tool of the batch made ([`Sketch::told`]), [`SketchError::NotConverged`]. Underdetermined is no error.
+    /// Where an entity that has a size has none with the edits, [`SketchError::Overconstrained`] with the constraints
+    /// that hold it at nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]). A piece the
+    /// batch cut off an entity of this sketch is not there after a refusal: the error names the entity.
     ///
     /// # Cost
     /// The edits (each O(1) to O(entities + constraints)), one solve and one QR decomposition of the Jacobian,
@@ -417,7 +418,8 @@ impl Sketch {
     /// [`Sketch::edit`], an error naming the objects of the working copy.
     fn edited(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let (work, created) = self.applied(edits)?;
-        let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
+        let solved = solve(&work, self, &[], Diagnosis::Conflicts)
+            .map_err(|refusal| self.told(refusal, &work, edits, &created))?;
         if let Some(refusal) = self.collapsing(&work, &solved, edits, &created) {
             return Err(refusal);
         }

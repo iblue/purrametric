@@ -91,6 +91,14 @@ This is asked of an edit alone, because only an edit can be refused. What the us
 | a regeneration: a source of a derivation moves, a variable changes an expression, a pattern varies a dimension | goes on with the entity without a size; what needs the entity fails there and says so |
 | an entity of a derivation, a copy or an instance | not asked: it has the size of what it follows, which is asked itself where it is of the user |
 
+**What a refusal names.** The user sees the sketch before the edit, so a refusal names what is in that one:
+
+| What contradicts the rest | What the refusal names |
+|---|---|
+| a constraint of the sketch, or one the edit adds as such | that constraint (`Overconstrained`); the UI calls one that is not there "the new constraint" |
+| a constraint a tool made in this edit, e.g. the one that keeps an extended line on its target, or the step of a changed pattern | the constraints of the sketch it depends on, asked as in 5 and 10 (`Against`) |
+| the same, but no constraint of the sketch is found | the constraint of the tool, as in the first case |
+
 **Starting again (7 and 8).** One list and one rule for both. What a solution turned over is counted: every curve on another side, and every cut corner that is not on its side or whose cut is gone. If there is none, that solution is the one. Otherwise the starts of 7 are tried in their order and after them the two of 8, until one gives a solution in which nothing is turned over; the solution that turns the fewest over is taken, of equal ones the first. The corners come last, as what hangs on a curve turns along with the corners in it, so a drawing on an edge that turned stays as it was drawn; a corner still turned over after that is cut anew in the best solution so far. As long as nothing was found, a start in which the constraints contradict each other (5) is left out; the starts of 8 begin at a solution, which shows that they do not. A drag tries the starts of 8 alone.
 
 ## Cases

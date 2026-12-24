@@ -324,10 +324,52 @@ pub(crate) fn collapse(sketch: &Sketch, solution: &Sketch, system: &System) -> O
     let beside = Carried::new(sketch, system, &start).beside(&start);
     let gradient = size.gradient(&beside, system.dimension());
     let rows = system.evaluate(&beside).1.rows_giving(&gradient);
-    let mut held_by: Vec<ConstraintId> = rows.into_iter().flatten().filter_map(|row| system.owner(row)).collect();
-    held_by.sort_unstable();
-    held_by.dedup();
+    let held_by = owners(system, rows.into_iter().flatten());
     Some(Collapse { entity, held_by })
+}
+
+/// The constraints the rows `rows` of `system` belong to, ascending, each once.
+fn owners(system: &System, rows: impl Iterator<Item = usize>) -> Vec<ConstraintId> {
+    let mut owners: Vec<ConstraintId> = rows.filter_map(|row| system.owner(row)).collect();
+    owners.sort_unstable();
+    owners.dedup();
+    owners
+}
+
+/// The other constraints of `sketch` that the constraints `of` contradict where no solution is found: those a row of
+/// one of them depends on, beside the start (as [`collapse`] asks) or, if none does there, at the start itself. Of
+/// constraints that say the same, the earlier ones are named.
+///
+/// # Parameters
+/// - `before`: the sketch before the change, from which the signs and the places of fixed points are taken.
+///
+/// # Returns
+/// The constraints, ascending; none if the rows depend on others only elsewhere.
+///
+/// # Cost
+/// The system, up to three evaluations and that of [`Matrix::rows_giving`] per row of `of`.
+pub(crate) fn contradicted(sketch: &Sketch, before: &Sketch, of: &[ConstraintId]) -> Vec<ConstraintId> {
+    let system = System::new(sketch, before);
+    let start = system.start();
+    let beside = Carried::new(sketch, &system, &start).beside(&start);
+    let columns: Vec<usize> = (0..system.unknowns()).collect();
+    for place in [&beside, &start] {
+        let (_, jacobian) = system.evaluate(place);
+        let mut rows = Vec::new();
+        for &constraint in of {
+            let (own, others): (Vec<usize>, Vec<usize>) =
+                (0..jacobian.rows()).partition(|&row| system.owner(row) == Some(constraint));
+            let held = jacobian.submatrix(&others, &columns);
+            for row in own {
+                let row = Vector::from_values(jacobian.row(row).to_vec());
+                rows.extend(held.rows_giving(&row).into_iter().flatten().map(|k| others[k]));
+            }
+        }
+        if !rows.is_empty() {
+            return owners(&system, rows.into_iter());
+        }
+    }
+    Vec::new()
 }
 
 /// The solution followed from the start of a solve, where the direct one is none, or takes an entity of the user to
