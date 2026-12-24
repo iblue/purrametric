@@ -94,15 +94,29 @@ impl Gap {
         }
     }
 
-    /// Whether the scan has seen how the stretch `other` of the other curve passes the gap: both curves run along their
-    /// chords, and the feet of the gap run over a part of the stretch.
-    fn runs_beside(&self, other: (f64, f64)) -> bool {
+    /// Whether the gap is so short that every place in it lies within the tolerance `tol` of one of its ends: the curve
+    /// runs along the chord, which is not longer than the tolerance, so its way is at most twice as long
+    /// ([`WAY_LIMIT`]). Where the curves meet in such a gap they meet at that end already.
+    fn is_short(&self, tol: f64) -> bool {
+        self.bend.is_some() && self.ends[0].coincides(self.ends[1], tol)
+    }
+
+    /// Whether the scan has seen how the gap `other` of the other curve passes this one: both curves run along their
+    /// chords, and the feet of this gap run over a part of the other one, or come to within the tolerance `tol` of it,
+    /// as at an end both curves have in common.
+    fn runs_beside(&self, other: &Gap, tol: f64) -> bool {
         let feet = Range::spanning(self.feet.0, self.feet.1);
+        let (first, last) = other.range;
+        // What lies between two parameters beside the other gap, at the speed the curve has over that gap at most.
+        let is_within_tol = |between: f64| {
+            let speed = WAY_LIMIT * other.ends[0].dist(other.ends[1]) / (last - first);
+            other.bend.is_some() && classify(between * speed, tol) != Comparison::Greater
+        };
         let apart = |hi: f64, lo: f64| match compare_parameters(hi, lo) {
-            Comparison::Less => true,
+            Comparison::Less => !is_within_tol(lo - hi),
             Comparison::Within | Comparison::Greater => false,
         };
-        self.bend.is_some() && self.feet_run && !apart(feet.hi(), other.0) && !apart(other.1, feet.lo())
+        self.bend.is_some() && self.feet_run && !apart(feet.hi(), first) && !apart(last, feet.lo())
     }
 }
 
@@ -149,7 +163,7 @@ fn bend(ends: [Vec3; 2], tangents: [Vec3; 2], dt: f64) -> Option<f64> {
 /// The gaps of a scan, ascending.
 ///
 /// # Cost
-/// A [`Gap`] per value of the scan.
+/// At most a [`Gap`] per value of the scan.
 #[derive(Debug, Default)]
 pub(super) struct Gaps {
     list: Vec<Gap>,
@@ -176,13 +190,14 @@ impl Gaps {
         });
     }
 
-    /// Whether the scan has seen how the stretch `other` of the other curve passes the gap `i`: the gap itself runs
-    /// beside it ([`Gap::runs_beside`]), or both curves run along their chords in the gap and in a neighbour of it that
-    /// runs beside the stretch: the feet then come to the stretch in the neighbour, and before it lies another part.
+    /// Whether the scan has seen how the gap `other` of the other curve passes the gap `i`: the gap itself runs beside
+    /// it ([`Gap::runs_beside`], within the tolerance `tol`), or both curves run along their chords in the gap and in a
+    /// neighbour of it that runs beside `other`: the feet then come to `other` in the neighbour, and before it lies
+    /// another part.
     ///
     /// # Cost
     /// O(1).
-    fn sees(&self, i: usize, other: (f64, f64)) -> bool {
+    fn sees(&self, i: usize, other: &Gap, tol: f64) -> bool {
         let gap = &self.list[i];
         let meet = |lower: &Gap, upper: &Gap| {
             equal_exact(
@@ -198,7 +213,7 @@ impl Gaps {
             && [Some(gap), before, after]
                 .into_iter()
                 .flatten()
-                .any(|g| g.runs_beside(other))
+                .any(|g| g.runs_beside(other, tol))
     }
 }
 
@@ -371,10 +386,13 @@ impl Pair<'_> {
         let tree = BoxTree::new(of_b.list.iter().map(|gap| gap.region(self.b)).collect());
         let mut near = Vec::new();
         for (i, gap_a) in of_a.list.iter().enumerate() {
+            if gap_a.is_short(self.tol) {
+                continue;
+            }
             tree.query_into(&gap_a.region(self.a).expanded(self.tol), &mut near);
             for &j in &near {
                 let gap_b = &of_b.list[j];
-                if of_a.sees(i, gap_b.range) || of_b.sees(j, gap_a.range) {
+                if gap_b.is_short(self.tol) || of_a.sees(i, gap_b, self.tol) || of_b.sees(j, gap_a, self.tol) {
                     continue;
                 }
                 let (onto_a, onto_b) = (
@@ -416,6 +434,7 @@ pub(super) fn ascending(mut values: Vec<Seen>) -> Vec<Seen> {
 mod tests {
     use pm_geometry::{Circle, CubicEnds, Frame, Line, NurbsCurve};
     use pm_numerics::{SplitMix64, sqrt};
+    use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
     use super::*;
     use crate::GeometricAlgorithmsCurve;
@@ -640,13 +659,47 @@ mod tests {
                 gap((4.0, 5.0), (9.5, 9.0), true),
             ],
         };
-        assert!(gaps.sees(0, (0.5, 0.7)) && gaps.sees(3, (9.2, 9.4)));
-        assert!(gaps.sees(0, (1.5, 1.7)), "seen by the gap after it");
-        assert!(!gaps.sees(0, (3.0, 4.0)), "a part no foot comes to");
+        let sees = |i: usize, other: (f64, f64)| gaps.sees(i, &gap(other, (0.0, 0.0), true), TOL);
+        assert!(sees(0, (0.5, 0.7)) && sees(3, (9.2, 9.4)));
+        assert!(sees(0, (1.5, 1.7)), "seen by the gap after it");
+        assert!(!sees(0, (3.0, 4.0)), "a part no foot comes to");
         assert!(
-            !gaps.sees(2, (2.1, 2.2)) && !gaps.sees(2, (1.5, 1.7)),
+            !sees(2, (2.1, 2.2)) && !sees(2, (1.5, 1.7)),
             "feet that jump see nothing"
         );
-        assert!(!gaps.sees(3, (2.5, 2.7)), "the gap before it does not meet it");
+        assert!(!sees(3, (2.5, 2.7)), "the gap before it does not meet it");
+        // A gap that starts beside the last foot, at a speed of 1.
+        assert!(sees(3, (9.5 + 0.4 * TOL, 9.7)), "within the tolerance");
+        assert!(!sees(3, (9.5 + 2.0 * TOL, 9.7)), "beyond it");
+    }
+
+    #[test]
+    fn curves_that_meet_at_a_common_end_are_not_searched_there_again_and_again() {
+        // A curve and its image over a line through its end, at which they meet at a right angle. The scans have
+        // several values within the tolerance of that end, as it is wider than the way between two of them.
+        const WIDE: f64 = 2e-5;
+        // Some times the 14 of the scans of both curves, and far below those of one round of scans of gaps.
+        const MANY: u64 = 100;
+        let points = [(0.0, 0.0), (10.0, 4.0), (20.0, 5.0), (30.0, 0.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+        let image = points.map(|p| Vec3::new(p.y + 30.0, p.x - 30.0, 0.0));
+        let through = |points: &[Vec3]| {
+            let nodes = [0.0, 11.0, 21.0, 32.0];
+            Curve::Nurbs(
+                NurbsCurve::interpolating(&nodes, points, CubicEnds::Open([None, None]))
+                    .expect("four places apart")
+                    .into(),
+            )
+        };
+        let (a, b) = (through(&points), through(&image));
+        for beyond in [0.0, 0.1 * WIDE, 0.3 * WIDE] {
+            let range = (0.0, 32.0 - beyond);
+            let (met, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+                a.intersect_curve_in_plane(&b, range, range, WIDE, Vec3::Z)
+            });
+            let met = met.expect("converges");
+            assert_eq!(met.points.len(), 1, "{beyond}: {:?}", met.points);
+            let projections = record.expect("recorded").counters.get(Counter::Projections);
+            assert!(projections < MANY, "{beyond}: {projections} projections");
+        }
     }
 }
