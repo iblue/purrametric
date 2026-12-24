@@ -153,7 +153,8 @@ impl Walk {
         Some((SketchRef::Name { name: corner }, SketchRef::Name { name: first }))
     }
 
-    /// Two lines from a point to another and on to a third.
+    /// Two lines from a point to another and on to a third, or a conic from the first to the third with the second as
+    /// its apex.
     fn drawn(&mut self) -> Vec<SketchOp> {
         let line = |start: u32, end: u32| SketchOp::AddEntity {
             geometry: EntitySpec::Line {
@@ -164,7 +165,22 @@ impl Walk {
         };
         let points = [(); 3].map(|()| self.place());
         let mut ops: Vec<SketchOp> = points.map(|position| SketchOp::AddPoint { position }).to_vec();
-        ops.extend([line(0, 1), line(1, 2)]);
+        if self.below(3) > 0 {
+            ops.extend([line(0, 1), line(1, 2)]);
+            return ops;
+        }
+        let [start, apex, end] = points.map(Vec3::from);
+        let middle = (start + end) * 0.5;
+        let shoulder = middle + (apex - middle) * self.random.between(0.1, 0.9);
+        ops.push(SketchOp::AddShape {
+            shape: ShapeSpec::Conic {
+                start: created(0),
+                end: created(2),
+                apex: created(1),
+                shoulder: [shoulder.x, shoulder.y, 0.0],
+            },
+            construction: false,
+        });
         ops
     }
 
@@ -205,7 +221,7 @@ impl Walk {
 
     /// The operations of an edit; none if the sketch has not what it needs.
     fn ops(&mut self) -> Option<Vec<SketchOp>> {
-        let op = match self.below(14) {
+        let op = match self.below(15) {
             0..3 => return Some(self.drawn()),
             3 => {
                 let (corner, _) = self.corner()?;
@@ -262,6 +278,10 @@ impl Walk {
                 constraint: ConstraintSpec::HorizontalLine {
                     line: self.entity(true)?,
                 },
+            },
+            13 => SketchOp::MergePoints {
+                keep: SketchRef::Name { name: self.point()? },
+                remove: SketchRef::Name { name: self.point()? },
             },
             _ => {
                 let (a, b) = (self.point()?, self.point()?);

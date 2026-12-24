@@ -1042,8 +1042,9 @@ fn whatever_is_cut_mirrored_and_repeated_the_sketch_stays_sound() {
 /// - A condition is met by a touch, e.g. a place on a line at a distance from a point that is its distance from the
 ///   line. That is a double root: its place is open by up to [`STAYS_AT_A_TOUCH`], and rounding decides whether the
 ///   condition counts as one of its own in the degrees of freedom.
-/// - An arc is nearly straight, e.g. of a radius of 30 mm over a chord of 1 mm: its centre moves by more than
-///   [`STAYS`] where its points move by less than the linear resolution.
+/// - An arc is nearly straight, e.g. of a radius of 30 mm over a chord of 1 mm, or a short line holds a long one at an
+///   angle, e.g. one of 2 mm one of 130 mm: the centre or the far end moves by more than [`STAYS`] where the points it
+///   follows move by less than the linear resolution.
 #[test]
 #[ignore = "a long run after a change of the solver or of a tool, not one of every build"]
 fn many_sequences_are_told() {
