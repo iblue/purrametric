@@ -1,11 +1,13 @@
 //! Random sequences of edits with the tools that cut corners, mirror and repeat entities, in between what a user does
-//! to a sketch anyway: drawing, relating, dimensioning, dragging, trimming, removing. After every edit the sketch is
-//! measured from the places of its points alone, without the equations the solver uses. A sequence depends on its
-//! number only, so that one that fails is found again.
+//! to a sketch anyway: drawing, relating, dimensioning, driving dimensions by a variable, dragging, trimming, removing.
+//! After every edit the sketch is measured from the places of its points alone, without the equations the solver uses.
+//! A sequence depends on its number only, so that one that fails is found again.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
+use pm_expression::{Expression, Quantity, Value};
 use pm_geometry::CurveEval;
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Motion2, SplitMix64, Vec2, Vec3, atan2, sin_cos};
@@ -59,6 +61,8 @@ enum Act {
     Edit(SketchEdits),
     /// The point is pulled by the vector and let go.
     Drag(Name, Vec3),
+    /// The variable that expressions of dimensions name becomes so many times what it was.
+    Vary(f64),
 }
 
 /// A batch of edits.
@@ -76,6 +80,14 @@ impl Act {
                     now = now.drag(point, from + *by * (f64::from(step) / f64::from(DRAG_STEPS)))?;
                 }
                 now.edit(&[]).map(|(after, _)| after)
+            }
+            Act::Vary(factor) => {
+                let driven = s.constraints().filter(|(_, c)| c.expression.is_some());
+                let values: Vec<(Name, f64)> = driven
+                    .filter_map(|(_, c)| Some((c.name.clone(), c.constraint.value()? * factor)))
+                    .collect();
+                let solved = s.with_values(&values)?.solve()?;
+                solved.edit(&[]).map(|(after, _)| after)
             }
         }
     }
@@ -377,8 +389,88 @@ impl Hand {
         })
     }
 
+    /// An expression for a dimension, or another value of its variable.
+    fn drive(&mut self, s: &Sketch) -> Option<Act> {
+        if s.constraints().any(|(_, c)| c.expression.is_some()) && self.once_in(2) {
+            return Some(Act::Vary(self.random.between(0.6, 1.6)));
+        }
+        let quantity = |c: &Constraint<SketchPointId, EntityId>| match c {
+            Constraint::Value(V::ArcAngle { .. } | V::Angle { .. }) => Some(Quantity::Angle),
+            Constraint::Value(
+                V::PointPointDistance { .. }
+                | V::PointLineDistance { .. }
+                | V::LineLineDistance { .. }
+                | V::Radius { .. }
+                | V::Diameter { .. },
+            ) => Some(Quantity::Length),
+            _ => None,
+        };
+        let all: Vec<(Name, f64, Quantity)> = s
+            .constraints()
+            .filter_map(|(_, c)| Some((c.name.clone(), c.constraint.value()?, quantity(&c.constraint)?)))
+            .collect();
+        let (name, value, quantity) = self.of(&all)?;
+        // An expression gives an angle in degrees, and a dimension holds it in radians.
+        let value = match quantity {
+            Quantity::Angle => value.to_degrees(),
+            _ => value,
+        };
+        Some(Act::Edit(vec![SketchEdit::SetExpression {
+            constraint: named(&name),
+            expression: Some(Expression::parse("=v").expect("the name of a variable")),
+            value: Value { value, quantity },
+        }]))
+    }
+
+    /// A chamfer larger than a side of its corner that has a dimension; the dimension where no side has one yet.
+    fn cut_too_much(&mut self, s: &Sketch) -> Option<Act> {
+        let sides: Vec<(EntityId, SketchPointId, SketchPointId)> = s
+            .entities()
+            .filter_map(|(id, e)| match &e.geometry {
+                EntityGeometry::Line(l) => Some((id, l.start, l.end)),
+                _ => None,
+            })
+            .collect();
+        let is_dimensioned = |&(_, start, end): &(EntityId, SketchPointId, SketchPointId)| {
+            s.constraints().any(|(_, c)| match c.constraint {
+                Constraint::Value(V::PointPointDistance { a, b, .. }) => {
+                    (a, b) == (start, end) || (b, a) == (start, end)
+                }
+                _ => false,
+            })
+        };
+        let dimensioned: Vec<_> = sides.iter().copied().filter(is_dimensioned).collect();
+        let point = |p: SketchPointId| named(&s.point(p).name);
+        Some(Act::Edit(vec![match self.of(&dimensioned) {
+            Some((side, start, end)) => SketchEdit::Chamfer {
+                corner: point(if self.once_in(2) { start } else { end }),
+                first: named(&s.entity(side).name),
+                size: ChamferSize::Equal {
+                    distance: self.random.between(0.9, 1.5) * apart(place(s, start), place(s, end)),
+                },
+            },
+            None => {
+                let (_, start, end) = self.of(&sides)?;
+                SketchEdit::AddConstraint {
+                    constraint: Constraint::Value(V::PointPointDistance {
+                        a: point(start),
+                        b: point(end),
+                        value: apart(place(s, start), place(s, end)),
+                    }),
+                }
+            }
+        }]))
+    }
+
     /// Any of these; none if the sketch has not what it needs.
     fn any(&mut self, s: &Sketch) -> Option<Act> {
+        if self.once_in(8) {
+            return if self.once_in(3) {
+                self.cut_too_much(s)
+            } else {
+                self.drive(s)
+            };
+        }
         let is_line = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(_));
         let edit = match self.below(16) {
             0 => return Some(Act::Edit(self.draw(s))),
@@ -651,6 +743,62 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     }
 }
 
+/// Checks that a refusal names only what the user sees: objects of the sketch before the act, or what the act was to
+/// add as such.
+fn assert_told(before: &Sketch, act: &Act, refusal: &SketchError, case: &str) {
+    if let Act::Edit(edits) = act
+        && edits.iter().any(|edit| {
+            matches!(
+                edit,
+                SketchEdit::AddConstraint { .. } | SketchEdit::AddEntity { .. } | SketchEdit::AddShape { .. }
+            )
+        })
+    {
+        return;
+    }
+    let named = RefCell::new(Vec::new());
+    let _ = refusal.clone().map_names(|name| {
+        named.borrow_mut().push(name.clone());
+        name
+    });
+    for name in named.into_inner() {
+        assert!(
+            before.object(&name).is_ok(),
+            "{case}: {refusal:?} names what is not there"
+        );
+    }
+}
+
+/// Checks that an edit takes no line and no circle to nothing that had a size before, and that a dimension keeps its
+/// expression unless the edit sets the dimension.
+fn assert_kept(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
+    let Act::Edit(edits) = act else { return };
+    let size = |s: &Sketch, e: EntityId| match line(s, e) {
+        Some([a, b]) => Some(apart(a, b)),
+        None => round(s, e).map(|(_, radius)| radius),
+    };
+    for (id, e) in after.entities() {
+        let Ok(was) = before.entity_id(&e.name) else { continue };
+        let is_nothing = |size: Option<f64>| size.is_some_and(|size| size <= LINEAR_RESOLUTION);
+        assert!(
+            is_nothing(size(before, was)) || !is_nothing(size(after, id)),
+            "{case}: nothing is left of {:?}",
+            e.name
+        );
+    }
+    let is_set = edits
+        .iter()
+        .any(|edit| matches!(edit, SketchEdit::SetValue { .. } | SketchEdit::SetExpression { .. }));
+    for (_, was) in before.constraints().filter(|(_, c)| c.expression.is_some() && !is_set) {
+        let now = after.constraints().find(|(_, c)| c.name == was.name);
+        assert!(
+            now.is_none_or(|(_, now)| now.expression == was.expression),
+            "{case}: {:?} loses its expression",
+            was.name
+        );
+    }
+}
+
 /// Plays the sequence `sequence` and checks every sketch it comes to. Returns how many of its edits were done and how
 /// many refused.
 fn play(sequence: u64) -> (u32, u32) {
@@ -673,11 +821,16 @@ fn play(sequence: u64) -> (u32, u32) {
             (Err(a), Err(b)) => assert_eq!(*a, b, "{case}: the same refusal twice"),
             (a, b) => panic!("{case}: {:?} once and {:?} again", a.is_ok(), b.is_ok()),
         }
-        let Ok(after) = after else {
-            refused += 1;
-            continue;
+        let after = match after {
+            Ok(after) => after,
+            Err(refusal) => {
+                assert_told(&s, &act, &refusal, &case);
+                refused += 1;
+                continue;
+            }
         };
         done += 1;
+        assert_kept(&s, &act, &after, &case);
         if is_collapsed(&after) {
             break;
         }
