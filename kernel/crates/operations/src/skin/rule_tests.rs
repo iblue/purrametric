@@ -14,7 +14,13 @@ use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, LaneId, World};
 
-use super::{EdgeKind, FaceImage, Gaps, Moving, SkinError, changed_faces, edge_kinds, planned, solid_skin};
+use super::SkinError;
+use super::gap::Gaps;
+use super::image::FaceImage;
+use super::kind::{EdgeKind, edge_kinds};
+use super::moving::Moving;
+use super::planned::planned;
+use super::shells::{changed_faces, solid_skin};
 use crate::boolean_tests::{block, extruded, name_all};
 use crate::skin_tests::face_facing;
 use crate::tests::slot;
@@ -479,8 +485,9 @@ fn a_map_that_turns_the_axes_is_no_image() {
 }
 
 /// The straight edge `edge`, a line with lines in the parameter planes of its faces, stored instead as data that end
-/// at its ends: its curve and the curves of its lanes as NURBS of degree 1 over its range, at the same parameter, bounded
-/// where their data end, as the data of an intersection are. The same edge, whose curves do not go on beyond its ends.
+/// at its ends: its curve and the curves of its lanes as NURBS of degree 1 over its range, at the same parameter,
+/// bounded where their data end, as the data of an intersection are. The same edge, whose curves do not go on beyond
+/// its ends.
 fn as_data(world: &mut World, edge: EdgeId) {
     let (t0, t1) = (world.edge(edge).t0(), world.edge(edge).t1());
     let knots = || Arc::new(KnotVector::new(1, vec![t0, t0, t1, t1], false).expect("one span"));

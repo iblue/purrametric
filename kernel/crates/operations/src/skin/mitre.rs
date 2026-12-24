@@ -79,11 +79,16 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, FaceId, Facing, LaneRef, VertexId};
 
+use super::beside::KnownEdges;
+use super::gap::{Gaps, Node};
+use super::kind::EdgeKind;
+use super::lanes::{Corner, own_end};
+use super::moving::Moving;
+use super::needed::whole_domain;
+use super::plan::{CornerPlan, EdgePlan, FacePlan, Hang, Image, VertexPlan};
 use super::step::{StepEdge, StepPlan, section_between};
-use super::{
-    Corner, CornerPlan, EDGE_PLACES, EdgeKind, EdgePlan, Ends, FacePlan, Gaps, Hang, Image, KnownEdges, Moving, Node,
-    PlacedEnds, SkinError, VertexPlan, corner_images, own_end, place, whole_domain,
-};
+use super::vertex::{Ends, PlacedEnds, corner_images, place};
+use super::{EDGE_PLACES, SkinError};
 use crate::ruled::on_side;
 
 /// The mitre at an edge at a vertex, or at two edges that run through the vertex in one line: what lies in the plane
@@ -267,8 +272,8 @@ pub(super) fn joints(
 /// images of the vertex and the points of the new edges beside it (`known`): [`Ends::Mitred`]; [`Ends::Overlapping`]
 /// where the faces of an edge cut into each other and it does not lie at an end of the fan, where its face stops, while
 /// its other face stops or goes on, or where the wall over an edge whose faces part meets another wall beside its mitre
-/// ([`Strip`]); [`Ends::Corners`] where the rule says nothing: [`joints`] has none, or an edge parts seen from one of its
-/// faces and is cut seen from the other.
+/// ([`Strip`]); [`Ends::Corners`] where the rule says nothing: [`joints`] has none, or an edge parts seen from one of
+/// its faces and is cut seen from the other.
 ///
 /// # Preconditions
 /// `corners` are an open fan around the one vertex of `node`, in its order.
@@ -425,10 +430,10 @@ impl Strip {
         })
     }
 
-    /// Whether the strips `self` and `other` beyond the two edges of one face at the vertex, or of faces with one normal
-    /// there, share a part of the turn around the image of the vertex: whether each points to the side of the edge of
-    /// the other, as where the face has more than half the turn. Also where they only touch within `tol`: the two
-    /// mitres lie in one plane then and face each other.
+    /// Whether the strips `self` and `other` beyond the two edges of one face at the vertex, or of faces with one
+    /// normal there, share a part of the turn around the image of the vertex: whether each points to the side of the
+    /// edge of the other, as where the face has more than half the turn. Also where they only touch within `tol`: the
+    /// two mitres lie in one plane then and face each other.
     fn shares_with(&self, other: &Strip, tol: f64) -> bool {
         let width = larger_tolerance(self.width, other.width);
         self.out.side_within(other.along, width, tol) != Comparison::Less
@@ -436,8 +441,8 @@ impl Strip {
 
     /// Whether the face `of` reaches over the strip, whose other end at the vertex is the boundary edge of `lane` (it
     /// ends there where `entering`, and starts there otherwise): whether that edge or its image on the offset leaves
-    /// the vertex over the strip ([`leaves_towards`]). Also where it runs along an end of the strip within `tol` and its
-    /// places do not tell on which side.
+    /// the vertex over the strip ([`leaves_towards`]). Also where it runs along an end of the strip within `tol` and
+    /// its places do not tell on which side.
     ///
     /// # Preconditions
     /// The boundary edge is not flat beside the edge of the strip.
@@ -661,10 +666,10 @@ fn side_over(
 
 /// Whether what lies between the image `image` of the vertex of `node` on the offset of the face `of` and the point
 /// `tip` of that offset before its other edge at the vertex, in the plane across that edge, lies above the face, seen
-/// from its edge of `lane` there ([`side_over`]): at [`EDGE_PLACES`] parts of the line between the two, whose end at the
-/// tip has to lie clear of the side over the edge. A part whose nearest place on the image is the end of the edge at the
-/// vertex, from which the image would run on, lies above the face: the line leaves the edge backwards there, and only
-/// in a corner of more than half the turn does an edge leave the vertex away from what lies across the other.
+/// from its edge of `lane` there ([`side_over`]): at [`EDGE_PLACES`] parts of the line between the two, whose end at
+/// the tip has to lie clear of the side over the edge. A part whose nearest place on the image is the end of the edge
+/// at the vertex, from which the image would run on, lies above the face: the line leaves the edge backwards there, and
+/// only in a corner of more than half the turn does an edge leave the vertex away from what lies across the other.
 ///
 /// # Cost
 /// [`EDGE_PLACES`] feet on the image of the edge.

@@ -19,10 +19,12 @@ use pm_numerics::{
 };
 use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, Facing, LaneId, LaneRef, VertexId};
 
-use super::{
-    CornerPlan, EDGE_PLACES, EdgePlan, FacePlan, Gaps, Hang, Image, Needed, Node, SkinError, VertexPlan, VertexPoints,
-    at_point, lane_end, lanes_in, passes, place, whole_domain,
-};
+use super::gap::{Gaps, Node};
+use super::lanes::{lane_end, lanes_in};
+use super::needed::{Needed, whole_domain};
+use super::plan::{CornerPlan, EdgePlan, FacePlan, Hang, Image, VertexPlan, at_point, passes};
+use super::vertex::{VertexPoints, place};
+use super::{EDGE_PLACES, SkinError};
 use crate::ruled::{SideClosing, SideImage, on_side, ruled_side, side_surface};
 
 /// A new edge of a step face, by what it is.
@@ -225,16 +227,16 @@ pub(super) fn section_between(
 }
 
 /// The new points of `vertex` where a step edge ends at it ([`VertexPlan`]), by the rule of steps: a vertex of the
-/// result is where the images of its faces meet. Every corner of a face ends at its point ([`corner_point`], `at`):
-/// at a step, where the image of the step on the face meets the other edge of the corner; elsewhere where the images
-/// of the faces of its two edges meet. An edge lies where both its faces are, so a new edge whose two corners end at
-/// different points ends at the one it reaches first along its new curve towards the vertex; where they end at one
-/// point, the edge ends there. A corner without a point and without a step leaves its edges to the corners of their
-/// other faces. Where the two edges of a corner of a face end at different points, the corner between them is an edge
-/// of that face and of a step face; corners with the same ends are one edge, which every step face at the vertex closes
-/// and which has exactly two faces. It lies on both: on the section of the surface of the step face ([`step_side`])
-/// with the offset of the face, between its two points ([`section_between`]); of two step faces it is the ruling that
-/// ends both.
+/// result is where the images of its faces meet. Every corner of a face ends at its point
+/// ([`corner_point`](super::corner::corner_point), `at`): at a step, where the image of the step on the face meets the
+/// other edge of the corner; elsewhere where the images of the faces of its two edges meet. An edge lies where both its
+/// faces are, so a new edge whose two corners end at different points ends at the one it reaches first along its new
+/// curve towards the vertex; where they end at one point, the edge ends there. A corner without a point and without a
+/// step leaves its edges to the corners of their other faces. Where the two edges of a corner of a face end at
+/// different points, the corner between them is an edge of that face and of a step face; corners with the same ends are
+/// one edge, which every step face at the vertex closes and which has exactly two faces. It lies on both: on the
+/// section of the surface of the step face ([`step_side`]) with the offset of the face, between its two points
+/// ([`section_between`]); of two step faces it is the ruling that ends both.
 ///
 /// | Corners of the faces of an edge | Its end |
 /// |---|---|
@@ -590,7 +592,7 @@ mod tests {
     use pm_geometry::{Cylinder, Frame, PCurveEval, Plane};
     use pm_numerics::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, cos, sin};
 
-    use super::super::Carry;
+    use super::super::image::Carry;
     use super::*;
 
     /// The plan of a face that keeps its place on `surface`, over `region`.

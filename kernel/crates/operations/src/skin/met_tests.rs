@@ -11,8 +11,10 @@ use pm_numerics::Vec3;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, FaceId, VertexId, World};
 
+use super::SkinError;
 use super::gap::Gaps;
-use super::{FaceImage, SkinError, solid_skin};
+use super::image::FaceImage;
+use super::shells::solid_skin;
 use crate::BoolOp;
 use crate::boolean_tests::{ball, column, name_all};
 use crate::local_sweep_tests::{Case, Layout, Outcome, Part, keep, run};

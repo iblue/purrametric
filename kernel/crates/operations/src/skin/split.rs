@@ -1,10 +1,10 @@
 //! The vertices of a skin whose corners end at different points.
 //!
-//! A corner of a face ends where its two new edges meet on the offset of the face ([`super::corner_point`]). Where the
-//! corners at a vertex end at different points, the vertex becomes those points, and what lies between two of them
-//! belongs to the faces whose corners it separates. The faces around the vertex are its **fan**, each the neighbour of
-//! the next over the edge between them; it is open where it runs from one boundary edge of the faces of the skin to
-//! another, and closed where it runs around. An open fan is not split here: its ends follow the rule of
+//! A corner of a face ends where its two new edges meet on the offset of the face ([`super::corner::corner_point`]).
+//! Where the corners at a vertex end at different points, the vertex becomes those points, and what lies between two of
+//! them belongs to the faces whose corners it separates. The faces around the vertex are its **fan**, each the
+//! neighbour of the next over the edge between them; it is open where it runs from one boundary edge of the faces of
+//! the skin to another, and closed where it runs around. An open fan is not split here: its ends follow the rule of
 //! [`super::mitre`]. The vertex is a node ([`super::gap`]): where a gap draws several vertices together, the fan runs
 //! around the gap, which the rule for a closed fan then closes. Where the gap is an **annulus**, a region with two
 //! boundary loops, its rings, the faces around it are two **cycles**, one around each ring ([`Around`]): faces with
@@ -20,21 +20,21 @@
 //!
 //! **Which faces become neighbours.** A closed fan of k faces is a polygon with the faces for its corners and their
 //! edges for its sides; a triangulation of it names the triples that meet in a point and, with its diagonals, the new
-//! neighbours. The point of a triple is found before any new edge ([`triples`]): where its faces follow each other in the
-//! fan it is the point the corner of the middle one ends at, otherwise the point at the distances of its three faces,
-//! sought from the middle of the node ([`super::gap::Node::middle`]). An annulus is closed by a triangulation between
-//! its two cycles: walking around it, each triangle steps on along one cycle over one of its sides, so that a
+//! neighbours. The point of a triple is found before any new edge ([`triples`]): where its faces follow each other in
+//! the fan it is the point the corner of the middle one ends at, otherwise the point at the distances of its three
+//! faces, sought from the middle of the node ([`super::gap::Node::middle`]). An annulus is closed by a triangulation
+//! between its two cycles: walking around it, each triangle steps on along one cycle over one of its sides, so that a
 //! triangulation is an interleaving of the sides of the two cycles, whose triangles each hold one side ([`between`]).
 //! The point of such a triangle is where the edge of its side grows along its curve until it meets the third face, by
-//! principle 1 of Delete and Patch. A cycle of one inner face has no side: every triangle holds it. The new edge between
-//! a face of each cycle is the branch of the intersection of their surfaces between the points of the two triangles at
-//! it, which runs along the rings wherever it goes (`drawn_region` of the skin); of a closed branch the arc along which
-//! the ring of a face of it with a corner runs, in the order of its loop ([`Closure::arc`]). Each face of a cycle needs
-//! its surface out to the ring of the other cycle ([`held_across`]).
-//! The triangulation taken is the one in which no face is turned over: the path of every face around the vertex, from
-//! the edge that arrives over the new edges to the edge that leaves, each of the two from the place of its other end,
-//! does not cross itself; for an inner face the closed path of its new edges. A vertex with none of that kind, or with
-//! several (faces that form a saddle), is not split.
+//! principle 1 of Delete and Patch. A cycle of one inner face has no side: every triangle holds it. The new edge
+//! between a face of each cycle is the branch of the intersection of their surfaces between the points of the two
+//! triangles at it, which runs along the rings wherever it goes (`drawn_region` of the skin); of a closed branch the
+//! arc along which the ring of a face of it with a corner runs, in the order of its loop ([`Closure::arc`]). Each face
+//! of a cycle needs its surface out to the ring of the other cycle ([`held_across`]). The triangulation taken is the
+//! one in which no face is turned over: the path of every face around the vertex, from the edge that arrives over the
+//! new edges to the edge that leaves, each of the two from the place of its other end, does not cross itself; for an
+//! inner face the closed path of its new edges. A vertex with none of that kind, or with several (faces that form a
+//! saddle), is not split.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -50,11 +50,17 @@ use pm_numerics::{
 };
 use pm_topology::{Direction, EdgeId, FaceId, LaneRef, LoopId, VertexId};
 
-use super::{
-    Beside, Corner, CornerPlan, CornerPoint, EDGE_PLACES, EdgeKind, EdgePlan, FacePlan, Gaps, Hang, Image, Inner,
-    Moving, Node, SkinError, VertexPlan, VertexPoints, at_point, corners_at, drawn_region, inner_loops_at, lane_end,
-    lanes_of_new_edge, own_end, place, search_region,
-};
+use super::beside::Beside;
+use super::corner::CornerPoint;
+use super::drawn::drawn_region;
+use super::gap::{Gaps, Node};
+use super::kind::EdgeKind;
+use super::lanes::{Corner, Inner, corners_at, inner_loops_at, lane_end, lanes_of_new_edge, own_end};
+use super::moving::Moving;
+use super::needed::search_region;
+use super::plan::{CornerPlan, EdgePlan, FacePlan, Hang, Image, VertexPlan, at_point};
+use super::vertex::{VertexPoints, place};
+use super::{EDGE_PLACES, SkinError};
 
 /// A split of a vertex: the pairs of new neighbours whose edge has a length, and the plan of the vertex.
 type Split = (BTreeSet<(usize, usize)>, VertexPlan);
@@ -686,7 +692,7 @@ pub(super) fn triples(
 /// Where the edge of the side `side` of a cycle of the annulus `layout` meets the face `apex` of the other cycle: the
 /// edge between the two faces of the side, grown on from the node along its curve until it meets the surface of the
 /// third face (principle 1 of Delete and Patch), as a corner of a face ends where its image reaches the face beyond
-/// its other edge ([`super::corner_point`]):
+/// its other edge ([`super::corner::corner_point`]):
 ///
 /// | The edge | The point |
 /// |---|---|
@@ -1479,12 +1485,11 @@ impl Closure<'_> {
     }
 
     /// The arc of the closed branch `curve`, over `range` one turn of it, from the point `ends[0]` to the point
-    /// `ends[1]` that a new edge of the face `i` of an annulus runs along, in the order of the loop of the face: its new
-    /// edges run beside its ring, so the arc leaves the first point in the direction in which the ring of the face runs
-    /// beside it ([`Layout::ring_direction`]). The range from the parameter of the one point to that of the other in
-    /// that direction, ascending, the far end a turn on where it lies before the near one. None where the ring runs
-    /// across the branch there within `tol` over the distance between the points, or the two points have one
-    /// parameter.
+    /// `ends[1]` that a new edge of the face `i` of an annulus runs along, in the order of the loop of the face: its
+    /// new edges run beside its ring, so the arc leaves the first point in the direction in which the ring of the face
+    /// runs beside it ([`Layout::ring_direction`]). The range from the parameter of the one point to that of the other
+    /// in that direction, ascending, the far end a turn on where it lies before the near one. None where the ring runs
+    /// across the branch there within `tol` over the distance between the points, or the two points have one parameter.
     ///
     /// # Cost
     /// Two projections onto the curve, and a projection per lane of the ring of the face.
@@ -1616,11 +1621,11 @@ impl Closure<'_> {
         None
     }
 
-    /// Whether the path of the face `i` around the vertex crosses itself: its edge that arrives, up to `ends` of it, the
-    /// new edges `kept` of the face in the order of its walk ([`Closure::walk`]), and its edge that leaves; for an inner
-    /// face, the closed path of its new edges. Two pieces that follow each other share a point, and so do the edge
-    /// that arrives and the one that leaves where both come from one other vertex or are the two halves of one edge
-    /// whose both ends lie at the vertex, and the last and the first new edge of an inner face; any other two that
+    /// Whether the path of the face `i` around the vertex crosses itself: its edge that arrives, up to `ends` of it,
+    /// the new edges `kept` of the face in the order of its walk ([`Closure::walk`]), and its edge that leaves; for an
+    /// inner face, the closed path of its new edges. Two pieces that follow each other share a point, and so do the
+    /// edge that arrives and the one that leaves where both come from one other vertex or are the two halves of one
+    /// edge whose both ends lie at the vertex, and the last and the first new edge of an inner face; any other two that
     /// meet cross. A face the triangles do not lead around is turned over as well.
     fn turned_over(
         &self,
