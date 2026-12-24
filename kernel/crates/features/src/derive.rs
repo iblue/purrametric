@@ -4,19 +4,20 @@
 //! **Projection** (`Convert`): every curve, an edge of the model or an entity of another sketch, is projected along
 //! the normal of the sketch ([`GeometricAlgorithmsCurve::flatten`]) and becomes the entity of its image: a line, a
 //! circle or an arc of one, an ellipse or an arc of one (a circle in a tilted plane, an ellipse), or a line for a conic
-//! or a B-spline seen edge-on; a curve whose image is none of them (a B-spline, an intersection curve) becomes a fixed
-//! curve of its image, as Convert in space takes such a curve (below), or, where the image of a B-spline folds (its
-//! tangent lies along the normal) without being a line, a fixed curve per arc of the image between the folds, the arcs
-//! that cover one another once ([`Yield::arcs`]). A curve laid into the flat of a Surface Sketch is not projected, and
-//! a B-spline among them stays a fixed curve (below). A face stands for all its edges, loop by loop, and for the
-//! curves in which its surface meets the plane of a sketch in a plane within the face ([`State::cut_sources`]). Its
-//! points are the images of the points of the source: the vertices at the ends of an edge, the points of an entity,
+//! or a B-spline seen edge-on; a curve whose image is none of them (a B-spline) becomes a fixed curve of its image, as
+//! Convert in space takes such a curve (below), or, where the image of a B-spline folds (its tangent lies along the
+//! normal) without being a line, a fixed curve per arc of the image between the folds, the arcs that cover one another
+//! once ([`Yield::arcs`]). An intersection curve, a curve on a surface, is the B-spline fitted to it in space
+//! ([`CurveSource::fitted`]) and has the image of that one. A curve laid into the flat of a Surface Sketch is not
+//! projected, and a B-spline among them stays a fixed curve (below). A face stands for all its edges, loop by loop, and
+//! for the curves in which its surface meets the plane of a sketch in a plane within the face ([`State::cut_sources`]).
+//! Its points are the images of the points of the source: the vertices at the ends of an edge, the points of an entity,
 //! so that two edges that meet at a vertex share the point there; a point without a source point (the centre and the
-//! middle of an arc of an edge, the ends of the semi-axes of an ellipse, the outermost points of a conic or a
-//! B-spline seen edge-on) is keyed by its role and the curve. A vertex or a point of another sketch becomes a point.
-//! A curve seen end on keeps the points of its ends and its own name on a point entity at their image. A curve seen
-//! edge-on has the images of the points at its ends, and of the centre and the middle of a conic, next to its line, so
-//! that they are there however the plane is tilted.
+//! middle of an arc of an edge, the ends of the semi-axes of an ellipse, the outermost points of a conic or a B-spline
+//! seen edge-on) is keyed by its role and the curve. A vertex or a point of another sketch becomes a point. A curve
+//! seen end on keeps the points of its ends and its own name on a point entity at their image. A curve seen edge-on has
+//! the images of the points at its ends, and of the centre and the middle of a conic, next to its line, so that they
+//! are there however the plane is tilted.
 //!
 //! A region of another sketch stands, as a face does, for its edges: the pieces of the entities on its loops, loop by
 //! loop, each projected as the piece it is (an arc of a circle, a line between the nodes of the regions). A piece is
@@ -175,6 +176,33 @@ impl CurveSource {
         }
     }
 
+    /// The source with a curve whose image can be decided from its points: a curve on a surface, which has no hull, as
+    /// the NURBS curve fitted to it in space, of the same parameter and within the accuracy of the fits, periodic where
+    /// the source is closed; every other curve as it is.
+    ///
+    /// # Errors
+    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted.
+    ///
+    /// # Cost
+    /// A fit for a curve on a surface, nothing otherwise.
+    fn fitted(mut self) -> Result<CurveSource, ParameterError> {
+        if matches!(self.curve, Curve::Surface(_)) {
+            let breaks = self.curve.spans(self.t0, self.t1);
+            let exact = |t: f64| Ok(self.curve.eval(t));
+            let deviation = |_: f64, fitted: Vec3, exact: Vec3| fitted.dist(exact);
+            let is_open = self.ends.as_ref().is_some_and(|[a, b]| a.0 != b.0);
+            let (fitted, _) = match is_open {
+                true => NurbsCurve::fit(breaks, exact, deviation),
+                false => NurbsCurve::fit_closed(breaks, Vec3::ZERO, exact, deviation),
+            }
+            .map_err(|_| ParameterError::ProjectionUnsupported {
+                edge: self.name.clone(),
+            })?;
+            self.curve = Curve::Nurbs(std::sync::Arc::new(fitted));
+        }
+        Ok(self)
+    }
+
     /// Whether the image of the part [a, b] of the curve lies on `arc`, an arc of the image of another part, within the
     /// tolerance of the curve: at the ends of the part, where it reaches farthest beyond a shorter arc, and at
     /// [`COVER_PLACES`] places between them, the distance of its image from `arc` times the sine at which the faces
@@ -285,9 +313,10 @@ impl Yield<'_> {
     /// entities built from points (see the module).
     ///
     /// # Errors
-    /// [`ParameterError::ProjectionUnsupported`] for a curve whose image is no entity built from points and has no
-    /// fixed curve either ([`Yield::local_curve`]).
+    /// [`ParameterError::ProjectionUnsupported`] for a curve that cannot be fitted ([`CurveSource::fitted`]) and for
+    /// one whose image is no entity built from points and has no fixed curve either ([`Yield::fixed`]).
     fn curve(&mut self, source: CurveSource) -> Result<(), ParameterError> {
+        let source = source.fitted()?;
         let Some(image) = source.image(self.frame) else {
             let open = source.ends.clone().filter(|[a, b]| a.0 != b.0);
             return self.fixed(&source, open.as_ref());
@@ -397,8 +426,9 @@ impl Yield<'_> {
     /// module).
     ///
     /// # Errors
-    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted.
+    /// [`ParameterError::ProjectionUnsupported`] for a curve that cannot be fitted ([`CurveSource::fitted`]).
     fn curve_in_space(&mut self, source: CurveSource) -> Result<(), ParameterError> {
+        let source = source.fitted()?;
         let key = source.key.clone();
         let open = source.ends.as_ref().filter(|[a, b]| a.0 != b.0);
         match (&source.curve, open) {
@@ -439,7 +469,7 @@ impl Yield<'_> {
     /// # Errors
     /// [`ParameterError::ProjectionUnsupported`] as for [`Yield::local_curve`] and [`Yield::arcs`].
     fn fixed(&mut self, source: &CurveSource, open: Option<&[(DerivedKey, Vec3); 2]>) -> Result<(), ParameterError> {
-        let (curve, scale, shift) = match self.local_curve(source, open.is_none())? {
+        let (curve, scale, shift) = match self.local_curve(source)? {
             LocalCurve::Whole(curve, scale, shift) => (curve, scale, shift),
             LocalCurve::Folded(curve) => return self.arcs(source, &curve, open),
         };
@@ -463,10 +493,9 @@ impl Yield<'_> {
     }
 
     /// The curve of a source in the coordinates of the frame, with (scale, shift), its parameter at the parameter t of
-    /// the source being scale · t + shift: in a spatial yield the curve itself, in a planar one its projection along the
-    /// normal into z = 0. A line, a conic or a NURBS curve is moved (and projected, an affine map of its parameter:
-    /// [`Curve::projected_along`]) exactly; a curve on a surface is fitted with the same parameter, periodic if it is
-    /// `closed` (see the module).
+    /// the source being scale · t + shift: in a spatial yield the curve itself, in a planar one its projection along
+    /// the normal into z = 0. It is moved (and projected, an affine map of its parameter: [`Curve::projected_along`])
+    /// exactly.
     ///
     /// # Returns
     /// The curve with its map, or the NURBS curve in the coordinates of the frame where its image is not provably
@@ -474,37 +503,21 @@ impl Yield<'_> {
     /// range of the source), whose arcs the caller takes ([`Yield::arcs`]).
     ///
     /// # Errors
-    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted.
-    fn local_curve(&self, source: &CurveSource, closed: bool) -> Result<LocalCurve, ParameterError> {
-        let planar = self.derived.space == SketchSpace::Planar;
-        let flat = |p: Vec3| match planar {
-            true => p.xy().with_z(0.0),
-            false => p,
-        };
-        let unsupported = || ParameterError::ProjectionUnsupported {
-            edge: source.name.clone(),
-        };
-        if !matches!(source.curve, Curve::Surface(_)) {
-            let local = source.curve.transformed(&self.frame.to_world().inverse());
-            if !planar {
-                return Ok(LocalCurve::Whole(local, 1.0, 0.0));
-            }
-            let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of a frame"));
-            return match (local.projected_along(Vec3::Z, &plane), local) {
-                (Some((image, scale, shift)), _) => Ok(LocalCurve::Whole(image, scale, shift)),
-                (None, Curve::Nurbs(nurbs)) => Ok(LocalCurve::Folded(nurbs)),
-                (None, _) => Err(unsupported()),
-            };
+    /// [`ParameterError::ProjectionUnsupported`] for a curve without a projection: a curve on a surface that was not
+    /// fitted ([`CurveSource::fitted`]).
+    fn local_curve(&self, source: &CurveSource) -> Result<LocalCurve, ParameterError> {
+        let local = source.curve.transformed(&self.frame.to_world().inverse());
+        if self.derived.space != SketchSpace::Planar {
+            return Ok(LocalCurve::Whole(local, 1.0, 0.0));
         }
-        let breaks = source.curve.spans(source.t0, source.t1);
-        let exact = |t: f64| Ok(flat(self.frame.local(source.curve.eval(t))));
-        let deviation = |_: f64, fitted: Vec3, exact: Vec3| fitted.dist(exact);
-        let (fitted, _) = match closed {
-            true => NurbsCurve::fit_closed(breaks, Vec3::ZERO, exact, deviation),
-            false => NurbsCurve::fit(breaks, exact, deviation),
+        let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of a frame"));
+        match (local.projected_along(Vec3::Z, &plane), local) {
+            (Some((image, scale, shift)), _) => Ok(LocalCurve::Whole(image, scale, shift)),
+            (None, Curve::Nurbs(nurbs)) => Ok(LocalCurve::Folded(nurbs)),
+            (None, _) => Err(ParameterError::ProjectionUnsupported {
+                edge: source.name.clone(),
+            }),
         }
-        .map_err(|_| unsupported())?;
-        Ok(LocalCurve::Whole(Curve::Nurbs(std::sync::Arc::new(fitted)), 1.0, 0.0))
     }
 
     /// The fixed curves of a B-spline whose image folds, one per arc of the image the sketch has not got yet: the
@@ -2232,8 +2245,8 @@ fn crossings(sources: &[Source], frame: &Frame) -> Result<Derived, ParameterErro
 mod tests {
     use std::sync::Arc;
 
-    use pm_geometry::{Cylinder, KnotVector, Line, Line2};
-    use pm_numerics::binomial;
+    use pm_geometry::{Cylinder, KnotVector, Line, Line2, NurbsCurve2, SurfaceCurve};
+    use pm_numerics::{binomial, cos};
 
     use super::*;
 
@@ -2362,6 +2375,69 @@ mod tests {
         // From the vertex at the start, (1, 0.1), to the fold, the origin.
         assert!(derived.points[start].position.dist(Vec3::new(1.0, 0.1, 0.0)) < 1e-9);
         assert!(derived.points[end].position.dist(Vec3::ZERO) < 1e-4);
+        assert_eq!(derived.points.len(), 3, "the two vertices and the fold");
+    }
+
+    /// A curve over [−1, 1] on the cylinder of radius 1 around the axis along `along` through the origin: at the
+    /// parameter t at the angle t from the direction `from`, at the height of the parabola with the Bernstein
+    /// coefficients `v`.
+    fn on_a_cylinder(along: Vec3, from: Vec3, v: [f64; 3]) -> Curve {
+        let around = Frame::new(Vec3::ZERO, along, from).expect("a frame");
+        let knots = Arc::new(KnotVector::new(2, [[-1.0; 3], [1.0; 3]].concat(), false).expect("valid knots"));
+        let points = [-1.0, 0.0, 1.0].iter().zip(v).map(|(&t, v)| Vec2::new(t, v)).collect();
+        let on_it = NurbsCurve2::new(knots, points, Vec::new()).expect("a regular curve");
+        Curve::Surface(Arc::new(SurfaceCurve::new(
+            Surface::Cylinder(Cylinder::new(around, 1.0)),
+            PCurve::Nurbs2(Arc::new(on_it)),
+        )))
+    }
+
+    #[test]
+    fn a_curve_on_a_surface_seen_end_on_is_a_point_with_the_points_of_its_ends() {
+        // A generator of the cylinder along the normal of the plane.
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let derived = yield_of(Curve::Surface(Arc::new(SurfaceCurve::new(
+            Surface::Cylinder(Cylinder::new(axis, 1.0)),
+            PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y)),
+        ))));
+        let [entity] = &derived.entities[..] else {
+            panic!("one entity: {:?}", derived.entities)
+        };
+        assert!(matches!(entity.geometry, EntityGeometry::Point(_)), "{entity:?}");
+        assert_eq!(derived.points.len(), 2, "the two vertices");
+        assert!(derived.points.iter().all(|p| p.position.dist(Vec3::X) < 1e-9));
+    }
+
+    #[test]
+    fn a_curve_on_a_surface_seen_edge_on_is_the_line_it_covers() {
+        // (cos t, 0, sin t): out from cos 1 to 1 and back along the x axis.
+        let derived = yield_of(on_a_cylinder(Vec3::Y, Vec3::X, [0.0; 3]));
+        let [entity] = &derived.entities[..] else {
+            panic!("one entity: {:?}", derived.entities)
+        };
+        let EntityGeometry::Line(line) = &entity.geometry else {
+            panic!("a line: {entity:?}");
+        };
+        let mut reach = [line.start, line.end].map(|p| derived.points[p].position);
+        reach.sort_by_key(|p| total_order_key(p.x));
+        for (is, wanted) in reach.into_iter().zip([cos(1.0), 1.0]) {
+            assert!(is.dist(Vec3::X * wanted) <= LINEAR_RESOLUTION, "{is:?} at {wanted}");
+        }
+    }
+
+    #[test]
+    fn a_curve_on_a_surface_whose_image_folds_is_one_fixed_curve_where_its_arcs_cover_one_another() {
+        // (cos t, t² / 10, ∓sin t): out from (cos 1, 0.1) to (1, 0) and back along the same arc.
+        let derived = yield_of(on_a_cylinder(Vec3::Y, Vec3::X, [0.1, -0.1, 0.1]));
+        let [entity] = &derived.entities[..] else {
+            panic!("one arc: {:?}", derived.entities)
+        };
+        let EntityGeometry::FixedCurve(arc) = &entity.geometry else {
+            panic!("a fixed curve: {entity:?}");
+        };
+        let [start, end] = arc.ends.expect("its points").map(|p| derived.points[p].position);
+        assert!(start.dist(Vec3::new(cos(1.0), 0.1, 0.0)) < 1e-9, "{start:?}");
+        assert!(end.dist(Vec3::X) < 1e-4, "{end:?}");
         assert_eq!(derived.points.len(), 3, "the two vertices and the fold");
     }
 

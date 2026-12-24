@@ -1329,6 +1329,9 @@ impl Coded for BlendError {
             BlendError::Overflow(..) => {
                 data.segment("Overflow");
             }
+            BlendError::TakesAnotherEdge(..) => {
+                data.segment("TakesAnotherEdge");
+            }
             BlendError::CannotExtend(..) => {
                 data.segment("CannotExtend");
             }
@@ -1392,6 +1395,9 @@ impl Coded for SketchError {
         match self {
             SketchError::Overconstrained(constraints) => {
                 data.segment("Overconstrained").objects(constraints);
+            }
+            SketchError::Against(constraints) => {
+                data.segment("Against").objects(constraints);
             }
             SketchError::ArcDiameterTooSmall(arc) => {
                 data.segment("ArcDiameterTooSmall").objects([arc]);
@@ -2940,6 +2946,25 @@ mod tests {
         assert_eq!(view.code, "Operation.Blend.WrongMaterial");
         assert_eq!(view.objects, vec![names.id(&edge), names.id(&face())]);
         assert_eq!(view.position, Some([1.0, 2.0, 3.0]));
+    }
+
+    #[test]
+    fn a_second_rim_in_a_corner_is_named_after_the_edge_of_its_chain() {
+        let [chosen, second] = [3, 4].map(|n| Name::numbered(None, Token::Line, n));
+        let error = BlendError::TakesAnotherEdge(
+            <pm_topology::EdgeId as pm_arena::Id>::from_index(3),
+            <pm_topology::EdgeId as pm_arena::Id>::from_index(4),
+        );
+        let failure = OperationFailure {
+            operation: OperationKind::Blend,
+            error: OperationError::Blend(Box::new(error)),
+            objects: vec![chosen.clone(), second.clone()],
+            position: None,
+        };
+        let mut names = NameTable::new();
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Blend.TakesAnotherEdge");
+        assert_eq!(view.objects, vec![names.id(&chosen), names.id(&second)]);
     }
 
     #[test]

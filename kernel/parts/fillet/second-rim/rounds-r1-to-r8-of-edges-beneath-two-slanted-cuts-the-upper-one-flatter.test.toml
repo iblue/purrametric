@@ -1,0 +1,91 @@
+description = "Round by 1 to 8 mm one upright edge of each of eight equal blocks of 60 × 60 × 50 mm. At its upper end the corner is cut off by two slanted cuts, the upper one flatter than the lower one. Only the lowest cut touches the edge. The other one belongs to the end of the corner all the same: the round goes on up to it and takes nothing that was not chosen."
+
+# Checked by hand: the volumes, 179867.947012, 179841.245724, 179795.749315, 179730.644299, 179645.121484, 179538.472341, 179410.242052, 179260.373642 mm³, by integrals over the length of the round between the bottom and the cuts. Along the diagonal of the block the cuts begin and end at 0 and 40, 3 and 46, 7 and 50 mm (distance from the edge and height).
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))›"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 179867.94701206824
+area = 19128.006396866323
+centroid = [30.020387907402533, 30.02038790740253, 24.984509956122903]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 5), Extrude 1 · Side(Sketch 1 / Line 6), Extrude 1 · Side(Sketch 1 / Line 7), Extrude 1 · Side(Sketch 1 / Line 8), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left)›))›"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 179841.24572373176
+area = 19109.355578297203
+centroid = [120.02476755356233, -59.97523244643767, 24.9851403779944]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 9), Extrude 1 · Side(Sketch 1 / Line 10), Extrude 1 · Side(Sketch 1 / Line 11), Extrude 1 · Side(Sketch 1 / Line 12), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 9 Left, Sketch 1 / Line 10 Left, Sketch 1 / Line 11 Left, Sketch 1 / Line 12 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 9 Left, Sketch 1 / Line 10 Left, Sketch 1 / Line 11 Left, Sketch 1 / Line 12 Left)›))›"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 179795.7493148486
+area = 19089.716311967488
+centroid = [210.03215001021172, -149.96784998978828, 24.98609756107858]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 13), Extrude 1 · Side(Sketch 1 / Line 14), Extrude 1 · Side(Sketch 1 / Line 15), Extrude 1 · Side(Sketch 1 / Line 16), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 13 Left, Sketch 1 / Line 14 Left, Sketch 1 / Line 15 Left, Sketch 1 / Line 16 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 13 Left, Sketch 1 / Line 14 Left, Sketch 1 / Line 15 Left, Sketch 1 / Line 16 Left)›))›"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 179730.64429860964
+area = 19069.088597877173
+centroid = [300.04260026471223, -239.95739973528777, 24.987297732835927]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 17), Extrude 1 · Side(Sketch 1 / Line 18), Extrude 1 · Side(Sketch 1 / Line 19), Extrude 1 · Side(Sketch 1 / Line 20), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 17 Left, Sketch 1 / Line 18 Left, Sketch 1 / Line 19 Left, Sketch 1 / Line 20 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 17 Left, Sketch 1 / Line 18 Left, Sketch 1 / Line 19 Left, Sketch 1 / Line 20 Left)›))›"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 179645.12148355247
+area = 19047.47526549335
+centroid = [390.05618025848224, -329.94381974151776, 24.988651153620847]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 21), Extrude 1 · Side(Sketch 1 / Line 22), Extrude 1 · Side(Sketch 1 / Line 23), Extrude 1 · Side(Sketch 1 / Line 24), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 21 Left, Sketch 1 / Line 22 Left, Sketch 1 / Line 23 Left, Sketch 1 / Line 24 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 21 Left, Sketch 1 / Line 22 Left, Sketch 1 / Line 23 Left, Sketch 1 / Line 24 Left)›))›"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 179538.4723409621
+area = 19024.888957459272
+centroid = [480.0729342882549, -419.9270657117451, 24.99007372105769]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 25), Extrude 1 · Side(Sketch 1 / Line 26), Extrude 1 · Side(Sketch 1 / Line 27), Extrude 1 · Side(Sketch 1 / Line 28), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 25 Left, Sketch 1 / Line 26 Left, Sketch 1 / Line 27 Left, Sketch 1 / Line 28 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 25 Left, Sketch 1 / Line 26 Left, Sketch 1 / Line 27 Left, Sketch 1 / Line 28 Left)›))›"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 179410.2420516875
+area = 19001.300277043672
+centroid = [570.0928661490171, -509.90713385098286, 24.991506736937463]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 29), Extrude 1 · Side(Sketch 1 / Line 30), Extrude 1 · Side(Sketch 1 / Line 31), Extrude 1 · Side(Sketch 1 / Line 32), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 29 Left, Sketch 1 / Line 30 Left, Sketch 1 / Line 31 Left, Sketch 1 / Line 32 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 29 Left, Sketch 1 / Line 30 Left, Sketch 1 / Line 31 Left, Sketch 1 / Line 32 Left)›))›"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 179260.37364180823
+area = 18976.603629926798
+centroid = [660.1159178084848, -599.8840821915152, 24.992936634293304]

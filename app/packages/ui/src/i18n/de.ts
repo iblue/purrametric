@@ -2367,6 +2367,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.UnresolvedSection': 'Der Querschnitt entlang {o0} konnte nicht bestimmt werden.',
   'error.Operation.Blend.Overflow':
     'Die Verrundung oder Fase entlang {o0} läuft über die Kante {o1}, die sich nicht erhalten lässt. Einen anderen Überlauf oder ein kleineres Maß wählen.',
+  'error.Operation.Blend.TakesAnotherEdge':
+    'Die Verrundung oder Fase entlang {o0} passt nicht neben die Kante {o1}, die zwischen denselben Flächen liegt, aber nicht ausgewählt ist, und würde sie mit wegnehmen. Ein kleineres Maß wählen oder diese Kante mit auswählen.',
   'error.Operation.Blend.CannotExtend': 'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß wählen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
   'error.Operation.Blend.CornerFailed': 'Die Ecke bei {o0} ließ sich nicht bauen.',
@@ -2606,6 +2608,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Achse einer Bohrung lässt sich noch nicht mit {o0} schneiden.',
   'error.Sketch.Overconstrained.one': 'Die Skizze ist überbestimmt: {o0} widerspricht dem, was schon gilt.',
   'error.Sketch.Overconstrained.other': 'Die Skizze ist überbestimmt: {objects} widersprechen sich.',
+  'error.Sketch.Against': 'Die Skizze wäre überbestimmt: Die Änderung widerspricht {objects}.',
   'error.Sketch.ArcDiameterTooSmall':
     'Die festen Endpunkte von {o0} liegen weiter auseinander als der Durchmesser. Den Radius vergrößern oder einen Endpunkt lösen.',
   'error.Sketch.NotConverged': 'Die Skizze ließ sich nicht lösen.',
