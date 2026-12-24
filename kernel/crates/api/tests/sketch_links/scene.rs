@@ -12,7 +12,9 @@ use pm_protocol::sketch::{ConstraintSpec as C, EntitySpec, SketchOp, SplineEndsS
 use pm_sketch::{Constraint, SketchObject, ValueConstraint};
 use pm_topology::Edge;
 
-use crate::bench::{Bench, FOUND, TOP, circle, con, created, edge, face, line, plane_at, pt, rectangle, vertex};
+use crate::bench::{
+    Bench, FOUND, Ground, TOP, circle, con, created, edge, face, line, plane_at, pt, rectangle, vertex,
+};
 use crate::shape::{Shape, plane, ring, segment};
 
 /// An object outside a sketch that links are made to.
@@ -27,13 +29,13 @@ pub struct Source {
     pub drawn: bool,
 }
 
-/// Where a sketch lies: in a plane or in space.
+/// Where a sketch lies: in a plane, in space or on Faces.
 pub struct Place {
     pub name: &'static str,
     /// Whether it is the plane of a face of the model, which can go.
     pub on_face: bool,
-    /// Finds or inserts the plane; none for a 3D sketch.
-    pub lay: fn(&mut Model, &[f64]) -> Option<PlaneChoice>,
+    /// Finds or inserts what the sketch lies in.
+    pub lay: fn(&mut Model, &[f64]) -> Ground,
 }
 
 /// A part some numbers define.
@@ -141,34 +143,34 @@ fn free_edge(state: &State, closed: bool) -> (Name, Option<Name>, Shape) {
 const FRONT: Place = Place {
     name: "Front",
     on_face: false,
-    lay: |_, _| Some(PlaneChoice::Base(BasePlane::Front)),
+    lay: |_, _| Ground::Plane(PlaneChoice::Base(BasePlane::Front)),
 };
 
 const ON_TOP: Place = Place {
     name: "Top",
     on_face: false,
-    lay: |_, _| Some(TOP),
+    lay: |_, _| Ground::Plane(TOP),
 };
 
 /// A plane at an angle to every edge and every face of the scenes.
 const TILTED: Place = Place {
     name: "tilted",
     on_face: false,
-    lay: |m, _| Some(m.bench.plane(Vec3::new(3.0, 2.0, 1.0), Vec3::new(0.3, 0.5, 0.8)).1),
+    lay: |m, _| Ground::Plane(m.bench.plane(Vec3::new(3.0, 2.0, 1.0), Vec3::new(0.3, 0.5, 0.8)).1),
 };
 
 /// Space: a 3D sketch.
 pub const SPACE: Place = Place {
     name: "space",
     on_face: false,
-    lay: |_, _| None,
+    lay: |_, _| Ground::Space,
 };
 
 /// The end face of the extrusion.
 const END_FACE: Place = Place {
     name: "the end face",
     on_face: true,
-    lay: |m, _| Some(m.bench.face_plane(Token::End, 0)),
+    lay: |m, _| Ground::Plane(m.bench.face_plane(Token::End, 0)),
 };
 
 /// A block with a corner in the origin; its numbers are its width along x, its depth along y, its height and the angle
@@ -278,24 +280,24 @@ pub fn block() -> Scene {
             Place {
                 name: "Right",
                 on_face: false,
-                lay: |_, _| Some(PlaneChoice::Base(BasePlane::Right)),
+                lay: |_, _| Ground::Plane(PlaneChoice::Base(BasePlane::Right)),
             },
             Place {
                 name: "across the block",
                 on_face: false,
-                lay: |m, _| Some(m.bench.plane(Vec3::Y * 5.0, -Vec3::Y).1),
+                lay: |m, _| Ground::Plane(m.bench.plane(Vec3::Y * 5.0, -Vec3::Y).1),
             },
             TILTED,
             END_FACE,
             Place {
                 name: "turning",
                 on_face: false,
-                lay: |m, n| Some(m.turning_plane(n[3])),
+                lay: |m, n| Ground::Plane(m.turning_plane(n[3])),
             },
             Place {
                 name: "a side face",
                 on_face: true,
-                lay: |m, _| Some(m.bench.face_plane(Token::Side, 1)),
+                lay: |m, _| Ground::Plane(m.bench.face_plane(Token::Side, 1)),
             },
             SPACE,
         ],
@@ -370,13 +372,13 @@ pub fn cylinder() -> Scene {
             Place {
                 name: "across it",
                 on_face: false,
-                lay: |m, _| Some(m.bench.plane(Vec3::Y * 13.0, -Vec3::Y).1),
+                lay: |m, _| Ground::Plane(m.bench.plane(Vec3::Y * 13.0, -Vec3::Y).1),
             },
             TILTED,
             Place {
                 name: "turning",
                 on_face: false,
-                lay: |m, n| Some(m.turning_plane(n[4])),
+                lay: |m, n| Ground::Plane(m.turning_plane(n[4])),
             },
             END_FACE,
             SPACE,
@@ -446,7 +448,7 @@ pub fn cut_column() -> Scene {
 }
 
 /// The circle of the round scenes on the Top plane with its centre and its radius dimensioned, and these dimensions.
-fn round_sketch(n: &[f64]) -> (Bench, Name, Vec<Name>) {
+pub fn round_sketch(n: &[f64]) -> (Bench, Name, Vec<Name>) {
     let mut bench = Bench::new();
     let sketch = bench.sketch_on(TOP);
     let solved = bench.solved(&sketch);

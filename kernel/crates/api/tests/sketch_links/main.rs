@@ -30,6 +30,7 @@ mod event;
 mod later;
 mod link;
 mod offered;
+mod on_faces;
 mod random;
 mod relations;
 mod scene;
@@ -102,8 +103,8 @@ fn links(place: &Place) -> impl Iterator<Item = &'static Link> {
 /// such link.
 fn linked(scene: &Scene, place: &Place, source: &Source, link: &Link) -> Option<Result<Linked, String>> {
     let mut model = (scene.build)(scene.start);
-    let choice = (place.lay)(&mut model, scene.start);
-    let sketch = model.bench.sketch_at(choice);
+    let ground = (place.lay)(&mut model, scene.start);
+    let sketch = model.bench.sketch_at(ground);
     let input = model.bench.input(&sketch).clone();
     let (object, end) = (source.find)(&input, scene.start);
     let image = Image {
@@ -389,8 +390,8 @@ fn every_point_and_dimension_that_is_offered_is_accepted() {
     for scene in [block(), cylinder(), round_corner(), cut_column(), curved_block()] {
         for place in &scene.places {
             let mut model = (scene.build)(scene.start);
-            let choice = (place.lay)(&mut model, scene.start);
-            let sketch = model.bench.sketch_at(choice);
+            let ground = (place.lay)(&mut model, scene.start);
+            let sketch = model.bench.sketch_at(ground);
             let drawn = offered::drawn(&mut model.bench, &sketch);
             let mut add = |(found, failed): (usize, Vec<String>)| {
                 count += found;

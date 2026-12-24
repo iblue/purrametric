@@ -237,7 +237,7 @@ impl Image {
     }
 
     /// Where the line, the conic or the other curve of the image comes nearest to `p`: the parameter and the distance.
-    /// A line runs on beyond its ends, and a conic all the way around.
+    /// A line runs on beyond its ends, and a conic all the way around, from half a turn before its middle on.
     pub fn nearest(&self, p: Vec2) -> (f64, f64) {
         let (curve, a, b) = self.curve();
         let apart = |t: f64| (self.at(t) - p).length();
@@ -247,7 +247,8 @@ impl Image {
             return (a, (foot - p).length());
         }
         let (a, b) = match curve {
-            Curve::Circle(_) | Curve::Ellipse(_) => (0.0, TAU),
+            Curve::Circle(_) | Curve::Ellipse(_) if self.is_closed() => (0.0, TAU),
+            Curve::Circle(_) | Curve::Ellipse(_) => ((a + b) / 2.0 - TAU / 2.0, (a + b) / 2.0 + TAU / 2.0),
             _ => (a, b),
         };
         let t = lowest(a, b, apart);

@@ -9,7 +9,8 @@
 //! faces, and moved by the rigid motion M_f. Its inverse Ψ_f takes a point of the plane back to the parameters.
 //!
 //! **The layout.** The patch of the origin is moved so that the origin goes to (0, 0) and the direction of S_u there to
-//! +x. The others are laid out across the joins of a spanning tree, breadth first from the origin: the motion that
+//! +x. The origin may lie beyond its patch, where a closed form of the development goes on; a computed one ends with the
+//! box of its patch and is continued from the nearest place of the box by its derivatives there. The others are laid out across the joins of a spanning tree, breadth first from the origin: the motion that
 //! takes the points of the join on the new patch onto those on the placed one. A join that does not fit within the sum
 //! of the tolerances of the two sides means that the two developments of its edge differ.
 //!
@@ -137,7 +138,8 @@ pub struct FlatJoin {
     pub sides: [(usize, usize, usize); 2],
 }
 
-/// The origin: the place on a patch that goes to (0, 0).
+/// The origin: the place on the surface of a patch that goes to (0, 0). It may lie beyond the patch, e.g. in a hole of
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlatOrigin {
     /// The patch.
@@ -237,6 +239,8 @@ pub enum FlatteningError {
     Overlaps(Vec<usize>),
     /// The development of the patch could not be computed.
     NotComputed(usize),
+    /// The origin lies at the apex of the cone of its patch or beyond it, where the flat has no place for it.
+    OriginBeyondApex,
 }
 
 /// A part of a curve of the flat as it lies within the reach ([`Turns::parts_in_reach`]): its range of the parameter
@@ -1000,6 +1004,23 @@ impl PatchMap {
         })
     }
 
+    /// Φ at `uv` and its direction along u there ([`PatchMap::u_direction`]), also beyond the patch: a development in
+    /// closed form goes on there, a computed one is continued from the nearest place of `within`, the box of the patch,
+    /// by its derivatives there. None at the apex of a cone and beyond it.
+    fn continued(&self, surface: &Surface, uv: Vec2, within: Box2) -> Option<(Vec2, Vec2)> {
+        let near = match (self.development.covers(uv), &self.development) {
+            (true, _) => uv,
+            (false, Development::Computed(_) | Development::Strained(_)) => within.held(uv),
+            (false, _) => return None,
+        };
+        let [du, dv] = self.jacobian(near);
+        let along = self
+            .u_direction(surface, near, within.center())
+            .expect("Φ_u, at a pole Φ_uv, does not vanish on a patch");
+        let beyond = uv - near;
+        Some((self.point(near) + du * beyond.x + dv * beyond.y, along))
+    }
+
     /// The linear part and the offset of place ∘ mirror, the affine map that takes the development into the plane.
     fn affine(&self) -> ([Vec2; 2], Vec2) {
         let columns = [self.mirror(Vec2::X), self.mirror(Vec2::Y)].map(|d| self.place.apply_vector(d));
@@ -1186,6 +1207,7 @@ impl Flattening {
     /// The flattening.
     ///
     /// # Errors
+    /// [`FlatteningError::OriginBeyondApex`] for an origin at the apex of the cone of its patch or beyond it;
     /// [`FlatteningError::NotComputed`] where a development or the least strain fails;
     /// [`FlatteningError::Folds`] where the least strain folds patches; [`FlatteningError::Reflects`] for a join that only a reflection lays out;
     /// [`FlatteningError::DevelopmentsDoNotFit`] for a join that does not fit, and for the joins between a developable
@@ -1196,7 +1218,8 @@ impl Flattening {
     /// # Preconditions
     /// At least one patch; the patches are connected through the joins and have a boundary (a lane that belongs to no
     /// join); every join names two lanes of the same edge, at the same parameters, and every lane that names a join is
-    /// one of its sides; no patch reaches a point where its surface is singular; the origin lies on its patch.
+    /// one of its sides; no patch reaches a point where its surface is singular; the origin lies in the domain of the
+    /// surface of its patch.
     ///
     /// # Cost
     /// The developments; per join [`layout::JOIN_PARTS`] + 1 evaluations of both maps; the curves of the boundary in

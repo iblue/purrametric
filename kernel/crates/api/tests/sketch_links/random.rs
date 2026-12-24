@@ -83,8 +83,8 @@ impl Play {
         let scene = block();
         let mut model = (scene.build)(scene.start);
         let place = &scene.places[(start % scene.places.len() as u64) as usize];
-        let choice = (place.lay)(&mut model, scene.start);
-        let sketch = model.bench.sketch_at(choice);
+        let ground = (place.lay)(&mut model, scene.start);
+        let sketch = model.bench.sketch_at(ground);
         // Only the sizes change, not the plane that turns with the last number of the scene.
         model.turning = None;
         let [width, depth, height, ..] = scene.start else {

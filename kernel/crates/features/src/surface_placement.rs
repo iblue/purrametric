@@ -24,7 +24,10 @@
 //! of the flattening, named by their Faces: a reflection, and two independent ways that go around, are `NoFlattening`
 //! (a sheet without two sides, two bands).
 //!
-//! **Frame.** The tangent plane at the origin: its point on the Faces, x along S_u there, z the normal of its Face on
+//! **Origin.** A place like every other: on the first Face of its reference that holds it, else beyond the first, on its
+//! Surface (a hole cut where the origin is, a Face that became shorter), from which the flat is laid out all the same.
+//!
+//! **Frame.** The tangent plane at the origin: its point on the Surface, x along S_u there, z the normal of its Face on
 //! the side the Face faces, so that y = z × x, as the flat lays them out.
 //!
 //! **Boundary.** The images on the main turn of the lanes that join nothing, each the entity of its curve in the flat,
@@ -179,8 +182,8 @@ impl SurfacePlacement {
     /// [`FeatureError::Parameter`] with [`ParameterError::NotTangent`], [`ParameterError::NoSmoothCover`],
     /// [`ParameterError::NoFlattening`], [`ParameterError::DevelopmentsDoNotFit`], [`ParameterError::FlatteningOverlaps`],
     /// [`ParameterError::FlatteningFolds`] or [`ParameterError::FlatteningFails`] (module doc); [`FeatureError::Reference`] with
-    /// [`ReferenceError::Lost`] for the reference of the origin if none of its Faces holds the origin, its parameters
-    /// carried to the Surface of each ([`pm_geometry::Surface::parameters_of`]).
+    /// [`ReferenceError::Lost`] for the reference of the origin if its Face is a cone now whose apex the origin, its
+    /// parameters carried to it ([`pm_geometry::Surface::parameters_of`]), lies at or beyond.
     ///
     /// # Preconditions
     /// `origin.face` indexes `faces`; every reference resolved to at least one Face.
@@ -216,13 +219,18 @@ impl SurfacePlacement {
             }
         }
         let refs: Vec<FaceRef<'_>> = placed.iter().map(|(f, _)| world.face(*f)).collect();
-        let (origin_patch, origin_uv) = placed
+        let places: Vec<(usize, Vec2)> = placed
             .iter()
             .enumerate()
             .filter(|(_, (_, p))| p.reference as usize == reference)
             .map(|(f, (face, _))| (f, world.face(*face).surface().parameters_of(&origin.parameters)))
-            .find(|&(f, uv)| !matches!(world.face(placed[f].0).classify(uv), Containment::Outside))
-            .ok_or(FeatureError::Reference(reference, ReferenceError::Lost))?;
+            .collect();
+        let is_held = |&&(f, uv): &&(usize, Vec2)| !matches!(refs[f].classify(uv), Containment::Outside);
+        let &(origin_patch, origin_uv) = places
+            .iter()
+            .find(is_held)
+            .or(places.first())
+            .expect("the reference of the origin resolved to a Face");
         let lever = lever(&refs);
         let (patches, joins) = patches_and_joins(&refs, lever);
         let names = |patches: &[usize]| -> Vec<Name> {
@@ -298,6 +306,7 @@ impl SurfacePlacement {
             FlatteningError::NotComputed(f) => parameter(ParameterError::FlatteningFails {
                 face: placed[f].1.name.clone(),
             }),
+            FlatteningError::OriginBeyondApex => FeatureError::Reference(reference, ReferenceError::Lost),
         })?;
         let frame = origin_frame(refs[origin_patch], origin_uv);
         let boundary = boundary_derived(state, &refs, &flattening)?;
