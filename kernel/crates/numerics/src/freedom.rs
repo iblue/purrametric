@@ -8,11 +8,12 @@
 //! unknowns of a system couple only through shared constraints, so a system of many separate parts falls apart into
 //! small blocks, and a block with a few dozen unknowns costs microseconds where the whole matrix costs seconds. Rank,
 //! null space and dependent rows are those of the whole matrix: it is block diagonal after permuting rows and
-//! columns. The threshold of the rank stays relative to the largest pivot of the whole matrix
-//! ([`Matrix::largest_column_norm`]), so that a block counts the same pivots as zero as the whole decomposition.
+//! columns. The threshold of the rank stays relative to the largest pivot of the whole matrix, the largest column norm
+//! among the blocks ([`Matrix::largest_column_norm`]), so that a block counts the same pivots as zero as the whole
+//! decomposition.
 //!
 //! An equation that changes by more than its unknowns do is divided by the length of its gradient first
-//! ([`Matrix::with_rows_shortened`]): the distance of a point from the extension of a short line changes by thousands
+//! ([`Matrix::shorten_rows`]): the distance of a point from the extension of a short line changes by thousands
 //! where the line turns, and a threshold relative to that would count what other equations hold as free. Neither the
 //! null space nor which rows depend on others changes with the length of a row.
 //!
@@ -21,7 +22,7 @@
 
 use crate::accuracy::CONSTRAINT_RESOLUTION;
 use crate::compare::{Comparison, classify};
-use crate::linalg::{Matrix, Vector, max_abs};
+use crate::linalg::{Matrix, MatrixBlock, Vector, max_abs};
 use crate::math::sqrt;
 
 /// Relative size below which a pivot of the QR decomposition of the Jacobian of a system of constraints, or a
@@ -65,8 +66,8 @@ impl Matrix {
     /// block of its own and moves.
     ///
     /// # Cost
-    /// O(m · n) for the blocks and a copy of the matrix, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)) for its QR
-    /// decomposition and O(nᵦ² · rᵦ) for its null space.
+    /// O(m · n) for the blocks, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)) for its QR decomposition and O(nᵦ² · rᵦ) for
+    /// its null space.
     ///
     /// # Examples
     /// ```
@@ -80,17 +81,12 @@ impl Matrix {
     /// assert_eq!(freedom.rank_of(&[0, 1]), 1);
     /// ```
     pub fn freedom(&self) -> Freedom {
-        let rows = self.with_rows_shortened();
-        let threshold = ANALYSIS_RATIO * rows.largest_column_norm();
+        let (cut, threshold) = self.shortened_blocks();
         let mut place = vec![(0, 0); self.columns()];
-        let mut blocks = Vec::new();
-        for block in rows.blocks() {
+        let mut blocks = Vec::with_capacity(cut.len());
+        for (block, rows) in cut {
             // One basis direction of the null space of the block per row.
-            let mut directions = rows
-                .submatrix(&block.rows, &block.columns)
-                .qr()
-                .null_space(threshold)
-                .transposed();
+            let mut directions = rows.qr().null_space(threshold).transposed();
             for j in 0..directions.rows() {
                 let scale = max_abs(directions.row(j));
                 for k in 0..directions.columns() {
@@ -109,21 +105,43 @@ impl Matrix {
         Freedom { blocks, place }
     }
 
-    /// This matrix with every row longer than 1 divided by its length: the equations that change by more than their
-    /// unknowns do, scaled to change as much. A shorter row stays: at a special position it is rounding alone, and its
-    /// direction means nothing.
+    /// The blocks of a Jacobian ([`Matrix::blocks`]), each with its matrix, no row of it longer than 1
+    /// ([`Matrix::shorten_rows`]), and the threshold of the rank for all of them: [`ANALYSIS_RATIO`] times the largest
+    /// column norm of the whole matrix with its rows shortened. A block holds every entry of its rows and columns that
+    /// is not zero, so the lengths of its rows and the norms of its columns are those in the whole matrix.
     ///
     /// # Cost
-    /// O(m · n) and a copy of the matrix.
-    fn with_rows_shortened(&self) -> Matrix {
-        let values = (0..self.rows())
-            .flat_map(|i| {
-                let row = self.row(i);
-                let length = sqrt(row.iter().fold(0.0, |s, x| s + x * x)).max(1.0);
-                row.iter().map(move |x| x / length)
+    /// O(m · n) for the blocks, O(mᵦ · nᵦ) and an allocation per block.
+    fn shortened_blocks(&self) -> (Vec<(MatrixBlock, Matrix)>, f64) {
+        let cut: Vec<(MatrixBlock, Matrix)> = self
+            .blocks()
+            .into_iter()
+            .map(|block| {
+                let mut rows = self.submatrix(&block.rows, &block.columns);
+                rows.shorten_rows();
+                (block, rows)
             })
             .collect();
-        Matrix::from_rows(self.rows(), self.columns(), values)
+        let largest = cut
+            .iter()
+            .fold(0.0, |m: f64, (_, rows)| m.max(rows.largest_column_norm()));
+        (cut, ANALYSIS_RATIO * largest)
+    }
+
+    /// Divides every row longer than 1 by its length: the equations that change by more than their unknowns do, scaled
+    /// to change as much. A shorter row stays: at a special position it is rounding alone, and its direction means
+    /// nothing.
+    ///
+    /// # Cost
+    /// O(m · n), in place.
+    fn shorten_rows(&mut self) {
+        for i in 0..self.rows() {
+            let row = self.row_mut(i);
+            let length = sqrt(row.iter().fold(0.0, |s, x| s + x * x));
+            if length > 1.0 {
+                row.iter_mut().for_each(|x| *x /= length);
+            }
+        }
     }
 
     /// The rows of a Jacobian that depend on earlier rows ([`Matrix::dependent_rows`]) with the threshold
@@ -131,7 +149,7 @@ impl Matrix {
     /// ascending: the redundant equations of a system.
     ///
     /// # Cost
-    /// O(m · n) for the blocks and a copy of the matrix, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)).
+    /// O(m · n) for the blocks, and per block O(mᵦ · nᵦ · min(mᵦ, nᵦ)).
     ///
     /// # Examples
     /// ```
@@ -142,20 +160,71 @@ impl Matrix {
     /// assert_eq!(jacobian.redundant_rows(), vec![1]);
     /// ```
     pub fn redundant_rows(&self) -> Vec<usize> {
-        let shortened = self.with_rows_shortened();
-        let threshold = ANALYSIS_RATIO * shortened.largest_column_norm();
-        let mut rows: Vec<usize> = shortened
-            .blocks()
+        let (cut, threshold) = self.shortened_blocks();
+        let mut rows: Vec<usize> = cut
             .into_iter()
-            .flat_map(|block| {
-                let dependent = shortened
-                    .submatrix(&block.rows, &block.columns)
-                    .dependent_rows(threshold);
+            .flat_map(|(block, matrix)| {
+                let dependent = matrix.dependent_rows(threshold);
                 dependent.into_iter().map(move |row| block.rows[row])
             })
             .collect();
         rows.sort_unstable();
         rows
+    }
+
+    /// The rows of a Jacobian that `row` is a combination of: why a quantity with this gradient cannot change while the
+    /// equations hold. Of rows that depend on each other the earlier ones are taken ([`Matrix::redundant_rows`]), so
+    /// the combination is the only one, and a row is part of it where its share is above [`ANALYSIS_RATIO`] of the
+    /// largest.
+    ///
+    /// # Returns
+    /// The rows, ascending; none for a row of zeros. None if `row` does not depend on the rows.
+    ///
+    /// # Preconditions
+    /// `row` has an entry per column.
+    ///
+    /// # Cost
+    /// O(m · n) for the blocks, and O(mᵦ · nᵦ · min(mᵦ, nᵦ)) for the block of `row`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Matrix, Vector};
+    ///
+    /// // x = 1, y = 2 and z = 3: x + y follows from the first two.
+    /// let jacobian = Matrix::identity(3);
+    /// assert_eq!(jacobian.rows_giving(&Vector::from_values(vec![1.0, 1.0, 0.0])), Some(vec![0, 1]));
+    /// assert_eq!(Matrix::zeros(1, 1).rows_giving(&Vector::from_values(vec![1.0])), None);
+    /// ```
+    pub fn rows_giving(&self, row: &Vector) -> Option<Vec<usize>> {
+        assert_eq!(row.len(), self.columns(), "a row has an entry per column");
+        let given = self.rows();
+        let mut values = self.values().to_vec();
+        values.extend(row.values());
+        let (cut, threshold) = Matrix::from_rows(given + 1, self.columns(), values).shortened_blocks();
+        let (block, rows) = cut
+            .into_iter()
+            .find(|(block, _)| block.rows.contains(&given))
+            .expect("every row lies in a block");
+        let dependent = rows.dependent_rows(threshold);
+        let last = block.rows.len() - 1;
+        if !dependent.contains(&last) {
+            return None;
+        }
+        let independent: Vec<usize> = (0..last).filter(|i| !dependent.contains(i)).collect();
+        if independent.is_empty() {
+            return Some(Vec::new());
+        }
+        let columns: Vec<usize> = (0..block.columns.len()).collect();
+        let of = rows.submatrix(&independent, &columns).transposed();
+        let shares = of.qr().solve(&Vector::from_values(rows.row(last).to_vec()));
+        let largest = shares.max_abs();
+        let taking_part = independent.iter().zip(shares.values());
+        Some(
+            taking_part
+                .filter(|(_, share)| share.abs() > ANALYSIS_RATIO * largest)
+                .map(|(&i, _)| block.rows[i])
+                .collect(),
+        )
     }
 
     /// Per group of rows of a Jacobian whether removing the group leaves the rank: the redundant constraints of a
@@ -181,7 +250,8 @@ impl Matrix {
     /// assert_eq!(jacobian.removable_groups(&[vec![0], vec![1], vec![2]]), vec![true, true, false]);
     /// ```
     pub fn removable_groups(&self, groups: &[Vec<usize>]) -> Vec<bool> {
-        let shortened = self.with_rows_shortened();
+        let mut shortened = self.clone();
+        shortened.shorten_rows();
         let qr = shortened.qr();
         let rank = qr.rank(ANALYSIS_RATIO * shortened.largest_column_norm());
         let dependencies: Vec<Vector> = (rank..self.rows()).map(|j| qr.q_column(j)).collect();
@@ -357,6 +427,33 @@ mod tests {
     }
 
     #[test]
+    fn the_blocks_have_in_every_bit_the_rows_and_the_threshold_of_the_whole_matrix_shortened() {
+        // Two blocks whose rows and columns lie between each other, one row of each longer than 1, and a free column.
+        let jacobian = Matrix::from_rows(
+            4,
+            5,
+            vec![
+                0.6, 0.0, 0.3, 0.0, 0.0, //
+                0.0, 700.0, 0.0, 0.1, 0.0, //
+                -1.3, 0.0, 0.7, 0.0, 0.0, //
+                0.0, 0.2, 0.0, 0.9, 0.0,
+            ],
+        );
+        let mut whole = jacobian.clone();
+        whole.shorten_rows();
+        assert!((whole[(1, 1)] - 1.0).abs() < 1e-6 && whole[(0, 0)] == 0.6, "{whole:?}");
+        let (blocks, threshold) = jacobian.shortened_blocks();
+        assert_eq!(blocks.len(), 3);
+        for (block, rows) in &blocks {
+            assert_eq!(*rows, whole.submatrix(&block.rows, &block.columns));
+        }
+        assert_eq!(
+            threshold.to_bits(),
+            (ANALYSIS_RATIO * whole.largest_column_norm()).to_bits()
+        );
+    }
+
+    #[test]
     fn a_row_far_longer_than_the_others_hides_neither_what_they_hold_nor_that_they_are_independent() {
         // x + y = 0 and x + (1 + 1/500) y = 0 hold x and y, 2400 z − 2400 w = 0 leaves z and w one motion, and u is
         // held twice by rows as long.
@@ -379,6 +476,33 @@ mod tests {
         assert_eq!(jacobian.redundant_rows(), vec![4]);
         let groups: Vec<Vec<usize>> = (0..5).map(|row| vec![row]).collect();
         assert_eq!(jacobian.removable_groups(&groups), [false, false, false, true, true]);
+    }
+
+    #[test]
+    fn a_row_is_given_by_the_earliest_rows_it_is_a_combination_of() {
+        // x and y, x again, z and w coupled, and a free unknown.
+        let jacobian = Matrix::from_rows(
+            4,
+            5,
+            vec![
+                1.0, 0.0, 0.0, 0.0, 0.0, //
+                300.0, 100.0, 0.0, 0.0, 0.0, //
+                2.0, 0.0, 0.0, 0.0, 0.0, //
+                0.0, 0.0, 1.0, -1.0, 0.0,
+            ],
+        );
+        let giving = |row: [f64; 5]| jacobian.rows_giving(&Vector::from_values(row.to_vec()));
+        assert_eq!(giving([5.0, 0.0, 0.0, 0.0, 0.0]), Some(vec![0]), "not the doubled row");
+        assert_eq!(giving([0.0, 1.0, 0.0, 0.0, 0.0]), Some(vec![0, 1]));
+        assert_eq!(giving([3.0, 1.0, 0.0, 0.0, 0.0]), Some(vec![1]), "x takes no part");
+        assert_eq!(giving([1.0, 0.0, 2.0, -2.0, 0.0]), Some(vec![0, 3]), "over two blocks");
+        assert_eq!(giving([0.0, 0.0, 1.0, 0.0, 0.0]), None, "only the difference is held");
+        assert_eq!(giving([0.0, 0.0, 0.0, 0.0, 1.0]), None, "no row touches it");
+        assert_eq!(
+            giving([0.0; 5]),
+            Some(vec![]),
+            "what does not change at all needs no row"
+        );
     }
 
     #[test]

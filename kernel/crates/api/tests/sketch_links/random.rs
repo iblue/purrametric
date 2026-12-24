@@ -1,6 +1,7 @@
 //! Sequences of edits and changes of the model drawn at random: a sketch is drawn, linked to the model, cut, mirrored
 //! and repeated while the block before it changes its sizes, is cut, joined and rounded, and its features are
-//! suppressed, deleted and moved. After every act the sketch is measured ([`sound`]).
+//! suppressed, deleted and moved. Dimensions follow a variable of the part, which changes as the block does. After
+//! every act the sketch is measured ([`sound`]).
 //!
 //! An act is a number: the seed of the hand that chooses what is done from what the part has at that moment. So every
 //! part of a sequence is a sequence as well, and one that fails is shortened to the acts it needs.
@@ -8,9 +9,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use pm_expression::{NumberKind, Variable, VariableTable};
 use pm_features::prelude::*;
 use pm_features::{
     EndCondition, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Located, State, ToolOperation,
+    VariableRefusal,
 };
 use pm_geometry::{CurveEval, Surface};
 use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
@@ -62,6 +65,8 @@ enum Back {
     None,
     /// The sizes of the block before it.
     Sizes([f64; 3]),
+    /// The value of the variable before it.
+    Factor(f64),
     /// The features inserted at a position are deleted.
     Remove(usize, usize),
     /// The feature is suppressed or not.
@@ -78,6 +83,16 @@ struct Play {
     sketch: Name,
     /// The width, the depth and the height of the block.
     sizes: [f64; 3],
+    /// The value of the variable `v` of the part, which dimensions follow by expressions.
+    factor: f64,
+}
+
+/// The table of the variable `v` alone.
+fn table(factor: f64) -> VariableTable {
+    VariableTable::new(vec![Variable {
+        name: "v".to_string(),
+        expression: factor.to_string(),
+    }])
 }
 
 impl Play {
@@ -94,7 +109,15 @@ impl Play {
             panic!("a block has three sizes")
         };
         let sizes = [*width, *depth, *height];
-        Play { model, sketch, sizes }
+        let factor = 1.0;
+        let named = model.bench.part.set_variables(table(factor), &[]);
+        named.expect("a table of one number");
+        Play {
+            model,
+            sketch,
+            sizes,
+            factor,
+        }
     }
 
     fn bench(&mut self) -> &mut Bench {
@@ -143,11 +166,27 @@ impl Play {
         self.model.set(&sizes)
     }
 
+    /// Gives the variable another value; none where a dimension that follows it does not take what it comes to, e.g. an
+    /// angle beyond half a turn.
+    fn vary(&mut self, factor: f64) -> Option<Result<(), FeatureFailure>> {
+        match self.bench().part.set_variables(table(factor), &[]) {
+            Ok(()) => {}
+            Err(VariableRefusal::Feature { .. }) => return None,
+            Err(e) => panic!("a table of one number is refused: {e:?}"),
+        }
+        self.factor = factor;
+        Some(self.bench().update())
+    }
+
     /// Takes a change of the model back.
     fn take_back(&mut self, back: &Back) -> Option<Result<(), FeatureFailure>> {
         match *back {
             Back::None => return None,
             Back::Sizes(sizes) => return Some(self.resize(sizes)),
+            Back::Factor(factor) => {
+                let varied = self.vary(factor);
+                return Some(varied.expect("the value it had is taken"));
+            }
             Back::Remove(at, count) => (0..count).for_each(|_| self.bench().part.remove(at)),
             Back::Suppress(at, suppressed) => self.bench().part.suppress(at, suppressed),
             Back::Move(from, to) => {
@@ -443,17 +482,25 @@ impl Hand {
         Some(SketchOp::AddConstraint { constraint })
     }
 
-    /// Another value for one of the dimensions.
+    /// Another value for one of the dimensions, or an expression it follows.
     fn value(&mut self, play: &mut Play, s: &Sketch) -> Option<SketchOp> {
         let all: Vec<(Name, f64)> = s
             .constraints()
             .filter_map(|(_, c)| Some((c.name.clone(), c.constraint.value()?)))
             .collect();
         let (name, value) = self.of(&all)?;
-        Some(SketchOp::SetValue {
-            constraint: play.bench().n(&name),
-            value: value * self.random.between(0.7, 1.4),
-        })
+        let value = value * self.random.between(0.7, 1.4);
+        let constraint = play.bench().n(&name);
+        if self.once_in(3) {
+            // An expression gives an angle in degrees, and a dimension holds it in radians.
+            let is_angle = s
+                .constraints()
+                .any(|(_, c)| c.name == name && c.constraint.number_kind() == Some(NumberKind::Angle));
+            let entered = if is_angle { value.to_degrees() } else { value };
+            let expression = format!("v * {}", entered / play.factor);
+            return Some(SketchOp::SetExpression { constraint, expression });
+        }
+        Some(SketchOp::SetValue { constraint, value })
     }
 
     /// The model taken into the sketch.
@@ -675,6 +722,16 @@ impl Hand {
     /// Changes the model before the sketch; none where nothing can be done.
     fn change(&mut self, play: &mut Play) -> Option<Done> {
         let sketch = play.model.bench.at(&play.sketch);
+        let is_driven = |s: &Sketch| s.constraints().any(|(_, c)| c.expression.is_some());
+        if play.solved().is_some_and(is_driven) && self.once_in(3) {
+            let (factor, now) = (play.factor, self.random.between(0.6, 1.6));
+            return Some(Done {
+                what: format!("the variable has the value {now}"),
+                regenerated: play.vary(now),
+                back: Back::Factor(factor),
+                is_edit: false,
+            });
+        }
         // Any feature but the two sketches.
         let count = play.model.bench.part.features().len();
         let others: Vec<usize> = (1..count).filter(|at| *at != sketch).collect();

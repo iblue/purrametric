@@ -7,8 +7,8 @@
 //! node by their angle, and the boundaries of the areas traced as cycles, every area to the left of its boundary.
 //! Then:
 //!
-//! 6. **Order at the nodes:** counterclockwise by the tangent leaving the node; on a tie within the angular
-//!    resolution by signed curvature; curves equal in both touch to second order: `IntersectionFailed`.
+//! 6. **Order at the nodes:** counterclockwise by the tangent leaving the node; those that leave in the same
+//!    direction by signed curvature; curves equal in both touch to second order: `IntersectionFailed`.
 //! 7. **Cycles:** every edge has two sides. From every side not yet visited, in the order of the edges, a cycle is
 //!    traced: at the end node it goes on with the edge that follows the reverse of the arriving one clockwise, the
 //!    one that turns most to the left. An edge without nodes is a cycle of its own with each side.
@@ -259,7 +259,8 @@ impl SketchSegment {
     /// True if this segment lies on `curve`, within its range: its largest distance from that range is within the
     /// linear resolution. Also true for an entity that bounds no region, such as a construction line.
     ///
-    /// # Cost A box test and a measurement of the largest distance
+    /// # Cost
+    /// A box test and a measurement of the largest distance
     /// ([`GeometricAlgorithmsCurve::max_distance_to_piece`]), which stops at the first point off it.
     pub fn lies_on(&self, curve: &EntityCurve) -> bool {
         let reach = self.bounding_box().expanded(LINEAR_RESOLUTION);

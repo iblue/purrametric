@@ -10,9 +10,7 @@ use pm_errors::{Bug, BugKind};
 use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame};
 use pm_naming::{EntityKind, Locator, Name, Relation};
 use pm_numerics::{Box3, Range, Transform, Vec3, compare_exact, equal_exact};
-use pm_sketch::{
-    CurveOnFaces, Region, Sketch, SketchEdit, SketchError, SketchObject, SketchPath, SketchPiece, SketchSpace,
-};
+use pm_sketch::{CurveOnFaces, Region, Sketch, SketchError, SketchObject, SketchPath, SketchPiece, SketchSpace};
 use pm_topology::{BodyId, BodyKind, World};
 use pm_trace::Module;
 
@@ -736,9 +734,9 @@ impl State {
         *entry = Arc::new(moved);
     }
 
-    /// Solves the sketch named `name` again with `edits` (e.g. a dimension with another value, for an instance of a
-    /// pattern that varies it): the geometry derived from the model stays as it was derived, the regions are formed
-    /// again; the pieces of its curves are formed again on first use.
+    /// Solves the sketch named `name` again with other values of its dimensions, each by its name, for an instance of a
+    /// pattern that varies them ([`Sketch::solved_with_values`]): the geometry derived from the model stays as it was
+    /// derived, the regions are formed again; the pieces of its curves are formed again on first use.
     ///
     /// # Preconditions
     /// The state has a sketch named `name`.
@@ -748,13 +746,13 @@ impl State {
     ///
     /// # Cost
     /// A solve of the sketch and its regions.
-    pub(crate) fn solve_sketch_with(&mut self, name: &Name, edits: &[SketchEdit]) -> Result<(), SketchError> {
+    pub(crate) fn solve_sketch_with(&mut self, name: &Name, values: &[(Name, f64)]) -> Result<(), SketchError> {
         let entry = self
             .sketches
             .iter_mut()
             .find(|s| s.name == *name)
             .unwrap_or_else(|| panic!("the sketch {} to solve is in the state", name.to_text()));
-        let (sketch, _) = entry.sketch.edit(edits)?;
+        let sketch = entry.sketch.solved_with_values(values)?;
         let regions = sketch.regions()?;
         *entry = Arc::new(SketchEntry::new(name.clone(), sketch, regions));
         Ok(())

@@ -19,7 +19,6 @@
 use pm_expression::{Number, NumberKind};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Box3, Transform};
-use pm_sketch::{SketchEdit, SketchRef};
 use pm_topology::{BodyId, BodyKind};
 
 use crate::copies::{CopyOf, Creator, copy_threads, image};
@@ -605,15 +604,12 @@ fn copy_features(
     let warnings = ctx.state().warnings().to_vec();
     let mut state = ctx.state().clone();
     for sketch in &sketches {
-        let dimensions: Vec<SketchEdit> = instance
+        let dimensions: Vec<(Name, f64)> = instance
             .values
             .iter()
             .filter(|(feature, _, _)| feature == sketch)
             .filter_map(|(_, number, value)| match number {
-                VariedNumber::Dimension(dimension) => Some(SketchEdit::SetValue {
-                    constraint: SketchRef::Name(dimension.clone()),
-                    value: *value,
-                }),
+                VariedNumber::Dimension(dimension) => Some((dimension.clone(), *value)),
                 VariedNumber::Parameter(_) => None,
             })
             .collect();

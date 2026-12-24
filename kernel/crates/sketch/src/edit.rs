@@ -18,7 +18,6 @@ use pm_geometry::{CubicEnds, CurveEval};
 use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{Vec3, compare_exact};
 
-use crate::analysis::analyze;
 use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
@@ -386,8 +385,11 @@ impl Sketch {
     ///
     /// # Errors
     /// The first error of an edit (see the single methods), or of the solve: [`SketchError::Overconstrained`] with
-    /// the contradicting constraints, [`SketchError::NotConverged`]. Underdetermined is no error. A piece the batch cut
-    /// off an entity of this sketch is not there after a refusal: the error names the entity.
+    /// the contradicting constraints, [`SketchError::Against`] with those of this sketch that a constraint contradicts
+    /// which a tool of the batch made ([`Sketch::told`]), [`SketchError::NotConverged`]. Underdetermined is no error.
+    /// Where an entity that has a size has none with the edits, [`SketchError::Overconstrained`] with the constraints
+    /// that hold it at nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]). A piece the
+    /// batch cut off an entity of this sketch is not there after a refusal: the error names the entity.
     ///
     /// # Cost
     /// The edits (each O(1) to O(entities + constraints)), one solve and one QR decomposition of the Jacobian,
@@ -415,6 +417,23 @@ impl Sketch {
 
     /// [`Sketch::edit`], an error naming the objects of the working copy.
     fn edited(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
+        let (work, created) = self.applied(edits)?;
+        let solved = solve(&work, self, &[], Diagnosis::Conflicts)
+            .map_err(|refusal| self.told(refusal, &work, edits, &created))?;
+        if let Some(refusal) = self.collapsing(&work, &solved, edits, &created) {
+            return Err(refusal);
+        }
+        Ok((solved.analyzed(), created))
+    }
+
+    /// The working copy with `edits` in it, not solved, and per edit the names of what it created.
+    ///
+    /// # Errors
+    /// The first error of an edit (see the single methods).
+    ///
+    /// # Cost
+    /// The edits, each O(1) to O(entities + constraints).
+    fn applied(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let mut work = self.clone();
         let mut created: Vec<Vec<Name>> = Vec::with_capacity(edits.len());
         for edit in edits {
@@ -428,11 +447,54 @@ impl Sketch {
             work.release_relations();
         }
         work.settle_copies()?;
-        let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
-        let analysis = analyze(&solved.sketch, &solved.system, &solved.jacobian);
-        let mut sketch = solved.sketch;
-        sketch.set_analysis(analysis);
-        Ok((sketch, created))
+        Ok((work, created))
+    }
+
+    /// The sketch solved with other values of its dimensions, for a regeneration, e.g. of an instance of a pattern that
+    /// varies them. As [`Sketch::edit`] with a [`SketchEdit::SetValue`] each, except that it is not refused where an
+    /// entity can only have no size with them: nobody is there to take a refusal, and what needs the entity says that
+    /// it fails.
+    ///
+    /// # Parameters
+    /// - `values`: the dimensions by name, each with its new value.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::with_values`] and of [`Sketch::solve`].
+    ///
+    /// # Cost
+    /// That of [`Sketch::edit`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{Constraint, Sketch, SketchObject, ValueConstraint};
+    /// # use pm_geometry::Frame;
+    /// # use pm_naming::{Name, Token};
+    ///
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// # let sketch = Sketch::new(Name::numbered(None, Token::Sketch, 1), frame);
+    /// let (sketch, a) = sketch.add_point(Vec3::new(0.0, 0.0, 0.0))?;
+    /// let (sketch, b) = sketch.add_point(Vec3::new(10.0, 0.0, 0.0))?;
+    /// let distance = ValueConstraint::PointPointDistance { a: a.clone(), b: b.clone(), value: 10.0 };
+    /// let (sketch, distance) = sketch.add_constraint(Constraint::Value(distance))?;
+    /// let varied = sketch.solved_with_values(&[(distance, 25.0)])?;
+    /// let at = |name| match varied.object(name) {
+    ///     Ok(SketchObject::Point(p)) => varied.point(p).position,
+    ///     _ => unreachable!(),
+    /// };
+    /// assert!((at(&a).dist(at(&b)) - 25.0).abs() < 1e-6);
+    /// # Ok::<(), pm_sketch::SketchError>(())
+    /// ```
+    pub fn solved_with_values(&self, values: &[(Name, f64)]) -> Result<Sketch, SketchError> {
+        let edits: Vec<SketchEdit> = values
+            .iter()
+            .map(|(name, value)| SketchEdit::SetValue {
+                constraint: SketchRef::Name(name.clone()),
+                value: *value,
+            })
+            .collect();
+        let (work, _) = self.applied(&edits)?;
+        Ok(solve(&work, self, &[], Diagnosis::Conflicts)?.analyzed())
     }
 
     /// Adds a point and returns its name, e.g. Sketch 1 / Point 7. Its z is discarded.
