@@ -75,7 +75,7 @@ use pm_geometry::{
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance, total_order_key,
+    compare_exact, compare_with_tolerance, part_bounds, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
@@ -165,9 +165,10 @@ impl CurveSource {
     }
 
     /// Whether the image of the part [a, b] of the curve lies on `arc`, an arc of the image of another part, within the
-    /// tolerance of the curve: at [`COVER_PLACES`] places between the ends of the part, the distance of its image from
-    /// `arc` times the sine at which the faces cross there ([`CurveSource::crossing_sine`]) is at most twice the
-    /// tolerance (the sum of the tolerances of the two parts, which are one edge).
+    /// tolerance of the curve: at the ends of the part, where it reaches farthest beyond a shorter arc, and at
+    /// [`COVER_PLACES`] places between them, the distance of its image from `arc` times the sine at which the faces
+    /// cross there ([`CurveSource::crossing_sine`]) is at most twice the tolerance (the sum of the tolerances of the
+    /// two parts, which are one edge).
     ///
     /// # Parameters
     /// - `local`: the curve in the coordinates of the frame.
@@ -176,8 +177,7 @@ impl CurveSource {
     fn is_covered_by(&self, local: &NurbsCurve, arc: &std::sync::Arc<NurbsCurve>, (a, b): (f64, f64)) -> bool {
         let (_, length) = arc.knots().range();
         let arc = Curve::Nurbs(std::sync::Arc::clone(arc));
-        (1..=COVER_PLACES).all(|k| {
-            let t = a + (b - a) * (k as f64) / ((COVER_PLACES + 1) as f64);
+        part_bounds(a, b, COVER_PLACES + 1).all(|t| {
             let image = local.eval(t).xy().with_z(0.0);
             let (_, apart) = arc.project(image, 0.0, length);
             match classify(apart * self.crossing_sine(t), 2.0 * self.tol) {
@@ -2121,6 +2121,40 @@ mod tests {
         assert!(derived.points[start].position.dist(Vec3::new(1.0, 0.1, 0.0)) < 1e-9);
         assert!(derived.points[end].position.dist(Vec3::ZERO) < 1e-4);
         assert_eq!(derived.points.len(), 3, "the two vertices and the fold");
+    }
+
+    #[test]
+    fn of_two_arcs_the_one_that_reaches_farther_stays_wherever_it_lies_along_the_curve() {
+        // The parabola y = x² / 10 again, with x = (t + 1 − e)²: the fold lies off the middle, so that one arc ends at
+        // x = 1.01² and the other at 0.99², beyond every place between the ends of the longer one.
+        let far = 1.01 * 1.01;
+        for e in [0.99, 1.01] {
+            let square = e * e;
+            let derived = yield_of(bezier_over_z(
+                [square, -4.0 * e, 4.0, 0.0, 0.0, 0.0],
+                [
+                    square * square / 10.0,
+                    -0.8 * square * e,
+                    2.4 * square,
+                    -3.2 * e,
+                    1.6,
+                    0.0,
+                ],
+            ));
+            let [entity] = &derived.entities[..] else {
+                panic!("one arc: {:?}", derived.entities)
+            };
+            let EntityGeometry::FixedCurve(arc) = &entity.geometry else {
+                panic!("a fixed curve");
+            };
+            let ends = arc.ends.expect("its points").map(|p| derived.points[p].position);
+            let reaches = |p: Vec3| p.dist(Vec3::new(far, far * far / 10.0, 0.0)) < 1e-9;
+            assert!(ends.into_iter().any(reaches), "the whole image at {e}: {ends:?}");
+            assert!(
+                ends.into_iter().any(|p| p.dist(Vec3::ZERO) < 1e-4),
+                "from the fold at {e}: {ends:?}"
+            );
+        }
     }
 
     #[test]
