@@ -1488,15 +1488,33 @@ impl System {
             let (EntityGeometry::Conic(now), Some(EntityGeometry::Conic(there))) = (&entity.geometry, there) else {
                 continue;
             };
-            let replaced = now.to_array().into_iter().zip(there.to_array()).filter(|(a, b)| a != b);
-            for (point, old) in replaced.filter(|&(point, _)| self.has_unknowns(point)) {
-                let (c, place) = (self.point_column(point), was.point(old).position);
-                for k in 0..self.dimension {
-                    start[c + k] = place[k];
-                }
-            }
+            self.put_where_replaced(&mut start, now.to_array().into_iter().zip(there.to_array()), was);
         }
         start
+    }
+
+    /// Puts into `state` the points of an entity that it has in the place of others where these are in `was`: `points`
+    /// are the points it has in the sketch of the system, each with the one it had there in `was`. Two points that were
+    /// merged are apart in it as they were, as far as the entity goes.
+    ///
+    /// # Preconditions
+    /// `was` has the second of each pair.
+    ///
+    /// # Cost
+    /// O(points).
+    pub(crate) fn put_where_replaced(
+        &self,
+        state: &mut Vector,
+        points: impl IntoIterator<Item = (SketchPointId, SketchPointId)>,
+        was: &Sketch,
+    ) {
+        let replaced = points.into_iter().filter(|(now, there)| now != there);
+        for (point, old) in replaced.filter(|&(point, _)| self.has_unknowns(point)) {
+            let (c, place) = (self.point_column(point), was.point(old).position);
+            for k in 0..self.dimension {
+                state[c + k] = place[k];
+            }
+        }
     }
 
     /// The constraint of a row; empty for an implicit equation of an entity.

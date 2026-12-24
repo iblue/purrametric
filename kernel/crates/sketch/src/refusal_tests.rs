@@ -70,6 +70,25 @@ fn a_merge_that_leaves_nothing_of_a_rectangle_is_refused_with_what_holds_it() {
 }
 
 #[test]
+fn an_end_merged_into_a_point_that_lies_on_the_other_end_is_refused_with_the_line() {
+    // The line has no length as soon as its start is the other point, before anything is solved.
+    let mut edits = line_edits(0, 0.0, 0.0, 10.0, 4.0);
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(10.0, 4.0, 0.0),
+    });
+    let (s, c) = build(&edits);
+    let merge = |remove: usize| SketchEdit::MergePoints {
+        keep: named(&c[3][0]),
+        remove: named(&c[remove][0]),
+    };
+    assert_eq!(
+        s.edit(&[merge(0)]).err(),
+        Some(SketchError::Degenerate(c[2][0].clone()))
+    );
+    assert!(s.edit(&[merge(1)]).is_ok(), "the point is the end then");
+}
+
+#[test]
 fn a_circle_that_touches_a_line_through_its_centre_is_refused_with_both_relations() {
     let mut edits = line_edits(0, 0.0, 0.0, 20.0, 0.0);
     edits.extend(circle_edits(3, 8.0, 5.0, 3.0));

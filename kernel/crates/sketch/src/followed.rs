@@ -32,6 +32,7 @@
 //! it is sought once more with the first part starting beside it, which tells the side on which it leaves, while what
 //! would vanish keeps its shape.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use pm_numerics::{
@@ -348,8 +349,9 @@ pub(crate) struct Collapse {
     pub(crate) held_by: Vec<ConstraintId>,
 }
 
-/// The first entity of the user that has a size in `sketch` and none in `solution`, a solution of it, with the
-/// constraints that let it have none. A conic whose apex lies on the other side of its chord is there; one whose
+/// The first entity of the user that has a size in `before`, or where it is new in `sketch`, and none in `solution`, a
+/// solution of `sketch`, with the constraints that let it have none. One a point of which was merged into another point
+/// has the size it had with its own. A conic whose apex lies on the other side of its chord is there; one whose
 /// shoulder does not lie between the chord and the apex is not.
 ///
 /// Constraints that contradict each other for every line of some length hold for one of none. So its length depends on
@@ -357,23 +359,39 @@ pub(crate) struct Collapse {
 /// chance ([`moved_beside`]). Of constraints that say the same, the earlier ones are named.
 ///
 /// # Parameters
+/// - `sketch`: `before` with the change, not solved.
 /// - `system`: the system `solution` was found with.
 ///
 /// # Preconditions
 /// `solution` has the points, entities and constraints of `sketch`.
 ///
 /// # Cost
-/// O(entities · log entities); for an entity that collapses, two evaluations and that of [`Matrix::rows_giving`] more.
-pub(crate) fn collapse(sketch: &Sketch, solution: &Sketch, system: &System) -> Option<Collapse> {
+/// O(entities · log entities), and O(points) per entity with another point than before; for an entity that collapses,
+/// two evaluations and that of [`Matrix::rows_giving`] more.
+pub(crate) fn collapse(sketch: &Sketch, before: &Sketch, solution: &Sketch, system: &System) -> Option<Collapse> {
     let (start, x) = (system.state_of(sketch), system.state_of(solution));
-    let is_lost = |size: &Size| match size {
-        Size::Side(_) => false,
-        Size::Radius(_) | Size::Distance(..) | Size::Between(_) => {
-            size.fate(&start, &x, system.dimension()) == Fate::Vanishes
+    let start_of = |entity: EntityId| {
+        let was = before.try_entity(entity).map(|e| e.geometry.points());
+        let is = sketch.entity(entity).geometry.points();
+        match was.filter(|was| was.len() == is.len() && *was != is) {
+            Some(was) => {
+                let mut own = start.clone();
+                system.put_where_replaced(&mut own, is.into_iter().zip(was), before);
+                Cow::Owned(own)
+            }
+            None => Cow::Borrowed(&start),
         }
     };
-    let sizes = own_sizes(sketch, system);
-    let &(entity, size) = sizes.iter().find(|(_, size)| is_lost(size))?;
+    let is_lost = |start: &Vector, size: Size| match size {
+        Size::Side(_) => false,
+        Size::Radius(_) | Size::Distance(..) | Size::Between(_) => {
+            size.fate(start, &x, system.dimension()) == Fate::Vanishes
+        }
+    };
+    let (entity, size, start) = own_sizes(sketch, system).into_iter().find_map(|(entity, size)| {
+        let start = start_of(entity);
+        is_lost(&start, size).then_some((entity, size, start))
+    })?;
     let beside = moved_beside(system, &Group::all(sketch, system, &start), &start);
     let gradient = size.gradient(&beside, system.dimension());
     let rows = system.evaluate(&beside).1.rows_giving(&gradient);

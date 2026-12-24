@@ -13,7 +13,8 @@ use crate::solve::Solved;
 
 impl Sketch {
     /// Why the edits `edits` of this sketch are refused although `work`, the sketch with them, has the solution
-    /// `solved`: an entity of the user that has a size in `work` has none there ([`collapse`]).
+    /// `solved`: an entity of the user that has a size in this sketch, or a new one that has one in `work`, has none
+    /// there ([`collapse`]).
     ///
     /// # Parameters
     /// - `created`: per edit the names of what it created.
@@ -36,7 +37,7 @@ impl Sketch {
         edits: &[SketchEdit],
         created: &[Vec<Name>],
     ) -> Option<SketchError> {
-        let Collapse { entity, held_by } = collapse(work, &solved.sketch, &solved.system)?;
+        let Collapse { entity, held_by } = collapse(work, self, &solved.sketch, &solved.system)?;
         let mut names: Vec<Name> = held_by.into_iter().map(|c| work.constraint(c).name.clone()).collect();
         names.sort();
         let is_told = names.len() > 1 && names.iter().all(|name| self.is_seen(name, edits, created));
@@ -54,7 +55,8 @@ impl Sketch {
     /// # Parameters
     /// - `created`: per edit the names of what it created.
     ///
-    /// # Returns [`SketchError::Against`] with those constraints where a tool made one of the contradicting ones;
+    /// # Returns
+    /// [`SketchError::Against`] with those constraints where a tool made one of the contradicting ones;
     /// `refusal` itself where it did not, where none of this sketch is found, and for every other failure.
     ///
     /// # Cost
