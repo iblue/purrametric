@@ -1,0 +1,21 @@
+description = "The top and the side of an elliptic pin through a loft, offset by 4.62. The free rims are intersections whose curves have no data beyond the old vertices, and none is asked for there: the new sharp edge ends in the planes across the old one, and at each end both offsets have an edge from it to the image of the vertex."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 6
+edges = 8
+vertices = 4
+genus = 0
+volume = 72426.32915001056
+area = 10063.536879669411
+centroid = [0.31376380724697667, -0.0000000003503014107461105, 22.27166732194862]
+
+[[bodies]]
+name = "OffsetSurface 5 · Body()"
+shells = 1
+faces = 2
+edges = 9
+vertices = 8
+genus = 0
+area = 1092.745488306128

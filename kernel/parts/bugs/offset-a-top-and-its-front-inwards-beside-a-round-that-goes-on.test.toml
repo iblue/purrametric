@@ -1,0 +1,21 @@
+description = "The top of a block, 37 by 30 mm, its front of 37 by 20 mm and the round of radius 13 mm in which the top goes on, offset by 2 mm inwards. The front ends where the round begins, and the round reaches 10 mm farther to the front. The offsets of the front and of the top end at one point of the image of the smooth Edge between the top and the round, and the offset of the round goes on from there."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 20
+vertices = 13
+genus = 0
+volume = 31149.291584566752
+area = 6564.278669161685
+centroid = [25.515094614738654, 9.669509613327211, 16.436516069758834]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 3
+edges = 12
+vertices = 10
+genus = 0
+area = 2393.1503837897544
