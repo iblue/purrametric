@@ -3724,7 +3724,7 @@ impl Blended {
                 CrossShape::Chord { middle, .. } => *middle,
             };
             let normal = self.surface.normal(s.x, s.y);
-            let outward = if self.measured_from_edge() {
+            let outward = if self.edge_chord().is_some() {
                 "towards the edge"
             } else {
                 "away from the centre"
