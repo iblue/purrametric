@@ -40,15 +40,15 @@ mod settle;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
-use pm_geometry::CurveEval;
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3, equal_exact, sin_cos};
 
 use crate::constraint::{Constraint, ValueConstraint};
+use crate::curve::beyond_resolution;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, PatternId, SketchObject, SketchPointId};
-use crate::quantity::arc_counterclockwise;
+use crate::quantity::{angle_between, arc_counterclockwise, opening};
 use crate::sketch::Sketch;
 
 pub use make::{AngularStep, LinearStep, PatternAngle, PatternDirection, PatternSpec, StepSpec};
@@ -524,36 +524,78 @@ impl Sketch {
         }
     }
 
-    /// Lays the steps that the dimension `id` measures out to the value it has now: the end of a step, and the middle of
-    /// an arc, go there along it from its start. A solve moves everything as little as it can from where it is, so from
-    /// there a new spacing moves the instances and leaves the seeds, as far as nothing else holds the end. Nothing for
-    /// any other constraint, for a point that is held ([`Sketch::is_held`]) and for a step that is no curve where it is.
+    /// Lays the steps out anew that hang on something else now than in `before`, the sketch before a change: those whose
+    /// start or centre lies elsewhere, and those whose dimension has another value. A step keeps its direction from its
+    /// start, an arc its sense about its centre, and it is as long, or opens as far, as its dimension says, without one
+    /// as before; its end goes there, and the middle of an arc. Nothing for a step that is new since, and for a point
+    /// that is held ([`Sketch::is_held`]).
+    ///
+    /// A solve moves everything as little as it can from where it is. From here the instances go along with a seed that
+    /// the model moves, however far, where the end left behind would let them turn over to its other side; and a new
+    /// spacing moves the instances and leaves the seeds, as far as nothing else holds the end.
     ///
     /// # Cost
-    /// O(patterns).
-    pub(crate) fn lay_out_steps(&mut self, id: ConstraintId) {
-        let constraint = self.constraint(id).constraint.clone();
-        let Some(value) = constraint.value() else {
-            return;
-        };
-        let steps: Vec<EntityId> = self
+    /// O(constraints) per step.
+    pub(crate) fn lay_out_steps(&mut self, before: &Sketch) {
+        let steps: BTreeSet<EntityId> = self
             .patterns()
             .flat_map(|(_, pattern)| pattern.layout.steps().copied())
-            .filter(|&step| self.measures_step(&constraint, step))
+            .filter(|&step| before.has_entity(step) && self.has_entity(step))
             .collect();
         for step in steps {
-            // A line runs by its length and an arc by its angle, both from 0 at the start.
-            let Ok(Some(run)) = self.entity_curve(step) else {
-                continue;
+            let (was, is) = (&before.entity(step).geometry, &self.entity(step).geometry);
+            let at = |p: SketchPointId| before.point(p).position.xy();
+            let now = |p: SketchPointId| self.point(p).position.xy();
+            let value = |sketch: &Sketch| {
+                let dimension = sketch.step_dimension(step)?;
+                sketch.constraint(dimension).constraint.value()
             };
-            let (_, end) = self.entity(step).geometry.ends().expect("a step has two ends");
-            let mut places = vec![(end, run.curve.eval(value))];
-            if let EntityGeometry::Arc(arc) = &self.entity(step).geometry {
-                places.push((arc.mid, run.curve.eval(value / 2.0)));
-            }
+            let stands = |from: &[SketchPointId], to: &[SketchPointId]| {
+                let same = |(&p, &q)| {
+                    equal_exact(
+                        &at(p),
+                        &now(q),
+                        "a position against the one before the change: moved or not",
+                    )
+                };
+                let same_value = equal_exact(
+                    &value(before),
+                    &value(self),
+                    "the value of a dimension against the one before the change: set or not",
+                );
+                same_value && from.iter().zip(to).all(same)
+            };
+            let places = match (was, is) {
+                (EntityGeometry::Line(l), EntityGeometry::Line(m)) => {
+                    let way = at(l.end) - at(l.start);
+                    if stands(&[l.start], &[m.start]) || !beyond_resolution(way.length()) {
+                        continue;
+                    }
+                    let length = value(self).unwrap_or(way.length());
+                    vec![(m.end, now(m.start) + way * (length / way.length()))]
+                }
+                (EntityGeometry::Arc(a), EntityGeometry::Arc(b)) => {
+                    if stands(&[a.center, a.start], &[b.center, b.start]) {
+                        continue;
+                    }
+                    let sense = match arc_counterclockwise(at(a.start), at(a.mid), at(a.end)) {
+                        true => 1.0,
+                        false => -1.0,
+                    };
+                    let (turned, ..) = angle_between(at(a.start) - at(a.center), at(a.end) - at(a.center));
+                    let angle = value(self).unwrap_or(opening(sense * turned));
+                    let out = now(b.start) - now(b.center);
+                    let along = |share: f64| {
+                        let (sin, cos) = sin_cos(sense * angle * share);
+                        now(b.center) + out * cos + out.perpendicular() * sin
+                    };
+                    vec![(b.end, along(1.0)), (b.mid, along(0.5))]
+                }
+                _ => continue,
+            };
             for (point, place) in places {
                 if !self.is_held(point) {
-                    self.set_position(point, place);
+                    self.set_position(point, place.with_z(0.0));
                 }
             }
         }

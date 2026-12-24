@@ -1385,6 +1385,70 @@ fn instances_of_a_line_of_the_model_follow_the_model() {
 }
 
 #[test]
+fn the_instances_go_along_with_a_seed_the_model_moves_farther_than_a_step() {
+    let edge = |by: Vec2| {
+        let [from, to] = [Vec2::new(2.0, 1.0), Vec2::new(6.0, 3.0)].map(|p| (p + by).with_z(0.0));
+        [(1, from, to)]
+    };
+    let (s, taken) = with_model(&edge(Vec2::ZERO));
+    let mut turning = s.clone();
+    let center = point(&mut turning, -20.0, 0.0);
+    fix(&mut turning, center);
+    let grid = PatternSpec::Linear {
+        first: direction(3.0, 3),
+        second: Some(direction(4.0, 2)),
+    };
+    let quarter = about(&turning, center, 3, Some(FRAC_PI_2));
+    let half_turn = Motion2::rotation_about(Vec2::new(-20.0, 0.0), 2.0 * FRAC_PI_2);
+    for (s, layout, to_the_third) in [
+        (&s, row(10.0, 3), Motion2::translation(Vec2::X * 20.0)),
+        (&s, grid, Motion2::translation(Vec2::X * 6.0)),
+        (&turning, quarter, half_turn),
+    ] {
+        let (made, _) = repeated(s, &taken, layout);
+        let third = instance(&made, taken[0], (3, 1)).expect("the third");
+        for by in [Vec2::X * 50.0, Vec2::new(-700.0, 30.0), Vec2::Y * -90.0] {
+            let moved = made
+                .with_derived(&[projected(&edge(by))], &Nowhere)
+                .expect("the sketch follows");
+            assert_moved(&moved, taken[0], third, &to_the_third);
+        }
+    }
+}
+
+#[test]
+fn the_instances_go_along_where_a_seed_is_put_onto_a_point_farther_away_than_a_step() {
+    let mut s = empty();
+    let c = point(&mut s, 0.0, 5.0);
+    let seed = circle(&mut s, c, 2.0);
+    let far = point(&mut s, 50.0, 5.0);
+    fix(&mut s, far);
+    let center = point(&mut s, 0.0, -30.0);
+    fix(&mut s, center);
+    let quarter = about(&s, center, 3, Some(FRAC_PI_2));
+    let half_turn = Motion2::rotation_about(Vec2::new(0.0, -30.0), 2.0 * FRAC_PI_2);
+    for (layout, to_the_third) in [
+        (row(10.0, 3), Motion2::translation(Vec2::X * 20.0)),
+        (quarter, half_turn),
+    ] {
+        let (made, _) = repeated(&s, &[seed], layout);
+        let merged = edited(
+            &made,
+            SketchEdit::MergePoints {
+                keep: named(&made.point(far).name),
+                remove: named(&made.point(c).name),
+            },
+        );
+        let third = instance(&merged, seed, (3, 1)).expect("the third");
+        assert_moved(&merged, seed, third, &to_the_third);
+        // A drag starts from a sketch that holds, and may go as far in one step.
+        let far = Vec3::new(-400.0, 5.0, 0.0);
+        let dragged = made.drag(&made.point(c).name, far).expect("a free point is dragged");
+        assert_moved(&dragged, seed, third, &to_the_third);
+    }
+}
+
+#[test]
 fn a_fixed_curve_is_not_repeated() {
     let (mut s, _) = with_model(&[(1, Vec3::new(2.0, 1.0, 0.0), Vec3::new(6.0, 3.0, 0.0))]);
     let (derivation, _) = s.derivations().next().expect("the derivation");

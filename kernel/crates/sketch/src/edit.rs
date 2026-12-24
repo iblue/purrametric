@@ -399,6 +399,7 @@ impl Sketch {
             created.push(names);
         }
         work.release_relations();
+        work.lay_out_steps(self);
         if work.settle_patterns()? {
             // A relation on an instance that went, or that stands on other points now, may have lost its contact.
             work.release_relations();
@@ -638,6 +639,7 @@ impl Sketch {
         for (name, value) in values {
             sketch.put_value(name, *value)?;
         }
+        sketch.lay_out_steps(self);
         Ok(sketch)
     }
 
@@ -700,8 +702,7 @@ impl Sketch {
         Ok(())
     }
 
-    /// Sets the value of the dimension `name`, the one place of this rule. The step of a pattern that it measures goes to
-    /// the new value ([`Sketch::lay_out_steps`]); no other point moves.
+    /// Sets the value of the dimension `name`, the one place of this rule. No point moves.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] for one that is no dimension;
@@ -715,7 +716,6 @@ impl Sketch {
             .ok_or(SketchError::WrongEntityKind(name.clone()))?;
         changed.check_value()?;
         self.set_constraint(id, changed);
-        self.lay_out_steps(id);
         Ok(())
     }
 

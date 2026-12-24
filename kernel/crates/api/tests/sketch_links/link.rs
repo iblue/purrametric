@@ -9,6 +9,7 @@ use pm_numerics::{Vec2, sin};
 use pm_protocol::sketch::{
     ConstraintSpec as C, CurvePoint, DerivationKindSpec, EntitySpec, SketchOp, SketchRef as R, SplineEndsSpec,
 };
+use pm_protocol::sketch_pattern::{SketchDirectionSpec, SketchLinearStepSpec, SketchPatternSpec, SketchSpacing};
 use pm_sketch::{EntityGeometry, Sketch, SketchObject};
 
 use crate::bench::{Bench, Created, Refused, circle, con, created, derive, geometry, line, position, pt};
@@ -135,6 +136,12 @@ const BESIDE: Vec2 = Vec2 { x: 3.0, y: 2.0 };
 /// The value of the distances the links hold, in mm.
 const DISTANCE: f64 = 7.0;
 
+/// The number of instances of the patterns of the links.
+const INSTANCES: u32 = 4;
+
+/// The third instance of a pattern in one direction.
+const THIRD: (u32, u32) = (3, 1);
+
 /// The angle the links hold, in rad.
 const ANGLE: f64 = 0.5;
 
@@ -189,6 +196,61 @@ fn is_curve(image: &Image) -> bool {
 /// Whether the image is a curve the solver knows a tangency with where it ends.
 fn has_tangent_end(image: &Image) -> bool {
     matches!(image.kind(), Kind::Line | Kind::Arc | Kind::Free) && !image.is_closed()
+}
+
+/// The operation that repeats `seeds` along a line, to the right without one, each `distance` from the one before.
+pub fn repeat_along(seeds: Vec<R>, along: Option<R>, distance: f64) -> SketchOp {
+    SketchOp::AddPattern {
+        seeds,
+        layout: SketchPatternSpec::Linear {
+            first: SketchDirectionSpec {
+                step: SketchLinearStepSpec::New {
+                    along,
+                    reverse: false,
+                    distance,
+                },
+                spacing: SketchSpacing::Step,
+                count: INSTANCES,
+            },
+            second: None,
+        },
+        skipped: Vec::new(),
+    }
+}
+
+/// The operation that repeats `seed` in a full turn about `center`.
+fn repeat_about(seed: R, center: R) -> SketchOp {
+    SketchOp::AddPattern {
+        seeds: vec![seed],
+        layout: SketchPatternSpec::Circular {
+            center,
+            count: INSTANCES,
+            turn: None,
+        },
+        skipped: Vec::new(),
+    }
+}
+
+impl View<'_> {
+    /// The first entity the pattern repeats and the one that repeats it in the third instance, which is found by the
+    /// name the first one gives it now.
+    fn seed_and_third(&self) -> [Name; 2] {
+        let (_, pattern) = self.sketch.patterns().next().expect("a pattern");
+        let seed = self.sketch.entity(pattern.seeds[0]).name.clone();
+        let third = Sketch::instance_name(&pattern.name, &seed, THIRD);
+        [seed, third]
+    }
+
+    /// Checks that the third of the instances of a circle in a full turn lies across from it about `center`.
+    fn is_across(&self, center: Vec2) -> Found {
+        let [seed, third] = self.seed_and_third();
+        let ((from, radius), (to, same)) = (self.round(&seed)?, self.round(&third)?);
+        near("the radius", same, radius)?;
+        match (from - center).length() > COLLAPSED {
+            true => at_place("the centre", to, center * 2.0 - from),
+            false => Err("the circle lies on the centre".to_string()),
+        }
+    }
 }
 
 /// Every link of the tests.
@@ -782,6 +844,95 @@ pub const LINKS: &[Link] = &[
                     0.0,
                 )
             })
+        },
+    },
+    Link {
+        name: "repeated",
+        // A curve without a closed form is not repeated.
+        fits: |i| !matches!(i.kind(), Kind::Point | Kind::Free),
+        on_end: false,
+        make: |t| {
+            let id = t.bench.id(&t.source.clone());
+            let seed = R::Created { op: 0, index: 1 };
+            let ops = [
+                derive(DerivationKindSpec::Convert, &[id], false),
+                repeat_along(vec![seed], None, DISTANCE),
+            ];
+            by(t, &ops, |v, _| {
+                let [_, third] = v.seed_and_third();
+                let geometry = v.geometry(&third);
+                if let EntityGeometry::Circle(c) = &geometry {
+                    near("the radius", c.radius, v.image.radius())?;
+                }
+                let ends = |a: Vec2, b: Vec2| vec![a, b];
+                let image = match v.image.kind() {
+                    Kind::EndOn => vec![v.image.point()],
+                    Kind::Line | Kind::EdgeOn => v.image.span().to_vec(),
+                    _ if v.image.is_closed() => vec![v.center()],
+                    _ => {
+                        let (a, b) = v.image.range();
+                        [ends(v.image.at(a), v.image.at(b)), vec![v.center()]].concat()
+                    }
+                };
+                let points: Vec<Vec2> = geometry.points().iter().map(|p| v.at(p)).collect();
+                for place in image {
+                    let there = place + Vec2::X * (2.0 * DISTANCE);
+                    let apart = points
+                        .iter()
+                        .map(|p| (*p - there).length())
+                        .fold(f64::INFINITY, f64::min);
+                    near("a point of the curve in the third instance", apart, 0.0)?;
+                }
+                Ok(())
+            })
+        },
+    },
+    Link {
+        name: "repeated along",
+        fits: is_line,
+        on_end: false,
+        make: |t| {
+            let (along, q) = (t.src(), t.image.point());
+            let ops = [
+                pt(q + BESIDE),
+                circle(created(0), q + BESIDE * 2.0),
+                repeat_along(vec![created(1)], Some(along), DISTANCE),
+            ];
+            by(t, &ops, |v, _| {
+                let [seed, third] = v.seed_and_third();
+                let way = v.round(&third)?.0 - v.round(&seed)?.0;
+                near("the way", way.length(), 2.0 * DISTANCE)?;
+                near("the way across the line", way.cross(v.image.direction()), 0.0)
+            })
+        },
+    },
+    Link {
+        name: "repeated about",
+        fits: is_point,
+        on_end: false,
+        make: |t| {
+            let (center, q) = (t.src(), t.image.point());
+            let ops = [
+                pt(q + BESIDE),
+                circle(created(0), q + BESIDE * 1.2),
+                repeat_about(created(1), center),
+            ];
+            by(t, &ops, |v, _| v.is_across(v.image.point()))
+        },
+    },
+    Link {
+        name: "repeated about the centre",
+        fits: is_curve,
+        on_end: false,
+        make: |t| {
+            let (center, curve) = (t.image.center()?, t.bench.id(&t.source.clone()));
+            let role = CurvePoint::Center;
+            let ops = [
+                pt(center + BESIDE),
+                circle(created(0), center + BESIDE * 1.2),
+                repeat_about(created(1), R::PointOf { curve, role }),
+            ];
+            by(t, &ops, |v, _| v.is_across(v.center()))
         },
     },
 ];

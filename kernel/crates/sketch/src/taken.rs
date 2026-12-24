@@ -101,6 +101,7 @@ impl Sketch {
         let yields: Vec<(DerivationId, &Derived)> = ids.into_iter().zip(derived).collect();
         let relate = |had: &Name, now: &Name| had.relate(now, locator).relation;
         let (_, mut changed) = work.bring_up_to_date(&yields, &relate)?;
+        work.lay_out_steps(self);
         if work.settle_patterns()? {
             work.release_relations();
             changed = true;
