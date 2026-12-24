@@ -165,6 +165,30 @@ impl Convexity {
             Convexity::Smooth => 0.0,
         }
     }
+
+    /// Whether the faces bend outwards.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn is_convex(self) -> bool {
+        matches!(self, Convexity::Convex(_))
+    }
+
+    /// Whether the faces bend inwards: the material fills more than half of the space around the edge there.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn is_concave(self) -> bool {
+        matches!(self, Convexity::Concave(_))
+    }
+
+    /// Whether the faces are smooth.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn is_smooth(self) -> bool {
+        matches!(self, Convexity::Smooth)
+    }
 }
 
 /// The wedge at an edge whose two faces are tangent along it with opposite normals, so that they fold onto each other
@@ -1078,6 +1102,17 @@ pub trait FaceAlgorithmsEdgeRef {
     /// The normals of both faces; where they are opposite, also their second derivatives.
     fn convexity(self, t: f64) -> Convexity;
 
+    /// The opening of the edge in the middle of its range, by parameter ([`FaceAlgorithmsEdgeRef::convexity`]). It
+    /// speaks for the whole edge where its faces open the same way all along it; an edge that changes between convex
+    /// and concave opens the other way elsewhere.
+    ///
+    /// # Preconditions
+    /// The edge has two lanes in different faces.
+    ///
+    /// # Cost
+    /// That of [`FaceAlgorithmsEdgeRef::convexity`].
+    fn middle_convexity(self) -> Convexity;
+
     /// Where along the edge its faces turn least against each other, and by how much there: the angle between their
     /// normals, whichever way the edge opens ([`FaceAlgorithmsEdgeRef::convexity`]).
     ///
@@ -1818,6 +1853,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
     fn convexity(self, t: f64) -> Convexity {
         convexity::convexity(self, t)
+    }
+
+    fn middle_convexity(self) -> Convexity {
+        convexity::convexity(self, (self.t0() + self.t1()) / 2.0)
     }
 
     fn least_turn(self, samples: usize) -> (f64, f64) {
