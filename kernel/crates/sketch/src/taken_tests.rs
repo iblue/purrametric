@@ -564,6 +564,45 @@ fn two_curves_that_became_one_both_go_on() {
     assert_eq!(back.entities().filter(|(_, e)| !e.construction).count(), 2);
 }
 
+/// A line of the user's from the vertex of the front edge at the slot, which goes: the vertex is the end of a piece, and
+/// goes on in the end of the whole edge, where the sketch has a vertex already. That is so at every regeneration.
+#[test]
+fn an_end_that_goes_on_in_another_vertex_does_so_at_every_regeneration() {
+    let mut pieces = slotted(false);
+    pieces.wholes = None;
+    let (entities, left) = (pieces.entities.len(), 1);
+    let (s, c) = build(&[
+        convert(EntityKind::Face, &face(2), false, pieces),
+        SketchEdit::AddPoint {
+            position: Vec3::new(15.0, 9.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(0, FIRST_YIELDED + entities + left),
+                end: created(1, 0),
+            }),
+            construction: false,
+        },
+    ]);
+    let (name, a, b, _) = front();
+    let one = projected_line(&name, (&a, x(0.0)), (&b, x(40.0)));
+    let start = |s: &Sketch| match s.named_geometry(s.entity_id(&c[2][0]).expect("the line")) {
+        EntityGeometry::Line(line) => position(s, &line.start),
+        _ => unreachable!("a line stays one"),
+    };
+    assert!(start(&s).coincides(x(15.0), SOLVED));
+    let mut now = s.with_derived(std::slice::from_ref(&one), &Nowhere).expect("solves");
+    let first = now.content();
+    for _ in 0..2 {
+        assert!(start(&now).coincides(x(40.0), SOLVED), "{:?}", start(&now));
+        let edited = now.edit(&[]).expect("solves").0;
+        now = edited
+            .with_derived(std::slice::from_ref(&one), &Nowhere)
+            .expect("as before");
+        assert_eq!(now.content(), first, "nothing has changed");
+    }
+}
+
 /// A half circle of radius 5 about the origin as a fixed curve from (5, 0) to (-5, 0), named `name`.
 fn half_circle(name: &Name) -> Derived {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");

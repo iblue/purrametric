@@ -483,7 +483,7 @@ impl TakenName {
         let NameBody::Created { creator, role, sources } = name.stem().body().clone() else {
             return None;
         };
-        let rank = name.links().last().map_or(NO_RANK, |link| link.key().rank);
+        let rank = rank_of(name);
         Some(TakenName {
             creator,
             role,
@@ -491,6 +491,11 @@ impl TakenName {
             rank,
         })
     }
+}
+
+/// The rank of `name` among those of one stem.
+fn rank_of(name: &Name) -> u32 {
+    name.links().last().map_or(NO_RANK, |link| link.key().rank)
 }
 
 /// Where a geometry lies whose points lie where `at` says.
@@ -617,10 +622,13 @@ impl Sketch {
         relate: &impl Fn(&Name, &Name) -> Relation,
         update: &mut Update,
     ) -> Plan<'a> {
+        // Of several points of one source at one place, the first by its rank is the one the curves run to.
+        let mut had_points = self.derived_points(id);
+        had_points.sort_by_key(|&p| rank_of(&self.point(p).name));
         let mut plan = Plan {
             id,
             derived,
-            had_points: self.derived_points(id),
+            had_points,
             had_entities: self.derived_entities(id),
             point_of: vec![None; derived.points.len()],
             entity_of: vec![None; derived.entities.len()],
@@ -667,11 +675,20 @@ impl Sketch {
             match went {
                 Tracked::At { at, .. } => plan.point_of[at] = Some(point),
                 // Two points of the user's become one only where they fall together, not where what they lie on does.
-                Tracked::With(at) if derived.double.contains(&at) => plan.points_with.push((point, at)),
+                Tracked::With(at)
+                    if derived.double.contains(&at) || self.is_named_after(point, &derived.points[at].key) =>
+                {
+                    plan.points_with.push((point, at));
+                }
                 Tracked::With(_) | Tracked::Gone => {}
             }
         }
         plan
+    }
+
+    /// Whether the point is named after what the key names, in the same role, whichever derivation took it.
+    fn is_named_after(&self, point: SketchPointId, key: &DerivedKey) -> bool {
+        TakenName::of(&self.point(point).name).is_some_and(|had| key.is_of(had.role, &had.sources))
     }
 
     /// Lets the ends of curves go on with them (see the module): a point something of the user uses that goes on in
@@ -814,10 +831,17 @@ impl Sketch {
 
     /// Names every object of a derivation that goes on under another name of its source after the source as it is
     /// called now: by the derivation that took it first, with the rank of what is yielded, or the next one that is
-    /// free.
+    /// free. A point that goes on with another in one is named after that one's source as well, by which it is found
+    /// again.
     fn follow(&mut self, plan: &Plan<'_>) {
-        let points = plan.point_of.iter().zip(&plan.derived.points);
-        let points = points.filter_map(|(p, now)| p.map(|p| (SketchObject::Point(p), &self.point(p).name, &now.key)));
+        let itself = plan.point_of.iter().enumerate().filter_map(|(at, &p)| Some((p?, at)));
+        let points = itself.chain(plan.points_with.iter().copied()).map(|(p, at)| {
+            (
+                SketchObject::Point(p),
+                &self.point(p).name,
+                &plan.derived.points[at].key,
+            )
+        });
         let entities = plan.entity_of.iter().zip(&plan.derived.entities);
         let entities =
             entities.filter_map(|(e, now)| e.map(|e| (SketchObject::Entity(e), &self.entity(e).name, &now.key)));
