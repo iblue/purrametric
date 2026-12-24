@@ -1153,13 +1153,13 @@ fn an_old_reference_to_an_edge_in_a_sketch_is_the_convert_of_the_edge_and_its_po
     // The line of the user starts at the end of the converted edge: one point of the derivation, not one of its own.
     let line = sketch
         .entities()
-        .find_map(|(_, e)| match (&e.geometry, e.derivation) {
-            (EntityGeometry::Line(line), None) => Some(line.clone()),
+        .find_map(|(_, e)| match (&e.geometry, e.is_taken()) {
+            (EntityGeometry::Line(line), false) => Some(line.clone()),
             _ => None,
         })
         .expect("the line of the user");
     let start = sketch.point(line.start);
-    assert_eq!(start.derivation, Some(*id), "{start:?}");
+    assert_eq!(start.derivations, [*id], "{start:?}");
     assert!(start.position.dist(Vec3::new(20.0, 0.0, 5.0)) < 1e-9);
     // A point of the entity off its edge, and a reference to anything but an edge, have no counterpart.
     for features in [

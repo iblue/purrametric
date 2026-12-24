@@ -168,8 +168,8 @@ pub trait FeaturesReference {
     fn resolve(&self, state: &State, need: Need) -> Result<Resolution, ReferenceError>;
 
     /// The refreshed reference after a successful regeneration: the current name of the object, if the resolution has
-    /// exactly one hit with `Same`, its name has the same links as the stored one (feature and kind of every link) and
-    /// is not the same node. Otherwise empty, in particular for `Inside`, `Contains` and `Overlaps`.
+    /// exactly one hit with `Same`, its name has the links of the stored one ([`Name::has_links_of`]) and is not the
+    /// same node. Otherwise empty, in particular for `Inside`, `Contains` and `Overlaps`.
     ///
     /// Refreshing keeps the evidence for matching (neighbourhood and location) that the name holds close to the model
     /// over many small changes in a row. A reference to a piece that hits the whole after the split disappeared
@@ -260,12 +260,8 @@ impl FeaturesReference for Reference {
         if current.same_node(self.name()) {
             return None;
         }
-        let (old, new) = (self.name().links(), current.links());
-        let same_links = old.len() == new.len()
-            && old
-                .iter()
-                .zip(&new)
-                .all(|(a, b)| a.kind() == b.kind() && a.feature() == b.feature());
-        same_links.then(|| Reference::restore(self.kind(), current))
+        self.name()
+            .has_links_of(&current)
+            .then(|| Reference::restore(self.kind(), current))
     }
 }

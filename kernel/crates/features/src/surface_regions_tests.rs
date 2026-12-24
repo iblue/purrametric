@@ -42,7 +42,7 @@ fn boundary_names(part: &Part, at: usize) -> Vec<Name> {
     let boundary = sketch.boundary().expect("a Surface Sketch");
     sketch
         .entities()
-        .filter(|(_, e)| e.derivation == Some(boundary))
+        .filter(|(_, e)| e.derivations.contains(&boundary))
         .map(|(_, e)| e.name.clone())
         .collect()
 }

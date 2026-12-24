@@ -1,0 +1,340 @@
+//! Links of a sketch to the geometry outside it, tested as a user meets them: a sketch is linked to an object of the
+//! model or of an earlier sketch by every relation, dimension and way to draw, the model changes, and the solved sketch
+//! is measured in space against the object as it is then. The checks compute what is right on their own
+//! ([`shape`], [`link`]), without the derivations and the residuals of the solver.
+//!
+//! - `every_link_…_holds_while_…`: the numbers of a part change, by a little, by a lot and
+//!   across the change of a circle to an ellipse, and come back; the part is saved and opened again.
+//! - [`every_link_to_a_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise`]: features before the sketch split,
+//!   shorten, join or remove the object ([`event`]). The link holds on what is left of it, as the model shows it, and
+//!   fails only where nothing it holds on is left.
+//! - [`every_point_and_dimension_that_is_offered_is_accepted`]: what the kernel offers a pointer and a selection in the
+//!   planes of every scene, and in space, is placed as the app places it ([`offered`]).
+
+mod bench;
+mod event;
+mod later;
+mod link;
+mod offered;
+mod scene;
+mod shape;
+mod two_points;
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use pm_geometry::Frame;
+use pm_naming::Name;
+use pm_sketch::SketchContent;
+
+use bench::{Bench, has_face_in, said};
+use event::{EVENTS, Event};
+use link::{Check, LINKS, Link, Target, View};
+use scene::{Model, Place, Scene, Source, block, curved_block, cut_column, cylinder, round_corner};
+use shape::{Image, Shape};
+
+/// How far a point may lie from where it was when the model is again as it was, in mm.
+const CAME_BACK: f64 = 1e-6;
+
+/// A part with a sketch that is linked to an object, and the check of the link.
+#[derive(Clone)]
+struct Linked {
+    model: Model,
+    sketch: Name,
+    check: Rc<Check>,
+}
+
+impl Linked {
+    /// The frame the plane of the sketch gives it now, also where the sketch fails.
+    fn frame(&self) -> Frame {
+        let bench = &self.model.bench;
+        let feature = &bench.part.features()[bench.at(&self.sketch)];
+        let placed = feature.edited_sketch_placed(bench.input(&self.sketch));
+        *placed.expect("the plane is there").0.frame()
+    }
+}
+
+/// What a row of the tests is called in a report.
+fn row(scene: &Scene, place: &Place, source: &Source, link: &Link) -> String {
+    format!("{} | {} | {} | {}", scene.name, place.name, source.name, link.name)
+}
+
+/// The part of a scene with a sketch in one of its planes linked to one of its objects; none where the object takes no
+/// such link.
+fn linked(scene: &Scene, place: &Place, source: &Source, link: &Link) -> Option<Result<Linked, String>> {
+    let mut model = (scene.build)(scene.start);
+    let choice = (place.lay)(&mut model, scene.start);
+    let sketch = model.bench.sketch_on(choice);
+    let input = model.bench.input(&sketch).clone();
+    let (object, end) = (source.find)(&input, scene.start);
+    let image = Image {
+        shape: (source.shape)(&input, scene.start),
+        frame: *model.bench.solved(&sketch).frame(),
+    };
+    if !(link.fits)(&image) {
+        return None;
+    }
+    let mut target = Target {
+        bench: &mut model.bench,
+        sketch: sketch.clone(),
+        source: object,
+        end,
+        image,
+    };
+    let check = match (link.make)(&mut target)? {
+        Ok(check) => check,
+        Err(refusal) => return Some(Err(format!("refused: {refusal:?}"))),
+    };
+    let linked = match model.bench.update() {
+        Ok(()) => Ok(Linked {
+            model,
+            sketch,
+            check: Rc::new(check),
+        }),
+        Err(e) => Err(format!("does not regenerate: {}", said(&e.error))),
+    };
+    Some(linked)
+}
+
+/// Measures the link of a sketch against what its object is in space now.
+fn measure(bench: &Bench, linked: &Linked, shape: Shape) -> Result<(), String> {
+    let sketch = bench.solved(&linked.sketch);
+    let image = Image {
+        shape,
+        frame: *sketch.frame(),
+    };
+    (linked.check)(&View { sketch, image: &image })
+}
+
+/// Whether two states of a sketch have the same points at the same places.
+fn is_same(a: &SketchContent, b: &SketchContent) -> bool {
+    let same = |(p, q): (&pm_sketch::ContentPoint, &pm_sketch::ContentPoint)| {
+        p.name == q.name && p.position.dist(q.position) < CAME_BACK
+    };
+    a.points.len() == b.points.len() && a.points.iter().zip(&b.points).all(same)
+}
+
+/// Takes the part of a link through the steps of its scene and back; what goes wrong, with the step.
+fn walk(scene: &Scene, source: &Source, link: &Link, linked: &mut Linked) -> Vec<String> {
+    let shape = |bench: &Bench, linked: &Linked, n: &[f64]| (source.shape)(bench.input(&linked.sketch), n);
+    if let Err(e) = measure(
+        &linked.model.bench,
+        linked,
+        shape(&linked.model.bench, linked, scene.start),
+    ) {
+        return vec![format!("at first: {e}")];
+    }
+    let first = linked.model.bench.solved(&linked.sketch).content();
+    let mut wrong = Vec::new();
+    for step in scene.steps {
+        let regenerated = linked.model.set(step);
+        let bench = &linked.model.bench;
+        let input = bench.input(&linked.sketch);
+        let image = Image {
+            shape: (source.shape)(input, step),
+            frame: linked.frame(),
+        };
+        let found = match (regenerated, (link.fits)(&image)) {
+            (Ok(()), true) => measure(bench, linked, image.shape),
+            (Ok(()), false) => Err(format!("holds on an image of the kind {:?}", image.kind())),
+            (Err(e), true) => Err(said(&e.error)),
+            // The error names the image of the object, which is what the relation no longer holds on.
+            (Err(e), false) => {
+                let object = (source.find)(input, step).0.to_text();
+                match format!("{:?}", e.error).contains(&object) {
+                    true => Ok(()),
+                    false => Err(format!("names another object: {:?}", e.error)),
+                }
+            }
+        };
+        wrong.extend(found.err().map(|e| format!("at {step:?}: {e}")));
+    }
+    if let Err(e) = linked.model.set(scene.start) {
+        wrong.push(format!("does not come back: {}", said(&e.error)));
+        return wrong;
+    }
+    let last = linked.model.bench.solved(&linked.sketch).content();
+    if wrong.is_empty() && !is_same(&first, &last) {
+        wrong.push("came back elsewhere".to_string());
+    }
+    let mut again = linked.model.bench.reopened();
+    let reopened = match again.update() {
+        Ok(()) => measure(&again, linked, shape(&again, linked, scene.start)),
+        Err(e) => Err(said(&e.error)),
+    };
+    wrong.extend(reopened.err().map(|e| format!("reopened: {e}")));
+    wrong
+}
+
+/// Fails with every row that went wrong, those of one cause together.
+fn report(count: usize, wrong: &BTreeMap<String, Vec<String>>) {
+    for (row, found) in wrong {
+        eprintln!("{row}\n    {}", found.join("\n    "));
+    }
+    assert!(wrong.is_empty(), "{} of {count} links do not hold", wrong.len());
+}
+
+/// Links a sketch in every plane of a scene to every object by every link, and changes the numbers of the part.
+fn holds_through_the_steps(scene: &Scene) {
+    let (mut count, mut wrong) = (0, BTreeMap::new());
+    for place in &scene.places {
+        for source in &scene.sources {
+            for link in LINKS {
+                let found = match linked(scene, place, source, link) {
+                    None => continue,
+                    Some(Ok(mut linked)) => walk(scene, source, link, &mut linked),
+                    Some(Err(e)) => vec![e],
+                };
+                count += 1;
+                if !found.is_empty() {
+                    wrong.insert(row(scene, place, source, link), found);
+                }
+            }
+        }
+    }
+    report(count, &wrong);
+}
+
+#[test]
+fn every_link_to_a_block_holds_while_it_changes_its_sizes() {
+    holds_through_the_steps(&block());
+}
+
+#[test]
+fn every_link_to_a_cylinder_holds_while_it_changes_its_sizes() {
+    holds_through_the_steps(&cylinder());
+}
+
+#[test]
+fn every_link_to_a_round_corner_holds_while_it_changes_its_sizes() {
+    holds_through_the_steps(&round_corner());
+}
+
+#[test]
+fn every_link_to_a_slanted_rim_holds_while_it_changes_its_sizes() {
+    holds_through_the_steps(&cut_column());
+}
+
+#[test]
+fn every_link_to_edges_without_a_closed_form_holds_while_they_change() {
+    holds_through_the_steps(&curved_block());
+}
+
+/// A link of the events: where it was made, on what, and how.
+#[derive(Clone, Copy)]
+struct Made<'a> {
+    scene: &'a Scene,
+    place: &'a Place,
+    source: &'a Source,
+    link: &'a Link,
+}
+
+/// What a link holds on in the model as it is now: the object, or what is left of it. None where nothing it holds on is
+/// left: the object, the plane of the sketch, the vertex it was drawn onto, or an image it fits.
+fn left(made: Made<'_>, bench: &Bench, linked: &Linked, frame: &Frame) -> Option<Shape> {
+    let input = bench.part.state_before(bench.at(&linked.sketch))?;
+    let now = |shape: Shape| match made.source.drawn {
+        true => shape.drawn_in(input),
+        false => shape.in_model(input),
+    };
+    let was = (made.source.shape)(input, made.scene.start);
+    if (made.place.on_face && !has_face_in(input, frame)) || (made.link.on_end && now(was.start()).is_none()) {
+        return None;
+    }
+    let shape = now(was)?;
+    let image = Image {
+        shape: shape.clone(),
+        frame: *frame,
+    };
+    (made.link.fits)(&image).then_some(shape)
+}
+
+/// Runs an event on a part with a link; what goes wrong.
+fn happens(event: &Event, made: Made<'_>, linked: &mut Linked) -> Option<String> {
+    let frame = linked.frame();
+    let regenerated = (event.run)(&mut linked.model);
+    let left = left(made, &linked.model.bench, linked, &frame);
+    let found = match (regenerated, left) {
+        (Ok(()), Some(shape)) => measure(&linked.model.bench, linked, shape),
+        (Ok(()), None) => Err("holds on what is gone".to_string()),
+        (Err(e), Some(_)) => Err(said(&e.error)),
+        (Err(_), None) => Ok(()),
+    };
+    found.err()
+}
+
+#[test]
+fn every_link_to_a_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise() {
+    let scene = block();
+    let (mut count, mut wrong) = (0, BTreeMap::<String, Vec<String>>::new());
+    for place in &scene.places {
+        for source in &scene.sources {
+            for link in LINKS {
+                let Some(Ok(linked)) = linked(&scene, place, source, link) else {
+                    continue;
+                };
+                let made = Made {
+                    scene: &scene,
+                    place,
+                    source,
+                    link,
+                };
+                for event in EVENTS {
+                    count += 1;
+                    let mut linked = linked.clone();
+                    if let Some(found) = happens(event, made, &mut linked) {
+                        let key = format!("{} | {}", event.name, source.name);
+                        let of = wrong.entry(key).or_default();
+                        of.push(format!("{} | {}: {found}", place.name, link.name));
+                    }
+                }
+            }
+        }
+    }
+    report(count, &wrong);
+}
+
+#[test]
+fn every_point_and_dimension_that_is_offered_is_accepted() {
+    let (mut count, mut wrong) = (0, BTreeMap::<String, Vec<String>>::new());
+    for scene in [block(), cylinder(), round_corner(), cut_column(), curved_block()] {
+        // The planes of the scene and, for the dimensions, space.
+        for place in scene.places.iter().map(Some).chain([None]) {
+            let mut model = (scene.build)(scene.start);
+            let sketch = match place {
+                Some(place) => {
+                    let choice = (place.lay)(&mut model, scene.start);
+                    model.bench.sketch_on(choice)
+                }
+                None => model.bench.sketch_in_space(),
+            };
+            let drawn = offered::drawn(&mut model.bench, &sketch);
+            let mut add = |(found, failed): (usize, Vec<String>)| {
+                count += found;
+                if !failed.is_empty() {
+                    let place = place.map_or("space", |place| place.name);
+                    wrong
+                        .entry(format!("{} | {place}", scene.name))
+                        .or_default()
+                        .extend(failed);
+                }
+            };
+            if place.is_some() {
+                add(offered::snaps(&mut model.bench, &sketch, &drawn));
+            }
+            let input = model.bench.input(&sketch).clone();
+            let objects: Vec<Name> = scene.sources.iter().map(|s| (s.find)(&input, scene.start).0).collect();
+            for (i, object) in objects.iter().enumerate() {
+                add(offered::dimensions(
+                    &mut model.bench,
+                    &sketch,
+                    &drawn,
+                    object,
+                    &objects[i + 1..],
+                ));
+            }
+        }
+    }
+    assert!(count > 1000, "{count} offers are too few to tell");
+    report(count, &wrong);
+}

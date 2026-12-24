@@ -59,8 +59,9 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 50,
+        "CurveEvaluations": 51,
         "LeafCopies": 2,
+        "MatrixRounds": 37,
         "Projections": 4
       }
     },
@@ -69,7 +70,7 @@
       "counters": {
         "CandidatePairs": 257,
         "Classifications": 211,
-        "CurveEvaluations": 54441,
+        "CurveEvaluations": 55225,
         "CurveSurfaceIntersections": 137,
         "FaceIntersections": 22,
         "IsolationParts": 984,
@@ -78,7 +79,7 @@
         "Projections": 5403,
         "RootSteps": 94,
         "SubdivisionPairs": 28,
-        "SurfaceEvaluations": 25466,
+        "SurfaceEvaluations": 25946,
         "SurfaceIntersections": 22
       }
     }

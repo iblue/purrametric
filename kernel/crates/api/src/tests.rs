@@ -3457,10 +3457,10 @@ fn a_spline_from_a_vertex_of_the_model_is_made_tangent_and_perpendicular_to_the_
     let (related, _) = sketch(ui.send(RequestBody::EditSketch {
         ops: relation(true, along),
     }));
-    // The relation, the start held on the edge, the handle of the start and its leg; the edge and the vertex are two
-    // pieces of reference geometry, so the start is no point of the edge in the sketch.
-    let [relation_name, held, handle, leg] = related.created[0][..] else {
-        panic!("four objects, got {:?}", related.created[0])
+    // The relation, the handle of the start and its leg: the start is the end of the edge in the sketch, which has one
+    // point for the vertex, so nothing has to hold it on the edge.
+    let [relation_name, handle, leg] = related.created[0][..] else {
+        panic!("three objects, got {:?}", related.created[0])
     };
     assert_eq!(related.derivations.len(), 2);
     assert!(related.derivations.iter().all(|d| d.construction));
@@ -3511,13 +3511,10 @@ fn a_spline_from_a_vertex_of_the_model_is_made_tangent_and_perpendicular_to_the_
     );
     let start = points[0];
     let edge_line = taken(&related, along);
-    assert_eq!(
-        constraint(&related, held),
-        ConstraintSpec::PointOnCurve {
-            point: start,
-            curve: edge_line
-        }
-    );
+    let EntitySpec::Line { start: a, end: b } = entity(&related, edge_line) else {
+        panic!("a straight edge")
+    };
+    assert!([a, b].contains(&start), "the spline starts where the edge ends");
     assert_eq!(
         constraint(&related, relation_name),
         ConstraintSpec::Tangent {
@@ -3539,11 +3536,11 @@ fn a_spline_from_a_vertex_of_the_model_is_made_tangent_and_perpendicular_to_the_
         "{leaving:?} along {edge_direction:?}"
     );
     // Perpendicular to the other edge through the vertex, the leg lies as it does: the edges of the block meet at a
-    // right angle. The relation alone is new, as the end has its handle; the other edge is held as the first was.
+    // right angle. The relation alone is new, as the end has its handle and the other edge ends at the vertex too.
     let (both, _) = sketch(ui.send(RequestBody::EditSketch {
         ops: relation(false, across),
     }));
-    assert_eq!(both.created[0].len(), 2, "a relation and a point on the curve");
+    assert_eq!(both.created[0].len(), 1, "a relation");
     assert_eq!(both.derivations.len(), 3);
     let other_line = taken(&both, across);
     assert_eq!(
@@ -3558,6 +3555,156 @@ fn a_spline_from_a_vertex_of_the_model_is_made_tangent_and_perpendicular_to_the_
         leaving.dot(other_direction).abs() < 1e-7,
         "{leaving:?} across {other_direction:?}"
     );
+}
+
+#[test]
+fn a_linked_sketch_comes_back_by_undo_and_redo_after_a_change_that_renames_what_it_took() {
+    let mut ui = Ui::new();
+    let (_, end) = sketch_beside_a_block(&mut ui);
+    let (edge, vertex) = (end.edges[0].edge, end.vertices[0].vertex);
+    let point = |x: f64, y: f64| SketchOp::AddPoint { position: [x, y, 0.0] };
+    // A line from a vertex of the block and a point 3 from one of its edges.
+    sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            point(33.0, -7.0),
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: SketchRef::Name { name: vertex },
+                    end: created(0),
+                },
+                construction: false,
+            },
+            point(7.0, 4.0),
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::PointLineDistance {
+                    point: created(2),
+                    line: SketchRef::Name { name: edge },
+                    value: 3.0,
+                },
+            },
+        ],
+    }));
+    let (linked, _) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let (base, links) = (linked.features[0].name, linked.features[2].name);
+    // The places and the names of the linked sketch as it is solved now.
+    let state = |ui: &mut Ui| -> Vec<([f64; 3], String)> {
+        let open = RequestBody::OpenSketch {
+            feature: links,
+            quality: None,
+        };
+        let (view, _) = sketch(ui.send(open));
+        ui.send(RequestBody::CancelSketch);
+        view.points.iter().map(|p| (p.position, ui.text(p.name))).collect()
+    };
+    let places = |state: &[([f64; 3], String)]| -> Vec<[f64; 3]> { state.iter().map(|(at, _)| *at).collect() };
+    let first = state(&mut ui);
+    // A line across the sketch of the block divides its region: the block is the same, its faces have other names.
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: base,
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            point(5.0, -3.0),
+            point(5.0, 30.0),
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: created(0),
+                    end: created(1),
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let (divided, _) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    assert!(divided.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let renamed = state(&mut ui);
+    assert_eq!(places(&renamed), places(&first), "every link holds where it did");
+    assert_ne!(renamed, first, "what it took has other names");
+    // Each step brings its own names back.
+    for _ in 0..2 {
+        let (undone, _) = part(ui.send(RequestBody::Undo { quality: None }));
+        assert!(undone.features.iter().all(|f| f.status == FeatureStatus::Ok));
+        assert_eq!(state(&mut ui), first);
+        let (redone, _) = part(ui.send(RequestBody::Redo { quality: None }));
+        assert!(redone.features.iter().all(|f| f.status == FeatureStatus::Ok));
+        assert_eq!(state(&mut ui), renamed);
+    }
+    // And the file brings them back as they are.
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert_eq!(state(&mut ui), renamed);
+}
+
+#[test]
+fn a_point_that_two_derivations_share_survives_the_file_and_a_file_that_shares_it_wrongly_is_refused() {
+    let mut ui = Ui::new();
+    let (_, end) = sketch_beside_a_block(&mut ui);
+    let vertex = end.vertices[0].vertex;
+    let take = |source: NameId| SketchOp::Derive {
+        kind: DerivationKindSpec::Convert,
+        sources: vec![source],
+        construction: true,
+    };
+    sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![take(vertex)],
+    }));
+    // Two of the four edges of the face end at the vertex: with one of them the sketch has two points, not three.
+    let taken = |view: &SketchView| view.points.iter().filter(|p| p.derivation.is_some()).count();
+    let through = end.edges.iter().map(|e| e.edge).find(|&edge| {
+        let ops = vec![take(edge)];
+        taken(&sketch(ui.send(RequestBody::PreviewSketch { ops })).0) == 2
+    });
+    let ops = vec![take(through.expect("an edge through the vertex"))];
+    let (shared, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+    assert_eq!((shared.derivations.len(), taken(&shared)), (2, 2));
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    let feature = reopened.features[2].name;
+    let (again, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    assert_eq!(again.points, shared.points);
+    ui.send(RequestBody::CancelSketch);
+    // The point stays when one of the two goes, whichever, also after the file.
+    for derivation in again.derivations.iter().map(|d| d.name) {
+        sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+        let remove = SketchOp::RemoveDerivation {
+            derivation: SketchRef::Name { name: derivation },
+        };
+        let (left, _) = sketch(ui.send(RequestBody::EditSketch { ops: vec![remove] }));
+        assert!(taken(&left) >= 1);
+        ui.send(RequestBody::CancelSketch);
+    }
+    // A point shared by a derivation twice, or shared although no derivation took it.
+    let shared_with = content.find("\"sharedWith\":[").expect("the file says who shares it");
+    let list = shared_with + "\"sharedWith\":[".len();
+    let other: String = content[list..].chars().take_while(char::is_ascii_digit).collect();
+    let twice = content.replacen(
+        &format!("\"sharedWith\":[{other}]"),
+        &format!("\"sharedWith\":[{other},{other}]"),
+        1,
+    );
+    let first = content[..shared_with]
+        .rfind("\"derivation\":")
+        .expect("who took it first");
+    let comma = first + content[first..].find(',').expect("the next field") + 1;
+    let by_none = format!("{}{}", &content[..first], &content[comma..]);
+    for wrong in [twice, by_none] {
+        assert_ne!(wrong, content);
+        let refused = ui.refused(RequestBody::OpenPart {
+            content: wrong,
+            quality: None,
+        });
+        assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+    }
 }
 
 #[test]
@@ -3591,6 +3738,211 @@ fn the_dimensions_of_picks_outside_the_sketch_name_the_picks() {
     }));
     assert_eq!(dimensioned.derivations.len(), 1);
     assert_eq!(dimensioned.constraints.len(), 1);
+}
+
+/// Inserts a sketch on `placement` behind the features there are, and opens it.
+fn opened_on(ui: &mut Ui, placement: PlaneChoice) -> SketchView {
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch { placement, flip: false },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let feature = inserted.features.last().expect("the sketch").name;
+    sketch(ui.send(RequestBody::OpenSketch { feature, quality: None })).0
+}
+
+/// The point that `role` of `curve`, an object outside the open sketch, gives the start of a new line.
+fn start_of_a_line_from(ui: &mut Ui, curve: NameId, role: CurvePoint) -> [f64; 3] {
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [3.0, 50.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: SketchRef::PointOf { curve, role },
+                    end: created(0),
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let line = drawn.entities.iter().find(|e| e.name == drawn.created[1][0]);
+    let EntitySpec::Line { start, .. } = line.expect("the line").geometry else {
+        panic!("a line")
+    };
+    position(&drawn, start)
+}
+
+/// The place of a point of the open sketch.
+fn position(view: &SketchView, point: NameId) -> [f64; 3] {
+    view.points.iter().find(|p| p.name == point).expect("a point").position
+}
+
+fn close(a: [f64; 3], b: [f64; 3]) -> bool {
+    (0..3).all(|k| (a[k] - b[k]).abs() < 1e-6)
+}
+
+#[test]
+fn the_centre_and_the_middle_of_a_curve_of_an_earlier_sketch_are_accepted_as_they_are_offered() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let top = PlaneChoice::Base { plane: BasePlane::Top };
+    opened_on(&mut ui, top);
+    let point = |x: f64, y: f64| SketchOp::AddPoint { position: [x, y, 0.0] };
+    // A circle about (−20, 0), and an arc from (20, 0) over (30, 9) to (40, 0): (30 − 20)² + y² = (9 − y)² about
+    // (30, y).
+    let y = -19.0 / 18.0;
+    let entity = |geometry| SketchOp::AddEntity {
+        geometry,
+        construction: false,
+    };
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            point(-20.0, 0.0),
+            entity(EntitySpec::Circle {
+                center: created(0),
+                radius: 8.0,
+            }),
+            point(30.0, y),
+            point(20.0, 0.0),
+            point(30.0, 9.0),
+            point(40.0, 0.0),
+            entity(EntitySpec::Arc {
+                center: created(2),
+                start: created(3),
+                mid: created(4),
+                end: created(5),
+            }),
+        ],
+    }));
+    let (circle, arc) = (drawn.created[1][0], drawn.created[6][0]);
+    ui.send(RequestBody::FinishSketch { quality: None });
+    opened_on(&mut ui, top);
+    let offered: Vec<_> = snap_points_of(&mut ui, None)
+        .into_iter()
+        .filter_map(|p| match p.kind {
+            SnapKindView::Center { curve } => Some((curve, CurvePoint::Center, p.position)),
+            SnapKindView::ArcMiddle { curve } => Some((curve, CurvePoint::Mid, p.position)),
+            _ => None,
+        })
+        .collect();
+    let expected = [
+        (circle, CurvePoint::Center, [-20.0, 0.0, 0.0]),
+        (arc, CurvePoint::Center, [30.0, y, 0.0]),
+        (arc, CurvePoint::Mid, [30.0, 9.0, 0.0]),
+    ];
+    assert_eq!(offered.len(), expected.len(), "{offered:?}");
+    for (curve, role, at) in expected {
+        let place = offered.iter().find(|(c, r, _)| (*c, *r) == (curve, role));
+        assert!(close(place.expect("offered").2, at));
+        assert!(close(start_of_a_line_from(&mut ui, curve, role), at), "{role:?}");
+    }
+}
+
+#[test]
+fn a_dimension_to_the_centre_of_a_circular_edge_is_accepted_as_it_is_offered() {
+    let mut ui = Ui::new();
+    let views = circle_extruded(&mut ui);
+    let end = views[0]
+        .faces
+        .iter()
+        .find(|f| ui.text(f.face).contains("· End("))
+        .expect("the end face");
+    let (face, rim) = (end.face, end.edges[0].edge);
+    opened_on(&mut ui, PlaneChoice::On { reference: face });
+    let point = |x: f64, y: f64| SketchOp::AddPoint { position: [x, y, 0.0] };
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            point(-20.0, -10.0),
+            point(0.0, -6.0),
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: created(0),
+                    end: created(1),
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let (start, line) = (drawn.created[0][0], drawn.created[2][0]);
+    // From the line one distance, from its start the direct one and those along the axes.
+    for (pick, count) in [(line, 1), (start, 3)] {
+        let ReplyBody::DimensionCandidates { candidates } = ui.send(RequestBody::DimensionCandidates {
+            picks: [pick, rim].map(|name| DimensionPick { name, turn: 0 }).to_vec(),
+        }) else {
+            panic!("candidates")
+        };
+        assert_eq!(candidates.len(), count);
+        for candidate in candidates {
+            let constraint = candidate.constraint;
+            let ops = vec![SketchOp::AddConstraint {
+                constraint: constraint.clone(),
+            }];
+            let (dimensioned, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+            for (point, at) in [(start, [-20.0, -10.0, 0.0]), (drawn.created[1][0], [0.0, -6.0, 0.0])] {
+                assert!(
+                    close(position(&dimensioned, point), at),
+                    "{constraint:?} has the value it measured"
+                );
+            }
+            ui.send(RequestBody::UndoSketch);
+        }
+    }
+}
+
+#[test]
+fn the_centre_of_a_circular_edge_is_offered_and_accepted_in_a_sketch_at_an_angle_to_it() {
+    let mut ui = Ui::new();
+    let views = circle_extruded(&mut ui);
+    let rims: Vec<NameId> = views[0].faces.iter().flat_map(|f| &f.edges).map(|e| e.edge).collect();
+    let slope = pm_numerics::sqrt(0.5);
+    let (planed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Plane {
+                definition: PlaneDefinition::Fixed {
+                    point: [0.0, 0.0, 40.0],
+                    normal: [slope, 0.0, slope],
+                },
+                flip: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let reference = planed.features[2].name;
+    let opened = opened_on(&mut ui, PlaneChoice::On { reference });
+    let frame = opened.frame;
+    let in_space =
+        |p: [f64; 3]| [0, 1, 2].map(|k| frame.origin[k] + p[0] * frame.x[k] + p[1] * frame.y[k] + p[2] * frame.z[k]);
+    let mut found = Vec::new();
+    for offer in snap_points_of(&mut ui, None) {
+        let SnapKindView::Center { curve } = offer.kind else {
+            continue;
+        };
+        assert!(rims.contains(&curve));
+        assert_eq!(offer.position[2], 0.0, "in the plane of the sketch");
+        let centre = in_space(offer.seen);
+        assert!(
+            close([centre[0], centre[1], 0.0], [0.0; 3]),
+            "seen on the axis: {centre:?}"
+        );
+        found.push(centre[2]);
+        assert!(close(
+            start_of_a_line_from(&mut ui, curve, CurvePoint::Center),
+            offer.position
+        ));
+    }
+    found.sort_by(f64::total_cmp);
+    assert!(
+        found.len() == 2 && found[0].abs() < 1e-6 && (found[1] - 10.0).abs() < 1e-6,
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -7607,26 +7959,30 @@ fn the_hole_of_a_periodic_face_and_its_converted_edges_share_the_flat_of_the_out
             construction: true,
         }],
     }));
-    assert_eq!(converted.entities.len(), 2 * face.edges.len());
-    let mut points: Vec<_> = boundary
-        .points
-        .iter()
-        .filter(|p| p.derivation.is_some())
-        .map(|p| Vec3::from(p.position))
-        .collect();
-    for added in converted
-        .points
-        .iter()
-        .filter(|p| !boundary.points.iter().any(|b| b.name == p.name))
-    {
-        let at = Vec3::from(added.position);
-        let hit = points
+    // The conversion lays every Edge on the copy of the flat on which the boundary has it, so it takes the very objects
+    // of the boundary: each Edge and each Vertex is in the sketch once.
+    let [_, taken @ ..] = &converted.created[0][..] else {
+        panic!("a derivation and what it takes")
+    };
+    let mut of_boundary: Vec<_> = boundary.entities.iter().map(|e| e.name).collect();
+    of_boundary.extend(
+        boundary
+            .points
             .iter()
-            .position(|p| p.coincides(at, LINEAR_RESOLUTION))
-            .expect("every converted Point belongs to the same copy as a boundary Point");
-        points.swap_remove(hit);
+            .filter(|p| p.derivation.is_some())
+            .map(|p| p.name),
+    );
+    let sorted = |names: &[NameId]| {
+        let mut names = names.to_vec();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(sorted(taken), sorted(&of_boundary));
+    assert_eq!(converted.entities.len(), boundary.entities.len());
+    for (before, now) in boundary.points.iter().zip(&converted.points) {
+        assert_eq!(before.name, now.name);
+        assert!(Vec3::from(before.position).coincides(Vec3::from(now.position), LINEAR_RESOLUTION));
     }
-    assert!(points.is_empty(), "every boundary Point occurs in the conversion");
 }
 
 /// A Surface Sketch with nine converted boundary Curves followed by a fill on the same sheet.

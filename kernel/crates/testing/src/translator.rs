@@ -952,7 +952,7 @@ impl Builder<'_> {
             }
         };
         let mut projected = solved.entities().filter(|(_, e)| {
-            e.derivation.is_some()
+            e.is_taken()
                 && matches!(e.name.stem().body(), NameBody::Created { sources, .. } if sources.contains(&source))
         });
         match (projected.next(), projected.next()) {
@@ -5096,7 +5096,8 @@ impl ImprintEdge {
     /// # Cost
     /// The entities on the segment ([`SketchSegment::entities`]), each looked up in `sketch`.
     fn names(&self, segment: &SketchSegment, sketch: &Sketch) -> bool {
-        let projected = |name: &Name| matches!(sketch.object(name), Ok(SketchObject::Entity(e)) if sketch.entity(e).derivation.is_some());
+        let projected =
+            |name: &Name| matches!(sketch.object(name), Ok(SketchObject::Entity(e)) if sketch.entity(e).is_taken());
         let mut on = segment.entities();
         if projected(&self.entity) {
             return on.any(|entity| *entity == self.entity);

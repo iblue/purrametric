@@ -207,8 +207,9 @@
     {
       "feature": "Sketch 5",
       "counters": {
-        "CurveEvaluations": 44,
-        "LeafCopies": 2
+        "CurveEvaluations": 45,
+        "LeafCopies": 2,
+        "MatrixRounds": 42
       }
     },
     {

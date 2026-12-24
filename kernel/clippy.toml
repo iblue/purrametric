@@ -39,3 +39,7 @@ disallowed-types = [
   { path = "std::hash::DefaultHasher", reason = "unspecified algorithm (determinism); use pm_numerics::StableHasher" },
   { path = "std::hash::RandomState", reason = "randomly seeded (determinism); use pm_numerics::StableHasher" },
 ]
+
+# A name is a key of ordered maps and sets: it is compared by its content alone, and what it keeps inside (its hash, its
+# keys, its text) is computed from the content once and never changes the order.
+ignore-interior-mutability = ["pm_naming::Name"]

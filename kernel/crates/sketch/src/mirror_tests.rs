@@ -18,7 +18,7 @@ use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 use crate::test_support::{
-    SOLVED, arc, circle, constrain, empty, entity, ground, line, named, point, sample_text, sketch_name,
+    Nowhere, SOLVED, arc, circle, constrain, empty, entity, ground, line, named, point, sample_text, sketch_name,
 };
 use crate::text::TextEntity;
 
@@ -515,7 +515,7 @@ fn a_source_and_an_axis_of_the_model_have_a_free_image_that_follows_the_model() 
     let (s, taken) = with_model(&[(1, v, w), (2, from, to)]);
     let (_, after, names) = mirrored(&s, &taken[..1], taken[1]);
     let image = entities(&after, &names)[0];
-    assert!(after.entity(image).derivation.is_none(), "the image is of the sketch");
+    assert!(!after.entity(image).is_taken(), "the image is of the sketch");
     let ends = |s: &Sketch| {
         let l = s.entity(image).geometry.line();
         [s.point(l.start).position, s.point(l.end).position]
@@ -526,7 +526,11 @@ fn a_source_and_an_axis_of_the_model_have_a_free_image_that_follows_the_model() 
         }
     };
     check(&after, [at_x(v), at_x(w)]);
-    let changed = |lines: &[(u32, Vec3, Vec3)]| after.with_derived(&[projected(lines)]).expect("the sketch follows");
+    let changed = |lines: &[(u32, Vec3, Vec3)]| {
+        after
+            .with_derived(&[projected(lines)], &Nowhere)
+            .expect("the sketch follows")
+    };
     // Both moved by the same shift.
     let shift = Vec3::new(3.0, -4.0, 0.0);
     check(
@@ -572,10 +576,10 @@ fn a_point_of_the_model_on_an_axis_of_the_model_is_held_there_and_leaving_it_is_
     let shift = Vec3::new(3.0, -4.0, 0.0);
     let turned = |p: Vec3| Vec3::new(-p.y, p.x, 0.0) + shift;
     let together = projected(&[(1, turned(v), turned(w)), (2, turned(from), turned(to))]);
-    assert!(after.with_derived(&[together]).is_ok());
+    assert!(after.with_derived(&[together], &Nowhere).is_ok());
     // Off the axis there is no such image: the sketch says which relation the model contradicts.
     let apart = projected(&[(1, v + shift, w + shift), (2, from, to)]);
-    let refused = after.with_derived(&[apart]).map(|_| ());
+    let refused = after.with_derived(&[apart], &Nowhere).map(|_| ());
     assert_eq!(refused, Err(SketchError::Overconstrained(vec![on.clone()])));
 }
 

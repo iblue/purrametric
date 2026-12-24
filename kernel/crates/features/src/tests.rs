@@ -1185,7 +1185,7 @@ fn derived_at(sketch: &Sketch, x: f64, y: f64) -> Name {
     };
     sketch
         .entities()
-        .filter(|(_, e)| e.derivation.is_some())
+        .filter(|(_, e)| e.is_taken())
         .map(|(_, e)| e.name.clone())
         .find(|name| middle(name).dist(Vec3::new(x, y, 0.0)) <= LINEAR_RESOLUTION)
         .expect("a derived entity there")
@@ -1271,11 +1271,7 @@ fn converting_the_top_face_gives_its_outline_as_a_region_on_it() {
     assert_eq!(sketch.entities().count(), 4);
     // The origin and the four corners, each shared by the two sides that meet there.
     assert_eq!(sketch.points().count(), 5);
-    assert!(
-        sketch
-            .entities()
-            .all(|(_, e)| e.derivation.is_some() && !e.construction)
-    );
+    assert!(sketch.entities().all(|(_, e)| e.is_taken() && !e.construction));
     point_at(&sketch, 20.0, 10.0);
     let extruded = extrude_with(
         &mut block.part,
@@ -1409,7 +1405,7 @@ fn a_region_of_another_sketch_is_projected_as_the_pieces_of_its_loops() {
     // The two pieces of the bottom side beside the node of the line, the right, top and left sides; not the line,
     // which bounds no region.
     assert_eq!(sketch.entities().count(), 5);
-    assert!(sketch.entities().all(|(_, e)| e.derivation.is_some()));
+    assert!(sketch.entities().all(|(_, e)| e.is_taken()));
     // The origin, the four corners and the node on the bottom side, each once.
     assert_eq!(sketch.points().count(), 6);
     for (x, y) in [(0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)] {
@@ -2548,27 +2544,50 @@ fn a_sketch_offers_its_drawn_curves_to_snap_to_in_another_plane() {
     assert!(start.dist(image(-110.0, 6.0)) <= LINEAR_RESOLUTION);
     assert!(end.dist(image(0.0, 6.0)) <= LINEAR_RESOLUTION);
     // The middle of the line lies 6 above the plane of the sketch on Top, where the line on Right has it.
-    let source = curves[0]
-        .source
-        .expect("a curve outside the plane has its source points");
-    assert!(source.middle.dist(top.local(right.global(Vec3::new(-55.0, 6.0, 0.0)))) <= LINEAR_RESOLUTION);
-    assert!((source.middle.z.abs() - 6.0).abs() <= LINEAR_RESOLUTION);
-    assert_eq!(source.center, None);
+    let [middle] = &curves[0].points[..] else {
+        panic!("the middle, and no centre: {:?}", curves[0].points)
+    };
+    assert_eq!(middle.kind, pm_sketch::SnapKind::Midpoint { curve: line });
+    assert!(middle.position.dist(image(-55.0, 6.0)) <= LINEAR_RESOLUTION);
+    assert!(middle.seen.dist(top.local(right.global(Vec3::new(-55.0, 6.0, 0.0)))) <= LINEAR_RESOLUTION);
+    assert!((middle.seen.z.abs() - 6.0).abs() <= LINEAR_RESOLUTION);
 }
 
 #[test]
-fn the_middle_of_a_circle_seen_edge_on_is_offered_at_the_middle_of_the_image() {
+fn a_circle_offers_its_centre_however_it_is_seen() {
+    use pm_sketch::SnapKind;
     let mut part = Part::new(Arc::new(Collect::default()));
-    sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 55.0));
-    let curves = part.current().snap_curves(&BasePlane::Front.frame(false), &[]);
-    let points = pm_sketch::snap_points(&[], &curves, None, pm_geometric_algorithms::Turns::None, 0..=0)
-        .expect("one projected circle");
-    let [middle] = points.as_slice() else {
-        panic!("only the middle of the projected diameter is offered")
-    };
-    assert!(matches!(middle.kind, pm_sketch::SnapKind::Midpoint { .. }));
-    assert!(middle.position.length() <= LINEAR_RESOLUTION);
-    assert_eq!(middle.seen, middle.position);
+    sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(10.0, 20.0, 5.0));
+    let state = part.current();
+    let centre = Vec3::new(10.0, 20.0, 0.0);
+    // From above a circle, from the front a line, whose middle is offered as well, and at an angle an ellipse.
+    let tilted =
+        pm_geometry::Frame::new(Vec3::new(0.0, 0.0, 40.0), Vec3::new(0.6, 0.0, 0.8), Vec3::Y).expect("a frame");
+    for (frame, is_line) in [
+        (BasePlane::Top.frame(false), false),
+        (BasePlane::Front.frame(false), true),
+        (tilted, false),
+    ] {
+        let curves = state.snap_curves(&frame, &[]);
+        let points = pm_sketch::snap_points(&[], &curves, None, pm_geometric_algorithms::Turns::None, 0..=0);
+        let points = points.expect("one projected circle");
+        let offered: Vec<_> = points
+            .iter()
+            .filter(|p| !matches!(p.kind, SnapKind::Quadrant { .. }))
+            .collect();
+        let image = frame.local(centre).xy().with_z(0.0);
+        assert!(offered.iter().all(|p| p.position.dist(image) <= LINEAR_RESOLUTION));
+        let is_middle = |p: &&&pm_sketch::SnapPoint| matches!(p.kind, SnapKind::Midpoint { .. });
+        assert_eq!(offered.iter().filter(is_middle).count(), usize::from(is_line));
+        let [center] = offered.iter().filter(|p| !is_middle(p)).collect::<Vec<_>>()[..] else {
+            panic!("the centre is offered once: {offered:?}")
+        };
+        assert!(matches!(center.kind, SnapKind::Center { .. }));
+        assert!(
+            center.seen.dist(frame.local(centre)) <= LINEAR_RESOLUTION,
+            "seen where the circle has it"
+        );
+    }
 }
 
 #[test]

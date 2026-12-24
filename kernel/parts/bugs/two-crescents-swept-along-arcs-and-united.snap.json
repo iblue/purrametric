@@ -56,10 +56,10 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 13,
+        "CurveEvaluations": 14,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4,
-        "MatrixRounds": 32,
+        "MatrixRounds": 85,
         "Projections": 7
       }
     },
@@ -79,7 +79,7 @@
         "BandParts": 128,
         "CandidatePairs": 80,
         "Classifications": 72,
-        "CurveEvaluations": 30725,
+        "CurveEvaluations": 32201,
         "CurveSurfaceIntersections": 88,
         "FaceIntersections": 13,
         "IsolationParts": 20599,
@@ -90,7 +90,7 @@
         "Projections": 3510,
         "RootSteps": 2618,
         "SubdivisionPairs": 220,
-        "SurfaceEvaluations": 11881,
+        "SurfaceEvaluations": 14817,
         "SurfaceIntersections": 13
       }
     }

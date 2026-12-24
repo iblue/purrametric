@@ -7,7 +7,7 @@ use pm_arena::ID_REBUILD_THRESHOLD;
 use pm_cache::Scope;
 use pm_errors::{Bug, BugPayload};
 use pm_expression::{VariableTable, VariableValues};
-use pm_naming::{Name, NameBody, NameCounters, Token};
+use pm_naming::{Name, NameBody, NameCounters, Relation, Token};
 use pm_trace::{Clock, Module, Span, Trace, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 
 use crate::KERNEL_VERSION;
@@ -744,7 +744,7 @@ impl Part {
             let run = self.run(at, &input, &inputs, kept.as_ref())?;
             let state = run.state;
             kept = run.kept;
-            self.refresh(at, &input, &run.resolutions);
+            self.refresh(at, &input, &state, &run.resolutions);
             Arc::make_mut(&mut self.states)[at] = Some(state.clone());
             inputs.push(std::mem::replace(&mut input, state));
         }
@@ -860,8 +860,22 @@ impl Part {
         }
     }
 
-    /// Replaces the references of `features[at]` that its resolutions on `input` refresh.
-    fn refresh(&mut self, at: usize, input: &State, resolutions: &[Option<Resolution>]) {
+    /// Replaces the references of `features[at]` that its resolutions on `input` refresh, and the names its sketch
+    /// knows what it takes from outside by that have changed as those of the references have ([`Sketch::refreshed`]):
+    /// `state` is the state after the feature, which holds the sketch as it is now.
+    fn refresh(&mut self, at: usize, input: &State, state: &State, resolutions: &[Option<Resolution>]) {
+        let feature = &self.features[at];
+        let sketch = feature
+            .edited_sketch()
+            .zip(state.sketch(feature.name()))
+            .and_then(|(stored, entry)| {
+                stored.refreshed(&entry.sketch, |had, now| {
+                    had.relate(now, input).relation == Relation::Same && had.has_links_of(now)
+                })
+            });
+        if let Some(sketch) = sketch {
+            Arc::make_mut(&mut self.features)[at].set_edited_sketch(Arc::new(sketch));
+        }
         let refreshed: Vec<_> = self.features[at]
             .references()
             .into_iter()

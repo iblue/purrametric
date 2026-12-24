@@ -67,7 +67,7 @@ fn over_a_sketch(lines: Lines) -> (Part, usize, Name) {
     let sketch = solved_sketch(&part, second);
     let image = sketch
         .entities()
-        .find(|(_, e)| e.derivation.is_none())
+        .find(|(_, e)| !e.is_taken())
         .map(|(_, e)| e.name.clone())
         .expect("the image is of the sketch");
     (part, second, image)
@@ -131,7 +131,7 @@ fn a_point_of_the_model_on_the_line_stays_shared_until_the_model_takes_it_off() 
     let drawn = solved_sketch(&part, sketch);
     let (_, entity) = drawn.entities().find(|(_, e)| e.name == image).expect("the image");
     let start = entity.geometry.points()[0];
-    assert!(drawn.point(start).derivation.is_some());
+    assert!(drawn.point(start).is_taken());
     move_model(&mut part, lines.map(turned)).expect("both turned, the point stays on the line");
     check(&part, sketch, &image, lines.map(turned));
     // Moved apart, the point is no image of itself any more: the relation that holds it on the line is in conflict.

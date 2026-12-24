@@ -565,12 +565,13 @@ fn converted(kind: EntityKind, source: &Name, derived: Derived) -> SketchEdit {
     }
 }
 
-/// Vertex 1 of the model taken as a point at (3, 4) moved outward by `off`, and edge 2 through the vertex taken as an
-/// arc of radius 5 about the origin from (5, 0) over its middle (2√5, √5) to its own point at (3, 4): two derivations,
-/// two points at the place of the vertex. A spline leaves the point of the vertex through (0, 7) to (-4, 6). Returns
-/// the sketch and the names of the point of the vertex, of the arc and of the spline.
-fn taken_from_the_model(off: f64) -> (Sketch, Name, Name, Name) {
-    let (vertex, edge) = (model(1), model(2));
+/// The vertex `taken` of the model taken as a point at (3, 4) moved outward by `off`, and edge 2, which ends at vertex
+/// 1, taken as an arc of radius 5 about the origin from (5, 0) over its middle (2√5, √5) to (3, 4): two derivations,
+/// one point at the place of vertex 1 where that is what is taken, two where it is another vertex whose image lies
+/// there. A spline leaves the point of the vertex through (0, 7) to (-4, 6). Returns the sketch and the names of the
+/// point of the vertex, of the arc and of the spline.
+fn taken_from_the_model(taken: u32, off: f64) -> (Sketch, Name, Name, Name) {
+    let (vertex, edge, end_of_edge) = (model(taken), model(2), model(1));
     let at = Vec3::new(3.0, 4.0, 0.0);
     let mut point = Derived::in_space(SketchSpace::Planar);
     point.point(
@@ -587,7 +588,7 @@ fn taken_from_the_model(off: f64) -> (Sketch, Name, Name, Name) {
         DerivedKey::new(Token::Mid, vec![edge.clone()]),
         Vec3::new(2.0 * sqrt(5.0), sqrt(5.0), 0.0),
     );
-    let end = arc.point(DerivedKey::new(Token::Projected, vec![vertex.clone()]), at);
+    let end = arc.point(DerivedKey::new(Token::Projected, vec![end_of_edge]), at);
     arc.entity(
         DerivedKey::new(Token::Projected, vec![edge.clone()]),
         EntityGeometry::Arc(ArcEntity {
@@ -620,11 +621,28 @@ fn taken_from_the_model(off: f64) -> (Sketch, Name, Name, Name) {
 
 #[test]
 fn an_end_on_a_vertex_and_an_edge_through_it_both_taken_from_the_model_are_tangent_at_the_end() {
-    let (s, taken, arc, spline) = taken_from_the_model(0.0);
+    let (s, taken, arc, spline) = taken_from_the_model(1, 0.0);
     let (related, made) = s
         .edit(&[tangent(named(&spline), named(&arc))])
         .expect("the spline takes the relation at the vertex");
-    // The end is no point of the arc, whose own point at the vertex is another: it is held on it.
+    // The sketch has one point of the vertex, so the end is a point of the arc.
+    let [_, _, _] = &made[0][..] else {
+        panic!("a relation, a handle and a leg, got {:?}", made[0]);
+    };
+    let at = Vec3::new(3.0, 4.0, 0.0);
+    assert!(position(&related, &taken).dist(at) < SOLVED);
+    let leaving = tangent_at(&related, &spline, false);
+    let radius = at * (1.0 / at.length());
+    assert!(leaving.dot(radius).abs() < ALIGNED, "{leaving:?} across {radius:?}");
+}
+
+#[test]
+fn an_end_on_another_vertex_where_an_edge_ends_is_held_on_the_edge() {
+    let (s, taken, arc, spline) = taken_from_the_model(3, 0.0);
+    let (related, made) = s
+        .edit(&[tangent(named(&spline), named(&arc))])
+        .expect("the spline takes the relation at the vertex");
+    // The end is no point of the arc, whose own point there is that of another vertex: it is held on it.
     let [_, held, _, _] = &made[0][..] else {
         panic!(
             "a relation, a point on the curve, a handle and a leg, got {:?}",
@@ -650,14 +668,14 @@ fn an_end_on_a_vertex_and_an_edge_through_it_both_taken_from_the_model_are_tange
 fn an_end_taken_from_the_model_off_the_curve_taken_from_it_is_refused() {
     // Within the linear resolution the end lies on the arc, but neither can move to meet the other: the point on the
     // curve contradicts where the model holds them.
-    let (s, _, arc, spline) = taken_from_the_model(LINEAR_RESOLUTION / 2.0);
+    let (s, _, arc, spline) = taken_from_the_model(3, LINEAR_RESOLUTION / 2.0);
     let refused = s.edit(&[tangent(named(&spline), named(&arc))]);
     assert!(
         matches!(&refused, Err(SketchError::Overconstrained(names)) if names.len() == 1),
         "{refused:?}"
     );
     // Beyond it the end lies on no curve.
-    let (s, taken, arc, spline) = taken_from_the_model(2.0 * LINEAR_RESOLUTION);
+    let (s, taken, arc, spline) = taken_from_the_model(3, 2.0 * LINEAR_RESOLUTION);
     let refused = s.edit(&[tangent(named(&spline), named(&arc))]);
     assert_eq!(
         refused.err(),

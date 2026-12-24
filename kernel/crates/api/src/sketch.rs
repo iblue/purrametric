@@ -21,7 +21,7 @@ use pm_font::FontSource;
 use pm_geometric_algorithms::Turns;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CubicEnds, Curve, Frame};
-use pm_naming::{Name, Reference, Token};
+use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, NearestPlace, Vec2, Vec3, compare_exact, largest_exact};
 use pm_protocol::EnvelopeWriter;
 use pm_protocol::NameId;
@@ -37,7 +37,7 @@ use pm_protocol::sketch::{
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, CHAMFER_CREATES, ChamferSize, CircleEntity, Constraint,
-    ControlPointSplineEntity, CopyLoss, CurveOnFaces, Derivation, DerivationKind, Derived, DerivedKey,
+    ControlPointSplineEntity, CopyLoss, CurveOnFaces, Derivation, DerivationId, DerivationKind, Derived, DerivedPoint,
     DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED,
     FramePlane, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity,
     Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace,
@@ -281,8 +281,8 @@ impl<'a> Translation<'a> {
                 )));
             }
             match &used {
-                Outside::Object(name, kind) => match reference_derivation(scope.sketch, *kind, name) {
-                    Some((yielded, _)) => translation.reused.push((name.clone(), *kind, yielded)),
+                Outside::Object(name, kind) => match reference_image(scope.sketch, *kind, name) {
+                    Some(image) => translation.reused.push((name.clone(), *kind, image)),
                     None => translation.take(*kind, name)?,
                 },
                 Outside::Pierce { curve, near } => {
@@ -337,16 +337,32 @@ impl<'a> Translation<'a> {
             )));
         };
         let kind = DerivationKind::Intersection;
-        let reused = reference_derivations(sketch, kind, curve).next();
-        if reused.is_none() && self.taken(kind, curve).is_none() {
-            self.take(kind, curve)?;
+        // The points where the curve pierces the plane, with the reference of each: those the sketch has, else those
+        // the batch adds.
+        let mut points: Vec<(Vec2, SketchRef)> = reference_derivations(sketch, kind, curve)
+            .flat_map(|(id, _)| sketch.images_of(id, Token::Pierce, curve))
+            .filter_map(|object| match object {
+                SketchObject::Point(p) => {
+                    let p = sketch.point(p);
+                    Some((p.position.xy(), SketchRef::Name(p.name.clone())))
+                }
+                SketchObject::Entity(_) | SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
+            })
+            .collect();
+        if points.is_empty() {
+            if self.taken(kind, curve).is_none() {
+                self.take(kind, curve)?;
+            }
+            let (edit, derived) = self
+                .taken(kind, curve)
+                .expect("a curve the sketch has no pierce points of has them in the batch");
+            let created = |(at, p): (usize, &DerivedPoint)| {
+                let index = yielded_point(derived, at);
+                (p.position.xy(), SketchRef::Created { edit, index })
+            };
+            points = derived.points.iter().enumerate().map(created).collect();
         }
-        let derived = match (reused, self.taken(kind, curve)) {
-            (Some(derivation), _) => yielded(kind, &derivation.sources, self.scope)?,
-            (None, Some((_, derived))) => derived.clone(),
-            (None, None) => panic!("a curve the sketch has no intersection of has one in the batch"),
-        };
-        let places: Vec<Vec2> = derived.points.iter().map(|p| p.position.xy()).collect();
+        let places: Vec<Vec2> = points.iter().map(|(at, _)| *at).collect();
         // The sum of the tolerances of two places.
         let tol = LINEAR_RESOLUTION + LINEAR_RESOLUTION;
         let at = match sketch.point(point).position.xy().nearest_of(&places, tol) {
@@ -356,24 +372,7 @@ impl<'a> Translation<'a> {
             }
             Some(NearestPlace::At(at)) => at,
         };
-        match reused {
-            Some(derivation) => {
-                let name = derivation.yielded_name(&derived.points[at].key);
-                sketch
-                    .object(&name)
-                    .map_err(|_| Refusal::BadRequest(format!("the sketch lost {}", name.to_text())))?;
-                Ok(SketchRef::Name(name))
-            }
-            None => {
-                let (edit, _) = self
-                    .taken(kind, curve)
-                    .expect("a curve the sketch has no intersection of has one in the batch");
-                Ok(SketchRef::Created {
-                    edit,
-                    index: yielded_point(&derived, at),
-                })
-            }
-        }
+        Ok(points.swap_remove(at).1)
     }
 
     /// The edit of operation `at` of `ops`.
@@ -646,50 +645,51 @@ impl<'a> Translation<'a> {
         }
     }
 
-    /// The reference of a point a curve is built on: the point of an entity of the sketch, or the point of the
-    /// reference geometry of an object outside it, keyed by its role and the object as the projection keys it.
+    /// The reference of a point a curve is built on: the point of an entity of the sketch, or that of the image of an
+    /// object outside it as [`State::point_in_role`](pm_features::State::point_in_role) finds it.
     ///
     /// # Errors
     /// [`Refusal::BadRequest`] if the entity has no such point, or the object outside the sketch projects to no curve
     /// that has one.
     fn point_of(&self, curve: Name, role: CurvePoint) -> Result<SketchRef, Refusal> {
         let missing = || Refusal::BadRequest(format!("{} has no {role:?}", curve.to_text()));
-        if let Ok(object) = self.scope.sketch.object(&curve) {
-            let SketchObject::Entity(id) = object else {
-                return Err(missing());
-            };
-            let point = match (self.scope.sketch.entity(id).geometry.clone(), role) {
-                (EntityGeometry::Circle(c), CurvePoint::Center) => c.center,
-                (EntityGeometry::Arc(a), CurvePoint::Center) => a.center,
-                (EntityGeometry::Arc(a), CurvePoint::Mid) => a.mid,
-                _ => return Err(missing()),
-            };
-            return Ok(SketchRef::Name(self.scope.sketch.point(point).name.clone()));
-        }
+        let sketch = self.scope.sketch;
         let token = match role {
             CurvePoint::Center => Token::Center,
             CurvePoint::Mid => Token::Mid,
         };
-        let key = DerivedKey::new(token, vec![curve.clone()]);
-        if self
-            .reused
-            .iter()
-            .any(|(n, kind, _)| *n == curve && *kind == DerivationKind::Convert)
-        {
-            let (_, derivation) =
-                reference_derivation(self.scope.sketch, DerivationKind::Convert, &curve).ok_or_else(missing)?;
-            let yielded = derivation.yielded_name(&key);
-            self.scope.sketch.object(&yielded).map_err(|_| missing())?;
-            return Ok(SketchRef::Name(yielded));
+        let kind = DerivationKind::Convert;
+        let outside = match sketch.object(&curve) {
+            Ok(_) => None,
+            Err(_) => self.scope.input.locate(&curve),
+        };
+        let input = self.scope.input;
+        if let (Some(object), Some((edit, derived))) = (outside, self.taken(kind, &curve)) {
+            let point = input.point_in_role(object, token, self.scope.faces, derived);
+            let index = yielded_point(derived, point.ok_or_else(missing)?);
+            return Ok(SketchRef::Created { edit, index });
         }
-        let (edit, derived) = self
-            .taken(DerivationKind::Convert, &curve)
-            .expect("every name outside the sketch has its reference geometry or an implicit derivation");
-        let point = derived.points.iter().position(|p| p.key == key).ok_or_else(missing)?;
-        Ok(SketchRef::Created {
-            edit,
-            index: yielded_point(derived, point),
-        })
+        let object = match self.reused.iter().find(|(n, k, _)| *n == curve && *k == kind) {
+            Some((_, _, image)) if outside.is_some() => image,
+            _ => &curve,
+        };
+        let Ok(SketchObject::Entity(entity)) = sketch.object(object) else {
+            return Err(missing());
+        };
+        // The same rule on what the sketch has already of the object.
+        let beside = || {
+            let key = input.point_key_in_role(outside?, token, self.scope.faces);
+            let mut derivations = sketch.entity(entity).derivations.iter();
+            derivations.find_map(|&d| match sketch.image_of(d, key.role, &key.sources[0]) {
+                Some(SketchObject::Point(point)) => Some(point),
+                _ => None,
+            })
+        };
+        let point = point_in_role(&sketch.entity(entity).geometry, role)
+            .copied()
+            .or_else(beside)
+            .ok_or_else(missing)?;
+        Ok(SketchRef::Name(sketch.point(point).name.clone()))
     }
 
     /// The reference of a name: the object of the sketch, or the reference geometry of `kind` of an object outside it,
@@ -717,30 +717,35 @@ fn yielded_point(derived: &Derived, at: usize) -> usize {
     FIRST_YIELDED + derived.entities.len() + at
 }
 
+/// The point in the role `role` that a curve is built on; none for a curve that has no such point.
+fn point_in_role<P>(geometry: &EntityGeometry<P>, role: CurvePoint) -> Option<&P> {
+    match role {
+        CurvePoint::Center => geometry.center(),
+        CurvePoint::Mid => geometry.mid(),
+    }
+}
+
 /// The derivations of `kind` as construction geometry that the sketch has from the object named `source` alone, as the
-/// implicit ones are.
+/// implicit ones are. One the user made as geometry of the sketch is none of them: what a relation refers to stays when
+/// that one is removed, so the relation has a derivation of its own, which shares the image with it.
 fn reference_derivations<'s>(
     sketch: &'s Sketch,
     kind: DerivationKind,
     source: &'s Name,
-) -> impl Iterator<Item = &'s Derivation> + 's {
+) -> impl Iterator<Item = (DerivationId, &'s Derivation)> + 's {
     sketch
         .derivations()
-        .map(|(_, d)| d)
-        .filter(move |d| d.kind == kind && d.construction && d.sources.len() == 1 && d.sources[0].name() == source)
+        .filter(move |(_, d)| d.kind == kind && d.construction && d.sources.len() == 1 && d.sources[0].name() == source)
 }
 
-/// The implicit derivation of `kind` the sketch already has from the object named `source` (as construction geometry
-/// of that object alone), with the first object it yields from it, which an operation takes for the object: what
-/// `Convert` projected from it, keyed `Projected`, or the plane `Plane` took from it, keyed `Plane`.
+/// What an operation takes for the object named `source` outside the sketch, if the sketch has it by an implicit
+/// derivation of `kind` already (as construction geometry of that object alone): the name of the first object that
+/// derivation yields from it, what `Convert` projected from it in the role `Projected`, or the plane `Plane` took from
+/// it in the role `Plane`.
 ///
 /// # Preconditions
 /// `kind` is `Convert` or `Plane`, the kinds of reference geometry.
-fn reference_derivation<'s>(
-    sketch: &'s Sketch,
-    kind: DerivationKind,
-    source: &'s Name,
-) -> Option<(Name, &'s Derivation)> {
+fn reference_image(sketch: &Sketch, kind: DerivationKind, source: &Name) -> Option<Name> {
     let role = match kind {
         DerivationKind::Convert => Token::Projected,
         DerivationKind::Plane => Token::Plane,
@@ -751,9 +756,12 @@ fn reference_derivation<'s>(
             panic!("reference geometry is a projection or a plane, not {kind:?}")
         }
     };
-    reference_derivations(sketch, kind, source)
-        .map(|d| (d.yielded_name(&DerivedKey::new(role, vec![source.clone()])), d))
-        .find(|(yielded, _)| sketch.object(yielded).is_ok())
+    let image = reference_derivations(sketch, kind, source).find_map(|(id, _)| sketch.image_of(id, role, source))?;
+    match image {
+        SketchObject::Point(p) => Some(sketch.point(p).name.clone()),
+        SketchObject::Entity(e) => Some(sketch.entity(e).name.clone()),
+        SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
+    }
 }
 
 /// The edit that adds a derivation of `kind` from the objects named `sources` of the input, with what it yields in the
@@ -937,9 +945,10 @@ pub fn dimension_view(
 
 /// The dimensions a selection of the open sketch allows, measured, on references of the session's names. A pick
 /// outside the sketch stands for its reference geometry, as in an operation ([`sketch_edits`]): the dimensions are
-/// measured on the sketch with the implicit derivations the picks need, and name the picks themselves, so that adding
-/// one adds them. A pick on another turn of a Surface Sketch is measured as its copy there and named as
-/// [`WireRef::OnTurn`], so that adding the dimension makes the copy.
+/// measured on the sketch with the implicit derivations the picks need, and name what these take as an operation does
+/// ([`outside_reference`]), so that adding one adds them. A pick on another turn of a Surface Sketch is measured as its
+/// copy there and named as [`WireRef::OnTurn`], so that adding the dimension makes the copy. A dimension of something
+/// no operation can name is left out.
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for a name the session never gave or of no object of the sketch or before it; those of
@@ -994,29 +1003,57 @@ pub fn dimension_candidates(
             .map_err(|e| Refusal::BadRequest(format!("a pick of no object of the sketch: {e:?}")))?;
         (candidates, back, with_derivations)
     };
-    let pick_of = |name: &Name| {
-        back.iter()
-            .find(|(yielded, _)| yielded == name)
-            .map_or_else(|| name.clone(), |(_, pick)| pick.clone())
-    };
-    let mut reference = |name: &Name| match measuring.original_of(name) {
-        Some((original, turn)) => WireRef::OnTurn {
-            of: TurnedRef::Name {
-                name: names.id(&pick_of(&original)),
+    let mut reference = |name: &Name| -> Option<WireRef> {
+        let (original, turn) = match measuring.original_of(name) {
+            Some((original, turn)) => (original, Some(turn)),
+            None => (name.clone(), None),
+        };
+        let of = match back.iter().find(|(yielded, _)| *yielded == original) {
+            Some((_, pick)) => TurnedRef::Name { name: names.id(pick) },
+            None if scope.sketch.object(&original).is_ok() => TurnedRef::Name {
+                name: names.id(&original),
             },
-            turn,
-        },
-        None => WireRef::Name {
-            name: names.id(&pick_of(name)),
-        },
+            None => outside_reference(&original, names)?,
+        };
+        Some(match (turn, of) {
+            (Some(turn), of) => WireRef::OnTurn { of, turn },
+            (None, TurnedRef::Name { name }) => WireRef::Name { name },
+            (None, TurnedRef::PointOf { curve, role }) => WireRef::PointOf { curve, role },
+            (None, TurnedRef::Created { op, index }) => WireRef::Created { op, index },
+        })
     };
-    Ok(measured
-        .iter()
-        .map(|c| DimensionCandidate {
-            constraint: constraint_spec(&c.constraint, &mut reference),
+    let candidates = measured.iter().filter_map(|c| {
+        let named = constraint_spec(&c.constraint, &mut reference);
+        let named = constraint_of(&named, |reference| reference.ok_or(())).ok()?;
+        Some(DimensionCandidate {
+            constraint: constraint_spec(&named, |reference| *reference),
             dimension: dimension_view(&c.measured, None, None),
         })
-        .collect())
+    });
+    Ok(candidates.collect())
+}
+
+/// How an operation names what a derivation would take into a sketch under `name`: by the object outside the sketch it
+/// is the image of, or as the centre or the middle of that object's curve. The inverse of what [`Translation::named`]
+/// and [`Translation::point_of`] resolve. None for what no operation can name, e.g. the ends of the line a circle is
+/// seen as.
+fn outside_reference(name: &Name, names: &mut NameTable) -> Option<TurnedRef> {
+    let NameBody::Created { role, sources, .. } = name.body() else {
+        return None;
+    };
+    let [source] = sources.as_slice() else {
+        return None;
+    };
+    let role = match role {
+        Token::Projected => return Some(TurnedRef::Name { name: names.id(source) }),
+        Token::Center => CurvePoint::Center,
+        Token::Mid => CurvePoint::Mid,
+        _ => return None,
+    };
+    Some(TurnedRef::PointOf {
+        curve: names.id(source),
+        role,
+    })
 }
 
 /// The points of the open sketch's curves and of the curves outside it that the pointer snaps to, on the session's
@@ -1798,7 +1835,9 @@ pub fn sketch_view(
             name: names.id(&p.name),
             position: p.position.into(),
             defined: analysis.is_determined(&p.name),
-            derivation: p.derivation.map(|d| names.id(&sketch.derivation(d).name)),
+            derivation: sketch
+                .derivation_of(SketchObject::Point(id))
+                .map(|d| names.id(&sketch.derivation(d).name)),
             copy: p.copy.map(|c| TurnCopyView {
                 of: names.id(&sketch.point(c.of).name),
                 turn: c.turn,
@@ -1824,7 +1863,9 @@ pub fn sketch_view(
                     writer.push_f32(&flat(polyline, None))
                 })
                 .collect(),
-            derivation: e.derivation.map(|d| names.id(&sketch.derivation(d).name)),
+            derivation: sketch
+                .derivation_of(SketchObject::Entity(id))
+                .map(|d| names.id(&sketch.derivation(d).name)),
             copy: e.copy.map(|c| TurnCopyView {
                 of: names.id(&sketch.entity(c.of).name),
                 turn: c.turn,
