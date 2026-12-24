@@ -900,9 +900,14 @@ fn from_model(entry: &SketchEntry, input: &State) -> Option<(f64, Name)> {
             };
             let at = |share: f64| curve.curve.eval(curve.t0 + (curve.t1 - curve.t0) * share);
             // The whole of an edge in pieces starts on one of them and ends on another, and runs across the gaps.
-            let is_whole = !images
-                .iter()
-                .any(|image| [0.0, 1.0].iter().all(|&end| to(at(end), image) < FOUND));
+            let is_whole = !images.iter().any(|image| match (&image.shape, is_planar) {
+                // The pieces of one circle are all the way around it at no distance: only its own ends tell a piece.
+                (Shape::Curve(..), false) => {
+                    let ([a, b], [p, q]) = (image.ends(), [0.0, 1.0].map(|end| in_space(at(end))));
+                    (a.dist(p) < FOUND && b.dist(q) < FOUND) || (a.dist(q) < FOUND && b.dist(p) < FOUND)
+                }
+                _ => [0.0, 1.0].iter().all(|&end| to(at(end), image) < FOUND),
+            });
             let shares: &[f64] = if is_whole { &[0.0, 1.0] } else { &[0.0, 0.3, 0.5, 1.0] };
             for &share in shares {
                 let away = apart(at(share));
