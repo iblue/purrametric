@@ -627,6 +627,54 @@ fn the_images_of_a_source_are_found_whoever_took_them_first() {
     assert_eq!(s.images_of(ids[1], Token::Projected, &b).count(), 1);
 }
 
+/// A circle of radius 3 about (20, 5) that touches the line `line`, in edits after the first one.
+fn touching(line: SketchRef) -> Vec<SketchEdit> {
+    vec![
+        SketchEdit::AddPoint {
+            position: Vec3::new(20.0, 5.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Circle(CircleEntity {
+                center: created(1, 0),
+                radius: 3.0,
+            }),
+            construction: false,
+        },
+        condition(G::Tangent {
+            curve_a: created(2, 0),
+            curve_b: line,
+        }),
+    ]
+}
+
+#[test]
+fn a_free_circle_goes_along_with_a_line_that_moves_past_its_centre() {
+    let (name, a, b, derived) = front();
+    let mut edits = vec![convert(EntityKind::Edge, &name, true, derived)];
+    edits.extend(touching(created(0, FIRST_YIELDED)));
+    let (s, c) = build(&edits);
+    let circle = |s: &Sketch| {
+        let geometry = s.named_geometry(s.entity_id(&c[2][0]).expect("the circle"));
+        let EntityGeometry::Circle(circle) = geometry else {
+            panic!("a circle")
+        };
+        (position(s, &circle.center).y, circle.radius)
+    };
+    let (center, radius) = circle(&s);
+    assert!((center - radius).abs() < SOLVED, "it touches the line from above");
+    for up in [2.0, 30.0, 500.0, -400.0] {
+        let moved = projected_line(&name, (&a, Vec3::Y * up), (&b, x(40.0) + Vec3::Y * up));
+        let now = s.with_derived(&[moved], &Nowhere).expect("the circle fits");
+        let (center, radius_now) = circle(&now);
+        assert!((center - up - radius_now).abs() < SOLVED, "still from above at {up}");
+        assert!(
+            radius_now > radius / 10.0,
+            "it does not shrink to nothing at {up}: {radius_now}"
+        );
+        assert!(now.regions().is_ok());
+    }
+}
+
 #[test]
 fn a_circle_seen_at_an_angle_keeps_its_centre_for_what_is_concentric_with_it() {
     let rim = edge(face(1), face(2));

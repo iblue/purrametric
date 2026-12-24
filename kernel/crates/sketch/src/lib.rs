@@ -63,6 +63,7 @@ mod end_relation;
 mod entity;
 mod error;
 mod fillet;
+mod followed;
 mod graph;
 mod history;
 mod id;

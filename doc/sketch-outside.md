@@ -1,6 +1,6 @@
 # Objects outside the sketch
 
-This document says what an open sketch takes from the objects before it (vertices, edges and faces of the model, curves and points of earlier sketches), how that stays when the model changes, and what the relation Pierce does for curves that pierce its plane. The splines of the sketch are in [sketch-spline.md](sketch-spline.md), the sketch on Faces that are not planar in [surface-sketch.md](surface-sketch.md).
+This document says what an open sketch takes from the objects before it (vertices, edges and faces of the model, curves and points of earlier sketches), how that stays when the model changes, and what the relation Pierce does for curves that pierce its plane. Which solution the sketch takes when it is solved again is in [sketch-solver.md](sketch-solver.md). The splines of the sketch are in [sketch-spline.md](sketch-spline.md), the sketch on Faces that are not planar in [surface-sketch.md](surface-sketch.md).
 
 ## Images in the plane
 

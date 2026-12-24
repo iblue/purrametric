@@ -24,6 +24,7 @@ use pm_trace::{Module, Span, Trace};
 use crate::analysis::{conflicts, worst};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
+use crate::followed::followed;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 use crate::system::System;
@@ -65,7 +66,8 @@ pub enum DragPull {
 
 /// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). The
 /// solution is the one closest to the stored state with what `drag` pulls at its target, weighted with
-/// [`DRAG_WEIGHT`].
+/// [`DRAG_WEIGHT`]. Without a drag, where the solver finds no such solution or one in which an entity of the user
+/// vanishes, the solution is followed from the stored state instead ([`followed`]).
 ///
 /// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
 /// resolution is still solved.
@@ -76,7 +78,8 @@ pub enum DragPull {
 /// some; otherwise [`SketchError::NotConverged`] with the constraint of the largest residual.
 ///
 /// # Cost
-/// Per step of Gauss-Newton one evaluation of the system per shrinking and O(m²·n + m³); for a failure with
+/// Per step of Gauss-Newton one evaluation of the system per shrinking and O(m²·n + m³); where the solution has to be
+/// followed, the cost of [`followed`] more; for a failure with
 /// [`Diagnosis::Conflicts`] one QR decomposition more.
 pub(crate) fn solve(
     sketch: &Sketch,
@@ -133,11 +136,15 @@ pub(crate) fn solve(
                 jacobian,
             });
         }
+        let target = match system.measures_lengths() {
+            true => SKETCH_METRIC_TARGET,
+            false => CONSTRAINT_TARGET,
+        };
         // Gauss-Newton accepts a step only if it makes the largest residual smaller, so the iterate it ends on is the
         // evaluation with the smallest largest residual, the first of equal ones. Keeping that evaluation gives the
         // state at which a failure is diagnosed.
         let mut best: Option<(f64, Vector, Matrix)> = None;
-        let result = GaussNewton::solve(
+        let mut result = GaussNewton::solve(
             |x| {
                 let (r, j) = system.evaluate(x);
                 let norm = r.max_abs();
@@ -153,16 +160,19 @@ pub(crate) fn solve(
                 }
                 (r, j)
             },
-            start,
+            start.clone(),
             &anchor,
             &weights,
-            if system.measures_lengths() {
-                SKETCH_METRIC_TARGET
-            } else {
-                CONSTRAINT_TARGET
-            },
+            target,
             CONSTRAINT_RESOLUTION,
         );
+        if drag.is_empty() {
+            let direct = result.as_ref().ok().map(|solution| &solution.x);
+            let bounds = (target, CONSTRAINT_RESOLUTION);
+            if let Some(followed) = followed(sketch, &system, &start, &weights, direct, bounds) {
+                result = Ok(followed);
+            }
+        }
         match result {
             Ok(solution) => Ok(Solved {
                 sketch: written(sketch, &system, &solution.x),
