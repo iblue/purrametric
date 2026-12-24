@@ -433,7 +433,7 @@ impl FaceImage {
             face.facing()
         };
         let found = base
-            .offset(self.distance * sign_of(facing), self.carry.region(face.uv_box()))
+            .offset(self.distance * facing.normal_sign(), self.carry.region(face.uv_box()))
             .ok()?;
         match compare_exact(
             found.deviation,
@@ -459,7 +459,7 @@ impl FaceImage {
         } else {
             face.facing()
         };
-        base.inverted_by(self.distance * sign_of(facing))
+        base.inverted_by(self.distance * facing.normal_sign())
     }
 
     /// Whether this image and `other` are one image: the same base surface, the same map, the same distance and both
@@ -794,7 +794,7 @@ impl FacePlan {
 
     /// The unit normal of the offset at `uv`, a place of it, on the side the image faces.
     fn normal(&self, uv: Vec2) -> Vec3 {
-        self.surface.normal(uv.x, uv.y) * sign_of(self.facing)
+        self.surface.normal(uv.x, uv.y) * self.facing.normal_sign()
     }
 
     /// The largest magnitude of a normal curvature of the offset at `uv`, a place of it
@@ -1168,22 +1168,9 @@ impl Plan {
     }
 }
 
-/// The sign of the normal of a face that faces its surface so, against that of the surface.
-fn sign_of(facing: Facing) -> f64 {
-    match facing {
-        Facing::Outward => 1.0,
-        Facing::Inward => -1.0,
-    }
-}
-
-/// The sign of the normal of a face against that of its surface.
-fn facing_sign(face: FaceRef<'_>) -> f64 {
-    sign_of(face.facing())
-}
-
 /// The normal of `face` at the place (u, v) of its surface, on the side the face faces.
 fn normal_at(face: FaceRef<'_>, uv: Vec2) -> Vec3 {
-    face.surface().normal(uv.x, uv.y) * facing_sign(face)
+    face.surface().normal(uv.x, uv.y) * face.facing().normal_sign()
 }
 
 /// The lanes of `edge` in the faces of the plan, in the order of the lanes of the edge.
@@ -1365,7 +1352,7 @@ impl Moving {
         let Surface::Plane(plane) = &supports[cap].surface else {
             return None;
         };
-        let normal = plane.frame().z() * sign_of(supports[cap].facing);
+        let normal = plane.frame().z() * supports[cap].facing.normal_sign();
         let contact = across[round].edge();
         let initial = (contact.middle() - plane.frame().origin()).dot(normal);
         if classify(initial, contact.tolerance() + across[cap].edge().tolerance()) != Comparison::Less {
@@ -1421,7 +1408,7 @@ impl Moving {
             regular_as_own: image.similar || (image.base.is_none() && image.carry.0.is_none()),
             carry: image.carry,
             distance: image.distance,
-            signed: image.distance * sign_of(facing),
+            signed: image.distance * facing.normal_sign(),
             facing,
             own,
             identity: image.is_identity(),
@@ -1554,7 +1541,7 @@ impl Moving {
     /// The unit normal of the base surface at the image of the place `uv` of the face, on the side the image faces.
     fn normal_of(&self, uv: Vec2) -> Vec3 {
         let at = self.carry.point(uv);
-        self.surface.normal(at.x, at.y) * sign_of(self.facing)
+        self.surface.normal(at.x, at.y) * self.facing.normal_sign()
     }
 
     /// The unit direction of the edge of `lane`, a lane of the face, as the image carries it at the place `t` of the
@@ -2648,7 +2635,7 @@ fn side_of_ring(lane: LaneRef<'_>, point: Vec3, tol: f64) -> Ordering {
         along: lane.direction() == Direction::Along,
         tol: edge.tolerance(),
     };
-    side_of(&[ring], face.surface(), facing_sign(face), point, tol)
+    side_of(&[ring], face.surface(), face.facing().normal_sign(), point, tol)
 }
 
 /// The reach of the face `face` around a gap: the image of its box in the parameter plane of its base surface, with
@@ -2880,7 +2867,7 @@ fn corner_point(
         }
         let miss = image_of(lanes[k])
             .miss(side, at_vertex(k))
-            .map(|miss| miss * facing_sign(other.face()));
+            .map(|miss| miss * other.face().facing().normal_sign());
         let before = miss.map_or(Comparison::Within, |miss| classify(miss, LINEAR_RESOLUTION));
         match shared.convexity(at_vertex(1 - k)) {
             Convexity::Concave(_) => before == Comparison::Less,
@@ -6307,7 +6294,7 @@ fn sides_kept(
     read: impl Fn(usize, usize) -> bool,
     whole: impl Fn(usize) -> bool,
 ) -> (bool, bool) {
-    let (sign, new_sign) = (facing_sign(face), sign_of(face_plan.facing));
+    let (sign, new_sign) = (face.facing().normal_sign(), face_plan.facing.normal_sign());
     let (mut kept, mut left) = (false, false);
     for i in 0..old.len() {
         for j in (0..old.len()).filter(|&j| j != i && read(i, j)) {
@@ -6363,7 +6350,7 @@ fn ring_pair(
     old: &[SideLane<'_>; 2],
     new: &[Option<SideLane<'_>>; 2],
 ) -> Option<(bool, [bool; 2])> {
-    let (sign, new_sign) = (facing_sign(face), sign_of(face_plan.facing));
+    let (sign, new_sign) = (face.facing().normal_sign(), face_plan.facing.normal_sign());
     let before = |own: usize| {
         let arc = &old[own];
         let side = side_of(
