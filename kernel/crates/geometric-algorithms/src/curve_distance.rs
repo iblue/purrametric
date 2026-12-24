@@ -1079,7 +1079,8 @@ impl PreparedCurve {
                 || compare_exact(
                     distances[j],
                     distances[j + 1],
-                    "distances at start values, whose local minima choose the starts of Newton; a tie starts the later one",
+                    "distances at start values, whose local minima choose the starts of Newton; a tie starts the later \
+                     one",
                 ) == Ordering::Less;
             let into = match j {
                 0 => inwards[0],
