@@ -558,8 +558,8 @@ fn a_rim_ends_above_its_vertex_and_a_new_edge_in_the_plane_across_the_old_one() 
     assert_eq!(world.deep_check(Some(skin.body)), vec![]);
 }
 
-/// Two faces along a fold at x = 10, z = 0 from y = 0 to 10, facing +z and +x: the ground from (0,0) and (10,0) up to the
-/// fold, from its end (10,10) along `rim` to (0,14) and back, and the wall upright below the fold down to z = −8.
+/// Two faces along a fold at x = 10, z = 0 from y = 0 to 10, facing +z and +x: the ground from (0,0) and (10,0) up to
+/// the fold, from its end (10,10) along `rim` to (0,14) and back, and the wall upright below the fold down to z = −8.
 pub(crate) fn fold_with_rim(world: &mut World, rim: Vec<crate::ProfileSegment>) -> BodyId {
     let corner = |x: f64, y: f64| Vec3::new(x, y, 0.0);
     let mut segments = vec![
@@ -728,12 +728,12 @@ fn the_strips_beyond_two_edges_of_a_face_that_looks_inwards_are_refused_at_their
 #[test]
 fn a_sheet_ends_where_the_normals_at_its_rim_end() {
     // The wall ends in the plane y = 10 across the fold, the ground goes on beyond it: along a slanted rim, along the
-    // arc of a rounded corner that is tangent to the fold, along a rim that turns back at the fold, in the plane itself,
-    // or along one that turns back less, with a wedge between it and the plane. By 1 inwards the offset of the ground is
-    // cut by that of the wall in a strip of 1 × 10 along the fold, not beyond it: a free edge in the plane y = 10 leads
-    // from the end of the new fold to the image of the vertex. By 1 outwards both offsets run on to the new fold, 10
-    // long, and the strip is added. There the same free edge bounds the ground; where the rim turns back it runs on up
-    // to the new fold instead.
+    // arc of a rounded corner that is tangent to the fold, along a rim that turns back at the fold, in the plane
+    // itself, or along one that turns back less, with a wedge between it and the plane. By 1 inwards the offset of the
+    // ground is cut by that of the wall in a strip of 1 × 10 along the fold, not beyond it: a free edge in the plane y
+    // = 10 leads from the end of the new fold to the image of the vertex. By 1 outwards both offsets run on to the new
+    // fold, 10 long, and the strip is added. There the same free edge bounds the ground; where the rim turns back it
+    // runs on up to the new fold instead.
     let corner = |x: f64, y: f64| Vec3::new(x, y, 0.0);
     let slanted = vec![segment(corner(10.0, 10.0), corner(0.0, 14.0), 4)];
     let about = Frame::new(corner(6.0, 10.0), Vec3::Z, Vec3::X).expect("not parallel");
@@ -789,8 +789,8 @@ fn a_sheet_ends_where_the_normals_at_its_rim_end() {
     }
 }
 
-/// The fold of [`fold_with_rim`] with the slanted rim from its end (10, 10) to (0, 14), its ground divided by a straight
-/// edge from there to (0, `to`): two faces of one plane, the first of the fold.
+/// The fold of [`fold_with_rim`] with the slanted rim from its end (10, 10) to (0, 14), its ground divided by a
+/// straight edge from there to (0, `to`): two faces of one plane, the first of the fold.
 pub(crate) fn fold_with_a_divided_ground(world: &mut World, to: f64) -> BodyId {
     let [end, far, divided] = [(10.0, 10.0), (0.0, 14.0), (0.0, to)].map(|(x, y)| Vec3::new(x, y, 0.0));
     let ground = vec![Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), end, divided];
@@ -1710,8 +1710,8 @@ fn a_step_askew_to_the_edges_beside_it_ends_in_a_ruling_and_their_mitre_stands_b
     }
 }
 
-/// The slab over 0 ≤ x ≤ 20 between z = 26 and z = 30 with the walls y = 10 and y = `lean` (z − 30), whose top is divided
-/// along the arc x = 8 + 4 √(1 − (y/10 − 0.5)²) of an ellipse from y = 0 to y = 10.
+/// The slab over 0 ≤ x ≤ 20 between z = 26 and z = 30 with the walls y = 10 and y = `lean` (z − 30), whose top is
+/// divided along the arc x = 8 + 4 √(1 − (y/10 − 0.5)²) of an ellipse from y = 0 to y = 10.
 fn slab_with_a_top_divided_along_an_arc(world: &mut World, lean: f64) -> BodyId {
     let at = |x: f64, far: bool, z: f64| Vec3::new(x, if far { 10.0 } else { lean * (z - 30.0) }, z);
     let ring = |x: f64| {

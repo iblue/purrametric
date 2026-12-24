@@ -305,8 +305,8 @@ pub(crate) fn on_side(surface: &Surface, curve: &Curve, (t0, t1): (f64, f64), cl
 }
 
 /// The straight way in the parameter plane of `surface` from `from` to `to` over `range` of `curve`, and how far the
-/// curve lies from it; none where it leaves the curve by more than `tol`, and between two places that are one, as at the
-/// ends of a closed curve.
+/// curve lies from it; none where it leaves the curve by more than `tol`, and between two places that are one, as at
+/// the ends of a closed curve.
 ///
 /// # Cost
 /// The measure of one line.

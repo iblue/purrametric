@@ -30,8 +30,8 @@ pub struct SetImage {
     /// The image, of the kind of the surface, with its parameters.
     pub surface: Surface,
     /// The motion that carries the surface to the image: rigid for a kind with a frame of its own (a plane, a cylinder,
-    /// a cone, a sphere, a torus), for an extrusion the similarity without its slide along the direction, the similarity
-    /// itself for every other kind.
+    /// a cone, a sphere, a torus), for an extrusion the similarity without its slide along the direction, the
+    /// similarity itself for every other kind.
     pub motion: Transform,
     /// The largest change of a radius of the surface, in mm, at least 0: how far a point of the surface under `motion`
     /// lies from the image, at most.
@@ -104,8 +104,9 @@ impl Surface {
     ///
     /// # Returns
     /// The image with the motion that carries the surface and the growth of the radii ([`SetImage`]). None where `by`
-    /// scales and the parameter of the section of an extrusion, or a parameter of a kind outside the table, is a length,
-    /// so that the image has other parameters, and where the image is no surface of a kind ([`SurfaceEval::similar`]).
+    /// scales and the parameter of the section of an extrusion, or a parameter of a kind outside the table, is a
+    /// length, so that the image has other parameters, and where the image is no surface of a kind
+    /// ([`SurfaceEval::similar`]).
     ///
     /// # Preconditions
     /// `by` is no reflection; `at` lies in the domain of the surface.
@@ -198,7 +199,8 @@ impl Surface {
                 let slide = (by.apply_point(about) - about).dot(direction);
                 let motion = by.then(&Transform::from_translation(-direction * slide));
                 // The parameter along the direction is a length and stays, where `by` multiplies the way from the
-                // section to the place: the section moves by the difference, and the place lies where `motion` takes it.
+                // section to the place: the section moves by the difference, and the place lies where `motion` takes
+                // it.
                 let ahead = Transform::from_translation(direction * ((factor - 1.0) * at.y));
                 let section = extrusion.profile().similar(&motion.then(&ahead))?;
                 SetImage {

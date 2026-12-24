@@ -38,8 +38,8 @@ impl Line2 {
         Line2 { origin, direction }
     }
 
-    /// The line that is at `from` at the start of the range `(t0, t1)` and has gone by `way` at its end: the curve in the
-    /// parameter plane of an edge that runs evenly between two places there.
+    /// The line that is at `from` at the start of the range `(t0, t1)` and has gone by `way` at its end: the curve in
+    /// the parameter plane of an edge that runs evenly between two places there.
     ///
     /// # Returns
     /// None where it does not move: `way` is zero, as between the ends of a closed curve, or its part per unit of the

@@ -50,9 +50,9 @@
 //! that has ended. A face **stops** in the plane across the edge where its boundary edge is flat beside the edge and
 //! its image ends at the tip before its own end. It **goes on** beyond the plane where the line in the plane from the
 //! image of the vertex on it to the tip lies above it. Where that line runs along the image of its other edge at the
-//! vertex, and the face across that edge has the same normal there (a wall that goes on in a round beyond the end of the
-//! edge), the wall over the first face that ends ends beside both: this one ends at the tip, and the face across goes on
-//! in its place, cut by the plane up to the edge the two share, whose image begins at the tip.
+//! vertex, and the face across that edge has the same normal there (a wall that goes on in a round beyond the end of
+//! the edge), the wall over the first face that ends ends beside both: this one ends at the tip, and the face across
+//! goes on in its place, cut by the plane up to the edge the two share, whose image begins at the tip.
 //!
 //! | The two faces of the edge | Their ends |
 //! |---|---|
@@ -209,9 +209,9 @@ struct FlatEnd {
 ///
 /// Invariant: an image of the vertex per corner of the fan and a joint per two corners that follow each other, in the
 /// order of the fan. An edge whose faces cut into each other lies at an end of the fan, where its face stops, and its
-/// other face stops, goes on, or hands on to the next ([`Joint::InPlane`]). At the end of a step the fan begins with the
-/// lane of the step that arrives at the vertex and ends with the one that leaves it, and has exactly two tips, of the
-/// two edges of one face, in one plane. Established by [`rim_ends`] and [`step_ends`].
+/// other face stops, goes on, or hands on to the next ([`Joint::InPlane`]). At the end of a step the fan begins with
+/// the lane of the step that arrives at the vertex and ends with the one that leaves it, and has exactly two tips, of
+/// the two edges of one face, in one plane. Established by [`rim_ends`] and [`step_ends`].
 pub(super) struct FanEnds<'w> {
     corners: Vec<Corner<'w>>,
     images: Vec<Vec3>,

@@ -693,8 +693,8 @@ fn a_face_that_goes_on_beyond_its_neighbour_is_cut_in_the_plane_across_their_edg
 
 #[test]
 fn a_wall_goes_on_beyond_a_smooth_edge_in_the_plane_across_the_fold() {
-    // The ground goes on beyond the plane y = 10 across an edge in that plane, as one face more in its own plane or in a
-    // quarter of a cylinder of radius 3 downwards: the wall is the same as over an undivided ground, and beside the
+    // The ground goes on beyond the plane y = 10 across an edge in that plane, as one face more in its own plane or in
+    // a quarter of a cylinder of radius 3 downwards: the wall is the same as over an undivided ground, and beside the
     // round a quarter of a ring from 2 to 3 behind, from 3 to 4 in front. The fold in front takes a bar of 1 × 1 × 10
     // more, the one behind holds one twice.
     for (front, behind) in [(0.0, 1.0), (1.0, 0.0), (1.0, 1.0)] {
@@ -724,8 +724,8 @@ fn a_wall_goes_on_beyond_a_smooth_edge_in_the_plane_across_the_fold() {
 }
 
 /// The fold of [`fold_whose_rims_part`] with a round of the radius 2 between its faces, a quarter of a cylinder about
-/// the line x = 8, z = −2 from y = 0 to 10: the ground (0,0) (8,0) (8,10) (0,10 + `ground`) of the area 80 + 4 `ground`,
-/// and upright (10,0,−2) (10,0,−8) (10,10 + `wall`,−8) (10,10,−2) of the area 60 + 3 `wall`.
+/// the line x = 8, z = −2 from y = 0 to 10: the ground (0,0) (8,0) (8,10) (0,10 + `ground`) of the area 80 + 4
+/// `ground`, and upright (10,0,−2) (10,0,−8) (10,10 + `wall`,−8) (10,10,−2) of the area 60 + 3 `wall`.
 fn round_whose_rims_part(world: &mut World, ground: f64, wall: f64) -> BodyId {
     let level = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let upright = Frame::new(Vec3::new(10.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
@@ -755,8 +755,9 @@ fn round_whose_rims_part(world: &mut World, ground: f64, wall: f64) -> BodyId {
 fn a_rim_that_bends_over_the_mitre_farther_on_is_refused_with_the_two_sides_that_cut() {
     // The wall over the fold ends at (10, 10, 0) in the plane y = 10, in the square from there to (11, 10, 1). The rim
     // of the ground leaves that corner away from the wall. Where it comes back to y = 10 at x = 11.5, the wall is the
-    // ground, 1 thick, the wall below the fold and the square prism along the fold, whose end in y = 10 is one Face with
-    // the side over the rim of the wall below the fold; at x = 10.8 the side over the rim of the ground cuts the square.
+    // ground, 1 thick, the wall below the fold and the square prism along the fold, whose end in y = 10 is one Face
+    // with the side over the rim of the wall below the fold; at x = 10.8 the side over the rim of the ground cuts the
+    // square.
     let mut world = World::new();
     let fold = fold_with_rim(&mut world, bent_back_at(11.5));
     let given = area(&world, fold);

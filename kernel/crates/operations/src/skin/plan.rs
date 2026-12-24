@@ -176,8 +176,8 @@ impl EdgePlan {
         let (lo, hi) = if self.reversed { (ends.1, ends.0) } else { ends };
         // On a branch that closes while the edge does not, the edge runs less than one turn. The turns of its ends are
         // those in which the old edge reaches them from the known point it was followed from ([`EdgePlan::in_turn`]);
-        // where the new edge no longer runs through that point (it keeps a short part of the old one, beside the point),
-        // its ends lie whole turns too far apart, and its end is taken back by those turns.
+        // where the new edge no longer runs through that point (it keeps a short part of the old one, beside the
+        // point), its ends lie whole turns too far apart, and its end is taken back by those turns.
         let hi = match (self.span, self.around) {
             (Some((t0, t1)), Some(_)) if compare_parameters(lo, hi) == Comparison::Less => {
                 let period = t1 - t0;

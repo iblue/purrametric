@@ -750,8 +750,8 @@ mod tests {
 
     #[test]
     fn an_image_that_runs_on_takes_how_far_a_curve_fitted_over_its_edge_leaves_that_edge() {
-        // An edge of the top of a block. Its curve on the top holds over the edge and bends away beyond its end, by 1 at 5
-        // from there, as one fitted over the edge may.
+        // An edge of the top of a block. Its curve on the top holds over the edge and bends away beyond its end, by 1
+        // at 5 from there, as one fitted over the edge may.
         let mut world = World::new();
         let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
         let (id, top, [t0, t1], line, beside) = {

@@ -500,9 +500,9 @@ struct SidePlan {
 }
 
 impl SidePlan {
-    /// Close the two images with the links from back to front, in the order
-    /// the original Lane meets their Vertices. The back skin is reversed. `images` are the Edges of the image in front
-    /// and of the one behind, of a divided one its pieces in the order of its curve. `edge_of` gives the Edge of a link.
+    /// Close the two images with the links from back to front, in the order the original Lane meets their Vertices. The
+    /// back skin is reversed. `images` are the Edges of the image in front and of the one behind, of a divided one its
+    /// pieces in the order of its curve. `edge_of` gives the Edge of a link.
     fn build(
         self,
         world: &mut World,
