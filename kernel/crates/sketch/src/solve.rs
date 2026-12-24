@@ -124,6 +124,8 @@ pub(crate) fn solve(
     drag: &[DragPull],
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
+    // No start brings a copy back, and none of them has a system with a copy that is lost.
+    sketch.refuse_lost_copies()?;
     let turned_over_in = |sketch: &Sketch| TurnedOver {
         moved: match drag {
             [] => sketch.hinges(before, Among::Moved),
@@ -323,7 +325,6 @@ fn solve_with_signs(
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
     Trace::span(Span::SketchSolve, Module::Sketch, || {
-        sketch.refuse_lost_copies()?;
         let pulled: Vec<SketchPointId> = drag
             .iter()
             .filter_map(|pull| match pull {

@@ -18,7 +18,7 @@ use crate::place::{FacesLaidFlat, PointPlace, SurfacePlace};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::snap_points::{SnapKind, snap_points};
 use crate::system::System;
-use crate::test_support::{Mantle, sketch_name};
+use crate::test_support::{Mantle, Nowhere, sketch_name};
 
 /// The tolerance of the positions the tests compare: the residual a solve may leave.
 const NEAR: f64 = CONSTRAINT_RESOLUTION;
@@ -476,9 +476,12 @@ fn copies_of_what_a_derivation_took_come_back_from_the_content() {
     );
 }
 
-/// Faces laid flat that do not go around: the flat is the parameter plane of one Face.
+/// Faces laid flat that do not go around: the flat is the parameter plane of one Face, or, `mirrored`, that plane
+/// seen from below.
 #[derive(Debug)]
-struct Strip;
+struct Strip {
+    mirrored: bool,
+}
 
 impl FacesLaidFlat for Strip {
     fn turns(&self) -> Turns {
@@ -496,7 +499,11 @@ impl FacesLaidFlat for Strip {
     }
 
     fn point_at(&self, place: &SurfacePlace) -> Option<Vec2> {
-        Some(place.parameters.uv)
+        let uv = place.parameters.uv;
+        Some(match self.mirrored {
+            true => Vec2::new(-uv.x, uv.y),
+            false => uv,
+        })
     }
 
     fn metric(&self) -> Option<Arc<dyn PlaneMetric>> {
@@ -504,21 +511,49 @@ impl FacesLaidFlat for Strip {
     }
 }
 
+/// The names of the copies on other turns, as [`SketchError::Lost`] lists them.
+fn names_of_copies(sketch: &Sketch) -> Vec<Name> {
+    let points = sketch.points().filter(|(_, p)| p.copy.is_some());
+    let entities = sketch.entities().filter(|(_, e)| e.copy.is_some());
+    let mut names: Vec<Name> = points
+        .map(|(_, p)| p.name.clone())
+        .chain(entities.map(|(_, e)| e.name.clone()))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn copies_are_lost_as_well_where_the_new_faces_turn_a_corner_over() {
+    let (sketch, ..) = tangent_on_the_next_turn();
+    let mut corner = crate::test_support::line_edits(0, 1.0, 3.0, 3.0, 3.0);
+    corner.push(SketchEdit::AddPoint {
+        position: Vec3::new(3.0, 4.0, 0.0),
+    });
+    corner.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(1),
+            end: created(3),
+        }),
+        construction: false,
+    });
+    corner.push(crate::test_support::condition(GeometricConstraint::Perpendicular {
+        line_a: created(2),
+        line_b: created(4),
+    }));
+    let (sketch, _) = sketch.edit(&corner).expect("a corner beside the tangency");
+    // Seen from below the corner runs the other way round, so the solve looks for another start.
+    let laid = sketch.laid_on(Frame::WORLD, Arc::new(Strip { mirrored: true }));
+    let boundary = [Derived::in_space(SketchSpace::Planar)];
+    let solved = laid.with_derived_after(&sketch, &boundary, &Nowhere);
+    assert_eq!(solved.map(|_| ()), Err(SketchError::Lost(names_of_copies(&laid))));
+}
+
 #[test]
 fn on_faces_that_no_longer_go_around_the_copies_are_lost() {
     let (sketch, _, _, _) = tangent_on_the_next_turn();
-    let laid = sketch.laid_on(Frame::WORLD, Arc::new(Strip));
-    let mut lost: Vec<Name> = laid
-        .points()
-        .filter(|(_, p)| p.copy.is_some())
-        .map(|(_, p)| p.name.clone())
-        .chain(
-            laid.entities()
-                .filter(|(_, e)| e.copy.is_some())
-                .map(|(_, e)| e.name.clone()),
-        )
-        .collect();
-    lost.sort();
+    let laid = sketch.laid_on(Frame::WORLD, Arc::new(Strip { mirrored: false }));
+    let lost = names_of_copies(&laid);
     assert_eq!(laid.solve().map(|_| ()), Err(SketchError::Lost(lost.clone())));
     // Cutting an end off that has a relation asks the system what the relation says, which is refused the same way.
     let mut cut = crate::test_support::line_edits(0, 0.0, -5.0, 4.0, -5.0);
@@ -845,7 +880,7 @@ fn a_line_is_cut_where_the_copy_of_another_crosses_it_on_another_turn() {
     );
     assert!((meets[0].position.xy() - Vec2::new(1.0, 0.0)).length() < NEAR);
     // On Faces that do not go around they do not meet.
-    let (strip, names) = lines_on(Arc::new(Strip), &lines);
+    let (strip, names) = lines_on(Arc::new(Strip { mirrored: false }), &lines);
     assert!(
         strip
             .curve_intersections(&names[0], &names[1])
