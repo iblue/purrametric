@@ -991,12 +991,12 @@ impl GaussNewton {
     ///    until the last changes less than `target`, as the damping keeps back a share of the part they hold, which
     ///    would lead off the solutions), followed by restoring as long as it makes progress: each step shrunk at most
     ///    [`GN_SLIDE_SHRINKS`] times, and those after the first [`GN_PART_STEPS`] each leaving at most
-    ///    [`GN_SLIDE_FALL`] of the largest residual. A slide is kept if the restored point is solved at least as well (below `target`,
-    ///    or not worse than before) and brings it closer to `anchor` by at least [`GN_SLIDE_RATIO`] of what the slide
-    ///    would on flat solutions; otherwise it is shrunk by [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`] times. The first
-    ///    slide is tried whole, every further one at twice the share of t that was kept last, at most whole: how far
-    ///    the solutions are flat changes little from one slide to the next. Stops when the largest entry of what is
-    ///    tried of t is below `target`, after [`GN_MAX_STEPS`] slides, or when no slide is kept.
+    ///    [`GN_SLIDE_FALL`] of the largest residual. A slide is kept if the restored point is solved at least as well
+    ///    (below `target`, or not worse than before) and brings it closer to `anchor` by at least [`GN_SLIDE_RATIO`] of
+    ///    what the slide would on flat solutions; otherwise it is shrunk by [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`]
+    ///    times. The first slide is tried whole, every further one at twice the share of t that was kept last, at most
+    ///    whole: how far the solutions are flat changes little from one slide to the next. Stops when the largest entry
+    ///    of what is tried of t is below `target`, after [`GN_MAX_STEPS`] slides, or when no slide is kept.
     ///
     /// The minimal norm of every single step does not make the solution the closest one, which the slides add. The
     /// first steps linearize the equations far from the solution, and the part of their move that the equations leave

@@ -199,8 +199,8 @@ enum Again {
 }
 
 impl Again {
-    /// Every one, in the order they are tried. The corners come last: what hangs on a curve turns along with the corners
-    /// in it, and a corner still turned over after that is cut anew where the turned solution has it.
+    /// Every one, in the order they are tried. The corners come last: what hangs on a curve turns along with the
+    /// corners in it, and a corner still turned over after that is cut anew where the turned solution has it.
     const ALL: [Again; 6] = {
         let [on_the_model, along, gave_way, turned_more] = Turning::ALL;
         [
