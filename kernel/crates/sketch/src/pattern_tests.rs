@@ -1436,6 +1436,57 @@ fn the_corner_of_a_seed_at_a_point_of_an_instance_follows_what_it_repeats_when_i
 }
 
 #[test]
+fn what_a_cut_corner_repeats_stays_when_only_an_instance_ended_there() {
+    // Once around in two: the seed ends at the image of a point, and its instance at the point itself, on which nothing
+    // else stands. Another line makes the image a corner.
+    let mut s = empty();
+    let center = s.origin();
+    let [from, other, free, aside] =
+        [(-6.0, 9.0), (12.0, -2.0), (-11.0, 3.0), (-20.0, 14.0)].map(|(x, y)| point(&mut s, x, y));
+    let [along, back] = [line(&mut s, from, free), line(&mut s, free, other)];
+    let layout = about(&s, center, 2, None);
+    let (s, id) = repeated(&s, &[along, back], layout);
+    let across = instance(&s, back, (2, 1)).expect("the second");
+    let image = s.entity(across).geometry.line().end;
+    let mut joined = edited(
+        &s,
+        SketchEdit::MergePoints {
+            keep: named(&s.point(image).name),
+            remove: named(&s.point(free).name),
+        },
+    );
+    let beside = line(&mut joined, image, aside);
+    let alone = edited(
+        &joined,
+        SketchEdit::RemoveEntity {
+            entity: named(&joined.entity(back).name),
+        },
+    );
+    let second = instance(&alone, along, (2, 1)).expect("the second");
+    assert_eq!(alone.entity(along).geometry.line().end, image);
+    assert_eq!(alone.entity(second).geometry.line().end, other);
+    let cut = edited(&alone, uneven_chamfer(&alone, image, along));
+    // The chamfer leaves the seed and the instance ends of their own; the corner still repeats the point.
+    assert!(cut.has_point(image) && cut.has_point(other));
+    assert_ne!(cut.entity(second).geometry.line().end, other);
+    assert_eq!(freedom(&cut), freedom(&alone));
+    assert!(at(&cut, image).coincides(at(&alone, image), SOLVED));
+    assert_eq!(read_again(&cut).content(), cut.content());
+    let dragged = cut
+        .drag(&cut.point(aside).name, Vec3::new(-24.0, 10.0, 0.0))
+        .expect("it is free");
+    assert!((at(&dragged, image) + at(&dragged, other)).coincides(at(&dragged, center) * 2.0, SOLVED));
+    // Without the pattern the corner is the user's, and what only it repeated goes.
+    let name = cut.pattern(id).name.clone();
+    let ended = edited(&cut, SketchEdit::RemovePattern { pattern: named(&name) });
+    assert!(!ended.has_point(image) && !ended.has_point(other));
+    assert_eq!(freedom(&ended), freedom(&cut));
+    for entity in [along, beside] {
+        assert!(ended.has_entity(entity));
+    }
+}
+
+#[test]
 fn what_hangs_on_a_line_of_an_instance_of_an_instance_stays_when_that_becomes_the_users() {
     let mut s = empty();
     let [far, corner, up, beside] = [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0), (1.0, 60.0)].map(|(x, y)| point(&mut s, x, y));

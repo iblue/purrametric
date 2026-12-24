@@ -21,6 +21,9 @@
 //! 5. What is left over goes with the relations on it. A point on which an entity of the user ends, which is the sharp
 //!    corner of a fillet or a chamfer, or which something else than a relation uses, becomes a point of the user where
 //!    it is, with a new name.
+//! 6. A point of the user on which nothing but entities of instances stood, e.g. the end of a step that is gone, goes
+//!    with them, unless a point of an instance that stays repeats it: a seed can end on the image of an end of one of
+//!    its own instances, and where that corner is cut, the seed and the instance leave both.
 //!
 //! A pattern whose step, centre or seed would follow from its own instances is refused: it would be placed by itself.
 
@@ -203,23 +206,33 @@ impl Sketch {
     /// O(points + entities) per pattern and O(log) per point of an instance; O(constraints) per seed more where
     /// something goes. Nothing in a sketch without patterns.
     pub(crate) fn settle_patterns(&mut self) -> Result<bool, SketchError> {
-        let mut changed =
-            self.remove_instances(|sketch, pattern| sketch.patterns_arena().try_get(pattern).is_none())?;
+        let mut left = BTreeSet::new();
+        let mut changed = self.remove_instances(
+            |sketch, pattern| sketch.patterns_arena().try_get(pattern).is_none(),
+            &mut left,
+        );
         let ids: Vec<PatternId> = self.patterns().map(|(id, _)| id).collect();
         let mut kept = Vec::new();
         for id in ids {
-            changed |= self.settle_pattern(id, &mut kept)?;
+            changed |= self.settle_pattern(id, &mut kept, &mut left)?;
         }
-        changed |= self.remove_unused_images(kept);
+        changed |= self.remove_unused_images(kept, &mut left);
+        self.remove_left_points(left);
         Ok(changed)
     }
 
     /// Settles one pattern, the ones before it settled already. Appends the points of its instances to `kept` that stay
-    /// only as long as something uses them: those of an entity taken over and those cut off the seeds.
+    /// only as long as something uses them: those of an entity taken over and those cut off the seeds. Adds the points
+    /// its instances need no more to `left`.
     ///
     /// # Errors
     /// Those of [`Sketch::settle_patterns`].
-    fn settle_pattern(&mut self, id: PatternId, kept: &mut Vec<SketchPointId>) -> Result<bool, SketchError> {
+    fn settle_pattern(
+        &mut self,
+        id: PatternId,
+        kept: &mut Vec<SketchPointId>,
+        left: &mut BTreeSet<SketchPointId>,
+    ) -> Result<bool, SketchError> {
         let mut pattern = self.pattern(id).clone();
         pattern.seeds.retain(|&seed| self.has_entity(seed));
         pattern.taken.retain(|(seed, _)| pattern.seeds.contains(seed));
@@ -229,7 +242,7 @@ impl Sketch {
         };
         if pattern.seeds.is_empty() || !center || !pattern.layout.steps().all(|&step| self.has_entity(step)) {
             self.remove_pattern(id);
-            self.remove_instances(|_, pattern| pattern == id)?;
+            self.remove_instances(|_, pattern| pattern == id, left);
             return Ok(true);
         }
         let lost = pattern != *self.pattern(id);
@@ -276,12 +289,13 @@ impl Sketch {
                 }
                 let geometry = geometry.map(|&p| images.image(self, p, steps));
                 wanted.extend(geometry.points());
-                changed |= self.settle_entity(id, seed, steps, geometry, entities.remove(&(seed, steps)))?;
+                let existing = entities.remove(&(seed, steps));
+                changed |= self.settle_entity(id, (seed, steps), geometry, existing, left)?;
             }
         }
         changed |= images.points.len() != had;
         // What was not asked for is left over.
-        let left: BTreeSet<EntityId> = entities.into_values().collect();
+        let left_over: BTreeSet<EntityId> = entities.into_values().collect();
         let taken = !pattern.taken.is_empty();
         let mut points = images.points;
         points.retain(|_, image| !wanted.contains(image));
@@ -308,8 +322,8 @@ impl Sketch {
                 !stays
             });
         }
-        if !left.is_empty() || !points.is_empty() {
-            self.remove_left_over(&left, points.into_values().collect());
+        if !left_over.is_empty() || !points.is_empty() {
+            self.remove_left_over(&left_over, points.into_values().collect(), left);
             changed = true;
         }
         Ok(changed)
@@ -332,11 +346,12 @@ impl Sketch {
     }
 
     /// Removes those of `candidates`, points of instances in the order of their patterns, that nothing uses: no entity,
-    /// no relation and no image of them in a later pattern that stays itself. True if one went.
+    /// no relation and no image of them in a later pattern that stays itself. Adds what they repeat to `left`. True if
+    /// one went.
     ///
     /// # Cost
     /// O(points + entities + constraints), nothing without candidates.
-    fn remove_unused_images(&mut self, candidates: Vec<SketchPointId>) -> bool {
+    fn remove_unused_images(&mut self, candidates: Vec<SketchPointId>, left: &mut BTreeSet<SketchPointId>) -> bool {
         if candidates.is_empty() {
             return false;
         }
@@ -359,6 +374,7 @@ impl Sketch {
             if !used {
                 changed = true;
                 self.remove_point(point);
+                left.insert(instance.of);
                 *images.get_mut(&instance.of).expect("the image was counted") -= 1;
             }
         }
@@ -387,14 +403,15 @@ impl Sketch {
         Ok(id)
     }
 
-    /// Makes or updates one entity of an instance: `geometry` in place of what `existing` stands on.
+    /// Makes or updates the entity that repeats a seed some steps on: `geometry` in place of what `existing` stands on.
+    /// Adds the points it stood on to `left`.
     fn settle_entity(
         &mut self,
         pattern: PatternId,
-        seed: EntityId,
-        steps: Steps,
+        (seed, steps): (EntityId, Steps),
         geometry: EntityGeometry<SketchPointId>,
         existing: Option<EntityId>,
+        left: &mut BTreeSet<SketchPointId>,
     ) -> Result<bool, SketchError> {
         let Some(existing) = existing else {
             self.make_instance_entity(pattern, seed, steps, geometry)?;
@@ -414,25 +431,31 @@ impl Sketch {
             self.check_constraint(&self.constraint(c).constraint)?;
         }
         if moved {
-            self.leave(stood_on);
+            left.extend(stood_on);
         }
         Ok(moved)
     }
 
-    /// Removes those of `points`, on which an entity of an instance stood, that nothing uses any more and that are none
-    /// of an instance themselves: the end of a step that is gone.
-    fn leave(&mut self, points: impl IntoIterator<Item = SketchPointId>) {
-        let mut own: Vec<SketchPointId> = points
+    /// Removes those of `points`, which instances needed, that nothing uses any more, that no point of an instance
+    /// repeats and that are none of an instance themselves. Called once every pattern is settled: until then a point of
+    /// an instance that repeats one of them may still go.
+    ///
+    /// # Cost
+    /// O(points of `points` · (entities + constraints + points)).
+    fn remove_left_points(&mut self, points: BTreeSet<SketchPointId>) {
+        let own: Vec<SketchPointId> = points
             .into_iter()
-            .filter(|&p| self.has_point(p) && self.point(p).instance.is_none())
+            .filter(|&p| self.has_point(p) && self.point(p).instance.is_none() && !self.is_repeated_point(p))
             .collect();
-        own.sort_unstable();
-        own.dedup();
         self.remove_unused(&own);
     }
 
-    /// Removes every instance of the patterns `gone` picks.
-    fn remove_instances(&mut self, gone: impl Fn(&Sketch, PatternId) -> bool) -> Result<bool, SketchError> {
+    /// Removes every instance of the patterns `gone` picks. Adds what they needed to `left`. True if there was one.
+    fn remove_instances(
+        &mut self,
+        gone: impl Fn(&Sketch, PatternId) -> bool,
+        left: &mut BTreeSet<SketchPointId>,
+    ) -> bool {
         let of_gone = |pattern: Option<PatternId>| pattern.is_some_and(|p| gone(self, p));
         let entities: BTreeSet<EntityId> = self
             .entities()
@@ -445,23 +468,27 @@ impl Sketch {
             .map(|(id, _)| id)
             .collect();
         if entities.is_empty() && points.is_empty() {
-            return Ok(false);
+            return false;
         }
-        self.remove_left_over(&entities, points);
-        Ok(true)
+        self.remove_left_over(&entities, points, left);
+        true
     }
 
-    /// Removes the entities `left` of instances with the relations on them, and their copies on other turns; then each
-    /// of `points` with the relations on it, or makes it a point of the user where something else than a relation uses
-    /// it; then what the entities stood on beside the points of instances.
+    /// Removes `entities` of instances with the relations on them, and their copies on other turns; then each of
+    /// `points` with the relations on it, or makes it a point of the user where something else than a relation uses it.
+    /// Adds what the entities stood on and what the points repeated to `left`.
     ///
     /// # Cost
     /// O(points + entities + constraints), and O(log) per object that goes.
-    fn remove_left_over(&mut self, left: &BTreeSet<EntityId>, points: Vec<SketchPointId>) {
+    fn remove_left_over(
+        &mut self,
+        entities: &BTreeSet<EntityId>,
+        points: Vec<SketchPointId>,
+        left: &mut BTreeSet<SketchPointId>,
+    ) {
         let uses = Uses::of(self);
-        let mut stood_on: BTreeSet<SketchPointId> = BTreeSet::new();
-        for &entity in left {
-            stood_on.extend(self.entity(entity).geometry.points());
+        for &entity in entities {
+            left.extend(self.entity(entity).geometry.points());
             for &copy in uses.copies.get(&entity).into_iter().flatten() {
                 self.delete_entity(copy);
             }
@@ -474,10 +501,11 @@ impl Sketch {
             self.remove_entity_only(entity);
         }
         // The entities that are left say what the points still end.
-        let uses = if left.is_empty() { uses } else { Uses::of(self) };
+        let uses = if entities.is_empty() { uses } else { Uses::of(self) };
         let mut gone: BTreeSet<ConstraintId> = BTreeSet::new();
         let mut freed = Vec::new();
         for point in points {
+            left.extend(self.point(point).instance.map(|i| i.of));
             if uses.ends.contains(&point) {
                 freed.push(point);
             } else {
@@ -490,7 +518,6 @@ impl Sketch {
                 self.delete_constraint(c);
             }
         }
-        self.leave(stood_on);
         for point in freed {
             self.free_point(point);
         }
