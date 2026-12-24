@@ -188,6 +188,35 @@ impl Plane {
         }
     }
 
+    /// Which way the polygon `corners`, whose corners lie in the plane, runs around its normal: `Greater`
+    /// counterclockwise, `Less` clockwise, and `Within` where it encloses no area that stands out of corners that may lie
+    /// off by `tol`: an area of at most the tolerance along its whole length.
+    ///
+    /// # Cost
+    /// O(corners), a square root per side.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane};
+    /// use pm_numerics::{Comparison, Vec3};
+    ///
+    /// let ground = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let mut corners = [Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y];
+    /// assert_eq!(ground.turn_of(&corners, 1e-9), Comparison::Greater);
+    /// corners.reverse();
+    /// assert_eq!(ground.turn_of(&corners, 1e-9), Comparison::Less);
+    /// // Three corners on a line enclose nothing.
+    /// assert_eq!(ground.turn_of(&[Vec3::ZERO, Vec3::X, Vec3::X * 2.0], 1e-9), Comparison::Within);
+    /// ```
+    pub fn turn_of(&self, corners: &[Vec3], tol: f64) -> Comparison {
+        let next = corners.iter().cycle().skip(1);
+        let around: f64 = corners.iter().zip(next).map(|(a, b)| a.dist(*b)).sum();
+        classify(
+            Vec3::area_vector(corners.iter().copied()).dot(self.frame().z()),
+            tol * around,
+        )
+    }
+
     /// The signed distance s along `direction` from `point` to this plane: point + s · direction lies on it, s = (o −
     /// point) · z / (direction · z) with the origin o and the normal z.
     ///

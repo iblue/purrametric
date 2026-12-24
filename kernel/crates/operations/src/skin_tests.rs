@@ -822,31 +822,43 @@ pub(crate) fn pyramid(world: &mut World, base: [(f64, f64); 4]) -> BodyId {
     )
 }
 
+/// The flat faces bounded by `polygons`, each facing the side from which its corners run counterclockwise, knit along the
+/// sides they share: a solid (`closed`), or a sheet.
+fn flat_faces(world: &mut World, polygons: &[Vec<Vec3>], closed: bool) -> BodyId {
+    let sheets: Vec<BodyId> = polygons
+        .iter()
+        .zip(1..)
+        .map(|(corners, number)| {
+            let normal = Vec3::area_vector(corners.iter().copied())
+                .normalized()
+                .expect("a polygon of an area");
+            let along = (corners[1] - corners[0]).normalized().expect("apart");
+            let frame = Frame::new(corners[0], normal, along).expect("not parallel");
+            let segments = (0..corners.len())
+                .map(|k| segment(corners[k], corners[(k + 1) % corners.len()], 10 * number + k as u32))
+                .collect();
+            let corners = corners.clone();
+            world
+                .planar_sheet(
+                    Plane::new(frame),
+                    &[ProfileLoop { segments, corners }],
+                    name(Token::Face, number),
+                    name(Token::Body, number),
+                )
+                .expect("a polygon")
+        })
+        .collect();
+    world
+        .knit(&sheets, closed, None)
+        .expect("faces that share their edges")
+        .body
+}
+
 /// The four triangles from `apex` to the sides of the quadrilateral `base`, as one sheet whose faces face the side from
 /// which `base` runs counterclockwise.
 fn triangles_around(world: &mut World, apex: Vec3, base: [Vec3; 4]) -> BodyId {
-    let mut sheets = Vec::new();
-    for k in 0..4 {
-        let (a, b) = (base[k], base[(k + 1) % 4]);
-        let normal = (b - a).cross(apex - a).normalized().expect("a triangle of an area");
-        let frame = Frame::new(a, normal, (b - a).normalized().expect("apart")).expect("not parallel");
-        let n = 10 * k as u32;
-        let segments = vec![segment(a, b, n + 1), segment(b, apex, n + 2), segment(apex, a, n + 3)];
-        let corners = vec![a, b, apex];
-        let side = world
-            .planar_sheet(
-                Plane::new(frame),
-                &[ProfileLoop { segments, corners }],
-                name(Token::Face, k as u32 + 1),
-                name(Token::Body, k as u32 + 1),
-            )
-            .expect("a triangle");
-        sheets.push(side);
-    }
-    let pyramid = world
-        .knit(&sheets, false, None)
-        .expect("sides that share their edges")
-        .body;
+    let sides: Vec<Vec<Vec3>> = (0..4).map(|k| vec![base[k], base[(k + 1) % 4], apex]).collect();
+    let pyramid = flat_faces(world, &sides, false);
     assert_eq!(counts(world, pyramid), (4, 8, 5));
     pyramid
 }
@@ -1004,21 +1016,12 @@ fn faces_whose_offsets_meet_in_no_point_split_a_vertex() {
 /// The four-sided pyramid with its base on the ground plane, closed as a solid.
 pub(crate) fn closed_pyramid(world: &mut World) -> BodyId {
     let base = [(10.0, 0.0), (0.0, 10.0), (-6.0, 0.0), (0.0, -4.0)];
-    let sides = pyramid(world, base);
-    let corners: Vec<Vec3> = base.iter().rev().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
-    let segments = (0..4)
-        .map(|k| segment(corners[k], corners[(k + 1) % 4], 50 + k as u32))
-        .collect();
-    let ground = Plane::new(Frame::new(Vec3::ZERO, -Vec3::Z, Vec3::X).expect("not parallel"));
-    let bottom = world
-        .planar_sheet(
-            ground,
-            &[ProfileLoop { segments, corners }],
-            name(Token::Face, 9),
-            name(Token::Body, 8),
-        )
-        .expect("a quadrilateral");
-    world.knit(&[sides, bottom], true, None).expect("a closed surface").body
+    let base = base.map(|(x, y)| Vec3::new(x, y, 0.0));
+    let apex = Vec3::new(0.0, 0.0, 10.0);
+    let sides = (0..4).map(|k| vec![base[k], base[(k + 1) % 4], apex]);
+    let bottom = base.iter().rev().copied().collect();
+    let faces: Vec<Vec<Vec3>> = sides.chain([bottom]).collect();
+    flat_faces(world, &faces, true)
 }
 
 #[test]
@@ -1253,6 +1256,171 @@ fn faces_tangent_to_each_other_that_move_apart_meet_at_a_step() {
             "{corner:?}"
         );
     }
+}
+
+#[test]
+fn a_step_that_lies_across_the_edges_beside_it_takes_their_mitre() {
+    // The slot 4 long with ends of radius 1, 5 high: its flat side at y = 0 moves outwards by 2, every other face by 1.
+    // The steps where the half cylinders are tangent to the flat side stand across the edges of the bottom and of the
+    // top: the step faces lie in the planes of the mitres over their ends and reach from z = −1 to 6. The section is
+    // the rectangle of 4 × 5 with two half discs of radius 2.
+    let mut world = World::new();
+    let body = extruded(&mut world, 1, 0.0, &[slot()], 5.0);
+    let flat = face_facing(&world, body, -Vec3::Y);
+    let offset = regular_offset(&mut world, body, |face| if face == flat { 2.0 } else { 1.0 });
+    let [outer] = offset[..] else {
+        panic!("one solid, got {offset:?}");
+    };
+    assert_eq!(
+        counts(&world, outer),
+        (8, 18, 12),
+        "two step faces, an edge across each at either end"
+    );
+    assert!(
+        near(volume(&world, outer), (20.0 + 4.0 * PI) * 7.0),
+        "{}",
+        volume(&world, outer)
+    );
+}
+
+/// The box [0, 20] × [0, 10] with its top at z = 30 and its bottom in the plane z = 0.75 x, whose side y = 0 is divided
+/// into two faces by the upright edge x = 8.
+fn slanted_box_with_a_divided_side(world: &mut World) -> BodyId {
+    let bottom = |x: f64, y: f64| Vec3::new(x, y, 0.75 * x);
+    let top = |x: f64, y: f64| Vec3::new(x, y, 30.0);
+    let faces = [
+        vec![bottom(0.0, 0.0), bottom(8.0, 0.0), top(8.0, 0.0), top(0.0, 0.0)],
+        vec![bottom(8.0, 0.0), bottom(20.0, 0.0), top(20.0, 0.0), top(8.0, 0.0)],
+        vec![bottom(20.0, 10.0), bottom(0.0, 10.0), top(0.0, 10.0), top(20.0, 10.0)],
+        vec![bottom(0.0, 10.0), bottom(0.0, 0.0), top(0.0, 0.0), top(0.0, 10.0)],
+        vec![bottom(20.0, 0.0), bottom(20.0, 10.0), top(20.0, 10.0), top(20.0, 0.0)],
+        vec![
+            bottom(0.0, 0.0),
+            bottom(0.0, 10.0),
+            bottom(20.0, 10.0),
+            bottom(20.0, 0.0),
+            bottom(8.0, 0.0),
+        ],
+        vec![
+            top(0.0, 0.0),
+            top(8.0, 0.0),
+            top(20.0, 0.0),
+            top(20.0, 10.0),
+            top(0.0, 10.0),
+        ],
+    ];
+    flat_faces(world, &faces, true)
+}
+
+#[test]
+fn a_step_askew_to_the_edges_beside_it_ends_in_a_ruling_and_their_mitre_stands_beyond_it() {
+    // Of the box with the slanted bottom, whose normal is (0.6, 0, −0.8), the bottom moves outwards by 2, the side at
+    // x < 8 by a and the one at x > 8 by b. The step between the two ends with the normal of the vertex V = (8, 0, 6),
+    // from (8, −a, 6) to (8, −b, 6), and both edges of the bottom in the plane 0.8 (x − 8) + 0.6 (z − 6) = 0 across
+    // them, at (9.2, −a, 4.4) and (9.2, −b, 4.4): between them stands the mitre. The box grows below by 2 · 1.25 over
+    // all its ground, to 10 · 500. Before y = 0 the faces move over what lies above the new bottom z = 0.75 x − 2.5: at
+    // x < 8 over 236, at x > 8 over 264, and the triangle of 1.5 between the step and the mitre goes with the left.
+    for (left, right) in [(3.0, 1.0), (1.0, 3.0), (3.0, 0.0)] {
+        let mut world = World::new();
+        let body = slanted_box_with_a_divided_side(&mut world);
+        let slanted = face_facing(&world, body, Vec3::new(0.6, 0.0, -0.8));
+        let side_at = |x: f64| {
+            world
+                .body(body)
+                .faces()
+                .find(|f| {
+                    let uv = f.inner_point();
+                    let inside = f.surface().eval(uv.x, uv.y);
+                    f.normal(uv).coincides(-Vec3::Y, 1e-9) && (inside.x < 8.0) == (x < 8.0)
+                })
+                .expect("a part of the divided side")
+                .id()
+        };
+        let (first, second) = (side_at(4.0), side_at(14.0));
+        let moves = [(slanted, 2.0), (first, left), (second, right)];
+        let distance = |face| moves.iter().find(|(id, _)| *id == face).map_or(0.0, |&(_, d)| d);
+        let offset = regular_offset(&mut world, body, distance);
+        let [outer] = offset[..] else {
+            panic!("one solid, got {offset:?}");
+        };
+        // The step and the mitre more; four points for V and two for the upper end of the step.
+        assert_eq!(counts(&world, outer), (9, 21, 14), "{left}, {right}");
+        for y in [-left, -right] {
+            assert!(has_vertex(&world, outer, Vec3::new(8.0, y, 6.0)), "{left}, {right}");
+            assert!(has_vertex(&world, outer, Vec3::new(9.2, y, 4.4)), "{left}, {right}");
+        }
+        let expected = 5000.0 + left * (236.0 + 1.5) + right * (264.0 - 1.5);
+        assert!(
+            near(volume(&world, outer), expected),
+            "{left}, {right}: {} instead of {expected}",
+            volume(&world, outer)
+        );
+    }
+}
+
+#[test]
+fn a_round_step_that_ends_askew_at_a_cut_keeps_its_length() {
+    // The column of radius 10 up to z = 20 with its top edge rounded by 4, cut off at x = 3: the top, its round and
+    // the cut meet at V = (3, √27, 20), where the edge of the top runs along the circle of radius 6. The cut moves
+    // outwards by 1.5, the top by 2, the round and the wall it is tangent to by 1, the bottom stays. The step over the
+    // circle ends above V; the edges of the cut end in the plane y = √27 across them, at (4.5, √27, 22) on the top and
+    // on the round, now of radius 5 about the circle of radius 6 at z = 16, at x = 4.5.
+    let mut world = World::new();
+    let whole = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 20.0);
+    let top = face_facing(&world, whole, Vec3::Z);
+    let rim = world.face(top).lanes().map(|lane| lane.edge().id()).collect();
+    crate::blend_tests::fillet(&mut world, whole, &[(rim, 4.0)]).expect("the round fits on the column");
+    let half = block(&mut world, 2, Vec3::new(3.0, -20.0, -5.0), Vec3::new(20.0, 20.0, 30.0));
+    let cut = world.boolean(whole, &[half], BoolOp::Subtract).expect("a cut").bodies[0];
+    let (top, bottom) = (face_facing(&world, cut, Vec3::Z), face_facing(&world, cut, -Vec3::Z));
+    let end = face_facing(&world, cut, Vec3::X);
+    let moved_by = |up: f64| {
+        move |face: FaceId| match face {
+            face if face == top => up,
+            face if face == bottom => 0.0,
+            face if face == end => 1.5,
+            _ => 1.0,
+        }
+    };
+    let even = regular_offset(&mut world, cut, moved_by(1.0));
+    let stepped = regular_offset(&mut world, cut, moved_by(2.0));
+    let ([even], [stepped]) = (&even[..], &stepped[..]) else {
+        panic!("one solid each, got {even:?} and {stepped:?}");
+    };
+    let across = sqrt(27.0);
+    let ring = |x: f64| sqrt(x * x + 27.0) - 6.0;
+    for side in [across, -across] {
+        for z in [21.0, 22.0] {
+            assert!(has_vertex(&world, *stepped, Vec3::new(3.0, side, z)));
+        }
+        assert!(has_vertex(&world, *stepped, Vec3::new(4.5, side, 22.0)));
+        let on_the_round = 16.0 + sqrt(25.0 - ring(4.5) * ring(4.5));
+        assert!(has_vertex(&world, *stepped, Vec3::new(4.5, side, on_the_round)));
+    }
+    // The step and a mitre at each of its ends more.
+    assert_eq!(
+        world.body(*stepped).faces().count(),
+        world.body(*even).faces().count() + 3
+    );
+    // The top by 1 more lifts its area, the disc of radius 6 at x < 3, and the strip up to the new edge, 1.5 wide and
+    // 2 √27 long, from where the body without the step ends there: at z = 21 over the disc and on the round beyond it.
+    let disc = 36.0 * (PI - acos(0.5)) + 3.0 * across;
+    let mut strip = 0.0;
+    let (across_parts, along_parts) = (300, 1000);
+    let (dx, dy) = (1.5 / f64::from(across_parts), 2.0 * across / f64::from(along_parts));
+    for i in 0..across_parts {
+        for k in 0..along_parts {
+            let (x, y) = (3.0 + dx * (f64::from(i) + 0.5), dy * (f64::from(k) + 0.5) - across);
+            let out = (sqrt(x * x + y * y) - 6.0).max(0.0);
+            strip += (22.0 - 16.0 - sqrt(25.0 - out * out)) * dx * dy;
+        }
+    }
+    let lifted = volume(&world, *stepped) - volume(&world, *even);
+    assert!(
+        (lifted - disc - strip).abs() < 1e-4,
+        "{lifted} instead of {}",
+        disc + strip
+    );
 }
 
 #[test]

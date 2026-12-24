@@ -82,7 +82,7 @@ use crate::merge;
 mod gap;
 #[cfg(test)]
 mod met_tests;
-mod rim;
+mod mitre;
 #[cfg(test)]
 mod rule_tests;
 mod split;
@@ -90,8 +90,8 @@ mod step;
 mod swept;
 
 use gap::{Gaps, Node, keeps_no_region};
-pub(crate) use rim::Mitre;
-use rim::{RimEnds, rim_ends, rim_plan};
+pub(crate) use mitre::{Closed, Mitre};
+use mitre::{FanEnds, mitre_face, mitred_plan, rim_ends, step_ends};
 use split::split_vertex_plan;
 use step::{StepEdge, StepPlan, step_plan, step_vertex_plan};
 use swept::swept_faces;
@@ -947,16 +947,16 @@ impl Image {
     }
 }
 
-/// The new points of a vertex: one, or several where it lies at a step ([`step_vertex_plan`]) or its edges do not meet
-/// in one point ([`split`]), with the point and the parameter of every new edge that ends at it, per end of the edge (0
-/// its start, 1 its end), and the edges between its points.
+/// The new points of a vertex: one, or several where it lies at a step ([`step_vertex_plan`]), where nothing goes on
+/// beyond an edge whose faces part ([`mitre`]) or its edges do not meet in one point ([`split`]), with the point and the
+/// parameter of every new edge that ends at it, per end of the edge (0 its start, 1 its end), and the edges between its
+/// points.
 struct VertexPlan {
     /// The points with their tolerances.
     points: Vec<(Vec3, f64)>,
     on: BTreeMap<(Image, usize), (usize, f64)>,
     corners: Vec<CornerPlan>,
-    /// At a vertex of the boundary the mitres over the edges between faces that part there, in the order of the fan of
-    /// its corners ([`rim`]).
+    /// The mitres over the edges between faces that part there, in the order of the fan of its corners ([`mitre`]).
     mitres: Vec<Mitre>,
 }
 
@@ -984,12 +984,13 @@ impl VertexPlan {
     }
 }
 
-/// A new edge between two points of a vertex: the end of a step face, shared with a face whose corner it splits or with
-/// another step face; the edge between two faces that become neighbours; or a free edge of a face at the boundary.
+/// A new edge between two points of a vertex: the end of a step face, shared with a face whose corner it splits, with
+/// another step face or with a mitre; the edge between two faces that become neighbours; an edge of a face beside a
+/// mitre; or a free edge of a face at the boundary.
 ///
 /// Invariant: `ends` are two different points of the vertex; the curve runs from the first to the second over `range`.
-/// It has two faces in `faces` and `steps` together, or one face as a free edge. Established by [`step_vertex_plan`] and
-/// [`split_vertex_plan`].
+/// It has two faces in `faces` and `steps` together, or one, with a mitre beside it or as a free edge. Established by
+/// [`step_vertex_plan`], [`split_vertex_plan`] and [`mitred_plan`].
 struct CornerPlan {
     ends: [usize; 2],
     curve: Curve,
@@ -4040,10 +4041,10 @@ struct VertexPoints<'w> {
     corners: Vec<Corner<'w>>,
     /// The faces around the vertex as its split reads them: a fan or an annulus; none where they are neither.
     around: Option<split::Around<'w>>,
-    /// At a vertex of the boundary, whose corners are an open fan without a step, where the offsets of the faces end;
-    /// none where the rule of [`rim`] gives no end.
-    rim: Option<RimEnds>,
-    /// Per corner the point it ends at ([`corner_point`]); none where it has none or the vertex has a rim.
+    /// Where the offsets of the faces end by the rule of [`mitre`], at a vertex of the boundary or at the end of a step;
+    /// none where that rule gives no end.
+    ends: Option<FanEnds<'w>>,
+    /// Per corner the point it ends at ([`corner_point`]); none where it has none or the vertex has such ends.
     points: Vec<Option<CornerPoint>>,
     /// Where the corners end at different points around a closed fan, or one of them has no point, and around an
     /// annulus: the points three of its faces meet in ([`split::triples`]).
@@ -4209,7 +4210,7 @@ fn vertex_points<'w>(
     {
         return VertexPoints {
             image: Some(image),
-            rim: None,
+            ends: None,
             points: corners.iter().map(|_| None).collect(),
             corners,
             around: None,
@@ -4218,13 +4219,17 @@ fn vertex_points<'w>(
         };
     }
     let around = split::around(node, index, gaps);
-    if let Some(split::Around::Fan(fan, false)) = &around
-        && !node.is_drawn()
-        && let Some(rim) = rim_ends(node, fan, gaps, index, moving, known)
-    {
+    let ends = match &around {
+        Some(split::Around::Fan(fan, closed)) if !node.is_drawn() => {
+            let ends = if *closed { step_ends } else { rim_ends };
+            ends(node, fan, gaps, index, moving, known)
+        }
+        _ => None,
+    };
+    if ends.is_some() {
         return VertexPoints {
             image: None,
-            rim: Some(rim),
+            ends,
             points: corners.iter().map(|_| None).collect(),
             corners,
             around,
@@ -4314,7 +4319,7 @@ fn vertex_points<'w>(
         .collect();
     VertexPoints {
         image: None,
-        rim: None,
+        ends: None,
         corners,
         around,
         points,
@@ -4354,7 +4359,10 @@ fn met_with(
         !gaps.is_met(id)
             && !gaps.node(world, id).is_drawn()
             && points.get(&id).is_some_and(|at| {
-                at.image.is_none() && at.rim.is_none() && at.points.iter().all(Option::is_none) && at.triples.is_empty()
+                at.image.is_none()
+                    && at.ends.is_none()
+                    && at.points.iter().all(Option::is_none)
+                    && at.triples.is_empty()
             })
     };
     if !no_point(vertex.id()) {
@@ -4403,8 +4411,9 @@ fn met_with(
 
 /// The new place of `vertex` ([`VertexPlan`]) from the points its corners end at (`at`, [`vertex_points`]) and its new
 /// edges. Where every face of the skin at it moves by one distance and their images of it agree, its image, through
-/// which every new edge runs: an image with the parameter of the old end, a branch at the foot of the image. Where a
-/// step edge ends at it, the rule of steps ([`step_vertex_plan`]). Where every corner that has a point ends at one
+/// which every new edge runs: an image with the parameter of the old end, a branch at the foot of the image. Where
+/// nothing goes on beyond an edge whose faces part, the rule of [`mitre`] ([`mitred_plan`]). Where a
+/// step edge ends at it otherwise, the rule of steps ([`step_vertex_plan`]). Where every corner that has a point ends at one
 /// point, that point, through which every new edge of the vertex runs within its tolerance ([`one_point`]), unless
 /// the faces around it are an annulus, whose new edges run between its points. Otherwise the vertex splits
 /// ([`split_vertex_plan`]).
@@ -4426,6 +4435,9 @@ fn vertex_plan(
     edges: &BTreeMap<Image, &EdgePlan>,
     steps: &BTreeSet<EdgeId>,
 ) -> Result<VertexPlan, SkinError> {
+    if let Some(ends) = &at.ends {
+        return mitred_plan(vertex, ends, gaps, index, faces, edges, steps);
+    }
     if at.corners.iter().any(|corner| {
         [corner.into, corner.out]
             .iter()
@@ -4475,9 +4487,6 @@ fn vertex_plan(
             corners: Vec::new(),
             mitres: Vec::new(),
         });
-    }
-    if let (Some(rim), Some(split::Around::Fan(corners, false))) = (&at.rim, &at.around) {
-        return rim_plan(vertex, rim, corners, gaps, index, faces, edges);
     }
     // Around an annulus the new edges run between the points of its two cycles.
     if !matches!(at.around, Some(split::Around::Annulus(_))) {
@@ -5257,6 +5266,14 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                     || vertex.corners.iter().any(|corner| exceeds_local_tolerance(corner.tol))
             }) {
                 return Err(Stop::Fails(at_node(*id, SkinError::VertexSplits(*id))));
+            }
+            // The mitres beyond the ends of the steps, on edges that lie in their planes within their own tolerances.
+            for (id, vertex) in &vertex_plans {
+                for mitre in &vertex.mitres {
+                    if let Closed::ByRuling(ruling) = mitre.closed {
+                        step_plans.push(mitre_face(*id, vertex, mitre, ruling).map_err(Stop::Fails)?);
+                    }
+                }
             }
             let plan = Plan {
                 faces: face_plans,

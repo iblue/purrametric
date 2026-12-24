@@ -28,8 +28,7 @@ use pm_face_algorithms::FaceAlgorithmsBodyRef;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, floored_tolerance, larger_tolerance,
-    part_bounds,
+    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, floored_tolerance, larger_tolerance, part_bounds,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -38,7 +37,7 @@ use pm_topology::{
 
 use crate::align::chained;
 use crate::ruled::{SideClosing, SideImage, SideMiss, on_side, ruled_side};
-use crate::skin::{self, FaceImage, Mitre, Plan, Skin, SkinCell, SkinError, SkinFace};
+use crate::skin::{self, Closed, FaceImage, Mitre, Plan, Skin, SkinCell, SkinError, SkinFace};
 
 mod centres;
 mod turns;
@@ -210,7 +209,7 @@ impl Layers<'_> {
 
     /// The links that close the side over the boundary edge `edge` at its vertex `vertex`, from the image of the edge
     /// behind to the one in front, each with its direction on that way: the line between the ends of the two images,
-    /// or, where the side takes the mitre beside it ([`Mitre::side`]), the way around the mitre. `arrives` tells whether
+    /// or, where the side takes the mitre beside it ([`Closed::BySide`]), the way around the mitre. `arrives` tells whether
     /// the lane of the edge in the sheet ends at the vertex or starts there.
     ///
     /// # Errors
@@ -235,7 +234,7 @@ impl Layers<'_> {
         } else {
             (mitres.last(), 1)
         };
-        let Some(mitre) = mitre.filter(|mitre| mitre.side == Some(side)) else {
+        let Some(mitre) = mitre.filter(|mitre| mitre.closed == Closed::BySide(side)) else {
             return Ok(line());
         };
         // The image of the edge ends at the tip, the first point of the mitre at the edge that arrives and the last at
@@ -462,7 +461,7 @@ fn side_plan(
     })
 }
 
-/// The face of a mitre that no side takes ([`Mitre::side`]), in the plane across the edge it stands at.
+/// The face of a mitre that closes at its vertex ([`Closed::AtVertex`]), in the plane across the edge it stands at.
 struct MitrePlan {
     /// The edge between two faces of the sheet it stands at.
     edge: EdgeId,
@@ -472,7 +471,7 @@ struct MitrePlan {
     lanes: Vec<(Link, Direction, PCurve)>,
 }
 
-/// The faces of the mitres at the vertex `vertex` of the boundary that no side takes ([`MitrePlan`]).
+/// The faces of the mitres at the vertex `vertex` of the boundary that close there ([`MitrePlan`]).
 ///
 /// # Errors
 /// Those of [`Layers::mitred`]; [`ThickenError::SideFails`] with the edge of a mitre whose boundary does not lie in its
@@ -485,18 +484,16 @@ fn mitre_plans(world: &World, vertex: VertexId, layers: &Layers<'_>) -> Result<V
     layers.0[layer]
         .mitres(vertex)
         .iter()
-        .filter(|mitre| mitre.side.is_none())
+        .filter(|mitre| mitre.closed == Closed::AtVertex)
         .map(|mitre| {
             let fails = ThickenError::SideFails(mitre.edge);
-            let to = |point: usize| layers.0[layer].point(world, vertex, point) - apex;
-            // Twice the signed area of the polygon of the vertex and the points, about the normal of the plane, and the
-            // length of the rays from the vertex, along which a point off by the resolution changes it.
-            let turns = mitre.points.windows(2).fold(0.0, |sum, pair| {
-                sum + to(pair[0]).cross(to(pair[1])).dot(mitre.across.frame().z())
-            });
-            let rays: f64 = mitre.points.iter().map(|&point| to(point).length()).sum();
+            let points = mitre
+                .points
+                .iter()
+                .map(|&point| layers.0[layer].point(world, vertex, point));
+            let corners: Vec<Vec3> = [apex].into_iter().chain(points).collect();
             let mut links = layers.around(vertex, layer, mitre);
-            match classify(turns, LINEAR_RESOLUTION * rays) {
+            match mitre.across.turn_of(&corners, LINEAR_RESOLUTION) {
                 // Around the normal: the face lies left of its lanes.
                 Comparison::Greater => {}
                 Comparison::Less => {

@@ -612,6 +612,15 @@ fn an_edge_between_faces_that_part_at_oblique_rims_is_as_long_as_the_edge_below(
         .find(|&face| lies_in_y(face, 20.0))
         .expect("the mitre");
     assert!(square.normal(Vec2::ZERO).coincides(Vec3::Y, 1e-12));
+    // To both sides the faces cut into each other behind while they part in front: such an end is not covered.
+    let mut world = World::new();
+    let folded = fold_with_oblique_rims(&mut world);
+    name_all(&mut world);
+    let failed = world.thicken(folded, 2.0, 1.0, cell);
+    assert!(
+        matches!(failed, Err(ThickenError::Skin(SkinError::VertexSplits(_)))),
+        "{failed:?}"
+    );
 }
 
 #[test]
