@@ -1564,28 +1564,32 @@ impl Sketch {
         Ok(())
     }
 
-    /// Whether two curves meet where continuity takes them by their derivatives: at an end they share, or at an end of
-    /// the one that a `CurveFraction` holds inside the other (the contact of a bridge there), where the parameter of
-    /// the other is known.
+    /// The point where two curves meet so that continuity takes them by their derivatives: an end they share, else an end
+    /// of the one that a `CurveFraction` holds inside the other (the contact of a bridge there), where the parameter of
+    /// the other is known. An end that lies on the other curve in another way is none, as its parameter there is not
+    /// known.
+    ///
+    /// # Returns
+    /// The point, of several the first along `a`, then along `b`; none if the curves do not meet.
+    ///
+    /// # Cost
+    /// O(constraints).
+    pub(crate) fn meeting_point(&self, a: EntityId, b: EntityId) -> Option<SketchPointId> {
+        let kind = |e: EntityId| &self.entity(e).geometry;
+        kind(a).shared_end(kind(b)).or_else(|| {
+            [(a, b), (b, a)].into_iter().find_map(|(x, y)| {
+                let (start, end) = kind(x).ends()?;
+                [start, end].into_iter().find(|&p| self.fraction_of(p, y).is_some())
+            })
+        })
+    }
+
+    /// Whether two curves meet where continuity takes them by their derivatives ([`Sketch::meeting_point`]).
     ///
     /// # Cost
     /// O(constraints).
     pub(crate) fn meet(&self, a: EntityId, b: EntityId) -> bool {
-        let kind = |e: EntityId| &self.entity(e).geometry;
-        let held = |p: SketchPointId, c: EntityId| {
-            self.constraints().any(|(_, k)| {
-                matches!(
-                    k.constraint,
-                    Constraint::Value(ValueConstraint::CurveFraction { point, curve, .. }) if point == p && curve == c
-                )
-            })
-        };
-        kind(a).shared_end(kind(b)).is_some()
-            || [(a, b), (b, a)].into_iter().any(|(x, y)| {
-                kind(x)
-                    .ends()
-                    .is_some_and(|(start, end)| held(start, y) || held(end, y))
-            })
+        self.meeting_point(a, b).is_some()
     }
 
     /// Whether a relation that the solver formulates at a point of both its curves has that point, its contact:
