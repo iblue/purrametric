@@ -2,9 +2,9 @@
 //! and per constraint, with residuals in mm and the Jacobian from the two stages of [`crate::quantity`].
 //!
 //! **Unknowns**, in this order: x and y (in a spatial sketch also z) of every point ascending by ID, but for the points
-//! of instances of patterns that only instances use ([`Sketch::follower_points`]), which follow; then the radius of every
-//! circle ascending by ID, but for those that share that of their original. An arc has no radius of its own; it follows from its points, and a spline follows
-//! from its fit points.
+//! of instances of patterns that only instances use ([`Sketch::follower_points`]), which follow; then the radius of
+//! every circle ascending by ID, but for those that share that of their original. An arc has no radius of its own; it
+//! follows from its points, and a spline follows from its fit points.
 //!
 //! **Dimensions:** a condition at a point (fix, midpoint, the same centre) has one row per coordinate; a condition
 //! across a direction (parallel, a point on a line, along an axis) one row per component across it: in the plane the
@@ -18,10 +18,10 @@
 //! an arc of one also its start, mid and end on the ellipse; a spline has none; a copy on another turn of a Surface
 //! Sketch or an entity of an instance of a pattern has none, it follows its original), every copy of a point at its
 //! original moved by Rᵗᵘʳⁿ ascending by ID (a copy of a circle shares the radius of its original), every point of an
-//! instance that something holds at its original moved to the instance ascending by ID, the held points (the origin at (0, 0), then
-//! every point of a derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the
-//! constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the order they were added, so the
-//! newer of two contradicting constraints is the one reported.
+//! instance that something holds at its original moved to the instance ascending by ID, the held points (the origin at
+//! (0, 0), then every point of a derivation where it lies, ascending by ID) and the radii of the circles of
+//! derivations, then the constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are
+//! thereby found in the order they were added, so the newer of two contradicting constraints is the one reported.
 //!
 //! **Lengths** that the dimensions hold (a distance, a length, a radius, their ratios and equalities) are measured in
 //! the metric of the sketch, through [`Lengths`]: on the Faces of a Surface Sketch their own, elsewhere the flat's own,
@@ -1104,8 +1104,8 @@ impl System {
         System::with_pulled(sketch, before, &[])
     }
 
-    /// The system of `sketch` as [`System::new`] builds it, in which every one of `pulled` has unknowns, also a point of
-    /// an instance that nothing else holds: what a drag pulls.
+    /// The system of `sketch` as [`System::new`] builds it, in which every one of `pulled` has unknowns, also a point
+    /// of an instance that nothing else holds: what a drag pulls.
     ///
     /// # Preconditions
     /// Those of [`System::new`]; the points exist in the sketch.

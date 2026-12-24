@@ -231,8 +231,8 @@ impl Sketch {
             .collect()
     }
 
-    /// True if an entity, a constraint, a copy on another turn or a pattern about it uses the point: it cannot go without
-    /// them.
+    /// True if an entity, a constraint, a copy on another turn or a pattern about it uses the point: it cannot go
+    /// without them.
     ///
     /// # Cost
     /// O(entities + constraints + points + patterns).

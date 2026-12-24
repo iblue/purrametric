@@ -15,8 +15,8 @@
 //!   has nothing left to hold and goes with it. A common point inside the original that no cut falls on stays on
 //!   the carrier, and the condition goes to the first piece, as the constraint that holds the point does.
 //! - **A point on the curve that becomes an end of a piece** holds by construction; the constraint goes.
-//! - **A point of the original that no piece has** goes with its relations, unless something else ends on it or it holds
-//!   the carrier: the piece then keeps the freedom the original had ([`crate::cut_off`]).
+//! - **A point of the original that no piece has** goes with its relations, unless something else ends on it or it
+//!   holds the carrier: the piece then keeps the freedom the original had ([`crate::cut_off`]).
 //! - **Constraints on the extent of the original** (`EqualLength`, `Midpoint`, `ArcAngle`) refer to a length no
 //!   piece has; they go.
 //! - **On every turn:** a constraint on the copy of the original on another turn of a Surface Sketch goes to the copy

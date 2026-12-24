@@ -121,8 +121,8 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
     }
 }
 
-/// Whether a free direction of the solved system moves the point `point` of an instance, which has no unknown: whether it
-/// changes one of its coordinates, by their derivatives by the unknowns of its original and of the step
+/// Whether a free direction of the solved system moves the point `point` of an instance, which has no unknown: whether
+/// it changes one of its coordinates, by their derivatives by the unknowns of its original and of the step
 /// ([`crate::pattern::InstanceMotion::moved`]).
 ///
 /// # Cost

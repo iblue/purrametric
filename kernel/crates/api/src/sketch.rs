@@ -1180,8 +1180,9 @@ pub fn snap_point_views(
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions but that
 /// of a spline, as many as its kind says for a shape, none for the operations that only change or remove;
-/// `Fillet`, `Mirror`, `AddPattern`, `SetPattern`, `Split`, `Trim`, `Extend` and `Derive` depend on the geometry, `ShowHandle` creates two or none, a
-/// spline added the legs it lacks after itself, and the edits of a spline's form the points and legs its new form takes.
+/// `Fillet`, `Mirror`, `AddPattern`, `SetPattern`, `Split`, `Trim`, `Extend` and `Derive` depend on the geometry,
+/// `ShowHandle` creates two or none, a spline added the legs it lacks after itself, and the edits of a spline's form
+/// the points and legs its new form takes.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
         SketchOp::AddEntity {

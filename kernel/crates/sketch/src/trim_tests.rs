@@ -1,6 +1,7 @@
-//! Tests of what becomes of an end that Trim takes off: where it holds the carrier of the piece that is left (held where
-//! it is, or by more than one equation) it stays on it, so that the piece keeps the freedom the entity had; what says
-//! all of the carrier passes to the new end; an end that only another entity ends on is let go; everything else goes.
+//! Tests of what becomes of an end that Trim takes off: where it holds the carrier of the piece that is left (held
+//! where it is, or by more than one equation) it stays on it, so that the piece keeps the freedom the entity had; what
+//! says all of the carrier passes to the new end; an end that only another entity ends on is let go; everything else
+//! goes.
 
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{CONSTRAINT_RESOLUTION, Vec3, sqrt};

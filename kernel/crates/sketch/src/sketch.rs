@@ -74,13 +74,13 @@ impl FramePlane {
 /// derivation of kind [`crate::DerivationKind::Boundary`], the only one of its kind), which is never removed or changed
 /// in kind, and what it knows of its Faces (`faces`), and every other sketch has neither; every name in `index`
 /// denotes a living object with this name, and every object is in `index`; the derivation of every point and entity
-/// exists; the pattern and the original of every point and entity of an instance exist, and between edits the instances are
-/// those of their patterns ([`crate::pattern`]); only a dimension has an expression; the stored coordinates and radii are the start values of the next
-/// solve, and the result of the last one where the sketch was solved (no invariant says that they meet the
-/// constraints: [`Sketch::with_values`] and [`Sketch::from_content`] do not solve); `analysis` belongs to the last
-/// structural change.
-/// Established by [`Sketch::new`], [`Sketch::new_spatial`], [`Sketch::new_on_faces`] and [`Sketch::from_content`] and
-/// kept by the editing methods, which solve after every change and, except `drag`, analyse.
+/// exists; the pattern and the original of every point and entity of an instance exist, and between edits the instances
+/// are those of their patterns ([`crate::pattern`]); only a dimension has an expression; the stored coordinates and
+/// radii are the start values of the next solve, and the result of the last one where the sketch was solved (no
+/// invariant says that they meet the constraints: [`Sketch::with_values`] and [`Sketch::from_content`] do not solve);
+/// `analysis` belongs to the last structural change. Established by [`Sketch::new`], [`Sketch::new_spatial`],
+/// [`Sketch::new_on_faces`] and [`Sketch::from_content`] and kept by the editing methods, which solve after every
+/// change and, except `drag`, analyse.
 ///
 /// # Cost
 /// 864 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
@@ -410,10 +410,10 @@ impl Sketch {
     }
 
     /// The names of the objects of this sketch that `before` has none of: its points, then its entities, its
-    /// constraints, its derivations and its patterns, each in the order of their IDs. What a batch of edits added to `before`,
-    /// whichever edit made it and whether it reports it: what an edit creates, the legs and the copies on other turns
-    /// made with it, and the geometry a derivation yields. An object the batch only changed keeps its name and is none
-    /// of them.
+    /// constraints, its derivations and its patterns, each in the order of their IDs. What a batch of edits added to
+    /// `before`, whichever edit made it and whether it reports it: what an edit creates, the legs and the copies on
+    /// other turns made with it, and the geometry a derivation yields. An object the batch only changed keeps its name
+    /// and is none of them.
     ///
     /// # Parameters
     /// - `before`: the sketch to compare with, e.g. the one the batch was applied to.
@@ -887,8 +887,9 @@ impl Sketch {
         entity.construction = construction;
     }
 
-    /// Gives points and entities other names, all at once, so that one may take the name another gives up; the instances
-    /// of patterns that repeat them are named after them again, and the analysis knows all of them by their new names.
+    /// Gives points and entities other names, all at once, so that one may take the name another gives up; the
+    /// instances of patterns that repeat them are named after them again, and the analysis knows all of them by their
+    /// new names.
     ///
     /// # Preconditions
     /// The objects exist, each at most once; they are points and entities; after the change every name of the sketch is
@@ -1187,8 +1188,8 @@ impl Sketch {
     /// Removes those of `candidates` that nothing uses any more ([`Sketch::is_point_used`]), e.g. the ends of a
     /// deleted line, and those that nothing but `Symmetric` uses, with these relations: a mirror image of a point that
     /// ends no entity says nothing about the geometry. A point the user created on its own is never a candidate; a
-    /// point of a derivation goes with its derivation and one of an instance with its pattern, not here; a copy on another turn stays as long as a relation
-    /// names it, since the entity is on its original.
+    /// point of a derivation goes with its derivation and one of an instance with its pattern, not here; a copy on
+    /// another turn stays as long as a relation names it, since the entity is on its original.
     ///
     /// # Cost
     /// O(candidates · (entities + constraints + points)).

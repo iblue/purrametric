@@ -12,8 +12,8 @@
 //! that keeps the point on it ([`crate::cut_off`]). The pattern notes that it makes no entity there
 //! ([`crate::SketchPattern::taken`]) until the instance is skipped and brought back.
 //!
-//! **A step** is neither cut nor split: every instance would move. Deleting it deletes the pattern. At a corner it is no
-//! segment, so that the corner it starts at can be rounded.
+//! **A step** is neither cut nor split: every instance would move. Deleting it deletes the pattern. At a corner it is
+//! no segment, so that the corner it starts at can be rounded.
 
 use crate::constraint::{Constraint, GeometricConstraint};
 use crate::entity::{EntityGeometry, TurnCopy};
@@ -66,8 +66,8 @@ impl Sketch {
         Ok(own)
     }
 
-    /// Lets the end `end` of `entity`, a point of an instance, be moved for this entity alone: a new point in its place,
-    /// and the old one kept on the carrier of the entity, as an end that is cut off. Returns the new end.
+    /// Lets the end `end` of `entity`, a point of an instance, be moved for this entity alone: a new point in its
+    /// place, and the old one kept on the carrier of the entity, as an end that is cut off. Returns the new end.
     ///
     /// # Preconditions
     /// The entity is one of the user and ends at the point.

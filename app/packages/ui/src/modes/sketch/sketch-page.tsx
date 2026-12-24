@@ -1,6 +1,7 @@
 // The page of the feature settings while a sketch is open: its status, the hint of the active tool, the selection with
 // the relations it allows, the derivations and constraints of the selection, and the commands that close the sketch;
-// or the page of a pattern of the sketch, or of a value a command of it asks for (e.g. the distance of Offset Entities).
+// or the page of a pattern of the sketch, or of a value a command of it asks for (e.g. the distance of Offset
+// Entities).
 import type { NameId } from '@purrametric/protocol';
 import { named, sketchStatus, viewObjects } from '@purrametric/store';
 

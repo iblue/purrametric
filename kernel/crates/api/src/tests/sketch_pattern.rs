@@ -1,5 +1,5 @@
-//! The patterns of the sketcher through the session: previewed, made, changed, edited on a seed and on an instance, taken
-//! back by undo, refused, saved and opened.
+//! The patterns of the sketcher through the session: previewed, made, changed, edited on a seed and on an instance,
+//! taken back by undo, refused, saved and opened.
 
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_protocol::feature::InstanceIndex;

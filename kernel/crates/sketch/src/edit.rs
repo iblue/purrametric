@@ -110,8 +110,8 @@ impl<P> SplitPlace<P> {
 /// points, then its constraints; `Extend` the constraint that keeps the new end on the target, if the target takes one;
 /// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); `Chamfer`
 /// the line, its two ends and its constraints (see [`SketchEdit::Chamfer`]); `Mirror` the
-/// images, each followed by its legs, then their new points, then the constraints; `AddPattern` the pattern and its steps
-/// (see [`SketchEdit::AddPattern`]), `SetPattern` its new steps; the others nothing.
+/// images, each followed by its legs, then their new points, then the constraints; `AddPattern` the pattern and its
+/// steps (see [`SketchEdit::AddPattern`]), `SetPattern` its new steps; the others nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchEdit {
     /// A new point; in a planar sketch its z is discarded.
@@ -269,8 +269,8 @@ pub enum SketchEdit {
         /// The line; it may be a source as well.
         line: SketchRef,
     },
-    /// Repeat entities along one or two directions or about a point ([`crate::SketchPattern`]). Creates the pattern, then
-    /// per direction the step, its new points (its end; of an arc its middle and its end), its direction and its
+    /// Repeat entities along one or two directions or about a point ([`crate::SketchPattern`]). Creates the pattern,
+    /// then per direction the step, its new points (its end; of an arc its middle and its end), its direction and its
     /// dimension (of an arc the dimension alone). The instances are there for the next edit, by their names
     /// ([`Sketch::instance_name`]). Only in a planar sketch.
     AddPattern {
@@ -281,8 +281,8 @@ pub enum SketchEdit {
         /// The instances not to make, by their index from 1.
         skipped: Vec<(u32, u32)>,
     },
-    /// Change what a pattern repeats, its numbers, what its steps span and what it skips; its kind stays. The spacing is
-    /// the dimension of the step. Creates what new steps create, as `AddPattern` does.
+    /// Change what a pattern repeats, its numbers, what its steps span and what it skips; its kind stays. The spacing
+    /// is the dimension of the step. Creates what new steps create, as `AddPattern` does.
     SetPattern {
         /// The pattern.
         pattern: SketchRef,

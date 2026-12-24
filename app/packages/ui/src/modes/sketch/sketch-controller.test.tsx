@@ -116,8 +116,8 @@ const FIRST = lineBetween(60, [61, [-60, 40]], [62, [-20, 40]]);
 
 /**
  * The test kernel, whose edits, undos and measurements of dimensions wait until the test releases their answers: after
- * the n-th change the sketch is `edits[n]`, by default with the first segment; after an undo it is as `opened`. A preview
- * shows the sketch as it is.
+ * the n-th change the sketch is `edits[n]`, by default with the first segment; after an undo it is as `opened`. A
+ * preview shows the sketch as it is.
  */
 function slowly(edits: readonly Partial<SketchView>[] = [], opened: SketchView = answerOfOpen()) {
   const first = { points: [...opened.points, ...FIRST.points], entities: [FIRST.entity] };

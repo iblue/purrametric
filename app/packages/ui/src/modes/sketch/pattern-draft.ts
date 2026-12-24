@@ -1,6 +1,6 @@
-// A pattern of the sketch as its page holds it: what it repeats, where the instances lie and which are skipped, for a new
-// pattern and for one that exists, and the operations that make it so. The step of a pattern is geometry of the sketch: a
-// new step is described here, and one that exists stays as it is, with the number of its dimension.
+// A pattern of the sketch as its page holds it: what it repeats, where the instances lie and which are skipped, for a
+// new pattern and for one that exists, and the operations that make it so. The step of a pattern is geometry of the
+// sketch: a new step is described here, and one that exists stays as it is, with the number of its dimension.
 import type {
   InstanceIndex,
   NameId,
@@ -42,8 +42,8 @@ const DEFAULT_OPENING = FULL_TURN / 4;
 /** The step of a pattern that exists: a construction line or arc of the sketch. */
 export interface KeptStep {
   /**
-   * The dimension of its length or its opening with its value, which the page changes; none where the user removed it, or
-   * where it follows an expression, which is changed at the dimension.
+   * The dimension of its length or its opening with its value, which the page changes; none where the user removed it,
+   * or where it follows an expression, which is changed at the dimension.
    */
   readonly dimension: { readonly name: NameId; readonly value: number } | null;
 }
@@ -61,8 +61,8 @@ export interface StepDraft {
 /** A direction of a linear pattern. */
 export interface DirectionDraft extends StepDraft {
   /**
-   * The line a new step is parallel to, as found on its turn; none for the step there is, or for a horizontal one in the
-   * first and a vertical one in the second direction.
+   * The line a new step is parallel to, as found on its turn; none for the step there is, or for a horizontal one in
+   * the first and a vertical one in the second direction.
    */
   readonly along: Seen | null;
   /** The step there is, which stays while no line is picked; none in a new direction. */
@@ -102,7 +102,9 @@ export interface PatternDraft {
   readonly layout: PatternLayoutDraft;
   /** The instances to leave out, in the order they were skipped. */
   readonly skipped: readonly Index[];
-  /** Whether the user changed it since it was read from the sketch: only then has a pattern that exists something to do. */
+  /**
+   * Whether the user changed it since it was read from the sketch: only then has a pattern that exists something to do.
+   */
   readonly changed: boolean;
 }
 
@@ -122,7 +124,8 @@ const NEW_DIRECTION: DirectionDraft = {
 };
 
 /**
- * A new pattern of the entities `seeds`: along one horizontal direction, or on a full turn about the origin of the sketch.
+ * A new pattern of the entities `seeds`: along one horizontal direction, or on a full turn about the origin of the
+ * sketch.
  *
  * # Preconditions
  * None.
@@ -372,15 +375,17 @@ export function instanceMarks(
   }));
 }
 
-/** The entities that are the steps of a pattern: a construction line per direction, or the construction arc of its turn. */
+/**
+ * The entities that are the steps of a pattern: a construction line per direction, or the construction arc of its turn.
+ */
 function stepsOf({ layout }: Revived<SketchPatternView>): readonly NameId[] {
   const steps = layout.type === 'linear' ? [layout.first.step, layout.second?.step] : [layout.turn];
   return steps.flatMap((step) => (step ? [step.entity] : []));
 }
 
 /**
- * The pattern an entity is an instance of, or a step of; none for one it repeats, which is drawn by the user, and for one
- * of no pattern.
+ * The pattern an entity is an instance of, or a step of; none for one it repeats, which is drawn by the user, and for
+ * one of no pattern.
  *
  * # Cost
  * O(patterns).
@@ -394,8 +399,8 @@ export function patternMadeOf(entity: NameId, lookup: SketchLookup): NameId | nu
 }
 
 /**
- * The patterns the selected objects belong to: as one of its entities, its step, an object of an instance, or the pattern
- * itself.
+ * The patterns the selected objects belong to: as one of its entities, its step, an object of an instance, or the
+ * pattern itself.
  *
  * # Cost
  * O(points + entities + entities repeated).
@@ -420,7 +425,9 @@ export function patternsOf(
 
 /** A field of the page that takes what is clicked in the view. */
 export interface PatternField extends ListedField<PatternDraft> {
-  /** The draft with what lies under the pointer picked, or taken out if the field holds it; none if it takes none of it. */
+  /**
+   * The draft with what lies under the pointer picked, or taken out if the field holds it; none if it takes none of it.
+   */
   pick(draft: PatternDraft, input: ToolInput, lookup: SketchLookup): PatternDraft | null;
 }
 

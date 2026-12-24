@@ -8,9 +8,9 @@ import type { SketchHit } from './snap';
 import { pointUnder, type ToolInput } from './tools';
 
 /**
- * What images can be made of among the named objects, each once, in their order: the entities of the sketch, for a point
- * the point entity on it, and curves outside the sketch, which the kernel refuses with what to do instead. A bare point,
- * a constraint, a derivation and a face have no image.
+ * What images can be made of among the named objects, each once, in their order: the entities of the sketch, for a
+ * point the point entity on it, and curves outside the sketch, which the kernel refuses with what to do instead. A bare
+ * point, a constraint, a derivation and a face have no image.
  *
  * # Cost
  * O(names · entities) in the worst case, of points without an entity.
@@ -61,8 +61,8 @@ export function centerAt(name: NameId, turn = 0): PickedCenter {
 }
 
 /**
- * The centre under the pointer: the point there, of the sketch or of the model before it, else the centre of the circle,
- * the arc or the ellipse there, of either; none for others.
+ * The centre under the pointer: the point there, of the sketch or of the model before it, else the centre of the
+ * circle, the arc or the ellipse there, of either; none for others.
  */
 export function centerUnder(input: ToolInput, lookup: SketchLookup): PickedCenter | null {
   const point = pointUnder(input);

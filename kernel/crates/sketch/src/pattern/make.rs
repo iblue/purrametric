@@ -328,8 +328,8 @@ impl Sketch {
         Ok(skipped)
     }
 
-    /// The layout `spec` gives, with its new steps drawn and those kept that `old` has; the names of what is drawn go to
-    /// `created`.
+    /// The layout `spec` gives, with its new steps drawn and those kept that `old` has; the names of what is drawn go
+    /// to `created`.
     fn laid_out(
         &mut self,
         seeds: &[EntityId],

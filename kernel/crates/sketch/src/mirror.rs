@@ -91,8 +91,8 @@ impl Sketch {
     /// they are given in. The sources stay as they are.
     ///
     /// # Returns
-    /// The names created, at least one: per source with a new image its image, followed by the legs of an image that has some
-    /// ([`EntityGeometry::leg_pairs`]), then the new points, then the relations.
+    /// The names created, at least one: per source with a new image its image, followed by the legs of an image that
+    /// has some ([`EntityGeometry::leg_pairs`]), then the new points, then the relations.
     ///
     /// # Preconditions
     /// The sketch is planar; there is at least one source.

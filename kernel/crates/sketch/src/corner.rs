@@ -227,8 +227,8 @@ impl Sketch {
         self.set_geometry(entity, geometry);
     }
 
-    /// The entities on the point that can be segments of a corner there, ascending by ID: all but the steps of patterns,
-    /// which start at a corner of their seeds and shape nothing.
+    /// The entities on the point that can be segments of a corner there, ascending by ID: all but the steps of
+    /// patterns, which start at a corner of their seeds and shape nothing.
     fn segments_at(&self, point: SketchPointId) -> Vec<EntityId> {
         let mut entities = self.entities_on_point(point);
         entities.retain(|&e| !self.is_step(e));

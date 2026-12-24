@@ -131,8 +131,8 @@ pub enum SketchError {
     /// `Mirror`: a source is no object of the sketch but one of the model before it, which has to be taken into the
     /// sketch first (Convert). The object.
     SourceOutside(Name),
-    /// `Mirror`: every source has its image about the line already, or is its own, with every relation this takes: there
-    /// is nothing to make. The line.
+    /// `Mirror`: every source has its image about the line already, or is its own, with every relation this takes:
+    /// there is nothing to make. The line.
     AlreadyMirrored(Name),
     /// A pattern takes an entity that has no image which its points define: a fixed curve or a fixed plane. The entity.
     NotRepeatable(Name),
@@ -148,7 +148,8 @@ pub enum SketchError {
     /// A pattern would follow from itself: its step, its centre or a seed is, or lies on, one of its own instances. The
     /// entity, or the pattern where a point brings it back to itself.
     PatternOfItself(Name),
-    /// The object belongs to an instance of a pattern and follows its seed, where alone this can be changed. The object.
+    /// The object belongs to an instance of a pattern and follows its seed, where alone this can be changed. The
+    /// object.
     FollowsSeed(Name),
     /// The line or the arc is the step of a pattern: cutting it would move every instance. The step.
     StepOfPattern(Name),

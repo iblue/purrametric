@@ -4,7 +4,8 @@
 //! The patterns are settled in the order they were made, each on what the ones before it leave, so that a pattern of
 //! instances finds its seeds as they are now. For each:
 //!
-//! 1. A seed that is gone is no seed any more. A pattern without seeds, or without one of its steps or its centre, goes.
+//! 1. A seed that is gone is no seed any more. A pattern without seeds, or without one of its steps or its centre,
+//!    goes.
 //! 2. Every instance that is not skipped gets one entity per seed: the kind of the seed on the images of its points,
 //!    made where they do not exist yet. One that exists keeps its ID, its name and the relations on it. An entity the
 //!    user took over is not made; the points it stands on are kept where something uses them.
@@ -351,10 +352,10 @@ impl Sketch {
         Ok(true)
     }
 
-    /// Removes the entities `left` of instances with the relations on them, and their copies on other turns; then each of
-    /// `points` with the relations on it, or makes it a point of the user where something else than a relation uses it;
-    /// then each of `kept` that nothing uses at all, and what the entities stood on beside the points of instances. True
-    /// if something went.
+    /// Removes the entities `left` of instances with the relations on them, and their copies on other turns; then each
+    /// of `points` with the relations on it, or makes it a point of the user where something else than a relation uses
+    /// it; then each of `kept` that nothing uses at all, and what the entities stood on beside the points of instances.
+    /// True if something went.
     ///
     /// # Cost
     /// O(points + entities + constraints), and O(log) per object that goes.

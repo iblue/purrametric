@@ -140,11 +140,11 @@ pub enum SketchOp {
         /// takes.
         line: SketchRef,
     },
-    /// Repeat entities of the sketch along one or two directions or about a point. The pattern owns its instances: points
-    /// and entities of the sketch that follow their originals. Creates the pattern, then per direction its step, a
-    /// construction line or arc, with its new points (its end; of an arc its middle and its end), its direction and its
-    /// dimension (of an arc the dimension alone). An object of the model before the sketch is no seed: it is converted
-    /// first.
+    /// Repeat entities of the sketch along one or two directions or about a point. The pattern owns its instances:
+    /// points and entities of the sketch that follow their originals. Creates the pattern, then per direction its step,
+    /// a construction line or arc, with its new points (its end; of an arc its middle and its end), its direction and
+    /// its dimension (of an arc the dimension alone). An object of the model before the sketch is no seed: it is
+    /// converted first.
     AddPattern {
         /// The entities, at least one.
         seeds: Vec<SketchRef>,
@@ -1068,10 +1068,10 @@ pub struct SketchView {
     /// (e.g. a new point, or the pieces of a split). [`SketchRef::Created`] counts in the same way.
     pub created: Vec<Vec<NameId>>,
     /// The objects of this view that the history of the sketch does not hold: the points, entities, constraints,
-    /// derivations and patterns a preview adds to it, those its operations create (`created`) and those the kernel makes for them,
-    /// e.g. the reference geometry of an object outside the sketch that an operation names. Empty unless this is a
-    /// preview. They are no objects of the sketch: the UI offers none of them to the pointer, and an operation that
-    /// names one is refused.
+    /// derivations and patterns a preview adds to it, those its operations create (`created`) and those the kernel
+    /// makes for them, e.g. the reference geometry of an object outside the sketch that an operation names. Empty
+    /// unless this is a preview. They are no objects of the sketch: the UI offers none of them to the pointer, and an
+    /// operation that names one is refused.
     pub previewed: Vec<NameId>,
     /// The derivations: geometry taken from outside the sketch.
     pub derivations: Vec<SketchDerivationView>,

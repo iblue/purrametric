@@ -1,7 +1,8 @@
-// The patterns of the sketcher, as a user meets them: the page with the preview of the kernel at every change, instances
-// skipped by their markers, one step of the history, the step as geometry with its dimension, an instance dragged and
-// trimmed, the page of a pattern that exists, a chain that closes, the direction of an edge, and the pattern after the
-// part was saved and opened. Checked against what the kernel reported (the sketch in the store), never against pixels.
+// The patterns of the sketcher, as a user meets them: the page with the preview of the kernel at every change,
+// instances skipped by their markers, one step of the history, the step as geometry with its dimension, an instance
+// dragged and trimmed, the page of a pattern that exists, a chain that closes, the direction of an edge, and the
+// pattern after the part was saved and opened. Checked against what the kernel reported (the sketch in the store),
+// never against pixels.
 import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
@@ -37,8 +38,8 @@ import {
 const DIGITS = 5;
 
 /**
- * What the open sketch has now, preview or not: the centres of its circles but those of construction geometry, from left
- * to right, rounded to `DIGITS`, and what else counts. A preview has no regions.
+ * What the open sketch has now, preview or not: the centres of its circles but those of construction geometry, from
+ * left to right, rounded to `DIGITS`, and what else counts. A preview has no regions.
  */
 async function content(page: Page) {
   return page.evaluate((digits) => {
@@ -218,8 +219,8 @@ test('a row is spread over its whole length, and its spacing is changed at the d
     [-10, 0],
     [20, 0],
   ]);
-  // Cancel drops both, and so does Escape in the view, on the page a double click on the step opened, away from the mark
-  // of its direction.
+  // Cancel drops both, and so does Escape in the view, on the page a double click on the step opened, away from the
+  // mark of its direction.
   await page.locator('.pm-cancel').click();
   await expect(page.getByText(PAGE)).toBeHidden();
   await expect.poll(async () => (await content(page)).centers).toHaveLength(5);

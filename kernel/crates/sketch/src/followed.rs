@@ -834,8 +834,8 @@ mod tests {
     #[test]
     fn a_seed_that_is_followed_takes_its_instances_along() {
         for is_held in [false, true] {
-            // A line at an angle of half a radian, repeated, then turned by more than a right angle; also with a line of
-            // the user on the last instance, whose point there has unknowns by it.
+            // A line at an angle of half a radian, repeated, then turned by more than a right angle; also with a line
+            // of the user on the last instance, whose point there has unknowns by it.
             let (s, [a, b]) = turned(0.5);
             let (free, _) = s.entities().next().expect("the free line");
             let step = LinearStep {

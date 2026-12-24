@@ -247,9 +247,9 @@ impl ContentInstance {
 impl SketchContent {
     /// The content with the sketch `from` named `to` in every name ([`Name::renamed`]): of every point, entity,
     /// constraint, derivation and pattern, and wherever one names another (the points of an entity, the objects of a
-    /// constraint, the derivation of an object, the original of a copy or of an object of an instance). The sources of the derivations, objects outside the
-    /// sketch, and the expressions of the dimensions, which name variables of the part, stay; so do the counters, so
-    /// that the next object is numbered after the last of the content.
+    /// constraint, the derivation of an object, the original of a copy or of an object of an instance). The sources of
+    /// the derivations, objects outside the sketch, and the expressions of the dimensions, which name variables of the
+    /// part, stay; so do the counters, so that the next object is numbered after the last of the content.
     ///
     /// # Parameters
     /// - `from`: the name of the sketch the content was taken from, e.g. Sketch 1.

@@ -1,6 +1,6 @@
-// The tools of the patterns of the sketch, linear and circular: while the page of a pattern is open, clicks pick what its
-// active field takes, and a click on the marker of an instance skips it or brings it back. What the page holds is the
-// kernel's preview all the time, wherever the pointer is; Enter makes it.
+// The tools of the patterns of the sketch, linear and circular: while the page of a pattern is open, clicks pick what
+// its active field takes, and a click on the marker of an instance skips it or brings it back. What the page holds is
+// the kernel's preview all the time, wherever the pointer is; Enter makes it.
 import type { NameId, Revived, SketchView } from '@purrametric/protocol';
 import type { Op } from '@purrametric/store';
 
@@ -40,8 +40,8 @@ export function isPatternTool(tool: SketchToolId): boolean {
 }
 
 /**
- * The change of the UI's state that chooses the tool of the pattern `name` of the sketch, which then opens its page; none
- * for a name of no pattern.
+ * The change of the UI's state that chooses the tool of the pattern `name` of the sketch, which then opens its page;
+ * none for a name of no pattern.
  */
 export function openingPattern(
   name: NameId,
@@ -80,7 +80,9 @@ function still(effects: readonly ToolEffect[]): ToolStep<null> {
   return { state: null, effects };
 }
 
-/** The pattern after a press of the pointer: an instance skipped or brought back, or an object picked; none if nothing. */
+/**
+ * The pattern after a press of the pointer: an instance skipped or brought back, or an object picked; none if nothing.
+ */
 function pressed(draft: PatternDraft, event: ToolEvent, context: ToolContext): PatternDraft | null {
   if (event.type !== 'down') {
     return null;
@@ -97,9 +99,9 @@ function ready(draft: PatternDraft | null): readonly Op[] | null {
 }
 
 /**
- * The tool that opens the page of a pattern of the kind and works for it. It begins with the selected entities as what is
- * repeated, or with the pattern that exists it was chosen for, and then no field takes the clicks until the user activates
- * one. Enter, or OK on the page, makes the pattern as one step of the history; Escape, or Cancel, drops it.
+ * The tool that opens the page of a pattern of the kind and works for it. It begins with the selected entities as what
+ * is repeated, or with the pattern that exists it was chosen for, and then no field takes the clicks until the user
+ * activates one. Enter, or OK on the page, makes the pattern as one step of the history; Escape, or Cancel, drops it.
  */
 export function patternTool(kind: PatternKind): SketchTool<null> {
   return {

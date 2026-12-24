@@ -1,9 +1,9 @@
 //! The patterns of a sketch that is built from its content.
 //!
-//! The instances are part of the content, not made again from the seeds: objects of the user made later lie between them
-//! in the order the solver works in, and a sketch opened from a file solves as the original. What the content says of
-//! them is checked by the settling that follows, which leaves the instances of the content as they are where they are
-//! those of their patterns.
+//! The instances are part of the content, not made again from the seeds: objects of the user made later lie between
+//! them in the order the solver works in, and a sketch opened from a file solves as the original. What the content says
+//! of them is checked by the settling that follows, which leaves the instances of the content as they are where they
+//! are those of their patterns.
 
 use std::collections::BTreeSet;
 
@@ -17,9 +17,9 @@ use crate::sketch::Sketch;
 
 use super::{InstanceOf, PatternLayout, SketchPattern, Steps};
 
-/// The most steps along a direction that an object of a content may lie from its original. An image of an image adds the
-/// steps of the two, so an original may lie beyond the number of its pattern, but only by a few times that number. Half
-/// of what a `u32` holds is far beyond that, and leaves room for the steps of every instance on top.
+/// The most steps along a direction that an object of a content may lie from its original. An image of an image adds
+/// the steps of the two, so an original may lie beyond the number of its pattern, but only by a few times that number.
+/// Half of what a `u32` holds is far beyond that, and leaves room for the steps of every instance on top.
 const MOST_STEPS: u32 = u32::MAX / 2;
 
 impl Sketch {
@@ -29,7 +29,8 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Unknown`] for a name the content lacks; [`SketchError::WrongEntityKind`] with a pattern without
     /// seeds, one whose step is no line or, about a centre, no arc about it, and with an object that repeats another in
-    /// its own place or more than [`MOST_STEPS`] away; [`SketchError::NotRepeatable`] with a fixed curve among the seeds; those of [`Steps::check`].
+    /// its own place or more than [`MOST_STEPS`] away; [`SketchError::NotRepeatable`] with a fixed curve among the
+    /// seeds; those of [`Steps::check`].
     pub(crate) fn restore_patterns(
         &mut self,
         patterns: Vec<ContentPattern>,

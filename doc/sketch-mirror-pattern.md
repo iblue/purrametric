@@ -12,6 +12,7 @@ The maintainer session decided the first two, the others were made while Pattern
 2. **A point left with nothing but `Symmetric` goes with its entity**, for every deletion ([below](#deleting-one-side-a-rule-of-deleting)).
 3. **An edit of the extent of an instance takes its entity over** as one of the user; no construction geometry stays under it ([below](#principle-1), principle 5).
 4. **A new spacing leaves the seeds where they are** and moves the end of the step, instead of moving both by half of the change ([below](#principle-1), principle 2).
+5. **A converted seed or centre whose source is gone is reported** instead of repeating less without a word, and an edge that is a seed and is cut into pieces is repeated in all of them ([below](#cases-1), cases 28 and 29).
 
 Two more, on Chamfer and Conic, are in [sketch-chamfer-conic.md](sketch-chamfer-conic.md).
 
@@ -260,7 +261,7 @@ On 2026-12-23 and 2026-12-24, optimized test build on a machine whose 16 threads
 
 Making the 50 instances takes 1.6–6.5 ms, the 1,000 circles 1.8–5.6 ms. Through the session, with the regions and the answer to the UI, the 50 instances of 20 lines take 32–52 ms to make (the first ones of a process up to 120 ms), 14–32 ms to edit and 17–64 ms to open from a file; the most a pattern may have of them, 1,000 instances with 20,000 lines, 1.4–1.5 s to make, 0.6–0.8 s to edit and 0.8–0.9 s to open. With a dimension on every instance 16–18 ms of the edit are the analysis, almost all of it its QR: seed, step and all held points are one block of 247 equations. It grows with the third power of what is held, as for every large block (open point 2).
 
-Where the direct solve fails or takes an entity to nothing, the solution is followed ([sketch-solver.md](sketch-solver.md)). Instances are left out of the question what vanishes, as each has the size of its seed, and one that nothing holds has no unknowns there either; the look at a solution that is found costs at most 0.01 ms with 50 instances. Two dimensions that contradict each other are refused after 5 ms without anything on the instances and after 0.24 s with a dimension on every one, of which following takes 0.19 s: each held instance has a motion of its own there.
+Where the direct solve fails or takes an entity to nothing, the solution is followed ([sketch-solver.md](sketch-solver.md)). Instances are left out of the question what vanishes, as each has the size of its seed, and one that nothing holds has no unknowns there either; the look at a solution that is found costs at most 0.01 ms with 50 instances. Two dimensions that contradict each other are refused after 5 to 25 ms with 50 instances without anything on them, and after 0.24 s with 20 instances and a dimension on every one, of which following takes 0.19 s: each held instance has a motion of its own there.
 
 ## Measurement
 

@@ -1091,9 +1091,9 @@ function ListItem({ item, inInput, remove, proposed = false }: ListItemProps) {
 
 /**
  * The objects of a selection field. Clicking the box makes it the active field, which receives the picks of the 3D
- * view, after those made before (see `inTurn`); hovering an item emphasizes its object. An item whose removal leaves the parameters as they are (e.g. the Face
- * of the origin of a Surface Sketch) has no button that removes it, nor has one that only stands there until a pick
- * replaces it (see `SpecField.vacant`), above which the hint says what to pick.
+ * view, after those made before (see `inTurn`); hovering an item emphasizes its object. An item whose removal leaves
+ * the parameters as they are (e.g. the Face of the origin of a Surface Sketch) has no button that removes it, nor has
+ * one that only stands there until a pick replaces it (see `SpecField.vacant`), above which the hint says what to pick.
  */
 export function SelectionBox<S>({ field, spec, change, ...others }: SelectionBoxProps<S>) {
   return <PickBox field={field} spec={spec} takeOut={(item) => change(field.remove(spec, item))} {...others} />;

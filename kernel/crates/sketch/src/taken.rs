@@ -116,8 +116,8 @@ impl Sketch {
     }
 
     /// The sources of the derivation `id` after which, each alone, the objects are named that something of the sketch
-    /// uses: constraints, entities of the user, copies on other turns or patterns. For those that came into pieces since,
-    /// whoever derives says what they are as a whole ([`Derived::wholes`]).
+    /// uses: constraints, entities of the user, copies on other turns or patterns. For those that came into pieces
+    /// since, whoever derives says what they are as a whole ([`Derived::wholes`]).
     ///
     /// # Parameters
     /// - `id`: the derivation.
@@ -534,8 +534,8 @@ impl Sketch {
         derivations.iter().all(|&d| self.derivation(d).construction)
     }
 
-    /// True if a constraint, an entity of the user, a copy on another turn or a pattern uses the point; what derivations
-    /// build on it does not count.
+    /// True if a constraint, an entity of the user, a copy on another turn or a pattern uses the point; what
+    /// derivations build on it does not count.
     ///
     /// # Cost
     /// O(entities + constraints + points).

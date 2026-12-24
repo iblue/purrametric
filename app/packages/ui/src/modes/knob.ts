@@ -45,8 +45,8 @@ export function paintKnob(context: CanvasRenderingContext2D, at: ScreenPoint, co
 }
 
 /**
- * Draws a ring of the size of a knob at `at` in `color` with a light rim: the marker of what is left out, e.g. a skipped
- * instance of a pattern.
+ * Draws a ring of the size of a knob at `at` in `color` with a light rim: the marker of what is left out, e.g. a
+ * skipped instance of a pattern.
  *
  * # Preconditions
  * None.

@@ -1,5 +1,5 @@
-// What every pattern has in common, of bodies and features, of components and of a sketch: its instances by their index,
-// which of them it skips, and the numbers a new one starts with.
+// What every pattern has in common, of bodies and features, of components and of a sketch: its instances by their
+// index, which of them it skips, and the numbers a new one starts with.
 import type { InstanceIndex, Revived } from '@purrametric/protocol';
 
 /** The least number of instances along a direction or about an axis: what is repeated itself, no copy. */

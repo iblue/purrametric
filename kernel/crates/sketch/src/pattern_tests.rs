@@ -1,5 +1,5 @@
-//! Tests of the patterns: where the instances of every kind of entity lie, what they are called, what follows what, what
-//! an edit of a seed or of an instance does, and what is refused.
+//! Tests of the patterns: where the instances of every kind of entity lie, what they are called, what follows what,
+//! what an edit of a seed or of an instance does, and what is refused.
 
 use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, TAU};

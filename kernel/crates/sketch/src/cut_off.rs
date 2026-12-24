@@ -6,10 +6,10 @@
 //! and goes with the point, as a relation goes with the entity it was on. What says more holds the carrier, and the
 //! piece must not lose it:
 //!
-//! - An equation that is met wherever the point lies on the carrier says nothing of the place and all of the carrier (the
-//!   height of a horizontal line). It is as true at the end where the piece was cut, and **passes to that end**.
-//! - More equations than the one freedom, or a point that is held where it is, hold the carrier through the point: **the
-//!   point stays on it** (`PointOnCurve`) with its relations, as the sharp corner of a round does.
+//! - An equation that is met wherever the point lies on the carrier says nothing of the place and all of the carrier
+//!   (the height of a horizontal line). It is as true at the end where the piece was cut, and **passes to that end**.
+//! - More equations than the one freedom, or a point that is held where it is, hold the carrier through the point:
+//!   **the point stays on it** (`PointOnCurve`) with its relations, as the sharp corner of a round does.
 //!
 //! | What is on the point | Equations | Met along the carrier | The point |
 //! |---|---|---|---|
@@ -25,9 +25,9 @@
 //! | an end of another entity, with at most one equation that is not met along the carrier | | | stays for that entity, off the carrier |
 //! | an end of another entity, with more | | | stays for that entity, on the carrier |
 //!
-//! An end that only another entity ends on is let go: there the user cuts the corner open. A relation of a point another
-//! entity ends on stays with it. A spline takes no point on it, so nothing holds it through a point that was cut off, and
-//! only a point that something else uses stays.
+//! An end that only another entity ends on is let go: there the user cuts the corner open. A relation of a point
+//! another entity ends on stays with it. A spline takes no point on it, so nothing holds it through a point that was
+//! cut off, and only a point that something else uses stays.
 //!
 //! The relations of the copies of a point on other turns of a Surface Sketch count as its own.
 
@@ -125,8 +125,8 @@ impl Sketch {
     }
 
     /// The relations on the point `turns` lists on every turn it has a copy on, ascending by ID, each with its
-    /// equations and whether they are met along the carrier of `piece`: at [`PLACES_ALONG`] places inside it, everything
-    /// else where it is.
+    /// equations and whether they are met along the carrier of `piece`: at [`PLACES_ALONG`] places inside it,
+    /// everything else where it is.
     ///
     /// # Errors
     /// As for [`Sketch::settle_cut_off`].
@@ -180,8 +180,8 @@ impl Sketch {
         Ok(holds)
     }
 
-    /// Puts `end` in the place of the point `turns` lists in `relation`, on every turn it names, and returns true; false
-    /// if the relation names `end` already and so says something of the two.
+    /// Puts `end` in the place of the point `turns` lists in `relation`, on every turn it names, and returns true;
+    /// false if the relation names `end` already and so says something of the two.
     ///
     /// # Errors
     /// As for [`Sketch::settle_cut_off`].

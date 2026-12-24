@@ -146,8 +146,9 @@ impl Sketch {
     }
 
     /// The place on its Faces of the point `id` of a Surface Sketch; none in every other sketch, for the origin, whose
-    /// place the feature keeps, for a point of a derivation, which the derivation places, for a copy on another turn and
-    /// a point of an instance of a pattern, which follow their originals, and for a point the Faces have no place for.
+    /// place the feature keeps, for a point of a derivation, which the derivation places, for a copy on another turn
+    /// and a point of an instance of a pattern, which follow their originals, and for a point the Faces have no place
+    /// for.
     ///
     /// # Preconditions
     /// `id` is a point of the sketch.

@@ -1,4 +1,5 @@
-//! The patterns of a sketch between the protocol and the kernel: the layout an operation gives, and what the view shows.
+//! The patterns of a sketch between the protocol and the kernel: the layout an operation gives, and what the view
+//! shows.
 
 use pm_protocol::feature::{InstanceIndex, InstanceMarkerView};
 use pm_protocol::sketch::SketchRef as WireRef;

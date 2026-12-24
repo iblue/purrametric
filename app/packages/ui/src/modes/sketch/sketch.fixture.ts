@@ -135,8 +135,8 @@ export const RATIO_SKETCH: Revived<SketchView> = {
 };
 
 /**
- * The names of a pattern of the circle 6 of the test sketch, every 15 along x, three with the last one skipped: its step
- * with the dimension of it, and the one instance it has.
+ * The names of a pattern of the circle 6 of the test sketch, every 15 along x, three with the last one skipped: its
+ * step with the dimension of it, and the one instance it has.
  */
 const PATTERN_NAMES = {
   name: 80,

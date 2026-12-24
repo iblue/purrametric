@@ -269,12 +269,15 @@ export interface UiState {
    * chose since (see `mirrorPicks` of the tool).
    */
   readonly mirrorPicks: MirrorPicks;
-  /** The pattern of the sketch the tool of the patterns is chosen for, to change it (see `openingPattern`); none for a new one. */
+  /**
+   * The pattern of the sketch the tool of the patterns is chosen for, to change it (see `openingPattern`); none for a
+   * new one.
+   */
   readonly editedPattern: NameId | null;
   /**
-   * The pattern the tool of the patterns holds, from when it begins until it is left or the next tool begins: clicks and
-   * keys that wait for the kernel still reach it after another tool was chosen. Its page shows as long as `patternOnPage` finds it. None
-   * with any other tool.
+   * The pattern the tool of the patterns holds, from when it begins until it is left or the next tool begins: clicks
+   * and keys that wait for the kernel still reach it after another tool was chosen. Its page shows as long as
+   * `patternOnPage` finds it. None with any other tool.
    */
   readonly sketchPattern: PatternDraft | null;
   /** The work plane new positions of a 3D sketch go on, unless it is seen edge-on; Tab steps through them. */
@@ -493,7 +496,9 @@ export interface Restoring {
   readonly camera: CameraState | null;
   /** Whether the sketch that was open opens again: its opening keeps the camera instead of turning to the sketch. */
   readonly sketch: boolean;
-  /** Whether a mode with a tab of its own (a sketch, a cage) opens again: its opening keeps the tab that was in front. */
+  /**
+   * Whether a mode with a tab of its own (a sketch, a cage) opens again: its opening keeps the tab that was in front.
+   */
   readonly tabbed: boolean;
 }
 

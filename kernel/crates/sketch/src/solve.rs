@@ -187,8 +187,8 @@ pub(crate) fn solve(
     })
 }
 
-/// `sketch` with the solved positions and radii of `x`, and the points of instances that have no unknown where these put
-/// them; only what changed is written, so that unchanged leaves stay shared with the previous version.
+/// `sketch` with the solved positions and radii of `x`, and the points of instances that have no unknown where these
+/// put them; only what changed is written, so that unchanged leaves stay shared with the previous version.
 fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
     let mut out = sketch.clone();
     for (id, c) in system.point_columns() {

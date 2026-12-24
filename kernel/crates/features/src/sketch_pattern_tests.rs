@@ -1,5 +1,6 @@
-//! Tests of what stands on the instances of a pattern of a sketch: the features after it stay on their instances when the
-//! number changes, an instance is skipped and comes back, or the seed is edited, and a chain that closes is one body.
+//! Tests of what stands on the instances of a pattern of a sketch: the features after it stay on their instances when
+//! the number changes, an instance is skipped and comes back, or the seed is edited, and a chain that closes is one
+//! body.
 
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
@@ -144,8 +145,8 @@ fn rim_at(part: &Part, at: usize, x: f64) -> Reference {
     Reference::new(state, edge).expect("the edge exists")
 }
 
-/// The x of every torus and of every cylinder of a radius other than 3 of the newest state: where the round and the hole
-/// of the features lie.
+/// The x of every torus and of every cylinder of a radius other than 3 of the newest state: where the round and the
+/// hole of the features lie.
 fn features_at(part: &Part) -> (Vec<f64>, Vec<f64>) {
     let state = part.state_after(3).expect("computed");
     let (mut rounds, mut holes) = (Vec::new(), Vec::new());

@@ -60,8 +60,8 @@ function repeated(sketch: SketchView): SketchView {
 }
 
 /**
- * The test kernel that opens the sketch with the line and previews every pattern as the one above, new in the sketch, or
- * refuses it while `refuses` says so.
+ * The test kernel that opens the sketch with the line and previews every pattern as the one above, new in the sketch,
+ * or refuses it while `refuses` says so.
  */
 function previewing(refuses: (ops: readonly SketchOp[]) => boolean = () => false) {
   const open = withSketch(drawn);

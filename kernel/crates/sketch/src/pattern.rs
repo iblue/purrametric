@@ -16,9 +16,9 @@
 //! | circular | S turned about the centre by (i − 1) times the opening of the step, or its (n − 1)-th part |
 //! | circular, full turn | S turned about the centre by (i − 1) · 2π / n |
 //!
-//! **An instance follows; it costs nothing until something holds it.** A point of an instance that only instances use has
-//! no unknown: it is placed from the solved seed and step ([`Sketch::place_instances`]). One that something else names
-//! (a relation or a dimension, an entity of the user on it, a drag) enters the system of equations with its own
+//! **An instance follows; it costs nothing until something holds it.** A point of an instance that only instances use
+//! has no unknown: it is placed from the solved seed and step ([`Sketch::place_instances`]). One that something else
+//! names (a relation or a dimension, an entity of the user on it, a drag) enters the system of equations with its own
 //! unknowns, held at the motion of its original, so that it moves the seed and the step ([`Sketch::follower_points`]).
 //!
 //! **The image of an image is an image.** A point of a seed may itself be a point of an instance: the end Q of a tooth
@@ -277,10 +277,10 @@ impl<P, E> PatternLayout<P, E> {
 
 /// A pattern of a sketch: which entities it repeats, where, and what it leaves out (see the module).
 ///
-/// Invariants: there is at least one seed, each once; seeds, steps and centre exist, are no instances of this or a later
-/// pattern, and lie on none of its instances' points that follow from themselves; the steps are lines, or an arc about
-/// the centre; every number is at least 1 and there are at most [`MAX_PATTERN_INSTANCES`] instances; the seed is not
-/// skipped. Established by the edits that make and change a pattern and by the settling after every batch.
+/// Invariants: there is at least one seed, each once; seeds, steps and centre exist, are no instances of this or a
+/// later pattern, and lie on none of its instances' points that follow from themselves; the steps are lines, or an arc
+/// about the centre; every number is at least 1 and there are at most [`MAX_PATTERN_INSTANCES`] instances; the seed is
+/// not skipped. Established by the edits that make and change a pattern and by the settling after every batch.
 ///
 /// # Cost
 /// 104 bytes; on the heap 4 per seed, and in trees 8 per skipped instance and 12 per entity taken over.
@@ -501,8 +501,8 @@ impl Sketch {
             .any(|(_, p)| matches!(p.layout, PatternLayout::Circular { center, .. } if center == point))
     }
 
-    /// The dimension that holds a step: the distance of the ends of a line, the opening of an arc; the first of several,
-    /// none if the user removed it.
+    /// The dimension that holds a step: the distance of the ends of a line, the opening of an arc; the first of
+    /// several, none if the user removed it.
     ///
     /// # Cost
     /// O(constraints).
@@ -524,11 +524,11 @@ impl Sketch {
         }
     }
 
-    /// Lays the steps out anew that hang on something else now than in `before`, the sketch before a change: those whose
-    /// start or centre lies elsewhere, and those whose dimension has another value. A step keeps its direction from its
-    /// start, an arc its sense about its centre, and it is as long, or opens as far, as its dimension says, without one
-    /// as before; its end goes there, and the middle of an arc. Nothing for a step that is new since, and for a point
-    /// that is held ([`Sketch::is_held`]).
+    /// Lays the steps out anew that hang on something else now than in `before`, the sketch before a change: those
+    /// whose start or centre lies elsewhere, and those whose dimension has another value. A step keeps its direction
+    /// from its start, an arc its sense about its centre, and it is as long, or opens as far, as its dimension says,
+    /// without one as before; its end goes there, and the middle of an arc. Nothing for a step that is new since, and
+    /// for a point that is held ([`Sketch::is_held`]).
     ///
     /// A solve moves everything as little as it can from where it is. From here the instances go along with a seed that
     /// the model moves, however far, where the end left behind would let them turn over to its other side; and a new
@@ -601,9 +601,9 @@ impl Sketch {
         }
     }
 
-    /// Every instance of a pattern within its number, the seed first, with where the anchor lies in it: the start of the
-    /// first step, in a full turn the point a step would start at ([`Sketch::anchor`]). The places of the markers that
-    /// skip an instance and bring it back.
+    /// Every instance of a pattern within its number, the seed first, with where the anchor lies in it: the start of
+    /// the first step, in a full turn the point a step would start at ([`Sketch::anchor`]). The places of the markers
+    /// that skip an instance and bring it back.
     ///
     /// # Preconditions
     /// The pattern exists in this sketch.
@@ -712,8 +712,8 @@ impl Sketch {
             .with_z(0.0)
     }
 
-    /// The points of instances that need no unknown of their own: those that nothing but instances uses and that are not
-    /// `pulled`. Every other one is named by a relation (itself or through an entity), ends an entity that is no
+    /// The points of instances that need no unknown of their own: those that nothing but instances uses and that are
+    /// not `pulled`. Every other one is named by a relation (itself or through an entity), ends an entity that is no
     /// instance, has a copy on another turn of a Surface Sketch, or is what another pattern follows from: an original,
     /// an end of a step or a centre.
     ///
@@ -759,8 +759,8 @@ impl Sketch {
         followers
     }
 
-    /// Puts every point of `points`, all of instances, where its original lies in its instance, one after the other: the
-    /// originals and the steps are taken as they stand then, so what one follows from comes before it.
+    /// Puts every point of `points`, all of instances, where its original lies in its instance, one after the other:
+    /// the originals and the steps are taken as they stand then, so what one follows from comes before it.
     ///
     /// # Cost
     /// O(points), with a motion for each.

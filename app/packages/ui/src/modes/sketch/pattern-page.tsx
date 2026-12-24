@@ -1,6 +1,6 @@
-// The page of a pattern of the sketch, new or existing, which takes the place of the page of the sketch while the tool of
-// the pattern is active: what is repeated, where the instances go and which are skipped. OK and Cancel are Enter and Escape
-// of the tool. Also the list of the patterns the selection belongs to, on the page of the sketch.
+// The page of a pattern of the sketch, new or existing, which takes the place of the page of the sketch while the tool
+// of the pattern is active: what is repeated, where the instances go and which are skipped. OK and Cancel are Enter and
+// Escape of the tool. Also the list of the patterns the selection belongs to, on the page of the sketch.
 import type { NameId, Revived, SketchPatternView, SketchView } from '@purrametric/protocol';
 import { named } from '@purrametric/store';
 
@@ -68,8 +68,8 @@ interface StepSizeProps {
 }
 
 /**
- * The length or the opening of a step, with its way for a new one; of one there is the number of its dimension, or where
- * to change it if no number does.
+ * The length or the opening of a step, with its way for a new one; of one there is the number of its dimension, or
+ * where to change it if no number does.
  */
 function StepSize({ step, kept, unit, change }: StepSizeProps) {
   const t = useTranslate();
@@ -108,8 +108,8 @@ function Count({ count, change }: CountProps) {
 }
 
 /**
- * Changes the pattern of the page in its turn (see `inTurn`): `edit` makes the changed one of the pattern the page holds
- * then.
+ * Changes the pattern of the page in its turn (see `inTurn`): `edit` makes the changed one of the pattern the page
+ * holds then.
  */
 type ChangePattern = (edit: (draft: PatternDraft) => PatternDraft) => void;
 
