@@ -259,7 +259,8 @@ impl SketchSegment {
     /// True if this segment lies on `curve`, within its range: its largest distance from that range is within the
     /// linear resolution. Also true for an entity that bounds no region, such as a construction line.
     ///
-    /// # Cost A box test and a measurement of the largest distance
+    /// # Cost
+    /// A box test and a measurement of the largest distance
     /// ([`GeometricAlgorithmsCurve::max_distance_to_piece`]), which stops at the first point off it.
     pub fn lies_on(&self, curve: &EntityCurve) -> bool {
         let reach = self.bounding_box().expanded(LINEAR_RESOLUTION);
