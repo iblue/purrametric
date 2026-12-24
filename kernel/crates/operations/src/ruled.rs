@@ -21,7 +21,7 @@
 //! |---|---|
 //! | its rulings lie in one plane: a line on a flat face, a circle or a ruling of a cylinder | the plane |
 //! | a circle whose rulings turn with it about its axis | the cylinder or the cone about that axis |
-//! | every other edge whose rulings are one vector: a curve of a flat face | the extrusion of the first image along it |
+//! | every other edge whose rulings are one vector (a curve of a flat face) | the first image extruded along it |
 //! | every other edge, and where no special case holds | the ruled loft |
 
 use std::cmp::Ordering;
@@ -213,7 +213,8 @@ struct Candidate {
 /// step between faces tangent along the edge), along the move of the face that moved where one image is the edge itself
 /// (a step on steps, [`crate::FaceImage::on_steps`]). The plane holds the edge and that ruling; the cylinder or the
 /// cone holds a circle and rulings that lean from its axis as that one does; the extrusion holds the first image and
-/// rulings that are all that one, and is proposed where both images keep the parameter of the edge.
+/// rulings that are all that one, and is proposed where both images keep the parameter of the edge and the rulings at
+/// the ends of the second are that one within `tol`.
 ///
 /// The parameters of the surface follow the edge, so that they denote the same place on the side when the edge
 /// changes: the cylinder and the cone take the frame of the circle, u its angle from the x axis of the circle and v the
@@ -272,13 +273,20 @@ fn candidate(
             }
         }
         SideKind::Extruded => {
+            let [first, second] = images;
             let keep = images
                 .iter()
                 .all(|image| matches!(image.places, ImagePlaces::SameParameter));
             // Along the edge the ruling sweeps nothing.
             curve.derivatives(middle, 1).at(1).cross(ruling).normalized()?;
-            keep.then(|| {
-                let swept = images[0].curve.extrude(ruling, tol);
+            // Rulings that turn along the edge or change their length show it at the ends of the second image, before
+            // both images are measured over all of it.
+            let holds = keep
+                && [second.range.0, second.range.1]
+                    .into_iter()
+                    .all(|t| (second.curve.eval(t) - first.curve.eval(t)).coincides(ruling, tol));
+            holds.then(|| {
+                let swept = first.curve.extrude(ruling, tol);
                 Candidate {
                     surface: swept.surface,
                     images: Some([swept.start, swept.end]),
@@ -940,13 +948,19 @@ mod tests {
             }
             assert!(off_surface(&side.surface, &side.closing[0], &up, (0.0, length)) < 1e-12);
         }
-        // An image that turns away from the ellipse is no copy of it: its side is the loft.
+        // An image that turns away from the ellipse is no copy of it: its side is the loft. So is that of an image that
+        // is right above the ellipse at both ends and at the middle and sways between them.
+        let low = ellipse(0.0);
         let turned = Frame::new(Vec3::Z * 2.0, Vec3::Z, Vec3::new(cos(0.1), sin(0.1), 0.0)).expect("not parallel");
         let turned = Curve::Ellipse(Ellipse::new(turned, 5.0, 3.0));
-        let low = ellipse(0.0);
-        let images = [SideImage::keeping(&low, along), SideImage::keeping(&turned, along)];
-        let side = side_surface(lane, along, &images, 1e-9).expect("a side");
-        assert!(matches!(side.surface, Surface::Loft(_)), "{}", side.surface);
+        let sways = |t: f64| low.eval(t) + Vec3::new(0.1 * sin(4.0 * t), 0.0, 2.0);
+        let quarters = part_bounds(along.0, along.1, 4).collect();
+        let (swaying, _) = NurbsCurve::fit(quarters, |t| Ok(sways(t)), |_, a, b| a.dist(b)).expect("a smooth curve");
+        for image in [turned, Curve::Nurbs(Arc::new(swaying))] {
+            let images = [SideImage::keeping(&low, along), SideImage::keeping(&image, along)];
+            let side = side_surface(lane, along, &images, 1e-9).expect("a side");
+            assert!(matches!(side.surface, Surface::Loft(_)), "{}", side.surface);
+        }
     }
 
     #[test]

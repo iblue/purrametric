@@ -481,9 +481,10 @@ mod tests {
 
     #[test]
     fn every_stage_starts_the_clock_again() {
-        // Four lines 40 ms apart: 160 ms in all, longer than the timeout of 100 ms, but no stage takes that long.
-        let pause = Duration::from_millis(40);
-        let timeout = Duration::from_millis(100);
+        // Four lines 200 ms apart: 800 ms in all, longer than the timeout of 500 ms, but no stage takes that long, also
+        // where a busy machine wakes the thread that feeds them some 100 ms late.
+        let pause = Duration::from_millis(200);
+        let timeout = Duration::from_millis(500);
         let lines = feed(
             &["stage Feature(0)", "stage Feature(1)", "stage Comparison", "result {}"],
             pause,
