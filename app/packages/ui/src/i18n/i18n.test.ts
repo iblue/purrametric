@@ -280,6 +280,7 @@ describe('the codes of a chamfer', () => {
       'Operation.Blend.CannotRunOut',
       'Operation.Blend.AngleMisses',
       'Operation.Blend.Overflow',
+      'Operation.Blend.TakesAnotherEdge',
       'Operation.Blend.Unsupported.Strip',
       'Operation.Blend.Unsupported.Vertex',
       'Operation.Blend.Unsupported.Surface',

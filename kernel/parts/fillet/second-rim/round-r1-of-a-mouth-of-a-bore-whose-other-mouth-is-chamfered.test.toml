@@ -1,0 +1,18 @@
+description = "Round by 1 mm one mouth of a bore of 4 mm diameter across a shaft of 20 mm diameter, its axis 7 mm above that of the shaft, the other mouth chamfered by 0.2 mm before. The ball does not fit into the wall of 1 mm above the bore, rolls around both mouths and would take the chamfer away, so the round is refused."
+
+# Checked by hand: the error names the rim of the chamfer on the wall of the bore.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.TakesAnotherEdge"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 5
+vertices = 0
+genus = 1
+volume = 12389.78133308653
+area = 3271.460716055464
+centroid = [20.00000000002108, 0.00031147675637966196, -0.09778548476148569]

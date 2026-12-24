@@ -1,0 +1,81 @@
+{
+  "test": "fillet/second-rim/round-r2-4-of-an-edge-of-half-a-cone-up-to-its-narrow-end",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 150300.3434667617,
+      "area": 20715.206282739517,
+      "centroid": [
+        43.54583317457596,
+        0.02661332270555353,
+        21.03900918150581
+      ],
+      "min": [
+        -2.6089285439750616,
+        -66.1935210024569,
+        -0.14431452087838484
+      ],
+      "max": [
+        61.933605908807586,
+        66.00000000222886,
+        66.00000000222886
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Merged(Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))) ‹Revolve 1: Twin, Rank 1›)",
+        "Merged(Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))",
+        "Revolve 1 · Side(Sketch 1 / Line 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)",
+        "Revolve 1 · Side(Sketch 1 / Line 3)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 46,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 387,
+        "CurveSurfaceIntersections": 15,
+        "Projections": 34,
+        "SurfaceEvaluations": 178
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 80,
+        "BlendSections": 884,
+        "Classifications": 19,
+        "CurveEvaluations": 16687,
+        "CurveSurfaceIntersections": 28,
+        "Fits": 3,
+        "IsolationParts": 170,
+        "LeafCopies": 27,
+        "MarchingSteps": 400,
+        "MatrixRounds": 787,
+        "NewtonSolves": 3418,
+        "NewtonSteps": 3243,
+        "NotConverged": 42,
+        "Projections": 1466,
+        "RootSteps": 1054,
+        "SurfaceEvaluations": 30178,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}
