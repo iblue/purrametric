@@ -708,10 +708,8 @@ impl<P: InnerProductSpace> Nurbs<P> {
         Ok(joined)
     }
 
-    /// The same curve run the other way: C′(t) = C(−t) over the mirrored range, its ends swapped.
-    ///
-    /// # Preconditions
-    /// The curve is open.
+    /// The same curve run the other way: C′(t) = C(−t) over the mirrored range. An open curve has its ends swapped; a
+    /// periodic one winds by the opposite vector.
     ///
     /// # Cost
     /// A copy of the knots and the points.
@@ -726,16 +724,21 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// assert_eq!(PCurveEval::eval(&curve.reversed(), -1.0), Vec2::new(1.0, 2.0));
     /// ```
     pub fn reversed(&self) -> Nurbs<P> {
-        assert!(!self.knots.is_periodic(), "only an open curve is run the other way");
-        let knots = self.knots.knots().iter().rev().map(|&k| 0.0 - k).collect();
-        let knots = KnotVector::new(self.knots.degree(), knots, false)
+        let degree = self.knots.degree();
+        let knots: Vec<f64> = self.knots.knots().iter().rev().map(|&k| 0.0 - k).collect();
+        // The basis function i lies over the knots i to i + p + 1 of 0 to N, its mirror image over the mirrored knots
+        // N − i − p − 1 to N − i: it is the function N − p − 1 − i of the mirrored knots. Of an open curve that is the
+        // last one for i = 0; of a periodic one the index runs on before 0, into the period before.
+        let last = knots.len() as isize - 1 - (degree as isize + 1);
+        let mirrored = |j: usize| last - j as isize;
+        let knots = KnotVector::new(degree, knots, self.knots.is_periodic())
             .expect("the mirrored knots have the order and the multiplicities of the knots")
             .with_parts_per_interval(self.knots.parts_per_interval());
         Nurbs {
             knots: Arc::new(knots),
-            points: self.points.iter().rev().copied().collect(),
-            weights: self.weights.iter().rev().copied().collect(),
-            winding: self.winding,
+            points: (0..self.points.len()).map(|j| self.point(mirrored(j))).collect(),
+            weights: (0..self.weights.len()).map(|j| self.weight(mirrored(j))).collect(),
+            winding: P::ZERO - self.winding,
             ends: [self.ends[1], self.ends[0]],
             extractions: Arc::default(),
             boxes: Arc::default(),
@@ -3549,6 +3552,52 @@ mod tests {
         for t in [lo - 0.3, lo + 0.4, hi + 0.2] {
             assert!(
                 Nurbs::eval(&open, t).coincides(Nurbs::eval(&turned, -t), 1e-12),
+                "at {t}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reversed_periodic_curve_goes_around_the_other_way() {
+        // A closed cubic, the same with weights, and quintics that wind by a turn per period.
+        let cubic = closed();
+        let weighted = NurbsCurve::new(
+            cubic.knots().clone(),
+            cubic.points().to_vec(),
+            vec![1.0, 1.2, 0.9, 1.1, 1.0],
+        )
+        .expect("a regular loop");
+        for c in [cubic, weighted] {
+            let r = c.reversed();
+            assert_eq!(CurveEval::repeat(&r), CurveEval::repeat(&c));
+            assert_eq!(r.knots().range(), (-5.0, 0.0));
+            for k in -10..=30 {
+                let t = 0.25 * f64::from(k);
+                let (a, b) = (c.derivatives_at(t, 2), r.derivatives_at(-t, 2));
+                assert!(a[0].coincides(b[0], 1e-13), "at {t}: {:?} {:?}", a[0], b[0]);
+                assert!(
+                    a[1].coincides(b[1] * -1.0, 1e-12) && a[2].coincides(b[2], 1e-11),
+                    "at {t}"
+                );
+            }
+            assert_eq!(r.reversed(), c);
+        }
+        let winding = Vec2::new(TAU, 0.0);
+        let wave = |t: f64| (Vec2::new(t, 1.0 + sin(t) / 2.0), Vec2::new(1.0, cos(t) / 2.0));
+        let ts = [0.0, 1.5, 2.5, 4.0, 5.0, TAU];
+        let p = quintic_pieces(SplineEnds::Periodic(winding), &ts, wave);
+        let c = NurbsCurve2::from_c2_quintics(&ts, &bezier_pieces(&p), Some(winding)).expect("regular");
+        let r = c.reversed();
+        assert_eq!(r.repeat_shift(), Some(-winding));
+        assert_eq!(r.c2_quintic_layout(), Ok(()));
+        for k in -16..=80 {
+            let t = TAU * f64::from(k) / 64.0;
+            assert!(
+                (PCurveEval::eval(&c, t) - PCurveEval::eval(&r, -t)).length() < 1e-12,
+                "at {t}"
+            );
+            assert!(
+                (PCurveEval::derivative(&c, t) + PCurveEval::derivative(&r, -t)).length() < 1e-11,
                 "at {t}"
             );
         }
