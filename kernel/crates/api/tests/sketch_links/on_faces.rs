@@ -34,8 +34,9 @@ pub const COLUMN: [f64; 4] = [30.0, 12.0, 8.0, 10.0];
 
 /// The angles about the axis of the column at which the sketches have their origin, counted from its seam: so that the
 /// middle of the edge of the slot at the seam lies just within an end of the main turn at first and passes it in the
-/// steps, and so that this edge lies across the end.
-const ORIGINS: [f64; 2] = [PI - 0.02, PI - 0.5];
+/// steps, so that this edge lies across the end, and so that its middle lies on the end as exactly as it can, as near to
+/// the origin one way round as the other.
+const ORIGINS: [f64; 3] = [PI - 0.02, PI - 0.5, PI];
 
 /// How far the origin of the sketch on three walls lies from where the first of them begins, in mm: beyond that wall in
 /// the last step of its scene.
@@ -96,7 +97,11 @@ fn rolled<const K: usize>(n: &[f64], ends: impl Fn(&[f64]) -> [(f64, f64); 2]) -
 /// are the two coordinates of its axis, its radius and its height.
 pub fn slotted_column<const K: usize>() -> Scene {
     Scene {
-        name: ["slotted column", "slotted column, its slot across the end of the turn"][K],
+        name: [
+            "slotted column",
+            "slotted column, its slot across the end of the turn",
+            "slotted column, the middle of its slot on the end of the turn",
+        ][K],
         start: &COLUMN,
         steps: &[
             &[31.0, 12.5, 8.2, 10.0],
@@ -436,10 +441,10 @@ fn every_link_on_three_walls_holds_while_they_change_their_sizes() {
     holds_through_the_steps(&three_walls());
 }
 
-/// The slot of a column leaves an edge of one name on either side of it. The column moves at once so far that the slot,
-/// which begins at the plane x = 0, cuts it on the side of the seam alone: in space what is left lies far from both, on
-/// the mantle it lies where it lay. What the user hangs on the boundary there, by its corners and by the edge between
-/// them, stays on it.
+/// The slot of a column leaves an edge of one name on either side of it. What the user hangs on the boundary at the one
+/// of the seam, by its corners and by the edge between them, stays on it through the steps of the scene, also in the part
+/// opened from its file. At last the column moves at once so far that the slot, which begins at the plane x = 0, cuts it
+/// on the side of the seam alone: in space what is left lies far from both, on the mantle it lies where it lay.
 fn holds_where_the_slot_leaves_the_other_side<const K: usize>() {
     /// The corners of the slot on the side of the seam, the two at its bottom first.
     fn corners(n: &[f64]) -> [Vec3; 4] {
@@ -481,18 +486,38 @@ fn holds_where_the_slot_leaves_the_other_side<const K: usize>() {
         curve: model.bench.n(&solved.entity(bottom).name),
     }));
     let made = model.bench.edited(&sketch, &ops);
-    let moved = [6.0, 12.0, 8.0, 10.0];
-    model
-        .set(&moved)
-        .unwrap_or_else(|e| panic!("it goes on: {}", said(&e.error)));
-    let solved = model.bench.solved(&sketch).clone();
-    for (corner, names) in corners(&moved).into_iter().zip(made.chunks(2)) {
-        let start = position(&solved, &geometry(&solved, &names[1][0]).line().start);
-        let there = on_the_mantle(&model.bench, start);
-        assert!(there.dist(corner) < FOUND, "{there:?}, not {corner:?}");
+    let holds = |bench: &Bench, now: &[f64]| {
+        let solved = bench.solved(&sketch);
+        for (corner, names) in corners(now).into_iter().zip(made.chunks(2)) {
+            let start = position(solved, &geometry(solved, &names[1][0]).line().start);
+            let there = on_the_mantle(bench, start);
+            assert!(there.dist(corner) < FOUND, "at {now:?}: {there:?}, not {corner:?}");
+        }
+        let on_the_edge = on_the_mantle(bench, position(solved, &made[n as usize][0]));
+        assert!((on_the_edge.z - SLOT[0]).abs() < FOUND, "at {now:?}: {on_the_edge:?}");
+    };
+    let moved: &[f64] = &[6.0, 12.0, 8.0, 10.0];
+    for step in scene.steps.iter().copied().chain([scene.start, moved]) {
+        let regenerated = model.set(step);
+        regenerated.unwrap_or_else(|e| panic!("at {step:?} it goes on: {}", said(&e.error)));
+        holds(&model.bench, step);
+        let mut again = model.bench.reopened();
+        again
+            .update()
+            .expect("the opened part regenerates as the one that was saved");
+        holds(&again, step);
+        // On the same turn as well, which the places in space do not tell.
+        let places = |bench: &Bench| -> Vec<Vec2> {
+            let sketch = bench.solved(&sketch);
+            sketch.points().map(|(_, p)| p.position.xy()).collect()
+        };
+        let (was, is) = (places(&model.bench), places(&again));
+        assert_eq!(was.len(), is.len(), "at {step:?}");
+        assert!(
+            was.iter().zip(&is).all(|(p, q)| (*p - *q).length() < FOUND),
+            "at {step:?}: {was:?} and {is:?}"
+        );
     }
-    let on_the_edge = on_the_mantle(&model.bench, position(&solved, &made[n as usize][0]));
-    assert!((on_the_edge.z - SLOT[0]).abs() < FOUND, "{on_the_edge:?}");
 }
 
 #[test]
@@ -503,6 +528,11 @@ fn what_hangs_on_one_side_of_a_slot_stays_there_where_the_column_leaves_the_othe
 #[test]
 fn what_hangs_on_a_slot_across_the_end_of_the_turn_stays_there_where_the_column_leaves_the_other_side_at_once() {
     holds_where_the_slot_leaves_the_other_side::<1>();
+}
+
+#[test]
+fn what_hangs_on_a_slot_as_far_from_the_origin_either_way_round_stays_there() {
+    holds_where_the_slot_leaves_the_other_side::<2>();
 }
 
 /// Half the side of a notch, in mm.

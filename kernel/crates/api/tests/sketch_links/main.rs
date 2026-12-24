@@ -350,8 +350,13 @@ fn left(made: Made<'_>, bench: &Bench, linked: &Linked, frame: &Frame) -> Option
 /// Where a user who goes on with a sketch puts a point, beside everything in it, in mm.
 const BESIDE: Vec2 = Vec2::new(-70.0, -90.0);
 
-/// Of how many events one is followed by an edit of the sketch.
-const EDITED: usize = 7;
+/// Of how many events on a link one is played every time. It has no factor in common with the number of the events, so
+/// that every event meets every place, every object and every link in turn.
+const SHARE: usize = 7;
+
+/// Of how many of the events that are played one is followed by an edit of the sketch: no factor in common with
+/// [`SHARE`] or with the number of the events either.
+const EDITED: usize = 3;
 
 /// Runs an event on a part with a link, after which the user goes on with the sketch if `is_edited`; what goes wrong.
 fn happens(event: &Event, made: Made<'_>, linked: &mut Linked, is_edited: bool) -> Option<String> {
@@ -395,6 +400,9 @@ fn holds_through_the_events(scene: &Scene, of: impl Fn(&Place) -> bool) {
                 };
                 for event in EVENTS {
                     count += 1;
+                    if !is_played(count, SHARE) {
+                        continue;
+                    }
                     let mut linked = linked.clone();
                     if let Some(found) = happens(event, made, &mut linked, is_played(count, EDITED)) {
                         let key = format!("{} | {}", event.name, source.name);

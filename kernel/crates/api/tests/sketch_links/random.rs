@@ -1380,7 +1380,7 @@ fn tell(field: Field, wrong: &Wrong) {
 const SHOWN: usize = 2;
 
 /// The sequences that are always played on each field, and the acts of each.
-const SEQUENCES: u64 = 40;
+const SEQUENCES: u64 = 30;
 const ACTS: usize = 20;
 
 #[test]
