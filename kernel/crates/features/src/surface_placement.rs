@@ -24,8 +24,9 @@
 //! of the flattening, named by their Faces: a reflection, and two independent ways that go around, are `NoFlattening`
 //! (a sheet without two sides, two bands).
 //!
-//! **Origin.** A place like every other: on the first Face of its reference that holds it, else beyond the first, on its
-//! Surface (a hole cut where the origin is, a Face that became shorter), from which the flat is laid out all the same.
+//! **Origin.** A place like every other: on the first Face of its reference that holds it, else beyond the first whose
+//! Surface goes on to it (a hole cut where the origin is, a Face that became shorter), from which the flat is laid out
+//! all the same. It is lost where no Surface of the reference has data for it, and at the apex of a cone.
 //!
 //! **Frame.** The tangent plane at the origin: its point on the Surface, x along S_u there, z the normal of its Face on
 //! the side the Face faces, so that y = z × x, as the flat lays them out.
@@ -182,8 +183,9 @@ impl SurfacePlacement {
     /// [`FeatureError::Parameter`] with [`ParameterError::NotTangent`], [`ParameterError::NoSmoothCover`],
     /// [`ParameterError::NoFlattening`], [`ParameterError::DevelopmentsDoNotFit`], [`ParameterError::FlatteningOverlaps`],
     /// [`ParameterError::FlatteningFolds`] or [`ParameterError::FlatteningFails`] (module doc); [`FeatureError::Reference`] with
-    /// [`ReferenceError::Lost`] for the reference of the origin if its Face is a cone now whose apex the origin, its
-    /// parameters carried to it ([`pm_geometry::Surface::parameters_of`]), lies at or beyond.
+    /// [`ReferenceError::Lost`] for the reference of the origin if none of its Surfaces has data for the origin, its
+    /// parameters carried to it ([`pm_geometry::Surface::parameters_of`]), or if that lies at the apex of a cone or
+    /// beyond it.
     ///
     /// # Preconditions
     /// `origin.face` indexes `faces`; every reference resolved to at least one Face.
@@ -224,13 +226,14 @@ impl SurfacePlacement {
             .enumerate()
             .filter(|(_, (_, p))| p.reference as usize == reference)
             .map(|(f, (face, _))| (f, world.face(*face).surface().parameters_of(&origin.parameters)))
+            .filter(|&(f, uv)| refs[f].surface().evaluated_at(uv))
             .collect();
         let is_held = |&&(f, uv): &&(usize, Vec2)| !matches!(refs[f].classify(uv), Containment::Outside);
         let &(origin_patch, origin_uv) = places
             .iter()
             .find(is_held)
             .or(places.first())
-            .expect("the reference of the origin resolved to a Face");
+            .ok_or(FeatureError::Reference(reference, ReferenceError::Lost))?;
         let lever = lever(&refs);
         let (patches, joins) = patches_and_joins(&refs, lever);
         let names = |patches: &[usize]| -> Vec<Name> {

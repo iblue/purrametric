@@ -161,20 +161,31 @@ impl Sketch {
         Leaving::of(&curve, t, at, None)
     }
 
-    /// Whether this sketch has the point of `joint` on both of its curves, which exist in it.
-    ///
-    /// # Cost
-    /// That of [`Sketch::is_on_curve`] for both curves.
-    fn has_joint(&self, joint: Joint) -> bool {
-        self.try_point(joint.point).is_some() && joint.curves.iter().all(|&curve| self.is_on_curve(joint.point, curve))
-    }
-
     /// How the curves of `joint` leave its point in this sketch; none where neither ends there, or where one of them
     /// has no curve or no direction there.
     fn leavings(&self, joint: Joint) -> Option<[Leaving; 2]> {
         let [a, b] = joint.curves;
         let both = [self.leaving(a, joint.point)?, self.leaving(b, joint.point)?];
         both.iter().any(|leaving| leaving.is_end).then_some(both)
+    }
+
+    /// The joint as `before`, which has its curves, has it: at the same point; where that was made since, at the point
+    /// it stands in the place of, which is the same end of the same curves there. None if they had no such point, or if
+    /// it was not on both.
+    fn joint_before(&self, joint: Joint, before: &Sketch) -> Option<Joint> {
+        if before.try_point(joint.point).is_some() {
+            let was_on = |curve: &EntityId| before.is_on_curve(joint.point, *curve);
+            return joint.curves.iter().all(was_on).then_some(joint);
+        }
+        let [a, b] = joint.curves;
+        let point = before.common_point(a, b)?;
+        let ends_on = |sketch: &Sketch, point: SketchPointId| {
+            joint.curves.map(|curve| {
+                let points = sketch.entity(curve).geometry.points();
+                points.into_iter().position(|p| p == point)
+            })
+        };
+        (ends_on(before, point) == ends_on(self, joint.point)).then_some(Joint { point, ..joint })
     }
 
     /// Whether the entity is in `before` as it is here, with its points at the same places.
@@ -199,8 +210,8 @@ impl Sketch {
     }
 
     /// The joints of this sketch where a curve left the other to a side in `before`, held there by the same constraint
-    /// at the same point, in the order of the constraints. Two curves that end there and are held in one direction have a side only where
-    /// they run on in one another, not folded back.
+    /// at the same point ([`Sketch::joint_before`]), in the order of the constraints. Two curves that end there and are
+    /// held in one direction have a side only where they run on in one another, not folded back.
     ///
     /// # Parameters
     /// - `among`: all of them, or those where one of the two curves moved.
@@ -215,10 +226,8 @@ impl Sketch {
                 return None;
             }
             let joint = self.joint(constraint)?;
-            if !before.has_joint(joint) {
-                return None;
-            }
-            let (now, was) = (self.leavings(joint), before.leavings(joint)?);
+            let now = self.leavings(joint);
+            let was = before.leavings(self.joint_before(joint, before)?)?;
             let side_of = |leavings: [Leaving; 2]| joint.side(leavings.map(|leaving| leaving.along));
             let was_side = side_of(was);
             let had_side = match was_side {

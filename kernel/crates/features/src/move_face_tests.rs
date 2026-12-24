@@ -33,7 +33,7 @@ use crate::{
 
 /// Inserts a move face feature moving the faces named `faces` by `distance` (into the material with `flip`) and
 /// regenerates it; its index or the error.
-fn move_faces(part: &mut Part, faces: &[Name], distance: f64, flip: bool) -> Result<usize, FeatureError> {
+pub(crate) fn move_faces(part: &mut Part, faces: &[Name], distance: f64, flip: bool) -> Result<usize, FeatureError> {
     let faces: Vec<Reference> = faces.iter().map(|name| reference(part, name)).collect();
     let name = part.new_feature_name(Token::MoveFace);
     let at = part.insert(Feature::MoveFace(MoveFaceFeature::new(name, faces, distance, flip)));
@@ -42,7 +42,12 @@ fn move_faces(part: &mut Part, faces: &[Name], distance: f64, flip: bool) -> Res
 
 /// Inserts a move face feature moving the faces named `faces` by `motion` and then out of the material by `distance`,
 /// and regenerates it; its index or the error.
-fn edit_faces(part: &mut Part, faces: &[Name], distance: f64, motion: FaceMotion) -> Result<usize, FeatureError> {
+pub(crate) fn edit_faces(
+    part: &mut Part,
+    faces: &[Name],
+    distance: f64,
+    motion: FaceMotion,
+) -> Result<usize, FeatureError> {
     let faces: Vec<Reference> = faces.iter().map(|name| reference(part, name)).collect();
     let name = part.new_feature_name(Token::MoveFace);
     let feature = MoveFaceFeature::new(name, faces, distance, false).with_motion(motion);
@@ -72,7 +77,7 @@ fn heights(state: &State, k: usize) -> (f64, f64) {
 }
 
 /// The name of the face of the body `k` of `state` whose normal at its inner point is `normal`.
-fn face_facing(state: &State, k: usize, normal: Vec3) -> Name {
+pub(crate) fn face_facing(state: &State, k: usize, normal: Vec3) -> Name {
     let world = state.world();
     world
         .body(state.bodies()[k])
@@ -157,7 +162,7 @@ fn the_top_or_a_side_moves_out_of_the_material_or_into_it_and_every_face_keeps_i
 
 /// The block 20 × 10 × 5 with one vertical edge rounded by 2: the part, the index of the fillet, and the names of the
 /// round and of a side beside it with the length of that side.
-fn rounded_block() -> (Part, usize, Name, Name, f64) {
+pub(crate) fn rounded_block() -> (Part, usize, Name, Name, f64) {
     let mut part = block().part;
     let state = last(&part).clone();
     let world = state.world();

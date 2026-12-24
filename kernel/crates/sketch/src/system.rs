@@ -1246,7 +1246,7 @@ impl System {
         }
         // A point of an instance lies at its original moved to the instance, owned by no constraint either.
         for &id in points.keys() {
-            if let Some(motion) = sketch.motion_of_instance(id) {
+            if let Some(motion) = sketch.motion_of_instance(id, before) {
                 let of = sketch
                     .point(id)
                     .instance

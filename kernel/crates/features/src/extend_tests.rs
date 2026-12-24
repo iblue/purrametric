@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// A part with a sheet over the open polyline through `corners` on Top, `height` high along z.
-fn sheet_over(corners: &[(f64, f64)], height: f64) -> Part {
+pub(crate) fn sheet_over(corners: &[(f64, f64)], height: f64) -> Part {
     let mut part = Part::new(Arc::new(Collect::default()));
     let names = sketch_on(&mut part, BasePlane::Top, &polyline(corners));
     let lines: Vec<Reference> = names[corners.len()..]
@@ -53,7 +53,7 @@ fn body(state: &State) -> BodyId {
 }
 
 /// The names of the edges of the body of the state that `pick` picks, sorted.
-fn edges_where(state: &State, pick: impl Fn(EdgeRef<'_>) -> bool) -> Vec<Name> {
+pub(crate) fn edges_where(state: &State, pick: impl Fn(EdgeRef<'_>) -> bool) -> Vec<Name> {
     let mut names: Vec<Name> = state
         .world()
         .body(body(state))
@@ -66,7 +66,7 @@ fn edges_where(state: &State, pick: impl Fn(EdgeRef<'_>) -> bool) -> Vec<Name> {
 }
 
 /// Whether both ends of the edge lie at the height `z`.
-fn at_height(edge: EdgeRef<'_>, z: f64) -> bool {
+pub(crate) fn at_height(edge: EdgeRef<'_>, z: f64) -> bool {
     edge.vertices().all(|v| (v.point().z - z).abs() < 1e-9)
 }
 

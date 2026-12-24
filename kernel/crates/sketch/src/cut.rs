@@ -251,7 +251,8 @@ impl Sketch {
     /// Extends a line or an arc at `end` to its nearest intersection with `target` beyond that end and keeps the end
     /// there with `PointOnCurve` if the target takes it ([`Sketch::hold_on`]). An arc keeps its centre and grows around
     /// it, short of closing on its other end; its mid point moves to the middle. Other entities that share the end
-    /// point move with it. Returns the name of the new constraint, if there is one.
+    /// point move with it, and so do the images of the end about lines ([`Sketch::carry_images`]). Returns the name of
+    /// the new constraint, if there is one.
     ///
     /// # Preconditions
     /// The end is not held ([`Sketch::refuse_held`]).
@@ -363,6 +364,7 @@ impl Sketch {
             let (from, to) = if at_end { (curve.t0, t) } else { (t, curve.t1) };
             self.set_position(a.mid, curve.curve.eval((from + to) / 2.0));
         }
+        self.carry_images(end);
         Ok(self.hold_on(end, target).into_iter().collect())
     }
 
@@ -429,7 +431,8 @@ impl Sketch {
     /// piece has those of the original: so it is the original there. At a cut the piece gets a handle with its leg
     /// where its derivative there puts it ([`Sketch::put_handle`]); where the original ends, the end stays as it was: a
     /// natural end natural, and a handle moved towards its end by the share of the parameter of the original the piece
-    /// takes, as the parameter of the piece runs over it from 0 to 1 again.
+    /// takes, as the parameter of the piece runs over it from 0 to 1 again. A handle that is held, e.g. that of an
+    /// instance, stays where it is, and the piece gets one of its own there.
     ///
     /// # Preconditions
     /// `from` lies before `to` on the curve, of a closed curve at most a period before it.
@@ -473,21 +476,28 @@ impl Sketch {
                 let mut handles = [None, None];
                 for (k, end) in [from, to].into_iter().enumerate() {
                     let at = self.point(end.point).position;
-                    handles[k] = if end.cut {
+                    let (own, place) = if end.cut {
                         // The derivative by the parameter of the piece.
                         let d = in_plane(curve.curve.derivative(end.t)) * size;
-                        let (handle, leg, [point, name]) =
-                            self.put_handle(end.point, InterpolatingSplineEntity::handle_place(k, at, d));
-                        created.points.push(point);
-                        created.legs.push((end.point, end.t, leg, name));
-                        Some(handle)
+                        (None, InterpolatingSplineEntity::handle_place(k, at, d))
+                    } else if let Some(&h) = spline.handles()[k] {
+                        let place = at + (self.point(h).position - at) * size;
+                        ((!self.is_held(h)).then_some(h), place)
                     } else {
-                        spline.handles()[k].map(|&h| {
-                            let place = self.point(h).position;
-                            self.set_position(h, at + (place - at) * size);
-                            h
-                        })
+                        continue;
                     };
+                    handles[k] = Some(match own {
+                        Some(handle) => {
+                            self.set_position(handle, place);
+                            handle
+                        }
+                        None => {
+                            let (handle, leg, [point, name]) = self.put_handle(end.point, place);
+                            created.points.push(point);
+                            created.legs.push((end.point, end.t, leg, name));
+                            handle
+                        }
+                    });
                 }
                 piece.ends = CubicEnds::Open(handles);
                 EntityGeometry::InterpolatingSpline(piece)
@@ -797,25 +807,33 @@ impl Sketch {
                 pieces: copied,
             });
         }
-        // The pieces of a seed are seeds in its place. Where a relation is on an instance of it, the entities of the
-        // pieces there take it by the same rules; the other instances follow when the patterns are settled.
+        // The pieces of a seed are seeds in its place. Where a relation is on an instance of it, or a later pattern
+        // repeats that, the entities of the pieces there take its place by the same rules, and so on through the
+        // patterns; the other instances follow when the patterns are settled.
         self.replace_seed(original, &ids);
-        for (copy, instance) in self.instances_of_entity(original) {
-            if self.constraints_on_entity(copy).is_empty() {
-                continue;
-            }
-            let mut repeated = Vec::with_capacity(ids.len());
-            for &id in &ids {
-                if let Some(piece) = self.entity_in_instance(instance.pattern, id, instance.steps)? {
-                    repeated.push((piece, self.entity(piece).geometry.clone()));
+        let mut cut = vec![(original, ids.clone())];
+        while let Some((seed, seed_pieces)) = cut.pop() {
+            for (copy, instance) in self.instances_of_entity(seed) {
+                if self.constraints_on_entity(copy).is_empty() && !self.is_seed(copy) {
+                    continue;
                 }
-            }
-            if repeated.len() == ids.len() {
+                let mut repeated = Vec::with_capacity(seed_pieces.len());
+                for &piece in &seed_pieces {
+                    repeated.extend(self.entity_in_instance(instance.pattern, piece, instance.steps)?);
+                }
+                if repeated.len() < seed_pieces.len() {
+                    continue;
+                }
+                self.replace_seed(copy, &repeated);
+                let pieces = repeated
+                    .iter()
+                    .map(|&piece| (piece, self.entity(piece).geometry.clone()));
                 views.push(TurnView {
                     entity: copy,
                     geometry: self.entity(copy).geometry.clone(),
-                    pieces: repeated,
+                    pieces: pieces.collect(),
                 });
+                cut.push((copy, repeated));
             }
         }
         let mut constraints: Vec<ConstraintId> = views

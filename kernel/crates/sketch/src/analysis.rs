@@ -129,7 +129,7 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
 /// O(free directions of the blocks these unknowns are in).
 fn follower_moves(sketch: &Sketch, system: &System, free: &Freedom, point: SketchPointId) -> bool {
     let motion = sketch
-        .motion_of_instance(point)
+        .motion_of_instance(point, sketch)
         .expect("a follower is a point of an instance");
     let of = sketch
         .point(point)

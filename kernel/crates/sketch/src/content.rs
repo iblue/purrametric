@@ -270,8 +270,8 @@ impl Sketch {
     /// to another turn as well; those of [`Sketch::restore_patterns`]; [`SketchError::NoOtherTurn`] for a copy in a
     /// sketch whose Faces do not go around; [`SketchError::OutOfRange`] for a value outside the range of its dimension;
     /// [`SketchError::WrongEntityKind`] with the name of a constraint that has an expression and no value;
-    /// [`SketchError::Degenerate`] for an entity on coinciding points or a circle without a radius above the linear
-    /// resolution, or a copy that cannot be brought up to date.
+    /// [`SketchError::Degenerate`] for an entity on one point twice or a circle with a negative radius, or a copy that
+    /// cannot be brought up to date. An entity that a solve left without a size is none: the sketch had it.
     ///
     /// # Cost
     /// O(objects) for building, then one evaluation of the system and one analysis.
@@ -387,7 +387,7 @@ impl Sketch {
                 return Err(SketchError::WrongEntityKind(entity.name));
             }
             let name = entity.name.clone();
-            let id = sketch.insert_checked_entity(entity.name, geometry, entity.construction)?;
+            let id = sketch.insert_stored_entity(entity.name, geometry, entity.construction)?;
             let follows = [
                 !entity.derivations.is_empty(),
                 entity.copy.is_some(),
@@ -448,6 +448,7 @@ impl Sketch {
 #[cfg(test)]
 mod tests {
     use pm_naming::Token;
+    use pm_numerics::LINEAR_RESOLUTION;
 
     use super::*;
     use crate::analysis::SketchAnalysis;
@@ -650,6 +651,77 @@ mod tests {
         assert_eq!(
             Sketch::from_content(sketch_name(), ground(), content).map(|_| ()),
             Err(SketchError::Degenerate(name))
+        );
+    }
+
+    #[test]
+    fn a_sketch_opens_with_a_circle_a_solve_left_without_a_radius_and_not_with_a_negative_one() {
+        // A circle about (3, 0) through the end of a line that a relation puts on its centre.
+        let (s, names) = empty()
+            .edit(&[
+                SketchEdit::AddPoint {
+                    position: Vec3::new(3.0, 0.0, 0.0),
+                },
+                SketchEdit::AddPoint {
+                    position: Vec3::new(5.0, 0.0, 0.0),
+                },
+                SketchEdit::AddEntity {
+                    geometry: EntityGeometry::Circle(CircleEntity {
+                        center: created(0),
+                        radius: 2.0,
+                    }),
+                    construction: false,
+                },
+            ])
+            .expect("applies");
+        let on = |point: SketchRef,
+                  geometric: fn(SketchRef, SketchRef) -> GeometricConstraint<SketchRef, SketchRef>| {
+            SketchEdit::AddConstraint {
+                constraint: Constraint::Geometric(geometric(point, SketchRef::Name(names[2][0].clone()))),
+            }
+        };
+        let [center, rim] = [0, 1].map(|k: usize| SketchRef::Name(names[k][0].clone()));
+        let held = |point| SketchEdit::AddConstraint {
+            constraint: Constraint::Geometric(GeometricConstraint::Fix { point }),
+        };
+        let (s, _) = s
+            .edit(&[
+                on(rim.clone(), |point, curve| GeometricConstraint::PointOnCurve {
+                    point,
+                    curve,
+                }),
+                held(center.clone()),
+                SketchEdit::AddConstraint {
+                    constraint: Constraint::Geometric(GeometricConstraint::HorizontalPoints {
+                        a: center.clone(),
+                        b: rim.clone(),
+                    }),
+                },
+                SketchEdit::AddConstraint {
+                    constraint: Constraint::Geometric(GeometricConstraint::VerticalPoints { a: center, b: rim }),
+                },
+            ])
+            .expect("the circle shrinks to its centre");
+        let content = s.content();
+        let EntityGeometry::Circle(circle) = &content.entities[0].geometry else {
+            panic!("a circle");
+        };
+        assert!(circle.radius < LINEAR_RESOLUTION, "{}", circle.radius);
+        let opened = Sketch::from_content(sketch_name(), ground(), content.clone()).expect("opens");
+        assert_eq!(opened.content(), content);
+        assert_eq!(
+            opened.regions().err(),
+            s.regions().err(),
+            "it says the same about the circle as before"
+        );
+        let mut negative = content;
+        let EntityGeometry::Circle(circle) = &mut negative.entities[0].geometry else {
+            panic!("a circle");
+        };
+        circle.radius = -2.0;
+        assert_eq!(
+            Sketch::from_content(sketch_name(), ground(), negative).err(),
+            Some(SketchError::Degenerate(names[2][0].clone()))
         );
     }
 }

@@ -1,5 +1,5 @@
-//! How far the relations of a solved sketch are off, measured from the places of its points and the radii of its circles
-//! alone, without the residuals of the solver.
+//! How far the relations of a solved sketch are off, measured from the places of its points and the radii of its
+//! circles alone, without the residuals of the solver.
 
 use std::f64::consts::PI;
 

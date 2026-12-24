@@ -1,0 +1,5 @@
+description = "A block of 24 by 24 by 20 mm whose top falls off on one side, with a hole of radius 3 mm and a countersink of 45 degrees from 18.5 mm up; the slope cuts the mouth. The wall of the hole and the countersink are offset by 2.5 mm towards the axis as one sheet. The Edge between the countersink and the slope is an ellipse that ends where the countersink does, and its image would run on for 1.63 mm beyond that end until it meets the offset of the wall. In the parameter plane of the cone the ellipse is a curve fitted over the Edge, which leaves the ellipse beyond the end, so the Offset Surface is refused."
+
+[fails]
+feature = "OffsetSurface 1"
+error = "Operation.Offset.EdgeLost"
