@@ -223,6 +223,36 @@ fn the_offset_of_two_faces_keeps_its_side_whatever_happens_to_the_block() {
 }
 
 #[test]
+fn the_offset_of_faces_seen_edge_on_keeps_its_side_while_the_block_changes() {
+    // In a base plane the walls of the block are seen edge-on, but for the rounding their corners are solved with.
+    let one = (0..FACES.len()).map(|k| vec![k]);
+    for taken in one.chain(pairs().map(|pair| pair.to_vec())) {
+        for plane in [BasePlane::Front, BasePlane::Right, BasePlane::Top] {
+            let scene = block();
+            let mut model = (scene.build)(scene.start);
+            let sketch = model.bench.sketch_on(PlaneChoice::Base(plane));
+            let input = model.bench.input(&sketch).clone();
+            let names: Vec<Name> = (taken.iter()).map(|&k| face(&input, FACES[k].0, FACES[k].1)).collect();
+            let ids: Vec<_> = names.iter().map(|f| model.bench.id(f)).collect();
+            let edits = [
+                derive(offset(MOVED), &ids, false),
+                derive(DerivationKindSpec::Convert, &ids, true),
+            ];
+            model.bench.edited(&sketch, &edits);
+            let first = moved(&model.bench.solved(&sketch).content(), MOVED);
+            for depth in [36.7, 20.0, 51.3, 23.1, 20.0] {
+                let mut sizes = scene.start.to_vec();
+                sizes[1] = depth;
+                model.set(&sizes).expect("regenerates");
+                let now = moved(&model.bench.solved(&sketch).content(), MOVED);
+                let over = turned_over(&first, &now);
+                assert_eq!(over, Vec::<String>::new(), "{taken:?} on {plane:?}, {depth} deep");
+            }
+        }
+    }
+}
+
+#[test]
 fn an_offset_of_a_file_from_before_the_rule_keeps_the_side_it_had() {
     const RULE: &str = ",\"awayFromAreas\":true";
     const NEARER: f64 = MOVED - 1.0;

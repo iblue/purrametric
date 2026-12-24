@@ -39,7 +39,8 @@ use pm_geometric_algorithms::{ChainOffsetError, Join, MovedFrom, PlanarLoop, Pla
 use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame, Plane};
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, CONSTRAINT_TARGET, Comparison, Vec3, classify, compare_exact, total_order_key,
+    ANGULAR_RESOLUTION, Box3, CONSTRAINT_TARGET, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact,
+    floored_tolerance, larger_tolerance, total_order_key,
 };
 
 use crate::area_sense;
@@ -60,6 +61,10 @@ pub struct AreaBeside {
     /// The direction from there into the area, across the curve and of the length 1 in space, seen along the normal of
     /// the sketch: the more steeply the area is seen, the shorter.
     pub into: Vec3,
+    /// How far the area reaches from the curve, in space, in mm: the lever over which `into` is known to the linear
+    /// resolution; infinite where `into` is no measurement, as in the flat of a Surface Sketch, in which every area
+    /// lies.
+    pub reach: f64,
 }
 
 /// How much of an area is seen on the left of an entity: the area of the strip of the width 1 of it along the entity,
@@ -69,10 +74,11 @@ struct Strip {
     area: usize,
     /// The entity in the yield.
     entity: usize,
-    /// The length of the entity: all of the strip where it is seen from straight above.
-    length: f64,
     /// What is seen of the strip on the left of the entity.
     left: f64,
+    /// How much of `left` cannot be told from nothing: what is seen of the strip where no more than the linear
+    /// resolution is seen of all of the area across the entity, and what an entity as long as that adds to `left`.
+    resolution: f64,
 }
 
 /// An entity of a chain, in the direction the chain runs.
@@ -131,12 +137,12 @@ impl Derived {
     /// let mut edge = Derived::default();
     /// let (start, end) = (edge.point(key(1), Vec3::ZERO), edge.point(key(2), Vec3::X * 4.0));
     /// edge.entity(key(3), EntityGeometry::Line(LineEntity { start, end }));
-    /// let face = AreaBeside { area: 0, key: key(3), at: Vec3::X * 2.0, into: -Vec3::Y };
+    /// let face = AreaBeside { area: 0, key: key(3), at: Vec3::X * 2.0, into: -Vec3::Y, reach: 3.0 };
     ///
     /// // Away from the face; without it to the left of the line.
     /// assert_eq!(edge.offset(1.0, &[face]).expect("offsets").points[0].position, Vec3::Y);
     /// assert_eq!(edge.offset(1.0, &[]).expect("offsets").points[0].position, Vec3::Y);
-    /// let above = AreaBeside { area: 0, key: key(3), at: Vec3::X * 2.0, into: Vec3::Y };
+    /// let above = AreaBeside { area: 0, key: key(3), at: Vec3::X * 2.0, into: Vec3::Y, reach: 3.0 };
     /// assert_eq!(edge.offset(1.0, &[above]).expect("offsets").points[0].position, -Vec3::Y);
     /// ```
     pub fn offset(&self, distance: f64, beside: &[AreaBeside]) -> Result<Derived, SketchError> {
@@ -218,11 +224,14 @@ impl Derived {
             let refused = || SketchError::NotOffsettable(source_of(&self.entities[entity].key));
             let along = curve.curve.derivative(t).normalized().ok_or_else(refused)?;
             let length = curve.curve.length(curve.t0, curve.t1).map_err(|_| refused())?;
+            // An area no wider than the linear resolution has no side, however it is seen.
+            let steepness = larger_tolerance(LINEAR_RESOLUTION / floored_tolerance(a.reach), ANGULAR_RESOLUTION);
+            let left = along.cross(a.into).z;
             strips.push(Strip {
                 area: a.area,
                 entity,
-                length,
-                left: along.cross(a.into).z * length,
+                left: left * length,
+                resolution: steepness * length + left.abs() * LINEAR_RESOLUTION,
             });
         }
         strips.sort_by_key(|s| s.area);
@@ -234,8 +243,7 @@ impl Derived {
     /// itself, to the left, where none is.
     ///
     /// An area is seen on neither side where what is seen of it on the left and what is seen on the right differ by no
-    /// more than the strips would show turned by the angular resolution out of the direction of the eye: it is seen
-    /// edge-on, or lies on both sides.
+    /// more than the resolution of its strips ([`Strip::resolution`]): it is seen edge-on, or lies on both sides.
     ///
     /// # Preconditions
     /// `strips` are sorted by their areas.
@@ -245,10 +253,10 @@ impl Derived {
             .find_map(|of_area| {
                 let along = chain.pieces.iter().flat_map(|piece| {
                     let of_piece = of_area.iter().filter(|s| s.entity == piece.entity);
-                    of_piece.map(|s| (if piece.reversed { -s.left } else { s.left }, s.length))
+                    of_piece.map(|s| (if piece.reversed { -s.left } else { s.left }, s.resolution))
                 });
-                let (left, length) = along.fold((0.0, 0.0), |sum, s| (sum.0 + s.0, sum.1 + s.1));
-                match classify(left, ANGULAR_RESOLUTION * length) {
+                let (left, resolution) = along.fold((0.0, 0.0), |sum, s| (sum.0 + s.0, sum.1 + s.1));
+                match classify(left, resolution) {
                     Comparison::Greater => Some(-distance),
                     Comparison::Less => Some(distance),
                     Comparison::Within => None,
@@ -670,6 +678,7 @@ mod tests {
             key: d.entities[line].key.clone(),
             at: (d.at(l.start) + d.at(l.end)) * 0.5,
             into,
+            reach: 3.0,
         }
     }
 
@@ -728,6 +737,30 @@ mod tests {
     }
 
     #[test]
+    fn an_area_of_which_less_than_the_resolution_is_seen_has_no_side() {
+        let line = polyline(&[(0.0, 0.0), (4.0, 0.0)], false);
+        let of = |seen: f64, reach: f64, area: usize| AreaBeside {
+            reach,
+            ..beside(&line, area, 0, Vec3::Y * (seen / reach))
+        };
+        // As wide as it is, what is seen of it in all counts: less than the resolution to the left is no side, so the
+        // offset stays to the left, or goes away from the next area.
+        for reach in [0.01, 1.0, 40.0, 1000.0] {
+            let noise = of(LINEAR_RESOLUTION / 2.0, reach, 0);
+            assert_eq!(to_the_left(&line, std::slice::from_ref(&noise)), 1.0, "reach {reach}");
+            let next = of(-reach, reach, 1);
+            assert_eq!(to_the_left(&line, &[noise.clone(), next]), 1.0, "reach {reach}");
+            let next = of(reach, reach, 1);
+            assert_eq!(to_the_left(&line, &[noise, next]), -1.0, "reach {reach}");
+            let seen = of(LINEAR_RESOLUTION * 4.0, reach, 0);
+            assert_eq!(to_the_left(&line, &[seen]), -1.0, "reach {reach}");
+        }
+        // An area no wider than the resolution has no side at all.
+        let sliver = of(LINEAR_RESOLUTION / 2.0, LINEAR_RESOLUTION / 2.0, 0);
+        assert_eq!(to_the_left(&line, &[sliver]), 1.0);
+    }
+
+    #[test]
     fn an_area_beside_a_closed_chain_does_not_turn_it() {
         let square = polyline(&SQUARE, true);
         for into in [Vec3::Y, -Vec3::Y] {
@@ -752,6 +785,7 @@ mod tests {
             key: keys[0].clone(),
             at: Vec3::X * 12.0,
             into: Vec3::Y,
+            reach: 3.0,
         };
         let offset = d.offset(1.0, &[above]).expect("offsets");
         assert!(

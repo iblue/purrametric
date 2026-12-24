@@ -90,7 +90,7 @@ use pm_geometry::{
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance, part_bounds, same_parameter, total_order_key,
+    compare_exact, compare_with_tolerance, larger_exact, part_bounds, same_parameter, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
@@ -1215,14 +1215,15 @@ impl State {
     /// The faces and regions among `hits` along the curves that `Convert` takes from them for a sketch in `frame`, in
     /// the plane of the sketch, numbered by their places in `hits` ([`Derived::offset`]): per curve of a region, and
     /// per lane of a face along an Edge (two where the face lies on both sides of it, as at a seam), the middle of the
-    /// curve and the direction into the area there. An Edge, an entity and a construction curve among `hits` bound no
-    /// area.
+    /// curve, the direction into the area there, and in space how far the ends and the middles of the curves around the
+    /// area lie from the tangent there at most. An Edge, an entity and a construction curve among `hits` bound no area.
     ///
     /// # Errors
     /// Those of [`State::sources_of`].
     ///
     /// # Cost
-    /// That of [`State::sources_of`], and per lane a normal and a lookup of its Edge by its name.
+    /// That of [`State::sources_of`], and per lane a normal, a lookup of its Edge by its name and a distance per curve
+    /// around its area.
     fn areas_beside(
         &self,
         hits: &[Located],
@@ -1236,17 +1237,32 @@ impl State {
             let along = curve.curve.derivative(middle(curve)).normalized();
             along.map_or(Vec3::ZERO, |along| normal.cross(along))
         };
-        let mut push = |area: usize, curve: &CurveSource, into: Vec3| {
+        // The ends and the middles of the curves around an area.
+        let around = |sources: &[Source]| -> Vec<Vec3> {
+            let places = |curve: &CurveSource| [curve.t0, middle(curve), curve.t1].map(|t| curve.curve.eval(t));
+            curves_among(sources).flat_map(places).collect()
+        };
+        // How far these lie from the tangent of a curve at its middle at most.
+        let reach = |curve: &CurveSource, around: &[Vec3]| {
             let at = curve.curve.eval(middle(curve));
-            let (at, into) = match target {
-                Target::Space => (frame.local(at), frame.local_vector(into)),
-                Target::Flat(_) => (at, into),
+            let along = curve.curve.derivative(middle(curve)).normalized();
+            let across = |p: &Vec3| along.map_or(0.0, |along| (*p - at).perpendicular_to(along).length());
+            let farther = |a, b| larger_exact(a, b, "an upper bound of distances, which a tie does not change");
+            around.iter().map(across).fold(0.0, farther)
+        };
+        let mut push = |area: usize, curve: &CurveSource, into: Vec3, around: &[Vec3]| {
+            let at = curve.curve.eval(middle(curve));
+            let (at, into, reach) = match target {
+                Target::Space => (frame.local(at), frame.local_vector(into), reach(curve, around)),
+                // Every area lies in the flat: the direction into it is known from its lane.
+                Target::Flat(_) => (at, into, f64::INFINITY),
             };
             beside.push(AreaBeside {
                 area,
                 key: curve.key.clone(),
                 at: at.xy().with_z(0.0),
                 into: into.xy().with_z(0.0),
+                reach,
             });
         };
         for (area, &hit) in hits.iter().enumerate() {
@@ -1258,7 +1274,9 @@ impl State {
                         let edge = self.name_of(Located::Edge(lane.edge().id()));
                         lanes.entry(edge).or_default().push(lane);
                     }
-                    for curve in curves_among(&self.sources_of(hit, target)?) {
+                    let sources = self.sources_of(hit, target)?;
+                    let around = around(&sources);
+                    for curve in curves_among(&sources) {
                         for lane in lanes.get(&curve.name).into_iter().flatten() {
                             // The flat looks at a Face against its normal, where the Face lies left of its lanes.
                             let into = match (target, lane.direction()) {
@@ -1266,7 +1284,7 @@ impl State {
                                 (Target::Flat(_), Direction::Along) => left(curve, Vec3::Z),
                                 (Target::Flat(_), Direction::Against) => -left(curve, Vec3::Z),
                             };
-                            push(area, curve, into);
+                            push(area, curve, into, &around);
                         }
                     }
                 }
@@ -1275,9 +1293,10 @@ impl State {
                     let entry = self.sketch_at(s);
                     let (normal, sources) = (entry.sketch.frame().z(), self.sources_of(hit, target)?);
                     let pieces = region_pieces(&entry.regions[r as usize]);
+                    let around = around(&sources);
                     for (curve, piece) in curves_among(&sources).zip(pieces) {
                         let left = left(curve, normal);
-                        push(area, curve, if piece.segment.reversed { -left } else { left });
+                        push(area, curve, if piece.segment.reversed { -left } else { left }, &around);
                     }
                 }
                 _ => {}

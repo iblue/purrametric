@@ -121,7 +121,7 @@ The outline of one or several faces moved outward stays outward, whatever a feat
 
 **An offset by a positive distance moves away from what was taken.** The curves an offset takes form chains. A closed chain moves away from the area it encloses. An open one, as the outlines of two faces with an edge in common are (the two outlines without that edge, and the edge), moves away from the first of the faces and regions taken that lies on one side of it. A negative distance moves either the other way.
 
-On which side an area lies follows from the model: from the direction into the face or the region in the middle of each of its curves, seen along the normal of the sketch. What is seen of a strip of the width 1 of the area along the chain is counted, positive on the left and negative on the right; the sign of the sum is the side, and a sum within the angular resolution of the length of the chain is no side.
+On which side an area lies follows from the model: from the direction into the face or the region in the middle of each of its curves, seen along the normal of the sketch. What is seen of a strip of the width 1 of the area along the chain is counted, positive on the left and negative on the right; the sign of the sum is the side. The sum is no side where no more than the linear resolution would be seen of the whole width of the area, or where what is seen on the left and on the right cancel each other: the corners of a face are solved for, so a face that is meant to be seen edge-on is tilted by their rounding over its width.
 
 | The chain | Its side for a positive distance |
 |---|---|
