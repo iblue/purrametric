@@ -655,6 +655,16 @@ const BODIES = {
     `<path d="M12 3v18" stroke="${REFERENCE}" stroke-width="1.6" stroke-dasharray="3 1.8"/>` +
     `<path d="M9 5.5L3.5 10V18.5H9" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<path d="M15 5.5L20.5 10V18.5H15" stroke="${A}" stroke-width="${ACTION}"/>`,
+  sketchLinearPattern:
+    `<path d="M2 9.6H6.8V14.4H2Z" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<path d="M9.6 9.6H14.4V14.4H9.6ZM17.2 9.6H22V14.4H17.2Z" stroke="${A}" stroke-width="${ACTION}"/>`,
+  sketchCircularPattern:
+    `<circle cx="12" cy="12" r="7.5" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.6 1.6"/>` +
+    `<circle cx="12" cy="4.5" r="2.7" fill="${PAPER}" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<circle cx="19.5" cy="12" r="2.7" fill="${PAPER}" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="12" cy="19.5" r="2.7" fill="${PAPER}" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="4.5" cy="12" r="2.7" fill="${PAPER}" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="12" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   dimension:
     `<path d="M4 20V7M20 20V7" stroke="${REFERENCE}" stroke-width="1.3"/>` +
     `<path d="M6 11H18" stroke="${A}" stroke-width="1.5"/>` +

@@ -21,7 +21,10 @@
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::Motion2;
 
-use crate::content::{ContentConstraint, ContentDerivation, ContentEntity, ContentFaces, ContentPoint, SketchContent};
+use crate::content::{
+    ContentConstraint, ContentDerivation, ContentEntity, ContentFaces, ContentInstance, ContentPattern, ContentPoint,
+    SketchContent,
+};
 use crate::derivation::DerivationKind;
 use crate::entity::{EntityGeometry, FixedCurveEntity, TurnCopy};
 use crate::id::{EntityId, SketchPointId};
@@ -230,12 +233,23 @@ impl Sketch {
     }
 }
 
+impl ContentInstance {
+    /// The same with the sketch `from` named `to`.
+    fn renamed(&self, from: &Name, to: &Name) -> ContentInstance {
+        ContentInstance {
+            pattern: self.pattern.renamed(from, to),
+            of: self.of.renamed(from, to),
+            steps: self.steps,
+        }
+    }
+}
+
 impl SketchContent {
     /// The content with the sketch `from` named `to` in every name ([`Name::renamed`]): of every point, entity,
-    /// constraint and derivation, and wherever one names another (the points of an entity, the objects of a constraint,
-    /// the derivation of an object, the original of a copy). The sources of the derivations, objects outside the
-    /// sketch, and the expressions of the dimensions, which name variables of the part, stay; so do the counters, so
-    /// that the next object is numbered after the last of the content.
+    /// constraint, derivation and pattern, and wherever one names another (the points of an entity, the objects of a
+    /// constraint, the derivation of an object, the original of a copy or of an object of an instance). The sources of
+    /// the derivations, objects outside the sketch, and the expressions of the dimensions, which name variables of the
+    /// part, stay; so do the counters, so that the next object is numbered after the last of the content.
     ///
     /// # Parameters
     /// - `from`: the name of the sketch the content was taken from, e.g. Sketch 1.
@@ -279,6 +293,7 @@ impl SketchContent {
                         of: name(&c.of),
                         turn: c.turn,
                     }),
+                    instance: p.instance.as_ref().map(|i| i.renamed(from, to)),
                     ..p.clone()
                 })
                 .collect(),
@@ -294,6 +309,7 @@ impl SketchContent {
                         turn: c.turn,
                     }),
                     construction: e.construction,
+                    instance: e.instance.as_ref().map(|i| i.renamed(from, to)),
                 })
                 .collect(),
             constraints: self
@@ -303,6 +319,17 @@ impl SketchContent {
                     name: name(&c.name),
                     constraint: c.constraint.map(name, name),
                     ..c.clone()
+                })
+                .collect(),
+            patterns: self
+                .patterns
+                .iter()
+                .map(|p| ContentPattern {
+                    name: name(&p.name),
+                    seeds: p.seeds.iter().map(name).collect(),
+                    layout: p.layout.map(name, name),
+                    skipped: p.skipped.clone(),
+                    taken: p.taken.iter().map(|(seed, steps)| (name(seed), *steps)).collect(),
                 })
                 .collect(),
             ..self.clone()

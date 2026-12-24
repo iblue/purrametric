@@ -604,14 +604,6 @@ impl Coded for ParameterError {
             ParameterError::ChamferAngleOutOfRange { angle } => {
                 data.segment("ChamferAngleOutOfRange").number(*angle);
             }
-            ParameterError::ChamferAngleMissesSupport { edge, opening } => {
-                data.segment("ChamferAngleMissesSupport")
-                    .objects([edge])
-                    .number(*opening);
-            }
-            ParameterError::ChamferOpeningVaries { edge } => {
-                data.segment("ChamferOpeningVaries").objects([edge]);
-            }
             ParameterError::NotPierced { curve } => {
                 data.segment("NotPierced").objects([curve]);
             }
@@ -1313,6 +1305,9 @@ impl Coded for BlendError {
             BlendError::CannotRunOut(..) => {
                 data.segment("CannotRunOut");
             }
+            BlendError::AngleMisses(..) => {
+                data.segment("AngleMisses");
+            }
             BlendError::NoSection(_, stop) => {
                 data.segment(if stop.rejection.is_some() {
                     "UnresolvedSection"
@@ -1478,6 +1473,29 @@ impl Coded for SketchError {
             }
             SketchError::SourceOutside(name) => {
                 data.segment("SourceOutside").objects([name]);
+            }
+            SketchError::AlreadyMirrored(name) => {
+                data.segment("AlreadyMirrored").objects([name]);
+            }
+            SketchError::NotRepeatable(name) => {
+                data.segment("NotRepeatable").objects([name]);
+            }
+            SketchError::InstanceCount { count, limit } => {
+                data.segment("InstanceCount")
+                    .number(*count as f64)
+                    .number(f64::from(*limit));
+            }
+            SketchError::SkipSeed => {
+                data.segment("SkipSeed");
+            }
+            SketchError::PatternOfItself(name) => {
+                data.segment("PatternOfItself").objects([name]);
+            }
+            SketchError::FollowsSeed(name) => {
+                data.segment("FollowsSeed").objects([name]);
+            }
+            SketchError::StepOfPattern(name) => {
+                data.segment("StepOfPattern").objects([name]);
             }
             SketchError::NotOnFaces(name) => {
                 data.segment("NotOnFaces").objects([name]);

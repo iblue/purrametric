@@ -18,6 +18,7 @@ use crate::constraint::Constraint;
 use crate::derivation::{Derivation, DerivationKind};
 use crate::entity::{EntityGeometry, TurnCopy};
 use crate::error::SketchError;
+use crate::pattern::{PatternLayout, Steps};
 use crate::place::{FacesMemory, KeptPlaces, PointPlace};
 use crate::sketch::{Sketch, SketchSpace};
 
@@ -31,10 +32,12 @@ pub struct ContentPoint {
     /// The names of the derivations it belongs to ([`crate::SketchPoint::derivations`]).
     pub derivations: Vec<Name>,
     /// Its place on the Faces of a Surface Sketch ([`Sketch::place_of_point`]); none in every other sketch, for a
-    /// point of a derivation or a copy and for a point the Faces have no place for.
+    /// point of a derivation, a copy or a point of an instance and for a point the Faces have no place for.
     pub place: Option<PointPlace>,
     /// The point it is the copy of on another turn of a Surface Sketch, by name; none for every other point.
     pub copy: Option<TurnCopy<Name>>,
+    /// What it repeats in an instance of a pattern, by name; none for every other point.
+    pub instance: Option<ContentInstance>,
 }
 
 /// What the content of a Surface Sketch keeps of its Faces besides the places of its points.
@@ -57,6 +60,34 @@ pub struct ContentEntity {
     pub derivations: Vec<Name>,
     /// The entity it is the copy of on another turn of a Surface Sketch, by name; none for every other entity.
     pub copy: Option<TurnCopy<Name>>,
+    /// What it repeats in an instance of a pattern, by name; none for every other entity.
+    pub instance: Option<ContentInstance>,
+}
+
+/// What a point or an entity of an instance repeats, by name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContentInstance {
+    /// The pattern.
+    pub pattern: Name,
+    /// The original, which belongs to no instance of the pattern.
+    pub of: Name,
+    /// The steps from the original.
+    pub steps: Steps,
+}
+
+/// A pattern of the content, on the names of its seeds, its steps and its centre ([`crate::SketchPattern`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContentPattern {
+    /// The name, e.g. Sketch 1 / LinearPattern 1.
+    pub name: Name,
+    /// The entities it repeats.
+    pub seeds: Vec<Name>,
+    /// Where its instances lie.
+    pub layout: PatternLayout<Name, Name>,
+    /// The instances that are not made, ascending.
+    pub skipped: Vec<Steps>,
+    /// The entities of instances that the user took over, by their seeds.
+    pub taken: Vec<(Name, Steps)>,
 }
 
 /// A derivation of the content: everything but what it yields, which the points and entities of the content name it
@@ -112,6 +143,8 @@ pub struct SketchContent {
     pub entities: Vec<ContentEntity>,
     /// The constraints.
     pub constraints: Vec<ContentConstraint>,
+    /// The patterns.
+    pub patterns: Vec<ContentPattern>,
 }
 
 impl Sketch {
@@ -151,6 +184,11 @@ impl Sketch {
                         of: self.point(c.of).name.clone(),
                         turn: c.turn,
                     }),
+                    instance: p.instance.map(|i| ContentInstance {
+                        pattern: self.pattern(i.pattern).name.clone(),
+                        of: self.point(i.of).name.clone(),
+                        steps: i.steps,
+                    }),
                 })
                 .collect(),
             entities: self
@@ -165,6 +203,11 @@ impl Sketch {
                         of: self.entity(c.of).name.clone(),
                         turn: c.turn,
                     }),
+                    instance: e.instance.map(|i| ContentInstance {
+                        pattern: self.pattern(i.pattern).name.clone(),
+                        of: self.entity(i.of).name.clone(),
+                        steps: i.steps,
+                    }),
                 })
                 .collect(),
             constraints: self
@@ -174,6 +217,23 @@ impl Sketch {
                     constraint: self.named_constraint(id),
                     label: c.label,
                     expression: c.expression.clone(),
+                })
+                .collect(),
+            patterns: self
+                .patterns()
+                .map(|(_, p)| ContentPattern {
+                    name: p.name.clone(),
+                    seeds: p.seeds.iter().map(|&e| self.entity(e).name.clone()).collect(),
+                    layout: p.layout.map(
+                        |&point| self.point(point).name.clone(),
+                        |&entity| self.entity(entity).name.clone(),
+                    ),
+                    skipped: p.skipped.iter().copied().collect(),
+                    taken: p
+                        .taken
+                        .iter()
+                        .map(|&(seed, steps)| (self.entity(seed).name.clone(), steps))
+                        .collect(),
                 })
                 .collect(),
         }
@@ -198,17 +258,17 @@ impl Sketch {
     /// derivation has at least one source but the boundary and a held derivation, which have none, and the boundary is
     /// not held; at most one derivation is the boundary,
     /// and only in a planar sketch, which it makes a Surface Sketch; the content keeps Faces (`faces`) exactly if it
-    /// has the boundary, and only a point of a Surface Sketch that belongs to no derivation and is no copy has a
-    /// place.
+    /// has the boundary, and only a point of a Surface Sketch that belongs to no derivation, is no copy and repeats no
+    /// other in a pattern has a place.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a reference to an object the content lacks, also an original that does not come
     /// before its copy; [`SketchError::WrongEntityKind`] for a reference to an object of another class, a constraint
     /// on entities of the wrong kind, a fixed curve or plane that belongs to no derivation, or a copy that is not one
     /// (outside a Surface Sketch, of a copy, on turn 0, of a point of a derivation, or an entity whose geometry is not
-    /// that of its original on the turn); [`SketchError::NoOtherTurn`] for a copy in a sketch whose Faces do not go
-    /// around;
-    /// [`SketchError::OutOfRange`] for a value outside the range of its dimension;
+    /// that of its original on the turn), or an object that repeats another in a pattern and belongs to a derivation or
+    /// to another turn as well; those of [`Sketch::restore_patterns`]; [`SketchError::NoOtherTurn`] for a copy in a
+    /// sketch whose Faces do not go around; [`SketchError::OutOfRange`] for a value outside the range of its dimension;
     /// [`SketchError::WrongEntityKind`] with the name of a constraint that has an expression and no value;
     /// [`SketchError::Degenerate`] for an entity on coinciding points or a circle without a radius above the linear
     /// resolution, or a copy that cannot be brought up to date.
@@ -267,17 +327,27 @@ impl Sketch {
             "a Surface Sketch keeps its Faces, every other sketch none"
         );
         let mut places = BTreeMap::new();
+        // What the instances repeat is known once every object is there.
+        let (mut repeated_points, mut repeated_entities) = (Vec::new(), Vec::new());
         let turn_motion = content.faces.and_then(|f| f.turn_motion);
         for point in content.points {
             assert!(
                 point.place.is_none()
-                    || (content.faces.is_some() && point.derivations.is_empty() && point.copy.is_none()),
-                "only a point of a Surface Sketch outside every derivation that is no copy has a place"
+                    || (content.faces.is_some()
+                        && point.derivations.is_empty()
+                        && point.copy.is_none()
+                        && point.instance.is_none()),
+                "only a point of a Surface Sketch that follows nothing else has a place"
             );
+            let follows = [
+                !point.derivations.is_empty(),
+                point.copy.is_some(),
+                point.instance.is_some(),
+            ];
+            if follows.into_iter().filter(|&follows| follows).count() > 1 {
+                return Err(SketchError::WrongEntityKind(point.name));
+            }
             if !point.derivations.is_empty() {
-                if point.copy.is_some() {
-                    return Err(SketchError::WrongEntityKind(point.name));
-                }
                 let derivations = sketch.derivation_ids(&point.derivations)?;
                 sketch.insert_derived_point(point.name, point.position, derivations);
                 continue;
@@ -286,6 +356,9 @@ impl Sketch {
             let id = sketch.insert_named_point(point.name, point.position);
             if let Some(place) = point.place {
                 places.insert(id, place);
+            }
+            if let Some(instance) = point.instance {
+                repeated_points.push((id, instance));
             }
             if let Some(copy) = point.copy {
                 let of = sketch.point_id(&copy.of)?;
@@ -315,10 +388,18 @@ impl Sketch {
             }
             let name = entity.name.clone();
             let id = sketch.insert_checked_entity(entity.name, geometry, entity.construction)?;
+            let follows = [
+                !entity.derivations.is_empty(),
+                entity.copy.is_some(),
+                entity.instance.is_some(),
+            ];
+            if follows.into_iter().filter(|&follows| follows).count() > 1 {
+                return Err(SketchError::WrongEntityKind(name));
+            }
+            if let Some(instance) = entity.instance {
+                repeated_entities.push((id, instance));
+            }
             if !entity.derivations.is_empty() {
-                if entity.copy.is_some() {
-                    return Err(SketchError::WrongEntityKind(name));
-                }
                 let derivations = sketch.derivation_ids(&entity.derivations)?;
                 sketch.set_entity_derivations(id, derivations, entity.construction);
             }
@@ -338,6 +419,7 @@ impl Sketch {
                 sketch.set_entity_copy(id, TurnCopy { of, turn: copy.turn });
             }
         }
+        sketch.restore_patterns(content.patterns, repeated_points, repeated_entities)?;
         let mut constraints = Vec::with_capacity(content.constraints.len());
         for constraint in content.constraints {
             let condition = constraint
@@ -357,6 +439,7 @@ impl Sketch {
             sketch.check_constraint(&sketch.constraint(id).constraint)?;
         }
         sketch.release_relations();
+        sketch.settle_patterns()?;
         sketch.settle_copies()?;
         Ok(sketch)
     }

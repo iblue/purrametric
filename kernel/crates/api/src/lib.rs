@@ -33,6 +33,7 @@ pub mod measure;
 pub mod names;
 pub mod session;
 pub mod sketch;
+mod sketch_pattern;
 pub mod subd;
 pub mod subd_errors;
 pub mod subd_view;

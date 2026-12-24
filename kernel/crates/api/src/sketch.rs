@@ -47,6 +47,7 @@ use pm_sketch::{
 use crate::errors::Refusal;
 use crate::evaluate::kernel_level;
 use crate::names::NameTable;
+use crate::sketch_pattern::{instance_view, outside_of, pattern_of, pattern_views, skipped_of};
 use crate::variables::dimension_expression;
 use crate::views::default_quality;
 
@@ -185,10 +186,18 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             | SketchOp::SetLabel { constraint: r, .. }
             | SketchOp::RemoveDerivation { derivation: r }
             | SketchOp::SetDerivationKind { derivation: r, .. }
+            | SketchOp::RemovePattern { pattern: r }
             | SketchOp::SetText { entity: r, .. }
             | SketchOp::InsertSplinePoint { entity: r, .. }
             | SketchOp::RaiseSplineDegree { entity: r }
             | SketchOp::ConvertSpline { entity: r } => nested.push(*r),
+            // The seeds of a pattern are entities of the sketch, so only its directions and its centre are taken from
+            // outside.
+            SketchOp::AddPattern { layout, .. } => nested.extend(outside_of(layout)),
+            SketchOp::SetPattern { pattern, layout, .. } => {
+                nested.push(*pattern);
+                nested.extend(outside_of(layout));
+            }
             SketchOp::MergePoints { keep, remove } => nested.extend([*keep, *remove]),
             SketchOp::Bridge { ends } => {
                 for end in ends {
@@ -346,7 +355,10 @@ impl<'a> Translation<'a> {
                     let p = sketch.point(p);
                     Some((p.position.xy(), SketchRef::Name(p.name.clone())))
                 }
-                SketchObject::Entity(_) | SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
+                SketchObject::Entity(_)
+                | SketchObject::Constraint(_)
+                | SketchObject::Derivation(_)
+                | SketchObject::Pattern(_) => None,
             })
             .collect();
         if points.is_empty() {
@@ -458,18 +470,29 @@ impl<'a> Translation<'a> {
                     }
                 },
             },
-            SketchOp::Mirror { entities, line } => {
-                if entities.is_empty() {
-                    return Err(Refusal::BadRequest(format!("operation {at} mirrors nothing")));
-                }
-                SketchEdit::Mirror {
-                    entities: entities
-                        .iter()
-                        .map(|source| self.reference_within(source, at, ops))
-                        .collect::<Result<_, _>>()?,
-                    line: r(line)?,
-                }
-            }
+            SketchOp::Mirror { entities, line } => SketchEdit::Mirror {
+                entities: self.sources(entities, at, ops)?,
+                line: r(line)?,
+            },
+            SketchOp::AddPattern { seeds, layout, skipped } => SketchEdit::AddPattern {
+                seeds: self.sources(seeds, at, ops)?,
+                layout: pattern_of(layout, true, r)?,
+                skipped: skipped_of(skipped)?,
+            },
+            SketchOp::SetPattern {
+                pattern,
+                seeds,
+                layout,
+                skipped,
+            } => SketchEdit::SetPattern {
+                pattern: self.reference_within(pattern, at, ops)?,
+                seeds: self.sources(seeds, at, ops)?,
+                layout: pattern_of(layout, false, r)?,
+                skipped: skipped_of(skipped)?,
+            },
+            SketchOp::RemovePattern { pattern } => SketchEdit::RemovePattern {
+                pattern: self.reference_within(pattern, at, ops)?,
+            },
             SketchOp::ShowHandle { entity, end } => SketchEdit::ShowHandle {
                 entity: r(entity)?,
                 end: r(end)?,
@@ -605,8 +628,8 @@ impl<'a> Translation<'a> {
         }
     }
 
-    /// The kernel's reference of an entity in operation `at` of `ops` that has to be one of the sketch: an object
-    /// outside it keeps its name, for the kernel to refuse, instead of being taken into the sketch.
+    /// The kernel's reference of an entity or a pattern in operation `at` of `ops` that has to be one of the sketch: an
+    /// object outside it keeps its name, for the kernel to refuse, instead of being taken into the sketch.
     ///
     /// # Errors
     /// [`Refusal::BadRequest`] for a point of a curve, which is no entity; else those of [`Translation::reference`].
@@ -629,6 +652,23 @@ impl<'a> Translation<'a> {
                 "operation {at} names a point where it takes an entity"
             ))),
         }
+    }
+
+    /// The entities that operation `at` of `ops` makes images of, each one of the sketch
+    /// ([`Translation::reference_within`]).
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for none; those of [`Translation::reference_within`].
+    fn sources(&self, sources: &[WireRef], at: usize, ops: &[SketchOp]) -> Result<Vec<SketchRef>, Refusal> {
+        if sources.is_empty() {
+            return Err(Refusal::BadRequest(format!(
+                "operation {at} repeats or mirrors nothing"
+            )));
+        }
+        sources
+            .iter()
+            .map(|source| self.reference_within(source, at, ops))
+            .collect()
     }
 
     /// The reference of the plane of operation `at` that a point or a line is put on: a plane of the sketch, or the
@@ -760,7 +800,7 @@ fn reference_image(sketch: &Sketch, kind: DerivationKind, source: &Name) -> Opti
     match image {
         SketchObject::Point(p) => Some(sketch.point(p).name.clone()),
         SketchObject::Entity(e) => Some(sketch.entity(e).name.clone()),
-        SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
+        SketchObject::Constraint(_) | SketchObject::Derivation(_) | SketchObject::Pattern(_) => None,
     }
 }
 
@@ -1140,8 +1180,9 @@ pub fn snap_point_views(
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions but that
 /// of a spline, as many as its kind says for a shape, none for the operations that only change or remove;
-/// `Fillet`, `Mirror`, `Split`, `Trim`, `Extend` and `Derive` depend on the geometry, `ShowHandle` creates two or none, a
-/// spline added the legs it lacks after itself, and the edits of a spline's form the points and legs its new form takes.
+/// `Fillet`, `Mirror`, `AddPattern`, `SetPattern`, `Split`, `Trim`, `Extend` and `Derive` depend on the geometry,
+/// `ShowHandle` creates two or none, a spline added the legs it lacks after itself, and the edits of a spline's form
+/// the points and legs its new form takes.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
         SketchOp::AddEntity {
@@ -1150,7 +1191,10 @@ fn creates(op: &SketchOp) -> Option<u32> {
         } => None,
         SketchOp::AddPoint { .. } | SketchOp::AddEntity { .. } | SketchOp::AddConstraint { .. } => Some(1),
         SketchOp::Chamfer { .. } => Some(CHAMFER_CREATES as u32),
-        SketchOp::Fillet { .. } | SketchOp::Mirror { .. } => None,
+        SketchOp::Fillet { .. }
+        | SketchOp::Mirror { .. }
+        | SketchOp::AddPattern { .. }
+        | SketchOp::SetPattern { .. } => None,
         SketchOp::AddShape { shape, .. } => {
             let Ok(shape) = shape_of(shape, |_| Ok::<(), Infallible>(()), |_, _| Ok(()));
             Some(shape.created() as u32)
@@ -1164,6 +1208,7 @@ fn creates(op: &SketchOp) -> Option<u32> {
         | SketchOp::SetLabel { .. }
         | SketchOp::RemoveDerivation { .. }
         | SketchOp::SetDerivationKind { .. }
+        | SketchOp::RemovePattern { .. }
         | SketchOp::SetText { .. } => Some(0),
         SketchOp::Split { .. }
         | SketchOp::Trim { .. }
@@ -1842,6 +1887,9 @@ pub fn sketch_view(
                 of: names.id(&sketch.point(c.of).name),
                 turn: c.turn,
             }),
+            instance: p
+                .instance
+                .map(|i| instance_view(sketch, i, |s, of| &s.point(of).name, names)),
         })
         .collect();
     let mut content = Box2::from_points(sketch.points().map(|(_, p)| p.position.xy()));
@@ -1870,6 +1918,9 @@ pub fn sketch_view(
                 of: names.id(&sketch.entity(c.of).name),
                 turn: c.turn,
             }),
+            instance: e
+                .instance
+                .map(|i| instance_view(sketch, i, |s, of| &s.entity(of).name, names)),
         })
         .collect();
     let constraints = sketch
@@ -1933,6 +1984,7 @@ pub fn sketch_view(
                 held: d.held,
             })
             .collect(),
+        patterns: pattern_views(sketch, names),
         can_undo: parts.can_undo,
         can_redo: parts.can_redo,
         revision: parts.revision,

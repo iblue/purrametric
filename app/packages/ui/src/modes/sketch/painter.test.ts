@@ -4,7 +4,7 @@ import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
 import { DIMENSION_COLORS } from './dimension-painter';
-import { hoveredNames, LABEL_OFFSET, paintSketch, POINT_SIZE, type SketchLabels } from './painter';
+import { hoveredNames, type InstanceMark, LABEL_OFFSET, paintSketch, POINT_SIZE, type SketchLabels } from './painter';
 import { insidePolygon } from './projection';
 import { boxesOverlap } from './screen-index';
 import { translate } from '../../i18n/i18n';
@@ -39,6 +39,7 @@ function indexOf(previewed: readonly number[]) {
     selection: new Set(),
     hover: null,
     preview: NO_PREVIEW,
+    markers: [],
     labels: LABELS,
     originShown: true,
     snapPoints: [],
@@ -53,6 +54,52 @@ function indexOf(previewed: readonly number[]) {
 }
 
 describe('paintSketch', () => {
+  it('draws the marker of an instance as a knob, a ring where it is skipped, and lists where it finds them', () => {
+    const drawn: string[] = [];
+    const context = silentContext({
+      measureText: () => ({ width: 0 }),
+      fill: () => drawn.push('fill'),
+      stroke: () => drawn.push('stroke'),
+    });
+    const markers = [
+      { index: { first: 2, second: 1 }, position: [35, 1, 0], skipped: false, pointed: false },
+      { index: { first: 3, second: 1 }, position: [50, 1, 0], skipped: true, pointed: true },
+    ] as const;
+    const paint = (shown: readonly InstanceMark[]) => {
+      drawn.length = 0;
+      const index = paintSketch(
+        { ...OVERLAY, context },
+        {
+          sketch: { ...TEST_SKETCH, points: [], entities: [], constraints: [] },
+          frame: TEST_SKETCH.frame,
+          selection: new Set(),
+          hover: null,
+          preview: NO_PREVIEW,
+          markers: shown,
+          labels: LABELS,
+          originShown: false,
+          snapPoints: [],
+          snap: null,
+          grid: null,
+          workPlane: null,
+          facing: [0, 0, 1],
+          laid: null,
+          wrapped: null,
+          shadows: 1,
+        },
+      );
+      return { index: index.markers, drawn: [...drawn] };
+    };
+    expect(paint([])).toEqual({ index: [], drawn: [] });
+    const { index, drawn: calls } = paint(markers);
+    expect(index).toEqual([
+      { index: { first: 2, second: 1 }, screen: { x: 35, y: 1 } },
+      { index: { first: 3, second: 1 }, screen: { x: 50, y: 1 } },
+    ]);
+    // A knob is a disc with its rim, a ring a circle on its wider rim.
+    expect(calls).toEqual(['fill', 'stroke', 'stroke', 'stroke']);
+  });
+
   it('indexes the points the kernel offers where they lie on the screen', () => {
     const offered = { type: 'tangent', curve: 1000 } as const;
     const index = paintSketch(OVERLAY, {
@@ -61,6 +108,7 @@ describe('paintSketch', () => {
       selection: new Set(),
       hover: null,
       preview: NO_PREVIEW,
+      markers: [],
       labels: LABELS,
       originShown: true,
       snapPoints: [{ position: [3, 4, 0], seen: [3, 4, 0], kind: offered, turn: 0 }],
@@ -87,6 +135,7 @@ describe('paintSketch', () => {
       selection: new Set(),
       hover: null,
       preview: NO_PREVIEW,
+      markers: [],
       labels: LABELS,
       originShown: true,
       snapPoints: [{ position: [3, 4, 0], seen: [3, 4, 7], kind: offered, turn: 0 }],
@@ -133,6 +182,7 @@ describe('paintSketch', () => {
           selection: new Set(),
           hover: null,
           preview: NO_PREVIEW,
+          markers: [],
           labels: LABELS,
           originShown: true,
           snapPoints: [],
@@ -187,6 +237,7 @@ function labelsOf(sketch: Revived<SketchView>, scale = 1) {
     selection: new Set(),
     hover: null,
     preview: NO_PREVIEW,
+    markers: [],
     labels: LABELS,
     originShown: true,
     snapPoints: [],
@@ -283,6 +334,7 @@ describe('the labels of constraints', () => {
         selection: new Set(),
         hover: null,
         preview: NO_PREVIEW,
+        markers: [],
         labels: LABELS,
         originShown: false,
         snapPoints: [],
@@ -340,6 +392,7 @@ describe('a distance ratio', () => {
         selection: new Set(),
         hover: null,
         preview: NO_PREVIEW,
+        markers: [],
         labels: sketchLabels('en'),
         originShown: false,
         snapPoints: [],
@@ -398,6 +451,7 @@ function wrappedIndex(place: readonly [number, number, number], occluded: Overla
       selection: new Set(),
       hover: null,
       preview: NO_PREVIEW,
+      markers: [],
       labels: sketchLabels('en'),
       originShown: true,
       snapPoints: [],
@@ -446,6 +500,7 @@ function surfaceIndex(shadows = 1) {
       selection: new Set(),
       hover: null,
       preview: NO_PREVIEW,
+      markers: [],
       labels: sketchLabels('en'),
       originShown: true,
       snapPoints: [],
@@ -620,6 +675,7 @@ describe('a Surface Sketch', () => {
         selection: new Set(),
         hover: null,
         preview: NO_PREVIEW,
+        markers: [],
         labels: sketchLabels('en'),
         originShown: true,
         snapPoints: [],
@@ -707,6 +763,7 @@ describe('a Surface Sketch', () => {
           selection: new Set(),
           hover: null,
           preview: NO_PREVIEW,
+          markers: [],
           labels: sketchLabels('en'),
           originShown: true,
           snapPoints: [],
@@ -771,6 +828,7 @@ describe('a Surface Sketch', () => {
         selection: new Set(),
         hover: null,
         preview: NO_PREVIEW,
+        markers: [],
         labels: sketchLabels('en'),
         originShown: false,
         snapPoints: [],

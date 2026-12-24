@@ -23,11 +23,16 @@ pm_arena::define_id! {
     pub struct DerivationId;
 }
 
+pm_arena::define_id! {
+    /// A pattern of a sketch: entities repeated along a step or about a point.
+    pub struct PatternId;
+}
+
 /// What a name of a sketch denotes, for the index name → ID.
 ///
 /// # Cost
 /// 8 bytes, `Copy`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SketchObject {
     /// A point.
     Point(SketchPointId),
@@ -37,4 +42,6 @@ pub enum SketchObject {
     Constraint(ConstraintId),
     /// A derivation.
     Derivation(DerivationId),
+    /// A pattern.
+    Pattern(PatternId),
 }

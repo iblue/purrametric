@@ -226,7 +226,7 @@ fn block_through(bench: &mut Bench, plane: BasePlane, corners: [Vec3; 2], length
         true => ToolOperation::Add(body),
         false => ToolOperation::Remove(body),
     };
-    bench.extrude_over(&sketch, ExtrudeExtent::Symmetric(length), operation);
+    bench.extrude_some(&sketch, |_| true, ExtrudeExtent::Symmetric(length), operation);
     bench.update().expect("changes the column");
 }
 

@@ -68,8 +68,10 @@ use crate::form::{
     sketch_transform, transformed_sketch, wire_parameter,
 };
 use crate::sketch::{constraint_of, constraint_spec, label_of, text_content};
+use pattern::{InstanceFile, PatternFile};
 
 pub mod assembly;
+mod pattern;
 mod version_1;
 
 /// The value of `format` in a part file, so that another JSON file is recognised as none.
@@ -665,6 +667,9 @@ struct SketchFile {
     points: Vec<PointFile>,
     entities: Vec<EntityFile>,
     constraints: Vec<ConstraintFile>,
+    /// The patterns; missing in a sketch without any, as in files written before sketches had them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    patterns: Vec<PatternFile>,
 }
 
 /// The space a sketch lies in.
@@ -702,12 +707,15 @@ struct PointFile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     shared_with: Vec<NameIndex>,
     /// The place of a point of a Surface Sketch on its Faces; missing in every other sketch, for a point of a
-    /// derivation or a copy and where the Faces had no place for it.
+    /// derivation, a copy or a point of an instance and where the Faces had no place for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     place: Option<PointPlaceFile>,
     /// The point this one is the copy of on another turn of a Surface Sketch; missing for every other point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     copy: Option<TurnCopyFile>,
+    /// What this point repeats in an instance of a pattern; missing for every other point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    instance: Option<InstanceFile>,
 }
 
 /// The original of a copy on another turn of a Surface Sketch and the turn, counted from the original.
@@ -770,6 +778,9 @@ struct EntityFile {
     /// The entity this one is the copy of on another turn of a Surface Sketch; missing for every other entity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     copy: Option<TurnCopyFile>,
+    /// What this entity repeats in an instance of a pattern; missing for every other entity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    instance: Option<InstanceFile>,
 }
 
 /// The kind of an entity on its points.
@@ -1087,6 +1098,7 @@ fn spline_handles(
             // A handle of an older file: the solve after the next regeneration gives it its place.
             place: None,
             copy: None,
+            instance: None,
         });
         entities.push(ContentEntity {
             name: leg,
@@ -1097,6 +1109,7 @@ fn spline_handles(
             construction: true,
             derivations: Vec::new(),
             copy: None,
+            instance: None,
         });
         let EntityGeometry::InterpolatingSpline(spline) = &mut entities[index].geometry else {
             unreachable!("a derivative was read for a spline")
@@ -1713,6 +1726,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     of: table.name(&c.of),
                     turn: c.turn,
                 }),
+                instance: p.instance.as_ref().map(|i| InstanceFile::of(i, |n| table.name(n))),
             })
             .collect(),
         entities: content
@@ -1786,6 +1800,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     of: table.name(&c.of),
                     turn: c.turn,
                 }),
+                instance: e.instance.as_ref().map(|i| InstanceFile::of(i, |n| table.name(n))),
             })
             .collect(),
         constraints: content
@@ -1797,6 +1812,11 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                 label: c.label.map(|l| sketch_coordinates(l, content.space)),
                 expression: c.expression.as_ref().map(|e| e.text().to_string()),
             })
+            .collect(),
+        patterns: content
+            .patterns
+            .iter()
+            .map(|p| PatternFile::of(p, |n| table.name(n)))
             .collect(),
     }
 }
@@ -2332,6 +2352,33 @@ impl<'f> NameReader<'f> {
         })
     }
 
+    /// Refuses a sketch that names two of its objects alike.
+    ///
+    /// # Cost
+    /// O(n log n) comparisons of names for n objects.
+    fn refuse_repeated(&self, file: &SketchFile) -> Result<(), Refusal> {
+        let points = file.points.iter().map(|p| p.name);
+        let entities = file.entities.iter().map(|e| e.name);
+        let constraints = file.constraints.iter().map(|c| c.name);
+        let derivations = file.derivations.iter().map(|d| d.name);
+        let patterns = file.patterns.iter().map(|p| p.name);
+        let mut names = points
+            .chain(entities)
+            .chain(constraints)
+            .chain(derivations)
+            .chain(patterns)
+            .map(|i| self.at(i))
+            .collect::<Result<Vec<Name>, Refusal>>()?;
+        names.sort_unstable();
+        match names.windows(2).find(|w| w[0] == w[1]) {
+            None => Ok(()),
+            Some(twice) => Err(Refusal::BadRequest(format!(
+                "{} occurs twice in its sketch",
+                twice[0].to_text()
+            ))),
+        }
+    }
+
     /// The names of the derivations of a point or an entity: the one that took it first and those it is shared with.
     ///
     /// # Errors
@@ -2380,25 +2427,15 @@ impl<'f> NameReader<'f> {
                 name.to_text()
             )));
         }
-        let mut seen = Vec::new();
-        let mut unique = |n: Name| -> Result<Name, Refusal> {
-            if seen.contains(&n) {
-                return Err(Refusal::BadRequest(format!(
-                    "{} occurs twice in its sketch",
-                    n.to_text()
-                )));
-            }
-            seen.push(n.clone());
-            Ok(n)
-        };
+        self.refuse_repeated(file)?;
         let points = file
             .points
             .iter()
             .map(|p| {
-                let name = unique(self.at(p.name)?)?;
+                let name = self.at(p.name)?;
                 let place = match &p.place {
                     None => None,
-                    Some(_) if !on_faces || p.derivation.is_some() || p.copy.is_some() => {
+                    Some(_) if !on_faces || p.derivation.is_some() || p.copy.is_some() || p.instance.is_some() => {
                         return Err(Refusal::BadRequest(format!(
                             "{} has a place on Faces, but is no point of the user in a Surface Sketch",
                             name.to_text()
@@ -2435,6 +2472,7 @@ impl<'f> NameReader<'f> {
                     derivations: self.derivations(p.derivation, &p.shared_with)?,
                     place,
                     copy,
+                    instance: p.instance.as_ref().map(|i| i.content(|n| self.at(n))).transpose()?,
                 })
             })
             .collect::<Result<Vec<_>, Refusal>>()?;
@@ -2448,7 +2486,7 @@ impl<'f> NameReader<'f> {
             .map(|(index, e)| {
                 let r = |i: &NameIndex| self.at(*i);
                 Ok(ContentEntity {
-                    name: unique(self.at(e.name)?)?,
+                    name: self.at(e.name)?,
                     geometry: match &e.geometry {
                         GeometryFile::Point { point } => EntityGeometry::Point(PointEntity { point: r(point)? }),
                         GeometryFile::Line { start, end } => EntityGeometry::Line(LineEntity {
@@ -2578,6 +2616,7 @@ impl<'f> NameReader<'f> {
                             turn: c.turn,
                         }),
                     },
+                    instance: e.instance.as_ref().map(|i| i.content(|n| self.at(n))).transpose()?,
                 })
             })
             .collect::<Result<_, Refusal>>()?;
@@ -2591,7 +2630,7 @@ impl<'f> NameReader<'f> {
                     .map(|l| label_of(sketch_vector(l, space)?.into(), space))
                     .transpose()?;
                 Ok(ContentConstraint {
-                    name: unique(self.at(c.name)?)?,
+                    name: self.at(c.name)?,
                     constraint: constraint_of(&c.condition, |i| self.at(*i))?,
                     label,
                     expression: c.expression.as_deref().map(expression).transpose()?,
@@ -2619,13 +2658,18 @@ impl<'f> NameReader<'f> {
                     DerivationKindFile::Boundary => DerivationKind::Boundary,
                 };
                 Ok(ContentDerivation {
-                    name: unique(self.at(d.name)?)?,
+                    name: self.at(d.name)?,
                     kind,
                     sources: d.sources.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
                     construction: d.construction,
                     held: d.held,
                 })
             })
+            .collect::<Result<_, Refusal>>()?;
+        let patterns = file
+            .patterns
+            .iter()
+            .map(|p| p.content(self.at(p.name)?, |n| self.at(n)))
             .collect::<Result<_, Refusal>>()?;
         let mut counters = counters(&file.counters)?;
         let mut entities: Vec<ContentEntity> = entities;
@@ -2658,6 +2702,7 @@ impl<'f> NameReader<'f> {
             points,
             entities,
             constraints,
+            patterns,
         };
         Sketch::from_content(name, BasePlane::Top.frame(false), content)
             .map_err(|e| Refusal::BadRequest(format!("a sketch does not build: {e:?}")))

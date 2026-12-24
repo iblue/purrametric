@@ -46,7 +46,7 @@ import {
 } from './manipulator';
 import { paintHandles } from './manipulator-paint';
 import { changedComponents, draggedOffset, knobPlane, type OffsetDrag, shifting } from './offset-drag';
-import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './parameter-marks';
+import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './knob';
 
 /** The net of a face as the kernel reports it. */
 export type FaceNet = Revived<FreeformFaceView>;

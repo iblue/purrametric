@@ -1,0 +1,84 @@
+blend.A | chain of 8 edges, convex, cross section None
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 2.857269976175303e-12, y: 8.0 }, Vec2 { x: 23.323807579381207, y: 89.00000000001715 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 22 spans, deviation 8.406e-7, of the contact points 6.984e-7
+fold.symmetry | Translation(Vec3 { x: 0.8574929257125442, y: 0.0, z: 0.5144957554275266 }), both supports keep their shape: plane, plane; EdgeChord(Lengths([1.0, 0.5]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | plane
+fold.facing | normal Vec3 { x: -0.23008949665421116, y: -0.8944271909999159, z: 0.3834824944236852 }, towards the edge Vec3 { x: -0.23008949665421116, y: -0.8944271909999159, z: 0.3834824944236852 }: reversed false
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: -5.714539952350606e-12, y: 28.39999999997943 }, Vec2 { x: 62.97428046428927, y: 95.00000000000001 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 20 spans, deviation 3.991e-7, of the contact points 3.496e-7
+fold.symmetry | Translation(Vec3 { x: -0.0, y: 0.9999999999999999, z: 0.0 }), both supports keep their shape: plane, plane; EdgeChord(Lengths([1.0, 0.5]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | plane
+fold.facing | normal Vec3 { x: 0.8660666387432185, y: 0.0, z: 0.4999285721540864 }, towards the edge Vec3 { x: 0.8660666387432183, y: -0.0, z: 0.4999285721540864 }: reversed false
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 0.0, y: 32.0 }, Vec2 { x: 69.97142273814362, y: 71.00000000000001 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 20 spans, deviation 3.991e-7, of the contact points 3.496e-7
+fold.symmetry | Translation(Vec3 { x: -0.8574929257125442, y: 0.0, z: -0.5144957554275266 }), both supports keep their shape: plane, plane; EdgeChord(Lengths([1.0, 0.5]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | plane
+fold.facing | normal Vec3 { x: -0.23008949665421116, y: 0.8944271909999159, z: 0.3834824944236852 }, towards the edge Vec3 { x: -0.23008949665421116, y: 0.8944271909999159, z: 0.3834824944236852 }: reversed false
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 1.4286349880876514e-12, y: 11.599999999994859 }, Vec2 { x: 30.32094985318557, y: 65.00000000000001 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 22 spans, deviation 8.406e-7, of the contact points 6.984e-7
+fold.symmetry | Translation(Vec3 { x: -0.0, y: -0.9999999999999999, z: -0.0 }), both supports keep their shape: plane, plane; EdgeChord(Lengths([1.0, 0.5]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | plane
+fold.facing | normal Vec3 { x: -0.946478171185586, y: 0.0, z: 0.3227678290492856 }, towards the edge Vec3 { x: -0.9464781711855857, y: 0.0, z: 0.32276782904928564 }: reversed false
+blend.B1 | blend along ellipse a=6.997142273814361 b=6: normal_reversed false, radius 1, width 1.0000
+blend.B1 | plane: normal_reversed false, radius 1, width 1.0000
+blend.B1 | blend along ellipse a=6.997142273814361 b=6: normal_reversed false, radius 1, width 1.0000
+blend.B1 | plane: normal_reversed false, radius 1, width 1.0000
+blend.B1 | blend along ellipse a=6.997142273814361 b=6: normal_reversed false, radius 1, width 1.0000
+blend.B1 | plane: normal_reversed false, radius 1, width 1.0000
+blend.B1 | blend along ellipse a=6.997142273814361 b=6: normal_reversed false, radius 1, width 1.0000
+blend.B1 | plane: normal_reversed false, radius 1, width 1.0000
+blend.B4 | edge over [3.142, 4.712], piece over [3.142, 4.712]; edge over [-16.327, 16.327], piece over [-16.327, 16.327]; edge over [4.712, 6.283], piece over [4.712, 6.283]; edge over [-9.000, 9.000], piece over [-9.000, 9.000]; edge over [0.000, 1.571], piece over [0.000, 1.571]; edge over [-16.327, 16.327], piece over [-16.327, 16.327]; edge over [1.571, 3.142], piece over [1.571, 3.142]; edge over [-9.000, 9.000], piece over [-9.000, 9.000]
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(4.626787027095053, [Vec2 { x: 0.0, y: 10.434092604386281 }, Vec2 { x: 29.75940429376224, y: 94.47937844169772 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 4 spans, deviation 2.840e-7, of the contact points 2.835e-7
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(15.72666530556684, [Vec2 { x: 0.0, y: 27.233809621030943 }, Vec2 { x: 62.37428046432926, y: 94.50000000000001 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 4 spans, deviation 2.777e-7, of the contact points 2.758e-7
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(-15.72666530556684, [Vec2 { x: 1.5707963267948966, y: 27.233809621030936 }, Vec2 { x: 62.37428046432926, y: 65.50000000000001 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 4 spans, deviation 2.777e-7, of the contact points 2.758e-7
+fold.declined | EdgeNotOnSupports
+procedural.first | start Section(1.65639828008444, [Vec2 { x: 28.0, y: 10.43409260438757 }, Vec2 { x: 29.759404293762845, y: 65.52062155830195 }]), radius 1
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 4 spans, deviation 2.840e-7, of the contact points 2.835e-7
+blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on FaceId(19): []; piece 1 side 0 on FaceId(4): [Leaving]; piece 1 side 1 on FaceId(19): []; piece 2 side 0 on FaceId(5): [Leaving]; piece 2 side 1 on FaceId(19): []; piece 3 side 0 on FaceId(6): [Entering, Leaving]; piece 3 side 1 on FaceId(19): []; piece 4 side 0 on FaceId(7): [Entering]; piece 4 side 1 on FaceId(19): []; piece 5 side 0 on FaceId(7): [Leaving]; piece 5 side 1 on FaceId(19): []; piece 6 side 0 on FaceId(8): [Leaving]; piece 6 side 1 on FaceId(19): []; piece 7 side 0 on FaceId(10): [Entering, Leaving]; piece 7 side 1 on FaceId(19): []; piece 8 side 0 on FaceId(4): [Entering]; piece 8 side 1 on FaceId(19): []; piece 9 side 0 on FaceId(5): [Entering]; piece 9 side 1 on FaceId(19): []; piece 10 side 0 on FaceId(8): [Entering]; piece 10 side 1 on FaceId(19): []; piece 11 side 0 on FaceId(9): [Entering, Leaving]; piece 11 side 1 on FaceId(19): []
+blend.B6 | 12 pieces, 36 curves, 24 corners, supports [FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(7), FaceId(8), FaceId(9), FaceId(10), FaceId(19)]
+blend.C1 | 24 corners became vertices, 8 edges of the body split at them, 36 curves became edges
+blend.C2 | 0 cuts: ; 24 points
+blend.C3 | 24 points in 24 groups
+blend.C4 | 9 strips: [FaceId(19), FaceId(44), FaceId(45), FaceId(46), FaceId(47), FaceId(64), FaceId(65), FaceId(66), FaceId(67)]
+blend.C5 | rerouted {}, lost {FaceId(19), FaceId(44), FaceId(45), FaceId(46), FaceId(47), FaceId(64), FaceId(65), FaceId(66), FaceId(67)}
+blend.C6 | 12 regions, 12 kept
+blend.C7 | 12 new faces
+blend.D | check_topology: 0 errors
+ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]

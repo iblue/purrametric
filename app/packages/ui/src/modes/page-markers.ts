@@ -20,16 +20,7 @@ import { withFeature } from '../features/registry';
 import { type Locale, translate } from '../i18n/i18n';
 import { PRIMARY_BUTTON } from './controller';
 import type { HandlesController, HandlesDependencies } from './handles';
-import {
-  KNOB_HIT_PX,
-  KNOB_RADIUS_PX,
-  KNOB_RIM_COLOR,
-  KNOB_RIM_WIDTH,
-  MARK_COLOR,
-  MARK_HOVER_COLOR,
-  MARK_LINE_WIDTH,
-  paintKnob,
-} from './parameter-marks';
+import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, paintKnob, paintRing } from './knob';
 import { paintValueLabel } from './sketch/dimension-painter';
 
 /** A marker of the open page. */
@@ -115,16 +106,7 @@ export function paintMarker<S>(
       paintKnob(context, at, color);
       return;
     case 'ring':
-      context.save();
-      context.beginPath();
-      context.arc(at.x, at.y, KNOB_RADIUS_PX, 0, 2 * Math.PI);
-      context.strokeStyle = KNOB_RIM_COLOR;
-      context.lineWidth = MARK_LINE_WIDTH + 2 * KNOB_RIM_WIDTH;
-      context.stroke();
-      context.strokeStyle = color;
-      context.lineWidth = MARK_LINE_WIDTH;
-      context.stroke();
-      context.restore();
+      paintRing(context, at, color);
       return;
     case 'tag':
       paintValueLabel(context, at, {

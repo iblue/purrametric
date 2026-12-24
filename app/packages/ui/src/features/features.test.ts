@@ -80,16 +80,17 @@ import {
 } from './meownurbs-feature';
 import { newPlanarSurface } from './planar-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
+import { newLinearPattern, secondAcross, upToReference } from './linear-pattern-feature';
+import { newCircularPattern, withSpacingMode } from './circular-pattern-feature';
+import { DEFAULT_ANGLE, DEFAULT_DISTANCE, DEFAULT_FACTOR, newMotion, newTransform } from './transform-feature';
+import { pickedAxis } from './pattern';
 import {
+  DEFAULT_CIRCULAR_COUNT,
   DEFAULT_LINEAR_COUNT,
   DEFAULT_LINEAR_SPACING,
-  newLinearPattern,
-  secondAcross,
-  upToReference,
-} from './linear-pattern-feature';
-import { DEFAULT_CIRCULAR_COUNT, newCircularPattern, withSpacingMode } from './circular-pattern-feature';
-import { DEFAULT_ANGLE, DEFAULT_DISTANCE, DEFAULT_FACTOR, newMotion, newTransform } from './transform-feature';
-import { pickedAxis, sameInstance, toggledSkip } from './pattern';
+  sameInstance,
+  toggledSkip,
+} from './pattern-instances';
 import { bodiesSeed, type SeedSpec, seedComplete, startingSeed, withSeedKind } from './seed';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
 import {

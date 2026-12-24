@@ -6,9 +6,10 @@ import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
 import type { FeatureMarker } from '../features/feature-module';
-import { instanceMarkers, toggledSkip } from '../features/pattern';
+import { instanceMarkers } from '../features/pattern';
+import { toggledSkip } from '../features/pattern-instances';
 import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
-import { KNOB_HIT_PX } from './parameter-marks';
+import { KNOB_HIT_PX } from './knob';
 import { markerAt, markerEmphasized, pageMarkers, paintMarker, TAG_HIT_PX } from './page-markers';
 
 /** The view from above, one pixel per millimetre: the world's x to the right, its y up the screen. */

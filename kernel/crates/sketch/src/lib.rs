@@ -19,6 +19,9 @@
 //! sketch feature brings the derivations up to date at every regeneration. A copy of a sketch keeps what belongs to it
 //! and holds what it takes from outside ([`Sketch::copy_content`]).
 //!
+//! A pattern ([`SketchPattern`]) repeats entities along a step or about a point: it owns the points and entities of its
+//! instances, which constraints use like any other and which follow the seed.
+//!
 //! A sketch is planar or spatial ([`SketchSpace`]). The points of a planar sketch lie in the plane z = 0 of its frame,
 //! and z is no unknown. A spatial sketch has x, y and z of every point as unknowns and takes points, lines, arcs (in
 //! the plane of their three points) and splines through fit points; what works in the plane (circles, ellipses,
@@ -57,6 +60,7 @@ mod corner;
 mod curve;
 mod curve_on_faces;
 mod cut;
+mod cut_off;
 mod derivation;
 mod detach;
 mod dimension;
@@ -75,6 +79,7 @@ mod mirror;
 mod offset;
 mod order;
 mod path;
+mod pattern;
 mod pieces;
 mod place;
 mod profiles;
@@ -128,6 +133,8 @@ mod metric_tests;
 #[cfg(test)]
 mod mirror_tests;
 #[cfg(test)]
+mod pattern_tests;
+#[cfg(test)]
 mod place_tests;
 #[cfg(test)]
 mod sources_tests;
@@ -153,7 +160,10 @@ pub use analysis::SketchAnalysis;
 pub use bridge::{BridgeContact, BridgeEnd};
 pub use chamfer::{CHAMFER_CREATES, ChamferSize};
 pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint, ValueRange};
-pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentFaces, ContentPoint, SketchContent};
+pub use content::{
+    ContentConstraint, ContentDerivation, ContentEntity, ContentFaces, ContentInstance, ContentPattern, ContentPoint,
+    SketchContent,
+};
 pub use contours::SketchContour;
 pub use curve::{EntityCurve, NamedCurve};
 pub use curve_on_faces::CurveOnFaces;
@@ -172,9 +182,13 @@ pub use error::SketchError;
 pub use fillet::FILLET_CREATES;
 pub use graph::{Arrangement, ArrangementEdge, EntityIntersection, OtherCurve};
 pub use history::SketchHistory;
-pub use id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
+pub use id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, SketchPointId};
 pub use loops::{EntityPiece, SketchLoop, SketchSegment};
 pub use path::SketchPath;
+pub use pattern::{
+    AngularDirection, AngularStep, InstanceOf, LinearDirection, LinearStep, MAX_PATTERN_INSTANCES, PatternAngle,
+    PatternDirection, PatternLayout, PatternPlace, PatternSpec, SketchPattern, Spacing, StepSpec, Steps,
+};
 pub use pieces::SketchPiece;
 pub use place::{FacesLaidFlat, PointPlace, SurfacePlace};
 pub use profiles::SketchProfile;

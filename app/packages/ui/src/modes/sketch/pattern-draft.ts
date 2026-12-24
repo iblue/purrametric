@@ -1,0 +1,556 @@
+// A pattern of the sketch as its page holds it: what it repeats, where the instances lie and which are skipped, for a
+// new pattern and for one that exists, and the operations that make it so. The step of a pattern is geometry of the
+// sketch: a new step is described here, and one that exists stays as it is, with the number of its dimension.
+import type {
+  InstanceIndex,
+  NameId,
+  Revived,
+  SketchDirectionSpec,
+  SketchPatternSpec,
+  SketchPatternView,
+  SketchSpacing,
+  SketchView,
+} from '@purrametric/protocol';
+import { named, type Op, turned } from '@purrametric/store';
+
+import { FULL_TURN } from '../../features/expression';
+import type { ListedField } from '../../features/feature-module';
+import {
+  DEFAULT_CIRCULAR_COUNT,
+  DEFAULT_LINEAR_COUNT,
+  DEFAULT_LINEAR_SPACING,
+  MIN_INSTANCES,
+  sameInstance,
+} from '../../features/pattern-instances';
+import type { InstanceMark } from './painter';
+import { centerAt, centerUnder, imageSources, lineUnder, type PickedCenter } from './picks';
+import type { Seen, SketchLookup } from './sketch-model';
+import type { ToolInput } from './tools';
+
+/** The two kinds of patterns, each with a tool of its own: along one or two directions, or about a point. */
+export type PatternKind = 'linear' | 'circular';
+
+/** The index of an instance, both numbers counted from 1. */
+type Index = Revived<InstanceIndex>;
+
+/** The most instances of a pattern, the seed and the skipped ones included, as the kernel takes them. */
+export const MAX_PATTERN_INSTANCES = 1000;
+
+/** The opening of a new step about a centre where the number of instances gives none: a quarter turn. */
+const DEFAULT_OPENING = FULL_TURN / 4;
+
+/** The step of a pattern that exists: a construction line or arc of the sketch. */
+export interface KeptStep {
+  /**
+   * The dimension of its length or its opening with its value, which the page changes; none where the user removed it,
+   * or where it follows an expression, which is changed at the dimension.
+   */
+  readonly dimension: { readonly name: NameId; readonly value: number } | null;
+}
+
+/** The step of a direction or of a turn. */
+export interface StepDraft {
+  /** The other way than its line runs, or clockwise; only of a new step. */
+  readonly reverse: boolean;
+  /** Its length in mm, or its opening in radians. */
+  readonly size: number;
+  /** Whether it leads from one instance to the next, or from the first to the last. */
+  readonly spacing: SketchSpacing;
+}
+
+/** A direction of a linear pattern. */
+export interface DirectionDraft extends StepDraft {
+  /**
+   * The line a new step is parallel to, as found on its turn; none for the step there is, or for a horizontal one in
+   * the first and a vertical one in the second direction.
+   */
+  readonly along: Seen | null;
+  /** The step there is, which stays while no line is picked; none in a new direction. */
+  readonly kept: KeptStep | null;
+  readonly count: number;
+}
+
+/** The step of a circular pattern that is no full turn. */
+export interface TurnDraft extends StepDraft {
+  /** The step there is, which stays while its centre does; none for a new one. */
+  readonly kept: (KeptStep & { readonly center: NameId }) | null;
+}
+
+/** Where the instances lie. */
+export type PatternLayoutDraft =
+  | { readonly kind: 'linear'; readonly first: DirectionDraft; readonly second: DirectionDraft | null }
+  | {
+      readonly kind: 'circular';
+      /** The centre; none after it was taken out, until another is picked. */
+      readonly center: PickedCenter | null;
+      /** Whether the centre is the origin a new pattern starts with, which only stands there until one is picked. */
+      readonly proposed: boolean;
+      readonly count: number;
+      /** The step; none where the pattern divides the full turn. */
+      readonly turn: TurnDraft | null;
+    };
+
+/** A circular layout of a pattern. */
+export type CircularDraft = Extract<PatternLayoutDraft, { readonly kind: 'circular' }>;
+
+/** A pattern of the open sketch as its page holds it. */
+export interface PatternDraft {
+  /** The pattern that is changed; none for a new one. */
+  readonly pattern: NameId | null;
+  /** The entities to repeat. */
+  readonly seeds: readonly NameId[];
+  readonly layout: PatternLayoutDraft;
+  /** The instances to leave out, in the order they were skipped. */
+  readonly skipped: readonly Index[];
+  /**
+   * Whether the user changed it since it was read from the sketch: only then has a pattern that exists something to do.
+   */
+  readonly changed: boolean;
+}
+
+/** The draft with some of it changed by the user. */
+export function changedPattern(draft: PatternDraft, change: Partial<PatternDraft>): PatternDraft {
+  return { ...draft, ...change, changed: true };
+}
+
+/** A new direction, horizontal as the first and vertical as the second. */
+const NEW_DIRECTION: DirectionDraft = {
+  along: null,
+  kept: null,
+  reverse: false,
+  size: DEFAULT_LINEAR_SPACING,
+  spacing: 'step',
+  count: DEFAULT_LINEAR_COUNT,
+};
+
+/**
+ * A new pattern of the entities `seeds`: along one horizontal direction, or on a full turn about the origin of the
+ * sketch.
+ *
+ * # Preconditions
+ * None.
+ */
+export function newPattern(kind: PatternKind, seeds: readonly NameId[], lookup: SketchLookup): PatternDraft {
+  const layout: PatternLayoutDraft =
+    kind === 'linear'
+      ? { kind, first: NEW_DIRECTION, second: null }
+      : { kind, center: centerAt(lookup.origin), proposed: true, count: DEFAULT_CIRCULAR_COUNT, turn: null };
+  return { pattern: null, seeds, layout, skipped: [], changed: false };
+}
+
+/** The step of a direction or of a turn as the sketch reports it. */
+type StepView = Extract<Revived<SketchPatternView>['layout'], { readonly type: 'linear' }>['first']['step'];
+
+/** What the page holds of the step there is: `size` where the sketch gives it no dimension. */
+function keptStep({ dimension, spacing }: StepView, lookup: SketchLookup, size: number): StepDraft & KeptStep {
+  const view = dimension === null ? null : (lookup.constraint(dimension)?.dimension ?? null);
+  return {
+    reverse: false,
+    size: view?.value ?? size,
+    spacing,
+    dimension:
+      dimension === null || view === null || view.expression !== null ? null : { name: dimension, value: view.value },
+  };
+}
+
+/**
+ * The pattern `view` of the sketch as its page shows it, unchanged.
+ *
+ * # Preconditions
+ * `lookup` is that of the sketch that holds the pattern.
+ */
+export function existingPattern(view: Revived<SketchPatternView>, lookup: SketchLookup): PatternDraft {
+  const { layout } = view;
+  const direction = ({ step, count }: { readonly step: StepView; readonly count: number }): DirectionDraft => {
+    const { dimension, ...held } = keptStep(step, lookup, DEFAULT_LINEAR_SPACING);
+    return { ...held, along: null, kept: { dimension }, count };
+  };
+  const turn = (step: StepView, center: NameId): TurnDraft => {
+    const { dimension, ...held } = keptStep(step, lookup, DEFAULT_OPENING);
+    return { ...held, kept: { dimension, center } };
+  };
+  return {
+    pattern: view.name,
+    seeds: view.seeds,
+    layout:
+      layout.type === 'linear'
+        ? { kind: 'linear', first: direction(layout.first), second: layout.second && direction(layout.second) }
+        : {
+            kind: 'circular',
+            center: centerAt(layout.center),
+            proposed: false,
+            count: layout.count,
+            turn: layout.turn && turn(layout.turn, layout.center),
+          },
+    skipped: view.skipped,
+    changed: false,
+  };
+}
+
+/** The step there is that a direction keeps: while no other direction is picked. */
+export function keptByDirection({ kept, along }: DirectionDraft): KeptStep | null {
+  return along === null ? kept : null;
+}
+
+/** The step there is that a circular pattern keeps: while its centre stays. */
+export function keptByTurn({ center, turn }: CircularDraft): KeptStep | null {
+  return turn?.kept && turn.kept.center === center?.shown ? turn.kept : null;
+}
+
+/** The step with the other spacing, so long that the instances stay where they are: of `count` of them. */
+export function withSpacing<S extends StepDraft>(step: S, spacing: SketchSpacing, count: number): S {
+  // A single instance has no step to the next: the number stays as it is.
+  const steps = Math.max(count - 1, 1);
+  if (spacing === step.spacing) {
+    return step;
+  }
+  return { ...step, spacing, size: spacing === 'whole' ? step.size * steps : step.size / steps };
+}
+
+/** How a circular pattern spreads: over the full turn, by the angle from one instance to the next, or over an angle. */
+export type TurnKind = 'full' | SketchSpacing;
+
+/** How a circular layout spreads. */
+export function turnKind({ turn }: CircularDraft): TurnKind {
+  return turn?.spacing ?? 'full';
+}
+
+/**
+ * The circular layout spread the other way, its instances where they are: a full turn becomes the angle between its
+ * instances, or the angle from its first to its last.
+ */
+export function withTurnKind(layout: CircularDraft, kind: TurnKind): CircularDraft {
+  if (kind === 'full') {
+    return { ...layout, turn: null };
+  }
+  const { count, turn } = layout;
+  const between: TurnDraft = {
+    kept: null,
+    reverse: false,
+    size: count > MIN_INSTANCES ? FULL_TURN / count : DEFAULT_OPENING,
+    spacing: 'step',
+  };
+  return { ...layout, turn: withSpacing(turn ?? between, kind, count) };
+}
+
+/** The operation that gives the dimension of a step there is its number on the page, where the user changed it. */
+function sizeOps(kept: KeptStep | null, { size }: StepDraft): readonly Op[] {
+  const dimension = kept?.dimension ?? null;
+  return dimension === null || dimension.value === size
+    ? []
+    : [{ type: 'setValue', constraint: named(dimension.name), value: size }];
+}
+
+/** A direction as an operation takes it. */
+function directionSpec(direction: DirectionDraft): Revived<SketchDirectionSpec> {
+  const { along, reverse, size, spacing, count } = direction;
+  return {
+    step: keptByDirection(direction)
+      ? { type: 'kept' }
+      : { type: 'new', along: along && turned(named(along.name), along.turn), reverse, distance: size },
+    spacing,
+    count,
+  };
+}
+
+/** The operations that give the dimensions of the steps that a layout keeps their numbers on the page. */
+function sizesOps(layout: PatternLayoutDraft): readonly Op[] {
+  if (layout.kind === 'circular') {
+    return layout.turn ? sizeOps(keptByTurn(layout), layout.turn) : [];
+  }
+  const { first, second } = layout;
+  return [first, ...(second ? [second] : [])].flatMap((direction) => sizeOps(keptByDirection(direction), direction));
+}
+
+/** The layout as an operation takes it; none while it lacks a centre. */
+function layoutSpec(layout: PatternLayoutDraft): Revived<SketchPatternSpec> | null {
+  if (layout.kind === 'linear') {
+    const { first, second } = layout;
+    return { type: 'linear', first: directionSpec(first), second: second && directionSpec(second) };
+  }
+  const { center, count, turn } = layout;
+  if (center === null) {
+    return null;
+  }
+  return {
+    type: 'circular',
+    center: center.ref,
+    count,
+    turn: turn && {
+      step: keptByTurn(layout) ? { type: 'kept' } : { type: 'new', reverse: turn.reverse, angle: turn.size },
+      spacing: turn.spacing,
+    },
+  };
+}
+
+/**
+ * The operations that make the pattern as the page holds it, one step of the history: a new one, or the one there is
+ * changed, with the numbers of the dimensions of its steps. None while it lacks something: an entity or a centre.
+ *
+ * # Preconditions
+ * None; the kernel checks the numbers.
+ */
+export function patternOps(draft: PatternDraft): readonly Op[] | null {
+  const layout = layoutSpec(draft.layout);
+  if (layout === null || draft.seeds.length === 0) {
+    return null;
+  }
+  const what = {
+    seeds: draft.seeds.map((name) => named(name)),
+    layout,
+    skipped: draft.skipped.map(({ first, second }) => ({ first, second })),
+  };
+  return draft.pattern === null
+    ? [{ type: 'addPattern', ...what }]
+    : [{ type: 'setPattern', pattern: named(draft.pattern), ...what }, ...sizesOps(draft.layout)];
+}
+
+/**
+ * The draft after the history of the sketch changed under its page, e.g. by an undo: a new pattern without what the
+ * sketch no longer holds, and a pattern that exists as the sketch has it now; none if that is gone.
+ *
+ * # Cost
+ * O(entities picked), and that of `existingPattern`.
+ */
+export function revisedPattern(draft: PatternDraft, lookup: SketchLookup): PatternDraft | null {
+  if (draft.pattern !== null) {
+    const view = lookup.sketch.patterns.find(({ name }) => name === draft.pattern);
+    return view ? existingPattern(view, lookup) : null;
+  }
+  const there = (name: NameId) =>
+    lookup.entity(name) !== null || lookup.point(name) !== null || lookup.outside(name) !== null;
+  const held = (direction: DirectionDraft): DirectionDraft =>
+    direction.along && !there(direction.along.name) ? { ...direction, along: null } : direction;
+  const { layout } = draft;
+  return {
+    ...draft,
+    seeds: draft.seeds.filter(there),
+    layout:
+      layout.kind === 'linear'
+        ? { ...layout, first: held(layout.first), second: layout.second && held(layout.second) }
+        : { ...layout, center: layout.center && there(layout.center.shown) ? layout.center : null },
+  };
+}
+
+/** Everything the user picked for the pattern, to emphasize in the view. */
+export function patternPicks({ seeds, layout }: PatternDraft): readonly NameId[] {
+  const others =
+    layout.kind === 'linear' ? [layout.first.along?.name, layout.second?.along?.name] : [layout.center?.shown];
+  return [...seeds, ...others.filter((name) => name !== undefined)];
+}
+
+/**
+ * The pattern of the page as the sketch shown has it: the one that is changed, or the new one of the preview; none
+ * without a preview of it.
+ *
+ * # Cost
+ * O(patterns · objects the preview adds).
+ */
+export function shownPattern(
+  { pattern }: PatternDraft,
+  sketch: Pick<Revived<SketchView>, 'patterns' | 'previewed'>,
+): Revived<SketchPatternView> | null {
+  return (
+    sketch.patterns.find(({ name }) => (pattern === null ? sketch.previewed.includes(name) : name === pattern)) ?? null
+  );
+}
+
+/**
+ * The markers of the instances of the pattern of the page as the sketch shown has it (see `shownPattern`), the one of
+ * the instance `pointed` as that under the pointer.
+ *
+ * # Cost
+ * O(instances · skipped ones), and that of `shownPattern`.
+ */
+export function instanceMarks(
+  draft: PatternDraft,
+  sketch: Pick<Revived<SketchView>, 'patterns' | 'previewed'>,
+  pointed: Index | null,
+): readonly InstanceMark[] {
+  return (shownPattern(draft, sketch)?.instances ?? []).map(({ index, position }) => ({
+    index,
+    position,
+    skipped: draft.skipped.some((other) => sameInstance(other, index)),
+    pointed: pointed !== null && sameInstance(pointed, index),
+  }));
+}
+
+/**
+ * The entities that are the steps of a pattern: a construction line per direction, or the construction arc of its turn.
+ */
+function stepsOf({ layout }: Revived<SketchPatternView>): readonly NameId[] {
+  const steps = layout.type === 'linear' ? [layout.first.step, layout.second?.step] : [layout.turn];
+  return steps.flatMap((step) => (step ? [step.entity] : []));
+}
+
+/**
+ * The pattern an entity is an instance of, or a step of; none for one it repeats, which is drawn by the user, and for
+ * one of no pattern.
+ *
+ * # Cost
+ * O(patterns).
+ */
+export function patternMadeOf(entity: NameId, lookup: SketchLookup): NameId | null {
+  return (
+    lookup.entity(entity)?.instance?.pattern ??
+    lookup.sketch.patterns.find((pattern) => stepsOf(pattern).includes(entity))?.name ??
+    null
+  );
+}
+
+/**
+ * The patterns the selected objects belong to: as one of its entities, its step, an object of an instance, or the
+ * pattern itself.
+ *
+ * # Cost
+ * O(points + entities + entities repeated).
+ */
+export function patternsOf(
+  selection: readonly NameId[],
+  sketch: Revived<SketchView>,
+): readonly Revived<SketchPatternView>[] {
+  const selected = new Set(selection);
+  const repeating = new Set(
+    [...sketch.entities, ...sketch.points].flatMap(({ name, instance }) =>
+      instance !== null && selected.has(name) ? [instance.pattern] : [],
+    ),
+  );
+  return sketch.patterns.filter(
+    (pattern) =>
+      selected.has(pattern.name) ||
+      repeating.has(pattern.name) ||
+      [...pattern.seeds, ...stepsOf(pattern)].some((entity) => selected.has(entity)),
+  );
+}
+
+/** A field of the page that takes what is clicked in the view. */
+export interface PatternField extends ListedField<PatternDraft> {
+  /**
+   * The draft with what lies under the pointer picked, or taken out if the field holds it; none if it takes none of it.
+   */
+  pick(draft: PatternDraft, input: ToolInput, lookup: SketchLookup): PatternDraft | null;
+}
+
+/** The field of the entities to repeat. */
+const SEEDS: PatternField = {
+  id: 'patternSeeds',
+  label: 'sketch.pattern.entities',
+  hint: 'sketch.pattern.entitiesHint',
+  items: ({ seeds }) => seeds.map((name) => ({ kind: 'name', name })),
+  remove: (draft, item) =>
+    item.kind === 'name' ? changedPattern(draft, { seeds: draft.seeds.filter((name) => name !== item.name) }) : draft,
+  pick(draft, { hit }, lookup) {
+    const [picked] = imageSources(hit?.kind === 'curve' || hit?.kind === 'point' ? [hit.name] : [], lookup);
+    if (picked === undefined) {
+      return null;
+    }
+    const without = draft.seeds.filter((name) => name !== picked);
+    return changedPattern(draft, { seeds: without.length < draft.seeds.length ? without : [...draft.seeds, picked] });
+  },
+};
+
+/** A direction of a linear pattern: the first, or the second while there is one. */
+export type PatternSlot = 'first' | 'second';
+
+/** The direction in a slot of a pattern; none for the second while there is none, and in a circular pattern. */
+export function directionIn({ layout }: PatternDraft, slot: PatternSlot): DirectionDraft | null {
+  return layout.kind === 'linear' ? layout[slot] : null;
+}
+
+/** The draft with the direction in `slot` changed; the draft itself where there is none. */
+export function withDirection(draft: PatternDraft, slot: PatternSlot, change: Partial<DirectionDraft>): PatternDraft {
+  const { layout } = draft;
+  const direction = directionIn(draft, slot);
+  return layout.kind === 'linear' && direction
+    ? changedPattern(draft, { layout: { ...layout, [slot]: { ...direction, ...change } } })
+    : draft;
+}
+
+/** The draft with a second direction or without one; a new one is vertical. */
+export function withSecond(draft: PatternDraft, on: boolean): PatternDraft {
+  const { layout } = draft;
+  return layout.kind === 'linear'
+    ? changedPattern(draft, { layout: { ...layout, second: on ? NEW_DIRECTION : null } })
+    : draft;
+}
+
+/** The draft with its circular layout changed; the draft itself where it is linear. */
+export function withCircular(draft: PatternDraft, change: (layout: CircularDraft) => CircularDraft): PatternDraft {
+  return draft.layout.kind === 'circular' ? changedPattern(draft, { layout: change(draft.layout) }) : draft;
+}
+
+/** The field of the line the direction in `slot` runs along; `kept` for the hint of a direction that has a step. */
+function directionField(slot: PatternSlot, kept: boolean): PatternField {
+  return {
+    id: slot === 'first' ? 'patternFirst' : 'patternSecond',
+    label: 'pattern.direction',
+    hint: kept ? 'sketch.pattern.directionHint.kept' : `sketch.pattern.directionHint.${slot}`,
+    items(draft) {
+      const along = directionIn(draft, slot)?.along;
+      return along ? [{ kind: 'name', name: along.name }] : [];
+    },
+    remove: (draft) => withDirection(draft, slot, { along: null }),
+    pick(draft, { hit }, lookup) {
+      const line = lineUnder(hit, lookup);
+      if (line === null) {
+        return null;
+      }
+      const before = directionIn(draft, slot)?.along;
+      const again = before?.name === line.name && before.turn === line.turn;
+      return withDirection(draft, slot, { along: again ? null : line });
+    },
+  };
+}
+
+/** The field of the centre of a circular pattern, which a pick replaces. */
+const CENTER: PatternField = {
+  id: 'patternCenter',
+  label: 'sketch.pattern.center',
+  hint: 'sketch.pattern.centerHint',
+  items: ({ layout }) =>
+    layout.kind === 'circular' && layout.center ? [{ kind: 'name', name: layout.center.shown }] : [],
+  vacant: ({ layout }) => layout.kind === 'circular' && (layout.proposed || layout.center === null),
+  remove: (draft) => withCircular(draft, (layout) => ({ ...layout, center: null })),
+  pick(draft, input, lookup) {
+    const center = centerUnder(input, lookup);
+    return center && withCircular(draft, (layout) => ({ ...layout, center, proposed: false }));
+  },
+};
+
+/** The fields of the page that take picks. */
+export interface PatternFields {
+  readonly seeds: PatternField;
+  /** That of the first direction; none in a circular pattern. */
+  readonly first: PatternField | null;
+  /** That of the second direction; none while there is none. */
+  readonly second: PatternField | null;
+  /** That of the centre; none in a linear pattern. */
+  readonly center: PatternField | null;
+}
+
+/** The fields of the page of a pattern as it is now. */
+export function patternFields({ layout }: PatternDraft): PatternFields {
+  return layout.kind === 'linear'
+    ? {
+        seeds: SEEDS,
+        first: directionField('first', layout.first.kept !== null),
+        second: layout.second && directionField('second', layout.second.kept !== null),
+        center: null,
+      }
+    : { seeds: SEEDS, first: null, second: null, center: CENTER };
+}
+
+/** The field with the id `id`, if the page has it now. */
+export function patternField(draft: PatternDraft, id: string | null): PatternField | null {
+  const { seeds, first, second, center } = patternFields(draft);
+  return [seeds, first, second, center].find((field) => field?.id === id) ?? null;
+}
+
+/**
+ * The field that takes the picks when the page of a new pattern opens: the entities while there are none, then what
+ * says where the instances go.
+ */
+export function firstField(draft: PatternDraft): string {
+  const { seeds, first, center } = patternFields(draft);
+  return (draft.seeds.length === 0 ? null : (first ?? center))?.id ?? seeds.id;
+}

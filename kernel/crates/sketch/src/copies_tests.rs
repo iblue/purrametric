@@ -463,7 +463,18 @@ fn on_faces_that_no_longer_go_around_the_copies_are_lost() {
         )
         .collect();
     lost.sort();
-    assert_eq!(laid.solve().map(|_| ()), Err(SketchError::Lost(lost)));
+    assert_eq!(laid.solve().map(|_| ()), Err(SketchError::Lost(lost.clone())));
+    // Cutting an end off that has a relation asks the system what the relation says, which is refused the same way.
+    let mut cut = crate::test_support::line_edits(0, 0.0, -5.0, 4.0, -5.0);
+    cut.extend(crate::test_support::line_edits(3, 2.0, -6.0, 2.0, -4.0));
+    cut.push(crate::test_support::condition(GeometricConstraint::Fix {
+        point: created(1),
+    }));
+    cut.push(SketchEdit::Trim {
+        entity: created(2),
+        pick: Vec3::new(3.5, -5.0, 0.0),
+    });
+    assert_eq!(laid.edit(&cut).map(|_| ()), Err(SketchError::Lost(lost)));
     // Without the relation that names the copy, the copies go and the sketch solves.
     let tangent = laid
         .constraints()
@@ -840,6 +851,55 @@ fn trimming_at_the_copy_of_a_line_keeps_the_end_on_that_copy() {
     let (copies_of_points, copies_of_entities) = copies(&trimmed);
     assert_eq!(copies_of_entities, [TurnCopy { of: first, turn: 1 }]);
     assert!(copies_of_points.iter().all(|c| c.turn == 1));
+}
+
+#[test]
+fn a_relation_of_the_copy_of_a_trimmed_end_goes_or_passes_as_one_of_the_end() {
+    // A line along the circumference, another across it, and a point beside: its height is that of the copy of the
+    // end one turn on, or it is as far from that copy as it is now.
+    let lines = [
+        (Vec2::new(1.0, 0.0), Vec2::new(2.0, 0.0)),
+        (Vec2::new(1.5, -1.0), Vec2::new(1.5, 1.0)),
+    ];
+    let (sketch, names) = lines_on_mantle(&lines);
+    let end_of = |s: &Sketch, line: EntityId| s.entity(line).geometry.line().end;
+    let line = sketch.entity_id(&names[0]).expect("the line");
+    let end = sketch.point(end_of(&sketch, line)).name.clone();
+    let copy = on_turn(named(&end), 1);
+    let beside = SketchRef::Created { edit: 0, index: 0 };
+    let height = GeometricConstraint::HorizontalPoints {
+        a: copy.clone(),
+        b: beside.clone(),
+    };
+    let distance = ValueConstraint::PointPointDistance {
+        a: copy,
+        b: beside,
+        value: TAU - 1.0,
+    };
+    for (relation, passes) in [
+        (Constraint::Geometric(height), true),
+        (Constraint::Value(distance), false),
+    ] {
+        let (related, _) = sketch
+            .edit(&[
+                SketchEdit::AddPoint {
+                    position: Vec3::new(3.0, 0.0, 0.0),
+                },
+                crate::test_support::condition(GeometricConstraint::HorizontalLine { line: named(&names[0]) }),
+                SketchEdit::AddConstraint { constraint: relation },
+            ])
+            .expect("the relation holds as drawn");
+        let trimmed = related.trim(&names[0], Vec3::new(1.9, 0.0, 0.0)).expect("trims");
+        assert!(trimmed.point_id(&end).is_err(), "the end is gone");
+        let piece = trimmed
+            .own_entities()
+            .find(|(_, e)| e.name != names[1])
+            .map(|(id, _)| id)
+            .expect("the piece");
+        let of = end_of(&trimmed, piece);
+        let expected: &[TurnCopy<SketchPointId>] = if passes { &[TurnCopy { of, turn: 1 }] } else { &[] };
+        assert_eq!(copies(&trimmed).0, expected);
+    }
 }
 
 /// A Surface Sketch on the fan about (0, 5) that turns by 1.4π, wider than half a revolution, with a line b through

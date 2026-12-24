@@ -410,6 +410,10 @@ export const en = {
   'tip.tool.bridge':
     'Join the ends of two curves by a spline that continues both with a chosen continuity and tension.',
   'tip.tool.mirror': 'Mirror the selected entities at a line. The images follow their originals.',
+  'tip.tool.linearPattern':
+    'Repeat the selected entities along one or two directions. The spacing stays as a dimension, the number can be changed.',
+  'tip.tool.circularPattern':
+    'Repeat the selected entities about a point, over the full turn or by an angle. The number can be changed.',
   'tip.constraint.horizontal': 'Make lines horizontal, or points level.',
   'tip.constraint.vertical': 'Make lines vertical, or points one above the other.',
   'tip.constraint.depth': 'Make lines run along z, or points one behind the other along z (3D sketch).',
@@ -460,6 +464,8 @@ export const en = {
   'tool.chamfer': 'Sketch Chamfer',
   'tool.bridge': 'Bridge',
   'tool.mirror': 'Mirror entities',
+  'tool.linearPattern': 'Linear Sketch Pattern',
+  'tool.circularPattern': 'Circular Sketch Pattern',
 
   'constraint.horizontal': 'Horizontal',
   'constraint.vertical': 'Vertical',
@@ -618,6 +624,20 @@ export const en = {
   'sketch.mirrorPicks.line': 'Click the line to mirror at.',
   'sketch.mirrorPick.line': 'Pick the mirror line',
   'sketch.mirrorPick.sources': 'Change the entities',
+  'sketch.pattern.entities': 'Entities',
+  'sketch.pattern.entitiesHint': 'Click the entities to repeat; a second click takes one out.',
+  'sketch.pattern.directionHint.first': 'Horizontal, or click a line or a straight edge.',
+  'sketch.pattern.directionHint.second': 'Vertical, or click a line or a straight edge.',
+  'sketch.pattern.directionHint.kept': 'That of its construction line, or click another line or a straight edge.',
+  'sketch.pattern.center': 'Centre',
+  'sketch.pattern.centerHint': 'Click a point, or a circle or an arc for its centre.',
+  'sketch.pattern.spacing.step': 'To the next',
+  'sketch.pattern.spacing.whole': 'To the last',
+  'sketch.pattern.fullTurn': 'Full turn',
+  'sketch.pattern.distance': 'Distance',
+  'sketch.pattern.angle': 'Angle',
+  'sketch.pattern.sizeAtStep':
+    'The construction geometry of the pattern in the sketch sets the spacing. Change it there.',
   'sketch.textString': 'Text',
   'sketch.textFont': 'Font',
   'sketch.textHeight': 'Height',
@@ -640,6 +660,9 @@ export const en = {
   'sketch.derivations': 'Derived geometry',
   'sketch.offsetDistance': 'distance {distance} mm',
   'sketch.editOffset': 'Change the distance',
+  'sketch.patterns': 'Patterns',
+  'sketch.editPattern': 'Edit the pattern',
+  'sketch.removePattern': 'Delete the pattern with its instances',
   'sketch.constraints': 'Constraints of the selection',
   'sketch.constraintNamed': '{kind} {name}',
   'sketch.newConstraint': 'the new constraint',
@@ -1452,6 +1475,10 @@ export const en = {
     'Click where the bridge leaves a curve, at its end or along it, then where it meets another curve. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
   'hint.tool.mirror':
     'Select entities, press Enter, then click a line of the sketch or of the model. Images and originals follow each other.',
+  'hint.tool.linearPattern':
+    'Click what the active box takes. Click the marker of an instance to skip it or to bring it back, then press Enter.',
+  'hint.tool.circularPattern':
+    'Click what the active box takes. Click the marker of an instance to skip it or to bring it back, then press Enter.',
 
   'status.coordinates': 'X {x}   Y {y}',
   'status.coordinatesInSpace': 'X {x}   Y {y}   Z {z}',
@@ -2001,10 +2028,6 @@ export const en = {
   'error.Parameter.ControlsCoincide': 'Two control points of a set of the fillet lie at the same place.',
   'error.Parameter.LengthNegative': 'The radius at a control point must not be below 0 (it is {n0} mm).',
   'error.Reference.Ambiguous': 'The chosen object cannot be found again reliably. Choose another one.',
-  'error.Parameter.ChamferOpeningVaries':
-    'The angle between the faces changes along {o0}, so one angle gives no even chamfer. Use two offsets or equal offsets.',
-  'error.Parameter.ChamferAngleMissesSupport':
-    'At the opening of {o0} a chord at this angle does not run between the faces. Choose another angle.',
   'error.Parameter.ChamferAngleOutOfRange': 'The angle of the chamfer must lie between 0° and 90°.',
   'error.Parameter.HoleMeasureNotPositive.Diameter': 'The diameter of the hole must be greater than 0 (it is {n0} mm).',
   'error.Parameter.HoleMeasureNotPositive.Depth': 'The depth of the hole must be greater than 0 (it is {n0} mm).',
@@ -2221,6 +2244,8 @@ export const en = {
     'The length of {o0} cannot be measured, so the radius cannot vary along it.',
   'error.Operation.Blend.CannotRunOut':
     'The chamfer cannot run out along {o0}: the faces become tangent there and it would have no depth.',
+  'error.Operation.Blend.AngleMisses':
+    'The faces at {o0} turn by no more than the angle of the chamfer, so its cut meets only one of them. Choose a smaller angle.',
   'error.Operation.Blend.TooSmall': 'The round or chamfer along {o0} becomes smaller than the minimum size.',
   'error.Operation.Blend.ChainConflict': 'Two chains meet at {o0} with different cross sections.',
   'error.Operation.Blend.Consumed':
@@ -2507,7 +2532,16 @@ export const en = {
   'error.Sketch.NoImage':
     '{o0} has no mirror image: a text would run backwards, and a fixed curve is not defined by points of the sketch. Take it out of the selection.',
   'error.Sketch.SourceOutside':
-    '{o0} does not belong to the sketch. Take it into the sketch with Convert entities first, then mirror it.',
+    '{o0} does not belong to the sketch. Take it into the sketch with Convert entities first.',
+  'error.Sketch.AlreadyMirrored': 'What is selected is mirrored at {o0} already.',
+  'error.Sketch.NotRepeatable':
+    '{o0} cannot be repeated: a curve taken from the model as it is, is not defined by points of the sketch. Take it out of the selection.',
+  'error.Sketch.InstanceCount': 'A pattern has from 1 to {n1} instances ({n0} asked for).',
+  'error.Sketch.SkipSeed': 'What a pattern repeats cannot be skipped, only its instances.',
+  'error.Sketch.PatternOfItself':
+    '{o0} belongs to the pattern itself or depends on it, so the pattern cannot follow it. Choose something else.',
+  'error.Sketch.FollowsSeed': '{o0} is an instance of a pattern and follows its original. Change the original.',
+  'error.Sketch.StepOfPattern': '{o0} sets the spacing of a pattern and cannot be cut.',
   'error.Sketch.NotOnFaces': '{o0} does not lie on the faces of the sketch. Convert only what lies on them.',
   'error.Sketch.OverlapsItself':
     '{o0} lies over itself on the faces: it runs around them and on along its own start. Make it shorter than once around.',

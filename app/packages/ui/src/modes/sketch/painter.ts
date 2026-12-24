@@ -5,6 +5,7 @@
 // snapping use.
 import type {
   FrameView,
+  InstanceIndex,
   LaidFacesView,
   NameId,
   Revived,
@@ -25,6 +26,7 @@ import {
 } from '@purrametric/viewer/api';
 import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
+import { MARK_COLOR, MARK_HOVER_COLOR, paintKnob, paintRing } from '../knob';
 import { BADGE_SIZE, constraintSymbol, drawBadge, inferenceSymbol } from './badges';
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
 import { onTurn, turnsShown } from './flat';
@@ -45,6 +47,7 @@ import type {
   ScreenCurve,
   ScreenIndex,
   ScreenLabel,
+  ScreenMarker,
   ScreenMidpoint,
   ScreenOrigin,
   ScreenSketchPoint,
@@ -142,6 +145,16 @@ export interface WorkPlaneMark {
 /** The side of the square that shows the work plane at the pointer, in CSS pixels: about a badge and a half. */
 export const WORK_PLANE_MARK_PX = 24;
 
+/** The marker of an instance of the pattern whose page is open: a knob, or a ring where the instance is skipped. */
+export interface InstanceMark {
+  readonly index: Revived<InstanceIndex>;
+  /** Where it stands, in the sketch's coordinates. */
+  readonly position: SketchPosition;
+  readonly skipped: boolean;
+  /** Whether the pointer is on it. */
+  readonly pointed: boolean;
+}
+
 /** What to draw. */
 export interface SketchPaint {
   readonly sketch: Revived<SketchView>;
@@ -153,6 +166,8 @@ export interface SketchPaint {
    */
   readonly hover: NameId | null;
   readonly preview: ToolPreview;
+  /** The markers of the instances of the pattern whose page is open; none without one. */
+  readonly markers: readonly InstanceMark[];
   readonly labels: SketchLabels;
   /**
    * Whether the sketch's origin is drawn (its x and y axes from (0, 0), in the colours of hover and selection when
@@ -410,6 +425,14 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     }
   }
   drawPreview(context, paint.preview, projection);
+  const markers: ScreenMarker[] = [];
+  for (const { index, position, skipped, pointed } of paint.markers) {
+    const screen = projection.point(position);
+    if (screen) {
+      (skipped ? paintRing : paintKnob)(context, screen, pointed ? MARK_HOVER_COLOR : MARK_COLOR);
+      markers.push({ index, screen });
+    }
+  }
   if (paint.workPlane) {
     drawWorkPlane(context, paint.workPlane, paint.labels, project, overlay.pixel);
   }
@@ -445,6 +468,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     midpoints: mainTurnFirst(midpoints),
     snapPoints: mainTurnFirst(snapPoints),
     labels,
+    markers,
     origin: originMark,
   };
 }

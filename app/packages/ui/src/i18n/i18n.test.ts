@@ -245,7 +245,23 @@ describe('the codes of the mirror of a sketch', () => {
     for (const locale of LOCALES) {
       const dictionary = DICTIONARIES[locale];
       expect(Object.hasOwn(dictionary, 'error.Sketch.NoImage')).toBe(true);
+      expect(Object.hasOwn(dictionary, 'error.Sketch.AlreadyMirrored')).toBe(true);
       expect(dictionary['error.Sketch.SourceOutside']).toContain(dictionary['command.convertEntities']);
+    }
+  });
+});
+
+describe('the codes of the patterns of a sketch', () => {
+  it('have a text in both languages', () => {
+    const codes = ['NotRepeatable', 'InstanceCount', 'SkipSeed', 'PatternOfItself', 'FollowsSeed', 'StepOfPattern'];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.Sketch.${code}`)]).toEqual([
+          locale,
+          code,
+          true,
+        ]);
+      }
     }
   });
 });
@@ -257,13 +273,12 @@ describe('the codes of a chamfer', () => {
       'Parameter.EdgeInTwoSets',
       'Parameter.NothingToBlend',
       'Parameter.ChamferAngleOutOfRange',
-      'Parameter.ChamferAngleMissesSupport',
-      'Parameter.ChamferOpeningVaries',
       'Operation.Blend.TooBig',
       'Operation.Blend.UnresolvedSection',
       'Operation.Blend.UnverifiedBoundary',
       'Operation.Blend.WrongMaterial',
       'Operation.Blend.CannotRunOut',
+      'Operation.Blend.AngleMisses',
       'Operation.Blend.Overflow',
       'Operation.Blend.Unsupported.Strip',
       'Operation.Blend.Unsupported.Vertex',

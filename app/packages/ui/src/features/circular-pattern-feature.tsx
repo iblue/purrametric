@@ -15,16 +15,14 @@ import {
   openPage,
   type SpecOf,
 } from './feature-module';
-import { type Axis, AxisRow, axisChoiceField, instanceMarkers, MIN_INSTANCES, SkipList } from './pattern';
+import { type Axis, AxisRow, axisChoiceField, instanceMarkers, SkipList } from './pattern';
+import { DEFAULT_CIRCULAR_COUNT, MIN_INSTANCES } from './pattern-instances';
 import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
 import { modifiedPlaceNumbers, NO_VARY, VaryRows } from './vary';
 
 type CircularSpec = SpecOf<'circularPattern'>;
 type Arm = Revived<CircularDirection>;
 type SpacingMode = Arm['spacing']['type'];
-
-/** The number of instances of a new pattern, the bodies themselves included: a quarter turn apart. */
-export const DEFAULT_CIRCULAR_COUNT = 4;
 
 /** The axis of a new pattern, and what the axis falls back to when its object is removed: Z, upright on Top. */
 const DEFAULT_AXIS: Axis = { type: 'base', axis: 'Z' };

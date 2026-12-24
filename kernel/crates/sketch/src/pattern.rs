@@ -1,0 +1,781 @@
+//! Patterns: entities of a sketch repeated along one or two directions, or about a point.
+//!
+//! **A pattern is its seeds, its step and its number** ([`SketchPattern`]). It is an object of the sketch and owns its
+//! instances: every instance that is not skipped has, per seed, one entity of the kind of the seed on the images of its
+//! points. The seed itself is the instance (1, 1). The instances are entities and points of the sketch like any other,
+//! to snap to, to dimension, to bound regions and to build on, and they keep their names whatever else changes
+//! ([`Sketch::instance_name`]).
+//!
+//! **The step is geometry the user sees:** a construction line from a point of the seed to where that point lies in the
+//! next instance (or in the last one), or a construction arc about the centre. What drives it are ordinary relations: a
+//! dimension of its length or its opening, and its direction. A circular pattern without a step divides the full turn.
+//!
+//! | Layout | Where the instance (i, j) has the point S |
+//! |---|---|
+//! | linear | S + (i − 1) · u₁ + (j − 1) · u₂, u = B − A for a step from A to B, or (B − A) / (n − 1) over the whole row |
+//! | circular | S turned about the centre by (i − 1) times the opening of the step, or its (n − 1)-th part |
+//! | circular, full turn | S turned about the centre by (i − 1) · 2π / n |
+//!
+//! **An instance follows; it costs nothing until something holds it.** A point of an instance that only instances use
+//! has no unknown: it is placed from the solved seed and step ([`Sketch::place_instances`]). One that something else
+//! names (a relation or a dimension, an entity of the user on it, a drag) enters the system of equations with its own
+//! unknowns, held at the motion of its original, so that it moves the seed and the step ([`Sketch::follower_points`]).
+//!
+//! **The image of an image is an image.** A point of a seed may itself be a point of an instance: the end Q of a tooth
+//! that lies where its start P lies in the next instance. Its image in the instance i is the image of P in the instance
+//! i + 1, and the teeth are one chain that shares its points; in a full turn the last one ends on P. A point of an
+//! instance is therefore known by its original and its steps from it ([`InstanceOf`]), which may lead one beyond the
+//! number. The end of a step that spans one instance is the image of its start, and no other point is made there.
+//!
+//! **Edits** go through the pattern (`pattern/rule.rs`): an edit of a seed reaches every instance, one that changes the
+//! extent of an instance makes an entity of the user in its place, and deleting an entity of an instance skips the
+//! instance. After every batch the instances are brought up to date (`pattern/settle.rs`).
+
+mod make;
+mod motion;
+mod restore;
+mod rule;
+mod settle;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
+
+use pm_naming::{Name, Token};
+use pm_numerics::{Vec2, Vec3, equal_exact, sin_cos};
+
+use crate::constraint::{Constraint, ValueConstraint};
+use crate::curve::beyond_resolution;
+use crate::entity::EntityGeometry;
+use crate::error::SketchError;
+use crate::id::{ConstraintId, EntityId, PatternId, SketchObject, SketchPointId};
+use crate::quantity::{angle_between, arc_counterclockwise, opening};
+use crate::sketch::Sketch;
+
+pub use make::{AngularStep, LinearStep, PatternAngle, PatternDirection, PatternSpec, StepSpec};
+pub(crate) use motion::InstanceMotion;
+use motion::StepShift;
+
+/// The most instances of one pattern, the seed and the skipped ones included. A regeneration, the regions and the
+/// picture grow with their number; a typing error of a few digits must not stop the application. A hundred by ten holes
+/// are more than any plate of a drawing has.
+pub const MAX_PATTERN_INSTANCES: u32 = 1000;
+
+/// The index of the seed along each direction: instances are counted from 1.
+const FIRST_INDEX: u32 = 1;
+
+/// What the length or the opening of a step spans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Spacing {
+    /// From one instance to the next.
+    Step,
+    /// From the first instance to the last: the whole row, divided equally.
+    Whole,
+}
+
+/// The steps from the seed of a pattern to an instance along its two directions, or from the original of a point to an
+/// image of it: (0, 0) for the seed. The index of an instance, which counts from 1, is one more in each direction.
+///
+/// # Cost
+/// 8 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Steps {
+    /// Along the first direction, or about the centre.
+    pub first: u32,
+    /// Along the second direction; 0 without one.
+    pub second: u32,
+}
+
+impl Steps {
+    /// The seed: no step.
+    pub const SEED: Steps = Steps { first: 0, second: 0 };
+
+    /// The steps to the instance with this index.
+    ///
+    /// # Preconditions
+    /// Both indices count from 1.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::Steps;
+    ///
+    /// assert_eq!(Steps::to((1, 1)), Steps::SEED);
+    /// assert_eq!(Steps::to((4, 2)).index(), (4, 2));
+    /// ```
+    pub fn to(index: (u32, u32)) -> Steps {
+        assert!(
+            index.0 >= FIRST_INDEX && index.1 >= FIRST_INDEX,
+            "the instances of a pattern are counted from 1, got {index:?}"
+        );
+        Steps {
+            first: index.0 - FIRST_INDEX,
+            second: index.1 - FIRST_INDEX,
+        }
+    }
+
+    /// The index of the instance these steps lead to, from 1 along each direction.
+    pub fn index(self) -> (u32, u32) {
+        (self.first + FIRST_INDEX, self.second + FIRST_INDEX)
+    }
+
+    /// Whether they lead nowhere, to the seed itself.
+    pub fn is_seed(self) -> bool {
+        self == Steps::SEED
+    }
+
+    /// Checks the numbers of a pattern along both directions and what it skips.
+    ///
+    /// # Errors
+    /// [`SketchError::InstanceCount`] for a number of 0 or more than [`MAX_PATTERN_INSTANCES`] instances in all;
+    /// [`SketchError::SkipSeed`] if the seed is to be skipped.
+    fn check((first, second): (u32, u32), skipped: &BTreeSet<Steps>) -> Result<(), SketchError> {
+        let count = u64::from(first) * u64::from(second);
+        if count == 0 || count > u64::from(MAX_PATTERN_INSTANCES) {
+            return Err(SketchError::InstanceCount {
+                count,
+                limit: MAX_PATTERN_INSTANCES,
+            });
+        }
+        if skipped.contains(&Steps::SEED) {
+            return Err(SketchError::SkipSeed);
+        }
+        Ok(())
+    }
+
+    /// These steps and then `more`: the motions of one pattern commute, and the image of an image is an image.
+    fn and(self, more: Steps) -> Steps {
+        Steps {
+            first: self.first + more.first,
+            second: self.second + more.second,
+        }
+    }
+}
+
+/// What a point or an entity of an instance repeats.
+///
+/// # Cost
+/// 16 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InstanceOf<T> {
+    /// The pattern the instance belongs to.
+    pub pattern: PatternId,
+    /// The original: a point or an entity that belongs to no instance of this pattern.
+    pub of: T,
+    /// The steps from the original: never none.
+    pub steps: Steps,
+}
+
+/// One direction of a linear pattern: its step, a construction line, and how many instances lie along it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LinearDirection<E> {
+    /// The line whose start and end are one step, or the whole row, apart.
+    pub step: E,
+    /// What the line spans.
+    pub spacing: Spacing,
+    /// The number of instances along the direction, the seed included: at least 1.
+    pub count: u32,
+}
+
+/// The step of a circular pattern that is no full turn: a construction arc about the centre.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AngularDirection<E> {
+    /// The arc whose start and end are one step, or the whole range, apart; the instances follow its sense.
+    pub step: E,
+    /// What the arc spans.
+    pub spacing: Spacing,
+}
+
+/// Where the instances of a pattern lie. `P` refers to a point and `E` to an entity, as in [`Constraint`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PatternLayout<P, E> {
+    /// Along one direction, or in a grid of two.
+    Linear {
+        /// The first direction.
+        first: LinearDirection<E>,
+        /// The second direction, if there is one.
+        second: Option<LinearDirection<E>>,
+    },
+    /// About a point.
+    Circular {
+        /// The point the instances lie about.
+        center: P,
+        /// The number of instances, the seed included: at least 1.
+        count: u32,
+        /// The step; none divides the full turn.
+        turn: Option<AngularDirection<E>>,
+    },
+}
+
+impl<P, E> PatternLayout<P, E> {
+    /// The number of instances along both directions, 1 along one that does not exist.
+    pub fn counts(&self) -> (u32, u32) {
+        match self {
+            PatternLayout::Linear { first, second } => (first.count, second.as_ref().map_or(FIRST_INDEX, |s| s.count)),
+            PatternLayout::Circular { count, .. } => (*count, FIRST_INDEX),
+        }
+    }
+
+    /// The steps, in the order of the directions.
+    pub fn steps(&self) -> impl Iterator<Item = &E> {
+        let (first, second) = match self {
+            PatternLayout::Linear { first, second } => (Some(&first.step), second.as_ref().map(|s| &s.step)),
+            PatternLayout::Circular { turn, .. } => (turn.as_ref().map(|t| &t.step), None),
+        };
+        first.into_iter().chain(second)
+    }
+
+    /// The kind of the pattern, which names it.
+    pub fn token(&self) -> Token {
+        match self {
+            PatternLayout::Linear { .. } => Token::LinearPattern,
+            PatternLayout::Circular { .. } => Token::CircularPattern,
+        }
+    }
+
+    /// The same layout with every point translated by `point` and every entity by `entity`.
+    pub fn map<Q, F>(&self, mut point: impl FnMut(&P) -> Q, mut entity: impl FnMut(&E) -> F) -> PatternLayout<Q, F> {
+        match self.try_map(|p| Ok::<Q, Infallible>(point(p)), |e| Ok::<F, Infallible>(entity(e))) {
+            Ok(mapped) => mapped,
+            Err(never) => match never {},
+        }
+    }
+
+    /// The same layout with every point translated by `point` and every entity by `entity`, or the first error.
+    ///
+    /// # Errors
+    /// Those of `point` and `entity`.
+    pub fn try_map<Q, F, X>(
+        &self,
+        mut point: impl FnMut(&P) -> Result<Q, X>,
+        mut entity: impl FnMut(&E) -> Result<F, X>,
+    ) -> Result<PatternLayout<Q, F>, X> {
+        let mut direction = |d: &LinearDirection<E>| {
+            Ok(LinearDirection {
+                step: entity(&d.step)?,
+                spacing: d.spacing,
+                count: d.count,
+            })
+        };
+        Ok(match self {
+            PatternLayout::Linear { first, second } => PatternLayout::Linear {
+                first: direction(first)?,
+                second: second.as_ref().map(direction).transpose()?,
+            },
+            PatternLayout::Circular { center, count, turn } => PatternLayout::Circular {
+                center: point(center)?,
+                count: *count,
+                turn: match turn {
+                    Some(t) => Some(AngularDirection {
+                        step: entity(&t.step)?,
+                        spacing: t.spacing,
+                    }),
+                    None => None,
+                },
+            },
+        })
+    }
+}
+
+/// A pattern of a sketch: which entities it repeats, where, and what it leaves out (see the module).
+///
+/// Invariants: there is at least one seed, each once; seeds, steps and centre exist, are no instances of this or a
+/// later pattern, and lie on none of its instances' points that follow from themselves; the steps are lines, or an arc
+/// about the centre; every number is at least 1 and there are at most [`MAX_PATTERN_INSTANCES`] instances; the seed is
+/// not skipped. Established by the edits that make and change a pattern and by the settling after every batch.
+///
+/// # Cost
+/// 104 bytes; on the heap 4 per seed, and in trees 8 per skipped instance and 12 per entity taken over.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SketchPattern {
+    /// Sketch 1 / LinearPattern 1, given when the pattern is made.
+    pub name: Name,
+    /// The entities it repeats, in the order given.
+    pub seeds: Vec<EntityId>,
+    /// Where the instances lie.
+    pub layout: PatternLayout<SketchPointId, EntityId>,
+    /// The instances that are not made. One beyond the number stays here and acts again when the number grows.
+    pub skipped: BTreeSet<Steps>,
+    /// The entities of instances that an edit made entities of the user, by their seeds: the pattern makes none there.
+    pub taken: BTreeSet<(EntityId, Steps)>,
+}
+
+impl SketchPattern {
+    /// Whether the pattern divides the full turn about its centre, so that the instance after the last is the seed.
+    pub fn is_full_turn(&self) -> bool {
+        matches!(self.layout, PatternLayout::Circular { turn: None, .. })
+    }
+
+    /// Every instance within the number but the seed, the skipped ones included, along the second direction for each
+    /// place along the first.
+    pub fn places(&self) -> impl Iterator<Item = Steps> + use<> {
+        let (first, second) = self.layout.counts();
+        (0..first)
+            .flat_map(move |i| (0..second).map(move |j| Steps { first: i, second: j }))
+            .filter(|steps| !steps.is_seed())
+    }
+
+    /// Every instance that is made, in the order of [`SketchPattern::places`].
+    pub(crate) fn made(&self) -> impl Iterator<Item = Steps> + '_ {
+        self.places().filter(|steps| !self.skipped.contains(steps))
+    }
+
+    /// The same place within one turn: in a full turn the steps beyond the last instance start at the seed again.
+    fn within_turn(&self, steps: Steps) -> Steps {
+        if self.is_full_turn() {
+            Steps {
+                first: steps.first % self.layout.counts().0,
+                second: steps.second,
+            }
+        } else {
+            steps
+        }
+    }
+}
+
+/// An instance of a pattern as the application shows it: its index, where it lies and whether it is left out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PatternPlace {
+    /// The index along both directions, from 1.
+    pub index: (u32, u32),
+    /// Where the anchor of the pattern lies in it, in the coordinates of the sketch.
+    pub position: Vec3,
+    /// Whether it is skipped.
+    pub skipped: bool,
+}
+
+/// How many times the step the instance `steps` away lies: a whole row is divided by its gaps.
+fn times(steps: u32, spacing: Spacing, count: u32) -> f64 {
+    match spacing {
+        Spacing::Step => f64::from(steps),
+        // A row of one has no gap, and no instance to place.
+        Spacing::Whole => f64::from(steps) / f64::from((count - FIRST_INDEX).max(1)),
+    }
+}
+
+impl Sketch {
+    /// Every pattern, ascending by ID (the order of creation).
+    pub fn patterns(&self) -> impl Iterator<Item = (PatternId, &SketchPattern)> + '_ {
+        self.patterns_arena().iter()
+    }
+
+    /// The pattern with this ID.
+    ///
+    /// # Preconditions
+    /// The pattern exists in this sketch.
+    pub fn pattern(&self, id: PatternId) -> &SketchPattern {
+        self.patterns_arena().get(id)
+    }
+
+    /// The pattern a name denotes.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] for one of another class.
+    pub(crate) fn pattern_id(&self, name: &Name) -> Result<PatternId, SketchError> {
+        match self.object(name)? {
+            SketchObject::Pattern(id) => Ok(id),
+            SketchObject::Point(_)
+            | SketchObject::Entity(_)
+            | SketchObject::Constraint(_)
+            | SketchObject::Derivation(_) => Err(SketchError::WrongEntityKind(name.clone())),
+        }
+    }
+
+    /// The name of what repeats `original` in an instance of the pattern named `pattern`: `Copy` of the original in the
+    /// instance ([`Name::instance_of`]), e.g. Sketch 1 / LinearPattern 1 · Copy(Sketch 1 / Line 4, … / Instance 3 /
+    /// Instance 1). It depends on the seed and the index alone, neither on the number of instances nor on which are
+    /// skipped, so an instance that comes back is the same one.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    /// use pm_sketch::Sketch;
+    ///
+    /// let sketch = Name::numbered(None, Token::Sketch, 1);
+    /// let line = Name::numbered(Some(sketch.clone()), Token::Line, 4);
+    /// let pattern = Name::numbered(Some(sketch), Token::LinearPattern, 1);
+    /// let third = Name::instance_of(&pattern, (3, 1));
+    /// let copy = Name::created(pattern.clone(), Token::Copy, vec![line.clone(), third]);
+    /// assert_eq!(Sketch::instance_name(&pattern, &line, (3, 1)), copy);
+    /// ```
+    pub fn instance_name(pattern: &Name, original: &Name, index: (u32, u32)) -> Name {
+        let instance = Name::instance_of(pattern, index);
+        Name::created(pattern.clone(), Token::Copy, vec![original.clone(), instance])
+    }
+
+    /// Whether the entity is the step of a pattern.
+    ///
+    /// # Cost
+    /// O(patterns).
+    pub fn is_step(&self, entity: EntityId) -> bool {
+        self.patterns_of_step(entity).next().is_some()
+    }
+
+    /// The patterns whose step the entity is.
+    pub(crate) fn patterns_of_step(&self, entity: EntityId) -> impl Iterator<Item = PatternId> + '_ {
+        self.patterns()
+            .filter(move |(_, p)| p.layout.steps().any(|&step| step == entity))
+            .map(|(id, _)| id)
+    }
+
+    /// Whether a pattern repeats the entity.
+    ///
+    /// # Cost
+    /// O(seeds of the patterns).
+    pub(crate) fn is_seed(&self, entity: EntityId) -> bool {
+        self.patterns().any(|(_, p)| p.seeds.contains(&entity))
+    }
+
+    /// Whether an instance of a pattern has an image of the point.
+    ///
+    /// # Cost
+    /// O(points).
+    pub(crate) fn is_repeated_point(&self, point: SketchPointId) -> bool {
+        self.points().any(|(_, p)| p.instance.is_some_and(|i| i.of == point))
+    }
+
+    /// Lets every pattern that repeats `seed` repeat `pieces` as well, those it does not repeat yet, right after it: a
+    /// curve of the model that came into pieces stays as the whole next to them, and so it does in every instance.
+    ///
+    /// # Cost
+    /// O(seeds of the patterns · pieces).
+    pub(crate) fn repeat_pieces(&mut self, seed: EntityId, pieces: &[EntityId]) {
+        let of_seed = self.patterns().filter(|(_, p)| p.seeds.contains(&seed));
+        let ids: Vec<PatternId> = of_seed.map(|(id, _)| id).collect();
+        for id in ids {
+            let seeds = &mut self.patterns_arena_mut().get_mut(id).seeds;
+            let new: Vec<EntityId> = pieces.iter().copied().filter(|p| !seeds.contains(p)).collect();
+            let after = seeds.iter().position(|&s| s == seed).expect("the pattern repeats it") + 1;
+            seeds.splice(after..after, new);
+        }
+    }
+
+    /// The names the instances of `renamed` have after it, those of the instances of these included: an instance is
+    /// named after what it repeats ([`Sketch::instance_name`]).
+    ///
+    /// # Parameters
+    /// - `renamed`: points and entities with the names they get.
+    ///
+    /// # Cost
+    /// O(points + entities) per pattern that repeats an instance of another one; nothing in a sketch without patterns.
+    pub(crate) fn names_of_instances(&self, renamed: &[(SketchObject, Name)]) -> Vec<(SketchObject, Name)> {
+        let mut all = Vec::new();
+        if self.patterns().next().is_none() {
+            return all;
+        }
+        let mut originals: BTreeMap<SketchObject, Name> = renamed.iter().cloned().collect();
+        while !originals.is_empty() {
+            let named = |pattern: PatternId, of: SketchObject, steps: Steps| {
+                let original = originals.get(&of)?;
+                Some(Sketch::instance_name(
+                    &self.pattern(pattern).name,
+                    original,
+                    steps.index(),
+                ))
+            };
+            let points = self.points().filter_map(|(id, p)| {
+                let i = p.instance?;
+                Some((
+                    SketchObject::Point(id),
+                    named(i.pattern, SketchObject::Point(i.of), i.steps)?,
+                ))
+            });
+            let entities = self.entities().filter_map(|(id, e)| {
+                let i = e.instance?;
+                Some((
+                    SketchObject::Entity(id),
+                    named(i.pattern, SketchObject::Entity(i.of), i.steps)?,
+                ))
+            });
+            let instances: BTreeMap<SketchObject, Name> = points.chain(entities).collect();
+            all.extend(instances.clone());
+            originals = instances;
+        }
+        all
+    }
+
+    /// Whether a circular pattern lies about the point.
+    ///
+    /// # Cost
+    /// O(patterns).
+    pub(crate) fn is_center_of_pattern(&self, point: SketchPointId) -> bool {
+        self.patterns()
+            .any(|(_, p)| matches!(p.layout, PatternLayout::Circular { center, .. } if center == point))
+    }
+
+    /// The dimension that holds a step: the distance of the ends of a line, the opening of an arc; the first of
+    /// several, none if the user removed it.
+    ///
+    /// # Cost
+    /// O(constraints).
+    pub fn step_dimension(&self, step: EntityId) -> Option<ConstraintId> {
+        self.constraints()
+            .find(|(_, c)| self.measures_step(&c.constraint, step))
+            .map(|(id, _)| id)
+    }
+
+    /// Whether the constraint is a dimension of the step: the distance of the ends of a line, the opening of an arc.
+    fn measures_step(&self, constraint: &Constraint<SketchPointId, EntityId>, step: EntityId) -> bool {
+        match *constraint {
+            Constraint::Value(ValueConstraint::PointPointDistance { a, b, .. }) => {
+                let ends = self.entity(step).geometry.ends();
+                ends == Some((a, b)) || ends == Some((b, a))
+            }
+            Constraint::Value(ValueConstraint::ArcAngle { arc, .. }) => arc == step,
+            Constraint::Value(_) | Constraint::Geometric(_) => false,
+        }
+    }
+
+    /// Lays the steps out anew that hang on something else now than in `before`, the sketch before a change: those
+    /// whose start or centre lies elsewhere, and those whose dimension has another value. A step keeps its direction
+    /// from its start, an arc its sense about its centre, and it is as long, or opens as far, as its dimension says,
+    /// without one as before; its end goes there, and the middle of an arc. Nothing for a step that is new since, and
+    /// for a point that is held ([`Sketch::is_held`]).
+    ///
+    /// A solve moves everything as little as it can from where it is. From here the instances go along with a seed that
+    /// the model moves, however far, where the end left behind would let them turn over to its other side; and a new
+    /// spacing moves the instances and leaves the seeds, as far as nothing else holds the end.
+    ///
+    /// # Cost
+    /// O(constraints) per step.
+    pub(crate) fn lay_out_steps(&mut self, before: &Sketch) {
+        let steps: BTreeSet<EntityId> = self
+            .patterns()
+            .flat_map(|(_, pattern)| pattern.layout.steps().copied())
+            .filter(|&step| before.has_entity(step) && self.has_entity(step))
+            .collect();
+        for step in steps {
+            let (was, is) = (&before.entity(step).geometry, &self.entity(step).geometry);
+            let at = |p: SketchPointId| before.point(p).position.xy();
+            let now = |p: SketchPointId| self.point(p).position.xy();
+            let value = |sketch: &Sketch| {
+                let dimension = sketch.step_dimension(step)?;
+                sketch.constraint(dimension).constraint.value()
+            };
+            let stands = |from: &[SketchPointId], to: &[SketchPointId]| {
+                let same = |(&p, &q)| {
+                    equal_exact(
+                        &at(p),
+                        &now(q),
+                        "a position against the one before the change: moved or not",
+                    )
+                };
+                let same_value = equal_exact(
+                    &value(before),
+                    &value(self),
+                    "the value of a dimension against the one before the change: set or not",
+                );
+                same_value && from.iter().zip(to).all(same)
+            };
+            let places = match (was, is) {
+                (EntityGeometry::Line(l), EntityGeometry::Line(m)) => {
+                    let way = at(l.end) - at(l.start);
+                    if stands(&[l.start], &[m.start]) || !beyond_resolution(way.length()) {
+                        continue;
+                    }
+                    let length = value(self).unwrap_or(way.length());
+                    vec![(m.end, now(m.start) + way * (length / way.length()))]
+                }
+                (EntityGeometry::Arc(a), EntityGeometry::Arc(b)) => {
+                    if stands(&[a.center, a.start], &[b.center, b.start]) {
+                        continue;
+                    }
+                    let sense = match arc_counterclockwise(at(a.start), at(a.mid), at(a.end)) {
+                        true => 1.0,
+                        false => -1.0,
+                    };
+                    let (turned, ..) = angle_between(at(a.start) - at(a.center), at(a.end) - at(a.center));
+                    let angle = value(self).unwrap_or(opening(sense * turned));
+                    let out = now(b.start) - now(b.center);
+                    let along = |share: f64| {
+                        let (sin, cos) = sin_cos(sense * angle * share);
+                        now(b.center) + out * cos + out.perpendicular() * sin
+                    };
+                    vec![(b.end, along(1.0)), (b.mid, along(0.5))]
+                }
+                _ => continue,
+            };
+            for (point, place) in places {
+                if !self.is_held(point) {
+                    self.set_position(point, place.with_z(0.0));
+                }
+            }
+        }
+    }
+
+    /// Every instance of a pattern within its number, the seed first, with where the anchor lies in it: the start of
+    /// the first step, in a full turn the point a step would start at ([`Sketch::anchor`]). The places of the markers
+    /// that skip an instance and bring it back.
+    ///
+    /// # Preconditions
+    /// The pattern exists in this sketch.
+    ///
+    /// # Cost
+    /// O(instances).
+    pub fn pattern_places(&self, id: PatternId) -> Vec<PatternPlace> {
+        let pattern = self.pattern(id);
+        let anchor = match pattern.layout.steps().next() {
+            Some(&step) => self.entity(step).geometry.ends().expect("a step has two ends").0,
+            None => {
+                let PatternLayout::Circular { center, .. } = pattern.layout else {
+                    unreachable!("a linear pattern has a step");
+                };
+                // Where every seed lies on the centre, so does every instance.
+                self.anchor(&pattern.seeds, Some(center)).unwrap_or(center)
+            }
+        };
+        let at = self.point(anchor).position.xy();
+        std::iter::once(Steps::SEED)
+            .chain(pattern.places())
+            .map(|steps| PatternPlace {
+                index: steps.index(),
+                position: self.place_in(id, at, steps),
+                skipped: pattern.skipped.contains(&steps),
+            })
+            .collect()
+    }
+
+    /// The point a step starts at: the centre of the first seed that has one, else its first point; about `center` the
+    /// first such, then the first point of a seed, that does not lie on it. None if every point of the seeds does.
+    fn anchor(&self, seeds: &[EntityId], center: Option<SketchPointId>) -> Option<SketchPointId> {
+        let candidates = seeds.iter().flat_map(|&seed| {
+            let geometry = &self.entity(seed).geometry;
+            geometry.center().copied().into_iter().chain(geometry.points())
+        });
+        let mut away = candidates.filter(|&p| match center {
+            Some(c) => !self
+                .point(p)
+                .position
+                .coincides(self.point(c).position, pm_numerics::LINEAR_RESOLUTION),
+            None => true,
+        });
+        away.next()
+    }
+
+    /// The motion from the seed of a pattern to the instance `steps` away, by the points it follows from.
+    fn instance_motion(&self, pattern: &SketchPattern, steps: Steps) -> InstanceMotion<SketchPointId> {
+        let shift = |d: &LinearDirection<EntityId>, steps: u32| {
+            let line = self.entity(d.step).geometry.line();
+            StepShift {
+                from: line.start,
+                to: line.end,
+                times: times(steps, d.spacing, d.count),
+            }
+        };
+        match &pattern.layout {
+            PatternLayout::Linear { first, second } => InstanceMotion::Shift {
+                first: shift(first, steps.first),
+                second: second.as_ref().map(|d| shift(d, steps.second)),
+            },
+            PatternLayout::Circular {
+                count,
+                turn: Some(turn),
+                ..
+            } => {
+                let arc = self.entity(turn.step).geometry.arc();
+                let at = |p: SketchPointId| self.point(p).position.xy();
+                InstanceMotion::Turn {
+                    center: arc.center,
+                    start: arc.start,
+                    end: arc.end,
+                    times: times(steps.first, turn.spacing, *count),
+                    sense: match arc_counterclockwise(at(arc.start), at(arc.mid), at(arc.end)) {
+                        true => 1.0,
+                        false => -1.0,
+                    },
+                }
+            }
+            PatternLayout::Circular {
+                center,
+                count,
+                turn: None,
+            } => {
+                let share = f64::from(steps.first) / f64::from(*count);
+                let (y, x) = sin_cos(std::f64::consts::TAU * share);
+                InstanceMotion::Share {
+                    center: *center,
+                    rotation: Vec2::new(x, y),
+                }
+            }
+        }
+    }
+
+    /// The motion that holds a point of an instance at its original; none for every other point.
+    pub(crate) fn motion_of_instance(&self, point: SketchPointId) -> Option<InstanceMotion<SketchPointId>> {
+        let instance = self.point(point).instance?;
+        Some(self.instance_motion(self.pattern(instance.pattern), instance.steps))
+    }
+
+    /// Where the place `at` of the seed lies in the instance `steps` away, the step taken as it stands.
+    fn place_in(&self, pattern: PatternId, at: Vec2, steps: Steps) -> Vec3 {
+        self.instance_motion(self.pattern(pattern), steps)
+            .motion(|p| self.point(p).position.xy())
+            .apply(at)
+            .with_z(0.0)
+    }
+
+    /// The points of instances that need no unknown of their own: those that nothing but instances uses and that are
+    /// not `pulled`. Every other one is named by a relation (itself or through an entity), ends an entity that is no
+    /// instance, has a copy on another turn of a Surface Sketch, or is what another pattern follows from: an original,
+    /// an end of a step or a centre.
+    ///
+    /// # Cost
+    /// O(points + entities + constraints); nothing in a sketch without patterns.
+    pub(crate) fn follower_points(&self, pulled: &[SketchPointId]) -> BTreeSet<SketchPointId> {
+        if self.patterns().next().is_none() {
+            return BTreeSet::new();
+        }
+        let mut followers: BTreeSet<SketchPointId> = self
+            .points()
+            .filter(|(_, p)| p.instance.is_some())
+            .map(|(id, _)| id)
+            .collect();
+        for p in pulled {
+            followers.remove(p);
+        }
+        for (_, p) in self.points() {
+            for of in [p.copy.map(|c| c.of), p.instance.map(|i| i.of)].into_iter().flatten() {
+                followers.remove(&of);
+            }
+        }
+        for (_, e) in self.entities().filter(|(_, e)| e.instance.is_none()) {
+            for p in e.geometry.points() {
+                followers.remove(&p);
+            }
+        }
+        for (_, c) in self.constraints() {
+            for p in c.constraint.points() {
+                followers.remove(&p);
+            }
+            for e in c.constraint.entities() {
+                for p in self.entity(e).geometry.points() {
+                    followers.remove(&p);
+                }
+            }
+        }
+        for (_, pattern) in self.patterns() {
+            if let PatternLayout::Circular { center, .. } = &pattern.layout {
+                followers.remove(center);
+            }
+        }
+        followers
+    }
+
+    /// Puts every point of `points`, all of instances, where its original lies in its instance, one after the other:
+    /// the originals and the steps are taken as they stand then, so what one follows from comes before it.
+    ///
+    /// # Cost
+    /// O(points), with a motion for each.
+    pub(crate) fn place_instances(&mut self, points: impl IntoIterator<Item = SketchPointId>) {
+        for id in points {
+            let instance = self.point(id).instance.expect("a point of an instance");
+            let at = self.point(instance.of).position.xy();
+            let place = self.place_in(instance.pattern, at, instance.steps);
+            if !equal_exact(
+                &self.point(id).position,
+                &place,
+                "a position against the place just computed for it: only a changed one is written",
+            ) {
+                self.set_position(id, place);
+            }
+        }
+    }
+}

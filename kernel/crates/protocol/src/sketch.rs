@@ -20,8 +20,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::envelope::{F32Buffer, U32Buffer};
+use crate::feature::InstanceIndex;
 use crate::measure::ContinuityLevel;
 use crate::name::NameId;
+use crate::sketch_pattern::{InstanceOfView, SketchPatternSpec, SketchPatternView};
 
 /// An operation on the open sketch, one per structural editing method of the kernel's sketch. Dragging is not an
 /// operation: it has its own requests, because it runs many times per second and only its end enters the history.
@@ -137,6 +139,37 @@ pub enum SketchOp {
         /// The line: one of the sketch, or a straight edge or a line outside it, whose reference geometry the sketch
         /// takes.
         line: SketchRef,
+    },
+    /// Repeat entities of the sketch along one or two directions or about a point. The pattern owns its instances:
+    /// points and entities of the sketch that follow their originals. Creates the pattern, then per direction its step,
+    /// a construction line or arc, with its new points (its end; of an arc its middle and its end), its direction and
+    /// its dimension (of an arc the dimension alone). An object of the model before the sketch is no seed: it is
+    /// converted first.
+    AddPattern {
+        /// The entities, at least one.
+        seeds: Vec<SketchRef>,
+        /// Where the instances lie; every step is new.
+        layout: SketchPatternSpec,
+        /// The instances not to make.
+        skipped: Vec<InstanceIndex>,
+    },
+    /// Change what a pattern repeats, where its instances lie and which it leaves out; it stays linear or circular. The
+    /// spacing is the value of the dimension of its step. Creates what its new steps create, as `AddPattern` does.
+    SetPattern {
+        /// The pattern.
+        pattern: SketchRef,
+        /// The entities it repeats from now on, at least one.
+        seeds: Vec<SketchRef>,
+        /// Where the instances lie from now on, with the steps it keeps and new ones.
+        layout: SketchPatternSpec,
+        /// The instances not to make from now on.
+        skipped: Vec<InstanceIndex>,
+    },
+    /// Delete a pattern with its instances and its steps; what it repeats stays, and a point of an instance on which an
+    /// entity of the user ends becomes a point of the user.
+    RemovePattern {
+        /// The pattern.
+        pattern: SketchRef,
     },
     /// Show the handle of an open spline at one of its ends: a point where the derivative there puts it and its leg, a
     /// construction line from the end to it; the spline keeps its shape. Creates the point, then the leg; nothing where
@@ -1034,14 +1067,16 @@ pub struct SketchView {
     /// The names the last request created, per operation of its batch and in the order of creation within each
     /// (e.g. a new point, or the pieces of a split). [`SketchRef::Created`] counts in the same way.
     pub created: Vec<Vec<NameId>>,
-    /// The objects of this view that the history of the sketch does not hold: the points, entities, constraints and
-    /// derivations a preview adds to it, those its operations create (`created`) and those the kernel makes for them,
-    /// e.g. the reference geometry of an object outside the sketch that an operation names. Empty unless this is a
-    /// preview. They are no objects of the sketch: the UI offers none of them to the pointer, and an operation that
-    /// names one is refused.
+    /// The objects of this view that the history of the sketch does not hold: the points, entities, constraints,
+    /// derivations and patterns a preview adds to it, those its operations create (`created`) and those the kernel
+    /// makes for them, e.g. the reference geometry of an object outside the sketch that an operation names. Empty
+    /// unless this is a preview. They are no objects of the sketch: the UI offers none of them to the pointer, and an
+    /// operation that names one is refused.
     pub previewed: Vec<NameId>,
     /// The derivations: geometry taken from outside the sketch.
     pub derivations: Vec<SketchDerivationView>,
+    /// The patterns: entities repeated along a direction or about a point.
+    pub patterns: Vec<SketchPatternView>,
     /// Whether the open sketch has a state to go back to.
     pub can_undo: bool,
     /// Whether the open sketch has a state to go forward to.
@@ -1209,6 +1244,8 @@ pub struct SketchPointView {
     pub derivation: Option<NameId>,
     /// The point it is the copy of on another turn of a Surface Sketch: it follows its original.
     pub copy: Option<TurnCopyView>,
+    /// What it repeats in an instance of a pattern: it follows its original.
+    pub instance: Option<InstanceOfView>,
 }
 
 /// The original of a copy on another turn of a Surface Sketch, which the copy follows, and the turn.
@@ -1296,6 +1333,8 @@ pub struct SketchEntityView {
     /// The entity it is the copy of on another turn of a Surface Sketch: construction that follows its original, the
     /// shadow of the original there that relations name.
     pub copy: Option<TurnCopyView>,
+    /// What it repeats in an instance of a pattern: it follows its seed.
+    pub instance: Option<InstanceOfView>,
 }
 
 /// One end of a bridge.

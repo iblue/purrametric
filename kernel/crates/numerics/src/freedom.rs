@@ -195,6 +195,47 @@ impl Freedom {
         self.rank_of(&[column]) > 0
     }
 
+    /// True if some direction changes the quantity whose derivatives by the unknowns are `derivatives`, each with its
+    /// column: e.g. a coordinate of a point that is no unknown but follows from several. A change within
+    /// [`ANALYSIS_RATIO`] of the largest one the unknowns could give together counts as none: there they move and the
+    /// quantity stays.
+    ///
+    /// # Parameters
+    /// - `derivatives`: the columns with the derivatives of the quantity by them; a column may come more than once, its
+    ///   derivatives add up, and one with the derivative 0 changes nothing.
+    ///
+    /// # Preconditions
+    /// Every column is a column of the Jacobian.
+    ///
+    /// # Cost
+    /// O(d · Σ directions of the blocks touched) for d derivatives; one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Matrix;
+    ///
+    /// // x − y = 0: both move, together; their difference stays, their sum changes.
+    /// let freedom = Matrix::from_rows(1, 2, vec![1.0, -1.0]).freedom();
+    /// assert!(freedom.moves(0) && freedom.moves(1));
+    /// assert!(!freedom.changes(&[(0, 1.0), (1, -1.0)]));
+    /// assert!(freedom.changes(&[(0, 1.0), (1, 1.0)]));
+    /// ```
+    pub fn changes(&self, derivatives: &[(usize, f64)]) -> bool {
+        let largest: f64 = derivatives.iter().map(|&(_, d)| d.abs()).sum();
+        let mut placed: Vec<((usize, usize), f64)> = derivatives.iter().map(|&(c, d)| (self.place[c], d)).collect();
+        placed.sort_by_key(|&(place, _)| place);
+        placed.chunk_by(|((a, _), _), ((b, _), _)| a == b).any(|terms| {
+            let directions = &self.blocks[terms[0].0.0].directions;
+            (0..directions.rows()).any(|j| {
+                let change: f64 = terms.iter().map(|&((_, k), d)| d * directions[(j, k)]).sum();
+                match classify(change, ANALYSIS_RATIO * largest) {
+                    Comparison::Less | Comparison::Greater => true,
+                    Comparison::Within => false,
+                }
+            })
+        })
+    }
+
     /// The number of independent motions of the unknowns `columns`, the others moving along as they must: the rank of
     /// the directions restricted to these columns, e.g. the degrees of freedom of a rigid body whose six unknowns they
     /// are. Directions of different blocks are independent, so the rank is the sum over the blocks; within a block a
@@ -318,6 +359,23 @@ mod tests {
             jacobian.removable_groups(&[vec![0, 1, 2, 6], vec![]]),
             vec![false, true]
         );
+    }
+
+    #[test]
+    fn a_quantity_changes_where_a_direction_does_not_cancel_in_it() {
+        let freedom = blocked().freedom();
+        // Columns 0, 2 and 4 move along (−2, 1, −1/3) alone, 1 and 3 together, 5 freely.
+        assert!(!freedom.changes(&[]));
+        assert!(!freedom.changes(&[(0, 1.0), (2, 2.0)]));
+        assert!(!freedom.changes(&[(2, 1.0), (4, 3.0), (1, 1.0), (3, -1.0)]));
+        assert!(freedom.changes(&[(0, 1.0), (2, 1.0)]));
+        assert!(freedom.changes(&[(0, 1.0), (2, 2.0), (5, 1.0)]), "in another block");
+        // A derivative of 0 changes nothing, and the same column twice adds up.
+        assert!(!freedom.changes(&[(5, 0.0), (1, 2.0), (3, -1.0), (3, -1.0)]));
+        // One column alone is the general case.
+        for column in 0..6 {
+            assert_eq!(freedom.changes(&[(column, -3.0)]), freedom.moves(column));
+        }
     }
 
     #[test]

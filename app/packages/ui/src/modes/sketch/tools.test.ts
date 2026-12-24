@@ -182,7 +182,14 @@ describe('LINE_TOOL', () => {
     expect(instance.anchor()).toEqual([20, 9, 0]);
     instance.revise(TEST_LOOKUP);
     expect(instance.anchor()).toEqual([10, 0, 0]);
-    const added = { name: 90, position: [20, 8, 0], defined: false, derivation: null, copy: null } as const;
+    const added = {
+      name: 90,
+      position: [20, 8, 0],
+      defined: false,
+      derivation: null,
+      copy: null,
+      instance: null,
+    } as const;
     instance.revise(lookupSketch({ ...TEST_SKETCH, points: [...TEST_SKETCH.points, added] }));
     expect(instance.anchor()).toEqual([20, 8, 0]);
     instance.revise(lookupSketch({ ...TEST_SKETCH, points: [], entities: [] }));
@@ -768,6 +775,7 @@ describe('TEXT_TOOL', () => {
         polylines: [],
         derivation: null,
         copy: null,
+        instance: null,
       },
     ],
   });
@@ -864,6 +872,7 @@ const splineEntity = (entity: number, geometry: ViewGeometry): Revived<SketchEnt
   polylines: [],
   derivation: null,
   copy: null,
+  instance: null,
 });
 
 describe('INSERT_SPLINE_POINT_TOOL', () => {
@@ -903,7 +912,10 @@ describe('INSERT_SPLINE_POINT_TOOL', () => {
 /** The test sketch with a point 60 on line 1000 at (4, 0), the middle of line 4 as well. */
 const WITH_POINT_ON_LINES = lookupSketch({
   ...TEST_SKETCH,
-  points: [...TEST_SKETCH.points, { name: 60, position: [4, 0, 0], defined: false, derivation: null, copy: null }],
+  points: [
+    ...TEST_SKETCH.points,
+    { name: 60, position: [4, 0, 0], defined: false, derivation: null, copy: null, instance: null },
+  ],
   constraints: [
     ...TEST_SKETCH.constraints,
     { name: 61, constraint: { type: 'pointOnCurve', point: 60, curve: LINE_1 }, dimension: null },
@@ -936,6 +948,7 @@ function lineOf(entity: number, start: number, end: number): Revived<SketchEntit
     polylines: [],
     derivation: null,
     copy: null,
+    instance: null,
   };
 }
 
@@ -983,6 +996,7 @@ describe('FILLET_TOOL', () => {
       polylines: [],
       derivation: null,
       copy: null,
+      instance: null,
     };
     const lookup = lookupSketch({ ...TEST_SKETCH, entities: [...TEST_SKETCH.entities, arc] });
     expect(draftOn(2, lookup)).toEqual([fillet]);

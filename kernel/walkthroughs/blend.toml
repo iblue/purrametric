@@ -109,11 +109,19 @@ stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"], [4.0, "Built"]]
 
 [[case]]
 id = "chamfer-two-offsets"
-title = "Chamfer with two offsets"
+title = "Chamfer with two lengths"
 group = "ladder"
-why = "Each side keeps its own offset: the centre lies at the left offset from the left support and at the right from the right, and the chord still folds to a plane."
+why = "Each face has a length of its own from the edge: the contact points are taken on the faces themselves, without a ball, and the chord between them still folds to a plane."
 part = "chamfer/edge-of-a-cube-with-two-offsets"
 stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"]]
+
+[[case]]
+id = "chamfer-lengths-along-a-changing-opening"
+title = "Two lengths where the faces open differently"
+group = "ladder"
+why = "The rim of a slanted top around the round corners of a block: the faces turn by another angle at every place of the edge, the chord keeps its two lengths there and turns against both faces, and the surface through the chords is traced and fitted."
+part = "bugs/chamfer-2-by-1-around-the-slanted-top-of-a-rounded-block"
+stops = [[1.0, "Built"], [2.0, "Built"]]
 
 [[case]]
 id = "chamfer-oblique-edge"
@@ -418,6 +426,14 @@ group = "error"
 why = "A ball runs out where its supports become tangent, a chord there has no depth: the chamfer of the edge between two crossed cylinders fails."
 part = "chamfer/tangent-end-of-two-crossed-cylinders"
 stops = [[1.0, "Operation.Blend.CannotRunOut"]]
+
+[[case]]
+id = "chamfer-angle-misses"
+title = "Chamfer at an angle by which the faces do not turn"
+group = "error"
+why = "At the lowest place of the rim of a rod cut obliquely the faces turn by only 38°: a chord at 40° to one of them runs away from the other, whatever its length."
+part = "bugs/chamfer-at-40-degrees-around-a-rod-whose-faces-turn-by-38-degrees"
+stops = [[1.0, "Operation.Blend.AngleMisses"]]
 
 [[uncovered]]
 error = "Operation.Blend.UnverifiedBoundary"

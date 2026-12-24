@@ -19,7 +19,7 @@ import { type App, type AssemblyPage, type InsertedSource, occurrenceAt, rootCom
 import type { PickHit, PickKind } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
-import { toggledSkip } from '../features/pattern';
+import { toggledSkip } from '../features/pattern-instances';
 import { type ManipulatorFrame, WORLD_FRAME_AXES } from '../modes/manipulator';
 import type { UiState } from '../ui-store';
 import type { RigidMotion } from './gizmo';

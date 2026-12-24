@@ -394,7 +394,7 @@ impl Run {
                     BallCurve::Conic { rho: shape } => BallCurve::Conic { rho: part(rho, shape) },
                 },
             },
-            BlendSection::Chamfer(..) => unreachable!("a chamfer has no course"),
+            BlendSection::Chamfer(..) | BlendSection::EdgeChord(_) => unreachable!("a chamfer has no course"),
         })
     }
 

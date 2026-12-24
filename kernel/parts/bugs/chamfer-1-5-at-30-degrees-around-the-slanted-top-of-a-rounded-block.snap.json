@@ -1,0 +1,118 @@
+{
+  "test": "bugs/chamfer-1-5-at-30-degrees-around-the-slanted-top-of-a-rounded-block",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 22,
+      "edges": 52,
+      "vertices": 32,
+      "genus": 0,
+      "volume": 23286.251299611806,
+      "area": 5031.41298232255,
+      "centroid": [
+        3.8559718854637577,
+        -1.7594185635040932e-12,
+        11.121451853621311
+      ],
+      "min": [
+        -20.00000004347883,
+        -15.00000001978354,
+        0.0
+      ],
+      "max": [
+        20.000000243329563,
+        15.000000000007503,
+        31.61407358837694
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 1), Extrude 2 · Side(Sketch 2 / Line 1)))",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 2), Extrude 2 · Side(Sketch 2 / Line 1)))",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 3), Extrude 2 · Side(Sketch 2 / Line 1))) ‹Chamfer 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Arc 3), Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 2 / Line 1))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 3), Extrude 2 · Side(Sketch 2 / Line 1))) ‹Chamfer 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 3), Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 2 / Line 1))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 4), Extrude 2 · Side(Sketch 2 / Line 1))) ‹Chamfer 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Arc 4), Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 2 / Line 1))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 4), Extrude 2 · Side(Sketch 2 / Line 1))) ‹Chamfer 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 2 · Side(Sketch 2 / Line 1))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 2 · Side(Sketch 2 / Line 1))) ‹Chamfer 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Arc 1), Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 1), Extrude 2 · Side(Sketch 2 / Line 1))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 2 · Side(Sketch 2 / Line 1))) ‹Chamfer 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 4), Extrude 2 · Side(Sketch 2 / Line 1))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 2 · Side(Sketch 2 / Line 1)))",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 2 / Line 1))) ‹Chamfer 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Arc 2), Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 2), Extrude 2 · Side(Sketch 2 / Line 1))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 2 / Line 1))) ‹Chamfer 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 3), Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Arc 3), Extrude 2 · Side(Sketch 2 / Line 1))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 2 / Line 1)))",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Arc 2)",
+        "Extrude 1 · Side(Sketch 1 / Arc 3)",
+        "Extrude 1 · Side(Sketch 1 / Arc 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Line 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 88
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 792,
+        "CurveSurfaceIntersections": 48,
+        "Projections": 32,
+        "SurfaceEvaluations": 528
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 50,
+        "Classifications": 30,
+        "CurveEvaluations": 1123,
+        "CurveSurfaceIntersections": 72,
+        "FaceIntersections": 10,
+        "IsolationParts": 1312,
+        "LeafCopies": 32,
+        "Projections": 189,
+        "RootSteps": 190,
+        "SurfaceEvaluations": 616,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "BlendSections": 1648,
+        "Classifications": 100,
+        "CurveEvaluations": 22725,
+        "CurveSurfaceIntersections": 149,
+        "FaceIntersections": 8,
+        "Fits": 42,
+        "IsolationParts": 2984,
+        "LeafCopies": 50,
+        "MatrixRounds": 1032,
+        "NewtonSolves": 3773,
+        "NewtonSteps": 3153,
+        "Projections": 2882,
+        "QuadratureIntervals": 3,
+        "RootSteps": 597,
+        "SurfaceEvaluations": 40401,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}

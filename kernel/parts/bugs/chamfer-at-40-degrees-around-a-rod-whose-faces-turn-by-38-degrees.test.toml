@@ -1,0 +1,17 @@
+description = "A chamfer of 1 at 40° around the oblique cut of a rod r = 5. At the lowest place of the rim the Faces turn by 38.4°, less than the angle: the chord runs down inside the rod and meets the wall on its other side, which is no chamfer of this Edge."
+# The rod is cut at 51.57° to its cross section, so its Faces turn by 90° - 51.57° = 38.43° at the lowest place.
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.AngleMisses"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 1570.7963267948976
+area = 833.2179334271982
+centroid = [0.39385306372417556, 0.0000000000000007513232190361921, 10.248192377287875]

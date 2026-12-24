@@ -1,0 +1,14 @@
+description = "A chamfer of 0.75 and 0.3 along the cut of a slanted plane through a block with a rounded foot: over the walls, their rounds and the bottom the Faces turn by 50.2° up to 126.9°, and at every place the contacts lie at 0.75 on the cut and at 0.3 on the block."
+# The block has 37008.868152 without the chamfer. Its sections, integrated along the cut apart from the kernel, take
+# 8.787759; the kernel takes 8.787758.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 47
+vertices = 29
+genus = 0
+volume = 37000.08039425201
+area = 7884.023295543611
+centroid = [-13.037601741986728, -7.8324187198281985, 10.421399313535998]

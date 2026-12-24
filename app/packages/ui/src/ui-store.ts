@@ -1,7 +1,14 @@
 // The state of the UI itself, apart from the application's: the language, the open tabs, the sizes of the panels, the
 // sketcher's tool, the active selection field of a page, menus, editors and dialogs. Nothing here is sent to the
 // kernel.
-import type { BasePlane, NameId, OccurrenceReferenceView, Revived, UnwrapStageView } from '@purrametric/protocol';
+import type {
+  BasePlane,
+  NameId,
+  OccurrenceReferenceView,
+  RequestError,
+  Revived,
+  UnwrapStageView,
+} from '@purrametric/protocol';
 import type { StrainQuantity } from '@purrametric/viewer/api';
 import type { Held, SafeStorage } from '@purrametric/store';
 import type {
@@ -35,6 +42,7 @@ import type { PickedObject } from './features/feature-module';
 import { type ChamferOptions, DEFAULT_CHAMFER } from './modes/sketch/chamfer-tool';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
 import type { MirrorPicks } from './modes/sketch/mirror-tool';
+import type { PatternDraft } from './modes/sketch/pattern-draft';
 import type { WorkPlane } from './modes/sketch/space';
 import {
   type BridgeEndOptions,
@@ -233,6 +241,13 @@ export interface UiState {
    * an act that waits when the sketch closes is done then. See `inTurn`.
    */
   readonly sketchTurn: ((act: () => void) => void) | null;
+  /**
+   * Gives the active tool of the open sketch a key as if it was pressed in the 3D view, after the clicks made so far:
+   * what OK and Cancel on the page of a tool do. None outside a sketch.
+   */
+  readonly sketchKey: ((key: 'enter' | 'escape') => void) | null;
+  /** Why the kernel refused what the active tool of the sketcher would do, whose preview is not shown then, or none. */
+  readonly sketchRefused: Revived<RequestError> | null;
   /** Whether the drawing tools create construction geometry. */
   readonly construction: boolean;
   /** The font and the height of the text the text tool places. */
@@ -254,6 +269,17 @@ export interface UiState {
    * chose since (see `mirrorPicks` of the tool).
    */
   readonly mirrorPicks: MirrorPicks;
+  /**
+   * The pattern of the sketch the tool of the patterns is chosen for, to change it (see `openingPattern`); none for a
+   * new one.
+   */
+  readonly editedPattern: NameId | null;
+  /**
+   * The pattern the tool of the patterns holds, from when it begins until it is left or the next tool begins: clicks
+   * and keys that wait for the kernel still reach it after another tool was chosen. Its page shows as long as
+   * `patternOnPage` finds it. None with any other tool.
+   */
+  readonly sketchPattern: PatternDraft | null;
   /** The work plane new positions of a 3D sketch go on, unless it is seen edge-on; Tab steps through them. */
   readonly workPlane: WorkPlane;
   /**
@@ -470,7 +496,9 @@ export interface Restoring {
   readonly camera: CameraState | null;
   /** Whether the sketch that was open opens again: its opening keeps the camera instead of turning to the sketch. */
   readonly sketch: boolean;
-  /** Whether a mode with a tab of its own (a sketch, a cage) opens again: its opening keeps the tab that was in front. */
+  /**
+   * Whether a mode with a tab of its own (a sketch, a cage) opens again: its opening keeps the tab that was in front.
+   */
   readonly tabbed: boolean;
 }
 
@@ -654,6 +682,8 @@ export function createUiStore(
     featureTab: recalled?.featureTab ?? 'features',
     sketchTool: 'select',
     sketchTurn: null,
+    sketchKey: null,
+    sketchRefused: null,
     construction: false,
     textDraft: { font: DEFAULT_TEXT_FONT, height: DEFAULT_TEXT_HEIGHT },
     editedText: null,
@@ -663,6 +693,8 @@ export function createUiStore(
     chamfer: DEFAULT_CHAMFER,
     bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
     mirrorPicks: 'sources',
+    editedPattern: null,
+    sketchPattern: null,
     workPlane: 'xy',
     unwrapped: null,
     gridShown: false,

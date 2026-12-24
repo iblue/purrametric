@@ -3,9 +3,11 @@ import type { BridgeEndSpec } from "./BridgeEndSpec";
 import type { ConstraintSpec } from "./ConstraintSpec";
 import type { DerivationKindSpec } from "./DerivationKindSpec";
 import type { EntitySpec } from "./EntitySpec";
+import type { InstanceIndex } from "./InstanceIndex";
 import type { NameId } from "./NameId";
 import type { ShapeSpec } from "./ShapeSpec";
 import type { SketchChamferSpec } from "./SketchChamferSpec";
+import type { SketchPatternSpec } from "./SketchPatternSpec";
 import type { SketchRef } from "./SketchRef";
 import type { SplitPlaceSpec } from "./SplitPlaceSpec";
 
@@ -114,7 +116,39 @@ entities: Array<SketchRef>,
  * The line: one of the sketch, or a straight edge or a line outside it, whose reference geometry the sketch
  * takes.
  */
-line: SketchRef, } | { "type": "showHandle", 
+line: SketchRef, } | { "type": "addPattern", 
+/**
+ * The entities, at least one.
+ */
+seeds: Array<SketchRef>, 
+/**
+ * Where the instances lie; every step is new.
+ */
+layout: SketchPatternSpec, 
+/**
+ * The instances not to make.
+ */
+skipped: Array<InstanceIndex>, } | { "type": "setPattern", 
+/**
+ * The pattern.
+ */
+pattern: SketchRef, 
+/**
+ * The entities it repeats from now on, at least one.
+ */
+seeds: Array<SketchRef>, 
+/**
+ * Where the instances lie from now on, with the steps it keeps and new ones.
+ */
+layout: SketchPatternSpec, 
+/**
+ * The instances not to make from now on.
+ */
+skipped: Array<InstanceIndex>, } | { "type": "removePattern", 
+/**
+ * The pattern.
+ */
+pattern: SketchRef, } | { "type": "showHandle", 
 /**
  * The spline.
  */

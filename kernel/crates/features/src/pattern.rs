@@ -857,8 +857,7 @@ impl PatternFeature {
     /// assert_eq!(instance, Name::numbered(Some(first), Token::Instance, 1));
     /// ```
     pub fn instance_name(feature: &Name, index: (u32, u32)) -> Name {
-        let first = Name::numbered(Some(feature.clone()), Token::Instance, index.0);
-        Name::numbered(Some(first), Token::Instance, index.1)
+        Name::instance_of(feature, index)
     }
 
     /// Regenerates the pattern:

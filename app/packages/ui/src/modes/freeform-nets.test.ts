@@ -18,7 +18,7 @@ import {
   pickedAfter,
 } from './freeform-nets';
 import { type Projection, WORLD_FRAME_AXES } from './manipulator';
-import { MARK_COLOR, MARK_HOVER_COLOR } from './parameter-marks';
+import { MARK_COLOR, MARK_HOVER_COLOR } from './knob';
 
 /** The view from above, ten pixels per millimetre: the world's x to the right, its y up the screen. */
 const TOP_VIEW: Projection = (point) => ({ x: 10 * point[0], y: -10 * point[1] });

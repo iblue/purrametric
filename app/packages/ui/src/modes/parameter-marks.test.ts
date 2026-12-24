@@ -5,10 +5,10 @@ import { describe, expect, it } from 'vitest';
 
 import { FULL_TURN, RADIANS_PER_DEGREE } from '../features/expression';
 import { translate } from '../i18n/i18n';
+import { KNOB_HIT_PX } from './knob';
 import {
   directionMark,
   draggedValue,
-  KNOB_HIT_PX,
   markAt,
   markPoint,
   markText,

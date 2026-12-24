@@ -14,8 +14,8 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    BlendSection, Circle, Curve, CurveEval, Ellipse, Frame, KnotVector, Law, Line, NurbsSurface, Plane, Surface,
-    SurfaceEval,
+    BlendSection, Circle, Curve, CurveEval, EdgeChord, Ellipse, Frame, KnotVector, Law, Line, NurbsSurface, PCurveEval,
+    Plane, SupportSide, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -6068,9 +6068,30 @@ fn a_line_between_two_cylinders_chamfers_with_the_feet_of_its_centre() {
     assert_valid_with_volume(&mut world, body, lens * height - lost);
 }
 
+/// A rod of the radius `r` about the y axis, cut by the plane through the z axis that is inclined by `phi` radians
+/// against the cross section of the rod: around the rim of the cut the faces turn by π/2 − `phi` up to π/2 + `phi`. The
+/// body and the rim, an ellipse.
+pub(crate) fn oblique_rod(world: &mut World, r: f64, phi: f64) -> (BodyId, EdgeId) {
+    let half = 4.0 * r * tan(phi);
+    let axis = Frame::new(Vec3::new(0.0, -half, 0.0), Vec3::Y, Vec3::Z).expect("not parallel");
+    let rod = boolean_tests::column_on(world, 1, axis, r, 2.0 * half);
+    let (x, y) = (2.0 * r, 2.0 * r * tan(phi));
+    let above = [(-x, -y), (x, y), (x, 2.0 * half), (-x, 2.0 * half)];
+    let tool = boolean_tests::prism(world, 2, &above);
+    world.boolean(rod, &[tool], BoolOp::Subtract).expect("a slanted cut");
+    name_all(world);
+    let rim = world
+        .body(rod)
+        .edges()
+        .find(|e| matches!(e.curve(), Curve::Ellipse(_)))
+        .expect("the rim of the cut")
+        .id();
+    (rod, rim)
+}
+
 /// The rounded block of [`rounded_prism`] with every straight side of its profile `against` running opposite to the
 /// walk around the outline, so that the edges of a chain around its rim run both ways. Named.
-fn rounded_block_of_mixed_edges(world: &mut World) -> BodyId {
+pub(crate) fn rounded_block_of_mixed_edges(world: &mut World) -> BodyId {
     let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
     let arc = |cx: f64, cy: f64, t0: f64, n: u32| ProfileSegment {
         curve: Curve::Circle(Circle::new(
@@ -6141,6 +6162,71 @@ fn a_chamfer_keeps_its_sides_along_a_chain_of_edges_running_both_ways() {
             "the inset {inset} and the drop {drop} from the edge {a:?}"
         );
         assert_valid_with_volume(&mut world, body, rounded_block_volume() - chain_lost(inset, drop));
+    }
+}
+
+#[test]
+fn a_chamfer_keeps_its_sides_over_a_kink_between_edges_that_run_against_each_other() {
+    // The top rim of a prism with a kink of 3° at (10, 0), over which the body read as given goes on, though the bands
+    // share no cross section there: two chains, of which the caller gave an edge of one alone. The other one has the
+    // direction in which the chain came to it, whichever way its own edge runs.
+    let phi = 3.0 * PI / 180.0;
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let far = p(10.0 + 10.0 * cos(phi), 10.0 * sin(phi));
+    let against = |a: Vec3, b: Vec3, n: u32| ProfileSegment {
+        direction: Direction::Against,
+        ..segment(b, a, n)
+    };
+    let corners = vec![p(0.0, 0.0), p(10.0, 0.0), far, p(far.x, 20.0), p(0.0, 20.0)];
+    let up = Vec3::Z * 10.0;
+    // The middle of each edge of the rim and the way from it into the top.
+    let sides = [
+        (p(0.0, 0.0), p(10.0, 0.0), Vec3::Y),
+        (p(10.0, 0.0), far, Vec3::new(-sin(phi), cos(phi), 0.0)),
+    ];
+    for given in 0..2 {
+        let mut world = World::new();
+        let segments = vec![
+            segment(corners[0], corners[1], 1),
+            against(corners[1], corners[2], 2),
+            segment(corners[2], corners[3], 3),
+            segment(corners[3], corners[4], 4),
+            segment(corners[4], corners[0], 5),
+        ];
+        let loops = [ProfileLoop {
+            segments,
+            corners: corners.clone(),
+        }];
+        let body = extruded(&mut world, 1, 0.0, &loops, 10.0);
+        name_all(&mut world);
+        let edges = sides.map(|(a, b, _)| edge_between(&world, body, a + up, b + up));
+        let runs = |k: usize| world.edge(edges[k]).curve().derivative(world.edge(edges[k]).t0());
+        assert!(runs(0).dot(runs(1)) < 0.0, "the edges run against each other");
+        let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 2.0])));
+        let options = BlendOptions {
+            propagation: Propagation::BodyAsGiven,
+            ..BlendOptions::default()
+        };
+        let result = blend_sections(&mut world, body, &[(vec![edges[given]], section)], options).expect("both edges");
+        assert_eq!(result.faces.len(), 2);
+        let on_a_band = |p: Vec3| {
+            let on = |f: &pm_topology::FaceId| {
+                let mut lanes = world.face(*f).lanes();
+                lanes.any(|l| l.edge().curve().project(p, l.edge().t0(), l.edge().t1()).1 < 1e-9)
+            };
+            result.faces.iter().any(on)
+        };
+        let insets = sides.map(|(a, b, inwards)| {
+            let middle = (a + b) * 0.5 + up;
+            [1.0, 2.0].map(|inset| on_a_band(middle + inwards * inset))
+        });
+        assert_eq!(
+            insets[0], insets[1],
+            "the edge {given} given: the same length on the top on both sides"
+        );
+        assert!(insets[0][0] != insets[0][1], "one of the lengths lies on the top");
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
     }
 }
 
@@ -7730,9 +7816,10 @@ fn a_blend_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edge
     // at y = 0 and y = 10 are strips of one plane each, with smooth edges between them. The round of r = 1 of the top
     // edge of the first slab has its contact line on the top 1 from that edge, beyond one smooth edge or two: the ball
     // never stands on the strips between and stands on the face beyond from the start, whatever its curve, and so does
-    // the ball of a chamfer of equal widths. A chamfer of 1 and 0.7 keeps its chord, which ends on the same plane. At
-    // its ends the walls of the slabs cut it, each where it lies on it. The body is the cube with that edge blended, as
-    // on the merged cube.
+    // the ball of a chamfer of equal widths. A chamfer of 1 and 0.7 keeps its chord, which ends on the same plane,
+    // whether its sizes are offsets or lengths from the edge or one of them follows from an angle. At its ends the
+    // walls of the slabs cut it, each where it lies on it. The body is the cube with that edge blended, as on the
+    // merged cube.
     let r = 1.0;
     let rounded = |cuts: &[f64], merged: bool, section: &Arc<BlendSection>, taken: Option<f64>| {
         let mut world = World::new();
@@ -7772,6 +7859,15 @@ fn a_blend_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edge
         (properties.volume, properties.centroid)
     };
     let chamfer = |left: f64, right: f64| BlendSection::Chamfer(Law::Constant(left), Law::Constant(right));
+    let from_edge = BlendSection::EdgeChord;
+    // The length 1 on one side, and the angle at which the chord ends 0.7 from the edge on the other.
+    let at_an_angle = |side: SupportSide| {
+        from_edge(EdgeChord::LengthAngle {
+            side,
+            length: 1.0,
+            angle: atan2(0.7, 1.0),
+        })
+    };
     // The area that each section takes from the corner; that of the conic is not asked.
     let sections = [
         (BlendSection::circular(Law::Constant(r)), Some((1.0 - PI / 4.0) * r * r)),
@@ -7779,6 +7875,10 @@ fn a_blend_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edge
         (chamfer(1.0, 1.0), Some(0.5)),
         (chamfer(1.0, 0.7), Some(0.35)),
         (chamfer(0.7, 1.0), Some(0.35)),
+        (from_edge(EdgeChord::Lengths([1.0, 0.7])), Some(0.35)),
+        (from_edge(EdgeChord::Lengths([0.7, 1.0])), Some(0.35)),
+        (at_an_angle(SupportSide::Left), Some(0.35)),
+        (at_an_angle(SupportSide::Right), Some(0.35)),
     ];
     for (section, taken) in sections {
         let section = Arc::new(section);
@@ -7805,13 +7905,14 @@ fn plate_on_a_round(world: &mut World, side: f64, below: f64) -> (BodyId, EdgeId
     (body, upper)
 }
 
-/// The volume of the plate of [`plate_on_a_round`] with the upper edge of its side chamfered by the offsets `left` and
-/// `right`, checked, with the chamfer in place of the side.
-fn chamfered_plate(side: f64, below: f64, left: f64, right: f64) -> f64 {
+/// The volume of the plate of [`plate_on_a_round`] with the upper edge of its side chamfered by `section`, checked,
+/// with the chamfer in place of the side.
+fn chamfered_plate(side: f64, below: f64, section: BlendSection) -> f64 {
     let mut world = World::new();
     let (body, edge) = plate_on_a_round(&mut world, side, below);
     let faces = world.body(body).faces().count();
-    chamfer(&mut world, body, vec![edge], left, right).expect("the chamfer");
+    let chains = [(vec![edge], Arc::new(section))];
+    blend_sections(&mut world, body, &chains, BlendOptions::default()).expect("the chamfer");
     assert_eq!(
         world.body(body).faces().count(),
         faces,
@@ -7842,7 +7943,7 @@ fn a_chamfer_wider_than_the_side_it_stands_on_stands_on_the_round_below_it() {
         let segment = BELOW * BELOW * (turned - sin(turned)) / 2.0;
         let plate = 10.0 * (SIDE + BELOW) - (1.0 - PI / 4.0) * BELOW * BELOW;
         let expected = 10.0 * (plate - corner - segment);
-        let got = chamfered_plate(SIDE, BELOW, w, w);
+        let got = chamfered_plate(SIDE, BELOW, BlendSection::Chamfer(Law::Constant(w), Law::Constant(w)));
         assert!((got - expected).abs() < 1e-6, "{w}: {got} against {expected}");
     }
 }
@@ -7851,7 +7952,8 @@ fn a_chamfer_wider_than_the_side_it_stands_on_stands_on_the_round_below_it() {
 fn a_chamfer_without_a_ball_for_the_round_below_a_side_keeps_its_chord_and_runs_past_it() {
     // The side is 0.3 high and goes on in a round. A chamfer of two widths keeps its chord from the top to the plane of
     // the side below the end of the side, and so does one of equal widths whose ball is larger than the round: the round
-    // trims the chord.
+    // trims the chord. So does one whose widths are lengths from the edge, or a length and the angle that gives the
+    // other: the lengths are those on the two faces of the edge.
     const SIDE: f64 = 0.3;
     let expected = |below: f64, down: f64, across: f64| {
         // What the chamfer takes at the depth d: it lies across · (1 − d / down) from the plane of the side.
@@ -7878,19 +7980,133 @@ fn a_chamfer_without_a_ball_for_the_round_below_a_side_keeps_its_chord_and_runs_
             + Quadrature::integrate(taken, SIDE, lo, VOLUME_TARGET).expect("a smooth integrand converges");
         10.0 * (10.0 * (SIDE + below) - (1.0 - PI / 4.0) * below * below - area)
     };
+    let offsets = |left: f64, right: f64| BlendSection::Chamfer(Law::Constant(left), Law::Constant(right));
+    let lengths = |left: f64, right: f64| BlendSection::EdgeChord(EdgeChord::Lengths([left, right]));
+    let angle = |left: f64, right: f64| {
+        BlendSection::EdgeChord(EdgeChord::LengthAngle {
+            side: SupportSide::Right,
+            length: right,
+            angle: atan2(left, right),
+        })
+    };
+    let measures: [&dyn Fn(f64, f64) -> BlendSection; 3] = [&offsets, &lengths, &angle];
     for (below, a, b) in [(2.0, 1.0, 0.4), (2.0, 0.8, 0.6), (0.5, 1.0, 0.6), (0.5, 1.0, 1.0)] {
-        // The direction of the edge decides which offset is that from the top: each of the two orders is one of the two
-        // chamfers.
-        let mut got = [chamfered_plate(SIDE, below, a, b), chamfered_plate(SIDE, below, b, a)];
-        let mut calculated = [expected(below, a, b), expected(below, b, a)];
-        got.sort_by(f64::total_cmp);
-        calculated.sort_by(f64::total_cmp);
-        for (got, expected) in got.iter().zip(calculated) {
+        for of in measures {
+            // The direction of the edge decides which width is that on the top: each of the two orders is one of the
+            // two chamfers.
+            let mut got = [
+                chamfered_plate(SIDE, below, of(a, b)),
+                chamfered_plate(SIDE, below, of(b, a)),
+            ];
+            let mut calculated = [expected(below, a, b), expected(below, b, a)];
+            got.sort_by(f64::total_cmp);
+            calculated.sort_by(f64::total_cmp);
+            for (got, expected) in got.iter().zip(calculated) {
+                assert!(
+                    (got - expected).abs() < 1e-6,
+                    "{:?} over a round of {below}: {got} against {expected}",
+                    of(a, b)
+                );
+            }
+        }
+    }
+}
+
+/// How far the contact points of the chamfer faces `chamfers` of `body` lie from the curves `rim` with their ranges,
+/// the edges the chamfer replaced: the smallest and the largest distance at the contact points where `of` admits the
+/// normal of the face beside the chamfer. A contact point lies on the edge between a chamfer face and a face that is
+/// none, and in the plane across the rim at its own point, which is the nearest one where the rim bends less tightly
+/// than the point is far.
+fn contact_distances(
+    world: &World,
+    chamfers: &[FaceId],
+    rim: &[(Curve, f64, f64)],
+    of: impl Fn(Vec3) -> bool,
+) -> (f64, f64) {
+    /// The points of each contact edge that are measured, its ends among them.
+    const POINTS: u32 = 9;
+    let (mut smallest, mut largest) = (f64::INFINITY, 0.0_f64);
+    for lane in chamfers.iter().flat_map(|&f| world.face(f).lanes().collect::<Vec<_>>()) {
+        let edge = lane.edge();
+        let beside = edge
+            .lanes()
+            .find(|l| !chamfers.contains(&l.face().id()))
+            .map(|l| (l.face(), l.pcurve()));
+        let Some((face, on_face)) = beside else {
+            continue;
+        };
+        for i in 0..POINTS {
+            let t = edge.t0() + (edge.t1() - edge.t0()) * f64::from(i) / f64::from(POINTS - 1);
+            if !of(face.normal(on_face.eval(t))) {
+                continue;
+            }
+            let p = edge.curve().eval(t);
+            let distance = rim
+                .iter()
+                .map(|(curve, from, to)| curve.project(p, *from, *to).1)
+                .fold(f64::INFINITY, f64::min);
+            (smallest, largest) = (smallest.min(distance), largest.max(distance));
+        }
+    }
+    (smallest, largest)
+}
+
+#[test]
+fn a_chamfer_of_two_lengths_goes_on_over_the_smooth_edges_of_a_slanted_rim_with_its_lengths() {
+    // The whole rim of the slanted top of the rounded block chamfered from one edge by propagation. On a side the
+    // contact curve crosses the vertical smooth edge to the cylinder of the corner beside the joint of the rim there,
+    // before or behind it as the rim falls or rises. The cylinder is the next support on that side of the chain: the
+    // chamfer goes on over it, and both pieces have the same contact points at the joint. The rim opens between 84° and
+    // 96°, so constant offsets would miss the lengths by a tenth. The rim bends by at most 1/3 per unit and the contact
+    // points lie at most 1 from it, so its nearest point to a contact point is their own point of the edge.
+    let (long, short) = (1.0, 0.6);
+    let mut found = Vec::new();
+    for lengths in [[long, short], [short, long]] {
+        let mut world = World::new();
+        let body = slanted_rounded_block(&mut world);
+        let around: Vec<EdgeId> = world
+            .body(body)
+            .edges()
+            .filter(|e| {
+                // The rim lies in the slanted plane, between 6.75 and 9.25 high.
+                [e.t0(), (e.t0() + e.t1()) / 2.0].iter().all(|&t| {
+                    let p = e.curve().eval(t);
+                    (p.z - (SLANT.0 - SLANT.1 * p.x - SLANT.2 * p.y)).abs() < 1e-6
+                })
+            })
+            .map(|e| e.id())
+            .collect();
+        assert_eq!(around.len(), 8, "four lines and four arcs");
+        let rim: Vec<(Curve, f64, f64)> = around
+            .iter()
+            .map(|&e| {
+                let e = world.edge(e);
+                (e.curve().clone(), e.t0(), e.t1())
+            })
+            .collect();
+        let chains = [(
+            vec![around[0]],
+            Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths))),
+        )];
+        let made = blend_sections(&mut world, body, &chains, BlendOptions::default()).expect("the chamfer");
+        assert!(made.faces.len() >= 8, "a piece per edge, got {}", made.faces.len());
+        let on_top = contact_distances(&world, &made.faces, &rim, |n| n.z.abs() > 0.5);
+        let on_the_sides = contact_distances(&world, &made.faces, &rim, |n| n.z.abs() < 0.5);
+        for (smallest, largest) in [on_top, on_the_sides] {
             assert!(
-                (got - expected).abs() < 1e-6,
-                "{a} and {b} over a round of {below}: {got} against {expected}"
+                largest - smallest < 1e-5,
+                "one length on each side: {smallest} to {largest}"
             );
         }
+        found.push([on_top.0, on_the_sides.0]);
+        let properties = world.body(body).mass_properties(ROLLED_MASS_TARGET).expect("converges");
+        assert_valid_with_volume_to(&mut world, body, properties.volume, ROLLED_MASS_TARGET);
+    }
+    // The direction of the first edge decides which length is that on the top: each of the two orders is one of the two
+    // chamfers.
+    found.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    for (got, expected) in found.iter().flatten().zip([short, long, long, short]) {
+        assert!((got - expected).abs() < 1e-5, "{found:?}");
     }
 }
 

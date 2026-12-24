@@ -1,0 +1,13 @@
+description = "A chamfer of 2 and 1 along a side Edge of a loft from a square to a rhomboid: the Faces turn by 90° at the foot and by 134° at the top, and at every place the contacts lie at 2 and at 1 from the Edge."
+# Both lengths were measured on the mesh at 24 places along the Edge: off by 0.016 % at most.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 34631.028986635196
+area = 6616.097257782589
+centroid = [18.123665903386208, 18.123933236168682, 19.61616111153101]

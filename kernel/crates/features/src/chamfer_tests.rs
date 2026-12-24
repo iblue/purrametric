@@ -1,11 +1,13 @@
-//! Tests of the chamfer feature on the block of the part tests: the measures and their conversion to offsets, the
+//! Tests of the chamfer feature on the block of the part tests: the measures and the cross sections they give, the
 //! failures of the parameters and where the numbers lie.
 
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4, FRAC_PI_6, PI};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6};
+use std::sync::Arc;
 
 use pm_analysis::prelude::*;
+use pm_geometry::{BlendSection, EdgeChord, Law, SupportSide};
 use pm_naming::{Name, NameBody, Reference, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, sin, tan};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, tan};
 
 use pm_oriented_geometry::prelude::*;
 
@@ -119,147 +121,53 @@ fn an_angle_lies_strictly_between_zero_and_a_right_angle() {
 }
 
 #[test]
-fn flip_swaps_the_offsets_of_every_measure_that_has_a_side() {
-    let two = |flip| ChamferMeasure::TwoOffsets {
-        first: 1.0,
-        second: 3.0,
-        flip,
-    };
-    let [a, b] = two(false).offsets(FRAC_PI_2).expect("fits");
-    assert!((a - 1.0).abs() < EPS && (b - 3.0).abs() < EPS);
-    assert_eq!(two(true).offsets(FRAC_PI_2), Some([b, a]));
-    let angled = |flip| ChamferMeasure::OffsetAngle {
-        width: 2.0,
-        angle: FRAC_PI_6,
-        flip,
-    };
-    let [a, b] = angled(false).offsets(FRAC_PI_2).expect("fits");
-    let [c, d] = angled(true).offsets(FRAC_PI_2).expect("fits");
-    assert_eq!([a, b], [d, c]);
-}
-
-#[test]
-fn an_equal_measure_does_not_depend_on_the_opening() {
-    for opening in [0.1, FRAC_PI_2, 3.0] {
-        assert_eq!(equal(2.0).offsets(opening), Some([2.0, 2.0]));
-    }
-}
-
-#[test]
-fn at_a_right_angled_edge_an_angle_is_the_tangent_of_the_offsets() {
-    let measure = ChamferMeasure::OffsetAngle {
-        width: 2.0,
-        angle: FRAC_PI_6,
-        flip: false,
-    };
-    let [left, right] = measure.offsets(FRAC_PI_2).expect("fits");
-    assert_eq!(left, 2.0);
-    assert!((right - 2.0 * tan(FRAC_PI_6)).abs() < EPS);
-}
-
-#[test]
-fn half_the_opening_is_the_limit_of_equal_offsets_at_every_opening() {
-    // The special case against the general one: the chord that makes equal angles with both supports has equal offsets.
-    for opening in [0.5, 1.0, FRAC_PI_2, 2.0, 2.8] {
-        let measure = ChamferMeasure::OffsetAngle {
-            width: 1.5,
-            angle: opening / 2.0,
-            flip: false,
-        };
-        let [left, right] = measure.offsets(opening).expect("fits");
-        assert!((left - right).abs() < EPS, "{opening}");
-    }
-}
-
-#[test]
-fn the_chord_of_an_angle_makes_that_angle_with_the_right_support_at_every_opening() {
-    // Worked out in the plane of the cross section: the left support along x with its normal along y, the right support
-    // leaving the edge at the angle π − a to it, with C at the two offsets.
-    for (opening, angle) in [(FRAC_PI_2, 0.4), (1.2, 0.9), (2.2, 1.0), (0.8, 0.5)] {
-        let measure = ChamferMeasure::OffsetAngle {
-            width: 1.0,
-            angle,
-            flip: false,
-        };
-        let [left, right] = measure.offsets(opening).expect("fits");
-        let wedge = PI - opening;
-        let (c, s) = (pm_numerics::cos(wedge), pm_numerics::sin(wedge));
-        let on_left = (right + left * c) / s;
-        let on_right = (left + right * c) / s;
-        assert!(
-            (on_right - 1.0).abs() < EPS,
-            "the width lies on the right support: {opening} {angle}"
-        );
-        let foot_left = Vec3::new(on_left, 0.0, 0.0);
-        let foot_right = Vec3::new(on_right * c, on_right * s, 0.0);
-        let chord = (foot_left - foot_right).normalized().expect("a chord");
-        let along = (-Vec3::new(c, s, 0.0)).normalized().expect("a direction");
-        assert!((chord.angle(along) - angle).abs() < 1e-10, "{opening} {angle}");
-    }
-}
-
-#[test]
-fn two_lengths_lie_along_the_supports_at_every_opening() {
-    // The feet of the centre at the returned offsets, worked out in the plane of the cross section as above.
-    for opening in [0.8, 1.2, FRAC_PI_2, 1.9, 2.0 * FRAC_PI_3] {
-        let measure = ChamferMeasure::TwoOffsets {
-            first: 2.0,
-            second: 3.0,
-            flip: false,
-        };
-        let [left, right] = measure.offsets(opening).expect("fits");
-        let wedge = PI - opening;
-        let (c, s) = (pm_numerics::cos(wedge), pm_numerics::sin(wedge));
-        assert!(((left + right * c) / s - 2.0).abs() < EPS, "{opening}");
-        assert!(((right + left * c) / s - 3.0).abs() < EPS, "{opening}");
-    }
-    // By hand at a wedge of 60 degrees: (2 − 3/2) / sin 60 and (3 − 2/2) / sin 60.
-    let measure = ChamferMeasure::TwoOffsets {
-        first: 2.0,
-        second: 3.0,
-        flip: true,
-    };
-    let [left, right] = measure.offsets(2.0 * FRAC_PI_3).expect("fits");
-    assert!((left - 2.0 / sin(FRAC_PI_3)).abs() < EPS, "flipped");
-    assert!((right - 0.5 / sin(FRAC_PI_3)).abs() < EPS, "flipped");
-}
-
-#[test]
-fn equal_lengths_are_the_equal_offsets_whose_contacts_lie_there() {
-    // The special case against the general one: a width w has its contacts at w · tan(a/2).
-    for opening in [0.5, 1.0, FRAC_PI_2, 2.0, 2.8] {
-        let width = 1.5;
-        let on_support = width * tan(opening / 2.0);
-        let measure = ChamferMeasure::TwoOffsets {
-            first: on_support,
-            second: on_support,
-            flip: false,
-        };
-        let [left, right] = measure.offsets(opening).expect("fits");
-        assert!((left - width).abs() < EPS, "{opening}");
-        assert!((right - width).abs() < EPS, "{opening}");
-    }
-}
-
-#[test]
-fn lengths_whose_centre_leaves_the_wedge_have_an_offset_below_zero() {
-    let of = |first, second| ChamferMeasure::TwoOffsets {
+fn a_measure_gives_the_cross_section_it_describes() {
+    let offsets = BlendSection::Chamfer(Law::Constant(2.0), Law::Constant(2.0));
+    assert_eq!(equal(2.0).section(), offsets);
+    // The first length lies on the right support, the second on the left one.
+    let lengths = |first, second| ChamferMeasure::TwoOffsets {
         first,
         second,
         flip: false,
     };
-    // At a wedge of 60 degrees the left offset is (first − second / 2) / sin 60, below 0 from second > 2 · first on.
-    let opening = 2.0 * FRAC_PI_3;
-    let [left, right] = of(1.0, 5.0).offsets(opening).expect("two lengths fit every opening");
-    assert!((left - (1.0 - 2.5) / sin(FRAC_PI_3)).abs() < EPS);
-    assert!((right - (5.0 - 0.5) / sin(FRAC_PI_3)).abs() < EPS);
-    let [left, right] = of(5.0, 1.0).offsets(opening).expect("two lengths fit every opening");
-    assert!(left > 0.0 && right < 0.0, "the other side");
-    let [left, right] = of(1.0, 50.0).offsets(1.0).expect("two lengths fit every opening");
-    assert!(
-        left > 0.0 && right > 0.0,
-        "a wedge wider than a right angle keeps every centre"
-    );
+    let from_edge = |left, right| BlendSection::EdgeChord(EdgeChord::Lengths([left, right]));
+    assert_eq!(lengths(1.0, 3.0).section(), from_edge(3.0, 1.0));
+    // Two equal lengths are lengths, no offsets: the contacts of an equal measure lie elsewhere off a right angle.
+    assert_eq!(lengths(2.0, 2.0).section(), from_edge(2.0, 2.0));
+    assert_ne!(lengths(2.0, 2.0).section(), offsets);
+    let angled = ChamferMeasure::OffsetAngle {
+        width: 2.0,
+        angle: FRAC_PI_6,
+        flip: false,
+    };
+    let chord = EdgeChord::LengthAngle {
+        side: SupportSide::Right,
+        length: 2.0,
+        angle: FRAC_PI_6,
+    };
+    assert_eq!(angled.section(), BlendSection::EdgeChord(chord));
+}
+
+#[test]
+fn flip_swaps_the_sides_of_the_cross_section_of_every_measure() {
+    let two = ChamferMeasure::TwoOffsets {
+        first: 1.0,
+        second: 3.0,
+        flip: false,
+    };
+    let angled = ChamferMeasure::OffsetAngle {
+        width: 2.0,
+        angle: FRAC_PI_6,
+        flip: false,
+    };
+    for measure in [equal(1.5), two, angled] {
+        let section = Arc::new(measure.section());
+        assert_eq!(
+            *BlendSection::swapped(&section),
+            measure.with_flip(true).section(),
+            "{measure:?}"
+        );
+    }
 }
 
 #[test]
@@ -281,21 +189,6 @@ fn only_a_measure_with_two_different_sides_has_a_side() {
         angle.has_side(),
         "at 45 degrees the sides differ wherever the edge is not right-angled"
     );
-}
-
-#[test]
-fn an_angle_at_or_above_the_opening_has_no_offsets() {
-    let of = |angle| ChamferMeasure::OffsetAngle {
-        width: 1.0,
-        angle,
-        flip: false,
-    };
-    // At and above the opening the chord misses the left support; below a − π/2 the centre only leaves the wedge.
-    assert_eq!(of(0.6).offsets(0.5), None);
-    let [_, right] = of(0.2).offsets(2.0).expect("reaches the left support");
-    assert!(right < 0.0, "the centre beyond the right support");
-    assert_eq!(of(0.5).offsets(0.5), None, "on the limit");
-    assert!(of(0.45).offsets(0.5).is_some());
 }
 
 #[test]
@@ -354,27 +247,27 @@ fn an_edge_in_two_sets_with_different_measures_fails() {
 }
 
 #[test]
-fn a_right_angled_edge_loses_the_triangle_of_its_offsets() {
-    // The block is 20 × 10 × 5. An edge of the lid of length 10 or 20 loses the triangle l·r/2 along its length.
+fn a_right_angled_edge_loses_the_triangle_of_its_lengths() {
+    // The block is 20 × 10 × 5. An edge of the lid of length 10 or 20 loses the triangle l·r/2 along its length, with
+    // the legs l and r on the two faces: there an offset is the leg on the other face, and beside a width w and an
+    // angle a the other leg is w · tan a.
+    let two = |flip| ChamferMeasure::TwoOffsets {
+        first: 1.0,
+        second: 2.0,
+        flip,
+    };
+    let angled = ChamferMeasure::OffsetAngle {
+        width: 2.0,
+        angle: FRAC_PI_6,
+        flip: false,
+    };
     let cases = [
-        equal(1.0),
-        ChamferMeasure::TwoOffsets {
-            first: 1.0,
-            second: 2.0,
-            flip: false,
-        },
-        ChamferMeasure::TwoOffsets {
-            first: 1.0,
-            second: 2.0,
-            flip: true,
-        },
-        ChamferMeasure::OffsetAngle {
-            width: 2.0,
-            angle: FRAC_PI_6,
-            flip: false,
-        },
+        (equal(1.0), [1.0, 1.0]),
+        (two(false), [2.0, 1.0]),
+        (two(true), [1.0, 2.0]),
+        (angled, [2.0 * tan(FRAC_PI_6), 2.0]),
     ];
-    for measure in cases {
+    for (measure, [left, right]) in cases {
         let mut block = block();
         let edge = top_edge(&block.part);
         let at = chamfer(
@@ -388,7 +281,6 @@ fn a_right_angled_edge_loses_the_triangle_of_its_offsets() {
         let state = block.part.state_after(at).expect("computed");
         let located = state.world().edges().iter().count();
         assert!(located > 0);
-        let [left, right] = measure.offsets(FRAC_PI_2).expect("fits");
         let before = block.part.state_before(at).expect("computed");
         let length = before
             .world()
@@ -411,9 +303,8 @@ fn a_right_angled_edge_loses_the_triangle_of_its_offsets() {
 }
 
 #[test]
-fn the_first_offset_belongs_to_the_left_support_and_flip_swaps_the_sides() {
-    // At a right-angled edge the contact on a support lies at the offset of the other: the offset from the left support
-    // shows on the right one. Left of the edge, seen along it from outside the material.
+fn the_first_length_lies_on_the_right_support_and_flip_swaps_the_sides() {
+    // Left and right of the edge, seen along it from outside the material.
     for (flip, on_left, on_right) in [(false, 2.0, 1.0), (true, 1.0, 2.0)] {
         let mut block = block();
         let edge = top_edge(&block.part);
@@ -618,7 +509,7 @@ pub(crate) fn notched_block() -> (Part, Vec<Reference>) {
     use crate::thin_tests::polygon;
     use crate::{EndCondition, ExtrudeExtent, PlaneChoice, ToolOperation};
 
-    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let mut part = Part::new(Arc::new(crate::tests::Collect::default()));
     let corners = [
         (0.0, 0.0),
         (20.0, 0.0),
@@ -655,7 +546,7 @@ pub(crate) fn block_on_a_plate() -> (Part, Vec<Reference>) {
     use crate::tests::{extrude, extrude_into, rectangle, region_reference, sketch_feature, sketch_on};
     use crate::{EndCondition, ExtrudeExtent, PlaneChoice, ToolOperation};
 
-    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let mut part = Part::new(Arc::new(crate::tests::Collect::default()));
     let (feature, _, _) = sketch_feature(&mut part, &rectangle(0.0, 0.0, 40.0, 30.0));
     part.insert(feature);
     part.regenerate(0).expect("the sketch regenerates");
@@ -762,7 +653,6 @@ fn a_face_as_target_cuts_its_edges() {
 fn the_numbers_of_a_measure_lie_where_they_act() {
     use crate::tests::{Collect, circle, extrude_with, sketch_on};
     use crate::{BasePlane, EndCondition, ExtrudeExtent, PlaneChoice};
-    use std::sync::Arc;
 
     let mut cylinder = Part::new(Arc::new(Collect::default()));
     let sketch = sketch_on(&mut cylinder, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 6.0));
@@ -836,7 +726,7 @@ fn a_rib_exactly_twice_as_wide_as_the_chamfer_comes_to_a_ridge() {
 
     use crate::tests::{extrude, rectangle, region_reference, sketch_feature};
 
-    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let mut part = Part::new(Arc::new(crate::tests::Collect::default()));
     let (feature, _, _) = sketch_feature(&mut part, &rectangle(0.0, 0.0, 20.0, 10.0));
     part.insert(feature);
     part.regenerate(0).expect("the sketch regenerates");
@@ -883,7 +773,7 @@ fn plate_with_a_block() -> (Part, Reference) {
     use crate::tests::{extrude, extrude_into, rectangle, region_reference, sketch_feature, sketch_on};
     use crate::{EndCondition, ExtrudeExtent, PlaneChoice, ToolOperation};
 
-    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let mut part = Part::new(Arc::new(crate::tests::Collect::default()));
     let (feature, _, _) = sketch_feature(&mut part, &rectangle(0.0, 0.0, 40.0, 30.0));
     part.insert(feature);
     part.regenerate(0).expect("the sketch regenerates");
@@ -982,10 +872,15 @@ fn a_measure_scaled_to_a_size_keeps_its_kind_its_ratio_its_angle_and_its_side() 
             flip: true,
         }
     );
-    // Scaled offsets are the offsets of the scaled measure: the conversion is linear in the lengths.
-    let [l, r] = offsets.offsets(FRAC_PI_2).expect("a right angle fits");
-    let [l2, r2] = offsets.with_size(4.0).offsets(FRAC_PI_2).expect("a right angle fits");
-    assert!((l2 - 2.0 * l).abs() < EPS && (r2 - 2.0 * r).abs() < EPS);
+    // The cross section of a measure scaled to twice its size is that of the measure at twice the scale.
+    for measure in [offsets, angle.with_size(2.0)] {
+        let section = Arc::new(measure.section());
+        assert_eq!(
+            *BlendSection::similar(&section, 2.0, false),
+            measure.with_size(4.0).section(),
+            "{measure:?}"
+        );
+    }
 }
 
 #[test]

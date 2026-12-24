@@ -25,7 +25,7 @@ use pm_protocol::sketch::{
     ConstraintSpec as C, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchOp, SketchRef as R,
     SnapPointView,
 };
-use pm_sketch::{EntityGeometry, Sketch, SketchObject};
+use pm_sketch::{EntityGeometry, Region, Sketch, SketchObject};
 
 /// How far a point found by its coordinates may lie from them, in mm: far above what a solved sketch leaves, far below
 /// every size of the scenes.
@@ -229,15 +229,22 @@ impl Bench {
 
     /// A solid from every region of a sketch.
     pub fn extrude(&mut self, sketch: &Name, end: EndCondition, operation: ToolOperation) -> Name {
-        self.extrude_over(sketch, ExtrudeExtent::OneSide(end), operation)
+        self.extrude_some(sketch, |_| true, ExtrudeExtent::OneSide(end), operation)
     }
 
-    /// A solid from every region of a sketch, over an extent to one side or to both.
-    pub fn extrude_over(&mut self, sketch: &Name, extent: ExtrudeExtent, operation: ToolOperation) -> Name {
+    /// A solid from the regions of a sketch that `picked` takes, over an extent to one side or to both.
+    pub fn extrude_some(
+        &mut self,
+        sketch: &Name,
+        picked: impl Fn(&Region) -> bool,
+        extent: ExtrudeExtent,
+        operation: ToolOperation,
+    ) -> Name {
         let state = self.part.state_after(self.at(sketch)).expect("computed");
         let regions = &state.sketch(sketch).expect("a sketch").regions;
         let regions = regions
             .iter()
+            .filter(|r| picked(r))
             .map(|r| Reference::new(state, r.name.clone()).expect("a region"))
             .collect();
         let name = self.part.new_feature_name(Token::Extrude);
