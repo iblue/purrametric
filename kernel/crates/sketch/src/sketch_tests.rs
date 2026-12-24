@@ -17,7 +17,7 @@ use crate::solve::DragPull;
 use crate::system::System;
 use crate::test_support::{
     SOLVED, arc, build, circle, circle_edits, condition, constrain, created, dimension, dimensioned_rectangle, empty,
-    entity, entity_id, halved_rectangle, line, line_edits, named, point, position, rectangle,
+    entity, entity_id, ground, halved_rectangle, line, line_edits, named, point, position, rectangle, sketch_name,
 };
 
 #[test]
@@ -1459,4 +1459,50 @@ fn an_expression_sets_the_value_of_a_dimension_as_its_kind_takes_it_and_a_typed_
     let typed = driven.set_value(&width, 22.0).expect("solves");
     assert_eq!(typed.constraint(id).expression, None);
     assert_eq!(dimension_value(&typed, &width), Some(22.0));
+}
+
+#[test]
+fn a_line_dragged_across_the_centre_of_the_circle_it_touches_touches_it_from_the_other_side() {
+    // The circle about the held origin (0, 0) touches a horizontal line 5 above it.
+    let mut s = empty();
+    let c = point(&mut s, 0.0, 0.0);
+    let ring = circle(&mut s, c, 5.0);
+    let (a, b) = (point(&mut s, -20.0, 5.0), point(&mut s, 20.0, 5.0));
+    let l = line(&mut s, a, b);
+    constrain(&mut s, Constraint::Geometric(G::Fix { point: c }));
+    let tangent = G::Tangent {
+        curve_a: l,
+        curve_b: ring,
+    };
+    constrain(&mut s, Constraint::Geometric(tangent));
+    constrain(&mut s, Constraint::Geometric(G::HorizontalLine { line: l }));
+    let (start, _) = s.edit(&[]).expect("the sketch solves as it is drawn");
+    let radius = |s: &Sketch| match &s.entity(ring).geometry {
+        EntityGeometry::Circle(circle) => circle.radius,
+        other => panic!("a circle, got {other:?}"),
+    };
+    // In one step from the start, and in steps that go on from each other.
+    let mut shown = start.clone();
+    for y in [3.0, 1.0, -1.0, -3.0, -20.0, 4.0] {
+        for from in [&start, &shown.clone()] {
+            let pulls = [a, b].map(|p| DragPull::Point {
+                point: p,
+                target: Vec3::new(from.point(p).position.x, y, 0.0),
+            });
+            shown = from.drag_pulls(&pulls).expect("the circle follows the line");
+            let at = shown.point(a).position.y;
+            assert!((at - y).abs() < 1e-2, "the line at {at} for {y}");
+            assert!(
+                (radius(&shown) - at.abs()).abs() < SOLVED,
+                "{} for {at}",
+                radius(&shown)
+            );
+            // The end of the drag leaves everything where it was dropped, and the file has it so.
+            let (dropped, _) = shown.edit(&[]).expect("the dragged sketch solves");
+            assert!(dropped.point(a).position.coincides(shown.point(a).position, SOLVED));
+            let content = dropped.content();
+            let opened = Sketch::from_content(sketch_name(), ground(), content.clone()).expect("the file opens");
+            assert_eq!(opened.content(), content);
+        }
+    }
 }

@@ -27,6 +27,8 @@ An entity of the user vanishes if both hold for one of its sizes:
 | ellipse and arc of one | both semi-axes, for the arc the distances of the start from the middle and the end as well |
 | spline, text | none: its size lies in no fixed number of points |
 
+**A radius has no sign.** For the solve it is an unknown that may pass 0: a line that touches a circle is dragged across its centre, and the circle shrinks to nothing and grows again on the other side. What is written is its size, and the side is the one the line lies on now.
+
 **What gets short with what it hangs on is what the user asked for.** When the width of a rectangle goes from 100 to 5, everything between its sides gets shorter, whether the constraints determine its length or not. A line between the sides whose ends only lie on them could keep its length by standing at an angle; it does not turn, a twentieth is left of it along what it was, and it stays as the closest solution has it.
 
 **3. Then the solution is followed.** What the constraints are off by at the start is taken back in parts, a sixteenth at a time, each solved from the solution of the part before (`GaussNewton::follow`); a part that is not found is halved, down to a sixty-fourth of that. So what holds at the start holds all the way. On that way every group of points that hang together by entities has a rigid motion as a whole, at a ten-thousandth of the cost of moving its points one by one: what is free moves and turns first, and is deformed only as far as the constraints ask for it.
@@ -51,6 +53,7 @@ What is asked is the side a segment lies on in the sketch before the change. A c
 | finds none | – | `Overconstrained` with the constraints in conflict, if some contradict each other (5) |
 | finds none | – | else the solution that is followed; if there is none either, the error of the direct solve |
 | of a drag | – | what the direct solve gives: a step of the pointer is short, and the next one goes on from it |
+| finds a solution, of a drag as well | a circle, whose radius is below 0 | the circle of that size, touched from the other side, if it fulfils the constraints so; else the circle would degenerate |
 | finds a solution, of a drag as well | a segment of a cut corner is not on its side, or the cut is gone | the solution from the corner cut anew, if fewer corners are so in it; else the one found |
 
 ## At the bound

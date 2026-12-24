@@ -16,7 +16,7 @@ use std::cmp::Ordering;
 
 use pm_naming::Name;
 use pm_numerics::{
-    CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, DRAG_WEIGHT, GaussNewton, LINEAR_RESOLUTION, Matrix,
+    CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, DRAG_WEIGHT, GaussNewton, GaussNewtonResult, LINEAR_RESOLUTION, Matrix,
     SKETCH_METRIC_TARGET, Vec3, Vector, compare_exact, equal_exact,
 };
 use pm_trace::{Module, Span, Trace};
@@ -75,7 +75,12 @@ pub enum DragPull {
 /// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
 /// resolution is still solved.
 ///
+/// The radius of a circle is an unknown that may pass 0, e.g. where a line that touches the circle is dragged across
+/// its centre. The solution is then the circle of the size of that radius, touched from the other side ([`solved`]).
+///
 /// # Errors
+/// [`SketchError::Degenerate`] with a circle whose radius comes out below 0 and whose size does not fulfil the
+/// constraints, e.g. a difference of radii;
 /// [`SketchError::Lost`] with the copies on other turns of a Surface Sketch whose Faces no longer go around;
 /// [`SketchError::Overconstrained`] with the contradicting constraints, if `diagnosis` asks for it and there are
 /// some; otherwise [`SketchError::NotConverged`] with the constraint of the largest residual.
@@ -203,11 +208,7 @@ fn solve_from(
             }
         }
         match result {
-            Ok(solution) => Ok(Solved {
-                sketch: written(sketch, &system, &solution.x),
-                system,
-                jacobian: solution.jacobian,
-            }),
+            Ok(solution) => solved(sketch, system, solution, &pulled),
             Err(_) => {
                 let (_, residuals, jacobian) = best.expect("the solver evaluates the start before it can fail");
                 if diagnosis == Diagnosis::Conflicts {
@@ -225,8 +226,57 @@ fn solve_from(
     })
 }
 
-/// `sketch` with the solved positions and radii of `x`, and the points of instances that have no unknown where these
-/// put them; only what changed is written, so that unchanged leaves stay shared with the previous version.
+/// The solved sketch of `solution`, which `system` has for `sketch`; `pulled` are the points a drag pulls.
+///
+/// A radius below 0 is written by its size. The conditions a circle is in hold for that one as well where they name
+/// the side it lies on, e.g. a tangency, once the side is taken from the solution instead of the sketch before. So the
+/// system of the sketch as solved replaces `system` then, and is asked whether it holds there.
+///
+/// # Errors
+/// [`SketchError::Degenerate`] with the first circle of a radius below 0 where it does not.
+///
+/// # Cost
+/// O(what changed); with a radius below 0 the system is built and evaluated once more.
+fn solved(
+    sketch: &Sketch,
+    system: System,
+    solution: GaussNewtonResult,
+    pulled: &[SketchPointId],
+) -> Result<Solved, SketchError> {
+    let out = written(sketch, &system, &solution.x);
+    let below = system.radius_columns().find(|&(_, c)| {
+        compare_exact(
+            solution.x[c],
+            0.0,
+            "the sign of an unknown as it is: the size that is written differs from it only below 0",
+        ) == Ordering::Less
+    });
+    let Some((circle, _)) = below else {
+        return Ok(Solved {
+            sketch: out,
+            system,
+            jacobian: solution.jacobian,
+        });
+    };
+    let system = System::with_pulled(&out, &out, pulled);
+    let (residuals, jacobian) = system.evaluate(&system.start());
+    match compare_exact(
+        residuals.max_abs(),
+        CONSTRAINT_RESOLUTION,
+        "the largest residual against the one a solve accepts",
+    ) {
+        Ordering::Less | Ordering::Equal => Ok(Solved {
+            sketch: out,
+            system,
+            jacobian,
+        }),
+        Ordering::Greater => Err(SketchError::Degenerate(sketch.entity(circle).name.clone())),
+    }
+}
+
+/// `sketch` with the solved positions and the sizes of the solved radii of `x`, and the points of instances that have
+/// no unknown where these put them; only what changed is written, so that unchanged leaves stay shared with the
+/// previous version.
 fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
     let mut out = sketch.clone();
     for (id, c) in system.point_columns() {
@@ -244,15 +294,16 @@ fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
         }
     }
     for (id, c) in system.radius_columns() {
+        let radius = x[c].abs();
         if let EntityGeometry::Circle(circle) = &out.entity(id).geometry
             && compare_exact(
                 circle.radius,
-                x[c],
+                radius,
                 "the stored radius against the solved one: only a changed number is written, an unchanged one keeps \
                  the leaf shared",
             ) != Ordering::Equal
         {
-            out.set_radius(id, x[c]);
+            out.set_radius(id, radius);
         }
     }
     out.place_instances(system.followers());
@@ -361,5 +412,38 @@ impl Sketch {
                 vec![pull(a.center, center), onto(a.start), onto(a.mid), onto(a.end)]
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::constraint::{Constraint, GeometricConstraint};
+    use crate::test_support::{circle, constrain, empty, point};
+
+    #[test]
+    fn a_radius_below_zero_is_refused_where_no_circle_of_its_size_fulfils_the_constraints() {
+        // A circle through a point 5 from its centre, and a solution as no solve finds it: 7 below zero.
+        let mut s = empty();
+        let (center, rim) = (point(&mut s, 0.0, 0.0), point(&mut s, 5.0, 0.0));
+        let ring = circle(&mut s, center, 5.0);
+        let on = GeometricConstraint::PointOnCurve {
+            point: rim,
+            curve: ring,
+        };
+        constrain(&mut s, Constraint::Geometric(on));
+        let at = |radius: f64| {
+            let system = System::new(&s, &s);
+            let mut x = system.start();
+            x[system.radius_column(ring).expect("a circle has a radius")] = radius;
+            let jacobian = system.evaluate(&x).1;
+            solved(&s, system, GaussNewtonResult { x, jacobian }, &[])
+        };
+        assert_eq!(
+            at(-7.0).err(),
+            Some(SketchError::Degenerate(s.entity(ring).name.clone()))
+        );
+        let written = at(-5.0).expect("the circle of radius 5 runs through the point").sketch;
+        assert_eq!(written.content(), s.content());
     }
 }
