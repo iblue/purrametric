@@ -18,12 +18,12 @@
 # the larger amount of work in shorter pieces, so that both end together instead of the end-to-end tests running on
 # after the kernel's tests are done.
 #
-# The gate is a heavy job (`tools/heavy.sh`): it waits until no other one runs on the machine. Every step runs under a
-# memory limit of its own (`systemd-run --user --scope -p MemoryMax=…`: `BUILD_MEMORY_LIMIT` for a step that compiles,
-# `MEMORY_LIMIT` for any other) and writes into a log of its own. A line tells when each step started and when it ended,
-# with its status and its wall time. At the end the log of every step that failed follows in full, and of every step
-# that passed the lines in which it sums up what it ran. Exits with a status other than 0 if a step failed, after every
-# step that started has ended.
+# The gate is a heavy job that runs alone (`tools/heavy.sh --alone`), also on a machine that allows several: it waits
+# until no other one runs. Every step runs under a memory limit of its own (`systemd-run --user --scope -p MemoryMax=…`:
+# `BUILD_MEMORY_LIMIT` for a step that compiles, `MEMORY_LIMIT` for any other) and writes into a log of its own. A line
+# tells when each step started and when it ended, with its status and its wall time. At the end the log of every step
+# that failed follows in full, and of every step that passed the lines in which it sums up what it ran. Exits with a
+# status other than 0 if a step failed, after every step that started has ended.
 #
 # Takes no arguments: it checks everything.
 
@@ -39,7 +39,7 @@ kernel=$root/kernel
 app=$root/app
 
 if [[ -z ${PURRAMETRIC_HEAVY_JOB:-} ]]; then
-  exec "$root/tools/heavy.sh" --own-limits "$root/tools/gate.sh"
+  exec "$root/tools/heavy.sh" --alone --own-limits "$root/tools/gate.sh"
 fi
 
 logs=$(mktemp -d)
