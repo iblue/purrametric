@@ -16,6 +16,7 @@
 //!   on what the events leave of each edge, corner and side ([`whole`]).
 
 mod bench;
+mod conic;
 mod derived;
 mod event;
 mod later;
