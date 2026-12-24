@@ -1,6 +1,6 @@
-//! The links of a sketch to an object outside it: every relation, every dimension and every way to draw onto the
-//! object, each with a check that measures the solved sketch against the image of the object as the scene or the model
-//! has it.
+//! The links of a sketch in a plane to an object outside it: every relation, every dimension and every way to draw onto
+//! the object, each with a check that measures the solved sketch against the image of the object as the scene or the
+//! model has it.
 
 use std::f64::consts::FRAC_PI_2;
 
@@ -13,16 +13,17 @@ use pm_sketch::{EntityGeometry, Sketch, SketchObject};
 
 use crate::bench::{Bench, Created, Refused, circle, con, created, derive, geometry, line, position, pt};
 use crate::shape::{Image, Kind};
+use crate::smooth::{can_be_continued, continued};
 
 /// How far what a link holds may be off where the check measures it, in mm (for a direction the sine of the angle, over
 /// the lengths of the scenes): ten times the linear resolution, above what the solver leaves and far below a jump.
 const MEASURED: f64 = 1e-6;
 
 /// How far the two halves of a curve may differ in length, in mm: the error of measuring them by chords.
-const HALVES: f64 = 1e-3;
+pub const HALVES: f64 = 1e-3;
 
 /// A length no line and no circle of a link shrinks to, in mm: one that does collapsed instead of holding the link.
-const COLLAPSED: f64 = 1e-3;
+pub const COLLAPSED: f64 = 1e-3;
 
 /// What a link is made on.
 pub struct Target<'a> {
@@ -39,11 +40,11 @@ pub struct Target<'a> {
 
 impl Target<'_> {
     /// The object as an operation names it.
-    fn src(&mut self) -> R {
+    pub fn src(&mut self) -> R {
         self.bench.n(&self.source.clone())
     }
 
-    fn edit(&mut self, ops: &[SketchOp]) -> Result<Created, Refused> {
+    pub fn edit(&mut self, ops: &[SketchOp]) -> Result<Created, Refused> {
         self.bench.edit(&self.sketch.clone(), ops)
     }
 }
@@ -106,14 +107,14 @@ pub struct Link {
     pub make: fn(&mut Target<'_>) -> Option<Result<Check, Refused>>,
 }
 
-fn is_near(what: &str, got: f64, want: f64, within: f64) -> Found {
+pub fn is_near(what: &str, got: f64, want: f64, within: f64) -> Found {
     match (got - want).abs() <= within {
         true => Ok(()),
         false => Err(format!("{what} is {got}, not {want}")),
     }
 }
 
-fn near(what: &str, got: f64, want: f64) -> Found {
+pub fn near(what: &str, got: f64, want: f64) -> Found {
     is_near(what, got, want, MEASURED)
 }
 
@@ -133,13 +134,13 @@ fn along(ends: [Vec2; 2]) -> Result<Vec2, String> {
 const BESIDE: Vec2 = Vec2 { x: 3.0, y: 2.0 };
 
 /// The value of the distances the links hold, in mm.
-const DISTANCE: f64 = 7.0;
+pub const DISTANCE: f64 = 7.0;
 
 /// The angle the links hold, in rad.
-const ANGLE: f64 = 0.5;
+pub const ANGLE: f64 = 0.5;
 
 /// Makes a link by `ops`, checked by `check` on the names of the first object of each.
-fn by(
+pub fn by(
     t: &mut Target<'_>,
     ops: &[SketchOp],
     check: impl Fn(&View<'_>, &[Name]) -> Found + 'static,
@@ -178,12 +179,17 @@ fn is_line(image: &Image) -> bool {
     matches!(image.kind(), Kind::Line | Kind::EdgeOn)
 }
 
+/// Whether the object is a plane, to which only a 3D sketch is linked.
+fn is_plane(image: &Image) -> bool {
+    image.kind() == Kind::Plane
+}
+
 fn is_round(image: &Image) -> bool {
     matches!(image.kind(), Kind::Circle | Kind::Arc)
 }
 
 fn is_curve(image: &Image) -> bool {
-    !matches!(image.kind(), Kind::Point | Kind::EndOn)
+    !matches!(image.kind(), Kind::Point | Kind::EndOn | Kind::Plane)
 }
 
 /// Whether the image is a curve the solver knows a tangency with where it ends.
@@ -191,7 +197,7 @@ fn has_tangent_end(image: &Image) -> bool {
     matches!(image.kind(), Kind::Line | Kind::Arc | Kind::Free) && !image.is_closed()
 }
 
-/// Every link of the tests.
+/// Every link of the tests in a plane.
 pub const LINKS: &[Link] = &[
     Link {
         name: "coincident",
@@ -316,7 +322,7 @@ pub const LINKS: &[Link] = &[
     Link {
         name: "point on curve",
         // A curve seen end on is a point, and a point on it lies there.
-        fits: |i| !is_point(i),
+        fits: |i| !is_point(i) && !is_plane(i),
         on_end: false,
         make: |t| {
             let (curve, start) = (t.src(), t.image.point() + BESIDE * 0.3);
@@ -660,6 +666,24 @@ pub const LINKS: &[Link] = &[
         },
     },
     Link {
+        name: "spline by control points tangent where the curve starts",
+        fits: |i| can_be_continued(i.kind(), i),
+        on_end: true,
+        make: |t| continued(t, 1, true),
+    },
+    Link {
+        name: "spline G2 where the curve starts",
+        fits: |i| can_be_continued(i.kind(), i),
+        on_end: true,
+        make: |t| continued(t, 2, true),
+    },
+    Link {
+        name: "spline G3 where the curve starts",
+        fits: |i| can_be_continued(i.kind(), i),
+        on_end: true,
+        make: |t| continued(t, 3, true),
+    },
+    Link {
         name: "concentric",
         fits: |i| is_round(i) || i.kind() == Kind::Ellipse,
         on_end: false,
@@ -718,7 +742,7 @@ pub const LINKS: &[Link] = &[
     },
     Link {
         name: "pierce",
-        fits: |i| !is_point(i) && !i.pierces().is_empty(),
+        fits: |i| !is_point(i) && !is_plane(i) && !i.pierces().is_empty(),
         on_end: false,
         make: |t| {
             let (at, up) = *t.image.pierces().first()?;
@@ -746,7 +770,7 @@ pub const LINKS: &[Link] = &[
     },
     Link {
         name: "converted",
-        fits: |_| true,
+        fits: |i| !is_plane(i),
         on_end: false,
         make: |t| {
             // Taken as geometry of the sketch, with a line of the user from its first point.
