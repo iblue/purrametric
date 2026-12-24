@@ -637,6 +637,36 @@ fn a_straight_way_meets_a_chord_however_far_away_and_a_bent_one_that_leaves_the_
 }
 
 #[test]
+fn a_way_that_crosses_the_line_of_a_chord_behind_its_start_meets_no_chord_there_and_goes_on() {
+    let edge = (Vec3::ZERO, Vec3::X);
+    let on = |support: &Surface, (from, degrees): (Vec3, f64), towards: Vec3| {
+        let begin = support.uv_of(edge.0, Vec2::ZERO).expect("on the surface");
+        SoughtContact::at_angle(edge, (SupportSide::Left, from), degrees.to_radians(), 20.0)
+            .way_over(support, begin, towards)
+    };
+    let round = |centre: Vec3| {
+        let frame = Frame::new(centre, Vec3::X, Vec3::Y).expect("a frame");
+        Surface::Cylinder(Cylinder::new(frame, 5.0))
+    };
+    // A groove that falls off by 30° from the flat z = 0. At 25° the chord meets it. At 31° the whole circle lies on
+    // one side of its line, and at the larger angles the line crosses the circle in the air, behind the chord.
+    let falls = 30.0f64.to_radians();
+    let along = Vec3::new(0.0, cos(falls), -sin(falls));
+    let groove = round(Vec3::new(0.0, sin(falls), cos(falls)) * 5.0);
+    let way = |degrees: f64| on(&groove, (-Vec3::Y * 0.04, degrees), along).expect("a circle");
+    assert!(contact_on(&way(25.0)).is_some());
+    for degrees in [31.0, 40.0, 60.0, 89.0] {
+        assert_eq!(way(degrees).contact, OnTheWay::Never, "{degrees}");
+    }
+    // Inside a rod the line crosses the circle behind the chord and ahead. The way that comes to it behind first would
+    // meet the chord from the side away from the edge.
+    let rod = round(-Vec3::Z * 5.0);
+    let from = (Vec3::new(0.0, -1.0, -1.0), 60.0);
+    assert!(contact_on(&on(&rod, from, Vec3::Y).expect("a circle")).is_some_and(|contact| contact.y > 4.0));
+    assert!(on(&rod, from, -Vec3::Y).is_none());
+}
+
+#[test]
 fn a_way_begins_in_the_plane_beside_its_start_and_goes_on_beyond_the_knots_of_a_surface() {
     // A band along x over a parabola whose knots end 3 from the edge.
     let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("one span");

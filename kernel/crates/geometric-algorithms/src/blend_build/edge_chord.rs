@@ -53,16 +53,16 @@ use pm_geometry::{
     SurfaceEval, Symmetry, unroll,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, LINEAR_RESOLUTION, NEWTON_MAX_STEPS,
-    Newton, SolveError, Transform, Vec2, Vec3, clamp_exact, classify, compare_exact, cos, larger_exact, sin,
-    solve_small,
+    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, LINEAR_RESOLUTION,
+    MIN_FEATURE_FACTOR, NEWTON_MAX_STEPS, Newton, SolveError, Transform, Vec2, Vec3, clamp_exact, classify,
+    compare_exact, compare_with_tolerance, cos, larger_exact, parameter_step, sin, solve_small,
 };
 use pm_trace::{Counter, Trace};
 
 use super::Build;
 use super::support::{Orientation, SupportPoint};
 use super::system::{FIRST_SCALE, MovingPoint, Refused, SectionPlane, aim_of, marched, refusal, way_of};
-use crate::meeting::{Walked, first_place};
+use crate::meeting::{Walked, first_place, walked_on};
 use crate::{BranchEnds, GeometricAlgorithmsSurface, Hints, SearchRegion};
 
 /// The system of a chord measured from its edge at one x ([`Build::edge_chord_in`]).
@@ -872,8 +872,8 @@ impl SoughtContact {
     ///
     /// # Returns
     /// The way; empty where nothing is proven: the surface touches the plane at the start, the search for the curve
-    /// leaves a region undecided or fails, or the way first meets the line of the chord behind the point the chord
-    /// starts at.
+    /// leaves a region undecided or fails, or the way comes to the chord only after it has crossed the line of the
+    /// chord behind the point the chord starts at.
     ///
     /// # Preconditions
     /// `towards` is a unit vector along the way at its start; the surface at `start` lies in the plane within the
@@ -948,9 +948,8 @@ impl SoughtContact {
             let on = branch.curve.derivatives(t, 1);
             Ok(self.walked(t, on.at(0), on.at(1), towards))
         };
-        let contact = match first_place(&at, range, (), LINEAR_RESOLUTION).ok()? {
-            Some(found) if self.lies_ahead(found.position) => OnTheWay::At(found.t),
-            Some(_) => return None,
+        let contact = match self.first_ahead(&at, range)? {
+            Some(contact) => OnTheWay::At(contact),
             None if end == at_start => OnTheWay::Never,
             None => match &branch.curve {
                 Curve::Line(_) => self.straight_on(&at(range.1, &mut ()).ok()?, range),
@@ -964,6 +963,54 @@ impl SoughtContact {
             range,
             contact,
         })
+    }
+
+    /// The parameter at which a way over `range` first comes to the contact point, `at` being its place at a parameter.
+    /// Behind the point the chord starts at the way may cross the line of the chord: there it meets no chord, and it
+    /// goes on.
+    ///
+    /// # Returns
+    /// None where the way comes to it nowhere on the range. Empty where nothing is proven: the search fails, the way
+    /// passes the start of the chord itself, runs along the line behind it, or comes to the chord from the other side
+    /// of that line.
+    ///
+    /// # Cost
+    /// A walk along the way ([`first_place`]).
+    fn first_ahead(
+        &self,
+        at: &impl Fn(f64, &mut ()) -> Result<Walked<()>, SolveError>,
+        range: (f64, f64),
+    ) -> Option<Option<f64>> {
+        let (mut from, mut crossed) = (range.0, false);
+        loop {
+            let Some(found) = first_place(at, (from, range.1), (), LINEAR_RESOLUTION).ok()? else {
+                return Some(None);
+            };
+            let behind = match self.measure {
+                ContactMeasure::Length(_) => return Some(Some(found.t)),
+                ContactMeasure::Chord { from, direction, .. } => (from - found.position).dot(direction),
+            };
+            match classify(behind, LINEAR_RESOLUTION) {
+                Comparison::Less => return (!crossed).then_some(Some(found.t)),
+                Comparison::Within => return None,
+                Comparison::Greater => crossed = true,
+            }
+            // On the other side of the line, clear of it by the minimum feature size at the tolerance of the search. The
+            // part of the way up to there is shorter than the way back to the chord, so no point of it lies on that.
+            let step = parameter_step(MIN_FEATURE_FACTOR * LINEAR_RESOLUTION, found.rate.abs())?;
+            match compare_with_tolerance(step * found.speed, behind, LINEAR_RESOLUTION) {
+                Comparison::Less => from = walked_on(found.t, step, range.1),
+                Comparison::Within | Comparison::Greater => return None,
+            }
+            if compare_exact(
+                from,
+                range.1,
+                "a place of a way against its end, which it reaches exactly",
+            ) == Ordering::Equal
+            {
+                return Some(None);
+            }
+        }
     }
 
     /// Whether a straight way over `range` that ends at `end` without the contact point comes to it farther on. A chord
@@ -1026,17 +1073,6 @@ impl SoughtContact {
             speed: velocity.length(),
             position: point,
             foot: (),
-        }
-    }
-
-    /// Whether a point without a miss is the contact point: on a chord it lies ahead of the point the chord starts at,
-    /// by more than the linear resolution.
-    fn lies_ahead(&self, point: Vec3) -> bool {
-        match self.measure {
-            ContactMeasure::Length(_) => true,
-            ContactMeasure::Chord { from, direction, .. } => {
-                classify((point - from).dot(direction), LINEAR_RESOLUTION) == Comparison::Greater
-            }
         }
     }
 }
