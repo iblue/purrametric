@@ -5,7 +5,7 @@
 //! An act is a number: the seed of the hand that chooses what is done from what the part has at that moment. So every
 //! part of a sequence is a sequence as well, and one that fails is shortened to the acts it needs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use pm_features::prelude::*;
@@ -13,7 +13,7 @@ use pm_features::{
     EndCondition, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Located, State, ToolOperation,
 };
 use pm_geometry::{CurveEval, Surface};
-use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
 use pm_numerics::{SplitMix64, Vec2, Vec3};
 use pm_protocol::NameId;
 use pm_protocol::sketch::{
@@ -810,7 +810,32 @@ fn holds(s: &Sketch) -> Result<(), String> {
             return Err(format!("a relation is off: {kind}: {} by {off}", c.name.to_text()));
         }
     }
-    Ok(())
+    match taken_twice(s) {
+        Some(name) => Err(format!("taken twice: {}", name.to_text())),
+        None => Ok(()),
+    }
+}
+
+/// A curve that bounds regions and is another one once more: from the same object of the model, in the same role,
+/// between the same points.
+fn taken_twice(s: &Sketch) -> Option<Name> {
+    let mut found = BTreeSet::new();
+    let taken = s.entities().filter(|(_, e)| e.is_taken() && !e.construction);
+    taken
+        .filter_map(|(_, e)| match e.name.stem().body() {
+            NameBody::Created { role, sources, .. } => {
+                let mut ends: Vec<Name> = e
+                    .geometry
+                    .points()
+                    .into_iter()
+                    .map(|p| s.point(p).name.clone())
+                    .collect();
+                ends.sort();
+                Some((e, (*role, sources.clone(), ends)))
+            }
+            _ => None,
+        })
+        .find_map(|(e, what)| (!found.insert(what)).then(|| e.name.clone()))
 }
 
 /// What is wrong with the part as it stands: a relation that does not hold, something that does not lie on what it was

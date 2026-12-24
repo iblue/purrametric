@@ -553,6 +553,54 @@ fn a_curve_goes_on_as_the_whole_where_a_face_at_it_that_was_taken_as_well_has_on
         assert_eq!(again.content(), now.content(), "nothing has changed");
         let back = now.with_derived(&whole, &Nowhere).expect("solves");
         assert_eq!(back.content().entities, s.content().entities);
+        // Without the edge there is no whole: the line goes with it, and the piece of the face stays.
+        let taken_by = c[usize::from(!edge_first)][0].clone();
+        let (without, _) = now
+            .edit(&[SketchEdit::RemoveDerivation {
+                derivation: named(&taken_by),
+            }])
+            .expect("the edge is let go");
+        let without = without
+            .with_derived(std::slice::from_ref(&half), &Nowhere)
+            .expect("nothing is lost");
+        assert_eq!((without.entities().count(), without.constraints().count()), (1, 0));
+    }
+}
+
+#[test]
+fn an_edge_that_is_whole_again_is_one_line_whichever_pieces_of_it_were_taken() {
+    let (name, _, _, derived) = front();
+    let mut both = slotted(false);
+    both.wholes = None;
+    // The slot parts the face, and the sketch follows either half of it.
+    let half = |number: u32, a: (u32, f64), b: (u32, f64)| {
+        let ends = [a, b].map(|(vertex, at)| (corner(vertex), x(at)));
+        let of = edge(piece(1, number), face(2));
+        projected_line(&of, (&ends[0].0, ends[0].1), (&ends[1].0, ends[1].1))
+    };
+    let halves = [half(1, (1, 0.0), (3, 15.0)), half(2, (4, 25.0), (2, 40.0))];
+    let takes = [(EntityKind::Edge, &name), (EntityKind::Face, &face(2))];
+    // The edge comes back where it was, and wider and elsewhere.
+    let moved = projected_line(
+        &name,
+        (&corner(1), Vec3::new(-5.0, 7.0, 0.0)),
+        (&corner(2), Vec3::new(60.0, 7.0, 0.0)),
+    );
+    for half in &halves {
+        for order in [[0, 1], [1, 0]] {
+            let (s, _) = build(&order.map(|k| convert(takes[k].0, takes[k].1, false, derived.clone())));
+            let slot = order.map(|k| [&both, half][k].clone());
+            let parted = s.with_derived(&slot, &Nowhere).expect("the pieces are there");
+            assert_eq!((parted.entities().count(), points(&parted)), (2, 4));
+            for back in [&derived, &moved] {
+                let whole = parted
+                    .with_derived(&[back.clone(), back.clone()], &Nowhere)
+                    .expect("solves");
+                assert_eq!((whole.entities().count(), points(&whole)), (1, 2));
+                let (_, line) = whole.entities().next().expect("the edge");
+                assert_eq!((line.derivations.len(), line.construction), (2, false));
+            }
+        }
     }
 }
 
@@ -637,7 +685,7 @@ fn the_middle_of_a_whole_arc_stays_where_a_face_at_it_that_was_taken_as_well_has
         let back = now
             .with_derived(&[whole.clone(), whole.clone()], &Nowhere)
             .expect("solves");
-        assert!(position(&back, &middle).coincides(position(&s, &middle), SOLVED));
+        assert_eq!(back.content().entities, s.content().entities);
         assert_eq!(points(&back), points(&s));
     }
 }
