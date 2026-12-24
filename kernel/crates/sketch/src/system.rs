@@ -2123,8 +2123,9 @@ impl Builder<'_> {
     /// The length that scales a row of the curve of `e`: of the chain of the points that give the curve, from its start
     /// to its end (over the middle of an arc, the apex of a conic, the control points of a spline), in the sketch the
     /// system is built from; of a fixed curve that of [`SCALE_CHORDS`] chords. It is of the order of the length of the
-    /// curve, and there also where the points give no curve or one whose length no integral reaches: a spline that turns
-    /// back in a cusp, a conic whose apex the model moved onto its chord. 0 only where all the points lie on each other.
+    /// curve, and there also where the points give no curve or one whose length no integral reaches: a spline that
+    /// turns back in a cusp, a conic whose apex the model moved onto its chord. 0 only where all the points lie on each
+    /// other.
     ///
     /// # Preconditions
     /// `e` is a line, an arc, a conic, a fixed curve or a spline by control points, as the kinds of a constraint are

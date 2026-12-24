@@ -41,7 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec2, Vec3, equal_exact, sin_cos};
+use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, Vec2, Vec3, compare_with_tolerance, equal_exact, sin_cos};
 
 use crate::constraint::{Constraint, ValueConstraint};
 use crate::curve::beyond_resolution;
@@ -525,10 +525,13 @@ impl Sketch {
     }
 
     /// Lays the steps out anew that hang on something else now than in `before`, the sketch before a change: those
-    /// whose start or centre lies elsewhere, and those whose dimension has another value. A step keeps its direction
-    /// from its start, an arc its sense about its centre, and it is as long, or opens as far, as its dimension says,
-    /// without one as before; its end goes there, and the middle of an arc. Nothing for a step that is new since, and
-    /// for a point that is held ([`Sketch::is_held`]).
+    /// whose start or centre lies elsewhere, and those that do not measure in `before` what their dimension says now. A
+    /// step keeps its direction from its start, an arc its sense about its centre, and it is as long, or opens as far,
+    /// as its dimension says, without one as before; its end goes there, and the middle of an arc. Nothing for a step
+    /// that is new since, and for a point that is held ([`Sketch::is_held`]).
+    ///
+    /// The dimension is asked against the places and not against its value in `before`: a variable of the part may have
+    /// set the value there already, while everything lies where the last solve left it ([`Sketch::with_values`]).
     ///
     /// A solve moves everything as little as it can from where it is. From here the instances go along with a seed that
     /// the model moves, however far, where the end left behind would let them turn over to its other side; and a new
@@ -560,11 +563,11 @@ impl Sketch {
             let (was, is) = (&before.entity(step).geometry, &self.entity(step).geometry);
             let at = |p: SketchPointId| before.point(p).position.xy();
             let now = |p: SketchPointId| self.point(p).position.xy();
-            let value = |sketch: &Sketch| {
-                let dimension = sketch.step_dimension(step)?;
-                sketch.constraint(dimension).constraint.value()
-            };
-            let stands = |from: &[SketchPointId], to: &[SketchPointId]| {
+            let value = self
+                .step_dimension(step)
+                .and_then(|dimension| self.constraint(dimension).constraint.value());
+            // The size of the step in `before`, and the lever by which it moves the end.
+            let stands = |from: &[SketchPointId], to: &[SketchPointId], size: f64, lever: f64| {
                 let same = |(&p, &q)| {
                     equal_exact(
                         &at(p),
@@ -572,32 +575,35 @@ impl Sketch {
                         "a position against the one before the change: moved or not",
                     )
                 };
-                let same_value = equal_exact(
-                    &value(before),
-                    &value(self),
-                    "the value of a dimension against the one before the change: set or not",
-                );
-                same_value && from.iter().zip(to).all(same)
+                let is_as_dimensioned = value.is_none_or(|value| {
+                    match compare_with_tolerance(size * lever, value * lever, CONSTRAINT_RESOLUTION) {
+                        Comparison::Within => true,
+                        Comparison::Less | Comparison::Greater => false,
+                    }
+                });
+                is_as_dimensioned && from.iter().zip(to).all(same)
             };
             let places = match (was, is) {
                 (EntityGeometry::Line(l), EntityGeometry::Line(m)) => {
                     let way = at(l.end) - at(l.start);
-                    if stands(&[l.start], &[m.start]) || !beyond_resolution(way.length()) {
+                    if stands(&[l.start], &[m.start], way.length(), 1.0) || !beyond_resolution(way.length()) {
                         continue;
                     }
-                    let length = value(self).unwrap_or(way.length());
+                    let length = value.unwrap_or(way.length());
                     vec![(m.end, now(m.start) + way * (length / way.length()))]
                 }
                 (EntityGeometry::Arc(a), EntityGeometry::Arc(b)) => {
-                    if stands(&[a.center, a.start], &[b.center, b.start]) {
-                        continue;
-                    }
                     let sense = match arc_counterclockwise(at(a.start), at(a.mid), at(a.end)) {
                         true => 1.0,
                         false => -1.0,
                     };
-                    let (turned, ..) = angle_between(at(a.start) - at(a.center), at(a.end) - at(a.center));
-                    let angle = value(self).unwrap_or(opening(sense * turned));
+                    let radius = at(a.start) - at(a.center);
+                    let (turned, ..) = angle_between(radius, at(a.end) - at(a.center));
+                    let opens = opening(sense * turned);
+                    if stands(&[a.center, a.start], &[b.center, b.start], opens, radius.length()) {
+                        continue;
+                    }
+                    let angle = value.unwrap_or(opens);
                     let out = now(b.start) - now(b.center);
                     let along = |share: f64| {
                         let (sin, cos) = sin_cos(sense * angle * share);

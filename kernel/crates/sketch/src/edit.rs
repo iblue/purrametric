@@ -619,10 +619,10 @@ impl Sketch {
     }
 
     /// The sketch with the values of the named dimensions set and nothing else changed: nothing is solved, the analysis
-    /// stays that of the last structural change, and no point moves but the end of the step of a pattern, which goes to
-    /// the new spacing so that the solve leaves the seeds where they are. Fills a gap: the variables of a part set the
+    /// stays that of the last structural change, and no point moves. Fills a gap: the variables of a part set the
     /// values of the dimensions they drive into a sketch feature, which solves with them when it regenerates, from the
-    /// positions it stores.
+    /// positions it stores: as these are still those of the last solve, it tells what the change does to a conic, a
+    /// cut corner or a curve that leaves another one.
     ///
     /// # Parameters
     /// - `values`: the dimensions by name, each with its new value in the unit of the dimension (mm, rad, plain).
@@ -664,7 +664,6 @@ impl Sketch {
         for (name, value) in values {
             sketch.put_value(name, *value)?;
         }
-        sketch.lay_out_steps(self);
         Ok(sketch)
     }
 
