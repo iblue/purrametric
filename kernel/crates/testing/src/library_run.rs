@@ -464,37 +464,36 @@ mod tests {
         (0..n).map(|i| format!("{i:08}")).collect()
     }
 
-    /// A channel fed by a thread that sends `lines`, each after waiting `pause`.
-    fn feed(lines: &[&str], pause: Duration) -> Receiver<String> {
-        let (sender, receiver) = channel();
-        let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    #[test]
+    fn every_stage_starts_the_clock_again() {
+        // Twenty lines 50 ms apart take one second in all, longer than the timeout of 800 ms, but no stage takes that
+        // long, also where a busy machine wakes the thread that sends them half a second late.
+        let pause = Duration::from_millis(50);
+        let timeout = Duration::from_millis(800);
+        let (worker, lines) = channel();
         thread::spawn(move || {
-            for line in lines {
+            let stages = (0..19).map(|k| format!("stage Feature({k})"));
+            for line in stages.chain(["result {}".to_string()]) {
                 thread::sleep(pause);
-                if sender.send(line).is_err() {
+                if worker.send(line).is_err() {
                     break;
                 }
             }
         });
-        receiver
+        assert_eq!(await_result(&lines, timeout), Awaited::Result("{}".to_string()));
     }
 
     #[test]
-    fn every_stage_starts_the_clock_again() {
-        // Four lines 200 ms apart: 800 ms in all, longer than the timeout of 500 ms, but no stage takes that long, also
-        // where a busy machine wakes the thread that feeds them some 100 ms late.
-        let pause = Duration::from_millis(200);
-        let timeout = Duration::from_millis(500);
-        let lines = feed(
-            &["stage Feature(0)", "stage Feature(1)", "stage Comparison", "result {}"],
-            pause,
-        );
-        assert_eq!(await_result(&lines, timeout), Awaited::Result("{}".to_string()));
-        // A stage that takes longer than the timeout.
-        let lines = feed(&["stage Feature(0)", "stage Feature(1)"], Duration::from_millis(60));
-        assert_eq!(await_result(&lines, Duration::from_millis(30)), Awaited::Timeout);
-        // A worker that ends.
-        assert_eq!(await_result(&feed(&[], pause), timeout), Awaited::Ended);
+    fn a_stage_beyond_the_timeout_differs_from_a_worker_that_ends() {
+        let timeout = Duration::from_millis(30);
+        let (worker, lines) = channel();
+        // The worker lives on and writes nothing after the stage it began.
+        worker.send("stage Feature(0)".to_string()).unwrap();
+        assert_eq!(await_result(&lines, timeout), Awaited::Timeout);
+        // It ends within a stage.
+        worker.send("stage Feature(1)".to_string()).unwrap();
+        drop(worker);
+        assert_eq!(await_result(&lines, timeout), Awaited::Ended);
     }
 
     #[test]
