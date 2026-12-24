@@ -20,8 +20,9 @@
 //! **Where something asks for another fullness, the shoulder gives way and not the triangle:** a move of a shoulder in
 //! its triangle weighs little against one of a corner ([`SHOULDER_WEIGHT`]). So a dimension of the fullness that is
 //! changed, or a point that the curve has to pass, changes how full the conic is and leaves its triangle, as far as the
-//! equations allow. What little the triangle gives way by it gets back: the shoulder is let go where it has come to
-//! lie, and the solve goes on from there ([`Shoulders::let_go`]).
+//! equations allow. A residual within the resolution asks for nothing ([`Shoulders::weigh`]). What little the triangle
+//! gives way it gets back: the shoulder is let go where it has come to lie, and the solve goes on from there
+//! ([`Shoulders::let_go`]).
 //!
 //! A shoulder may be a corner of another conic. Each goes with its corners as these come to lie, so a conic is carried
 //! after those whose shoulders are its corners; around a ring of such conics the first takes the last as it was.
@@ -140,8 +141,23 @@ impl Shoulders {
         }
     }
 
-    /// Gives the shoulders in `weights`, those of the unknowns of the solve, their weight ([`SHOULDER_WEIGHT`]).
-    pub(crate) fn weigh(&self, weights: &mut Vector) {
+    /// Gives the shoulders in `weights`, those of the unknowns of the solve, their weight ([`SHOULDER_WEIGHT`]) where
+    /// the equations of `system` ask for something: where one is off by more than the linear resolution with everything
+    /// at its place `anchor` and the shoulders in their triangles. A residual within it asks for no other fullness.
+    /// Where the fullness hardly changes it, as beside the end of a conic that a point on its leg is held on, a light
+    /// shoulder would go far for it. The shoulders then weigh what the corners do.
+    ///
+    /// # Cost
+    /// One evaluation of the system; none without a shoulder.
+    pub(crate) fn weigh(&self, system: &System, anchor: &Vector, weights: &mut Vector) {
+        if self.is_empty() {
+            return;
+        }
+        let (residuals, _) = system.evaluate(&self.carried(anchor));
+        match compare_with_tolerance(residuals.max_abs(), 0.0, LINEAR_RESOLUTION) {
+            Comparison::Greater => {}
+            Comparison::Less | Comparison::Within => return,
+        }
         for shoulder in &self.shoulders {
             for k in 0..self.dimension {
                 weights[shoulder.points.shoulder + k] = SHOULDER_WEIGHT;
@@ -546,10 +562,15 @@ mod tests {
         let system = System::new(&s, &s);
         let listed = |pulled: &[SketchPointId]| Shoulders::new(&s, &s, &system, pulled).shoulders.len();
         assert_eq!((listed(&[]), listed(&[p]), listed(&[p, q])), (2, 1, 0));
-        let mut weights = Vector::from_values(vec![1.0; system.unknowns()]);
-        Shoulders::new(&s, &s, &system, &[p]).weigh(&mut weights);
-        let weight = |p| weights[system.point_column(p)];
-        assert_eq!((weight(q), weight(p), weight(a)), (SHOULDER_WEIGHT, 1.0, 1.0));
+        // Light where an equation is off by more than the resolution: here that of the conic whose shoulder is pulled.
+        for (aside, light) in [(0.0, 1.0), (0.5 * LINEAR_RESOLUTION, 1.0), (1.0, SHOULDER_WEIGHT)] {
+            let mut anchor = system.start();
+            anchor[system.point_column(p)] += aside;
+            let mut weights = Vector::from_values(vec![1.0; system.unknowns()]);
+            Shoulders::new(&s, &s, &system, &[p]).weigh(&system, &anchor, &mut weights);
+            let weight = |p| weights[system.point_column(p)];
+            assert_eq!((weight(q), weight(p), weight(a)), (light, 1.0, 1.0), "{aside} aside");
+        }
     }
 
     #[test]

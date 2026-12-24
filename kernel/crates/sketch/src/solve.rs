@@ -352,7 +352,6 @@ fn solve_with_signs(
             }
         }
         let shoulders = Shoulders::new(sketch, was, &system, &pulled);
-        shoulders.weigh(&mut weights);
         if system.rows() == 0 {
             let (_, jacobian) = system.evaluate(&anchor);
             return Ok(Solved {
@@ -362,6 +361,7 @@ fn solve_with_signs(
                 is_followed: false,
             });
         }
+        shoulders.weigh(&system, &anchor, &mut weights);
         let target = match system.measures_lengths() {
             true => SKETCH_METRIC_TARGET,
             false => CONSTRAINT_TARGET,

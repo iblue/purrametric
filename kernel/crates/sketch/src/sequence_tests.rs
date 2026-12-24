@@ -10,7 +10,9 @@ use std::ops::Range;
 
 use pm_geometry::CurveEval;
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Motion2, SplitMix64, Vec2, Vec3, atan2, sin_cos};
+use pm_numerics::{
+    CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, SplitMix64, Vec2, Vec3, atan2, second_order_reach, sin_cos,
+};
 
 use crate::chamfer::ChamferSize;
 use crate::conic_tests::{Implicit, placed};
@@ -706,6 +708,30 @@ fn assert_sound(s: &Sketch, case: &str) {
     assert_eq!(read.content(), content, "{case}: the file");
 }
 
+/// How far the ends of the conics may slide along their legs between two solves, in mm: a point that lies on a conic
+/// where this touches its leg, at an end, and on the leg by another relation, leaves the end free along the leg as far
+/// as the conic stays within the resolution of the leg. Each solve ends anywhere within that reach.
+fn slide_along_legs(s: &Sketch) -> f64 {
+    let at = |p: SketchPointId| place(s, p);
+    let slides = s.constraints().filter_map(|(_, c)| {
+        let Constraint::Geometric(G::PointOnCurve { point, curve }) = c.constraint else {
+            return None;
+        };
+        let EntityGeometry::Conic(conic) = &s.entity(curve).geometry else {
+            return None;
+        };
+        let run = s.entity_curve(curve).expect("a conic of the sketch")?;
+        [(conic.start, run.t0), (conic.end, run.t1)]
+            .into_iter()
+            .find_map(|(end, t)| {
+                let bend = run.curve.derivatives(t, 2).curvature()?.length();
+                let reach = second_order_reach(bend, CONSTRAINT_RESOLUTION);
+                (apart(at(point), at(end)) <= 2.0 * reach).then_some(2.0 * reach)
+            })
+    });
+    slides.sum()
+}
+
 /// Checks what an edit leaves alone. Every pattern stays, unless what it repeats is removed. A corner that is cut, an
 /// image and a pattern are added to what is solved already, so that every point stays where it is and every relation
 /// there; a corner that is cut and a pattern, held by their dimensions, leave the sketch the freedom it has.
@@ -727,6 +753,7 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
         _ => return,
     };
     let mut has_joined = false;
+    let stays = STAYS + slide_along_legs(before);
     for (id, p) in before.points() {
         let Ok(now) = after.point_id(&p.name) else {
             // The corner of an instance goes where no curve ends any more, and of two ends that lie on each other at a
@@ -737,7 +764,7 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
             continue;
         };
         let moved = apart(place(after, now), place(before, id));
-        assert!(moved <= STAYS, "{case}: {:?} moves by {moved}", p.name);
+        assert!(moved <= stays, "{case}: {:?} moves by {moved}", p.name);
     }
     let kept: BTreeSet<&Name> = after.constraints().map(|(_, c)| &c.name).collect();
     for (_, c) in before.constraints() {

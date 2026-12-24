@@ -1462,6 +1462,36 @@ fn a_solved_conic_stays_as_it_is() {
 }
 
 #[test]
+fn a_residual_within_the_resolution_asks_for_no_other_fullness() {
+    // A point on a leg, 0.0133 from the end where the conic touches it: there the two lie 0.7 · 10⁻⁶ apart, which
+    // the fullness hardly changes. Held on both it lets the end slide along the leg, not the shoulder by a millimetre.
+    let mut s = empty();
+    let [start, end, apex] = [(-30.0, 60.0), (0.0, 0.0), (28.5, 13.75)].map(|(x, y)| Vec2::new(x, y));
+    let id = conic(&mut s, start, end, apex, 0.665);
+    let on = end + (apex - end).normalized().expect("a leg") * 0.0133;
+    let held = point(&mut s, on.x, on.y);
+    let is_at_the_end = |l: &LineEntity<SketchPointId>| [l.start, l.end].contains(&points(&s, id).end);
+    let leg = s
+        .entities()
+        .find(|(_, e)| matches!(&e.geometry, EntityGeometry::Line(l) if is_at_the_end(l)));
+    let leg = leg.expect("the leg at the end").0;
+    let edits = [id, leg].map(|curve| SketchEdit::AddConstraint {
+        constraint: Constraint::Geometric(G::PointOnCurve {
+            point: SketchRef::Name(s.point(held).name.clone()),
+            curve: SketchRef::Name(s.entity(curve).name.clone()),
+        }),
+    });
+    let after = s.edit(&edits).expect("holds already").0;
+    let (was, is) = (placed(&s, id), placed(&after, id));
+    assert!(
+        is.shoulder.dist(was.shoulder) < 0.02,
+        "moved by {}",
+        is.shoulder.dist(was.shoulder)
+    );
+    assert!((fullness(&after, id) - 0.665).abs() < 1e-3);
+}
+
+#[test]
 fn sharp_conics_that_cross_twice_within_an_eighth_bound_all_their_regions() {
     // Each pair crosses four times, twice near the tip of one, so close that the parameter of the other hardly moves:
     // a conic and its image at a line through it, and a nearly straight tip that pokes through the leg of another.
