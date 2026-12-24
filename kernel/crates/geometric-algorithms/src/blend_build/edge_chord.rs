@@ -1,5 +1,5 @@
 //! The cross section of a chamfer that is measured from its edge ([`EdgeChord`]): its own system of four equations, its
-//! solve from a neighbouring cross section, the first cross section, and the proof that a place of the edge has none.
+//! solve from a neighbouring cross section, the first cross section, and its contact points without a cross section.
 //!
 //! With E the point of the edge at u, T its unit tangent there and P_k the contact point on the support k at its
 //! parameters, both contact points lie in the plane across the edge, and each has one more equation:
@@ -25,11 +25,10 @@
 //! its point runs over the support away from the edge. How the supports open at the edge is not asked: where the other
 //! support bends towards the chord it meets it also at an angle by which they do not turn at the edge.
 //!
-//! **A support without a contact point** ([`Build::without_contact`]). The plane across the edge cuts the support in a
-//! curve, and the contact point is the first point of it from the edge on whose miss is zero (see the next table).
-//! Where the curve runs from the edge out of the reach of the body, or around back to the edge, without one, there is
-//! none: a proof, however far the solve of a cross section came. What another branch of the same surface does counts
-//! for nothing, such as the far side of a rod.
+//! **The contact points without a cross section** ([`SoughtContact`]). The plane across the edge cuts the faces that go
+//! on from it in a curve, and a contact point is the first point of it from the edge on whose miss is zero (see the next
+//! table). Where the way leads around back to the edge without one, or runs away from the chord for good, there is none
+//! ([`OnTheWay`]): a proof, however far the solve of a cross section came.
 //!
 //! **Where a curve on a support meets the contact curve.** A point X of the support lies in the plane across the edge of
 //! one cross section near it, and there its miss tells on which side of the contact curve it lies
@@ -50,12 +49,12 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_geometry::{
-    BlendSupport, BlendSurface, Blended, Circle, Curve, CurveEval, EdgeChord, Frame, Line, Plane, SectionSolution,
-    SupportSide, Surface, SurfaceEval, Symmetry, unroll,
+    BlendSurface, Blended, Curve, CurveEval, EdgeChord, Frame, PCurve, Plane, SectionSolution, SupportSide, Surface,
+    SurfaceEval, Symmetry, unroll,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, LINEAR_RESOLUTION, NEWTON_MAX_STEPS,
-    Newton, SolveError, Transform, Vec2, Vec3, clamp_exact, classify, compare_exact, compare_with_tolerance, cos, sin,
+    Newton, SolveError, Transform, Vec2, Vec3, clamp_exact, classify, compare_exact, cos, larger_exact, sin,
     solve_small,
 };
 use pm_trace::{Counter, Trace};
@@ -108,16 +107,6 @@ impl OwnEquation {
             value: from_edge.dot(plane.tangent),
             by_place: [own.su, own.sv].map(|by| by.dot(plane.tangent)),
             by_march: from_edge.dot(plane.tangent_rate) - plane.rate.dot(plane.tangent),
-        }
-    }
-
-    /// (P − E) · d = 0: `own` lies straight above or below the edge as seen across the direction d, `direction`, or at
-    /// it.
-    fn beside_the_edge(own: &SupportPoint, plane: &SectionPlane, direction: Vec3) -> OwnEquation {
-        OwnEquation {
-            value: (own.point - plane.point).dot(direction),
-            by_place: [own.su, own.sv].map(|by| by.dot(direction)),
-            by_march: -plane.rate.dot(direction),
         }
     }
 
@@ -471,10 +460,7 @@ impl Build<'_> {
         self.solve_edge_chord(at, [left.x, left.y, right.x, right.y], chord)
     }
 
-    /// Whether the contact points of the solution `s` of a chord measured from its edge lie in their order about the
-    /// edge, with the edge beyond the chord by more than the linear resolution: the left one, the right one and the
-    /// point of the edge turn about the tangent in the sense of x × y = T, with x along the chord and y towards the
-    /// edge.
+    /// Whether the chord of the solution `s`, measured from its edge, cuts that edge off ([`EdgeChord::cuts_off`]).
     ///
     /// Where the edge opens the other way than at the start, or a support that bends round it crosses the other one
     /// before its length, the contact points have passed each other; where the edge does not open, the chord runs
@@ -483,15 +469,7 @@ impl Build<'_> {
     /// # Cost
     /// O(1).
     pub(super) fn edge_lies_beyond(&self, s: &SectionSolution) -> bool {
-        let (Some(along), Some(tangent)) = ((s.contacts[1] - s.contacts[0]).normalized(), s.ball_rate.normalized())
-        else {
-            return false;
-        };
-        let middle = (s.contacts[0] + s.contacts[1]) * 0.5;
-        match classify((s.ball - middle).dot(tangent.cross(along)), LINEAR_RESOLUTION) {
-            Comparison::Greater => true,
-            Comparison::Less | Comparison::Within => false,
-        }
+        EdgeChord::cuts_off(s.contacts, (s.ball, s.ball_rate))
     }
 }
 
@@ -751,121 +729,197 @@ impl Build<'_> {
     }
 }
 
-/// What the plane across the edge at one place tells about the chord of a chamfer measured from the edge
-/// ([`GeometricAlgorithmsBlendSurface::chord_verdict`](crate::GeometricAlgorithmsBlendSurface::chord_verdict)).
-#[derive(Clone, Debug)]
-pub enum ChordVerdict {
-    /// The chord cuts the edge off, between the contact points at these parameters of the supports, left and right.
-    CutsOff([Vec2; 2]),
-    /// Both contact points exist, at these parameters, and the chord between them runs through the edge or over it.
-    PassesOver([Vec2; 2]),
-    /// This support has no contact point, however far the solve of a cross section came: a proof. With the curve on
-    /// which its measure puts the point, for the faces that go on from the support.
-    Misses(SupportSide, Box<ContactLocus>),
-    /// No contact points were found, which proves nothing.
-    Undecided,
-}
-
-/// The curve across the edge on which one contact point of a chamfer lies by the measure of its own side, whatever face
-/// it stands on: the circle of its length around the place of the edge, or the chord at its angle from the other
-/// contact point.
+/// A contact point of a chamfer measured from its edge, in the plane across the edge at one place, by the measure of its
+/// side alone: at a length from the edge, or on the chord at an angle in the other contact point. Which face it lies on
+/// is answered by the body, whose faces lead from the edge to it, each along a way in that plane ([`Self::way_over`]).
 ///
-/// Invariant: outside `range` the curve has left the reach of the body it was asked for. Established by
-/// [`GeometricAlgorithmsBlendSurface::chord_verdict`](crate::GeometricAlgorithmsBlendSurface::chord_verdict).
-#[derive(Clone, Debug)]
-pub struct ContactLocus {
-    /// The circle, or the line from the other contact point along the chord by its arc length.
-    pub curve: Curve,
-    /// The parameters of the curve within the reach.
-    pub range: (f64, f64),
+/// Invariant: every point it is measured from lies in the plane, and the tangent is a unit vector. Established by
+/// [`Self::at_length`] and [`Self::at_angle`].
+///
+/// # Cost
+/// 136 bytes, `Copy`.
+#[derive(Clone, Copy, Debug)]
+pub struct SoughtContact {
+    on_edge: Vec3,
+    tangent: Vec3,
+    measure: ContactMeasure,
+    /// How far from the edge a way is followed: no point of the body lies farther, nor a contact point at a length.
+    reach: f64,
 }
 
-impl Build<'_> {
-    /// What the plane across the edge at u tells about the chord `chord`; `seeds` are the parameters on the left and the
-    /// right support of a point near edge(u), and no point of the body lies farther than `reach` from it.
+/// What tells a contact point on a way from the edge.
+#[derive(Clone, Copy, Debug)]
+enum ContactMeasure {
+    /// Its distance from the edge.
+    Length(f64),
+    /// The line of the chord from the other contact point, with its unit direction and its unit normal towards the edge.
+    Chord { from: Vec3, direction: Vec3, normal: Vec3 },
+}
+
+/// The curve in which the plane across an edge cuts a surface, from a point of it on ([`SoughtContact::way_over`]).
+///
+/// Invariant: `curve` lies on the surface along `pcurve` within `tolerance`. Established by [`SoughtContact::way_over`].
+#[derive(Clone, Debug)]
+pub struct ContactWay {
+    /// The curve in space.
+    pub curve: Curve,
+    /// The curve on the surface, with the parameter of `curve`.
+    pub pcurve: PCurve,
+    /// The deviation of both from the surface and the plane, at least the linear resolution.
+    pub tolerance: f64,
+    /// The parameters at which the way begins and ends, falling where it runs against its curve.
+    pub range: (f64, f64),
+    /// Whether the way comes to the contact point, and at which parameter.
+    pub contact: OnTheWay<f64>,
+}
+
+/// Whether a way over a surface comes to the contact point it is asked for ([`SoughtContact`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OnTheWay<P> {
+    /// It first comes to it here.
+    At(P),
+    /// It never does, however far it goes on.
+    Never,
+    /// Nothing tells it: the way ends without it where the surface has no more data, or runs in a bend out of the reach
+    /// of the body.
+    Unknown,
+}
+
+impl<P> OnTheWay<P> {
+    /// The place with `of` applied to it.
     ///
     /// # Cost
-    /// The first cross section there; where it is not found, up to two proofs ([`Self::without_contact`]).
-    pub(super) fn chord_verdict(&self, u: f64, seeds: [Vec2; 2], chord: EdgeChord, reach: f64) -> ChordVerdict {
-        if let Ok(found) = self.edge_chord_grown_at(u, seeds, chord, &mut Vec::new()) {
-            let [a, b, c, d] = found.x;
-            let places = [Vec2::new(a, b), Vec2::new(c, d)];
-            let given = [0, 1].map(|side| self.definition.given_place(side, places[side]));
-            return if self.edge_lies_beyond(&found) {
-                ChordVerdict::CutsOff(given)
-            } else {
-                ChordVerdict::PassesOver(given)
-            };
+    /// That of `of`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::OnTheWay;
+    ///
+    /// assert_eq!(OnTheWay::At(2.0).map(|t: f64| t * 3.0), OnTheWay::At(6.0));
+    /// assert_eq!(OnTheWay::Never.map(|t: f64| t * 3.0), OnTheWay::Never);
+    /// ```
+    pub fn map<Q>(self, of: impl FnOnce(P) -> Q) -> OnTheWay<Q> {
+        match self {
+            OnTheWay::At(place) => OnTheWay::At(of(place)),
+            OnTheWay::Never => OnTheWay::Never,
+            OnTheWay::Unknown => OnTheWay::Unknown,
         }
-        [SupportSide::Left, SupportSide::Right]
-            .into_iter()
-            .find_map(|side| Some((side, self.without_contact(side, u, seeds, chord, reach)?)))
-            .map_or(ChordVerdict::Undecided, |(side, locus)| {
-                ChordVerdict::Misses(side, Box::new(locus))
-            })
+    }
+}
+
+impl SoughtContact {
+    /// The contact point at the distance `length` from the edge.
+    ///
+    /// # Parameters
+    /// - `edge`: the point of the edge at the place, and its derivative there.
+    /// - `reach`: no point of the body lies farther from that point.
+    ///
+    /// # Preconditions
+    /// The derivative of the edge does not vanish; `length` and `reach` are positive.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn at_length(edge: (Vec3, Vec3), length: f64, reach: f64) -> SoughtContact {
+        // A way that leaves this reach has passed the length.
+        let reach = larger_exact(reach, length, "how far the body reaches against a length to look for");
+        SoughtContact::new(edge, ContactMeasure::Length(length), reach)
     }
 
-    /// The proof that the support `side` has no contact point of `chord` in the plane across the edge at u (see the
-    /// module): the curve in which that plane cuts the support, followed from the edge to the side the support runs to,
-    /// comes back to the edge, or lies farther from it than `reach`, before its miss is zero within the linear
-    /// resolution. `seeds` as for [`Self::chord_verdict`].
+    /// The contact point on the chord at the angle `angle` in `from`, the contact point on the support `side`: between
+    /// the chord and the way back from there to the edge.
     ///
-    /// # Returns
-    /// The curve on which the contact point would lie. Empty where nothing is proven: a point of the curve has no miss,
-    /// the support ends before the reach, the search for the curve leaves a region undecided or fails, or beside an
-    /// angle the contact point the chord starts at is not found.
+    /// # Parameters
+    /// - `edge`, `reach`: as for [`Self::at_length`].
+    /// - `side`: the support of `from`, left or right of the edge along its derivative.
+    ///
+    /// # Preconditions
+    /// The derivative of the edge does not vanish, `from` lies in the plane across it and off the edge, and `angle` in
+    /// (0, π).
     ///
     /// # Cost
-    /// The intersection of the support with a plane through a known point of both, O(1) in closed form and otherwise a
-    /// trace as far as the reach; the walk along that branch ([`first_place`]).
-    fn without_contact(
-        &self,
-        side: SupportSide,
-        u: f64,
-        seeds: [Vec2; 2],
-        chord: EdgeChord,
-        reach: f64,
-    ) -> Option<ContactLocus> {
-        let k = side.index();
-        let BlendSupport::Surface(surface, _) = self.definition.support_at(k) else {
-            return None;
+    /// O(1).
+    pub fn at_angle(edge: (Vec3, Vec3), (side, from): (SupportSide, Vec3), angle: f64, reach: f64) -> SoughtContact {
+        let tangent = unit_tangent(edge.1);
+        let back = edge.0 - from;
+        let turn = ChordTurn::new(side, back.length(), angle);
+        let measure = ContactMeasure::Chord {
+            from,
+            direction: turn.direction(back, tangent),
+            normal: turn.normal(back, tangent),
         };
-        let plane = self.section_plane(u);
-        let near = self.support_point_in(k, seeds[k].x, seeds[k].y, &Orientation::default())?;
-        let runs = self.runs_from_edge(side, &near, plane.tangent)?;
-        let (beside, _) = self
-            .contact_by(side, u, seeds[k], |own| {
-                [
-                    OwnEquation::across_the_edge(own, &plane),
-                    OwnEquation::beside_the_edge(own, &plane, runs),
-                ]
-            })
-            .ok()?;
-        let frame = Frame::new(plane.point, plane.tangent, runs)?;
-        let (given, turn) = measure_on(chord, side);
-        // At a given length the miss reads of the contact point only its length and its side of the edge.
-        let (contact, locus) = match &turn {
-            None => {
-                let around = Curve::Circle(Circle::new(frame, given.1));
-                (runs * given.1, (around, (0.0, TAU)))
-            }
-            Some(turn) => {
-                let from = self.given_contact_grown(given, u, seeds[given.0.index()], &mut Vec::new());
-                let from = from.ok()?.contact.point;
-                let along = turn.direction(plane.point - from, plane.tangent).normalized()?;
-                // The chord starts at the length from the edge.
-                let reach = reach + given.1;
-                (from - plane.point, (Curve::Line(Line::new(from, along)), (0.0, reach)))
-            }
-        };
-        let across = Surface::Plane(Plane::new(frame));
+        SoughtContact::new(edge, measure, reach)
+    }
+
+    fn new((on_edge, derivative): (Vec3, Vec3), measure: ContactMeasure, reach: f64) -> SoughtContact {
+        SoughtContact {
+            on_edge,
+            tangent: unit_tangent(derivative),
+            measure,
+            reach,
+        }
+    }
+
+    /// The way over `surface` in the plane across the edge from its point at `start` on, in the direction `towards`, as
+    /// far as the reach of the body, with the first place at which it comes to the contact point.
+    ///
+    /// Over the first face the way begins at the edge. Over a face that goes on smoothly from another one it begins
+    /// where the way over that one leaves it. What another branch of the same section does counts for nothing, such as
+    /// the far side of a rod.
+    ///
+    /// A way without the contact point never comes to it where it closes, or where it runs on straight and no nearer to
+    /// the line of the chord. A straight one that nears that line comes to it beyond its range, however far away. Any
+    /// other way that leaves the reach may still bend back to the chord.
+    ///
+    /// # Returns
+    /// The way; empty where nothing is proven: the surface touches the plane at the start, the search for the curve
+    /// leaves a region undecided or fails, or the way first meets the line of the chord behind the point the chord
+    /// starts at.
+    ///
+    /// # Preconditions
+    /// `towards` is a unit vector along the way at its start; the surface at `start` lies in the plane within the
+    /// tolerances of the body.
+    ///
+    /// # Cost
+    /// The intersection of the surface with a plane through a known point of both, O(1) in closed form and otherwise a
+    /// trace as far as the reach; and the walk along that branch.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{OnTheWay, SoughtContact};
+    /// use pm_geometry::{CurveEval, Cylinder, Frame, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // A groove of radius 1 along x in the top z = 0, sunk by half its radius, whose wall is √3 wide at the top. From
+    /// // the edge at y = 0 it falls to the bottom and has come up to the top again at the distance √3.
+    /// let frame = Frame::new(Vec3::new(0.0, 0.75f64.sqrt(), 0.5), Vec3::X, Vec3::Y).expect("perpendicular axes");
+    /// let groove = Surface::Cylinder(Cylinder::new(frame, 1.0));
+    /// let falls = Vec3::new(0.0, 0.5, -(0.75f64.sqrt()));
+    /// let way = |length: f64| {
+    ///     SoughtContact::at_length((Vec3::ZERO, Vec3::X), length, 10.0)
+    ///         .way_over(&groove, Vec2::new(210f64.to_radians(), 0.0), falls)
+    ///         .expect("a circle")
+    /// };
+    /// let down = way(1.0);
+    /// let OnTheWay::At(contact) = down.contact.map(|t| down.curve.eval(t)) else {
+    ///     panic!("at the bottom of the groove");
+    /// };
+    /// assert!(contact.dist(Vec3::new(0.0, 0.75f64.sqrt(), -0.5)) < 1e-6);
+    /// // No point of the groove lies farther from the edge than its diameter.
+    /// assert_eq!(way(2.1).contact, OnTheWay::Never);
+    /// ```
+    pub fn way_over(&self, surface: &Surface, start: Vec2, towards: Vec3) -> Option<ContactWay> {
+        let from = self.in_the_plane(surface, start, towards)?;
+        let begin = surface.eval(from.x, from.y);
+        // Whatever lies within the reach of the edge lies within this one of the start.
+        let reach = self.reach + begin.dist(self.on_edge);
+        let across = Surface::Plane(Plane::new(Frame::new(self.on_edge, self.tangent, towards)?));
         let region = SearchRegion {
-            uv_a: surface.grown_range(Box2::from_points([beside.place]), reach),
-            uv_b: Box2::from_points([Vec2::ZERO]).expanded(reach),
-            space: Box3::from_points([plane.point]).expanded(reach),
+            uv_a: surface.grown_range(Box2::from_points([from]), reach),
+            uv_b: Box2::from_points([Vec2::ZERO]).expanded(self.reach),
+            space: Box3::from_points([self.on_edge]).expanded(self.reach),
         };
         let hints = Hints {
-            through: vec![beside.point],
+            through: vec![begin],
             ..Hints::default()
         };
         let cut = surface
@@ -874,8 +928,8 @@ impl Build<'_> {
         if !cut.uncertain.is_empty() || !cut.regions.is_empty() {
             return None;
         }
-        let at_edge = cut.points.iter().position(|p| p.hint == Some(0))?;
-        // The branch that leaves the edge as the support does, from there to its other end.
+        let at_start = cut.points.iter().position(|p| p.hint == Some(0))?;
+        // The branch that leaves the start in the direction asked for, from there to its other end.
         let (branch, range, end) = cut.branches.iter().find_map(|branch| {
             let BranchEnds::Open(first, last) = branch.ends else {
                 return None;
@@ -884,36 +938,114 @@ impl Build<'_> {
                 (first, (branch.t0, branch.t1), last),
                 (last, (branch.t1, branch.t0), first),
             ];
-            ways.into_iter().find_map(|(start, range, end)| {
-                let leaves = branch.curve.derivative(range.0).dot(runs) * (range.1 - range.0);
-                (start == at_edge && classify(leaves, LINEAR_RESOLUTION) == Comparison::Greater)
+            ways.into_iter().find_map(|(at, range, end)| {
+                let leaves = branch.curve.derivative(range.0).dot(towards) * (range.1 - range.0);
+                (at == at_start && classify(leaves, LINEAR_RESOLUTION) == Comparison::Greater)
                     .then_some((branch, range, end))
             })
         })?;
         let at = |t: f64, _: &mut ()| {
             let on = branch.curve.derivatives(t, 1);
-            let here = Measured {
-                plane,
-                way: on.at(0) - plane.point,
-                velocity: on.at(1),
-                contact,
-                contact_rate: Vec3::ZERO,
-                turn,
-                edge_point: plane.point,
-            };
-            Ok(here.passed(t, (), 0.0))
+            Ok(self.walked(t, on.at(0), on.at(1), towards))
         };
-        if first_place(&at, range, (), LINEAR_RESOLUTION).ok()?.is_some() {
-            return None;
-        }
-        let around = end == at_edge;
-        let out_of_reach = compare_with_tolerance(cut.points[end].position.dist(plane.point), reach, LINEAR_RESOLUTION)
-            != Comparison::Less;
-        (around || out_of_reach).then_some(ContactLocus {
-            curve: locus.0,
-            range: locus.1,
+        let contact = match first_place(&at, range, (), LINEAR_RESOLUTION).ok()? {
+            Some(found) if self.lies_ahead(found.position) => OnTheWay::At(found.t),
+            Some(_) => return None,
+            None if end == at_start => OnTheWay::Never,
+            None => match &branch.curve {
+                Curve::Line(_) => self.straight_on(&at(range.1, &mut ()).ok()?, range),
+                _ => OnTheWay::Unknown,
+            },
+        };
+        Some(ContactWay {
+            curve: branch.curve.clone(),
+            pcurve: branch.pcurve_a.clone(),
+            tolerance: branch.tolerance(),
+            range,
+            contact,
         })
     }
+
+    /// Whether a straight way over `range` that ends at `end` without the contact point comes to it farther on. A chord
+    /// parallel to the way within the angular resolution meets it nowhere.
+    ///
+    /// # Cost
+    /// O(1).
+    fn straight_on(&self, end: &Walked<()>, range: (f64, f64)) -> OnTheWay<f64> {
+        match self.measure {
+            // The way ends within the length only where the surface does.
+            ContactMeasure::Length(_) => OnTheWay::Unknown,
+            ContactMeasure::Chord { .. } => {
+                // The way nears the line of the chord where the miss changes against its sign: by the sine of the angle
+                // between both per length.
+                let on = end.miss * (range.1 - range.0);
+                match classify(-end.rate * on, ANGULAR_RESOLUTION * end.speed * on.abs()) {
+                    Comparison::Greater => OnTheWay::At(end.t - end.miss / end.rate),
+                    Comparison::Less | Comparison::Within => OnTheWay::Never,
+                }
+            }
+        }
+    }
+
+    /// The parameters of the point of `surface` in the plane across the edge straight beside its point at `start`, as
+    /// seen along the way: an edge lies beside its faces by up to its tolerance.
+    ///
+    /// # Cost
+    /// A Newton solve of two unknowns, from a start within the tolerances of the body.
+    fn in_the_plane(&self, surface: &Surface, start: Vec2, towards: Vec3) -> Option<Vec2> {
+        let beside = surface.eval(start.x, start.y);
+        let system = |x: &[f64; 2]| {
+            let on = surface.derivatives(x[0], x[1], 1);
+            let (point, by) = (on.at(0, 0), [on.at(1, 0), on.at(0, 1)]);
+            let value = [(point - self.on_edge).dot(self.tangent), (point - beside).dot(towards)];
+            (value, [self.tangent, towards].map(|d| by.map(|v| v.dot(d))), true)
+        };
+        let budget = (NEWTON_MAX_STEPS, GN_MAX_SHRINKS);
+        let bounds = ([f64::NEG_INFINITY; 2], [f64::INFINITY; 2]);
+        let [u, v] = Newton::solve_held(system, [start.x, start.y], bounds, CORRECTOR_TARGET, budget).ok()?;
+        Some(Vec2::new(u, v))
+    }
+
+    /// The point `point` of a way, passed with `velocity` at the parameter `t`, against the measure. Its miss is below
+    /// zero on the side of the edge: the distance from the edge less the length, or that from the line of the chord.
+    /// `towards` is the direction in which the way leaves its start.
+    fn walked(&self, t: f64, point: Vec3, velocity: Vec3, towards: Vec3) -> Walked<()> {
+        let (miss, rate) = match self.measure {
+            ContactMeasure::Length(length) => {
+                let way = point - self.on_edge;
+                // At the edge itself the way there has no direction: the point leaves it.
+                let outward = way.normalized().unwrap_or(towards);
+                (way.length() - length, velocity.dot(outward))
+            }
+            ContactMeasure::Chord { from, normal, .. } => ((from - point).dot(normal), -velocity.dot(normal)),
+        };
+        Walked {
+            t,
+            miss,
+            rate,
+            speed: velocity.length(),
+            position: point,
+            foot: (),
+        }
+    }
+
+    /// Whether a point without a miss is the contact point: on a chord it lies ahead of the point the chord starts at,
+    /// by more than the linear resolution.
+    fn lies_ahead(&self, point: Vec3) -> bool {
+        match self.measure {
+            ContactMeasure::Length(_) => true,
+            ContactMeasure::Chord { from, direction, .. } => {
+                classify((point - from).dot(direction), LINEAR_RESOLUTION) == Comparison::Greater
+            }
+        }
+    }
+}
+
+/// The unit tangent of an edge from its derivative.
+fn unit_tangent(derivative: Vec3) -> Vec3 {
+    derivative
+        .normalized()
+        .expect("the derivative of an edge does not vanish")
 }
 
 /// The place at which a curve on a support first meets the contact curve of a chamfer measured from its edge

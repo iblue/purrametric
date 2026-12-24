@@ -96,6 +96,7 @@ use super::cap::{
     BlendAtEnd, CapAgainst, CapCut, CapEnd, CapPoint, CapPointOn, CapSeam, CapSegment, EdgeCrossing, MitreEnd,
     PieceCap, SideWay, UnitedFaces, cap_points, side_way, walks_to_contacts,
 };
+use super::chord::{leads_out, refusal};
 use super::definition::{Chain, End, RunOut, ends_in_a_crease, smooth_for_ball};
 use super::sheet::{
     AcrossTheData, CornerOn, Proof, RimUses, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse,
@@ -4863,14 +4864,14 @@ const CHORD_PARTS: usize = 16;
 /// concave edge into the air, wherever both lie on their faces. The lengths determine the two points there, one on
 /// each face, and with them the chord. So where it leads out over a face, as over a hollow round whose bottom the
 /// contact point has passed, there is no chamfer of these lengths: a proof, which asks nothing of the rest of the band.
-/// A chord that runs along a face within the linear resolution decides nothing.
 ///
 /// # Errors
-/// [`BlendError::NoSection`] as a geometric limit at the place where a chord leads out the farthest, measured at the
-/// other contact point from the tangent plane of the face.
+/// [`BlendError::NoSection`] as a geometric limit at the place where a chord leads out ([`leads_out`]) the farthest,
+/// measured at the other contact point from the tangent plane of the face.
 ///
 /// # Cost
-/// Per stretch between two contact curves `CHORD_PARTS` + 1 evaluations of both and of the normals of both faces.
+/// Per stretch between two contact curves `CHORD_PARTS` + 1 evaluations of both and of the normals of both faces; where
+/// a chord rises over a tangent plane by more than at the places before, [`leads_out`].
 fn verify_chords(traced: &Traced, world: &World) -> Result<(), BlendError> {
     let mut farthest: Option<(f64, EdgeId, f64)> = None;
     for (piece, rim) in traced.pieces.iter().zip(&traced.sheet.pieces) {
@@ -4892,15 +4893,13 @@ fn verify_chords(traced: &Traced, world: &World) -> Result<(), BlendError> {
                 let Some(stretch) = Range::new(left.0.t0, left.0.t1).overlap(Range::new(right.0.t0, right.0.t1)) else {
                     continue;
                 };
+                let tol = left.0.tol + right.0.tol;
                 for u in part_bounds(stretch.lo(), stretch.hi(), CHORD_PARTS) {
                     let points = [left, right].map(|(curve, ..)| curve.curve.eval(u));
                     for (own, (_, face, place)) in [left, right].into_iter().enumerate() {
-                        let outward = world.face(face).normal(place.eval(u));
-                        let depth = (points[1 - own] - points[own]).dot(outward) * into;
-                        match classify(depth, LINEAR_RESOLUTION) {
-                            Comparison::Within | Comparison::Greater => continue,
-                            Comparison::Less => {}
-                        }
+                        let face = world.face(face);
+                        let chord = (points[own], points[1 - own]);
+                        let depth = (chord.1 - chord.0).dot(face.normal(place.eval(u))) * into;
                         let farther = farthest.is_none_or(|(most, ..)| {
                             compare_exact(
                                 depth,
@@ -4908,7 +4907,7 @@ fn verify_chords(traced: &Traced, world: &World) -> Result<(), BlendError> {
                                 "how far two chords lead out, of which the farther is reported; a tie keeps the first",
                             ) == Ordering::Less
                         });
-                        if farther {
+                        if farther && leads_out(face, chord, (depth, into), tol) {
                             farthest = Some((depth, piece.edge, u));
                         }
                     }
@@ -4994,12 +4993,12 @@ pub(super) fn trace(
 /// the chain. Any other failure is reported as it is: on any other chain an end, a run-out or a neighbour may end the
 /// band before such a place, so there the unresolved calculation stays.
 ///
-/// A chamfer measured from its Edge has its contact points at every place of it, on any chain. So its cross section at
-/// the failing place alone may prove that there is none ([`passes_over_its_edge`]).
+/// A chamfer measured from its Edge has its contact points at every place of it, on any chain. So the places at which
+/// its construction failed may prove that there is none ([`refusal`]), wherever the band ends.
 ///
 /// # Cost
-/// O(edges of the chains), and for an unresolved [`BlendError::NoSection`] on a closed chain the proofs of its Edges
-/// up to the first that proves a limit.
+/// O(edges of the chains), and for an unresolved [`BlendError::NoSection`] the refusal at the failing places and on a
+/// closed chain the proofs of its Edges up to the first that proves a limit.
 fn reported(world: &World, chains: &[Chain], failure: BlendError) -> BlendError {
     let BlendError::NoSection(edge, stop) = &failure else {
         return failure;
@@ -5010,8 +5009,10 @@ fn reported(world: &World, chains: &[Chain], failure: BlendError) -> BlendError 
     let Some(chain) = chains.iter().find(|c| c.edges.contains(edge)) else {
         return failure;
     };
-    if let Some(place) = passes_over_its_edge(world, *edge, chain, stop) {
-        return BlendError::NoSection(*edge, SectionStop::limit(place));
+    let section = chain.section_along(*edge);
+    let places = failing_places(world.edge(*edge), stop);
+    if let Some(refusal) = refusal(world, (*edge, chain.convex), &section, places) {
+        return refusal;
     }
     if !chain.closed || chain.run_outs.values().flatten().any(Option::is_some) {
         return failure;
@@ -5028,41 +5029,36 @@ fn reported(world: &World, chains: &[Chain], failure: BlendError) -> BlendError 
         .unwrap_or(failure)
 }
 
-/// The place at which the chamfer of `edge` in `chain`, measured from it, has both contact points on its Faces and a
-/// chord between them that does not cut the Edge off ([`BlendSurface::chord_over_the_edge`]): there is none with these
-/// lengths. `stop` is where the construction ended; the place asked lies between the last cross section it had and the
-/// one that failed. Empty where nothing is proven, also where a contact point lies beyond its Face, whose length then
-/// ends on another one.
-///
-/// # Preconditions
-/// `edge` is an Edge of `chain`.
+/// The places in the range of `edge` at which the construction that ended at `stop` failed: the one the failed
+/// calculation sought, then half the way back to the last one it had, then that one. Where the calculation names no
+/// place, only the one where the cross sections ended.
 ///
 /// # Cost
-/// The first cross section of a blend surface and a classification on each Face.
-fn passes_over_its_edge(world: &World, edge: EdgeId, chain: &Chain, stop: &SectionStop) -> Option<f64> {
-    let Some(SectionRejection::Solve { at, .. }) = stop.rejection else {
-        return None;
+/// O(1), no allocation.
+fn failing_places(edge: EdgeRef<'_>, stop: &SectionStop) -> impl Iterator<Item = f64> {
+    let (had, sought) = match stop.rejection {
+        Some(SectionRejection::Solve { at, .. } | SectionRejection::Layout { at, .. }) => (stop.at, at),
+        Some(SectionRejection::March { from, to, .. }) => (from, to),
+        Some(SectionRejection::Fit { interval, .. }) => interval,
+        Some(
+            SectionRejection::Inverse { .. }
+            | SectionRejection::Spring { .. }
+            | SectionRejection::Departure { .. }
+            | SectionRejection::Spine { .. }
+            | SectionRejection::Domain(_)
+            | SectionRejection::Guide
+            | SectionRejection::Interpolation(_)
+            | SectionRejection::Contact(_),
+        )
+        | None => (stop.at, stop.at),
     };
-    let section = chain.section_along(edge);
-    section.edge_chord()?;
-    let e = world.edge(edge);
-    let place = (stop.at + at) / 2.0;
-    let lanes = support_lanes(e, chain.convex);
-    let contacts = BlendSurface::chord_over_the_edge(
-        lanes.map(|lane| edge_support(lane, chain.convex)),
-        section,
-        e.curve().clone(),
-        (place, e.t1()),
-        lanes.map(|lane| lane.pcurve().eval(place)),
-    )?;
-    lanes
-        .iter()
-        .zip(contacts)
-        .all(|(lane, contact)| match lane.face().try_classify(contact) {
-            Some(Containment::Inside | Containment::Boundary(..)) => true,
-            Some(Containment::Outside) | None => false,
+    let range = Range::new(edge.t0(), edge.t1());
+    [sought, (had + sought) / 2.0, had]
+        .into_iter()
+        .filter(move |&t| match range.holds(t) {
+            Placement::Within => true,
+            Placement::Before | Placement::Beyond => false,
         })
-        .then_some(place)
 }
 
 /// The place of `edge` at which the supports of its blend in `chain` alone prove that the blend has no cross section
@@ -17294,11 +17290,12 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{
-        BlendSection, Curve, CurveEval, DomainLimit, Law, Line2, PCurve, PCurveEval, SectionRejection, SectionStop,
-        Surface, SurfaceCurve, SurfaceEval,
+        BlendSection, Curve, CurveEval, DomainLimit, EdgeChord, Law, Line2, PCurve, PCurveEval, SectionRejection,
+        SectionStop, Surface, SurfaceCurve, SurfaceEval,
     };
     use pm_numerics::{
-        Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2, Vec3, same_parameter,
+        Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, SolveError, Vec2, Vec3,
+        same_parameter,
     };
     use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
@@ -18245,6 +18242,59 @@ mod tests {
         assert_eq!(reported(&world, &chained(1.5), unresolved.clone()), unresolved);
         let limit = BlendError::NoSection(rim, SectionStop::limit(1.0));
         assert_eq!(reported(&world, &too_big, limit.clone()), limit);
+    }
+
+    /// A chamfer measured from its Edge has its contact points at every place of it, so an open chain, too, has the limit
+    /// that a place of the failure proves: the one sought, or where that lies beyond the Edge the place half the way back
+    /// from it to the last one had, or where that lies beyond it as well the last one. At an end of the Edge the flat end
+    /// of the rod stands across it, and the place just inside is named. On half a rod of radius 1 no point of the round
+    /// side is 2.1 from the Edge, and one is 1.9 from it.
+    #[test]
+    fn a_place_at_which_a_chamfer_failed_proves_its_limit_on_an_open_chain() {
+        let mut world = World::new();
+        let (body, edge) = crate::blend_tests::halved_rod(&mut world, 1.0, 10.0);
+        let options = BlendOptions::default();
+        let chained = |length: f64| {
+            let spec = BlendChainSpec {
+                edges: vec![edge],
+                section: Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([length; 2]))),
+                skip_unblendable: false,
+                courses: SectionCourses::default(),
+            };
+            let propagate = (|_| options.propagation.follows_tangents(), options.propagation.kink());
+            chains(&world, body, &[spec], propagate).expect("the edge is a chain")
+        };
+        let failed = |had: f64, sought: f64| {
+            let error = SolveError::NotConverged;
+            BlendError::NoSection(
+                edge,
+                SectionStop::unresolved(had, SectionRejection::Solve { at: sought, error }),
+            )
+        };
+        let e = world.edge(edge);
+        let (start, inside, end) = (e.t0(), e.t0() + (e.t1() - e.t0()) / 4.0, e.t1());
+        let too_long = chained(2.1);
+        assert!(!too_long[0].closed);
+        for (had, sought, named) in [
+            (start, inside, inside),
+            (end, end + 1.0, end),
+            (inside, start - 1.0, (inside + start - 1.0) / 2.0),
+            (inside, 2.0 * start - 1.0 - inside, inside),
+            (end, 2.0 * start - end, start),
+        ] {
+            let BlendError::NoSection(of, stop) = reported(&world, &too_long, failed(had, sought)) else {
+                panic!("a limit of the round side");
+            };
+            assert!(of == edge && stop.rejection.is_none(), "{stop:?}");
+            assert!((stop.at - named).abs() < 1e-3, "had {had}, sought {sought}: {stop:?}");
+        }
+        // No place on the Edge, and a length that the round side has.
+        let beyond = failed(end + 1.0, end + 2.0);
+        assert_eq!(reported(&world, &too_long, beyond.clone()), beyond);
+        assert_eq!(
+            reported(&world, &chained(1.9), failed(start, inside)),
+            failed(start, inside)
+        );
     }
 
     #[test]

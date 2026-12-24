@@ -10,9 +10,10 @@ use pm_geometry::test_support::blend_fixtures::{
 use pm_geometry::test_support::plane;
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Curve, CurveEval, Cylinder,
-    EdgeChord, Ellipse, Frame, Line, NormalSide, Sphere, SupportSide, Surface, SurfaceEval,
+    EdgeChord, Ellipse, ExtrusionSurface, Frame, KnotVector, Line, NormalSide, NurbsCurve, PCurveEval, Sphere,
+    SupportSide, Surface, SurfaceEval,
 };
-use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, Vec2, Vec3, asin, atan2, cos, part_bounds, sin, sqrt};
+use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, Vec2, Vec3, asin, atan2, cos, sin, sqrt};
 
 use super::super::tests::counted;
 use super::*;
@@ -25,6 +26,9 @@ const FIT_MATCH: f64 = 2.0 * FIT_ACCURACY;
 /// How close a solved cross section comes to its measure: the target of Newton, with room for the amplification of its
 /// residual that [`Build::conditioned_target`] leaves.
 const SECTION_MATCH: f64 = 10.0 * CORRECTOR_TARGET;
+
+/// How close the first place of a way comes to its measure, whose zone it is the nearest place of: the linear resolution.
+const WAY_MATCH: f64 = LINEAR_RESOLUTION;
 
 fn inside(surface: &Surface) -> BlendSupport {
     support(surface, NormalSide::Negative)
@@ -460,23 +464,53 @@ fn along_an_edge_that_opens_by_less_than_the_angle_the_chord_keeps_its_length_an
     }
 }
 
-/// What the plane across the edge of `parts` at `u` tells about `chord`, the centre on the side `sides` of each support,
-/// in a body that reaches as far as `reach` from there.
-fn verdict_at(
+/// The ways over both supports of `parts`, left and right, to the contact points of `chord` in the plane across the edge
+/// at `u`, with the material on the side `sides` of each support, in a body that reaches as far as `reach` from there.
+/// None beside an angle where the chord has no contact point to start at.
+fn ways_to_contacts(
     (left, right, edge): &(Surface, Surface, Curve),
     sides: [NormalSide; 2],
     chord: EdgeChord,
     u: f64,
     reach: f64,
-) -> ChordVerdict {
-    BlendSurface::chord_verdict(
-        [support(left, sides[0]), support(right, sides[1])],
-        Arc::new(BlendSection::EdgeChord(chord)),
-        edge.clone(),
-        (u - 0.5, u + 0.5),
-        (u, seeds(left, right, edge, u)),
-        reach,
-    )
+) -> [Option<ContactWay>; 2] {
+    let place = (edge.eval(u), edge.derivative(u));
+    let tangent = place.1.normalized().expect("a direction");
+    let starts = seeds(left, right, edge, u);
+    let over = |side: SupportSide, sought: SoughtContact| {
+        let k = side.index();
+        let (on, uv) = ([left, right][k], starts[k]);
+        let runs = side.quarter_turn(on.normal(uv.x, uv.y) * sides[k].sign(), tangent);
+        sought.way_over(on, uv, runs).expect("a curve through the edge")
+    };
+    [SupportSide::Left, SupportSide::Right].map(|side| {
+        if let Some(length) = chord.given_length(side) {
+            return Some(over(side, SoughtContact::at_length(place, length, reach)));
+        }
+        let EdgeChord::LengthAngle {
+            side: given,
+            length,
+            angle,
+        } = chord
+        else {
+            unreachable!("two lengths give both");
+        };
+        let from = contact_on(&over(given, SoughtContact::at_length(place, length, reach)))?;
+        Some(over(side, SoughtContact::at_angle(place, (given, from), angle, reach)))
+    })
+}
+
+/// The contact point `way` comes to.
+fn contact_on(way: &ContactWay) -> Option<Vec3> {
+    match way.contact {
+        OnTheWay::At(t) => Some(way.curve.eval(t)),
+        OnTheWay::Never | OnTheWay::Unknown => None,
+    }
+}
+
+/// The contact points the ways of [`ways_to_contacts`] come to.
+fn contacts_of(ways: &[Option<ContactWay>; 2]) -> [Option<Vec3>; 2] {
+    [0, 1].map(|k| contact_on(ways[k].as_ref()?))
 }
 
 #[test]
@@ -485,33 +519,30 @@ fn a_chord_that_a_support_leaves_behind_has_no_contact_point_there_whatever_its_
     // chord at 40° leaves it behind; 365 away it meets the far side of the rod, which another line of the mantle is.
     let parts = inclined_cylinder(5.0, 3.0, 0.9);
     let both = [NormalSide::Negative; 2];
-    for (from, missed) in [
-        (SupportSide::Right, SupportSide::Left),
-        (SupportSide::Left, SupportSide::Right),
-    ] {
-        let of = |degrees: f64| verdict_at(&parts, both, at_angle(from, 0.2, degrees), 0.0, 1000.0);
-        assert!(matches!(of(35.0), ChordVerdict::CutsOff(_)), "{from:?}");
-        let ChordVerdict::Misses(side, locus) = of(40.0) else {
-            panic!("no contact point beside the angle from {from:?}");
+    for (from, missed) in [(SupportSide::Right, 0), (SupportSide::Left, 1)] {
+        let of = |degrees: f64, u: f64| ways_to_contacts(&parts, both, at_angle(from, 0.2, degrees), u, 1000.0);
+        let [Some(_), Some(_)] = contacts_of(&of(35.0, 0.0)) else {
+            panic!("a chord at 35° from {from:?}");
         };
-        assert_eq!(side, missed);
-        // The point would lie on the chord: a line at the angle to the way back from the contact point of the length.
-        let on_edge = parts.2.eval(0.0);
-        let start = locus.curve.eval(locus.range.0);
-        assert!((start.dist(on_edge) - 0.2).abs() < SECTION_MATCH && locus.range.1 >= 1000.0);
-        let (chord, back) = (locus.curve.eval(1.0) - start, (on_edge - start) * 5.0);
-        assert!((chord.dot(back) - cos(40.0f64.to_radians())).abs() < 1e-6);
-        assert!(chord.dot(parts.2.derivative(0.0)).abs() < 1e-6);
+        let ways = of(40.0, 0.0);
+        let of_the_side = |k: usize| ways[k].as_ref().expect("the length has a point").contact;
+        assert_eq!(of_the_side(missed), OnTheWay::Never, "{from:?}");
+        assert!(matches!(of_the_side(1 - missed), OnTheWay::At(_)), "{from:?}");
+        // Where the edge opens by more the same chord meets both.
+        let [Some(left), Some(right)] = contacts_of(&of(40.0, 1.0)) else {
+            panic!("a chord at 40° from {from:?} beside the lowest place");
+        };
+        let (lengths, off, angles) = measured(&parts.2, 1.0, [left, right]);
+        let k = from.index();
+        assert!(
+            (lengths[k] - 0.2).abs() < WAY_MATCH && off < WAY_MATCH,
+            "{lengths:?}, {off}"
+        );
+        assert!(
+            (angles[k] - 40.0f64.to_radians()).abs() * 0.2 < 4.0 * WAY_MATCH,
+            "{angles:?}"
+        );
     }
-    // Where the edge opens by more the same chord meets both.
-    let beside = verdict_at(&parts, both, at_angle(SupportSide::Right, 0.2, 40.0), 1.0, 1000.0);
-    let ChordVerdict::CutsOff([on_mantle, on_cut]) = beside else {
-        panic!("a cross section, got {beside:?}");
-    };
-    let contacts = [parts.0.eval(on_mantle.x, on_mantle.y), parts.1.eval(on_cut.x, on_cut.y)];
-    let (lengths, off, angles) = measured(&parts.2, 1.0, contacts);
-    assert!((lengths[1] - 0.2).abs() < SECTION_MATCH && off < SECTION_MATCH);
-    assert!((angles[1] - 40.0f64.to_radians()).abs() < 1e-6, "{angles:?}");
 }
 
 #[test]
@@ -525,49 +556,107 @@ fn a_support_that_bends_away_from_the_chord_misses_it_from_a_length_on() {
     ));
     let top = plane(Vec3::new(0.0, 0.0, 6.0), Vec3::Z);
     let parts = (bore, top, Curve::Line(Line::new(Vec3::new(0.0, 8.0, 6.0), Vec3::X)));
-    let of = |length: f64, degrees: f64| {
+    let on_the_bore = |length: f64, degrees: f64| {
         let sides = [NormalSide::Positive, NormalSide::Negative];
-        verdict_at(&parts, sides, at_angle(SupportSide::Right, length, degrees), 1.0, 100.0)
+        let [way, _] = ways_to_contacts(&parts, sides, at_angle(SupportSide::Right, length, degrees), 1.0, 100.0);
+        way.expect("the top reaches every length")
     };
-    assert!(matches!(of(0.1, 100.0), ChordVerdict::CutsOff(_)));
-    assert!(matches!(of(2.5, 80.0), ChordVerdict::CutsOff(_)));
-    assert!(matches!(of(2.5, 100.0), ChordVerdict::Misses(SupportSide::Left, _)));
+    assert!(contact_on(&on_the_bore(0.1, 100.0)).is_some());
+    assert!(contact_on(&on_the_bore(2.5, 80.0)).is_some());
+    // Around the bore back to the edge.
+    assert_eq!(on_the_bore(2.5, 100.0).contact, OnTheWay::Never);
 }
 
 #[test]
-fn a_length_no_point_of_a_support_reaches_has_no_contact_point_and_a_section_without_a_chord_no_verdict() {
+fn a_length_that_no_point_of_a_surface_reaches_has_no_contact_point_on_the_way_around_it() {
     let rod = Surface::Cylinder(Cylinder::new(
         Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"),
         1.0,
     ));
-    let inner = 100.0f64.to_radians();
-    let wall = plane(Vec3::Z, -Vec3::new(0.0, sin(inner), cos(inner)));
-    let parts = (wall, rod, Curve::Line(Line::new(Vec3::Z, Vec3::X)));
-    let of = |on_rod: f64, reach: f64| {
-        let chord = EdgeChord::Lengths([0.5, on_rod]);
-        verdict_at(&parts, [NormalSide::Negative; 2], chord, 1.0, reach)
+    let edge = (Vec3::new(1.0, 0.0, 1.0), Vec3::X);
+    let top = rod.uv_of(edge.0, Vec2::ZERO).expect("on the rod");
+    let way = |length: f64, start: Vec2, towards: Vec3| {
+        SoughtContact::at_length(edge, length, 10.0)
+            .way_over(&rod, start, towards)
+            .expect("a circle")
     };
-    assert!(matches!(of(1.9, 10.0), ChordVerdict::CutsOff(_)));
-    // Around the rod back to the edge, farther than its diameter from no point of it.
-    let ChordVerdict::Misses(SupportSide::Right, locus) = of(2.1, 10.0) else {
-        panic!("the rod has no point so far from the edge");
-    };
-    // The point would lie on the circle of the length around the edge, across it.
-    let on_edge = parts.2.eval(1.0);
-    for part in part_bounds(locus.range.0, locus.range.1, 7) {
-        let at = locus.curve.eval(part);
-        assert!((at.dist(on_edge) - 2.1).abs() < SECTION_MATCH && (at.x - on_edge.x).abs() < SECTION_MATCH);
+    for towards in [Vec3::Y, -Vec3::Y] {
+        let reached = way(1.9, top, towards);
+        let OnTheWay::At(t) = reached.contact else {
+            panic!("a point short of the diameter");
+        };
+        let contact = reached.curve.eval(t);
+        assert!((contact.dist(edge.0) - 1.9).abs() < WAY_MATCH && contact.dot(towards) > 0.0);
+        let on_the_rod = reached.pcurve.eval(t);
+        assert!(rod.eval(on_the_rod.x, on_the_rod.y).dist(contact) <= reached.tolerance);
+        assert_eq!(way(2.1, top, towards).contact, OnTheWay::Never);
+        // A way that begins a quarter around the rod, as one that goes on from another face, finds the same point.
+        let quarter = rod.uv_of(edge.0 - Vec3::Z + towards, Vec2::ZERO).expect("on the rod");
+        let later = contact_on(&way(1.9, quarter, -Vec3::Z)).expect("ahead of the start");
+        assert!(later.dist(contact) < WAY_MATCH);
+        // Back over the edge it comes to the one on the other side.
+        let mirrored = contact_on(&way(1.9, quarter, Vec3::Z)).expect("on the other side");
+        assert!((mirrored.dist(edge.0) - 1.9).abs() < WAY_MATCH && mirrored.dot(towards) < 0.0);
     }
-    let (left, right, edge) = &parts;
-    let round = BlendSurface::chord_verdict(
-        [inside(left), inside(right)],
-        section(0.2),
-        edge.clone(),
-        (0.0, 2.0),
-        (1.0, seeds(left, right, edge, 1.0)),
-        10.0,
-    );
-    assert!(matches!(round, ChordVerdict::Undecided));
+}
+
+#[test]
+fn a_straight_way_meets_a_chord_however_far_away_and_a_bent_one_that_leaves_the_reach_tells_nothing() {
+    // The flat z = 0 of a body that reaches 10 from the edge along x, from which a slope falls off by 30°, or a ball of
+    // radius 20.
+    const REACH: f64 = 10.0;
+    let edge = (Vec3::ZERO, Vec3::X);
+    let falls = 30.0f64.to_radians();
+    let normal = Vec3::new(0.0, sin(falls), cos(falls));
+    let along = Vec3::new(0.0, cos(falls), -sin(falls));
+    let on = |support: &Surface, degrees: f64| {
+        let from = (SupportSide::Left, -Vec3::Y * 2.0);
+        let begin = support.uv_of(edge.0, Vec2::ZERO).expect("on the surface");
+        SoughtContact::at_angle(edge, from, degrees.to_radians(), REACH)
+            .way_over(support, begin, along)
+            .expect("a curve through the edge")
+    };
+    let slope = plane(Vec3::ZERO, normal);
+    for degrees in [10.0, 20.0, 29.9] {
+        let contact = contact_on(&on(&slope, degrees)).expect("nearer to the chord with every step");
+        let [_, far] = at_angle(SupportSide::Left, 2.0, degrees)
+            .lengths_at(falls)
+            .expect("a smaller angle than the slope");
+        assert!((contact.dist(edge.0) - far).abs() < 1e-9 * far, "{degrees}");
+    }
+    for degrees in [30.0, 31.0, 60.0] {
+        assert_eq!(on(&slope, degrees).contact, OnTheWay::Never, "{degrees}");
+    }
+    let ball = Surface::Sphere(Sphere::new(
+        Frame::new(-normal * 20.0, Vec3::X, Vec3::Z).expect("a frame"),
+        20.0,
+    ));
+    // The ball bends to the chord at every angle: at 31° 6.8 from the edge, at 60° 22.6 from it.
+    assert!(contact_on(&on(&ball, 31.0)).is_some_and(|contact| contact.dist(edge.0) < REACH));
+    assert_eq!(on(&ball, 60.0).contact, OnTheWay::Unknown);
+}
+
+#[test]
+fn a_way_begins_in_the_plane_beside_its_start_and_goes_on_beyond_the_knots_of_a_surface() {
+    // A band along x over a parabola whose knots end 3 from the edge.
+    let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("one span");
+    let points = vec![Vec3::ZERO, Vec3::new(0.0, 1.5, 0.0), Vec3::new(0.0, 3.0, -0.5)];
+    let parabola = NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("a parabola");
+    let band = Surface::Extrusion(Arc::new(ExtrusionSurface::new(
+        Curve::Nurbs(Arc::new(parabola)),
+        Vec3::X,
+    )));
+    let edge = (Vec3::new(1.0, 0.0, 0.0), Vec3::X);
+    // The parabola begins at 0, and v runs along x. The start may lie off the plane by the tolerance of the edge.
+    for off in [0.0, 1e-4, -1e-4] {
+        for length in [2.0, 4.0] {
+            let way = SoughtContact::at_length(edge, length, 10.0)
+                .way_over(&band, Vec2::new(0.0, edge.0.x + off), Vec3::Y)
+                .expect("a parabola");
+            let contact = contact_on(&way).expect("on the band");
+            assert!((contact.dist(edge.0) - length).abs() < WAY_MATCH && (contact.x - 1.0).abs() < WAY_MATCH);
+        }
+    }
 }
 
 #[test]

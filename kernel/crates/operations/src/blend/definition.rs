@@ -34,6 +34,7 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
 
+use super::chord::refusal;
 use super::course::{Placed, Run, RunPlace, places_on};
 use super::trace::{Continuations, contact_offsets_at, contact_points_at, edge_blend, edge_support, support_lanes};
 use super::{
@@ -453,22 +454,64 @@ impl Chosen {
     }
 
     /// The place of the edge `e` at which its faces turn least ([`FaceAlgorithmsEdgeRef::least_turn`]), if they turn
-    /// there by no more than the angle of the cross section, that of a chamfer given by a length and an angle: from the
-    /// contact point of the length the chord then starts along the other face or away from it, however short the
-    /// length is ([`EdgeChord::lengths_at`]). Empty for every other cross section.
-    ///
-    /// Where such a face bends back and meets the chord farther away, that is no contact point of this edge: it does
-    /// not come nearer to the edge as the length gets shorter, and it can lie on the other side of the body.
+    /// there by no more than the angle of the cross section, that of a chamfer given by a length and an angle. The chord
+    /// then runs along the other face from the edge on or away from it, however short the length is
+    /// ([`EdgeChord::lengths_at`]), and meets it only where the face bends back to it. Empty for every other cross
+    /// section.
     ///
     /// # Cost
     /// O(1) for every other cross section, otherwise the search of the least turn.
-    fn angle_misses(&self, world: &World, e: EdgeId) -> Option<f64> {
+    fn turns_too_little(&self, world: &World, e: EdgeId) -> Option<f64> {
         let chord = self.own.edge_chord()?;
         if !matches!(chord, EdgeChord::LengthAngle { .. }) {
             return None;
         }
         let (t, turn) = world.edge(e).least_turn(CONVEXITY_SAMPLES);
         chord.lengths_at(turn).is_none().then_some(t)
+    }
+
+    /// The failure of a chamfer given by a length and an angle whose chord misses a face of the edge `e` ([`refusal`]),
+    /// asked first where the faces turn least, then at the other samples of the edge where they turn by no more than the
+    /// angle ([`Self::turns_too_little`]).
+    ///
+    /// # Returns
+    /// Empty for every other cross section, where the faces turn by more than the angle at every place, and where the
+    /// chord is not proven to miss a face, as beside a ball, which bends to it at every angle.
+    ///
+    /// # Preconditions
+    /// The opening of the edge is known.
+    ///
+    /// # Cost
+    /// That of [`Self::turns_too_little`]; where the faces turn by no more than the angle somewhere, the refusal at up
+    /// to [`CONVEXITY_SAMPLES`] + 2 places.
+    fn refused_by_its_angle(&self, world: &World, e: EdgeId) -> Option<BlendError> {
+        let least = self.turns_too_little(world, e)?;
+        let (chord, x) = (self.own.edge_chord()?, world.edge(e));
+        let samples = part_bounds(x.t0(), x.t1(), CONVEXITY_SAMPLES)
+            .filter(|&t| chord.lengths_at(x.convexity(t).signed_angle().abs()).is_none());
+        let section = in_order_of_supports(&self.own, self.opening.convex, self.along);
+        refusal(
+            world,
+            (e, self.opening.convex),
+            &section,
+            std::iter::once(least).chain(samples),
+        )
+    }
+
+    /// Whether a chamfer given by a length and an angle stands beside the edge at the end `end` of it, with both contact
+    /// points as near as its length, and moves away from it farther along: the faces turn at that end by more than the
+    /// angle, and somewhere by no more ([`Self::turns_too_little`]). There the chord meets the other face only where
+    /// that bends back, at a distance that has nothing to do with the length.
+    ///
+    /// # Cost
+    /// That of [`Self::turns_too_little`].
+    fn moves_away_from(&self, world: &World, (e, at_end): End) -> bool {
+        let x = world.edge(e);
+        let beside_it = |chord: EdgeChord| {
+            let at = if at_end { x.t1() } else { x.t0() };
+            chord.lengths_at(x.convexity(at).signed_angle().abs()).is_some()
+        };
+        self.turns_too_little(world, e).is_some() && self.own.edge_chord().is_some_and(beside_it)
     }
 
     /// Whether the blends along the edge of the end `a`, this one, and along that of the end `b` at the same vertex `v`
@@ -544,13 +587,14 @@ impl Extent {
 
     /// How far from the edge lies what turns with the plane of the cross section where the supports open by the angle
     /// `opening`: the centre of the ball r / cos(opening / 2) from it, or the farther contact point of the chord, which
-    /// between planes lies at the longer of its lengths; for a chord at an angle that meets no plane there, its lever.
+    /// between planes lies at the longer of its lengths. Infinite for a chord at an angle that the planes do not open
+    /// by: they do not bound how far the support runs before it bends back to the chord.
     fn distance_from_edge(self, opening: f64) -> f64 {
         match self {
             Extent::Ball(radius) => radius / cos(opening / 2.0),
             Extent::Chord(chord) => chord
                 .lengths_at(opening)
-                .map_or(chord.lever(), |lengths| EdgeChord::Lengths(lengths).lever()),
+                .map_or(f64::INFINITY, |lengths| EdgeChord::Lengths(lengths).lever()),
         }
     }
 
@@ -750,8 +794,8 @@ pub(super) fn chains(
 /// cross sections or courses continue each other; [`BlendUnsupported::RunOut`] for an edge whose opening becomes smooth
 /// inside it without changing its sign, or over more than the sample at an end ([`check`]), and for a control value of
 /// zero; [`BlendError::CannotRunOut`] for a cross section that does not shrink where the blend runs out;
-/// [`BlendError::AngleMisses`] for a chamfer whose angle the faces do not reach somewhere along a given edge
-/// ([`Chosen::angle_misses`]);
+/// that of a chamfer whose chord at its angle misses a face somewhere along a given edge
+/// ([`Chosen::refused_by_its_angle`]);
 /// [`BlendError::ControlOffRun`], [`BlendError::ControlsCoincide`] and [`BlendError::CourseWithoutLength`] for the
 /// controls of a course.
 ///
@@ -861,8 +905,8 @@ fn defined(
                 ) && spec.skip_unblendable
             })?;
             for (piece, chosen) in &found {
-                if let Some(t) = chosen.angle_misses(world, *piece) {
-                    return Err(BlendError::AngleMisses(*piece, t));
+                if let Some(refusal) = chosen.refused_by_its_angle(world, *piece) {
+                    return Err(refusal);
                 }
             }
             edges.extend(found);
@@ -2449,8 +2493,9 @@ fn given_beyond(
 /// # Errors
 /// That of the check of the part; [`BlendUnsupported::RunOut`] for a part that runs out where its ball does not fit (a
 /// mitre of two rounds of the radius of the blend runs out, but the offsets of its supports are their axes) or its
-/// band folds; [`BlendError::AngleMisses`] where the faces turn by no more than the angle of a chamfer
-/// ([`Chosen::angle_misses`]).
+/// band folds; that of a chamfer whose chord at its angle misses a face of `f` ([`Chosen::refused_by_its_angle`]);
+/// [`BlendError::NoCap`] at the vertex of the end for one that meets both faces but moves away from `f`
+/// ([`Chosen::moves_away_from`]): it exists, but what it cuts off there is no longer the edge that was asked for.
 ///
 /// # Cost
 /// That of [`check`] per range, and the surface of the blend over the part where it runs out.
@@ -2498,9 +2543,12 @@ fn continuation(
     if opening.convex != blended.opening.convex {
         return Ok(None);
     }
-    match blended.angle_misses(world, f) {
-        Some(t) => Err(BlendError::AngleMisses(f, t)),
-        None => Ok(Some((opening, cut))),
+    if let Some(refusal) = blended.refused_by_its_angle(world, f) {
+        return Err(refusal);
+    }
+    match if at_end { edge.end() } else { edge.start() } {
+        Some(v) if blended.moves_away_from(world, (f, at_end)) => Err(BlendError::NoCap(v.id())),
+        _ => Ok(Some((opening, cut))),
     }
 }
 
@@ -3530,31 +3578,58 @@ mod tests {
     }
 
     #[test]
-    fn a_chord_at_an_angle_that_the_faces_reach_along_the_whole_edge_is_defined_and_else_misses_at_a_named_place() {
+    fn a_chain_goes_on_over_an_edge_a_chamfer_stays_beside_or_was_never_beside() {
+        // The faces turn by 84.7° at the top of the edge and by 10.4° at the bottom. At 40° a chamfer that comes to it at
+        // the top would move away from it on its way down; one that comes to it at the bottom has its other contact
+        // point far away from the start. At 9° both stay beside the edge.
+        let mut world = World::new();
+        let (_, edge, low) = edge_that_opens_with_the_height(&mut world);
+        let e = world.edge(edge);
+        let bottom = same_parameter(low, e.t1());
+        let vertex_at = |at_end: bool| if at_end { e.end() } else { e.start() };
+        let top = vertex_at(!bottom).expect("an edge between two vertices").id();
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let chosen = |section: BlendSection| Chosen {
+                section: Arc::new(section.clone()),
+                courses: Arc::new(SectionCourses::default()),
+                spec: 0,
+                own: Arc::new(section),
+                placed: true,
+                radius: 0.4,
+                opening: Opening {
+                    run_outs: [None, None],
+                    convex: true,
+                },
+                given: None,
+                along: true,
+            };
+            let goes_on = |chosen: &Chosen, at_end: bool| continuation(&world, (edge, at_end), chosen);
+            let steep = chosen(BlendSection::EdgeChord(at_an_angle(side, 0.4, 40.0)));
+            assert!(steep.moves_away_from(&world, (edge, !bottom)) && !steep.moves_away_from(&world, (edge, bottom)));
+            assert_eq!(
+                goes_on(&steep, !bottom).expect_err("moves away"),
+                BlendError::NoCap(top)
+            );
+            assert!(goes_on(&steep, bottom).expect("a chord at every place").is_some());
+            let flat = chosen(BlendSection::EdgeChord(at_an_angle(side, 0.4, 9.0)));
+            let lengths = chosen(BlendSection::EdgeChord(EdgeChord::Lengths([0.4, 0.2])));
+            for beside in [&flat, &lengths] {
+                for at_end in [false, true] {
+                    assert!(!beside.moves_away_from(&world, (edge, at_end)));
+                    assert!(goes_on(beside, at_end).expect("a chord at every place").is_some());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_chord_at_an_angle_is_defined_where_a_twisted_wall_goes_on_to_it_however_little_the_faces_turn() {
+        // The walls of the loft are twisted: across the edge the second one leaves its tangent plane towards the inside,
+        // and goes on beyond its end until it runs in that direction. So it meets the chord at every angle, at 40° at the
+        // bottom, where the faces turn by 10.4°, 31.6 from the edge. The next wall trims the chamfer there, as beside a
+        // plane face narrower than the second length.
         let mut world = World::new();
         let (body, edge, low) = edge_that_opens_with_the_height(&mut world);
-        for side in [SupportSide::Left, SupportSide::Right] {
-            let (made, splits) = defined_with(
-                &mut world,
-                body,
-                edge,
-                BlendSection::EdgeChord(at_an_angle(side, 0.4, 9.0)),
-            );
-            assert_eq!(made.expect("the faces turn by more than 9° everywhere").len(), 1);
-            assert!(splits.is_empty());
-            // Up to some height the faces turn by no more than 40°, least at the bottom, which is named.
-            let (missed, splits) = defined_with(
-                &mut world,
-                body,
-                edge,
-                BlendSection::EdgeChord(at_an_angle(side, 0.4, 40.0)),
-            );
-            let Err(BlendError::AngleMisses(x, t)) = missed else {
-                panic!("the angle is not reached at the bottom, got {missed:?}");
-            };
-            assert!(x == edge && splits.is_empty());
-            assert_eq!(t, low);
-        }
         let turned_at_the_bottom = opening(world.edge(edge), low, 0.4)
             .expect("the edge opens at the bottom")
             .1;
@@ -3562,9 +3637,15 @@ mod tests {
             (turned_at_the_bottom.to_degrees() - 10.42).abs() < 0.01,
             "{turned_at_the_bottom}"
         );
-        // Two lengths need no angle.
-        let lengths = BlendSection::EdgeChord(EdgeChord::Lengths([0.4, 0.2]));
-        assert!(defined_with(&mut world, body, edge, lengths).0.is_ok());
+        let mut chords = vec![EdgeChord::Lengths([0.4, 0.2])];
+        for side in [SupportSide::Left, SupportSide::Right] {
+            chords.extend([9.0, 40.0].map(|degrees| at_an_angle(side, 0.4, degrees)));
+        }
+        for chord in chords {
+            let (made, splits) = defined_with(&mut world, body, edge, BlendSection::EdgeChord(chord));
+            assert_eq!(made.expect("a chord at every place").len(), 1, "{chord:?}");
+            assert!(splits.is_empty());
+        }
     }
 
     #[test]
@@ -3700,11 +3781,11 @@ mod tests {
             BlendSection::EdgeChord(EdgeChord::Lengths([0.5, 2.0]))
         );
         // At 60° between two planes at a right angle the other contact point lies √3 times as far as the given one;
-        // where the chord misses the plane only the given length is known.
+        // where the chord misses the plane nothing bounds it.
         let angle = Extent::Chord(at_an_angle(SupportSide::Left, 1.0, 60.0));
         assert_eq!(angle.size(), 1.0);
         assert!((angle.distance_from_edge(FRAC_PI_2) - pm_numerics::sqrt(3.0)).abs() < 1e-12);
-        assert_eq!(angle.distance_from_edge(FRAC_PI_4), 1.0);
+        assert_eq!(angle.distance_from_edge(FRAC_PI_4), f64::INFINITY);
     }
 
     /// The top edge of a box of 10 along x, between its front (y = 0) and its top (z = 10): convex, a right angle.

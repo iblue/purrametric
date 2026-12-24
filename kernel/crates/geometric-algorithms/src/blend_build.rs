@@ -66,7 +66,7 @@ pub(crate) use blended::blend_opening;
 pub use contact::ContactContinuation;
 pub use curvature::{CurvatureBounds, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild};
 pub use curvature_fit::{GeometricAlgorithmsCurvatureStrip, SupportSearch};
-pub use edge_chord::{ChordVerdict, ContactCrossing, ContactLocus};
+pub use edge_chord::{ContactCrossing, ContactWay, OnTheWay, SoughtContact};
 pub use opening::ExposedSection;
 pub use ridge::BlendRidge;
 pub use run_out::run_out_opening;
@@ -267,74 +267,6 @@ pub(crate) fn defined(
 /// data to a window, and the questions to it that need an exact cross section. The geometry evaluates the surface on
 /// its data; what solves a cross section is here.
 pub trait GeometricAlgorithmsBlendSurface {
-    /// What the plane across `edge` at u tells about the chord of `section`, a chamfer measured from the edge: whether it
-    /// cuts the edge off, runs through the edge or over it, as from a hollow support that has risen again before its
-    /// length, or does not exist, because a support has no contact point.
-    ///
-    /// The measures determine both contact points on the supports, and with them the chord. So a chord that does not cut
-    /// the edge off proves that there is no such chamfer at this place, where both points lie on the faces of the edge,
-    /// which the caller knows. A support without a contact point proves it too, where no face that goes on smoothly from
-    /// it meets the curve on which the measure puts the point ([`ContactLocus`]): the plane across the edge cuts the
-    /// support in a curve, and on its way from the edge to beyond the reach, or around back to the edge, no point of it
-    /// lies at its length from the edge, or on the chord at its angle.
-    ///
-    /// # Parameters
-    /// - `supports`: the supports, left and right of `edge`.
-    /// - `range`: the range of `edge`.
-    /// - `u`, `seeds`: the place, with its parameters on both supports.
-    /// - `reach`: no point of the body lies farther from the place, so that no contact point counts there.
-    ///
-    /// # Returns
-    /// The verdict; [`ChordVerdict::Undecided`] where nothing is found and nothing proved, and for a section that is not
-    /// measured from its edge ([`BlendSection::edge_chord`]).
-    ///
-    /// # Preconditions
-    /// `range` has increasing ends in the domain of `edge`, u lies in it, and `reach` > 0.
-    ///
-    /// # Cost
-    /// The first cross section of a blend surface: Newton solves on one support as a length grows and as the chord turns
-    /// to its angle. Where it is not found, per support one intersection with a plane through a known point of both,
-    /// and a walk along that branch.
-    ///
-    /// # Examples
-    /// ```
-    /// use pm_geometric_algorithms::{ChordVerdict, GeometricAlgorithmsBlendSurface};
-    /// use pm_geometry::{BlendSection, BlendSupport, BlendSurface, Curve, Cylinder, EdgeChord, Frame, Line, NormalSide};
-    /// use pm_geometry::{Plane, SupportSide, Surface};
-    /// use pm_numerics::{Vec2, Vec3};
-    /// use std::sync::Arc;
-    ///
-    /// // A groove of radius 1 along x in the top z = 0, sunk by half its radius: its wall is √3 wide at the top. From
-    /// // the edge at y = 0 it falls to the bottom and has come up to the top again at the distance √3.
-    /// let groove = Frame::new(Vec3::new(0.0, 0.75f64.sqrt(), 0.5), Vec3::X, Vec3::Y).expect("perpendicular axes");
-    /// let top = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
-    /// let verdict = |length: f64| {
-    ///     BlendSurface::chord_verdict(
-    ///         [
-    ///             BlendSupport::Surface(Surface::Plane(Plane::new(top)), NormalSide::Negative),
-    ///             BlendSupport::Surface(Surface::Cylinder(Cylinder::new(groove, 1.0)), NormalSide::Positive),
-    ///         ],
-    ///         Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([0.5, length]))),
-    ///         Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
-    ///         (0.0, 1.0),
-    ///         (0.5, [Vec2::new(0.5, 0.0), Vec2::new(210f64.to_radians(), 0.5)]),
-    ///         10.0,
-    ///     )
-    /// };
-    /// assert!(matches!(verdict(1.0), ChordVerdict::CutsOff(_)));
-    /// assert!(matches!(verdict(1.8), ChordVerdict::PassesOver(_)));
-    /// // No point of the groove lies farther from the edge than its diameter.
-    /// assert!(matches!(verdict(2.1), ChordVerdict::Misses(SupportSide::Right, _)));
-    /// ```
-    fn chord_verdict(
-        supports: [BlendSupport; 2],
-        section: Arc<BlendSection>,
-        edge: Curve,
-        range: (f64, f64),
-        at: (f64, [Vec2; 2]),
-        reach: f64,
-    ) -> ChordVerdict;
-
     /// A place of `edge` in `range` at which the supports `left` and `right` alone prove that a blend with the cross
     /// section `section` has none: where the ball that touches both lies beyond a centre of curvature of one of them
     /// and so crosses that support. How far a construction of the band gets is not asked, and where a Face on a
@@ -779,30 +711,6 @@ pub trait GeometricAlgorithmsBlendSurface {
     fn contact_pcurves(&self, side: SupportSide, u0: f64, u1: f64) -> Result<(PCurve, PCurve, f64), BlendSurfaceError>;
 }
 
-/// The build of the blend between `supports` along `edge` over `range`, for questions to one cross section of it: no
-/// surface is built. With `seeds`, the parameters of a place of the edge on both supports, as the solver parametrizes
-/// them ([`frames::framed`]).
-///
-/// # Errors
-/// Those of [`BlendDefinition::new`].
-///
-/// # Cost
-/// That of [`frames::framed`].
-fn grown_from_edge(
-    [left, right]: [BlendSupport; 2],
-    section: Arc<BlendSection>,
-    edge: Curve,
-    range: (f64, f64),
-    seeds: [Vec2; 2],
-) -> Result<(BlendBuild, [Vec2; 2]), BlendSurfaceError> {
-    let start = BlendStart::Edge(seeds);
-    let definition = frames::framed(BlendDefinition::new(left, right, section, edge, range, start)?);
-    let BlendStart::Edge(seeds) = *definition.start() else {
-        unreachable!("the solver keeps the kind of the start")
-    };
-    Ok((BlendBuild::new(definition, None)?, seeds))
-}
-
 /// What `read` takes from the cross section at u of the blend between `supports` along `edge` over `range`, found by
 /// continuation in the radius from edge(u) at `seeds` ([`GeometricAlgorithmsBlendSurface::contact_offsets`]): no
 /// surface is built, only that cross section.
@@ -813,14 +721,26 @@ fn grown_from_edge(
 /// # Cost
 /// As for [`GeometricAlgorithmsBlendSurface::contact_offsets`], and `read`.
 fn grown_section<T>(
-    supports: [BlendSupport; 2],
+    [left, right]: [BlendSupport; 2],
     section: Arc<BlendSection>,
     edge: Curve,
     range: (f64, f64),
     (u, seeds): (f64, [Vec2; 2]),
     read: impl FnOnce(&Build<'_>, &SectionSolution) -> Result<T, SolveError>,
 ) -> Result<T, BlendSurfaceError> {
-    let (build, seeds) = grown_from_edge(supports, section, edge, range, seeds)?;
+    let definition = frames::framed(BlendDefinition::new(
+        left,
+        right,
+        section,
+        edge,
+        range,
+        BlendStart::Edge(seeds),
+    )?);
+    // The solver may parametrize a support in a frame of its own, and the seeds with it.
+    let BlendStart::Edge(seeds) = *definition.start() else {
+        unreachable!("the solver keeps the kind of the start")
+    };
+    let build = BlendBuild::new(definition, None)?;
     let at = Build::of(&build);
     at.grown_at(u, seeds, &mut Vec::new())
         .and_then(|s| read(&at, &s))
@@ -911,23 +831,6 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         };
         let build = BlendBuild::new(def.solved_in(frames), None)?;
         Build::of(&build).between_contacts(end)
-    }
-
-    fn chord_verdict(
-        supports: [BlendSupport; 2],
-        section: Arc<BlendSection>,
-        edge: Curve,
-        range: (f64, f64),
-        (u, seeds): (f64, [Vec2; 2]),
-        reach: f64,
-    ) -> ChordVerdict {
-        let Some(chord) = section.edge_chord() else {
-            return ChordVerdict::Undecided;
-        };
-        let Ok((build, seeds)) = grown_from_edge(supports, section, edge, range, seeds) else {
-            return ChordVerdict::Undecided;
-        };
-        Build::of(&build).chord_verdict(u, seeds, chord, reach)
     }
 
     fn proved_limit(

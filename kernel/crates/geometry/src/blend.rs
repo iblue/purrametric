@@ -747,6 +747,39 @@ impl EdgeChord {
         Some(Vec2::new(left + right * cos(opening), right * sin(opening)).length())
     }
 
+    /// Whether the chord between the contact points `left` and `right` cuts the edge off at its point `on_edge`, with
+    /// `along` the direction of the edge there, of any length: the left one, the right one and the point of the edge
+    /// turn about that direction in the sense of x × y = `along`, with x along the chord and y towards the edge, and
+    /// the edge lies beyond the chord by more than the linear resolution.
+    ///
+    /// Not where the contact points have passed each other, as on a support that bends round the edge and rises beyond
+    /// it, nor where the chord runs through the edge: neither is a cross section.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::EdgeChord;
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The upper front edge of a box along x, its centre inside: the front runs down, the top runs back.
+    /// let edge = (Vec3::ZERO, Vec3::X);
+    /// assert!(EdgeChord::cuts_off([-Vec3::Z, Vec3::Y], edge));
+    /// assert!(!EdgeChord::cuts_off([Vec3::Y, -Vec3::Z], edge));
+    /// assert!(!EdgeChord::cuts_off([-Vec3::Y, Vec3::Y], edge));
+    /// ```
+    pub fn cuts_off([left, right]: [Vec3; 2], (on_edge, along): (Vec3, Vec3)) -> bool {
+        let (Some(chord), Some(tangent)) = ((right - left).normalized(), along.normalized()) else {
+            return false;
+        };
+        let middle = (left + right) * 0.5;
+        match classify((on_edge - middle).dot(tangent.cross(chord)), LINEAR_RESOLUTION) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        }
+    }
+
     /// The largest given length, the lever of the cross section: the larger of two lengths, or the one beside an angle,
     /// where the other depends on how the edge opens ([`EdgeChord::lengths_at`]).
     ///
@@ -6442,6 +6475,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_chord_cuts_its_edge_off_only_where_the_edge_lies_beyond_it_by_more_than_the_resolution() {
+        // The upper front edge of a block along x: the front runs down from it, the top runs back.
+        let edge = (Vec3::new(1.0, 2.0, 3.0), Vec3::X * 4.0);
+        let at = |back: f64, up: f64| edge.0 + Vec3::new(0.0, back, up);
+        assert!(EdgeChord::cuts_off([at(0.0, -1.0), at(2.0, 0.0)], edge));
+        // The contact points have passed each other.
+        assert!(!EdgeChord::cuts_off([at(2.0, 0.0), at(0.0, -1.0)], edge));
+        // Through the edge, within half the resolution of it, and below it by twice the resolution.
+        for (below, off) in [(0.0, false), (0.5, false), (2.0, true)] {
+            let below = -below * LINEAR_RESOLUTION;
+            assert_eq!(EdgeChord::cuts_off([at(-1.0, below), at(1.0, below)], edge), off);
+        }
+        // Over it.
+        assert!(!EdgeChord::cuts_off([at(-1.0, 1.0), at(1.0, 1.0)], edge));
+        // One contact point, or an edge without a direction.
+        assert!(!EdgeChord::cuts_off([at(0.0, -1.0), at(0.0, -1.0)], edge));
+        assert!(!EdgeChord::cuts_off(
+            [at(0.0, -1.0), at(2.0, 0.0)],
+            (edge.0, Vec3::ZERO)
+        ));
     }
 
     #[test]

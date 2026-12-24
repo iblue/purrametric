@@ -5063,7 +5063,12 @@ fn a_failure_says_whether_an_older_round_may_explain_it() {
     let face = world.body(body).faces().next().expect("a face of the block").id();
     assert!(BlendError::Unclosed(face, None).may_reach_an_older_round());
     assert!(BlendError::Breakthrough(face).may_reach_an_older_round());
+    // Beside an older round the faces of an edge turn ever less and end tangent to each other.
+    let edge = world.body(body).edges().next().expect("an edge of the block").id();
+    assert!(BlendError::CannotRunOut(edge, 0.0).may_reach_an_older_round());
+    assert!(BlendError::AngleMisses(edge, 0.0).may_reach_an_older_round());
     assert!(!BlendError::ToleranceExceeded(Vec3::ZERO, 0.0).may_reach_an_older_round());
+    assert!(!BlendError::ConsumesBody(edge).may_reach_an_older_round());
 }
 
 #[test]
@@ -6129,6 +6134,22 @@ pub(crate) fn oblique_rod(world: &mut World, r: f64, phi: f64) -> (BodyId, EdgeI
         .expect("the rim of the cut")
         .id();
     (rod, rim)
+}
+
+/// A rod of the radius `r` about the z axis from z = 0 to `height`, halved by the plane y = 0, with the half of y > 0
+/// left: the body and its edge through (r, 0, 0), from which no point of the round side lies farther than 2 r in the
+/// plane across it.
+pub(crate) fn halved_rod(world: &mut World, r: f64, height: f64) -> (BodyId, EdgeId) {
+    let rod = column(world, 1, 0.0, 0.0, r, 0.0, height);
+    let half = block(
+        world,
+        2,
+        Vec3::new(-2.0 * r, -2.0 * r, -1.0),
+        Vec3::new(2.0 * r, 0.0, height + 1.0),
+    );
+    world.boolean(rod, &[half], BoolOp::Subtract).expect("half a rod");
+    name_all(world);
+    (rod, edge_between(world, rod, Vec3::X * r, Vec3::new(r, 0.0, height)))
 }
 
 /// The rounded block of [`rounded_prism`] with every straight side of its profile `against` running opposite to the
@@ -8064,8 +8085,8 @@ fn a_chamfer_of_two_lengths_wider_than_a_side_that_rises_in_an_inner_round_stand
     const WIDTH: f64 = 0.5;
     const ROUND: f64 = 1.5;
     let centre = Vec3::new(WIDTH, ROUND, 0.0);
-    let outline = || {
-        let corners = vec![
+    let outline = |z: f64| {
+        let corners = [
             Vec3::ZERO,
             Vec3::new(0.0, -10.0, 0.0),
             Vec3::new(10.0, -10.0, 0.0),
@@ -8073,13 +8094,15 @@ fn a_chamfer_of_two_lengths_wider_than_a_side_that_rises_in_an_inner_round_stand
             Vec3::new(WIDTH + ROUND, 5.0, 0.0),
             Vec3::new(WIDTH + ROUND, ROUND, 0.0),
             Vec3::new(WIDTH, 0.0, 0.0),
-        ];
+        ]
+        .map(|corner| corner + Vec3::Z * z)
+        .to_vec();
         let mut segments: Vec<ProfileSegment> = (0..corners.len())
             .map(|i| segment(corners[i], corners[(i + 1) % corners.len()], i as u32 + 1))
             .collect();
         segments[5] = ProfileSegment {
             curve: Curve::Circle(Circle::new(
-                Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel"),
+                Frame::new(centre + Vec3::Z * z, Vec3::Z, Vec3::X).expect("not parallel"),
                 ROUND,
             )),
             t0: -PI / 2.0,
@@ -8116,11 +8139,11 @@ fn a_chamfer_of_two_lengths_wider_than_a_side_that_rises_in_an_inner_round_stand
                         Vec3::new(-5.0, -15.0, 0.0),
                         Vec3::new(15.0, 10.0, height),
                     );
-                    let tool = extruded(&mut world, 1, -1.0, &outline(), height + 2.0);
+                    let tool = extruded(&mut world, 1, -1.0, &outline(-1.0), height + 2.0);
                     world.boolean(body, &[tool], BoolOp::Subtract).expect("the pocket");
                     body
                 } else {
-                    extruded(&mut world, 1, 0.0, &outline(), height)
+                    extruded(&mut world, 1, 0.0, &outline(0.0), height)
                 };
                 name_all(&mut world);
                 let volume_of = |world: &World| {
