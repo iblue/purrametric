@@ -247,7 +247,7 @@ impl FaceImage {
         );
         FaceImage {
             base: None,
-            carry: Carry(None),
+            carry: Carry::IDENTITY,
             distance,
             similar: false,
             on_steps: false,
@@ -499,6 +499,9 @@ impl FaceImage {
 struct Carry(Option<Frame2>);
 
 impl Carry {
+    /// The map of an image that keeps the parameters of the face.
+    const IDENTITY: Carry = Carry(None);
+
     /// Whether μ is the identity: the image keeps the parameters of the face.
     fn is_identity(self) -> bool {
         self.0.is_none()
@@ -7135,6 +7138,7 @@ mod tests {
     use pm_numerics::sin_cos;
 
     use super::*;
+    use crate::skin_tests::{face_facing, lanes_between};
 
     #[test]
     fn a_skin_may_keep_a_whole_sphere_but_must_drop_a_plane_that_lost_its_last_loop() {
@@ -7857,28 +7861,6 @@ mod tests {
             let at = Vec3::new(LINEAR_RESOLUTION, LINEAR_RESOLUTION, 0.0) * 0.5;
             assert_eq!(side(after, at), Ordering::Equal, "at the corner turning to {after:?}");
         }
-    }
-
-    /// The two lanes of the edge between the faces `a` and `b`, in the order of the lanes of the edge.
-    fn lanes_between(world: &World, a: FaceId, b: FaceId) -> [LaneRef<'_>; 2] {
-        let edge = world
-            .face(a)
-            .lanes()
-            .map(|lane| lane.edge())
-            .find(|edge| edge.lanes().any(|lane| lane.face().id() == b))
-            .expect("an edge between the two faces");
-        let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
-        lanes.try_into().expect("an edge between two faces has two lanes")
-    }
-
-    /// The face of `body` whose normal at its inner point is `normal`.
-    fn face_facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
-        world
-            .body(body)
-            .faces()
-            .find(|face| face.normal(face.inner_point()).coincides(normal, 1e-9))
-            .expect("a face of that normal")
-            .id()
     }
 
     /// The image of the face `face` moved by `motion` where it is `moved`, and the identity otherwise.

@@ -16,7 +16,7 @@ use pm_geometry::{
 use pm_naming::{Name, Token};
 use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, acos, sin_cos, sin_cos_degrees, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, VertexRef, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, LaneRef, VertexRef, World};
 
 use crate::boolean_tests::extruded_from;
 use crate::boolean_tests::{block, column, column_on, extruded, name_all};
@@ -1403,13 +1403,25 @@ fn raw_skin(world: &mut World, body: BodyId, distance: f64) -> Result<(), SkinEr
 }
 
 /// The face of `body` whose normal at its inner point is `normal`.
-fn face_facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
+pub(crate) fn face_facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
     world
         .body(body)
         .faces()
         .find(|f| f.normal(f.inner_point()).coincides(normal, 1e-9))
         .expect("a face of that normal")
         .id()
+}
+
+/// The two lanes of the edge between the faces `a` and `b`, in the order of the lanes of the edge.
+pub(crate) fn lanes_between(world: &World, a: FaceId, b: FaceId) -> [LaneRef<'_>; 2] {
+    let edge = world
+        .face(a)
+        .lanes()
+        .map(|lane| lane.edge())
+        .find(|edge| edge.lanes().any(|lane| lane.face().id() == b))
+        .expect("an edge between the two faces");
+    let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
+    lanes.try_into().expect("an edge between two faces has two lanes")
 }
 
 fn volume(world: &World, body: BodyId) -> f64 {

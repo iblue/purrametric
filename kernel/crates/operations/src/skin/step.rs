@@ -597,7 +597,7 @@ mod tests {
     fn staying(surface: Surface, region: Box2) -> FacePlan {
         FacePlan {
             surface,
-            carry: Carry(None),
+            carry: Carry::IDENTITY,
             shift: Vec2::ZERO,
             region,
             signed: 0.0,

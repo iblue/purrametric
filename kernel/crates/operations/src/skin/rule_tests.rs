@@ -16,6 +16,7 @@ use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, LaneId, World};
 
 use super::{EdgeKind, FaceImage, Gaps, Moving, SkinError, changed_faces, edge_kinds, planned, solid_skin};
 use crate::boolean_tests::{block, extruded, name_all};
+use crate::skin_tests::face_facing;
 use crate::tests::slot;
 
 /// The angle by which a drafted face is turned about its foot in these tests, in rad.
@@ -23,16 +24,6 @@ const DRAFT: f64 = 0.1;
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Body, n)
-}
-
-/// The face of `body` whose normal at its inner point is `normal`.
-fn facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
-    world
-        .body(body)
-        .faces()
-        .find(|f| f.normal(f.inner_point()).coincides(normal, 1e-9))
-        .expect("a face of that normal")
-        .id()
 }
 
 /// The edge the faces `a` and `b` share.
@@ -81,9 +72,9 @@ fn an_edge_is_decided_by_the_images_of_its_places_and_the_normals_there() {
     let mut world = World::new();
     let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
     let (top, side, front) = (
-        facing(&world, body, Vec3::Z),
-        facing(&world, body, Vec3::X),
-        facing(&world, body, -Vec3::Y),
+        face_facing(&world, body, Vec3::Z),
+        face_facing(&world, body, Vec3::X),
+        face_facing(&world, body, -Vec3::Y),
     );
     let (rim, corner) = (between(&world, top, side), between(&world, side, front));
     // A face moved and a neighbour at an angle: sharp; two faces not chosen: the image.
@@ -172,7 +163,7 @@ fn a_drafted_face_keeps_its_foot_and_cuts_its_other_neighbours() {
     // The side x = 20 of the block 20 × 10 × 10 turned by the draft about its foot, the line z = 0 in it, outwards.
     let mut world = World::new();
     let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
-    let [side, front, top, bottom] = [Vec3::X, -Vec3::Y, Vec3::Z, -Vec3::Z].map(|n| facing(&world, body, n));
+    let [side, front, top, bottom] = [Vec3::X, -Vec3::Y, Vec3::Z, -Vec3::Z].map(|n| face_facing(&world, body, n));
     let side_draft = turned(
         &world,
         side,
@@ -285,7 +276,7 @@ fn a_surface_whose_map_exchanges_the_axes_or_reverses_a_sense_is_the_surface_wit
     let mut world = World::new();
     let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
     name_all(&mut world);
-    let top = facing(&world, body, Vec3::Z);
+    let top = face_facing(&world, body, Vec3::Z);
     let Surface::Plane(plane) = world.face(top).surface() else {
         panic!("the top of a block is a plane");
     };
@@ -356,7 +347,7 @@ fn the_faces_that_change_are_the_moved_ones_and_those_at_a_vertex_of_them() {
     // The block with its top moved: the top and the four sides change, the bottom keeps its surface and its corners.
     let mut world = World::new();
     let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
-    let (top, bottom) = (facing(&world, body, Vec3::Z), facing(&world, body, -Vec3::Z));
+    let (top, bottom) = (face_facing(&world, body, Vec3::Z), face_facing(&world, body, -Vec3::Z));
     let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
     let images: Vec<FaceImage> = faces
         .iter()
@@ -390,9 +381,9 @@ fn a_face_that_meets_new_neighbours_over_one_that_vanishes_is_changed() {
     let body = crate::boolean_tests::prism_at(&mut world, 1, &corners, 0.0, 10.0);
     name_all(&mut world);
     let (right, back, left) = (
-        facing(&world, body, Vec3::X),
-        facing(&world, body, Vec3::Y),
-        facing(&world, body, -Vec3::X),
+        face_facing(&world, body, Vec3::X),
+        face_facing(&world, body, Vec3::Y),
+        face_facing(&world, body, -Vec3::X),
     );
     let cut = facing(
         &world,
@@ -447,7 +438,7 @@ fn a_face_at_the_end_of_an_edge_that_collapses_is_changed() {
     // collapses. All six faces are changed.
     let mut world = World::new();
     let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
-    let (top, bottom) = (facing(&world, body, Vec3::Z), facing(&world, body, -Vec3::Z));
+    let (top, bottom) = (face_facing(&world, body, Vec3::Z), face_facing(&world, body, -Vec3::Z));
     let across = Vec3::new(1.0, -1.0, 0.0).normalized().expect("a direction");
     let motion = Transform::from_rotation_about(Vec3::ZERO, across, 25.0f64.to_radians());
     let turned = world
@@ -525,7 +516,7 @@ fn an_edge_whose_images_agree_and_whose_image_surfaces_cross_is_its_image_only_w
     // two planes cross along it. The top moved up moves its upper vertex along it.
     let mut world = World::new();
     let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
-    let [top, side, front, back] = [Vec3::Z, Vec3::X, -Vec3::Y, Vec3::Y].map(|n| facing(&world, body, n));
+    let [top, side, front, back] = [Vec3::Z, Vec3::X, -Vec3::Y, Vec3::Y].map(|n| face_facing(&world, body, n));
     let corner = between(&world, side, front);
     name_all(&mut world);
     let raised = only(top, FaceImage::offset(5.0).on_steps());
@@ -542,7 +533,7 @@ fn an_edge_whose_images_agree_and_whose_image_surfaces_cross_is_its_image_only_w
     assert!((bounded - volume).abs() < 1e-6);
     assert_eq!(on_steps, corners);
     // Moving the bottom without steps still takes the lower end beyond the data.
-    let bottom = facing(&world, body, -Vec3::Z);
+    let bottom = face_facing(&world, body, -Vec3::Z);
     let both = |face| {
         if face == bottom {
             FaceImage::offset(1.0)
@@ -562,7 +553,7 @@ fn one_step_leaves_the_corners_of_a_closed_fan_connected_through_the_other_edges
     // image of the half cylinder constrains the end of the edge between the flat side and the top.
     let mut world = World::new();
     let (body, flat, end) = slot_with_tangent_end(&mut world);
-    let top = facing(&world, body, Vec3::Z);
+    let top = face_facing(&world, body, Vec3::Z);
     let edge = between(&world, flat, top);
     as_data(&mut world, edge);
     let grow = only(end, FaceImage::offset(1.0));
@@ -577,7 +568,7 @@ fn an_edge_whose_image_surfaces_touch_is_its_image_also_where_its_curves_end() {
     // its ends: neither moves, the top moved up moves the upper vertex along it, and no branch can be followed there.
     let mut world = World::new();
     let (body, flat, end) = slot_with_tangent_end(&mut world);
-    let top = facing(&world, body, Vec3::Z);
+    let top = face_facing(&world, body, Vec3::Z);
     let edge = between(&world, flat, end);
     as_data(&mut world, edge);
     assert_eq!(
@@ -610,7 +601,7 @@ fn an_edge_that_keeps_its_image_as_a_line_is_the_branch_of_its_faces_as_data_tha
         let mut world = World::new();
         let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
         name_all(&mut world);
-        let [top, side, front] = [Vec3::Z, Vec3::X, -Vec3::Y].map(|n| facing(&world, body, n));
+        let [top, side, front] = [Vec3::Z, Vec3::X, -Vec3::Y].map(|n| face_facing(&world, body, n));
         let (special, corners) = volume_and_corners(&mut world, body, only(top, FaceImage::offset(shift)));
         let corner = between(&world, side, front);
         as_data(&mut world, corner);
@@ -629,7 +620,7 @@ fn a_vertex_that_moves_along_a_tangent_edge_past_the_end_of_its_curve_has_no_poi
     let mut world = World::new();
     let (body, flat, end) = slot_with_tangent_end(&mut world);
     name_all(&mut world);
-    let top = facing(&world, body, Vec3::Z);
+    let top = face_facing(&world, body, Vec3::Z);
     let edge = between(&world, flat, end);
     let (line, corners) = volume_and_corners(&mut world, body, only(top, FaceImage::offset(-2.0)));
     let upper = world
