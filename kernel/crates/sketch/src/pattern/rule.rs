@@ -15,7 +15,7 @@
 //! **A step** is neither cut nor split: every instance would move. Deleting it deletes the pattern. At a corner it is
 //! no segment, so that the corner it starts at can be rounded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::constraint::{Constraint, GeometricConstraint};
 use crate::entity::{EntityGeometry, TurnCopy};
@@ -29,7 +29,9 @@ use super::{InstanceOf, Steps};
 impl Sketch {
     /// The entity an edit of its extent changes: the entity itself, or in the place of one of an instance a new one of
     /// the user on the same points (module doc), with its relations; a circle keeps the radius of its seed by an
-    /// `EqualRadius`. What repeats the replaced one in a later pattern repeats the new one, with the relations on it.
+    /// `EqualRadius`. What repeats the replaced one in a later pattern repeats the new one, with the relations on it; a
+    /// point that lay on it as the image of one a cut took off, e.g. of a sharp corner, and that such a pattern repeats
+    /// as well, is held on it.
     ///
     /// # Errors
     /// [`SketchError::StepOfPattern`] with a step.
@@ -53,6 +55,11 @@ impl Sketch {
                 .map(|p| *p, |e| if *e == id { own } else { *e });
             self.set_constraint(c, moved);
         }
+        for point in self.repeated_points_on(id) {
+            if !self.is_on_curve(point, own) {
+                self.hold_on(point, own);
+            }
+        }
         for copy in self.copies_of_entity(id) {
             let turn = self.entity(copy).copy.expect("a copy of the instance is a copy").turn;
             self.set_entity_copy(copy, TurnCopy { of: own, turn });
@@ -67,6 +74,15 @@ impl Sketch {
         let pattern = self.patterns_arena_mut().get_mut(instance.pattern);
         pattern.taken.insert((instance.of, instance.steps));
         Ok(own)
+    }
+
+    /// The points on the curve of `entity`, one of an instance, that a later pattern repeats.
+    ///
+    /// # Cost
+    /// O(points + constraints) per pattern the entity comes through.
+    fn repeated_points_on(&self, entity: EntityId) -> Vec<SketchPointId> {
+        let repeated: BTreeSet<SketchPointId> = self.points().filter_map(|(_, p)| p.instance.map(|i| i.of)).collect();
+        self.points_on_seed(entity).intersection(&repeated).copied().collect()
     }
 
     /// Makes the entities that repeat `old` repeat `new` and names them, and what repeats them in turn, after it. They

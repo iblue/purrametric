@@ -136,8 +136,22 @@ impl Chain {
     /// # Cost
     /// O(log edges).
     fn support_on(&self, world: &World, edge: EdgeId, side: usize) -> FaceId {
-        let of_the_edge = if self.runs_along[&edge] { side } else { 1 - side };
-        support_lanes(world.edge(edge), self.convex)[of_the_edge].face().id()
+        support_lanes(world.edge(edge), self.convex)[self.side_along(edge, side)]
+            .face()
+            .id()
+    }
+
+    /// The side of `edge`, 0 for its left and 1 for its right one, that is the given side of the chain, and the side of
+    /// the chain that is the given side of `edge`: the same where the edge runs along the chain, the other one where it
+    /// runs against it.
+    ///
+    /// # Preconditions
+    /// `edge` belongs to the chain.
+    ///
+    /// # Cost
+    /// O(log edges).
+    pub fn side_along(&self, edge: EdgeId, side: usize) -> usize {
+        if self.runs_along[&edge] { side } else { 1 - side }
     }
 
     /// Whether two faces carry the blend on the same side of the chain: both are supports of its edges, on the left of
@@ -3075,6 +3089,40 @@ mod tests {
             courses: SectionCourses::default(),
         }];
         chains(world, body, &specs, (|_| false, NARROW_KINK), &mut Vec::new()).expect("the edges open")
+    }
+
+    #[test]
+    fn a_side_of_a_chain_is_the_same_side_of_an_edge_along_it_and_the_other_one_of_an_edge_against_it() {
+        // The rim of a rounded block whose edges have both directions: the top lies on one side of the whole chain.
+        let mut world = World::new();
+        let body = crate::blend_tests::rounded_block_of_mixed_edges(&mut world);
+        let (from, to) = (Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
+        let edge = crate::blend_tests::edge_between(&world, body, from, to);
+        let specs = [BlendChainSpec {
+            edges: vec![edge],
+            section: Arc::new(BlendSection::circular(Law::Constant(1.0))),
+            skip_unblendable: false,
+            courses: SectionCourses::default(),
+        }];
+        let made = chains(&mut world, body, &specs, (|_| true, NARROW_KINK), &mut Vec::new()).expect("the edges open");
+        let chain = &made[0];
+        let directions: BTreeSet<bool> = chain.runs_along.values().copied().collect();
+        assert_eq!(directions.len(), 2, "edges along the chain and against it");
+        let is_top = |lane: &pm_topology::LaneRef<'_>| {
+            let mut corners = lane.face().lanes().filter_map(|l| l.start_vertex());
+            corners.all(|v| (v.point().z - 10.0).abs() < 1e-9)
+        };
+        let of_top = chain.edges.iter().map(|&e| {
+            let lanes = support_lanes(world.edge(e), chain.convex);
+            let side = lanes
+                .iter()
+                .position(is_top)
+                .expect("the top carries every edge of its rim");
+            let of_chain = chain.side_along(e, side);
+            assert_eq!(chain.side_along(e, of_chain), side, "and back");
+            of_chain
+        });
+        assert_eq!(of_top.collect::<BTreeSet<_>>().len(), 1);
     }
 
     #[test]

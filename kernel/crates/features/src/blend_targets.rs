@@ -306,7 +306,9 @@ pub(crate) fn blend_failure(world: &World, failure: BlendFailure) -> FeatureErro
         BlendError::IntersectionFailed(c, partner, why) => (vec![cell(*c), participant(*partner)], Some(why.near())),
         BlendError::WrongMaterial(edge, face, p, _) => (vec![world.edge_name(*edge), world.face_name(*face)], Some(*p)),
         BlendError::UnverifiedBoundary(partner, interval) => (vec![participant(*partner)], Some(interval.point)),
-        BlendError::Overflow(e, x) => (vec![world.edge_name(*e), world.edge_name(*x)], None),
+        BlendError::Overflow(e, x) | BlendError::TakesAnotherEdge(e, x) => {
+            (vec![world.edge_name(*e), world.edge_name(*x)], None)
+        }
         BlendError::CannotExtend(what, _) => (
             vec![match *what {
                 ExtendTarget::Face(f) => world.face_name(f),

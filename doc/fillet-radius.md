@@ -389,6 +389,37 @@ A helical cut through a circular rim illustrates the distinction. When both cont
 
 The cut's two Lanes must face the two different supports. The recovered Edge must join the unchanged outer Vertices, pass through both tips within their local tolerances and run outside the solid between them. The band takes the name of the selected Edge with the smaller ID, independent of selection order. The intersection must retain one band and a single solid with clear Loops and no transverse Face crossings. A successful construction replaces the original Body atomically. It costs a copy of the World, a local patch, one single-chain Fillet and one solid intersection.
 
+## A second rim in the corner
+
+The balls that touch both supports of an Edge shrink to nothing towards it. Where the same supports meet again near by, they shrink to nothing there as well, and between the two rims lies a narrowest place. A ball that does not fit through it rolls around both rims. Its band is a right round of the two together: every contact is tangent, the Body closes, and nothing about the band says that one of the Edges was never chosen.
+
+| Part | The rim chosen | The second rim | Largest ball that leaves the second rim |
+|---|---|---|---|
+| [A shaft](../kernel/parts/fillet/second-rim/round-r0-51-of-a-mouth-of-a-bore-that-would-take-the-other-mouth.test.toml) of radius 10 with a bore of radius 2 across it, 7 from the axis | One mouth of the bore | The other mouth | 0.5, half the wall above the bore |
+| [Half a cone](../kernel/parts/fillet/second-rim/round-r3-6-of-an-edge-of-half-a-cone-that-would-take-the-other-edge.test.toml) whose radius grows from 6 with a slope of 1 | One straight Edge of the cut | The other one | 3.515: beyond it no point of the ball comes through the narrow end any more |
+| [A block with a nick](../kernel/parts/fillet/second-rim/round-r3-6-of-an-edge-that-would-pass-a-nick.test.toml) 2 deep across one of its Edges | The longer part of the Edge | The part beyond the nick | 2: beyond it both contacts pass the nick |
+
+The corner of a chain is what its blend takes away from convex Edges, or fills at concave ones, and the strips of the supports bound it. **No strip on the left side of a chain may meet one on its right side in a second rim.** The strips of several chains can hang together, as those around the foot of a rib do. At each place of their common rim they belong to the chains whose blended Edges or contacts come next along it in either direction, and a rim without any, such as a whole mouth of a bore, to all of them. What lies between a left strip and a right strip of one chain decides, by the first line that applies:
+
+| Between the two strips | Second rim |
+|---|---|
+| A blended Edge, of the same chain or of another one of the selection | No. |
+| Two pieces of one Face, on either side of a Curve of the sheet | No. |
+| An Edge that is not blended and opens like the chain | Yes. |
+| An Edge that opens the other way: no ball of the blend shrinks towards it | No. |
+| Faces with an Edge or a Vertex of the chain: they close the corner at its end | No. |
+| Any other Face, where the normals of the supports are nearly opposite, as on the two sides of a thin wall: the middle of the normals has no direction of its own there | No. |
+| Other Faces towards which the two supports part from each other, as the round back of a wedge ([a teardrop](../kernel/parts/bugs/round-of-the-tip-of-a-revolved-teardrop-wider-than-its-round-end.test.toml)): behind them the supports do not meet again in an Edge that opens like the chain | No. |
+| Beside an open chain, other Faces that cross the line in which the two supports meet, as [two](../kernel/parts/fillet/second-rim/rounds-r1-to-r8-of-edges-beneath-two-slanted-cuts-the-upper-one-steeper.test.toml) or [three](../kernel/parts/fillet/second-rim/rounds-r1-to-r8-of-edges-beneath-three-slanted-cuts.test.toml) slanted cuts one after the other across the corner at the end of the Edge: they close the corner there, and so does [what stands on them](../kernel/parts/bugs/report-112328-round-through-the-inner-loop-of-a-cone.test.toml). A chamfer or a round runs along the line of its rim | No. |
+| Other Faces that stand between the two supports: over every Edge from the one strip to the other, their normal is as near to the middle of the normals of both supports as those are themselves | Yes: an earlier [round](../kernel/parts/fillet/second-rim/round-r1-of-a-mouth-of-a-bore-whose-other-mouth-is-rounded.test.toml) or [chamfer](../kernel/parts/fillet/second-rim/round-r1-of-a-mouth-of-a-bore-whose-other-mouth-is-chamfered.test.toml) of such an Edge, also one with [rounds of its own rims](../kernel/parts/fillet/second-rim/round-r1-of-a-mouth-of-a-bore-whose-other-mouth-has-a-chamfer-with-rounded-rims.test.toml). |
+| Other Faces that lead from the one strip to the other, such as the wall of a bore beneath the Edge: at some place their normal turns away from that middle | No. |
+
+A blend with a second rim is refused as `TakesAnotherEdge`, with the first Edge of the chain and the second rim. The [check](../kernel/crates/operations/src/blend/second_rim.rs) runs on the imprinted supports, before anything is taken away, and so holds for every way in which a band is made. Choosing both rims is another blend, and the check does not concern it.
+
+On a closed chain the refusal is final. A band around the chosen rim alone would lie between that rim and the band that was found, and the ball that grew from the Edge would have met it first. On an open chain a round may exist that ends before the ball turns around, as on the half cone. It is not built yet.
+
+The check does not find a corner that takes too much without a second rim in it: a ball that does not fit through a neck between the supports cuts off what lies behind the neck even where the supports do not meet there again. Nor does it find an earlier chamfer beside an open chain that gets wider or narrower by more than a tenth of the way along it: that one counts as a cut across the corner.
+
 ## Contracts through sewing
 
 **Sections.** At every parameter t, compare C(t) with S(P(t)), where P is the returned PCurve. On a generator the displacement is affine and its norm is largest at an endpoint. A projection to a point cannot define a Line2. On a parallel of a Surface of revolution the displacement is a + b cos t + d sin t. Its squared length is the sum of two sinusoids, one at t and one at 2t, including the constant term. Adding their range bounds covers the whole arc. If the proposed section cannot meet the tolerance, the existing intersection algorithms decide. The same distance at equal parameters measures the second Lane of a cross Curve on either a blend or a spherical corner.

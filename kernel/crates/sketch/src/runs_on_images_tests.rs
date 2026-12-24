@@ -20,7 +20,7 @@ use crate::test_support::{Nowhere, condition, dimension, entity_id, named, posit
 /// The motions a case is moved by at once: every turn with a shift, turns about both ends of the edge, which leave one
 /// of them where it is, and shifts in every direction by 20 and by 60, farther than the first points of a spline of the
 /// cases lie apart.
-fn every_motion() -> Vec<Transform> {
+pub(crate) fn every_motion() -> Vec<Transform> {
     let ways = (0..8).map(|k| Transform::from_rotation(Vec3::Z, f64::from(k) * FRAC_PI_4).apply_vector(Vec3::X));
     let shifts = ways.flat_map(|way| [20.0, 60.0].map(|far| Transform::from_translation(way * far)));
     let in_place = [80.0, 110.0, 180.0, 250.0].into_iter().flat_map(|angle: f64| {
@@ -35,7 +35,7 @@ fn every_motion() -> Vec<Transform> {
 
 /// How the images of a case lie.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Images {
+pub(crate) enum Images {
     /// In a row to the right.
     Row,
     /// About a held point, one every 50°.
@@ -46,7 +46,7 @@ enum Images {
     Mirrored,
 }
 
-const IMAGES: [Images; 4] = [Images::Row, Images::Ring, Images::FullTurn, Images::Mirrored];
+pub(crate) const IMAGES: [Images; 4] = [Images::Row, Images::Ring, Images::FullTurn, Images::Mirrored];
 
 /// The number of instances of a pattern, and the one the cases draw on.
 const COUNT: u32 = 4;
@@ -77,7 +77,7 @@ const LEFT: f64 = 0.02;
 
 /// The relation of two curves at a point on both.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Relation {
+pub(crate) enum Relation {
     Tangent,
     Collinear,
     Perpendicular,
@@ -106,15 +106,15 @@ impl Relation {
 
 /// A sketch as it is drawn on an edge of the model, one edit after the other, with the pairs of curves whose sides are
 /// looked at.
-struct Drawing {
-    s: Sketch,
-    edge: Name,
-    joint: Name,
+pub(crate) struct Drawing {
+    pub(crate) s: Sketch,
+    pub(crate) edge: Name,
+    pub(crate) joint: Name,
     pairs: Vec<(Name, Name)>,
 }
 
 impl Drawing {
-    fn on(edge: Edge) -> Drawing {
+    pub(crate) fn on(edge: Edge) -> Drawing {
         let (s, c) = drawn(SketchSpace::Planar, edge, Vec::new());
         Drawing {
             s,
@@ -124,23 +124,23 @@ impl Drawing {
         }
     }
 
-    fn edit(&mut self, edit: SketchEdit) -> Vec<Name> {
+    pub(crate) fn edit(&mut self, edit: SketchEdit) -> Vec<Name> {
         let (s, mut c) = self.s.edit(&[edit]).unwrap_or_else(|e| panic!("refused: {e:?}"));
         self.s = s;
         c.remove(0)
     }
 
-    fn point(&mut self, p: Vec3) -> Name {
+    pub(crate) fn point(&mut self, p: Vec3) -> Name {
         self.edit(at(p.x, p.y)).remove(0)
     }
 
-    fn line(&mut self, start: &Name, end: &Name) -> Name {
+    pub(crate) fn line(&mut self, start: &Name, end: &Name) -> Name {
         let (start, end) = (named(start), named(end));
         self.edit(add(EntityGeometry::Line(LineEntity { start, end })))
             .remove(0)
     }
 
-    fn spline(&mut self, points: &[Name], degree: usize) -> Name {
+    pub(crate) fn spline(&mut self, points: &[Name], degree: usize) -> Name {
         let geometry = EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
             points: points.iter().map(named).collect(),
             degree,
@@ -150,20 +150,20 @@ impl Drawing {
         self.edit(add(geometry)).remove(0)
     }
 
-    fn held(&mut self, p: Vec3) -> Name {
+    pub(crate) fn held(&mut self, p: Vec3) -> Name {
         let point = self.point(p);
         self.edit(condition(G::Fix { point: named(&point) }));
         point
     }
 
     /// Holds two curves at each other and looks at their sides from now on.
-    fn relate(&mut self, relation: Relation, a: &Name, b: &Name) {
+    pub(crate) fn relate(&mut self, relation: Relation, a: &Name, b: &Name) {
         self.edit(relation.between(a, b));
         self.pairs.push((a.clone(), b.clone()));
     }
 
     /// Makes images of `seeds`; the one a case draws on, of each.
-    fn repeat(&mut self, seeds: &[&Name], images: Images) -> Vec<Name> {
+    pub(crate) fn repeat(&mut self, seeds: &[&Name], images: Images) -> Vec<Name> {
         let sources: Vec<SketchRef> = seeds.iter().map(|&n| named(n)).collect();
         let layout = match images {
             Images::Mirrored => {
@@ -205,7 +205,7 @@ impl Drawing {
     }
 
     /// The end of the curve where it ends as its source does at `end`, with the direction out of the curve there.
-    fn end_of(&self, curve: &Name, is_start: bool) -> (Name, Vec3) {
+    pub(crate) fn end_of(&self, curve: &Name, is_start: bool) -> (Name, Vec3) {
         let entity = entity_id(&self.s, curve);
         let (start, end) = self.s.entity(entity).geometry.ends().expect("open");
         let point = if is_start { start } else { end };
@@ -213,7 +213,7 @@ impl Drawing {
     }
 
     /// Draws a line of 15 from an end of `curve`, `relation` to it, and gives its name and its far end.
-    fn line_from(&mut self, curve: &Name, is_start: bool, relation: Relation) -> (Name, Name) {
+    pub(crate) fn line_from(&mut self, curve: &Name, is_start: bool, relation: Relation) -> (Name, Name) {
         let (from, out) = self.end_of(curve, is_start);
         let way = match relation {
             Relation::Perpendicular => Vec3::Z.cross(out),
@@ -226,14 +226,14 @@ impl Drawing {
     }
 
     /// The sketch with the edge moved by `motion`.
-    fn moved(&self, edge: Edge, motion: &Transform, case: &str) -> Sketch {
+    pub(crate) fn moved(&self, edge: Edge, motion: &Transform, case: &str) -> Sketch {
         self.s
             .with_derived(&[taken(SketchSpace::Planar, edge, motion)], &Nowhere)
             .unwrap_or_else(|e| panic!("{case}: {e:?}"))
     }
 
     /// Moves the edge by every motion and checks that every pair keeps its sides and no curve of one vanishes.
-    fn check_moved(&self, edge: Edge, case: &str) {
+    pub(crate) fn check_moved(&self, edge: Edge, case: &str) {
         let directions = |s: &Sketch, (a, b): &(Name, Name)| {
             let shared = s.common_point(entity_id(s, a), entity_id(s, b));
             let shared = shared.expect("a point on both");

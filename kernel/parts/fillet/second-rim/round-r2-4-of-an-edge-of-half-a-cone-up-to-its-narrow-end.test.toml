@@ -1,0 +1,14 @@
+description = "Round by 2.4 mm one straight edge of half a cone, 60 mm long, whose radius grows from 6 to 66 mm. The two edges of the flat face come near each other towards the narrow end. A ball of 2.4 mm still comes beside the corner there and leaves the other edge as it is."
+
+# Checked by hand: the volume, 150300.343484 mm³ by an integral over the sections between the ball, the flat face and the cone.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 150300.3434667617
+area = 20715.206282739517
+centroid = [43.54583317457596, 0.02661332270555353, 21.03900918150581]

@@ -1,0 +1,14 @@
+description = "Round by 2 mm the shorter part, 3 mm long, of an upper edge of a block of 100 × 40 × 30 mm that a nick of 4 mm width and 2 mm depth interrupts 5 mm from its end. The longer part before the nick stays sharp."
+
+# Checked by hand: the volume, 119992 − (1 − π/4) · 2² · (3 + 2 · (10 − 3π) / (3 · (4 − π))) = 119989.041297 mm³.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 22
+vertices = 14
+genus = 0
+volume = 119989.04129660132
+area = 16398.94929310919
+centroid = [49.995809818388416, 20.00174952083603, 14.998686507241546]

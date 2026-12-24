@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pm_api::errors::Refusal;
 use pm_naming::Name;
 use pm_protocol::sketch::{SketchOp, SketchRef as R};
-use pm_sketch::{PatternLayout, SketchContent, SketchError};
+use pm_sketch::{Constraint, EntityGeometry, GeometricConstraint, PatternLayout, SketchContent, SketchError};
 
 use crate::bench::said;
 use crate::scene::{Scene, block};
@@ -65,7 +65,7 @@ fn stands_on(content: &SketchContent) -> BTreeMap<Name, Vec<Name>> {
     });
     let constraints = content.constraints.iter().map(|c| {
         let on = c.constraint.points().into_iter().chain(c.constraint.entities());
-        (c.name.clone(), on.collect())
+        (c.name.clone(), on.chain(contact_of(content, &c.constraint)).collect())
     });
     let patterns = content.patterns.iter().map(|p| {
         let center = match &p.layout {
@@ -76,6 +76,28 @@ fn stands_on(content: &SketchContent) -> BTreeMap<Name, Vec<Name>> {
         (p.name.clone(), p.seeds.iter().cloned().chain(layout).collect())
     });
     points.chain(entities).chain(constraints).chain(patterns).collect()
+}
+
+/// The relations that hold a point of the one curve on the other for a tangency of a conic, which is one at that point
+/// only. That of lines and arcs needs none.
+fn contact_of(content: &SketchContent, constraint: &Constraint<Name, Name>) -> Vec<Name> {
+    let Constraint::Geometric(GeometricConstraint::Tangent { curve_a, curve_b }) = constraint else {
+        return Vec::new();
+    };
+    let geometry = |name: &Name| content.entities.iter().find(|e| e.name == *name).map(|e| &e.geometry);
+    let curves = [curve_a, curve_b];
+    if !curves
+        .iter()
+        .any(|curve| matches!(geometry(curve), Some(EntityGeometry::Conic(_))))
+    {
+        return Vec::new();
+    }
+    let is_contact = |constraint: &Constraint<Name, Name>| match constraint {
+        Constraint::Geometric(GeometricConstraint::PointOnCurve { curve, .. }) => curves.contains(&curve),
+        _ => false,
+    };
+    let holding = content.constraints.iter().filter(|c| is_contact(&c.constraint));
+    holding.map(|c| c.name.clone()).collect()
 }
 
 /// What went although nothing it stood on did, and no entity that went stood on it: a point goes with the last entity

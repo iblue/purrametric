@@ -1,0 +1,14 @@
+description = "Round by 0.49 mm one mouth of a bore of 4 mm diameter across a shaft of 20 mm diameter, its axis 7 mm above that of the shaft. The wall above the bore is 1 mm thick, so a ball of 0.5 mm just fits between the two mouths. The round takes the corner of the one mouth and leaves the other as it is."
+
+# Checked by hand: the volume, 12386.591646 mm³ by an integral over the columns between the balls and the mantle in the cylinder coordinates of the bore.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 6
+vertices = 2
+genus = 1
+volume = 12386.591640796925
+area = 3264.818577708554
+centroid = [20.00000000002496, -0.0011764900450625551, -0.10012259781037026]

@@ -1,0 +1,403 @@
+// What the sketcher knows of a conic: the tool that draws it, the points and the legs it is built on, the relations it
+// takes, its dimension, and what a deletion and a bridge make of it.
+import type { NameId, Revived, SketchView } from '@purrametric/protocol';
+import { named, type Op } from '@purrametric/store';
+import { describe, expect, it } from 'vitest';
+
+import { constraintSymbol } from './badges';
+import { CHAMFER_TOOL } from './chamfer-tool';
+import { type ConstraintKind, constraintOps } from './constraints';
+import { type Candidate, chooseCandidate, existingDimension, rangeOf, unitOf } from './dimensions';
+import { CONIC_TOOL } from './drawing-tools';
+import { BRIDGE_TOOL, EXTEND_TOOL, FILLET_TOOL, SPLIT_TOOL, TRIM_TOOL } from './editing-tools';
+import { constraintKindKey, sketchLabels } from './labels';
+import { isSource } from './picks';
+import { deletionOps } from './selection-ops';
+import { LINE_1, TEST_LOOKUP, TEST_SKETCH, TOOL_CONTEXT } from './sketch.fixture';
+import {
+  commonPoint,
+  constrainedNames,
+  curveEnds,
+  entityPoints,
+  isLeg,
+  letsGoOf,
+  lookupSketch,
+  piecesThrough,
+  previewedFullness,
+  type SketchLookup,
+} from './sketch-model';
+import type { SketchHit, Snap, SnapTarget } from './snap';
+import { instantiate, type SketchTool, type ToolEffect, type ToolEvent } from './tools';
+
+/**
+ * The names of the conic: from the end of `LINE_1`, the point 2 at (10, 0), to (18, 0), where the circle 6 may hold its
+ * end; its apex at (12, 8), its shoulder half way there, and its two legs.
+ */
+const CONIC = { conic: 600, start: 2, end: 602, apex: 603, shoulder: 604, legA: 605, legB: 606 } as const;
+
+/**
+ * Curves beside it: a spline by control points from its end, another conic from its shoulder, a spline through points.
+ */
+const BESIDE = { spline: 610, other: 611, through: 612, far: 620, high: 621, past: 622 } as const;
+
+type Entity = Revived<SketchView>['entities'][number];
+
+function entity(name: NameId, geometry: Entity['geometry'], construction = false): Entity {
+  return {
+    name,
+    geometry,
+    construction,
+    defined: false,
+    polylines: [new Float32Array(0)],
+    derivation: null,
+    copy: null,
+    instance: null,
+    ...(geometry.type === 'conic' ? { fullness: 0.5 } : {}),
+  };
+}
+
+function at(name: NameId, x: number, y: number): Revived<SketchView>['points'][number] {
+  return { name, position: [x, y, 0], defined: false, derivation: null, copy: null, instance: null };
+}
+
+const CONIC_SKETCH: Revived<SketchView> = {
+  ...TEST_SKETCH,
+  points: [
+    ...TEST_SKETCH.points,
+    at(CONIC.end, 18, 0),
+    at(CONIC.apex, 12, 8),
+    at(CONIC.shoulder, 13, 4),
+    at(BESIDE.far, 25, 9),
+    at(BESIDE.high, 14, 12),
+    at(BESIDE.past, 20, 14),
+  ],
+  entities: [
+    ...TEST_SKETCH.entities,
+    entity(CONIC.conic, {
+      type: 'conic',
+      start: CONIC.start,
+      end: CONIC.end,
+      apex: CONIC.apex,
+      shoulder: CONIC.shoulder,
+    }),
+    entity(CONIC.legA, { type: 'line', start: CONIC.start, end: CONIC.apex }, true),
+    entity(CONIC.legB, { type: 'line', start: CONIC.end, end: CONIC.apex }, true),
+    entity(BESIDE.spline, {
+      type: 'controlPointSpline',
+      points: [CONIC.end, BESIDE.far, BESIDE.high],
+      degree: 2,
+      closed: false,
+      knots: null,
+    }),
+    entity(BESIDE.other, {
+      type: 'conic',
+      start: CONIC.shoulder,
+      end: BESIDE.far,
+      apex: BESIDE.past,
+      shoulder: BESIDE.high,
+    }),
+    entity(BESIDE.through, {
+      type: 'interpolatingSpline',
+      points: [CONIC.start, BESIDE.high],
+      ends: { type: 'open', start: null, end: null },
+      nodes: null,
+    }),
+  ],
+};
+
+/** The conic's sketch with constraints on top. */
+function withConstraints(...constraints: readonly Revived<SketchView>['constraints'][number]['constraint'][]) {
+  return lookupSketch({
+    ...CONIC_SKETCH,
+    constraints: constraints.map((constraint, i) => ({ name: 700 + i, constraint, dimension: null })),
+  });
+}
+
+const LOOKUP = lookupSketch(CONIC_SKETCH);
+
+function relations(kind: ConstraintKind, selection: readonly NameId[], lookup: SketchLookup = LOOKUP) {
+  return constraintOps(kind, selection, lookup).map((op) => (op.type === 'addConstraint' ? op.constraint : op));
+}
+
+function snap(x: number, y: number, target: SnapTarget = { kind: 'free' }): Snap {
+  return { position: [x, y, 0], target, inference: null, alignments: [], paths: [], guideOrigins: [] };
+}
+
+function click(snapped: Snap, hit: SketchHit | null = null): ToolEvent {
+  const [x, y] = snapped.position;
+  return { type: 'down', input: { snap: snapped, position: snapped.position, hit, screen: { x, y }, toggle: false } };
+}
+
+function batches(effects: readonly ToolEffect[]): readonly (readonly Op[])[] {
+  return effects.flatMap((effect) => (effect.type === 'batch' ? [effect.ops] : []));
+}
+
+/** The snap to a point of the sketch. */
+const onPoint = (name: NameId): SnapTarget => ({ kind: 'point', point: name, turn: 0 });
+
+/** The tangency of two curves, as selected. */
+const tangent = (a: NameId, b: NameId) => [{ type: 'tangent', curveA: named(a), curveB: named(b) }];
+
+/** The ends of the bridges the effects send. */
+const bridged = (effects: readonly ToolEffect[]) =>
+  batches(effects).flatMap((ops) => ops.flatMap((op) => (op.type === 'bridge' ? [op.ends] : [])));
+
+const created = (op: number) => ({ type: 'created', op, index: 0 }) as const;
+
+describe('CONIC_TOOL', () => {
+  const clicks = [snap(0, 0), snap(10, 0), snap(3, 8)];
+
+  it('has the kernel construct the conic from its ends, its apex and a point that sets how full it is', () => {
+    const tool = instantiate(CONIC_TOOL);
+    for (const each of clicks) {
+      expect(tool.handle(click(each), TOOL_CONTEXT)).toEqual([]);
+    }
+    const last = snap(4, 5);
+    const ops = [
+      { type: 'addPoint', position: [0, 0, 0] },
+      { type: 'addPoint', position: [10, 0, 0] },
+      { type: 'addPoint', position: [3, 8, 0] },
+      {
+        type: 'addShape',
+        shape: { type: 'conic', start: created(0), end: created(1), apex: created(2), shoulder: [4, 5, 0] },
+        construction: false,
+      },
+    ];
+    // The draft the kernel previews is what the click sends; refused, the clicks stay for another try.
+    expect(tool.draft(last, TOOL_CONTEXT)).toEqual(ops);
+    expect(batches(tool.handle(click(last), TOOL_CONTEXT))).toEqual([ops]);
+    tool.handle({ type: 'refused' }, TOOL_CONTEXT);
+    expect(tool.draft(last, TOOL_CONTEXT)).toEqual(ops);
+    tool.handle({ type: 'applied', created: [] }, TOOL_CONTEXT);
+    expect(tool.draft(last, TOOL_CONTEXT)).toBeNull();
+  });
+
+  it('is built on the points of the sketch and runs through one that sets how full it is', () => {
+    const tool = instantiate(CONIC_TOOL);
+    for (const each of [snap(10, 0, onPoint(2)), snap(28, 0, onPoint(12)), snap(20, 9)]) {
+      tool.handle(click(each), { ...TOOL_CONTEXT, construction: true });
+    }
+    const [ops] = batches(tool.handle(click(snap(19, 3, onPoint(7))), { ...TOOL_CONTEXT, construction: true }));
+    expect(ops).toEqual([
+      { type: 'addPoint', position: [20, 9, 0] },
+      {
+        type: 'addShape',
+        shape: { type: 'conic', start: named(2), end: named(12), apex: created(0), shoulder: [19, 3, 0] },
+        construction: true,
+      },
+      { type: 'addConstraint', constraint: { type: 'pointOnCurve', point: named(7), curve: created(1) } },
+    ]);
+  });
+
+  it('draws its chord, then its tangents, and leaves the curve to the kernel', () => {
+    const tool = instantiate(CONIC_TOOL);
+    const [start, end, apex] = clicks.map(({ position }) => position);
+    const pointer = snap(3, 8);
+    expect(tool.preview(pointer).segments).toEqual([]);
+    clicks.slice(0, 1).forEach((each) => tool.handle(click(each), TOOL_CONTEXT));
+    expect(tool.preview(pointer).segments).toEqual([[start, apex]]);
+    clicks.slice(1, 2).forEach((each) => tool.handle(click(each), TOOL_CONTEXT));
+    expect(tool.preview(pointer).segments).toEqual([
+      [start, apex],
+      [end, apex],
+    ]);
+    expect(tool.draft(pointer, TOOL_CONTEXT)).toBeNull();
+    clicks.slice(2).forEach((each) => tool.handle(click(each), TOOL_CONTEXT));
+    // The tangents stay, wherever the pointer is: over the chord it sets no conic.
+    for (const place of [snap(4, 5), snap(5, -2)]) {
+      expect(tool.preview(place).segments).toEqual([
+        [start, apex],
+        [end, apex],
+      ]);
+      expect(tool.draft(place, TOOL_CONTEXT)).not.toBeNull();
+    }
+  });
+
+  it('drops its clicks on Escape and is left on the next', () => {
+    const tool = instantiate(CONIC_TOOL);
+    clicks.forEach((each) => tool.handle(click(each), TOOL_CONTEXT));
+    expect(tool.handle({ type: 'escape' }, TOOL_CONTEXT)).toEqual([]);
+    expect(tool.draft(snap(4, 5), TOOL_CONTEXT)).toBeNull();
+    expect(tool.handle({ type: 'escape' }, TOOL_CONTEXT)).toEqual([{ type: 'exitTool' }]);
+  });
+});
+
+describe('a conic in the model of the sketch', () => {
+  const geometry = CONIC_SKETCH.entities.find(({ name }) => name === CONIC.conic)?.geometry;
+
+  it('has four points, two ends, and a leg from each end to its apex', () => {
+    if (geometry === undefined) {
+      throw new Error('the sketch has the conic');
+    }
+    expect(entityPoints(geometry)).toEqual([CONIC.start, CONIC.end, CONIC.apex, CONIC.shoulder]);
+    expect(curveEnds(geometry)).toEqual([CONIC.start, CONIC.end]);
+    const legs = CONIC_SKETCH.entities.filter((each) => isLeg(each, geometry)).map(({ name }) => name);
+    expect(legs).toEqual([CONIC.legA, CONIC.legB]);
+    // It needs each of its points.
+    for (const point of entityPoints(geometry)) {
+      expect(letsGoOf(new Set([point]), geometry)).toBe(false);
+    }
+  });
+
+  it('has a point in common with another curve only at an end of it, its shoulder is a place to split it at', () => {
+    expect(commonPoint(CONIC.conic, LINE_1, LOOKUP)).toBe(CONIC.start);
+    expect(commonPoint(BESIDE.spline, CONIC.conic, LOOKUP)).toBe(CONIC.end);
+    // The other conic starts at the shoulder of this one, where this one tells no tangent.
+    expect(commonPoint(CONIC.conic, BESIDE.other, LOOKUP)).toBeNull();
+    expect(commonPoint(BESIDE.other, CONIC.conic, LOOKUP)).toBeNull();
+    expect(piecesThrough(CONIC.shoulder, LOOKUP)).toEqual([CONIC.conic]);
+  });
+
+  it('is deleted with its legs and its points by its own operation; its points stay while it does', () => {
+    expect(deletionOps([CONIC.conic, CONIC.apex, CONIC.shoulder], LOOKUP)).toEqual([
+      { type: 'removeEntity', entity: named(CONIC.conic) },
+    ]);
+    expect(deletionOps([CONIC.apex], LOOKUP)).toEqual([]);
+  });
+
+  it('tells how full it is while the kernel previews it', () => {
+    expect(previewedFullness(LOOKUP)).toBeNull();
+    expect(previewedFullness(TEST_LOOKUP)).toBeNull();
+    const previewed = [CONIC.legA, CONIC.conic, CONIC.shoulder];
+    expect(previewedFullness(lookupSketch({ ...CONIC_SKETCH, previewed }))).toBe(0.5);
+  });
+});
+
+describe('the relations of a conic', () => {
+  it('is tangent at its ends to a line, a spline of either kind and, where its end lies on it, a circle', () => {
+    for (const curve of [LINE_1, BESIDE.spline, BESIDE.through]) {
+      expect(relations('tangent', [CONIC.conic, curve])).toEqual(tangent(CONIC.conic, curve));
+      expect(relations('tangent', [curve, CONIC.conic])).toEqual(tangent(curve, CONIC.conic));
+    }
+    expect(relations('tangent', [CONIC.conic, 6])).toEqual([]);
+    const held = withConstraints({ type: 'pointOnCurve', point: CONIC.end, curve: 6 });
+    expect(relations('tangent', [CONIC.conic, 6], held)).toEqual(tangent(CONIC.conic, 6));
+    // A point of the circle on the conic is no end of it.
+    const passing = withConstraints({ type: 'pointOnCurve', point: 12, curve: CONIC.conic });
+    expect(relations('tangent', [CONIC.conic, 8], passing)).toEqual([]);
+    // Nor is the shoulder, at which another one starts.
+    expect(relations('tangent', [CONIC.conic, BESIDE.other])).toEqual([]);
+  });
+
+  it('is offered no tangency it has already', () => {
+    const held = withConstraints({ type: 'tangent', curveA: LINE_1, curveB: CONIC.conic });
+    expect(relations('tangent', [CONIC.conic, LINE_1], held)).toEqual([]);
+  });
+
+  it('continues a spline by control points in its curvature, and no other curve', () => {
+    for (const kind of ['curvatureContinuous', 'g3'] as const) {
+      expect(relations(kind, [CONIC.conic, BESIDE.spline])).toHaveLength(1);
+      for (const curve of [LINE_1, 6, BESIDE.through, BESIDE.other]) {
+        expect(relations(kind, [CONIC.conic, curve])).toEqual([]);
+      }
+    }
+  });
+
+  it('takes points on it, and nothing a line, a circle or an arc takes', () => {
+    expect(relations('pointOnCurve', [3, 5, CONIC.conic])).toEqual(
+      [3, 5].map((point) => ({ type: 'pointOnCurve', point: named(point), curve: named(CONIC.conic) })),
+    );
+    for (const [kind, selection] of [
+      ['midpoint', [3, CONIC.conic]],
+      ['concentric', [6, CONIC.conic]],
+      ['equalRadius', [6, CONIC.conic]],
+      ['equalLength', [LINE_1, CONIC.conic]],
+      ['perpendicular', [LINE_1, CONIC.conic]],
+      ['parallel', [LINE_1, CONIC.conic]],
+      ['horizontal', [CONIC.conic]],
+      ['fix', [CONIC.conic]],
+      ['coincident', [3, CONIC.conic]],
+    ] as const) {
+      expect([kind, relations(kind, selection)]).toEqual([kind, []]);
+    }
+  });
+});
+
+describe('the dimension of a conic', () => {
+  const RHO = { type: 'rho', conic: CONIC.conic, value: 0.5 } as const;
+
+  it('is a number between 0 and 1 without a unit, shown with its letter and without a badge', () => {
+    expect([unitOf('rho'), rangeOf('rho')]).toEqual(['factor', 'fraction']);
+    expect(existingDimension(700, RHO, 'full / 2')).toMatchObject({
+      title: 'dimension.title.rho',
+      unit: 'factor',
+      range: 'fraction',
+      value: 0.5,
+      expression: 'full / 2',
+    });
+    expect(constrainedNames(RHO)).toEqual([CONIC.conic]);
+    expect(constraintKindKey(RHO)).toBe('constraint.rho');
+    expect(constraintSymbol(RHO)).toBeNull();
+    expect(sketchLabels('en').dimension(RHO, false)).toBe('ρ 0.5');
+    expect(sketchLabels('de').dimension(RHO, true)).toBe('Σ ρ 0,5');
+  });
+
+  it('is the only one the kernel offers, chosen wherever the pointer is', () => {
+    const candidate: Candidate = {
+      constraint: { type: 'rho', conic: named(CONIC.conic), value: 0.5 },
+      dimension: {
+        value: 0.5,
+        geometry: { type: 'linear', a: [14, 0, 0], b: [13, 4, 0], axis: null },
+        anchor: [13.5, 2, 0],
+        label: [0, 0, 0],
+        expression: null,
+      },
+    };
+    for (const cursor of [null, [13, 9, 0], [40, 2, 0]] as const) {
+      expect(chooseCandidate([candidate], cursor)).toBe(candidate);
+    }
+  });
+});
+
+describe('a bridge at a conic', () => {
+  const context = { ...TOOL_CONTEXT, lookup: LOOKUP };
+  it('touches it at an end: the point picked, past its leg there, or the end nearer to the place it is hit', () => {
+    const tool = instantiate(BRIDGE_TOOL);
+    const onLine: SketchHit = { kind: 'curve', name: 4, turn: 0, position: [1, 5, 0] };
+    // Its end is that of the spline by control points as well, its start that of the line: neither says which is meant.
+    tool.handle(click(snap(18, 0), { kind: 'point', name: CONIC.end, turn: 0 }), context);
+    expect(tool.preview(null).picked).toEqual([]);
+    for (const [x, y, end] of [
+      [11, 3, CONIC.start],
+      [17, 2, CONIC.end],
+    ] as const) {
+      const curve = instantiate(BRIDGE_TOOL);
+      curve.handle(click(snap(x, y), { kind: 'curve', name: CONIC.conic, turn: 0, position: [x, y, 0] }), context);
+      const [made] = bridged(curve.handle(click(snap(1, 5), onLine), context));
+      expect(made?.[0]).toMatchObject({ curve: named(CONIC.conic), contact: { type: 'end', point: named(end) } });
+    }
+    // Alone, the end is that of the conic, though a leg of it ends there too.
+    const alone = lookupSketch({
+      ...CONIC_SKETCH,
+      entities: CONIC_SKETCH.entities.filter(({ name }) => name !== BESIDE.spline),
+    });
+    const single = instantiate(BRIDGE_TOOL);
+    single.handle(click(snap(18, 0), { kind: 'point', name: CONIC.end, turn: 0 }), { ...context, lookup: alone });
+    expect(single.preview(null).picked).toEqual([CONIC.conic, CONIC.end]);
+  });
+});
+
+describe('a click near the end of a conic', () => {
+  const context = { ...TOOL_CONTEXT, lookup: LOOKUP };
+  const points = [CONIC.start, CONIC.end, CONIC.apex, CONIC.shoulder];
+  const objects = [...points, CONIC.conic, CONIC.legA, LINE_1];
+  const preferred = <S>(tool: SketchTool<S>) => objects.filter((name) => instantiate(tool).prefers(context)?.(name));
+
+  it('means the conic to a tool that cuts curves, before the point it ends on where that says nothing', () => {
+    expect(preferred(TRIM_TOOL)).toEqual([CONIC.conic, CONIC.legA, LINE_1]);
+    expect(preferred(SPLIT_TOOL)).toEqual(objects);
+  });
+
+  it('means the line that ends there to one that extends curves, and no corner to one that cuts corners', () => {
+    // The start is the end of a line as well, which can be extended; at the end only curves meet that cannot.
+    expect(preferred(EXTEND_TOOL)).toEqual([CONIC.start, CONIC.legA, LINE_1]);
+    expect(preferred(FILLET_TOOL)).toEqual([]);
+    expect(preferred(CHAMFER_TOOL)).toEqual([]);
+  });
+
+  it('means it as a curve to repeat and to mirror, and nothing in particular to the tool that draws one', () => {
+    expect(objects.filter((name) => isSource(name, LOOKUP))).toEqual([CONIC.conic, CONIC.legA, LINE_1]);
+    // Its clicks place points, which snap: they take no object that is hit.
+    expect(instantiate(CONIC_TOOL).prefers(context)).toBeNull();
+  });
+});

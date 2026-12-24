@@ -209,6 +209,7 @@ export function constraintSymbol(constraint: ViewConstraint): BadgeSymbol | null
     case 'arcAngle':
     case 'distanceRatio':
     case 'curveFraction':
+    case 'rho':
       return null;
   }
 }

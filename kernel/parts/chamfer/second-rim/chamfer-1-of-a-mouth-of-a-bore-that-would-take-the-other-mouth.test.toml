@@ -1,0 +1,18 @@
+description = "Chamfer by 1 mm one mouth of a bore of 4 mm diameter across a shaft of 20 mm diameter, its axis 7 mm above that of the shaft. A ball of 1 mm does not fit into the wall of 1 mm above the bore, so there is no chamfer of the one mouth alone."
+
+# Checked by hand: half the wall above the bore, 0.5 mm, is the largest size.
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.UnresolvedSection"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 12390.56891693638
+area = 3276.616776492634
+centroid = [19.999999999999307, -0.0000000000015974330960514947, -0.09724251782352673]

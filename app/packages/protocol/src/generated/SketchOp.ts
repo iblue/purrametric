@@ -182,7 +182,7 @@ ends: [BridgeEndSpec, BridgeEndSpec], } | { "type": "setValue",
  */
 constraint: SketchRef, 
 /**
- * Its new value, in millimetres or radians as the constraint measures.
+ * Its new value, in millimetres or radians or without a unit, as the constraint measures.
  */
 value: number, } | { "type": "setExpression", 
 /**

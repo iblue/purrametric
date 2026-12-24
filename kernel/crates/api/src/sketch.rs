@@ -36,12 +36,12 @@ use pm_protocol::sketch::{
     TurnView, TurnedRef, UnwrapStageView,
 };
 use pm_sketch::{
-    ArcEntity, BridgeContact, BridgeEnd, ChamferSize, CircleEntity, Constraint, ControlPointSplineEntity, CopyLoss,
-    CurveOnFaces, Derivation, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry, EllipseEntity,
-    EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
-    InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
-    SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
-    ValueConstraint as V, snap_points,
+    ArcEntity, BridgeContact, BridgeEnd, ChamferSize, CircleEntity, ConicEntity, Constraint, ControlPointSplineEntity,
+    CopyLoss, CurveOnFaces, Derivation, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry,
+    EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane,
+    GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape,
+    Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent,
+    TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -1179,14 +1179,18 @@ pub fn snap_point_views(
 }
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions but that
-/// of a spline, as many as its kind says for a shape, none for the operations that only change or remove;
-/// `Chamfer`, `Fillet`, `Mirror`, `AddPattern`, `SetPattern`, `Split`, `Trim`, `Extend` and `Derive` depend on the
-/// geometry, `ShowHandle` creates two or none, a spline added the legs it lacks after itself, and the edits of a
-/// spline's form the points and legs its new form takes.
+/// of a spline or a conic, as many as its kind says for a shape but a conic, none for the operations that only change
+/// or remove; `Chamfer`, `Fillet`, `Mirror`, `AddPattern`, `SetPattern`, `Split`, `Trim`, `Extend` and `Derive` depend
+/// on the geometry, `ShowHandle` creates two or none, a spline and a conic added the legs they lack after themselves,
+/// and the edits of a spline's form the points and legs its new form takes.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
         SketchOp::AddEntity {
             geometry: EntitySpec::InterpolatingSpline { .. } | EntitySpec::ControlPointSpline { .. },
+            ..
+        }
+        | SketchOp::AddEntity {
+            geometry: EntitySpec::Conic { .. },
             ..
         } => None,
         SketchOp::AddPoint { .. } | SketchOp::AddEntity { .. } | SketchOp::AddConstraint { .. } => Some(1),
@@ -1197,7 +1201,7 @@ fn creates(op: &SketchOp) -> Option<u32> {
         | SketchOp::SetPattern { .. } => None,
         SketchOp::AddShape { shape, .. } => {
             let Ok(shape) = shape_of(shape, |_| Ok::<(), Infallible>(()), |_, _| Ok(()));
-            Some(shape.created() as u32)
+            shape.created().map(|names| names as u32)
         }
         SketchOp::RemoveConstraint { .. }
         | SketchOp::RemoveEntity { .. }
@@ -1311,6 +1315,17 @@ fn entity_of<R, Q, X>(
             start: r(start)?,
             mid: r(mid)?,
             end: r(end)?,
+        }),
+        EntitySpec::Conic {
+            start,
+            end,
+            apex,
+            shoulder,
+        } => EntityGeometry::Conic(ConicEntity {
+            start: r(start)?,
+            end: r(end)?,
+            apex: r(apex)?,
+            shoulder: r(shoulder)?,
         }),
         EntitySpec::InterpolatingSpline { points, ends, nodes } => {
             EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
@@ -1447,6 +1462,17 @@ fn shape_of<R, Q, T, X>(
             major: r(major)?,
             width: Vec3::from(*width),
         },
+        ShapeSpec::Conic {
+            start,
+            end,
+            apex,
+            shoulder,
+        } => Shape::Conic {
+            start: r(start)?,
+            end: r(end)?,
+            apex: r(apex)?,
+            shoulder: Vec3::from(*shoulder),
+        },
     })
 }
 
@@ -1485,6 +1511,12 @@ fn entity_spec<Q, R>(
             start: r(&e.start),
             mid: r(&e.mid),
             end: r(&e.end),
+        },
+        EntityGeometry::Conic(c) => EntitySpec::Conic {
+            start: r(&c.start),
+            end: r(&c.end),
+            apex: r(&c.apex),
+            shoulder: r(&c.shoulder),
         },
         EntityGeometry::InterpolatingSpline(s) => EntitySpec::InterpolatingSpline {
             points: s.points.iter().map(&mut r).collect(),
@@ -1658,6 +1690,10 @@ pub fn constraint_of<R, Q: Clone, X>(
             arc: r(arc)?,
             value: *value,
         }),
+        S::Rho { conic, value } => Constraint::Value(V::Rho {
+            conic: r(conic)?,
+            value: *value,
+        }),
     })
 }
 
@@ -1805,6 +1841,10 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
                 arc: r(arc),
                 value: *value,
             },
+            V::Rho { conic, value } => S::Rho {
+                conic: r(conic),
+                value: *value,
+            },
         },
     }
 }
@@ -1921,6 +1961,7 @@ pub fn sketch_view(
             instance: e
                 .instance
                 .map(|i| instance_view(sketch, i, |s, of| &s.entity(of).name, names)),
+            fullness: sketch.fullness(id),
         })
         .collect();
     let constraints = sketch

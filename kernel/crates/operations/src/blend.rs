@@ -58,6 +58,8 @@
 //!   lines meet it at a kink, an edge that runs onto the rim of a hole narrower than the radius), the blend ends at
 //!   its cross section at the vertex, closed by a planar end face ([`BlendCell::End`], `BlendKind::End`), or by the
 //!   face that lies flush with the cross section there, which grows over it.
+//! - **A second rim** between the supports of a chain that nobody chose, where the ball does not fit between it and the
+//!   chain: the blend fails with [`BlendError::TakesAnotherEdge`]. At an open end it could also end before that rim.
 //! - **Full rounds** only for folded blends: two contact curves that lie on each other share one curve where their
 //!   parameters are related affinely, also along a part of one of them that ends at corners of the other; elsewhere
 //!   [`BlendUnsupported::Strip`].
@@ -104,6 +106,7 @@ mod definition;
 mod interrupted;
 mod reblend;
 mod rims;
+mod second_rim;
 mod sheet;
 mod sheet_body;
 mod stitch;
@@ -556,6 +559,10 @@ pub enum BlendError {
     CornerFailed(VertexId),
     /// The contact curve of the blend along the edge overflows the other edge, and the options allow no resolution.
     Overflow(EdgeId, EdgeId),
+    /// The blend along the first edge would take away the second one, which nobody chose: both lie between the same two
+    /// supports, and the ball does not fit between them, so that it rolls around both. The second edge may also bound a
+    /// chamfer or a round that stands there. A smaller size keeps to the first edge, or both are blended together.
+    TakesAnotherEdge(EdgeId, EdgeId),
     /// A surface or curve would have to grow beyond the end of its range: what, and why the range ends there.
     CannotExtend(ExtendTarget, DomainLimit),
     /// A corner of the sheet, a group of points or an edge of the sewing would need this tolerance, above the largest
@@ -719,7 +726,7 @@ fn step_failed(world: &World, step: &'static str, e: &BlendError) {
                 vertices.push(*v);
                 faces.push(*f);
             }
-            BlendError::Overflow(a, b) => edges.extend([*a, *b]),
+            BlendError::Overflow(a, b) | BlendError::TakesAnotherEdge(a, b) => edges.extend([*a, *b]),
             BlendError::CannotExtend(what, _) => match what {
                 ExtendTarget::Edge(x) => edges.push(*x),
                 ExtendTarget::Face(f) => faces.push(*f),
@@ -1625,7 +1632,7 @@ fn run_rounds(
     };
     let pieces = traced.sheet.pieces.iter();
     let names: Vec<Name> = pieces.map(|p| named(name, input, p.cell)).collect::<Result<_, _>>()?;
-    let first = phase_c(world, &traced, names).inspect_err(|_| {
+    let first = phase_c(world, &rounds[0].chains, &traced, names).inspect_err(|_| {
         *on_common_surface = traced.separable_chains();
     })?;
     let mut faces = first.faces;
@@ -1815,9 +1822,9 @@ fn phase_b(
 
 /// Phase C of a round. A sheet traced only after a retry fails with what made the retry necessary, whatever its sewing
 /// says; the retries by arrangement (`BlendError::is_unsewn`) then do not run.
-fn phase_c(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
+fn phase_c(world: &mut World, chains: &[Chain], traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
     Trace::span(Span::BlendSew, Module::Operations, || {
-        stitch::boundary(world, traced, names)
+        stitch::boundary(world, chains, traced, names)
             .and_then(stitch::Boundary::sew)
             .map_err(|failure| traced.first_rejection.clone().unwrap_or(failure))
     })
@@ -2051,7 +2058,7 @@ fn second_round(
         })?;
         names.push(named(name, &lineage.input, cell).map_err(|error| lineage.error(error, &chains))?);
     }
-    let mut sewn = phase_c(world, &traced, names).map_err(|error| lineage.error(error, &chains))?;
+    let mut sewn = phase_c(world, &chains, &traced, names).map_err(|error| lineage.error(error, &chains))?;
     sewn.splits.splice(0..0, defined);
     check(&lineage.input, world, body)?;
     Ok(sewn)
@@ -2220,6 +2227,7 @@ impl Lineage {
             BlendError::UntoldEnd(x) => BlendError::UntoldEnd(v(x)),
             BlendError::CornerFailed(x) => BlendError::CornerFailed(v(x)),
             BlendError::Overflow(x, y) => BlendError::Overflow(e(x), e(y)),
+            BlendError::TakesAnotherEdge(x, y) => BlendError::TakesAnotherEdge(e(x), e(y)),
             BlendError::CannotExtend(ExtendTarget::Edge(x), why) => {
                 BlendError::CannotExtend(ExtendTarget::Edge(e(x)), why)
             }
