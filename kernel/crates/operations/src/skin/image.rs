@@ -195,10 +195,13 @@ impl FaceImage {
     /// use pm_numerics::{Vec2, Vec3};
     /// use pm_operations::FaceImage;
     ///
-    /// let lifted = Surface::Plane(Plane::new(Frame::new(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, Vec3::X).expect("a
-    /// frame"))); let image = FaceImage::onto(lifted, Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y)).at_distance(2.0);
-    /// assert!(image.base().is_some()); assert_eq!(image.distance(), 2.0); // The identity at a distance is the offset
-    /// by it. assert_eq!(FaceImage::identity().at_distance(2.0).distance(), FaceImage::offset(2.0).distance());
+    /// let above = Frame::new(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, Vec3::X).expect("not parallel");
+    /// let lifted = Surface::Plane(Plane::new(above));
+    /// let image = FaceImage::onto(lifted, Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y)).at_distance(2.0);
+    /// assert!(image.base().is_some());
+    /// assert_eq!(image.distance(), 2.0);
+    /// // The identity at a distance is the offset by it.
+    /// assert_eq!(FaceImage::identity().at_distance(2.0).distance(), FaceImage::offset(2.0).distance());
     /// ```
     pub fn at_distance(self, distance: f64) -> FaceImage {
         assert!(
