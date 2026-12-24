@@ -710,8 +710,21 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
         SketchEdit::Mirror { .. } => false,
         _ => return,
     };
+    // The middle of an arc that a cut shortens goes along to the middle of what is left; an arc of an instance is one
+    // of the user then, with another name.
+    let has_moved_along = |middle: SketchPointId| {
+        before.entities().any(|(_, e)| match &e.geometry {
+            EntityGeometry::Arc(was) if was.mid == middle => after.entity_id(&e.name).map_or(true, |now| {
+                after.entity(now).geometry.ends() != Some((was.start, was.end))
+            }),
+            _ => false,
+        })
+    };
     let mut has_joined = false;
     for (id, p) in before.points() {
+        if has_moved_along(id) {
+            continue;
+        }
         let Ok(now) = after.point_id(&p.name) else {
             // The corner of an instance goes where no curve ends any more, and of two ends that lie on each other at a
             // corner that is cut one stays.
@@ -850,6 +863,10 @@ fn whatever_is_cut_mirrored_and_repeated_the_sketch_stays_sound() {
 }
 
 /// Plays the sequences from `SEQUENCES_FROM` up to `SEQUENCES_TO` and names every one that fails with its message.
+///
+/// One in some thousands moves a point by more than [`STAYS`] where a condition is met by a touch, e.g. a place on a
+/// line at a distance from a point that is its distance from the line: a double root, whose place is open by up to
+/// [`STAYS_AT_A_TOUCH`]. That is no failure of the edit.
 #[test]
 #[ignore = "a long run after a change of the solver or of a tool, not one of every build"]
 fn many_sequences_are_told() {

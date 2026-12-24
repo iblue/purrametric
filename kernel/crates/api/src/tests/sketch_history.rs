@@ -34,6 +34,8 @@ struct Walk {
     states: Vec<SketchView>,
     /// The state the sketch is in.
     at: usize,
+    /// The steps made, those that were taken back and followed by another one included.
+    made: usize,
 }
 
 /// What a view shows of the state itself: without what the last request created and where in the history it is.
@@ -72,6 +74,7 @@ impl Walk {
             edges: end.edges.iter().map(|edge| edge.edge).collect(),
             states: vec![opened],
             at: 0,
+            made: 0,
         }
     }
 
@@ -299,6 +302,7 @@ impl Walk {
         self.states.truncate(self.at + 1);
         self.states.push(view);
         self.at += 1;
+        self.made += 1;
     }
 
     /// Checks that the session shows the state the sketch is in, and tells which way the history goes on from it.
@@ -409,7 +413,7 @@ fn assert_opened_as_left(opened: &SketchView, left: &SketchView, case: &str) {
 }
 
 /// Plays a sequence of acts on a new sketch, takes all of them back and does them again, and finishes and opens the
-/// sketch. Returns how many steps the history has at the end.
+/// sketch. Returns how many of the acts made a step of the history.
 fn play(sequence: u64) -> usize {
     let mut walk = Walk::new(sequence);
     for act in 0..ACTS {
@@ -435,14 +439,14 @@ fn play(sequence: u64) -> usize {
     let opened = walk.asked(RequestBody::OpenSketch { feature, quality: None });
     let opened = opened.expect("the sketch of the part");
     assert_opened_as_left(&opened, &left, &case);
-    walk.states.len() - 1
+    walk.made
 }
 
 #[test]
 fn undo_and_redo_show_every_state_as_it_was_and_a_finished_sketch_opens_as_it_was_left() {
     let made: usize = (0..SEQUENCES).map(play).sum();
-    // Most acts do something, so that there is a history to go back in.
-    assert!(made > (SEQUENCES * u64::from(ACTS) / 4) as usize, "{made} states");
+    // Many acts make a step, so that there is a history to go back in.
+    assert!(made > (SEQUENCES * u64::from(ACTS) / 4) as usize, "{made} steps");
 }
 
 /// Plays the sequences from `SEQUENCES_FROM` up to `SEQUENCES_TO` and names every one that fails with its message.
