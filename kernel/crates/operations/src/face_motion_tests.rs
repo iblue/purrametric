@@ -251,32 +251,54 @@ fn a_round_beside_a_moved_face_is_built_again_and_alone_changes_nothing() {
     assert_eq!(alone, Err(MoveFacesError::Offset(LocalOperationError::OnlyBlends)));
 }
 
+/// The one face of `body` whose surface `is` tells.
+fn face_on(world: &World, body: BodyId, is: impl Fn(&Surface) -> bool) -> FaceId {
+    let on: Vec<FaceId> = world
+        .body(body)
+        .faces()
+        .filter(|face| is(face.surface()))
+        .map(|face| face.id())
+        .collect();
+    assert_eq!(on.len(), 1, "one face");
+    on[0]
+}
+
 #[test]
-fn a_surface_of_another_kind_moves_rigidly_and_has_no_image_under_a_scaling_of_its_lengths() {
-    // The wall over a spline, extruded 15 up, shifted by 2 across: the profile gains 30 × 2.
+fn a_wall_over_a_spline_goes_with_its_section_shifted_and_scaled() {
+    // The wall over a spline from (30, 20) to (0, 20), symmetric about x = 15, extruded 15 up. Shifted by 2 across, the
+    // profile gains 30 × 2. Scaled by 2 about the origin, the part of the spline over 0 ≤ x ≤ 15 stands over the whole
+    // width of 30: half the profile, four times as large.
     let height = 15.0;
-    let mut world = World::new();
-    let body = spline_wall(&mut world, height);
+    let extruded = |surface: &Surface| matches!(surface, Surface::Extrusion(_));
+    let wall = || {
+        let mut world = World::new();
+        let body = spline_wall(&mut world, height);
+        let face = face_on(&world, body, extruded);
+        (world, body, face)
+    };
+    let (mut world, body, face) = wall();
     let before = world.body(body).mass_properties(1e-9).expect("converges").volume;
-    let wall = world
-        .body(body)
-        .faces()
-        .find(|f| matches!(f.surface(), Surface::Extrusion(_)))
-        .expect("the spline wall")
-        .id();
-    let result = moved(&mut world, body, &[wall], &shift(0.0, 2.0, 0.0), 0.0).expect("the wall moved");
-    assert!(near(volume_of_one(&world, &result), before + 60.0 * height));
-    // Scaled, the length along its direction would be another parameter: no image.
+    let shifted = moved(&mut world, body, &[face], &shift(0.0, 2.0, 0.0), 0.0).expect("the wall moved");
+    assert!(near(volume_of_one(&world, &shifted), before + 60.0 * height));
+    let (mut world, body, face) = wall();
+    let scaled = moved(&mut world, body, &[face], &Transform::from_scale(2.0), 0.0).expect("the wall scaled");
+    assert!(near(volume_of_one(&world, &scaled), 2.0 * before));
+}
+
+#[test]
+fn a_wall_whose_surface_has_a_length_for_a_parameter_has_no_image_under_a_scaling() {
+    // The wall over the spline moved out by 1 lies on the offset of the extrusion, which knows no slide along the
+    // direction: scaled, the length along it would be another parameter. A shift carries it.
     let mut world = World::new();
-    let body = spline_wall(&mut world, height);
-    let wall = world
-        .body(body)
-        .faces()
-        .find(|f| matches!(f.surface(), Surface::Extrusion(_)))
-        .expect("the spline wall")
-        .id();
+    let body = spline_wall(&mut world, 15.0);
+    let wall = face_on(&world, body, |surface| matches!(surface, Surface::Extrusion(_)));
+    let out = moved(&mut world, body, &[wall], &Transform::IDENTITY, 1.0).expect("the wall moved out");
+    let body = out.expect("it moves")[0];
+    let wall = face_on(&world, body, |surface| matches!(surface, Surface::Offset(_)));
     let scaled = moved(&mut world, body, &[wall], &Transform::from_scale(2.0), 0.0);
     assert_eq!(scaled, Err(MoveFacesError::NoImage(wall)));
+    let shifted = moved(&mut world, body, &[wall], &shift(0.0, 2.0, 0.0), 0.0).expect("a shift");
+    assert!(shifted.is_some());
 }
 
 #[test]

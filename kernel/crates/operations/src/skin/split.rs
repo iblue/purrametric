@@ -1,18 +1,18 @@
 //! The vertices of a skin whose corners end at different points.
 //!
-//! A corner of a face ends where its two new edges meet on the offset of the face ([`super::corner_point`]). Where the
-//! corners at a vertex end at different points, the vertex becomes those points, and what lies between two of them
-//! belongs to the faces whose corners it separates. The faces around the vertex are its **fan**, each the neighbour of
-//! the next over the edge between them; it is open where it runs from one boundary edge of the faces of the skin to
-//! another, and closed where it runs around. The vertex is a node ([`super::gap`]): where a gap draws several vertices
-//! together, the fan runs around the gap, which the rule for a closed fan then closes; an open fan around a gap is
-//! not covered. Where the gap is an **annulus**, a region with two boundary loops, its rings, the faces around it are
-//! two **cycles**, one around each ring ([`Around`]): faces with corners, each the neighbour of the next, or one face
-//! without corners whose loop lies wholly on the ring, an **inner** face.
+//! A corner of a face ends where its two new edges meet on the offset of the face ([`super::corner::corner_point`]).
+//! Where the corners at a vertex end at different points, the vertex becomes those points, and what lies between two of
+//! them belongs to the faces whose corners it separates. The faces around the vertex are its **fan**, each the
+//! neighbour of the next over the edge between them; it is open where it runs from one boundary edge of the faces of
+//! the skin to another, and closed where it runs around. An open fan is not split here: its ends follow the rule of
+//! [`super::mitre`]. The vertex is a node ([`super::gap`]): where a gap draws several vertices together, the fan runs
+//! around the gap, which the rule for a closed fan then closes. Where the gap is an **annulus**, a region with two
+//! boundary loops, its rings, the faces around it are two **cycles**, one around each ring ([`Around`]): faces with
+//! corners, each the neighbour of the next, or one face without corners whose loop lies wholly on the ring, an
+//! **inner** face.
 //!
 //! | Fan | Its corners | The new vertex |
 //! |---|---|---|
-//! | open | the corners of two neighbours end at different points of their edge | their edge ends at the first of the two; from there to the other one the face that reaches further is bounded by a free edge on the same curve |
 //! | closed, of four faces or more | end at different points | two faces apart in the fan become neighbours: three faces meet in a point each, and between two points lies a new edge on the intersection of the offsets of the two new neighbours; where the two points are one, the new neighbours meet in it only |
 //! | closed, of three faces | end at different points | none: three faces have one common point, or the curves do not belong together |
 //! | closed, with two faces that are one face of the image (one surface, one facing, one image) | end at different points | the triangulations that join the two: their new edge is a curve on their surface, straight in its parameter plane the short way between its points, and the two are merged along it once the body is built; a triple of them and a third face meets where their surface meets the third, nearest the middle of the node |
@@ -20,29 +20,27 @@
 //!
 //! **Which faces become neighbours.** A closed fan of k faces is a polygon with the faces for its corners and their
 //! edges for its sides; a triangulation of it names the triples that meet in a point and, with its diagonals, the new
-//! neighbours. The point of a triple is found before any new edge ([`triples`]): where its faces follow each other in the
-//! fan it is the point the corner of the middle one ends at, otherwise the point at the distances of its three faces,
-//! sought from the middle of the node ([`super::gap::Node::middle`]). An annulus is closed by a triangulation between
-//! its two cycles: walking around it, each triangle steps on along one cycle over one of its sides, so that a
+//! neighbours. The point of a triple is found before any new edge ([`triples`]): where its faces follow each other in
+//! the fan it is the point the corner of the middle one ends at, otherwise the point at the distances of its three
+//! faces, sought from the middle of the node ([`super::gap::Node::middle`]). An annulus is closed by a triangulation
+//! between its two cycles: walking around it, each triangle steps on along one cycle over one of its sides, so that a
 //! triangulation is an interleaving of the sides of the two cycles, whose triangles each hold one side ([`between`]).
 //! The point of such a triangle is where the edge of its side grows along its curve until it meets the third face, by
-//! principle 1 of Delete and Patch. A cycle of one inner face has no side: every triangle holds it. The new edge between
-//! a face of each cycle is the branch of the intersection of their surfaces between the points of the two triangles at
-//! it, which runs along the rings wherever it goes (`drawn_region` of the skin); of a closed branch the arc along which
-//! the ring of a face of it with a corner runs, in the order of its loop ([`Closure::arc`]). Each face of a cycle needs
-//! its surface out to the ring of the other cycle ([`held_across`]).
-//! The triangulation taken is the one in which no face is turned over: the path of every face around the vertex, from
-//! the edge that arrives over the new edges to the edge that leaves, each of the two from the place of its other end,
-//! does not cross itself; for an inner face the closed path of its new edges. A vertex with none of that kind, or with
-//! several (faces that form a saddle), is not split.
+//! principle 1 of Delete and Patch. A cycle of one inner face has no side: every triangle holds it. The new edge
+//! between a face of each cycle is the branch of the intersection of their surfaces between the points of the two
+//! triangles at it, which runs along the rings wherever it goes (`drawn_region` of the skin); of a closed branch the
+//! arc along which the ring of a face of it with a corner runs, in the order of its loop ([`Closure::arc`]). Each face
+//! of a cycle needs its surface out to the ring of the other cycle ([`held_across`]). The triangulation taken is the
+//! one in which no face is turned over: the path of every face around the vertex, from the edge that arrives over the
+//! new edges to the edge that leaves, each of the two from the place of its other end, does not cross itself; for an
+//! inner face the closed path of its new edges. A vertex with none of that kind, or with several (faces that form a
+//! saddle), is not split.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{
-    AtDistance, BranchEnds, BranchGuess, Contact, LiftedCurve, MeetingPoint, PROJECTION_TARGET,
-};
+use pm_geometric_algorithms::{AtDistance, BranchEnds, BranchGuess, Contact, MeetingPoint, PROJECTION_TARGET};
 use pm_geometry::{Carrier, Curve, CurveEval, Line2, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_exact,
@@ -50,11 +48,17 @@ use pm_numerics::{
 };
 use pm_topology::{Direction, EdgeId, FaceId, LaneRef, LoopId, VertexId};
 
-use super::{
-    Beside, Corner, CornerPlan, CornerPoint, EDGE_PLACES, EdgeKind, EdgePlan, FacePlan, Gaps, Hang, Image, Inner,
-    Moving, Node, SkinError, VertexPlan, VertexPoints, at_point, corners_at, drawn_region, inner_loops_at, lane_end,
-    lanes_of_new_edge, own_end, passes, place, search_region,
-};
+use super::beside::Beside;
+use super::corner::CornerPoint;
+use super::drawn::drawn_region;
+use super::gap::{Gaps, Node};
+use super::kind::EdgeKind;
+use super::lanes::{Corner, Inner, corners_at, end_of, inner_loops_at, lane_end, lanes_of_new_edge, place_of};
+use super::moving::Moving;
+use super::needed::search_region;
+use super::plan::{CornerPlan, EdgePlan, FacePlan, Hang, Image, VertexPlan, at_point};
+use super::vertex::{VertexPoints, place};
+use super::{EDGE_PLACES, SkinError};
 
 /// A split of a vertex: the pairs of new neighbours whose edge has a length, and the plan of the vertex.
 type Split = (BTreeSet<(usize, usize)>, VertexPlan);
@@ -401,12 +405,7 @@ impl<'a, 'w> Layout<'a, 'w> {
     /// # Cost
     /// Per end an evaluation of the curve of its lane and of the surface.
     fn near(&self, i: usize, moving: &Moving, position: Vec3) -> Vec2 {
-        let end = |lane: LaneRef<'_>, entering: bool| {
-            let edge = lane.edge();
-            moving
-                .carry
-                .point(lane.pcurve().eval([edge.t0(), edge.t1()][own_end(lane, entering)]))
-        };
+        let end = |lane: LaneRef<'_>, entering: bool| moving.carry.point(place_of(lane, entering));
         let ends: Vec<Vec2> = match (self.faces[i].corner, self.faces[i].inner) {
             (Some(corner), _) => vec![end(corner.into, true), end(corner.out, false)],
             (None, Some(inner)) => inner.lanes.iter().map(|&lane| end(lane, true)).collect(),
@@ -686,7 +685,7 @@ pub(super) fn triples(
 /// Where the edge of the side `side` of a cycle of the annulus `layout` meets the face `apex` of the other cycle: the
 /// edge between the two faces of the side, grown on from the node along its curve until it meets the surface of the
 /// third face (principle 1 of Delete and Patch), as a corner of a face ends where its image reaches the face beyond
-/// its other edge ([`super::corner_point`]):
+/// its other edge ([`super::corner::corner_point`]):
 ///
 /// | The edge | The point |
 /// |---|---|
@@ -716,9 +715,7 @@ fn edge_meets(
     let (before, after) = layout.sides[side];
     let lane = layout.faces[before].corner?.out;
     let of = |i: usize| &moving[index[&layout.faces[i].face]];
-    let edge = lane.edge();
-    let end = own_end(lane, false);
-    let t = [edge.t0(), edge.t1()][end];
+    let t = end_of(lane, false);
     let none = BTreeSet::new();
     let (image, at_end) = lane_end(lane, false, &none, gaps);
     let here = of(before).image_of(lane.pcurve().eval(t));
@@ -726,14 +723,8 @@ fn edge_meets(
         // A sliding contact needs a single shared end on the moving Face.
         EdgeKind::Slide(_) => None,
         EdgeKind::Image => {
-            let lifted = LiftedCurve {
-                carrier: Carrier {
-                    surface: &of(before).surface,
-                    pcurve: of(before).carry.pcurve(lane.pcurve()),
-                },
-                lift: of(before).signed,
-            };
-            let found = lifted.reaching(of(apex).side(near(apex, here)), t).ok()?;
+            let image = of(before).lifted(lane.pcurve());
+            let found = image.reaching(of(apex).side(near(apex, here)), t).ok()?;
             let foot = of(before).carry.point(lane.pcurve().eval(found.t));
             Some((
                 found.position,
@@ -851,16 +842,8 @@ pub(super) fn placed_on_images(
             {
                 continue;
             }
-            let edge = lane.edge();
-            let image = LiftedCurve {
-                carrier: Carrier {
-                    surface: &of(first).surface,
-                    pcurve: of(first).carry.pcurve(lane.pcurve()),
-                },
-                lift: of(first).signed,
-            };
-            let from = [edge.t0(), edge.t1()][own_end(lane, false)];
-            if let Ok((t, foot)) = image.foot_of(triple.position, from)
+            let image = of(first).lifted(lane.pcurve());
+            if let Ok((t, foot)) = image.foot_of(triple.position, end_of(lane, false))
                 && foot.coincides(triple.position, vertex.tolerance())
             {
                 triple.at.push((pair, t));
@@ -877,12 +860,12 @@ pub(super) fn placed_on_images(
 /// No edge at the vertex is a step.
 ///
 /// # Errors
-/// [`SkinError::VertexSplits`] where the rule gives no split or several, and for an open fan around a gap.
+/// [`SkinError::VertexSplits`] where the rule gives no split or several, and for an open fan.
 ///
 /// # Cost
-/// Per corner the parameters of its point on its two new edges; for a closed fan of k faces, per triangulation of a
-/// polygon of k corners k − 3 branches of intersections and a closest approach per pair of pieces of the path of a face;
-/// for an annulus likewise per triangulation between its cycles.
+/// For a closed fan of k faces, per triangulation of a polygon of k corners k − 3 branches of intersections and a
+/// closest approach per pair of pieces of the path of a face; for an annulus likewise per triangulation between its
+/// cycles.
 pub(super) fn split_vertex_plan(
     vertex: &Node<'_>,
     gaps: &Gaps,
@@ -893,134 +876,70 @@ pub(super) fn split_vertex_plan(
 ) -> Result<VertexPlan, SkinError> {
     let splits = SkinError::VertexSplits(vertex.id());
     let none = BTreeSet::new();
-    let corners = match at.around.as_ref().ok_or(splits)? {
-        Around::Fan(corners, false) => corners,
-        closed => {
-            let layout = match closed {
-                Around::Fan(corners, _) => Layout::of_fan(corners),
-                Around::Annulus(cycles) => Layout::of_annulus(cycles),
-            };
-            let closure = Closure {
-                tolerance: vertex.tolerance(),
-                plans: layout
-                    .faces
-                    .iter()
-                    .map(|member| &faces[index[&member.face]].1)
-                    .collect(),
-                sides: layout
-                    .sides
-                    .iter()
-                    .map(|&(before, after)| {
-                        let (out, into) = (layout.faces[before].corner?.out, layout.faces[after].corner?.into);
-                        let key = lane_end(out, false, &none, gaps);
-                        side(key, edges, out, into, vertex, gaps)
-                    })
-                    .collect::<Option<_>>()
-                    .ok_or(splits)?,
-                layout: &layout,
-                triples: &at.triples,
-                ones: &at.ones,
-            };
-            let alternatives = match closed {
-                Around::Fan(corners, _) if (SPLIT_FAN_MIN..=SPLIT_FACES_MAX).contains(&corners.len()) => {
-                    triangulations(0, corners.len() - 1)
-                        .iter()
-                        .map(|triples| layout.fan_triangles(triples))
-                        .collect()
-                }
-                Around::Annulus(_) if layout.faces.len() <= SPLIT_FACES_MAX => layout.interleavings(),
-                _ => Vec::new(),
-            };
-            if let Some(plan) = closure.split(&alternatives) {
-                return Ok(plan);
-            }
-            // An inner Loop can split the Edge between two opposite Faces without
-            // reaching either of the other corners on the outside of the gap.
-            if let Around::Annulus([Cycle::Corners(fan), Cycle::Inner(_)]) = closed
-                && let Some(inner) = layout.lens()
-                && layout.faces.len() <= SPLIT_FACES_MAX
-                && closure.plans.iter().all(|plan| plan.identity)
-            {
-                let outer = Layout::of_fan(fan);
-                let choices: Vec<_> = triangulations(0, fan.len() - 1)
-                    .iter()
-                    .map(|t| outer.fan_triangles(t))
-                    .collect();
-                let outside = Closure {
-                    layout: &outer,
-                    ..closure
-                };
-                let base = outside.split(&choices).ok_or(splits)?;
-                let complete = Closure {
-                    layout: &layout,
-                    ..outside
-                };
-                return complete.cut_lens(base, inner).ok_or(splits);
-            }
-            return Err(splits);
-        }
+    let around = at.around.as_ref().ok_or(splits)?;
+    let layout = match around {
+        Around::Fan(_, false) => return Err(splits),
+        Around::Fan(corners, true) => Layout::of_fan(corners),
+        Around::Annulus(cycles) => Layout::of_annulus(cycles),
     };
-    if vertex.is_drawn() {
-        return Err(splits);
-    }
-    // Where every corner ends, with its parameters on the edge that arrives and on the one that leaves.
-    let mut points = Vec::new();
-    let mut met = Vec::with_capacity(corners.len());
-    for corner in corners {
-        let found = at.of_corner(corner.into.id()).ok_or(splits)?;
-        let [into, out] = corner.ends(&none, gaps);
-        let (t, off_into) = at_point(edges[&into.0], into.1, found.position, found.at[0]).ok_or(splits)?;
-        let (s, off_out) = at_point(edges[&out.0], out.1, found.position, found.at[1]).ok_or(splits)?;
-        if !passes(edges[&into.0], off_into, vertex.tolerance()) || !passes(edges[&out.0], off_out, vertex.tolerance())
-        {
-            return Err(splits);
+    let closure = Closure {
+        tolerance: vertex.tolerance(),
+        plans: layout
+            .faces
+            .iter()
+            .map(|member| &faces[index[&member.face]].1)
+            .collect(),
+        sides: layout
+            .sides
+            .iter()
+            .map(|&(before, after)| {
+                let (out, into) = (layout.faces[before].corner?.out, layout.faces[after].corner?.into);
+                let key = lane_end(out, false, &none, gaps);
+                side(key, edges, out, into, vertex, gaps)
+            })
+            .collect::<Option<_>>()
+            .ok_or(splits)?,
+        layout: &layout,
+        triples: &at.triples,
+        ones: &at.ones,
+    };
+    let alternatives = match around {
+        Around::Fan(corners, _) if (SPLIT_FAN_MIN..=SPLIT_FACES_MAX).contains(&corners.len()) => {
+            triangulations(0, corners.len() - 1)
+                .iter()
+                .map(|triples| layout.fan_triangles(triples))
+                .collect()
         }
-        let tol = larger_tolerance(vertex.tolerance(), larger_tolerance(off_into, off_out));
-        let k = place(&mut points, found.position, tol);
-        met.push((k, t, s));
+        Around::Annulus(_) if layout.faces.len() <= SPLIT_FACES_MAX => layout.interleavings(),
+        _ => Vec::new(),
+    };
+    if let Some(plan) = closure.split(&alternatives) {
+        return Ok(plan);
     }
-    let mut on = BTreeMap::new();
-    let (first, last) = (0, corners.len() - 1);
-    on.insert(corners[first].ends(&none, gaps)[0], (met[first].0, met[first].1));
-    on.insert(corners[last].ends(&none, gaps)[1], (met[last].0, met[last].2));
-    let mut free = Vec::new();
-    for i in first..last {
-        let key = corners[i].ends(&none, gaps)[1];
-        let edge = edges[&key.0];
-        let (before, after) = ((met[i].0, met[i].2), (met[i + 1].0, met[i + 1].1));
-        if before.0 == after.0 {
-            on.insert(key, before);
-            continue;
-        }
-        // The new edge ends at the one its curve reaches first; the face of the other one goes on along it.
-        let outwards = (key.1 == 1) != edge.reversed;
-        let first_is_before = match compare_parameters(before.1, after.1) {
-            Comparison::Less => outwards,
-            Comparison::Greater => !outwards,
-            Comparison::Within => return Err(splits),
+    // An inner Loop can split the Edge between two opposite Faces without
+    // reaching either of the other corners on the outside of the gap.
+    if let Around::Annulus([Cycle::Corners(fan), Cycle::Inner(_)]) = around
+        && let Some(inner) = layout.lens()
+        && layout.faces.len() <= SPLIT_FACES_MAX
+        && closure.plans.iter().all(|plan| plan.identity)
+    {
+        let outer = Layout::of_fan(fan);
+        let choices: Vec<_> = triangulations(0, fan.len() - 1)
+            .iter()
+            .map(|t| outer.fan_triangles(t))
+            .collect();
+        let outside = Closure {
+            layout: &outer,
+            ..closure
         };
-        let (near, far, reaching, lane) = if first_is_before {
-            (before, after, &corners[i + 1], corners[i + 1].into)
-        } else {
-            (after, before, &corners[i], corners[i].out)
+        let base = outside.split(&choices).ok_or(splits)?;
+        let complete = Closure {
+            layout: &layout,
+            ..outside
         };
-        on.insert(key, near);
-        let pcurve = lane_curve(edge, lane).ok_or(splits)?;
-        let (lo, hi) = if outwards { (near, far) } else { (far, near) };
-        free.push(CornerPlan {
-            ends: [lo.0, hi.0],
-            curve: edge.curve.clone(),
-            range: (lo.1, hi.1),
-            faces: vec![(reaching.face, Hang::After(reaching.into.id()), pcurve.clone())],
-            steps: Vec::new(),
-            tol: edge.tol,
-        });
+        return complete.cut_lens(base, inner).ok_or(splits);
     }
-    Ok(VertexPlan {
-        points,
-        on,
-        corners: free,
-    })
+    Err(splits)
 }
 
 /// The curve of `edge` on the offset of the face of its lane `lane`.
@@ -1543,12 +1462,11 @@ impl Closure<'_> {
     }
 
     /// The arc of the closed branch `curve`, over `range` one turn of it, from the point `ends[0]` to the point
-    /// `ends[1]` that a new edge of the face `i` of an annulus runs along, in the order of the loop of the face: its new
-    /// edges run beside its ring, so the arc leaves the first point in the direction in which the ring of the face runs
-    /// beside it ([`Layout::ring_direction`]). The range from the parameter of the one point to that of the other in
-    /// that direction, ascending, the far end a turn on where it lies before the near one. None where the ring runs
-    /// across the branch there within `tol` over the distance between the points, or the two points have one
-    /// parameter.
+    /// `ends[1]` that a new edge of the face `i` of an annulus runs along, in the order of the loop of the face: its
+    /// new edges run beside its ring, so the arc leaves the first point in the direction in which the ring of the face
+    /// runs beside it ([`Layout::ring_direction`]). The range from the parameter of the one point to that of the other
+    /// in that direction, ascending, the far end a turn on where it lies before the near one. None where the ring runs
+    /// across the branch there within `tol` over the distance between the points, or the two points have one parameter.
     ///
     /// # Cost
     /// Two projections onto the curve, and a projection per lane of the ring of the face.
@@ -1629,7 +1547,13 @@ impl Closure<'_> {
                 }
             })
             .collect();
-        Some((pairs, VertexPlan { points, on, corners }))
+        let plan = VertexPlan {
+            points,
+            on,
+            corners,
+            mitres: Vec::new(),
+        };
+        Some((pairs, plan))
     }
 
     /// The walk of the face `i` around the vertex through `triangles`: from the triangle at its side that arrives,
@@ -1674,11 +1598,11 @@ impl Closure<'_> {
         None
     }
 
-    /// Whether the path of the face `i` around the vertex crosses itself: its edge that arrives, up to `ends` of it, the
-    /// new edges `kept` of the face in the order of its walk ([`Closure::walk`]), and its edge that leaves; for an inner
-    /// face, the closed path of its new edges. Two pieces that follow each other share a point, and so do the edge
-    /// that arrives and the one that leaves where both come from one other vertex or are the two halves of one edge
-    /// whose both ends lie at the vertex, and the last and the first new edge of an inner face; any other two that
+    /// Whether the path of the face `i` around the vertex crosses itself: its edge that arrives, up to `ends` of it,
+    /// the new edges `kept` of the face in the order of its walk ([`Closure::walk`]), and its edge that leaves; for an
+    /// inner face, the closed path of its new edges. Two pieces that follow each other share a point, and so do the
+    /// edge that arrives and the one that leaves where both come from one other vertex or are the two halves of one
+    /// edge whose both ends lie at the vertex, and the last and the first new edge of an inner face; any other two that
     /// meet cross. A face the triangles do not lead around is turned over as well.
     fn turned_over(
         &self,
