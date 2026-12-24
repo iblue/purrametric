@@ -33,7 +33,8 @@
 //!
 //! What several derivations yield as one object goes on in one object for all of them, also where each has another one
 //! that could: the one that has the name already, else the one the first of them finds. The others go on with it, as
-//! parts of something larger do.
+//! parts of something larger do. Only what was the same object before, which the sketch of a file may have twice, each
+//! of a derivation of its own, stays two.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -392,6 +393,8 @@ struct Update {
     /// The entities that are up to date, and whether a derivation yields them as they are: an entity that is there only
     /// for what uses it, a whole or a part of something larger, is construction geometry.
     entities: BTreeMap<EntityId, bool>,
+    /// The names objects had before that have another one now.
+    renamed: BTreeMap<SketchObject, Name>,
     /// The names of what is lost.
     lost: Vec<Name>,
     /// Whether an object was added or removed.
@@ -625,15 +628,15 @@ impl Sketch {
         let wholes = GoingOnWhole::of(&plans);
         for n in 0..plans.len() {
             self.plan_rest(&mut plans[n], &wholes, relate, &mut update);
-            self.agree(&mut plans, n, n);
-            self.follow(&plans[n]);
+            self.agree(&mut plans, n, n, &update);
+            self.follow(&plans[n], &mut update);
         }
         // What a derivation has nothing for may have got its name from a later one.
         for n in 0..plans.len() {
-            self.agree(&mut plans, n, yields.len());
+            self.agree(&mut plans, n, yields.len(), &update);
         }
         for n in self.ends_go_on(&mut plans) {
-            self.follow(&plans[n]);
+            self.follow(&plans[n], &mut update);
         }
         let mut taken = Vec::with_capacity(plans.len());
         for plan in &plans {
@@ -745,7 +748,7 @@ impl Sketch {
     /// Lets the derivation of the plan at `n` go on in the objects of others where they yield the same as it does (see
     /// the module): for everything it yields that nothing of its own goes on in, or something that has another name
     /// yet, the object of that name of another derivation that yields it at the same place. What it had for it goes on
-    /// with that one.
+    /// with that one, unless both were taken from the same object before.
     ///
     /// # Parameters
     /// - `followed`: how many of the plans have been followed ([`Sketch::follow`]), so that what goes on by them has
@@ -754,22 +757,27 @@ impl Sketch {
     /// # Cost
     /// O(yields) where everything has its name; else an index of the objects of the sketch, and O(yields) of the other
     /// derivation per object found by its name.
-    fn agree(&self, plans: &mut [Plan<'_>], n: usize, followed: usize) {
+    fn agree(&self, plans: &mut [Plan<'_>], n: usize, followed: usize, update: &Update) {
         let id = plans[n].id;
         let mut shared = None;
-        let mut of_others = |image: &Image, plans: &[Plan<'_>], is_asked: fn(&SketchObject) -> bool| {
-            self.shareable(id, image, &mut shared)
-                .filter(is_asked)
-                .find(|&object| self.goes_on_at(object, &image.place, plans, followed))
-        };
+        let mut of_others =
+            |image: &Image, own: Option<SketchObject>, plans: &[Plan<'_>], is_asked: fn(&SketchObject) -> bool| {
+                self.shareable(id, image, &mut shared)
+                    .filter(is_asked)
+                    .filter(|&theirs| own.is_none_or(|own| !self.were_one(own, theirs, update)))
+                    .find(|&theirs| self.goes_on_at(theirs, &image.place, plans, followed))
+            };
         for k in 0..plans[n].entity_of.len() {
             let own = plans[n].entity_of[k];
             let key = &plans[n].derived.entities[k].key;
             if own.is_some_and(|e| n < followed || is_named_after(&self.entity(e).name, key)) {
                 continue;
             }
+            let image = &plans[n].entities_now[k];
             let is_entity = |object: &SketchObject| matches!(object, SketchObject::Entity(_));
-            if let Some(SketchObject::Entity(theirs)) = of_others(&plans[n].entities_now[k], plans, is_entity) {
+            if let Some(SketchObject::Entity(theirs)) =
+                of_others(image, own.map(SketchObject::Entity), plans, is_entity)
+            {
                 plans[n].entity_of[k] = Some(theirs);
                 plans[n].entities_with.extend(own.map(|own| (own, k)));
             }
@@ -780,12 +788,26 @@ impl Sketch {
             if own.is_some_and(|p| n < followed || is_named_after(&self.point(p).name, key)) {
                 continue;
             }
+            let image = &plans[n].points_now[k];
             let is_point = |object: &SketchObject| matches!(object, SketchObject::Point(_));
-            if let Some(SketchObject::Point(theirs)) = of_others(&plans[n].points_now[k], plans, is_point) {
+            if let Some(SketchObject::Point(theirs)) = of_others(image, own.map(SketchObject::Point), plans, is_point) {
                 plans[n].point_of[k] = Some(theirs);
                 plans[n].points_with.extend(own.map(|own| (own, k)));
             }
         }
+    }
+
+    /// Whether two points or two entities were taken from the same object in the same role before the update.
+    fn were_one(&self, a: SketchObject, b: SketchObject, update: &Update) -> bool {
+        let taken_from = |object: SketchObject| {
+            let name = update.renamed.get(&object).or(match object {
+                SketchObject::Point(p) => Some(&self.point(p).name),
+                SketchObject::Entity(e) => Some(&self.entity(e).name),
+                SketchObject::Constraint(_) | SketchObject::Derivation(_) | SketchObject::Pattern(_) => None,
+            });
+            name.and_then(TakenName::of).map(|had| (had.role, had.sources))
+        };
+        taken_from(a) == taken_from(b)
     }
 
     /// Whether a point or an entity goes on at `place` by a plan of a derivation it belongs to. By a plan that is not
@@ -962,8 +984,8 @@ impl Sketch {
     /// Names every object of a derivation that goes on under another name of its source after the source as it is
     /// called now: by the derivation that took it first, with the rank of what is yielded, or the next one that is
     /// free. A point that goes on with another in one is named after that one's source as well, by which it is found
-    /// again.
-    fn follow(&mut self, plan: &Plan<'_>) {
+    /// again. What gets another name is noted in `update` with the one it had.
+    fn follow(&mut self, plan: &Plan<'_>, update: &mut Update) {
         let itself = plan.point_of.iter().enumerate().filter_map(|(at, &p)| Some((p?, at)));
         let points = itself.chain(plan.points_with.iter().copied()).map(|(p, at)| {
             (
@@ -983,6 +1005,7 @@ impl Sketch {
                 continue;
             }
             leaving.insert(name.clone());
+            update.renamed.entry(object).or_insert_with(|| name.clone());
             let stem = Name::created(had.creator, key.role, key.sources.clone());
             moved.push((object, stem, key.rank));
         }
