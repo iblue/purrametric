@@ -1,1 +1,21 @@
 description = "A block of 24 by 24 by 20 mm whose top falls off on one side, with a hole of radius 3 mm and a countersink of 45 degrees from 18.5 mm up; the slope cuts the mouth. The wall of the hole and the countersink are offset by 2.5 mm towards the axis as one sheet. The Edge between the countersink and the slope is an ellipse that ends where the countersink does, and its image ends above that end. Beyond the Edge between hole and countersink both images run on until they meet, and end in the plane across that Edge at its end. Were the ellipse run on instead, along the curve fitted over its Edge in the parameter plane of the cone, the corner would lie 0.036 mm beside its place."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 22
+vertices = 14
+genus = 1
+volume = 9306.460942394939
+area = 3048.453196060376
+centroid = [1.3164334658132153, 0.000000000000000020566544786109946, 8.826562692935475]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 2
+edges = 10
+vertices = 8
+genus = 0
+area = 71.54121563558799
