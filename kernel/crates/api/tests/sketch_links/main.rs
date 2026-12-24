@@ -10,15 +10,24 @@
 //!   fails only where nothing it holds on is left.
 //! - [`every_point_and_dimension_that_is_offered_is_accepted`]: what the kernel offers a pointer and a selection in the
 //!   planes of every scene, and in space, is placed as the app places it ([`offered`]).
+//! - `what_hangs_on_…_follows_…`: what the user hangs on the offset of a face, on a silhouette and on the boundary of a
+//!   Surface Sketch goes with the model ([`derived`]).
+//! - `what_hangs_on_…_stays_where_…`: what hangs on the outline, the offset, the cut and the silhouette of a face stays
+//!   on what the events leave of each edge, corner and side ([`whole`]).
 
 mod bench;
+mod derived;
 mod event;
 mod later;
 mod link;
 mod offered;
 mod scene;
 mod shape;
+mod smooth;
+mod space;
+mod tool;
 mod two_points;
+mod whole;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -28,10 +37,13 @@ use pm_naming::Name;
 use pm_sketch::SketchContent;
 
 use bench::{Bench, has_face_in, said};
+use derived::DERIVED_LINKS;
 use event::{EVENTS, Event};
 use link::{Check, LINKS, Link, Target, View};
-use scene::{Model, Place, Scene, Source, block, curved_block, cut_column, cylinder, round_corner};
+use scene::{Model, Place, SPACE, Scene, Source, block, curved_block, cut_column, cylinder, round_corner};
 use shape::{Image, Shape};
+use space::SPACE_LINKS;
+use tool::TOOLS;
 
 /// How far a point may lie from where it was when the model is again as it was, in mm.
 const CAME_BACK: f64 = 1e-6;
@@ -59,12 +71,21 @@ fn row(scene: &Scene, place: &Place, source: &Source, link: &Link) -> String {
     format!("{} | {} | {} | {}", scene.name, place.name, source.name, link.name)
 }
 
+/// The links a sketch at a place knows.
+fn links(place: &Place) -> impl Iterator<Item = &'static Link> {
+    let lists: &[&[Link]] = match place.name == SPACE.name {
+        true => &[SPACE_LINKS],
+        false => &[LINKS, DERIVED_LINKS, TOOLS],
+    };
+    lists.iter().copied().flatten()
+}
+
 /// The part of a scene with a sketch in one of its planes linked to one of its objects; none where the object takes no
 /// such link.
 fn linked(scene: &Scene, place: &Place, source: &Source, link: &Link) -> Option<Result<Linked, String>> {
     let mut model = (scene.build)(scene.start);
     let choice = (place.lay)(&mut model, scene.start);
-    let sketch = model.bench.sketch_on(choice);
+    let sketch = model.bench.sketch_at(choice);
     let input = model.bench.input(&sketch).clone();
     let (object, end) = (source.find)(&input, scene.start);
     let image = Image {
@@ -117,14 +138,16 @@ fn is_same(a: &SketchContent, b: &SketchContent) -> bool {
 /// Takes the part of a link through the steps of its scene and back; what goes wrong, with the step.
 fn walk(scene: &Scene, source: &Source, link: &Link, linked: &mut Linked) -> Vec<String> {
     let shape = |bench: &Bench, linked: &Linked, n: &[f64]| (source.shape)(bench.input(&linked.sketch), n);
-    if let Err(e) = measure(
-        &linked.model.bench,
-        linked,
-        shape(&linked.model.bench, linked, scene.start),
-    ) {
+    let started = Image {
+        shape: shape(&linked.model.bench, linked, scene.start),
+        frame: linked.frame(),
+    };
+    if let Err(e) = measure(&linked.model.bench, linked, started.shape.clone()) {
         return vec![format!("at first: {e}")];
     }
     let first = linked.model.bench.solved(&linked.sketch).content();
+    let freedom = |bench: &Bench, linked: &Linked| bench.solved(&linked.sketch).analysis().degrees_of_freedom;
+    let free = freedom(&linked.model.bench, linked);
     let mut wrong = Vec::new();
     for step in scene.steps {
         let regenerated = linked.model.set(step);
@@ -135,13 +158,27 @@ fn walk(scene: &Scene, source: &Source, link: &Link, linked: &mut Linked) -> Vec
             frame: linked.frame(),
         };
         let found = match (regenerated, (link.fits)(&image)) {
-            (Ok(()), true) => measure(bench, linked, image.shape),
+            (Ok(()), true) => {
+                // As long as the image is of one kind the same relations leave the same to move.
+                let now = freedom(bench, linked);
+                match image.kind() == started.kind() && now != free {
+                    true => Err(format!("{now} degrees of freedom, not {free}")),
+                    false => measure(bench, linked, image.shape),
+                }
+            }
             (Ok(()), false) => Err(format!("holds on an image of the kind {:?}", image.kind())),
             (Err(e), true) => Err(said(&e.error)),
-            // The error names the image of the object, which is what the relation no longer holds on.
+            // The error names the image of the object, which is what the relation no longer holds on, or what is drawn
+            // on it and came to nothing with it.
             (Err(e), false) => {
                 let object = (source.find)(input, step).0.to_text();
-                match format!("{:?}", e.error).contains(&object) {
+                // What a sketch has of an entity of another one is named after the points of that one as well.
+                let named = match source.drawn {
+                    true => object.split(" / ").next().expect("the name of a sketch"),
+                    false => &object,
+                };
+                let error = format!("{:?}", e.error);
+                match error.contains(named) || error.contains("Degenerate(") {
                     true => Ok(()),
                     false => Err(format!("names another object: {:?}", e.error)),
                 }
@@ -179,7 +216,7 @@ fn holds_through_the_steps(scene: &Scene) {
     let (mut count, mut wrong) = (0, BTreeMap::new());
     for place in &scene.places {
         for source in &scene.sources {
-            for link in LINKS {
+            for link in links(place) {
                 let found = match linked(scene, place, source, link) {
                     None => continue,
                     Some(Ok(mut linked)) => walk(scene, source, link, &mut linked),
@@ -269,7 +306,7 @@ fn every_link_to_a_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise()
     let (mut count, mut wrong) = (0, BTreeMap::<String, Vec<String>>::new());
     for place in &scene.places {
         for source in &scene.sources {
-            for link in LINKS {
+            for link in links(place) {
                 let Some(Ok(linked)) = linked(&scene, place, source, link) else {
                     continue;
                 };
@@ -298,28 +335,23 @@ fn every_link_to_a_block_holds_when_the_block_is_cut_joined_or_drawn_otherwise()
 fn every_point_and_dimension_that_is_offered_is_accepted() {
     let (mut count, mut wrong) = (0, BTreeMap::<String, Vec<String>>::new());
     for scene in [block(), cylinder(), round_corner(), cut_column(), curved_block()] {
-        // The planes of the scene and, for the dimensions, space.
-        for place in scene.places.iter().map(Some).chain([None]) {
+        for place in &scene.places {
             let mut model = (scene.build)(scene.start);
-            let sketch = match place {
-                Some(place) => {
-                    let choice = (place.lay)(&mut model, scene.start);
-                    model.bench.sketch_on(choice)
-                }
-                None => model.bench.sketch_in_space(),
-            };
+            let choice = (place.lay)(&mut model, scene.start);
+            let sketch = model.bench.sketch_at(choice);
             let drawn = offered::drawn(&mut model.bench, &sketch);
             let mut add = |(found, failed): (usize, Vec<String>)| {
                 count += found;
                 if !failed.is_empty() {
-                    let place = place.map_or("space", |place| place.name);
+                    let place = place.name;
                     wrong
                         .entry(format!("{} | {place}", scene.name))
                         .or_default()
                         .extend(failed);
                 }
             };
-            if place.is_some() {
+            // A pointer in space snaps to nothing the kernel offers.
+            if place.name != SPACE.name {
                 add(offered::snaps(&mut model.bench, &sketch, &drawn));
             }
             let input = model.bench.input(&sketch).clone();

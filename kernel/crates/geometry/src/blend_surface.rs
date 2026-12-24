@@ -69,6 +69,12 @@
 //! as for a circle. In v the line is exact, and it ends at [`CHORD_PLACE_REACH`]. With the half chord as X and the
 //! fixed places ±1 the contact curves are straight in the parameter plane, and a fit of X also fits the width.
 //!
+//! **Chord from the edge.** A chamfer measured from its edge ([`crate::EdgeChord`]) has the same line, but a system of
+//! its own without a ball: with E the point of the edge at u and T its unit tangent there, both contact points lie in
+//! the plane across the edge, (L − E) · T = (R − E) · T = 0, each at its length from E, |L − E| = ℓ_left and
+//! |R − E| = ℓ_right, or one at its length and the other on the line through it at the given angle to its way to E.
+//! The point E takes the place of the centre in the record of a cross section, and Y points towards it.
+//!
 //! **Conic.** A conic of a constant ρ has the system of the circle, the same ball and contact points, and its cross
 //! section is the rational quadratic of the folded conic between them ([`crate::ConicArc`]): with M and X as on a chord
 //! and Y the apex P1 less M, S(u, v) = M(u) + (v · X(u) + w (1 − v²) / 2 · Y(u)) / D(v), D(v) = 1 + (w − 1) (1 − v²) /
@@ -978,7 +984,8 @@ pub struct BlendDefinition {
     /// Whether u is periodic ([`BlendSurface::is_closed`]), derived from the edge and [t0, t1]: every evaluation asks.
     closed: bool,
     /// Per side the distance of the centre from that support as a fraction of the larger one: 1 on both for a ball,
-    /// the offsets over their larger one for a chord, whose `radius` is the larger one. Derived from `section`.
+    /// the offsets over their larger one for a chord by offsets, whose `radius` is the larger one; 1 on both for a
+    /// chord measured from the edge, which has no offsets. Derived from `section`.
     offset_scale: [f64; 2],
     /// The profile of the cross section ([`SectionProfile`]), derived from `section`: every evaluation asks.
     profile: SectionProfile,
@@ -994,7 +1001,8 @@ impl BlendDefinition {
     /// t0 < t1; a start at a cross section lies at t0 or t1; a start of a blend that runs out as its
     /// [`RunOutStart`] names.
     ///
-    /// # Errors [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary, or that lies on a curve or runs
+    /// # Errors
+    /// [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary, or that lies on a curve or runs
     /// out: its cross section has no meaning where a support is a line in it, and a chord without a width has no cross
     /// section; for a conic whose ρ varies, which changes its shape along the edge and so has no profile, or that lies
     /// on a curve or runs out, where it has no apex; for a width that runs out, which it cannot; for a ball whose curve
@@ -1075,6 +1083,8 @@ impl BlendDefinition {
                 );
                 (SectionProfile::Chord, [l / larger, r / larger])
             }
+            BlendSection::EdgeChord(_) if !on_curve && !runs_out => (SectionProfile::Chord, [1.0, 1.0]),
+            BlendSection::EdgeChord(_) => return Err(BlendSurfaceError::Unsupported),
             BlendSection::Ball { .. } => return Err(BlendSurfaceError::Unsupported),
         };
         // An end one period on from the start within the parameter resolution is that end.
@@ -1511,11 +1521,12 @@ pub struct SectionSolution {
     pub x: [f64; 4],
     /// dx/du.
     pub rate: [f64; 4],
-    /// The centre of the ball.
+    /// The centre of the ball; for a chord measured from the edge the point of the edge.
     pub ball: Vec3,
     /// The derivative of the centre of the ball by u.
     pub ball_rate: Vec3,
-    /// The radius of the ball (for a chord the larger offset).
+    /// The radius of the ball (for a chord the larger offset, or measured from the edge the lever of its lengths,
+    /// [`crate::EdgeChord::lever`]).
     pub radius: f64,
     /// The derivative of the radius by u.
     pub radius_rate: f64,

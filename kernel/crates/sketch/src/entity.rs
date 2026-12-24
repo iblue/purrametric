@@ -11,14 +11,15 @@ use std::sync::Arc;
 use pm_geometry::{CubicEnds, Curve, KnotVector, NurbsError, greville_abscissae};
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    CONSTRAINT_RESOLUTION, Comparison, SolveError, Vec3, classify, compare_exact, equal_exact, smaller_exact,
+    CONSTRAINT_RESOLUTION, Comparison, LINEAR_RESOLUTION, SolveError, Vec3, classify, compare_exact, equal_exact,
+    smaller_exact,
 };
 
 use crate::curve::beyond_resolution;
 use crate::curve_on_faces::CurveOnFaces;
 use crate::id::{DerivationId, EntityId, SketchPointId};
 use crate::pattern::InstanceOf;
-use crate::quantity::foot_fraction;
+use crate::quantity::{Axis, cross_over_length, foot_fraction};
 use crate::text::TextEntity;
 
 /// The copy of a point or an entity of a Surface Sketch on another turn: the original moved by Rᵗᵘʳⁿ, R the motion by
@@ -360,6 +361,21 @@ impl ConicEntity<Vec3> {
     /// The middle of the chord.
     pub(crate) fn middle(&self) -> Vec3 {
         (self.start + self.end) * 0.5
+    }
+
+    /// How far the apex lies from the straight line through the ends, in the plane z = 0: positive where it lies to the
+    /// right of the way from the start to the end.
+    pub(crate) fn height(&self) -> f64 {
+        cross_over_length(self.apex - self.start, self.end - self.start, Axis::Z).0
+    }
+
+    /// Whether the apex lies on the side of the chord on which it lies in `was`, farther than the linear resolution from
+    /// it. True where it lies on none in `was`.
+    pub(crate) fn is_on_the_side_of(&self, was: &ConicEntity<Vec3>) -> bool {
+        match classify(was.height(), LINEAR_RESOLUTION) {
+            Comparison::Within => true,
+            side => classify(self.height(), LINEAR_RESOLUTION) == side,
+        }
     }
 
     /// Whether the shoulder lies between the chord and the apex, farther than the constraint resolution from each: only
@@ -1138,6 +1154,53 @@ impl<P: Clone> EntityGeometry<P> {
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => Vec::new(),
         }
+    }
+
+    /// The points of an open spline by the end they lie next to, counted along the spline: those of its start, then
+    /// those of its end, each from the end inwards. The middle one of an odd number is in both, a handle goes with its
+    /// end. A spline bends between the two; none for every other kind, whose shape its points hold together.
+    ///
+    /// # Cost
+    /// Two allocations of half of the points each.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::CubicEnds;
+    /// use pm_sketch::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
+    ///
+    /// let polygon = ControlPointSplineEntity { points: vec![1, 2, 3, 4, 5], degree: 3, closed: false, knots: None };
+    /// let halves = EntityGeometry::ControlPointSpline(polygon).halves();
+    /// assert_eq!(halves, Some([vec![1, 2, 3], vec![5, 4, 3]]));
+    /// let through = EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+    ///     points: vec![1, 2],
+    ///     ends: CubicEnds::Open([Some(8), Some(9)]),
+    ///     nodes: None,
+    /// });
+    /// assert_eq!(through.halves(), Some([vec![1, 8], vec![2, 9]]));
+    /// assert_eq!(EntityGeometry::Line(LineEntity { start: 1, end: 2 }).halves(), None);
+    /// ```
+    pub fn halves(&self) -> Option<[Vec<P>; 2]> {
+        self.ends()?;
+        let (along, handles) = match self {
+            EntityGeometry::InterpolatingSpline(s) => (&s.points, s.handles()),
+            EntityGeometry::ControlPointSpline(s) => (&s.points, [None, None]),
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => return None,
+        };
+        let half = along.len().div_ceil(2);
+        let [first, last] = handles.map(|handle| handle.into_iter().cloned());
+        Some([
+            along.iter().take(half).cloned().chain(first).collect(),
+            along.iter().rev().take(half).cloned().chain(last).collect(),
+        ])
     }
 
     /// The common end point of two lines or arcs: the start of `self` if `other` begins or ends there, otherwise

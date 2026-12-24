@@ -1212,11 +1212,14 @@ function bridgeContext(): ToolContext {
   };
 }
 
-/** Which of a line of the user, a line taken from the model, a circle and an arc a click with the tool means. */
-function preferredBy(tool: ToolInstance): readonly number[] {
+/**
+ * Which of `objects` a click with the tool means, by default a line of the user, a line taken from the model, a circle
+ * and an arc.
+ */
+function preferredBy(tool: ToolInstance, objects: readonly number[] = [LINE_1, 4, 6, 8]): readonly number[] {
   const entities = TEST_SKETCH.entities.map((entity) => (entity.name === 4 ? { ...entity, derivation: 90 } : entity));
-  const prefers = tool.prefers(lookupSketch({ ...TEST_SKETCH, entities }));
-  return [LINE_1, 4, 6, 8].filter((entity) => prefers?.(entity) === true);
+  const prefers = tool.prefers({ ...context(), lookup: lookupSketch({ ...TEST_SKETCH, entities }) });
+  return objects.filter((object) => prefers?.(object) === true);
 }
 
 describe('the tools that change a curve', () => {
@@ -1227,8 +1230,22 @@ describe('the tools that change a curve', () => {
     expect(preferredBy(extending)).toEqual([LINE_1, 8]);
     // Once the end is picked, the curve to extend to may be any.
     extending.handle(onLine(free(9, 0)), context());
-    expect(extending.prefers(TEST_LOOKUP)).toBeNull();
-    expect(instantiate(DIMENSION_TOOL).prefers(TEST_LOOKUP)).toBeNull();
+    expect(preferredBy(extending)).toEqual([LINE_1, 4, 6, 8]);
+    expect(instantiate(DIMENSION_TOOL).prefers(context())).toBeNull();
+  });
+
+  it('mean a point only where it says something to them, so that near it the curve is taken', () => {
+    // The ends of the line, the centre and the middle of the arc, and the origin.
+    const points = [1, 2, 9, 11, 50];
+    expect(preferredBy(instantiate(TRIM_TOOL), points)).toEqual([]);
+    // Split takes a point for the place, and inserting one means none beside one that is there.
+    expect(preferredBy(instantiate(SPLIT_TOOL), points)).toEqual(points);
+    expect(preferredBy(instantiate(INSERT_SPLINE_POINT_TOOL), points)).toEqual(points);
+    const extending = instantiate(EXTEND_TOOL);
+    expect(preferredBy(extending, points)).toEqual([1, 2]);
+    // The end that is picked, which the preview puts on the target.
+    extending.handle(onLine(free(9, 0)), context());
+    expect(preferredBy(extending, points)).toEqual([1]);
   });
 });
 

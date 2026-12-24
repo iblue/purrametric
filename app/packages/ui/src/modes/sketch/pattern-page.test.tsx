@@ -195,6 +195,27 @@ describe('the page of a new pattern', () => {
     expect(transport.requestsOf('editSketch')).toEqual([]);
   });
 
+  it('is made by Enter and dropped by Escape in a field, but not made with an entry that has no value', async () => {
+    const { transport, previews } = await newPage();
+    fireEvent.change(field('sketch.pattern.distance'), { target: { value: '0' } });
+    fireEvent.keyDown(field('sketch.pattern.distance'), { key: 'Enter' });
+    fireEvent.keyDown(field('pattern.count'), { key: 'Enter' });
+    fireEvent.change(field('sketch.pattern.distance'), { target: { value: '30' } });
+    fireEvent.change(field('pattern.count'), { target: { value: '3' } });
+    // A list opens with Enter.
+    fireEvent.keyDown(screen.getByRole('combobox', { name: t('pattern.spacingMode') }), { key: 'Enter' });
+    await waitFor(() => expect(previews().at(-1)).toMatchObject({ layout: { first: { count: 3 } } }));
+    expect(transport.requestsOf('editSketch')).toEqual([]);
+    fireEvent.keyDown(field('pattern.count'), { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByText(t('pattern.seedSection'))).toBeNull());
+    expect(transport.requestsOf('editSketch').map(({ ops }) => ops)).toEqual([[previews().at(-1)]]);
+    fireEvent.click(barCommand(t('token.CircularPattern')));
+    await screen.findByText(t('pattern.seedSection'));
+    fireEvent.keyDown(field('pattern.count'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText(t('pattern.seedSection'))).toBeNull());
+    expect(transport.requestsOf('editSketch')).toHaveLength(1);
+  });
+
   it('stays as it is when its tool is chosen again', async () => {
     await newPage();
     fireEvent.change(field('pattern.count'), { target: { value: '7' } });

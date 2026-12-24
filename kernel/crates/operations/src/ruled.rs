@@ -31,8 +31,8 @@ use pm_geometry::{
     Plane, SectionMap, Surface, SurfaceEval,
 };
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan2, classify, compare_exact, larger_tolerance,
-    part_bound,
+    Box2, Comparison, Extremum, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, larger_tolerance, part_bound, sqrt,
 };
 use pm_topology::{Facing, LaneRef};
 
@@ -44,40 +44,107 @@ const SIDE_PLACES: usize = 4;
 /// read: the middle of the ruled loft, inside the face.
 const MIDDLE_SHARE: f64 = 0.5;
 
+/// The largest lean of a ruled side from the normals of its face ([`lean`]) with which it is still taken as one along
+/// them, in mm: a side that leans further is not the surface its edge sweeps, and is not built.
+const LARGEST_LEAN_ALONG_NORMALS: f64 = 2.1e-3;
+
+/// The share of the way between two parameters of an edge to which the search for the line of the side nearest to a
+/// point between them goes ([`lean`]): a hundred-thousandth. Between images whose ends lie ten millimetres apart along
+/// the edge that leaves 10⁻⁴ mm across the lines, which as the leg of a right triangle beside a distance of
+/// [`LARGEST_LEAN_ALONG_NORMALS`] changes it by less than the linear resolution.
+const LINE_SHARE: f64 = 1e-5;
+
 /// The line from `from` to `to`, over [0, its length]; none where they coincide.
 pub(crate) fn line_between(from: Vec3, to: Vec3) -> Option<(Curve, f64)> {
     let along = (to - from).normalized()?;
     Some((Curve::Line(Line::new(from, along)), to.dist(from)))
 }
 
-/// An image of an edge that bounds its ruled side: the curve, the range of the image on it and whether the curve runs
-/// against the edge.
+/// An image of an edge that bounds its ruled side: the curve and the range of the image on it.
 #[derive(Clone, Copy)]
 pub(crate) struct SideImage<'c> {
     /// The curve of the image.
     pub(crate) curve: &'c Curve,
     /// The range of the image on the curve, ascending and not empty.
     pub(crate) range: (f64, f64),
-    /// Whether the curve runs against the edge.
-    pub(crate) reversed: bool,
+    /// Which point of the edge a point of the image is.
+    pub(crate) places: ImagePlaces<'c>,
 }
 
-impl SideImage<'_> {
+/// Where the points of an edge lie on an image of it.
+#[derive(Clone, Copy)]
+pub(crate) enum ImagePlaces<'c> {
+    /// The curve of the image keeps the parameter of the edge: the point of the edge at t is that of the curve at t, so
+    /// it runs the way the edge does. The image may run on beyond an end of the edge or end before it.
+    SameParameter,
+    /// The curve has a parameter of its own. The image is that of the whole edge.
+    Own {
+        /// Whether the curve runs against the edge.
+        reversed: bool,
+        /// Where the point of the edge at a parameter lies on the image.
+        at: &'c dyn Fn(f64) -> Vec3,
+    },
+}
+
+impl<'c> SideImage<'c> {
+    /// The image over `range` of a curve that keeps the parameter of the edge.
+    pub(crate) fn keeping(curve: &'c Curve, range: (f64, f64)) -> SideImage<'c> {
+        SideImage {
+            curve,
+            range,
+            places: ImagePlaces::SameParameter,
+        }
+    }
+
+    /// Where the point of the edge at the parameter `t` lies on the image, or, beyond the end of an image that keeps
+    /// the parameter, on its curve run on ([`SideImage::beyond`]).
+    fn of_edge(&self, t: f64) -> Vec3 {
+        match self.places {
+            ImagePlaces::SameParameter => self.beyond(t),
+            ImagePlaces::Own { at, .. } => at(t),
+        }
+    }
+
+    /// Whether the curve runs against the edge.
+    pub(crate) fn is_reversed(&self) -> bool {
+        match self.places {
+            ImagePlaces::SameParameter => false,
+            ImagePlaces::Own { reversed, .. } => reversed,
+        }
+    }
+
     /// The parameters of the curve at the share 0 and at the share 1 of the range, counted in the direction of the
     /// edge: the end of the image at the start of the edge first.
     fn ends(&self) -> (f64, f64) {
-        if self.reversed {
+        if self.is_reversed() {
             (self.range.1, self.range.0)
         } else {
             self.range
         }
     }
 
+    /// The parameter of the curve at the share `share` of the range ([`SideImage::ends`]).
+    fn parameter(&self, share: f64) -> f64 {
+        let (from, to) = self.ends();
+        from + share * (to - from)
+    }
+
     /// The point of the image at the share `share` of its range, counted in the direction of the edge: 0 at the end of
     /// the image at the start of the edge, 1 at the other.
     fn at(&self, share: f64) -> Vec3 {
-        let (from, to) = self.ends();
-        self.curve.eval(from + share * (to - from))
+        self.curve.eval(self.parameter(share))
+    }
+
+    /// The point of the curve at the parameter `t`, which may lie beyond the range of the image: where the curve ends
+    /// before it ([`CurveEval::domain`]), it runs straight on along its tangent there.
+    fn beyond(&self, t: f64) -> Vec3 {
+        let (from, to) = self.range;
+        let reach = Range::spanning(from, to).union(Range::point(t));
+        let held = self.curve.domain(reach.lo(), reach.hi()).range.map_or(t, |known| {
+            clamp_exact(t, known.lo(), known.hi(), "a parameter held to the domain of a curve")
+        });
+        let end = self.curve.derivatives(held, 1);
+        end.at(0) + end.at(1) * (t - held)
     }
 }
 
@@ -138,6 +205,52 @@ pub(crate) fn ruled_loft(images: &[SideImage<'_>; 2]) -> LoftSurface {
         })
         .collect();
     LoftSurface::new(sections, LoftBlend::new(&[0.0, 1.0])).straight_beyond(Range::new(0.0, 1.0))
+}
+
+/// How far the ruled loft `loft` of `images` ([`ruled_loft`]) of an edge over the parameters `along` leaves the surface
+/// that the edge sweeps on its way from the one image to the other: the largest distance of its points from the lines
+/// between the places of a point of the edge on both images ([`SideImage::of_edge`]). For images along the normal of
+/// the face these are the lines C(t) + s · n(t). Where an image runs on beyond an end of the edge or ends before it, or
+/// has another parameter than the edge, the lines of the loft lean against them, and on a side that is curved across
+/// its lines they run beside it, as a chord beside its arc. Measured at [`SIDE_PLACES`] parts of every span along and
+/// of the way across.
+///
+/// # Cost
+/// Nothing where both images keep the parameter of the edge and have one range; otherwise per place one evaluation of
+/// the loft and a search in one variable of a few evaluations of both images.
+fn lean(images: &[SideImage<'_>; 2], along: (f64, f64), loft: &LoftSurface) -> f64 {
+    let whole = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    let keep = images
+        .iter()
+        .all(|image| matches!(image.places, ImagePlaces::SameParameter));
+    let mut most: f64 = 0.0;
+    for span in loft.spans(whole).0.windows(2) {
+        for i in 0..=SIDE_PLACES {
+            let share = part_bound(span[0], span[1], SIDE_PLACES, i);
+            // The line of the loft joins the points of two parameters of the edge; the nearest line of the edge is that
+            // of a parameter between them. Which parameters they are an image tells only that keeps the parameter.
+            let (lo, hi) = if keep {
+                let [first, second] = [0, 1].map(|k| images[k].parameter(share));
+                match compare_parameters(first, second) {
+                    Comparison::Within => continue,
+                    Comparison::Less => (first, second),
+                    Comparison::Greater => (second, first),
+                }
+            } else {
+                along
+            };
+            for j in 1..SIDE_PLACES {
+                let point = loft.eval(share, part_bound(0.0, 1.0, SIDE_PLACES, j));
+                let nearness = |t: f64| {
+                    let beside = point.dist_to_segment(images[0].of_edge(t), images[1].of_edge(t));
+                    -beside * beside
+                };
+                let (_, nearest) = Extremum::maximize(nearness, lo, hi, (hi - lo) * LINE_SHARE);
+                most = larger_tolerance(most, sqrt(-nearest));
+            }
+        }
+    }
+    most
 }
 
 /// The curve in the parameter plane of the ruled loft ([`ruled_loft`]) of image `k` of `images`, in the parameter of
@@ -282,6 +395,9 @@ pub(crate) struct RuledSide {
 /// Why no side was found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SideMiss {
+    /// The side is curved and its images end apart from each other along the edge: the ruled loft leaves the surface
+    /// that the edge sweeps from the one image to the other by more than [`LARGEST_LEAN_ALONG_NORMALS`].
+    Leans,
     /// The closing line at this index lies farther than the tolerance from the ruling at its end: it does not close
     /// the side.
     Closing(usize),
@@ -301,12 +417,15 @@ pub(crate) enum SideMiss {
 /// The ranges of the images and of the closing curves are not empty.
 ///
 /// # Errors
-/// [`SideMiss::Closing`] with the first closing curve that is no line or lies farther than `tol` from the ruling of
-/// the loft at its end, where no special case holds; [`SideMiss::Facing`] where `facing` tells no side on the loft.
+/// Where no special case holds: [`SideMiss::Closing`] with the first closing curve that is no line or lies farther than
+/// `tol` from the ruling of the loft at its end; [`SideMiss::Leans`] where the loft leaves the surface that the edge
+/// sweeps from the one image to the other by more than [`LARGEST_LEAN_ALONG_NORMALS`]; [`SideMiss::Facing`] where
+/// `facing` tells no side on the loft.
 ///
 /// # Cost
 /// The loft; per special case the curves on it and [`SIDE_PLACES`]² evaluations of the loft and projections onto the
-/// analytic surface. No fit of a surface; on the loft no projection and no fit of a curve.
+/// analytic surface. No fit of a surface; on the loft no projection and no fit of a curve, and the measure of how far
+/// it leans ([`lean`]).
 pub(crate) fn ruled_side(
     lane: LaneRef<'_>,
     along: (f64, f64),
@@ -335,6 +454,15 @@ pub(crate) fn ruled_side(
         };
         deviation = larger_tolerance(deviation, off);
         across.push(pcurve);
+    }
+    // Within the resolution of the bound the side is as far off as it may be.
+    match compare_with_tolerance(
+        lean(images, along, &loft),
+        LARGEST_LEAN_ALONG_NORMALS,
+        LINEAR_RESOLUTION,
+    ) {
+        Comparison::Less | Comparison::Within => {}
+        Comparison::Greater => return Err(SideMiss::Leans),
     }
     let surface = lane.face().world().shared_surface(Surface::Loft(Arc::new(loft)));
     let facing = facing(&surface, Vec2::new(MIDDLE_SHARE, MIDDLE_SHARE)).ok_or(SideMiss::Facing)?;
@@ -453,7 +581,7 @@ fn special_side(
 
 #[cfg(test)]
 mod tests {
-    use pm_geometry::Circle;
+    use pm_geometry::{Circle, DomainLimit, Ellipse, KnotVector, NurbsCurve};
     use pm_topology::World;
 
     use super::*;
@@ -467,22 +595,23 @@ mod tests {
         )
     }
 
+    /// The image on the ground of the edge of [`upright`], which runs against it.
+    fn on_the_ground(against: &Curve) -> SideImage<'_> {
+        SideImage {
+            curve: against,
+            range: (0.0, 10.0),
+            places: ImagePlaces::Own {
+                reversed: true,
+                at: &|t| Vec3::X * t,
+            },
+        }
+    }
+
     #[test]
     fn the_ruled_loft_joins_the_points_of_equal_share_of_its_images_in_the_direction_of_the_edge() {
         // Its lines stand upright, as the rulings C(t) + s · n(t) of the moved edge do.
         let (against, along) = upright();
-        let images = [
-            SideImage {
-                curve: &against,
-                range: (0.0, 10.0),
-                reversed: true,
-            },
-            SideImage {
-                curve: &along,
-                range: (0.0, 10.0),
-                reversed: false,
-            },
-        ];
+        let images = [on_the_ground(&against), SideImage::keeping(&along, (0.0, 10.0))];
         let loft = ruled_loft(&images);
         for (share, across) in [(0.0, 0.0), (0.3, 0.5), (1.0, 1.0)] {
             let expected = Vec3::new(10.0 * share, 0.0, 2.0 * across);
@@ -512,16 +641,8 @@ mod tests {
         ));
         let quarter = std::f64::consts::FRAC_PI_2;
         let images = [
-            SideImage {
-                curve: &arc,
-                range: (0.0, quarter),
-                reversed: false,
-            },
-            SideImage {
-                curve: &chord,
-                range: (0.0, 2.0 * std::f64::consts::SQRT_2),
-                reversed: false,
-            },
+            SideImage::keeping(&arc, (0.0, quarter)),
+            SideImage::keeping(&chord, (0.0, 2.0 * std::f64::consts::SQRT_2)),
         ];
         let loft = ruled_loft(&images);
         assert!(loft.eval(0.5, 0.0).dist(arc.eval(quarter / 2.0)) < 1e-12);
@@ -545,24 +666,110 @@ mod tests {
         }
     }
 
+    /// How far the ruled loft between `first` over [0, 1] and `second` over `range` leans ([`lean`]).
+    fn lean_of(first: &Curve, second: &Curve, range: (f64, f64)) -> f64 {
+        let images = [SideImage::keeping(first, (0.0, 1.0)), SideImage::keeping(second, range)];
+        lean(&images, (0.0, 1.0), &ruled_loft(&images))
+    }
+
+    #[test]
+    fn a_side_leans_by_the_sagitta_of_the_arc_by_which_its_image_is_longer_or_shorter() {
+        // An arc of radius 20 over the angles [0, 1] and its image 3 above it. The lines of equal angle stand upright
+        // on the arc, on its cylinder. Where the image ends at the angle 1 + δ, the last line of the loft joins the
+        // angles 1 and 1 + δ: seen from above the chord of the arc between them. Its middle lies 20 · (1 − cos(δ/2))
+        // inside the cylinder.
+        let [low, high] = [0.0, 3.0].map(|height| {
+            let frame = Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Z, Vec3::X).expect("not parallel");
+            Curve::Circle(Circle::new(frame, 20.0))
+        });
+        for more in [0.15, -0.15, 0.02] {
+            let expected = 20.0 * (1.0 - pm_numerics::cos(more / 2.0));
+            let found = lean_of(&low, &high, (0.0, 1.0 + more));
+            assert!(
+                (found - expected).abs() < 1e-7,
+                "{found} instead of {expected} by {more}"
+            );
+        }
+        // At both ends the larger one counts, and an image over the range of the edge does not lean.
+        let both = lean_of(&low, &high, (-0.1, 1.15));
+        assert!((both - 20.0 * (1.0 - pm_numerics::cos(0.075))).abs() < 1e-7, "{both}");
+        assert!(lean_of(&low, &high, (0.0, 1.0)) < 1e-12);
+    }
+
+    #[test]
+    fn a_side_whose_lines_lean_within_its_plane_stays_on_it() {
+        // An edge along x and its image above it, which ends 2 behind the end of the edge: the lines of the loft lean,
+        // but the upright lines fill the same plane.
+        let [low, high] = [0.0, 2.0].map(|height| Curve::Line(Line::new(Vec3::Z * height, Vec3::X)));
+        assert!(lean_of(&low, &high, (0.0, 3.0)) < 1e-4);
+    }
+
+    #[test]
+    fn a_side_leans_from_the_lines_to_where_the_points_of_the_edge_lie_on_an_image_of_another_parameter() {
+        // The end of a round of radius 10 about z, cut off askew: its points (10 cos t, 10 sin t, cos t / 10) go level
+        // to the axis, each to its own height cos t / 10. The portion of the axis from 1/10 down to 0 has its length as
+        // its parameter, so the loft joins the angle σ · π/2 with the height (1 − σ) / 10. The distances of its points
+        // at the quarters from the level lines, the largest of them at half the way along and three quarters across:
+        // 0.0155268, about three quarters of (cos 45° − 1/2) / 10. The same with the portion run the other way.
+        let height = 0.1;
+        let across = Vec3::new(10.0, 0.0, height);
+        let frame = Frame::new(Vec3::ZERO, across.cross(Vec3::Y), across).expect("not parallel");
+        let section = Curve::Ellipse(Ellipse::new(frame, across.length(), 10.0));
+        let quarter = std::f64::consts::FRAC_PI_2;
+        assert!(section.eval(quarter).dist(Vec3::new(0.0, 10.0, 0.0)) < 1e-12);
+        let at_axis = |t: f64| Vec3::new(0.0, 0.0, height * pm_numerics::cos(t));
+        for (from, along, reversed) in [(height, -Vec3::Z, false), (0.0, Vec3::Z, true)] {
+            let axis = Curve::Line(Line::new(Vec3::Z * from, along));
+            let images = [
+                SideImage::keeping(&section, (0.0, quarter)),
+                SideImage {
+                    curve: &axis,
+                    range: (0.0, height),
+                    places: ImagePlaces::Own { reversed, at: &at_axis },
+                },
+            ];
+            let found = lean(&images, (0.0, quarter), &ruled_loft(&images));
+            assert!((found - 0.015_526_8).abs() < 1e-7, "{found}, reversed: {reversed}");
+        }
+    }
+
+    #[test]
+    fn a_side_leans_against_the_tangent_where_an_image_ends() {
+        // The parabola (t, t², 0) as a NURBS curve that ends at 0 and 1, and its image 1 above it, which goes on to 2.
+        // Beyond t = 1 the lower curve runs straight on, so the line at t ends below in (t, 2 t − 1, 0) and above in
+        // (t, t², 1).
+        let parabola = |end: f64, height: f64| {
+            let points = [(0.0, 0.0), (end / 2.0, 0.0), (end, end * end)].map(|(x, y)| Vec3::new(x, y, height));
+            let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, end, end, end], false).expect("one span");
+            let curve = NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("a parabola");
+            Curve::Nurbs(Arc::new(curve.bounded([DomainLimit::EndOfData; 2])))
+        };
+        let (low, high) = (parabola(1.0, 0.0), parabola(2.0, 1.0));
+        let image = SideImage::keeping(&low, (0.0, 1.0));
+        assert!(
+            image.beyond(0.5).dist(Vec3::new(0.5, 0.25, 0.0)) < 1e-12,
+            "on the curve"
+        );
+        assert!(
+            image.beyond(1.5).dist(Vec3::new(1.5, 2.0, 0.0)) < 1e-12,
+            "on its tangent at 1"
+        );
+        assert!(
+            image.beyond(-0.5).dist(Vec3::new(-0.5, 0.0, 0.0)) < 1e-12,
+            "on its tangent at 0"
+        );
+        // The last line of the loft joins (1, 1, 0) and (2, 4, 1), its middle is (1.5, 2.5, 0.5). The line at t passes
+        // the height 0.5 at (t, (2 t − 1 + t²) / 2, 0.5); the nearest one is that at t = 1.62509, 0.13498048 away.
+        let found = lean_of(&low, &high, (0.0, 2.0));
+        assert!((found - 0.134_980_48).abs() < 1e-7, "{found}");
+    }
+
     #[test]
     fn the_curves_of_the_images_and_of_the_closing_lines_on_the_ruled_loft_are_its_parameter_lines() {
         // The general case against the curves themselves: every point of each curve is the point of the loft at its
         // place in the parameter plane, the images exactly, the closing lines within the distance of their ends.
         let (against, along) = upright();
-        let longer = SideImage {
-            curve: &along,
-            range: (-1.0, 12.0),
-            reversed: false,
-        };
-        let images = [
-            SideImage {
-                curve: &against,
-                range: (0.0, 10.0),
-                reversed: true,
-            },
-            longer,
-        ];
+        let images = [on_the_ground(&against), SideImage::keeping(&along, (-1.0, 12.0))];
         let loft = ruled_loft(&images);
         for (k, image) in images.iter().enumerate() {
             let pcurve = image_on_loft(&images, k);
@@ -640,19 +847,12 @@ mod tests {
             .expect("the edge y = 0");
         let edge = lane.edge();
         let along = (edge.t0(), edge.t1());
+        assert!(edge.curve().eval(along.0).x < 5.0, "the edge runs towards x");
         let reach = 14.0 - pm_numerics::sqrt(16.0 - 1.21);
         let lower = Curve::Line(Line::new(Vec3::new(0.0, 0.0, -1.1), Vec3::X));
         let images = [
-            SideImage {
-                curve: edge.curve(),
-                range: along,
-                reversed: edge.curve().eval(along.0).x > 5.0,
-            },
-            SideImage {
-                curve: &lower,
-                range: (0.0, reach),
-                reversed: false,
-            },
+            SideImage::keeping(edge.curve(), along),
+            SideImage::keeping(&lower, (0.0, reach)),
         ];
         let tol = 1e-9;
         let Some(Surface::Plane(plane)) = special_surface(lane, along, &images, tol) else {
@@ -688,11 +888,7 @@ mod tests {
         ));
         let apart = [
             images[0],
-            SideImage {
-                curve: &twisted,
-                range: (0.0, Vec3::new(10.0, -2.0, 0.0).length()),
-                reversed: false,
-            },
+            SideImage::keeping(&twisted, (0.0, Vec3::new(10.0, -2.0, 0.0).length())),
         ];
         assert!(special_surface(lane, along, &apart, tol).is_none());
     }

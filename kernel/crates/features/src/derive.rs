@@ -60,10 +60,11 @@
 //! ([`wholes::wholes`], [`pm_sketch::Derived::wholes`]).
 //!
 //! **Silhouette**: the outline of a curved face seen along the normal of the sketch, where the face turns away from
-//! the eye. Of a cylinder, the generators where its normal is perpendicular to the normal of the sketch, as far as the
-//! face reaches (two lines, or one, of a part of a cylinder), keyed `Side` by the face; of a cylinder whose axis runs
-//! along the normal, its circle (or the arc the face covers). A plane has no outline of its own (its edges are its
-//! outline, which `Convert` takes). The silhouettes of the other surfaces are not supported.
+//! the eye. Of a cylinder, the generators where its normal is perpendicular to the normal of the sketch, each from the
+//! first place where the face lies on it to the last, across a gap between them, e.g. a notch (two lines, or one, of a
+//! part of a cylinder), keyed `Side` by the face; of a cylinder whose axis runs along the normal, its circle (or the
+//! arc the face covers). A plane has no outline of its own (its edges are its outline, which `Convert` takes). The
+//! silhouettes of the other surfaces are not supported.
 
 mod wholes;
 
@@ -76,8 +77,8 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CUT_TOLERANCE, FlatImage, FlatPiece, Flattened, Flattening, Turns};
 use pm_geometry::{
-    Circle, Curve, CurveEval, FIT_SAMPLES_PER_SPAN, Frame, Line, Nurbs, NurbsCurve, PCurve, PCurveEval, Plane, Surface,
-    SurfaceEval, representative_from,
+    Circle, Curve, CurveEval, FIT_SAMPLES_PER_SPAN, Frame, Line, Line2, Nurbs, NurbsCurve, PCurve, PCurveEval, Plane,
+    Surface, SurfaceEval, representative_from,
 };
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{
@@ -934,7 +935,8 @@ impl State {
     /// surface whose image cannot be fitted (the image of any other curve is an entity, a fixed curve where it is no
     /// line or conic; an offset refuses a fixed curve with `NotOffsettable`),
     /// [`ParameterError::PierceFailed`] (`Intersection`) for the first curve whose crossings with the plane cannot be
-    /// found, [`ParameterError::SilhouetteUnsupported`] for a face whose surface has no supported silhouette. In a
+    /// found, [`ParameterError::SilhouetteUnsupported`] for a face whose surface has no supported silhouette and
+    /// [`ParameterError::SectionFailed`] where that or a cut with the plane cannot be found. In a
     /// spatial sketch: [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted, and
     /// [`FeatureError::Sketch`] with [`SketchError::PlanarOnly`] for every kind but `Convert`.
     ///
@@ -1159,10 +1161,12 @@ impl State {
     /// and the middle of one seen along the axis `Center` and `Mid` the same way.
     ///
     /// # Errors
-    /// [`ParameterError::SilhouetteUnsupported`] for a face whose surface has no supported silhouette.
+    /// [`ParameterError::SilhouetteUnsupported`] for a face whose surface has no supported silhouette;
+    /// [`ParameterError::SectionFailed`] where the places at which a generator meets the boundary of the face cannot be
+    /// found.
     ///
     /// # Cost
-    /// O(1) per face, and a box of it.
+    /// Per face a box of it, and per generator its crossings with the edges of the face.
     fn silhouettes(&self, hits: &[Located], frame: &Frame) -> Result<Vec<Source>, ParameterError> {
         let mut sources = Vec::new();
         for &hit in hits {
@@ -1245,7 +1249,19 @@ impl State {
             });
             let ranked = generators.len() > 1;
             for (rank, u) in (FIRST_NUMBER..).zip(generators) {
-                let (a, b) = (at(u, v0), at(u, v1));
+                let along = Curve::Line(Line::new(at(u, 0.0), axis.z()));
+                let on_surface = PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0)));
+                let on_face = face
+                    .stretches(&along, &on_surface, v0, v1, LINEAR_RESOLUTION)
+                    .map_err(|e| ParameterError::SectionFailed {
+                        face: name.clone(),
+                        near: e.near(),
+                    })?;
+                // One line across the gaps between them.
+                let (Some(first), Some(last)) = (on_face.first(), on_face.last()) else {
+                    continue;
+                };
+                let (a, b) = (at(u, first.t0), at(u, last.t1));
                 // One as short as a point is no outline.
                 let seen = |p: Vec3| frame.local(p).xy();
                 if let (false, Some((line, length))) =

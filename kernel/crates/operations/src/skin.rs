@@ -110,6 +110,12 @@ pub enum SkinError {
     /// The step face at the smooth edge between faces that move by different distances does not close: no ruled
     /// surface holds its images, its images end at one point, or a corner of it is no edge of exactly two faces.
     Steps(EdgeId),
+    /// The face between the two images of the edge, at a step or on the rim of a thickened sheet, is curved and would
+    /// lean out of the surface the edge sweeps from the one image to the other by more than a ruled side may: one image
+    /// runs on beyond an end of the edge or ends before it, as where a sharp edge ends at the rim, and the lines of a
+    /// ruled side end there in the straight line between the ends of the images. The solid exists; its side ends there
+    /// in a curve, which no side built here does.
+    SideLeans(EdgeId),
     /// The two faces of the new solid, which share no edge and no vertex, cut each other: the image of a solid would
     /// run through itself, e.g. where a hole near a wall grows into the offset of the wall. For a solid read by its
     /// pieces also: the first face, where it goes on behind what stands on it, is cut by the second, which did not cut
@@ -4425,11 +4431,7 @@ fn step_side(
     };
     let (on_a, on_b) = (plan_of(a), plan_of(b));
     let range = (edge.t0(), edge.t1());
-    let images = [on_a, on_b].map(|plan| SideImage {
-        curve: &plan.curve,
-        range,
-        reversed: plan.reversed,
-    });
+    let images = [on_a, on_b].map(|plan| SideImage::keeping(&plan.curve, range));
     special_surface(
         a,
         range,
@@ -4982,7 +4984,8 @@ fn opposite(direction: Direction) -> Direction {
 /// lane of the image in its face, and the face lies left of its lanes, which tells its facing.
 ///
 /// # Errors
-/// [`SkinError::Steps`] where no ruled side holds the images and the corners.
+/// [`SkinError::Steps`] where no ruled side holds the images and the corners; [`SkinError::SideLeans`] where the ruled
+/// side leans.
 ///
 /// # Cost
 /// That of [`ruled_side`].
@@ -5093,18 +5096,13 @@ fn step_plan(
         }
     };
     let images = [
-        SideImage {
-            curve: curve_a,
-            range: range_a,
-            reversed: on_a.1.reversed,
-        },
-        SideImage {
-            curve: &on_b.1.curve,
-            range: on_b.2,
-            reversed: on_b.1.reversed,
-        },
+        SideImage::keeping(curve_a, range_a),
+        SideImage::keeping(&on_b.1.curve, on_b.2),
     ];
-    let side = ruled_side(a, along, &images, &closing, tol, facing).map_err(|_: SideMiss| failed)?;
+    let side = ruled_side(a, along, &images, &closing, tol, facing).map_err(|miss| match miss {
+        SideMiss::Leans => SkinError::SideLeans(edge.id()),
+        SideMiss::Closing(_) | SideMiss::Facing => failed,
+    })?;
     let mut pcurves = side.images.into_iter();
     let (pcurve_a, pcurve_b) = (pcurves.next().ok_or(failed)?, pcurves.next().ok_or(failed)?);
     let loops = if ring {

@@ -11,12 +11,12 @@ use pm_geometric_algorithms::{
     UncertainRegion, Verify,
 };
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Law,
-    Line, Line2, NormalSide, NurbsCurve, OffsetSurface, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve,
-    SurfaceEval, SweepSurface, Torus, Twist,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame,
+    KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsSurface, OffsetSurface, PCurve, PCurveEval, Plane,
+    Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, cos, part_bound, sin, sqrt};
+use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan, cos, part_bound, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LanePos, LaneSpec, LoopSpec, VertexId, World,
@@ -992,6 +992,112 @@ fn cylinder_at_angle(phi: f64, radius: f64) -> Surface {
     Surface::Cylinder(Cylinder::new(frame, radius))
 }
 
+/// The strip of straight lines that leave the y axis from y = 0 to y = 1 at right angles, each up to x = 1, where they
+/// stand at the heights of the Bézier curve with the control values `heights` over y: u along the lines, v along y. At
+/// the axis it turns up from the ground by the angle whose tangent is the height.
+fn strip_that_rises_by(heights: [f64; 3]) -> Surface {
+    let knots = |degree: usize| {
+        let ends = [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat();
+        Arc::new(KnotVector::new(degree, ends, false).expect("knots"))
+    };
+    let points = [0.0, 1.0]
+        .into_iter()
+        .flat_map(|x| (0..3).map(move |k| Vec3::new(x, k as f64 / 2.0, x * heights[k])))
+        .collect();
+    let strip = NurbsSurface::new(knots(1), knots(2), points, Vec::new()).expect("regular");
+    Surface::Nurbs(Arc::new(strip))
+}
+
+#[test]
+fn the_faces_of_an_edge_turn_least_between_its_places_at_an_end_or_everywhere_alike() {
+    let mut world = World::new();
+    // The height (1 − y)² − 0.4 y (1 − y) + 0.6 y² is least at y = 0.6, between two of eight places, with 0.28.
+    let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([1.0, -0.2, 0.6]), 1.0);
+    for samples in [2, 8, 11] {
+        let (t, angle) = world.edge(edge).least_turn(samples);
+        assert!(
+            (t - 0.6).abs() < 1e-6 && (angle - atan(0.28)).abs() < 1e-10,
+            "{t}, {angle}"
+        );
+    }
+    // Heights that only grow along the edge, or only fall.
+    let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([0.2, 0.4, 0.9]), 1.0);
+    let (t, angle) = world.edge(edge).least_turn(8);
+    assert!(t == 0.0 && (angle - atan(0.2)).abs() < 1e-12, "{t}, {angle}");
+    let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([0.9, 0.4, 0.2]), 1.0);
+    let (t, angle) = world.edge(edge).least_turn(8);
+    assert!(t == 1.0 && (angle - atan(0.2)).abs() < 1e-12, "{t}, {angle}");
+    // The edges of a box and the rims of a cylinder: at the first place, as everywhere.
+    for body in [unit(&mut world), cylinder(&mut world)] {
+        for edge in world.body(body).edges() {
+            let (t, angle) = edge.least_turn(8);
+            assert!(t == edge.t0() && (angle - FRAC_PI_2).abs() < 1e-12, "{t}, {angle}");
+        }
+    }
+}
+
+/// The rim of a rod of radius 1 about the z axis under a plane through the origin that falls along x by the angle
+/// `phi`: an ellipse without a vertex, lowest at its parameter 0, whose range begins at `from`. The wall and the cut
+/// are a sheet that is open at the foot of the rod.
+fn rim_of_a_falling_cut(world: &mut World, phi: f64, from: f64) -> EdgeId {
+    const FOOT: f64 = -3.0;
+    let normal = Vec3::new(sin(phi), 0.0, cos(phi));
+    let down = Vec3::new(cos(phi), 0.0, -sin(phi));
+    let cut = Frame::new(Vec3::ZERO, normal, down).expect("perpendicular");
+    let upright = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+    let body = world.add_body(BodyKind::Sheet, name(13));
+    let shell = world.add_shell(body);
+    let mut ring = |curve: Curve, t0: f64| world.add_edge(curve, t0, t0 + TAU, None, None, None, None);
+    let rim = ring(Curve::Ellipse(Ellipse::new(cut, 1.0 / cos(phi), 1.0)), from);
+    let foot = ring(Curve::Circle(Circle::new(upright(FOOT), 1.0)), 0.0);
+    let single = |edge, direction, pcurve| LoopSpec {
+        lanes: vec![LaneSpec {
+            edge,
+            direction,
+            pcurve,
+        }],
+    };
+    let around = PCurve::Line2(Line2::new(Vec2::new(0.0, FOOT), Vec2::new(1.0, 0.0)));
+    let falling = PCurve::Sinusoid2(Sinusoid2::new(Vec2::ZERO, 1.0, -sin(phi) / cos(phi), 0.0));
+    world.add_face(
+        shell,
+        Surface::Cylinder(Cylinder::new(upright(0.0), 1.0)),
+        Facing::Outward,
+        name(131),
+        None,
+        vec![
+            single(foot, Direction::Along, around),
+            single(rim, Direction::Against, falling),
+        ],
+    );
+    let plane = Plane::new(cut);
+    let e = world.edge(rim);
+    let on_the_cut = e.curve().on_plane(&plane, e.t0(), e.t1()).0;
+    world.add_face(
+        shell,
+        Surface::Plane(plane),
+        Facing::Outward,
+        name(132),
+        None,
+        vec![single(rim, Direction::Along, on_the_cut)],
+    );
+    rim
+}
+
+#[test]
+fn the_faces_of_a_ring_turn_least_where_it_closes_or_just_beside() {
+    let phi = 0.6;
+    // The normals (cos t, sin t, 0) of the wall and (sin φ, 0, cos φ) of the cut are nearest at t = 0.
+    for from in [0.0, 0.3, -0.3] {
+        let mut world = World::new();
+        let rim = rim_of_a_falling_cut(&mut world, phi, from);
+        let (t, angle) = world.edge(rim).least_turn(8);
+        assert!((sin(t / 2.0)).abs() < 1e-6, "from {from}: at {t}");
+        assert!((angle - (FRAC_PI_2 - phi)).abs() < 1e-10, "from {from}: {angle}");
+        assert!((from..=from + TAU).contains(&t), "from {from}: {t} lies in the range");
+    }
+}
+
 /// The tangent of the curve of `edge` at `v`, away from `v`, normalized.
 fn curve_tangent(world: &World, edge: EdgeId, v: VertexId) -> Vec3 {
     world.edge(edge).leaving(v).1.normalized().expect("a tangent")
@@ -1619,6 +1725,34 @@ fn a_point_projects_onto_an_edge_within_its_range() {
         (t - 1.0).abs() < 1e-12 && (distance * distance - 2.0).abs() < 1e-12,
         "beyond its end the nearest point is the end: {t}, {distance}"
     );
+}
+
+#[test]
+fn a_curve_lies_on_a_face_in_stretches() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let Surface::Plane(plane) = world.face(top).surface().clone() else {
+        panic!("a planar face");
+    };
+    let on_top = |origin: Vec3, direction: Vec3| -> Vec<(f64, f64, bool)> {
+        let line = Curve::Line(Line::new(origin, direction.normalized().expect("not zero")));
+        let (pcurve, _) = line.on_plane(&plane, 0.0, 3.0);
+        let found = world.face(top).stretches(&line, &pcurve, 0.0, 3.0, LINEAR_RESOLUTION);
+        let found = found.expect("lines").into_iter();
+        found.map(|s| (s.t0, s.t1, s.is_along_boundary)).collect()
+    };
+    let is_from_1_to_2 = |found: &[(f64, f64, bool)], boundary: bool| match found {
+        &[(t0, t1, along)] => (t0 - 1.0).abs() < 1e-12 && (t1 - 2.0).abs() < 1e-12 && along == boundary,
+        _ => false,
+    };
+    let through = on_top(Vec3::new(-1.0, 0.5, 1.0), Vec3::X);
+    assert!(is_from_1_to_2(&through, false), "through the middle: {through:?}");
+    let along = on_top(Vec3::new(-1.0, 0.0, 1.0), Vec3::X);
+    assert!(is_from_1_to_2(&along, true), "along an edge: {along:?}");
+    assert_eq!(on_top(Vec3::new(-1.0, 2.0, 1.0), Vec3::X), vec![], "beside the face");
+    let touching = on_top(Vec3::new(-1.0, 1.0, 1.0), Vec3::new(1.0, -1.0, 0.0));
+    assert_eq!(touching, vec![], "a corner touched is no stretch");
 }
 
 #[test]

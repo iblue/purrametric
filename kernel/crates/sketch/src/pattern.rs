@@ -17,7 +17,7 @@
 //! | circular, full turn | S turned about the centre by (i − 1) · 2π / n |
 //!
 //! **An instance follows; it costs nothing until something holds it.** A point of an instance that only instances use
-//! has no unknown: it is placed from the solved seed and step ([`Sketch::place_instances`]). One that something else
+//! has no unknown: it is placed from the solved seed and step ([`Sketch::place_images`]). One that something else
 //! names (a relation or a dimension, an entity of the user on it, a drag) enters the system of equations with its own
 //! unknowns, held at the motion of its original, so that it moves the seed and the step ([`Sketch::follower_points`]).
 //!
@@ -537,6 +537,20 @@ impl Sketch {
     /// # Cost
     /// O(constraints) per step.
     pub(crate) fn lay_out_steps(&mut self, before: &Sketch) {
+        for (point, place) in self.steps_laid_out(before) {
+            if !self.is_held(point) {
+                self.set_position(point, place);
+            }
+        }
+    }
+
+    /// The ends of the steps, and the middles of the arcs among them, that [`Sketch::lay_out_steps`] puts elsewhere,
+    /// with where they go; held ones are among them.
+    ///
+    /// # Cost
+    /// O(constraints) per step.
+    pub(crate) fn steps_laid_out(&self, before: &Sketch) -> Vec<(SketchPointId, Vec3)> {
+        let mut laid = Vec::new();
         let steps: BTreeSet<EntityId> = self
             .patterns()
             .flat_map(|(_, pattern)| pattern.layout.steps().copied())
@@ -593,12 +607,9 @@ impl Sketch {
                 }
                 _ => continue,
             };
-            for (point, place) in places {
-                if !self.is_held(point) {
-                    self.set_position(point, place.with_z(0.0));
-                }
-            }
+            laid.extend(places.into_iter().map(|(point, place)| (point, place.with_z(0.0))));
         }
+        laid
     }
 
     /// Every instance of a pattern within its number, the seed first, with where the anchor lies in it: the start of
@@ -651,7 +662,18 @@ impl Sketch {
     }
 
     /// The motion from the seed of a pattern to the instance `steps` away, by the points it follows from.
-    fn instance_motion(&self, pattern: &SketchPattern, steps: Steps) -> InstanceMotion<SketchPointId> {
+    ///
+    /// # Parameters
+    /// - `signs`: the sketch before the change that is made, whose positions say in which sense the arc of a step runs,
+    ///   as they do for every sign of a solve ([`crate::system`]); points it does not have are taken as they stand
+    ///   here. In a change the points of the step may be moved one after the other, and the sense they have between is
+    ///   none of the step. This sketch itself where nothing changes.
+    pub(crate) fn instance_motion(
+        &self,
+        pattern: &SketchPattern,
+        steps: Steps,
+        signs: &Sketch,
+    ) -> InstanceMotion<SketchPointId> {
         let shift = |d: &LinearDirection<EntityId>, steps: u32| {
             let line = self.entity(d.step).geometry.line();
             StepShift {
@@ -671,7 +693,7 @@ impl Sketch {
                 ..
             } => {
                 let arc = self.entity(turn.step).geometry.arc();
-                let at = |p: SketchPointId| self.point(p).position.xy();
+                let at = |p: SketchPointId| signs.try_point(p).unwrap_or(self.point(p)).position.xy();
                 InstanceMotion::Turn {
                     center: arc.center,
                     start: arc.start,
@@ -699,14 +721,21 @@ impl Sketch {
     }
 
     /// The motion that holds a point of an instance at its original; none for every other point.
-    pub(crate) fn motion_of_instance(&self, point: SketchPointId) -> Option<InstanceMotion<SketchPointId>> {
+    ///
+    /// # Parameters
+    /// - `signs`: where the sense of a step is taken from ([`Sketch::instance_motion`]).
+    pub(crate) fn motion_of_instance(
+        &self,
+        point: SketchPointId,
+        signs: &Sketch,
+    ) -> Option<InstanceMotion<SketchPointId>> {
         let instance = self.point(point).instance?;
-        Some(self.instance_motion(self.pattern(instance.pattern), instance.steps))
+        Some(self.instance_motion(self.pattern(instance.pattern), instance.steps, signs))
     }
 
     /// Where the place `at` of the seed lies in the instance `steps` away, the step taken as it stands.
     fn place_in(&self, pattern: PatternId, at: Vec2, steps: Steps) -> Vec3 {
-        self.instance_motion(self.pattern(pattern), steps)
+        self.instance_motion(self.pattern(pattern), steps, self)
             .motion(|p| self.point(p).position.xy())
             .apply(at)
             .with_z(0.0)
@@ -757,25 +786,5 @@ impl Sketch {
             }
         }
         followers
-    }
-
-    /// Puts every point of `points`, all of instances, where its original lies in its instance, one after the other:
-    /// the originals and the steps are taken as they stand then, so what one follows from comes before it.
-    ///
-    /// # Cost
-    /// O(points), with a motion for each.
-    pub(crate) fn place_instances(&mut self, points: impl IntoIterator<Item = SketchPointId>) {
-        for id in points {
-            let instance = self.point(id).instance.expect("a point of an instance");
-            let at = self.point(instance.of).position.xy();
-            let place = self.place_in(instance.pattern, at, instance.steps);
-            if !equal_exact(
-                &self.point(id).position,
-                &place,
-                "a position against the place just computed for it: only a changed one is written",
-            ) {
-                self.set_position(id, place);
-            }
-        }
     }
 }

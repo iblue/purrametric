@@ -1,0 +1,13 @@
+description = "A chamfer of 6 and 3 around the rim between the flat base and the ball R = 20 of a dome. The Faces turn alike everywhere, but one is curved: its contact lies at the straight distance 3 from the Edge on the ball, not on the plane that touches it at the Edge."
+# The section turned around the axis (Pappus) takes 805.3973, and so does the kernel.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 6432.832131162325
+area = 2140.178660548362
+centroid = [0.0000000000000002561852997035243, 0.0000000000000007650751205819925, 12.668748122950436]

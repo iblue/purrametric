@@ -113,6 +113,15 @@ describe('MIRROR_TOOL', () => {
     }
   });
 
+  it('means what it picks: lines once the line is asked for, before every curve', () => {
+    const tool = instantiate(MIRROR_TOOL);
+    const context = { ...selected(LINE_2), lookup: MODEL_LOOKUP };
+    const names = [LINE_1, CIRCLE, MODEL.line, MODEL.circle, MODEL.face, 1];
+    expect(names.filter((name) => tool.prefers(context)?.(name))).toEqual([LINE_1, MODEL.line]);
+    const sources = { ...context, mirrorPicks: 'sources' } as const;
+    expect(names.filter((name) => tool.prefers(sources)?.(name))).toEqual([LINE_1, CIRCLE, MODEL.line, MODEL.circle]);
+  });
+
   it('adds the entities clicked to the selection until enter goes on to the line', () => {
     const tool = instantiate(MIRROR_TOOL);
     expect(tool.handle(on('down', curve(LINE_2)), selected())).toEqual([

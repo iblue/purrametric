@@ -579,7 +579,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           ? snapInSpace(pointer.screen, index, toSketch, of.anchor(), model, options, spaceOptionsOf(open))
           : snap(pointer.screen, index, toSketch, of.anchor(), model, options),
       position: toSketch(pointer.screen),
-      hit: hitTest(pointer.screen, index, toSketch, model, of.prefers(lookupOf(open))),
+      hit: hitTest(pointer.screen, index, toSketch, model, of.prefers(context(open, settings))),
       instance: nearest(index.markers, pointer.screen, KNOB_HIT_PX)?.index ?? null,
       screen: pointer.screen,
       toggle: pointer.toggle,

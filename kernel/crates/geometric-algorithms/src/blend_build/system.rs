@@ -116,10 +116,10 @@ pub(super) struct Offsets {
 /// Invariant: the four values are those of one course at one u. Established by [`Build::section_plane`].
 #[derive(Clone, Copy)]
 pub(super) struct SectionPlane {
-    point: Vec3,
-    rate: Vec3,
-    tangent: Vec3,
-    tangent_rate: Vec3,
+    pub(super) point: Vec3,
+    pub(super) rate: Vec3,
+    pub(super) tangent: Vec3,
+    pub(super) tangent_rate: Vec3,
 }
 
 /// The motion of a cross section per radius at a fixed u ([`Build::radius_response`]): of its unknowns, of its contact
@@ -207,6 +207,7 @@ impl Build<'_> {
                 );
                 return Ok([size, 0.0, 0.0]);
             }
+            BlendSection::EdgeChord(chord) => return Ok([chord.lever(), 0.0, 0.0]),
         };
         self.course_at(law, u)
     }
@@ -402,7 +403,7 @@ impl Build<'_> {
     ///
     /// # Cost
     /// O(1).
-    fn held(x0: [f64; 4], (lower, upper): ([f64; 4], [f64; 4])) -> [f64; 4] {
+    pub(super) fn held(x0: [f64; 4], (lower, upper): ([f64; 4], [f64; 4])) -> [f64; 4] {
         std::array::from_fn(|i| {
             clamp_exact(
                 x0[i],
@@ -464,6 +465,9 @@ impl Build<'_> {
         if let Some(limit) = self.run_out_at(u) {
             return Ok(limit.solution);
         }
+        if let Some(chord) = self.definition.section().edge_chord() {
+            return self.solve_edge_chord(u, x0, chord);
+        }
         match self.width(u)? {
             Some(width) => self.solve_width(u, x0, width),
             None => Ok(self.solve_at_radius(u, x0, self.radius(u)?)?.0),
@@ -483,54 +487,26 @@ impl Build<'_> {
         Trace::count(Counter::BlendSections, 1);
         let plane = self.section_plane(u);
         let orientation = Orientation::default();
-        // The system at u with its last evaluation kept: a Newton ends at the unknowns it evaluated last, where what
-        // follows reads the system again.
-        // It is lent, not handed out: the iterations of Newton read only its values and Jacobian.
-        let last: RefCell<Option<([u64; 4], Option<Evaluation>)>> = RefCell::new(None);
-        let evaluate = |x: &[f64; 4]| -> Ref<'_, Option<Evaluation>> {
-            let bits = x.map(f64::to_bits);
-            if !matches!(&*last.borrow(), Some((at, _)) if *at == bits) {
-                *last.borrow_mut() = Some((bits, self.system_in(&plane, x, r, &orientation)));
-            }
-            Ref::map(last.borrow(), |kept| &kept.as_ref().expect("kept just above").1)
-        };
-        let equations = |x: &[f64; 4]| evaluate(x).as_ref().map(|e| (e.value, e.jacobian));
-        let (lower, upper) = self.bounds(&x0);
-        let (x, start) = self.newton(x0, (lower, upper), equations, CORRECTOR_TARGET)?;
-        // A residual of the target leaves the solution off by the target times the amplification of the system:
-        // where that exceeds the accuracy of the point, the solve goes on to the residual that keeps the point within
-        // it, as far as the rounding of the supports allows.
-        let found = (*evaluate(&x)).ok_or(SolveError::Singular)?;
-        let target = Self::conditioned_target(&found.jacobian, &found.offsets.a, &found.offsets.b)?;
-        // Beside a run-out the rates of the cross sections are extrapolated to the end, and they need the residual of
-        // the run-out ([`RUN_OUT_CORRECTOR_TARGET`]), which the accuracy of the point does not ask for.
-        let target = if matches!(self.definition.start(), BlendStart::RunOuts(_)) {
-            smaller_exact(
-                target,
-                RUN_OUT_CORRECTOR_TARGET,
-                "two targets of one solve, the smaller of which both meet; a tie is either",
-            )
-        } else {
-            target
-        };
-        let corrected = Newton::solve_from(
-            |x: &[f64; 4]| equations(x).unwrap_or(([f64::NAN; 4], [[0.0; 4]; 4])),
-            (found.value, found.jacobian),
-            x,
-            lower,
-            upper,
-            target,
-        )
-        .unwrap_or(x);
-        let solved = self.on_sheet(corrected, start);
-        // The evaluation above serves where the solution kept its place.
-        let same = solved.iter().zip(&x).all(|(p, q)| p.to_bits() == q.to_bits());
-        let at = if same {
-            found
-        } else {
-            (*evaluate(&solved)).ok_or(SolveError::Singular)?
-        };
-        let x = solved;
+        let (x, at) = self.settled(
+            x0,
+            |x| self.system_in(&plane, x, r, &orientation),
+            |at| (at.value, at.jacobian),
+            |at| {
+                let target = Self::conditioned_target(&at.jacobian, &at.offsets.a, &at.offsets.b)?;
+                // Beside a run-out the rates of the cross sections are extrapolated to the end, and they need the
+                // residual of the run-out ([`RUN_OUT_CORRECTOR_TARGET`]), which the accuracy of the point does not ask
+                // for.
+                Ok(if matches!(self.definition.start(), BlendStart::RunOuts(_)) {
+                    smaller_exact(
+                        target,
+                        RUN_OUT_CORRECTOR_TARGET,
+                        "two targets of one solve, the smaller of which both meet; a tie is either",
+                    )
+                } else {
+                    target
+                })
+            },
+        )?;
         let Offsets { a, b, centres, .. } = at.offsets;
         let ball = centres[0];
         let rate = solve_small(at.jacobian, at.partial.map(|p| -p)).ok_or(SolveError::Singular)?;
@@ -549,6 +525,65 @@ impl Build<'_> {
             contact_rates: [a.su * rate[0] + a.sv * rate[1], b.su * rate[2] + b.sv * rate[3]],
         };
         Ok((solution, at))
+    }
+
+    /// The unknowns of one cross section from the start `x0`, on the sheet of the start ([`Self::on_sheet`]), with the
+    /// evaluation of its system there: Newton to the target of the corrector and on to the residual that `target` asks
+    /// for at the unknowns found. A residual of the target leaves the solution off by the target times the
+    /// amplification of the system: where that exceeds the accuracy of the point ([`Self::conditioned_target`]), the
+    /// solve goes on to the residual that keeps the point within it, as far as the rounding of the supports allows.
+    ///
+    /// # Parameters
+    /// - `evaluate`: the system at the unknowns; empty at a pole of a support.
+    /// - `equations`: the values and the Jacobian of an evaluation.
+    /// - `target`: the residual the solve goes on to from an evaluation.
+    ///
+    /// # Errors
+    /// That of Newton; [`SolveError::Singular`] where the system has no evaluation at the solution; that of `target`.
+    ///
+    /// # Cost
+    /// One evaluation of the system per iteration of Newton.
+    pub(super) fn settled<E: Copy>(
+        &self,
+        x0: [f64; 4],
+        evaluate: impl Fn(&[f64; 4]) -> Option<E>,
+        equations: impl Fn(&E) -> ([f64; 4], [[f64; 4]; 4]),
+        target: impl Fn(&E) -> Result<f64, SolveError>,
+    ) -> Result<([f64; 4], E), SolveError> {
+        // The system with its last evaluation kept: a Newton ends at the unknowns it evaluated last, where what follows
+        // reads the system again.
+        // It is lent, not handed out: the iterations of Newton read only its values and Jacobian.
+        let last: RefCell<Option<([u64; 4], Option<E>)>> = RefCell::new(None);
+        let kept = |x: &[f64; 4]| -> Ref<'_, Option<E>> {
+            let bits = x.map(f64::to_bits);
+            if !matches!(&*last.borrow(), Some((at, _)) if *at == bits) {
+                *last.borrow_mut() = Some((bits, evaluate(x)));
+            }
+            Ref::map(last.borrow(), |kept| &kept.as_ref().expect("kept just above").1)
+        };
+        let system = |x: &[f64; 4]| kept(x).as_ref().map(&equations);
+        let (lower, upper) = self.bounds(&x0);
+        let (x, start) = self.newton(x0, (lower, upper), system, CORRECTOR_TARGET)?;
+        let found = (*kept(&x)).ok_or(SolveError::Singular)?;
+        let target = target(&found)?;
+        let corrected = Newton::solve_from(
+            |x: &[f64; 4]| system(x).unwrap_or(([f64::NAN; 4], [[0.0; 4]; 4])),
+            equations(&found),
+            x,
+            lower,
+            upper,
+            target,
+        )
+        .unwrap_or(x);
+        let solved = self.on_sheet(corrected, start);
+        // The evaluation above serves where the solution kept its place.
+        let same = solved.iter().zip(&x).all(|(p, q)| p.to_bits() == q.to_bits());
+        let at = if same {
+            found
+        } else {
+            (*kept(&solved)).ok_or(SolveError::Singular)?
+        };
+        Ok((solved, at))
     }
 
     /// The motion of the cross section of the solution `s` (evaluated as `at`) per radius at fixed u: dx/dr =
@@ -786,7 +821,7 @@ impl Build<'_> {
     }
 
     /// The cross section at u marched from the known one `from` in steps along the branch of its ball: each step solves
-    /// Newton from the predictor x + dx/du · Δu of the solution before and keeps the solution where it follows
+    /// Newton from the predictor of the solution before ([`Self::predicted`]) and keeps the solution where it follows
     /// ([`Self::follows`]). The first step tries the whole way. After a step kept, the next is the one over which the
     /// ball would turn by [`MARCH_TARGET_ANGLE`] ([`Self::aim`]), at most the rest of the way, and right after a step
     /// refused at most as long as the one kept; a step refused as too long for its turn is shortened likewise, at most
@@ -851,7 +886,7 @@ impl Build<'_> {
                     if last {
                         return Ok(s);
                     }
-                    h = match (Self::aim(&at, &s), refused) {
+                    h = match (self.aim(&at, &s), refused) {
                         (Some(factor), false) => h * factor,
                         // No turn the resolution tells: nothing bounds the next step but the way.
                         (None, false) => rest,
@@ -901,8 +936,7 @@ impl Build<'_> {
     /// [`Refused::Failed`] with the error of Newton, or [`SolveError::NotConverged`] where the solution does not follow
     /// otherwise or has no cross section where it needs one.
     fn step(&self, from: &SectionSolution, u: f64, predicted: Option<[f64; 4]>) -> Result<SectionSolution, Refused> {
-        let du = u - from.u;
-        let predicted = predicted.unwrap_or_else(|| std::array::from_fn(|i| from.x[i] + from.rate[i] * du));
+        let predicted = predicted.unwrap_or_else(|| self.predicted(from, u));
         // Towards a run-out the two balls that touch both supports come together: the other one has no cross section,
         // since the contact points lie on the wrong sides of its shoulder, and a step that lands on it is too long.
         let runs_out = matches!(self.definition.start(), BlendStart::RunOuts(_));
@@ -912,15 +946,19 @@ impl Build<'_> {
         let on_a_curve = matches!(self.definition.left(), BlendSupport::Curve(_))
             || matches!(self.definition.right(), BlendSupport::Curve(_));
         let s = self.solve(u, predicted).map_err(Refused::Failed)?;
-        if !Self::turns_within(from, &s) {
-            let [moved, _, _] = Self::ways(from, &s);
+        let turned = self.ways(from, &s).into_iter().filter(|&way| !Self::turns_within(way));
+        let least = turned
+            .map(|[moved, _, _]| moved)
+            .reduce(|a, b| smaller_exact(a, b, "the ways of two points over one step; a tie is either"));
+        if let Some(moved) = least {
             // A step that moves the ball by no more than the resolution turns it by nothing the resolution tells, and
             // a shorter one would not correct less: Newton found another place, which no step is too long for. Beside
             // a run-out, where the system is badly conditioned, Newton moved the ball by 6 · 10⁻⁵ from steps of any
             // length down to 10⁻⁹, and a march that took that for a turn shortened its step 1,000 times.
             return Err(match classify(moved, LINEAR_RESOLUTION) {
                 Comparison::Greater => Refused::TooLong(
-                    Self::aim(from, &s).expect("a step refused for its turn turned beyond the linear resolution"),
+                    self.aim(from, &s)
+                        .expect("a step refused for its turn turned beyond the linear resolution"),
                 ),
                 Comparison::Less | Comparison::Within => Refused::Failed(SolveError::NotConverged),
             });
@@ -932,24 +970,50 @@ impl Build<'_> {
         }
     }
 
-    /// The ways of the ball over the step from `from` to `to`, as lengths: how far the predictor moved it, |B′ · Δu|;
-    /// how far Newton moved it from the predictor; and how far the rate at `to` would have moved it differently,
-    /// |(B′(to) − B′(from)) · Δu|, its turn over the step.
-    fn ways(from: &SectionSolution, to: &SectionSolution) -> [f64; 3] {
-        let du = to.u - from.u;
-        let step = from.ball_rate * du;
-        [
-            step.length(),
-            (to.ball - from.ball - step).length(),
-            ((to.ball_rate - from.ball_rate) * du).length(),
-        ]
+    /// The start of the solve at u from the solution `from`: its unknowns moved on by their rates, x + dx/du · Δu; of a
+    /// chord measured from its edge carried along with the edge ([`Self::carried_with_the_edge`]).
+    ///
+    /// # Cost
+    /// O(1), for a chord measured from its edge the first derivatives of both supports.
+    fn predicted(&self, from: &SectionSolution, u: f64) -> [f64; 4] {
+        let linear = std::array::from_fn(|i| from.x[i] + from.rate[i] * (u - from.u));
+        match self.definition.section().edge_chord() {
+            Some(_) => self.carried_with_the_edge(from, u, linear),
+            None => linear,
+        }
     }
 
-    /// Whether over the step from `from` to `to` the rate of the ball turned, and Newton moved the ball from the
-    /// predictor, by at most [`MARCH_MAX_ANGLE`] of the way the predictor moved it ([`Self::ways`]), within the linear
-    /// resolution: the first condition of [`Self::follows`].
-    fn turns_within(from: &SectionSolution, to: &SectionSolution) -> bool {
-        let [moved, corrected, turned] = Self::ways(from, to);
+    /// The points of a cross section whose motion a march follows, each with its derivative by u: the centre of the
+    /// ball, given twice; of a chord measured from its edge, which no ball fixes, both contact points.
+    pub(super) fn moving_points(&self, s: &SectionSolution) -> [(Vec3, Vec3); 2] {
+        match self.definition.section().edge_chord() {
+            Some(_) => [0, 1].map(|side| (s.contacts[side], s.contact_rates[side])),
+            None => [(s.ball, s.ball_rate); 2],
+        }
+    }
+
+    /// The ways of the moving points ([`Self::moving_points`]), here the ball B, over the step from `from` to `to`, as
+    /// lengths: how far its rate moves it, |B′ · Δu|, which is how far the predictor of a ball moved it; how far the
+    /// solution lies from there, as far as Newton moved a ball from the predictor; and how far the rate at `to` would
+    /// have moved it differently, |(B′(to) − B′(from)) · Δu|, its turn over the step.
+    fn ways(&self, from: &SectionSolution, to: &SectionSolution) -> [[f64; 3]; 2] {
+        let du = to.u - from.u;
+        let (before, after) = (self.moving_points(from), self.moving_points(to));
+        [0, 1].map(|k| {
+            let ((start, rate), (end, end_rate)) = (before[k], after[k]);
+            let step = rate * du;
+            [
+                step.length(),
+                (end - start - step).length(),
+                ((end_rate - rate) * du).length(),
+            ]
+        })
+    }
+
+    /// Whether over a step with the ways of one moving point ([`Self::ways`]) its rate turned, and Newton moved it from
+    /// the predictor, by at most [`MARCH_MAX_ANGLE`] of the way the predictor moved it, within the linear resolution:
+    /// the first condition of [`Self::follows`], for each of the points.
+    fn turns_within([moved, corrected, turned]: [f64; 3]) -> bool {
         let within = |way: f64| match compare_with_tolerance(way, moved * MARCH_MAX_ANGLE, LINEAR_RESOLUTION) {
             Comparison::Less | Comparison::Within => true,
             Comparison::Greater => false,
@@ -959,19 +1023,30 @@ impl Build<'_> {
 
     /// The factor of the step from `from` to `to` at which its ball would turn by [`MARCH_TARGET_ANGLE`]: the turn and
     /// the correction of Newton ([`Self::ways`]), the larger of both, grow in proportion to the step, as both are
-    /// about ½ |B″| Δu² against the way |B′ Δu| the predictor moved the ball. Empty where neither exceeds the linear
-    /// resolution, so that the step tells no turn.
-    fn aim(from: &SectionSolution, to: &SectionSolution) -> Option<f64> {
-        let [moved, corrected, turned] = Self::ways(from, to);
-        let way = larger_exact(
-            turned,
-            corrected,
-            "two ways of one step, the larger of which bounds it; a tie is the same way",
-        );
-        match classify(way, LINEAR_RESOLUTION) {
-            Comparison::Greater => Some(MARCH_TARGET_ANGLE * moved / way),
-            Comparison::Less | Comparison::Within => None,
-        }
+    /// about 0.5 |B″| Δu² against the way |B′ Δu| the predictor moved the ball. Of a chord measured from its edge the
+    /// smaller of the factors of both contact points. Empty where neither exceeds the linear resolution, so that the
+    /// step tells no turn.
+    fn aim(&self, from: &SectionSolution, to: &SectionSolution) -> Option<f64> {
+        self.ways(from, to)
+            .into_iter()
+            .filter_map(|[moved, corrected, turned]| {
+                let way = larger_exact(
+                    turned,
+                    corrected,
+                    "two ways of one step, the larger of which bounds it; a tie is the same way",
+                );
+                match classify(way, LINEAR_RESOLUTION) {
+                    Comparison::Greater => Some(MARCH_TARGET_ANGLE * moved / way),
+                    Comparison::Less | Comparison::Within => None,
+                }
+            })
+            .reduce(|a, b| {
+                smaller_exact(
+                    a,
+                    b,
+                    "the factors of two points, the smaller of which serves both; a tie is it",
+                )
+            })
     }
 
     /// Whether `to` is the cross section the march from `from` leads to: over the step the rate of the ball changed by
@@ -993,7 +1068,7 @@ impl Build<'_> {
     /// # Cost
     /// O(1), and the representative of a parameter per periodic support.
     pub(crate) fn follows(&self, from: &SectionSolution, to: &SectionSolution) -> bool {
-        let on_branch = Self::turns_within(from, to);
+        let on_branch = self.ways(from, to).into_iter().all(Self::turns_within);
         on_branch
             && (0..2).all(|side| self.same_foot(side, from, to))
             && (0..2).all(|side| {
@@ -1090,6 +1165,9 @@ impl Build<'_> {
         seeds: [Vec2; 2],
         grown: &mut Vec<Vec3>,
     ) -> Result<SectionSolution, SolveError> {
+        if let Some(chord) = self.definition.section().edge_chord() {
+            return self.edge_chord_grown_at(at, seeds, chord, grown);
+        }
         let x = [seeds[0].x, seeds[0].y, seeds[1].x, seeds[1].y];
         // A width grows the ball of its planar wedge at the edge, from which its solve finds its own radius.
         let r = match self.width(at)? {

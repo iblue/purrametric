@@ -1113,15 +1113,13 @@ pub(crate) fn sign_of(value: f64) -> f64 {
 /// row or empty for an implicit equation; `metric` is none in a spatial sketch. Established by [`System::new`].
 ///
 /// # Cost
-/// 16 bytes per unknown for the start values, with and without the moves of the model, a map entry per point and
-/// circle, about 100 bytes per equation, and a shared pointer to the metric of a Surface Sketch.
+/// 8 bytes per unknown for the start values, a map entry per point and circle, about 100 bytes per equation, and a
+/// shared pointer to the metric of a Surface Sketch.
 pub(crate) struct System {
     dimension: usize,
     /// The metric of the sketch, in which the lengths of its dimensions are measured; none for the flat's own.
     metric: Option<Arc<dyn PlaneMetric>>,
     start: Vec<f64>,
-    /// The start with what the model holds where it was ([`System::unmoved`]).
-    unmoved: Vec<f64>,
     points: BTreeMap<SketchPointId, usize>,
     radii: BTreeMap<EntityId, usize>,
     /// The points of instances without unknowns, ascending by ID, which are placed once the others are.
@@ -1269,13 +1267,6 @@ impl System {
                 signs[c] = k.radius;
             }
         }
-        let mut unmoved = start.clone();
-        for (_, &c) in points.iter().filter(|&(&id, _)| sketch.point(id).is_taken()) {
-            unmoved[c..c + dimension].copy_from_slice(&signs[c..c + dimension]);
-        }
-        for (_, &c) in radii.iter().filter(|&(&id, _)| sketch.entity(id).is_taken()) {
-            unmoved[c] = signs[c];
-        }
         let mut builder = Builder {
             dimension,
             metric: metric.as_deref(),
@@ -1361,7 +1352,7 @@ impl System {
         }
         // A point of an instance lies at its original moved to the instance, owned by no constraint either.
         for &id in points.keys() {
-            if let Some(motion) = sketch.motion_of_instance(id) {
+            if let Some(motion) = sketch.motion_of_instance(id, before) {
                 let of = sketch
                     .point(id)
                     .instance
@@ -1417,7 +1408,6 @@ impl System {
             dimension,
             metric,
             start,
-            unmoved,
             points,
             radii,
             followers,
@@ -1448,11 +1438,27 @@ impl System {
         Vector::from_values(self.start.clone())
     }
 
-    /// The start with every point and radius the model holds where it was before the change being solved: at the start
-    /// itself they lie at their new places already, and what hangs on them does not. The start where nothing is held by
-    /// the model.
-    pub(crate) fn unmoved(&self) -> Vector {
-        Vector::from_values(self.unmoved.clone())
+    /// The start with every point and radius that the model holds in `sketch`, the sketch of the system, where it is in
+    /// `was`, the one in which what hangs on them lay with them. The start itself where `was` is that sketch, or the
+    /// model holds nothing.
+    ///
+    /// # Cost
+    /// O(points + entities).
+    pub(crate) fn start_as_it_lay(&self, sketch: &Sketch, was: &Sketch) -> Vector {
+        let mut start = self.start();
+        for (&id, &c) in self.points.iter().filter(|&(&id, _)| sketch.point(id).is_taken()) {
+            if let Some(p) = was.try_point(id) {
+                for k in 0..self.dimension {
+                    start[c + k] = p.position[k];
+                }
+            }
+        }
+        for (&id, &c) in self.radii.iter().filter(|&(&id, _)| sketch.entity(id).is_taken()) {
+            if let Some(EntityGeometry::Circle(circle)) = was.try_entity(id).map(|e| &e.geometry) {
+                start[c] = circle.radius;
+            }
+        }
+        start
     }
 
     /// The constraint of a row; empty for an implicit equation of an entity.
@@ -2094,14 +2100,15 @@ impl Builder<'_> {
         }
     }
 
-    /// The length of the curve of `e` in the sketch the system is built from; 0 where it has none there.
+    /// The length of the curve of `e` in the sketch the system is built from; where its points give none there, as the
+    /// model moved some of them, that before the change; 0 where it has none in both.
     fn curve_length(&self, e: EntityId) -> f64 {
-        self.sketch
-            .entity_curve(e)
-            .ok()
-            .flatten()
-            .and_then(|c| c.curve.length(c.t0, c.t1).ok())
-            .unwrap_or(0.0)
+        let length_in = |sketch: &Sketch| {
+            sketch.try_entity(e)?;
+            let curve = sketch.entity_curve(e).ok().flatten()?;
+            curve.curve.length(curve.t0, curve.t1).ok()
+        };
+        length_in(self.sketch).or_else(|| length_in(self.before)).unwrap_or(0.0)
     }
 
     /// The straight direction of `e` in a condition at the point `common`: of a line its own; of a conic the leg from

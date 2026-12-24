@@ -154,5 +154,9 @@ export function patternTool(kind: PatternKind): SketchTool<null> {
     preview: () => NO_PREVIEW,
     anchor: () => null,
     marksSnap: () => false,
+    prefers(_state, { pattern, activeField, lookup }) {
+      const takes = pattern && patternField(pattern, activeField)?.takes;
+      return takes ? (name) => takes(name, lookup) : null;
+    },
   };
 }

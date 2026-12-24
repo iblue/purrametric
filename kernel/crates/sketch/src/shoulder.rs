@@ -28,11 +28,11 @@
 //! In a drag, a shoulder that is pulled alone moves along the way from M to A ([`Sketch::shoulder_pull`]): the
 //! triangle stays and the fullness follows the pointer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pm_numerics::{Matrix, Vec3, Vector, clamp_exact, larger_exact, smaller_exact};
 
-use crate::constraint::{Constraint, ValueConstraint};
+use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{ConicEntity, EntityGeometry};
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
@@ -57,7 +57,7 @@ const SHOULDER_WEIGHT: f64 = 1e-3;
 #[derive(Clone, Copy, Debug)]
 struct Shoulder {
     points: ConicEntity<usize>,
-    /// Where the start, the end and the apex were before the change being solved.
+    /// Where the start, the end and the apex were when the shoulder lay in their triangle.
     corners: [Vec3; 3],
     /// The fullness there.
     rho: f64,
@@ -98,60 +98,41 @@ pub(crate) struct Shoulders {
 }
 
 impl Shoulders {
-    /// The shoulders of `sketch` in a solve of `system` that go with their triangles: those of its own conics but the
-    /// points `pulled`, which a drag puts at a target. A point that is the shoulder of two conics goes with the first.
-    /// `before` is the sketch before the change being solved. A conic it does not have, or has with another shoulder,
-    /// goes along from where its points are now.
+    /// The shoulders of `sketch` in a solve of `system` that go with their triangles: those of all conics whose points have
+    /// unknowns, images as well, but the points `pulled`, which a drag puts at a target. A point that is the shoulder of
+    /// two conics goes with the first. An image held at its original by an equation would else hold the shoulder of that
+    /// one back, as heavy as a corner.
+    /// `was` is the sketch in which the shoulders of `sketch` lay in their triangles: the one before the change being
+    /// solved if this moved corners alone, `sketch` itself if they went along already. A conic it does not have, or has
+    /// with another shoulder, goes along from where its points are now.
     ///
     /// # Cost
     /// O(entities + n log n) for n conics.
-    pub(crate) fn new(sketch: &Sketch, before: &Sketch, system: &System, pulled: &[SketchPointId]) -> Shoulders {
+    pub(crate) fn new(sketch: &Sketch, was: &Sketch, system: &System, pulled: &[SketchPointId]) -> Shoulders {
         let mut shoulders: Vec<Shoulder> = Vec::new();
-        let mut of_column: BTreeMap<usize, usize> = BTreeMap::new();
-        for (id, entity) in sketch.own_entities().filter(|(_, e)| e.instance.is_none()) {
+        let mut listed = BTreeSet::new();
+        for (id, entity) in sketch.entities() {
             let EntityGeometry::Conic(conic) = &entity.geometry else {
                 continue;
             };
-            let points = conic.map(|&p| system.point_column(p));
-            if pulled.contains(&conic.shoulder) || of_column.contains_key(&points.shoulder) {
+            let points = [conic.start, conic.end, conic.apex, conic.shoulder];
+            if !points.into_iter().all(|p| system.has_unknowns(p)) {
                 continue;
             }
-            of_column.insert(points.shoulder, shoulders.len());
-            let was = match before.try_entity(id).map(|e| &e.geometry) {
-                Some(EntityGeometry::Conic(was)) if was.shoulder == conic.shoulder => {
-                    Some(was.map(|&p| before.point(p).position)).filter(ConicEntity::has_shoulder_between)
-                }
-                _ => None,
-            };
-            let was = was.unwrap_or_else(|| conic.map(|&p| sketch.point(p).position));
+            let points = conic.map(|&p| system.point_column(p));
+            if pulled.contains(&conic.shoulder) || !listed.insert(points.shoulder) {
+                continue;
+            }
+            let was = was
+                .conic_as_it_was(id, conic)
+                .unwrap_or_else(|| conic.map(|&p| sketch.point(p).position));
             shoulders.push(Shoulder::new(points, &was));
         }
+        let points: Vec<ConicEntity<usize>> = shoulders.iter().map(|shoulder| shoulder.points).collect();
         Shoulders {
             dimension: system.dimension(),
-            shoulders: Self::after_their_corners(&shoulders, &of_column),
+            shoulders: after_their_corners(&points).into_iter().map(|k| shoulders[k]).collect(),
         }
-    }
-
-    /// `shoulders` in an order in which each comes after those that are its corners; `of_column` tells their places by
-    /// the columns of the shoulders.
-    fn after_their_corners(shoulders: &[Shoulder], of_column: &BTreeMap<usize, usize>) -> Vec<Shoulder> {
-        let mut ordered = Vec::with_capacity(shoulders.len());
-        let mut entered = vec![false; shoulders.len()];
-        for first in 0..shoulders.len() {
-            // A shoulder waits on the stack until its corners are placed; one entered already is placed or waits.
-            let mut waiting = vec![(first, false)];
-            while let Some((k, has_corners)) = waiting.pop() {
-                if has_corners {
-                    ordered.push(shoulders[k]);
-                } else if !entered[k] {
-                    entered[k] = true;
-                    waiting.push((k, true));
-                    let corners = shoulders[k].moved_by().map(|(column, ..)| of_column.get(&column));
-                    waiting.extend(corners.into_iter().flatten().map(|&corner| (corner, false)));
-                }
-            }
-        }
-        ordered
     }
 
     /// Gives the shoulders in `weights`, those of the unknowns of the solve, their weight ([`SHOULDER_WEIGHT`]).
@@ -206,7 +187,112 @@ impl Shoulders {
     }
 }
 
+/// The places of `conics` in an order in which each comes after those whose shoulders are its corners, but for a ring of
+/// such. No two have the same shoulder.
+///
+/// # Cost
+/// O(n log n) for n conics.
+fn after_their_corners<P: Copy + Ord>(conics: &[ConicEntity<P>]) -> Vec<usize> {
+    let of_shoulder: BTreeMap<P, usize> = conics.iter().enumerate().map(|(k, c)| (c.shoulder, k)).collect();
+    let mut ordered = Vec::with_capacity(conics.len());
+    let mut entered = vec![false; conics.len()];
+    for first in 0..conics.len() {
+        // A conic waits on the stack until its corners are placed; one entered already is placed or waits.
+        let mut waiting = vec![(first, false)];
+        while let Some((k, has_corners)) = waiting.pop() {
+            if has_corners {
+                ordered.push(k);
+            } else if !entered[k] {
+                entered[k] = true;
+                waiting.push((k, true));
+                let corners = [conics[k].start, conics[k].end, conics[k].apex];
+                let carriers = corners.iter().filter_map(|corner| of_shoulder.get(corner));
+                waiting.extend(carriers.map(|&carrier| (carrier, false)));
+            }
+        }
+    }
+    ordered
+}
+
 impl Sketch {
+    /// The places of the points of a conic `conic` of the ID `id` of another state of this sketch, as they are here.
+    ///
+    /// # Returns
+    /// None if this sketch does not have the conic, has it with another shoulder, or has its shoulder not between the
+    /// chord and the apex.
+    fn conic_as_it_was(&self, id: EntityId, conic: &ConicEntity<SketchPointId>) -> Option<ConicEntity<Vec3>> {
+        match self.try_entity(id).map(|e| &e.geometry) {
+            Some(EntityGeometry::Conic(was)) if was.shoulder == conic.shoulder => {
+                Some(was.map(|&p| self.point(p).position)).filter(ConicEntity::has_shoulder_between)
+            }
+            _ => None,
+        }
+    }
+
+    /// Puts the shoulder of every conic where it lies in the triangle as it is now with the fullness the conic had in
+    /// `before`: what carries some of the corners alone ([`Sketch::turned`]) leaves the shoulder beside it. One that
+    /// nothing moves ([`Sketch::is_held`]) or a constraint fixes stays, and so does that of a conic `before` does not
+    /// have; that of an image goes where its original has it.
+    ///
+    /// # Cost
+    /// O(entities + constraints + n log n) for n conics.
+    pub(crate) fn put_shoulders_in_their_triangles(&mut self, before: &Sketch) {
+        let mut placed = BTreeSet::new();
+        let (mut conics, mut fullness) = (Vec::new(), Vec::new());
+        for (id, entity) in self.own_entities() {
+            if let EntityGeometry::Conic(conic) = &entity.geometry
+                && let Some(was) = before.conic_as_it_was(id, conic)
+                && !self.is_held(conic.shoulder)
+                && placed.insert(conic.shoulder)
+            {
+                conics.push(*conic);
+                fullness.push(was.fullness());
+            }
+        }
+        if conics.is_empty() {
+            return;
+        }
+        for (_, held) in self.constraints() {
+            if let Constraint::Geometric(GeometricConstraint::Fix { point }) = held.constraint {
+                placed.remove(&point);
+            }
+        }
+        for k in after_their_corners(&conics) {
+            let shoulder = conics[k].shoulder;
+            if placed.contains(&shoulder) {
+                let triangle = conics[k].map(|&p| self.point(p).position);
+                self.set_position(shoulder, triangle.at_fullness(fullness[k]));
+            }
+        }
+        let conics = self.entities().filter_map(|(_, entity)| match &entity.geometry {
+            EntityGeometry::Conic(conic) => Some(conic.shoulder),
+            _ => None,
+        });
+        let shoulders: Vec<SketchPointId> = conics.collect();
+        self.place_images(shoulders, before);
+    }
+
+    /// The conics that turned over against `before`: the apex lies on the other side of the chord or on it, or the
+    /// shoulder not between the two, where it did. Those of the sketch itself, as an image turns over with its original
+    /// and one the model holds is as it is there.
+    ///
+    /// # Cost
+    /// O(entities).
+    pub(crate) fn overturned_conics(&self, before: &Sketch) -> Vec<EntityId> {
+        let own = self
+            .own_entities()
+            .filter(|(_, entity)| entity.instance.is_none() && !entity.is_taken());
+        let overturned = own.filter(|&(id, entity)| {
+            let EntityGeometry::Conic(conic) = &entity.geometry else {
+                return false;
+            };
+            let is = conic.map(|&p| self.point(p).position);
+            let was = before.conic_as_it_was(id, conic);
+            was.is_some_and(|was| !is.is_on_the_side_of(&was) || !is.has_shoulder_between())
+        });
+        overturned.map(|(id, _)| id).collect()
+    }
+
     /// Where a drag of `point` alone to `target` pulls it if it is the shoulder of a conic of the sketch: to the foot
     /// of the target on the way from the middle of the chord to the apex as they are, no nearer to either than
     /// [`DRAGGED_FULLNESS`] of it or than it lies already. The target itself for any other point, and for a shoulder

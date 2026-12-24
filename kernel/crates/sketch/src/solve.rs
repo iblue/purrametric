@@ -16,21 +16,28 @@
 //! of constraints. A solve with integrated lengths aims at [`SKETCH_METRIC_TARGET`], also within that resolution.
 
 use std::cmp::Ordering;
+use std::f64::consts::TAU;
 
 use pm_naming::Name;
 use pm_numerics::{
-    CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, DRAG_WEIGHT, GaussNewton, GaussNewtonResult, LINEAR_RESOLUTION, Matrix,
-    SKETCH_METRIC_TARGET, Vec3, Vector, compare_exact, equal_exact,
+    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, DRAG_WEIGHT, GaussNewton,
+    GaussNewtonResult, LINEAR_RESOLUTION, Matrix, SKETCH_METRIC_TARGET, Vec3, Vector, classify, compare_exact,
+    equal_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
 use crate::analysis::{conflicts, worst};
+use crate::constraint::{Constraint, ValueConstraint};
+use crate::cut_corner::CutCorner;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::followed;
 use crate::id::{EntityId, SketchPointId};
+use crate::pattern::PatternLayout;
+use crate::quantity::turn_through;
+use crate::runs_on::{Among, Hinge, Turning};
 use crate::shoulder::Shoulders;
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 use crate::system::System;
 
 /// A solved sketch with its system and the Jacobian at the solution, for the analysis.
@@ -38,6 +45,9 @@ pub(crate) struct Solved {
     pub(crate) sketch: Sketch,
     pub(crate) system: System,
     pub(crate) jacobian: Matrix,
+    /// Whether it was followed from the start, as the closest solution was none or took an entity to nothing
+    /// ([`followed`]).
+    is_followed: bool,
 }
 
 /// Whether a failed solve looks for contradicting constraints (a QR decomposition) or only names the worst one.
@@ -71,24 +81,220 @@ pub enum DragPull {
 /// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). The
 /// solution is the one closest to the stored state with what `drag` pulls at its target, weighted with
 /// [`DRAG_WEIGHT`]. Without a drag, where the solver finds no such solution or one in which an entity of the user
-/// vanishes, the solution is followed from the stored state instead, what the model holds from where it was
-/// ([`followed`]).
+/// vanishes, the solution is followed from the stored state instead ([`followed`]).
+///
+/// A solution may turn something over against `before`:
+/// - a curve leaves another one to another side ([`Sketch::hinges`]; not asked in a drag);
+/// - a conic lies on the other side of its chord ([`Sketch::overturned_conics`]; not asked in a drag, as the pointer may
+///   take its apex across);
+/// - a segment of a corner that was cut lies on the other side of the sharp corner, or its cut is gone
+///   ([`Sketch::overturned_corners`]).
+///
+/// Then, and without a drag also where nothing was found or the solution had to be followed, the solve starts again from
+/// one start after the other ([`Again::ALL`]) until nothing is turned over in a solution that is the closest to its
+/// start. The solution of the lowest rank is taken ([`TurnedOver::rank`]), of equal ones the first.
 ///
 /// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
 /// resolution is still solved.
 ///
+/// The radius of a circle is an unknown that may pass 0, e.g. where a line that touches the circle is dragged across
+/// its centre. The solution is then the circle of the size of that radius, touched from the other side ([`solved`]).
+///
 /// # Errors
+/// [`SketchError::Degenerate`] with a circle whose radius comes out below 0 and whose size does not fulfil the
+/// constraints, e.g. a difference of radii;
 /// [`SketchError::Lost`] with the copies on other turns of a Surface Sketch whose Faces no longer go around;
 /// [`SketchError::Overconstrained`] with the contradicting constraints, if `diagnosis` asks for it and there are
 /// some; otherwise [`SketchError::NotConverged`] with the constraint of the largest residual.
 ///
 /// # Cost
 /// Per step of Gauss-Newton one evaluation of the system per shrinking and O(m²·n + m³); where the solution has to be
-/// followed, the cost of [`followed`] more; for a failure with
-/// [`Diagnosis::Conflicts`] one QR decomposition more, and an evaluation and a second one where the first tells
-/// nothing.
+/// followed, the cost of [`followed`] more; for a failure with [`Diagnosis::Conflicts`] one QR decomposition more, and
+/// an evaluation and a second one where the first tells nothing. That of [`Sketch::overturned_corners`] and, without a
+/// drag, of [`Sketch::hinges`]; where something was turned over or the solution was followed all of it once more per
+/// start that moves something.
 pub(crate) fn solve(
     sketch: &Sketch,
+    before: &Sketch,
+    drag: &[DragPull],
+    diagnosis: Diagnosis,
+) -> Result<Solved, SketchError> {
+    let turned_over_in = |sketch: &Sketch| TurnedOver {
+        moved: match drag {
+            [] => sketch.hinges(before, Among::Moved),
+            _ => Vec::new(),
+        },
+        conics: match drag {
+            [] => sketch.overturned_conics(before).len(),
+            _ => 0,
+        },
+        corners: sketch.overturned_corners(before),
+    };
+    let first = match solve_from(sketch, before, before, drag, diagnosis) {
+        Ok(solved) => {
+            let turned_over = turned_over_in(&solved.sketch);
+            if turned_over.rank(&solved) == TurnedOver::NOTHING {
+                return Ok(solved);
+            }
+            Ok((solved, turned_over))
+        }
+        Err(error) if drag.is_empty() => Err(error),
+        Err(error) => return Err(error),
+    };
+    let hinges = match drag {
+        [] => {
+            let found = first.as_ref().map_or(sketch, |(solved, _)| &solved.sketch);
+            found.hinges(before, Among::All)
+        }
+        _ => Vec::new(),
+    };
+    // The best solution with what it turned over, and the start it was found from, with whether what the change moved
+    // had taken along there what hangs on it.
+    let mut best = first;
+    let (mut best_start, mut had_gone_along) = (sketch.pulled(drag), false);
+    for again in Again::ALL {
+        let start = match (again, &best) {
+            (Again::Turned(_), _) if hinges.is_empty() => None,
+            (Again::Turned(turning), _) => sketch.turned(before, &hinges, turning),
+            (_, Err(_)) => None,
+            (_, Ok((_, turned_over))) if turned_over.corners.is_empty() => None,
+            (Again::CutFromItsStart, Ok((solved, turned_over))) => {
+                Some(best_start.cut_anew(before, &solved.sketch, &turned_over.corners))
+            }
+            (Again::CutFromTheSolution, Ok((solved, turned_over))) => {
+                Some(solved.sketch.cut_anew(before, &solved.sketch, &turned_over.corners))
+            }
+        };
+        let Some(start) = start else {
+            continue;
+        };
+        let has_gone_along = had_gone_along || again != Again::CutFromItsStart;
+        let was = if has_gone_along { &start } else { before };
+        let Ok(solved) = solve_from(&start, was, before, drag, Diagnosis::Worst) else {
+            continue;
+        };
+        let turned_over = turned_over_in(&solved.sketch);
+        let rank = turned_over.rank(&solved);
+        // No solution is worse than one with whatever it turned over.
+        if best.as_ref().map_or(true, |(found, least)| rank < least.rank(found)) {
+            (best, best_start, had_gone_along) = (Ok((solved, turned_over)), start, has_gone_along);
+        }
+        if rank == TurnedOver::NOTHING {
+            break;
+        }
+    }
+    best.map(|(solved, _)| solved)
+}
+
+/// What a solution turned over against the sketch before the change.
+struct TurnedOver {
+    /// The hinges at which a curve moved.
+    moved: Vec<Hinge>,
+    /// The number of conics that lie on the other side of their chord.
+    conics: usize,
+    /// The corners that were cut and are not on the side they were.
+    corners: Vec<CutCorner>,
+}
+
+impl TurnedOver {
+    /// The hinges at which a curve leaves the other one to another side.
+    fn flips(&self) -> usize {
+        self.moved.iter().filter(|hinge| hinge.has_flipped).count()
+    }
+
+    /// The rank of a solution of which nothing is turned over, and which is the closest to its start.
+    const NOTHING: (usize, usize, bool) = (0, 0, false);
+
+    /// What `solved` turned over as a rank, a lower one first: the hinges and the corners, then the conics, as one has to
+    /// lie on the other side of its chord where the leg that a hinge holds turned past that; then whether it had to be
+    /// followed, which deforms something on the way.
+    fn rank(&self, solved: &Solved) -> (usize, usize, bool) {
+        (self.flips() + self.corners.len(), self.conics, solved.is_followed)
+    }
+}
+
+/// From where a solve starts again where its solution turned something over, or there is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Again {
+    /// From the stored state with what hangs on a curve that changed its side turned along ([`Sketch::turned`]).
+    Turned(Turning),
+    /// From where the best solution so far was found from, with the corners it turned over cut anew
+    /// ([`Sketch::cut_anew`]): the far ends of their segments are where the change found them.
+    CutFromItsStart,
+    /// From the best solution so far, with the corners it turned over cut anew.
+    CutFromTheSolution,
+}
+
+impl Again {
+    /// Every one, in the order they are tried. The corners come last: what hangs on a curve turns along with the
+    /// corners in it, and a corner still turned over after that is cut anew where the turned solution has it.
+    const ALL: [Again; 6] = {
+        let [on_the_model, along, gave_way, turned_more] = Turning::ALL;
+        [
+            Again::Turned(on_the_model),
+            Again::Turned(along),
+            Again::Turned(gave_way),
+            Again::Turned(turned_more),
+            Again::CutFromItsStart,
+            Again::CutFromTheSolution,
+        ]
+    };
+}
+
+/// Solves `sketch` from its stored state as [`solve`] says, without a second start for what was turned over.
+///
+/// `was` is the sketch in which what hangs together in `sketch` lay together: `before` where the change moved some of it
+/// and the rest is where it was, `sketch` itself where all of it has gone along.
+///
+/// The opening angle of an arc in the plane is measured in the sense in which the arc runs as signs are taken
+/// ([`System::new`]), and the instances of a pattern about a centre lie in the sense of the arc of its step. The
+/// solution may have the arc run the other way, as its middle came to lie on the other part of the circle. Then the
+/// sketch is solved with the signs of that solution:
+/// - An opening angle is that of the rest of the circle there ([`Sketch::opening_not_held`]), so the solution does not
+///   hold it: from the stored state, else from the solution.
+/// - Of a step the arc lies well, and only the instances do not lie on it ([`Sketch::step_run_back`]): from the
+///   solution, else from the stored state.
+///
+/// # Errors
+/// Those of [`solve`]; [`SketchError::NotConverged`] with the opening angle or the step where the arc runs against the
+/// signs in all of these.
+///
+/// # Cost
+/// That of [`solve`], without its second start; where an arc runs against the signs up to twice more.
+fn solve_from(
+    sketch: &Sketch,
+    was: &Sketch,
+    before: &Sketch,
+    drag: &[DragPull],
+    diagnosis: Diagnosis,
+) -> Result<Solved, SketchError> {
+    let first = solve_with_signs(sketch, was, before, drag, diagnosis)?;
+    let (against, starts) = if let Some(opening) = first.sketch.opening_not_held() {
+        (opening, [(sketch, was), (&first.sketch, &first.sketch)])
+    } else if let Some(step) = first.sketch.step_run_back(before) {
+        (step, [(&first.sketch, &first.sketch), (sketch, was)])
+    } else {
+        return Ok(first);
+    };
+    let holding = starts.into_iter().find_map(|(start, was)| {
+        let second = solve_with_signs(start, was, &first.sketch, drag, Diagnosis::Worst).ok()?;
+        let holds = second.sketch.opening_not_held().is_none() && second.sketch.step_run_back(&first.sketch).is_none();
+        holds.then_some(second)
+    });
+    holding.ok_or_else(|| SketchError::NotConverged(Some(against.clone())))
+}
+
+/// Solves `sketch` from its stored state with the signs of `before`, whether or not the opening angles hold on the arcs
+/// as they come to lie; `was` is that of [`solve_from`].
+///
+/// # Errors
+/// Those of [`solve`].
+///
+/// # Cost
+/// That of [`solve`], without its second start.
+fn solve_with_signs(
+    sketch: &Sketch,
+    was: &Sketch,
     before: &Sketch,
     drag: &[DragPull],
     diagnosis: Diagnosis,
@@ -125,14 +331,15 @@ pub(crate) fn solve(
                 }
             }
         }
-        let shoulders = Shoulders::new(sketch, before, &system, &pulled);
+        let shoulders = Shoulders::new(sketch, was, &system, &pulled);
         shoulders.weigh(&mut weights);
         if system.rows() == 0 {
             let (_, jacobian) = system.evaluate(&anchor);
             return Ok(Solved {
-                sketch: written(sketch, &system, &anchor),
+                sketch: written(sketch, before, &system, &anchor),
                 system,
                 jacobian,
+                is_followed: false,
             });
         }
         let target = match system.measures_lengths() {
@@ -177,19 +384,19 @@ pub(crate) fn solve(
                 GaussNewtonResult { x, jacobian }
             });
         }
+        let mut is_followed = false;
         if drag.is_empty() {
             let direct = result.as_ref().ok().map(|solution| &solution.x);
             let bounds = (target, CONSTRAINT_RESOLUTION);
-            if let Some(followed) = followed(sketch, &system, &weights, &shoulders, direct, bounds) {
+            if let Some(followed) = followed(sketch, was, &system, &weights, &shoulders, direct, bounds) {
                 result = Ok(followed);
+                is_followed = true;
             }
         }
         match result {
-            Ok(solution) => Ok(Solved {
-                sketch: written(sketch, &system, &solution.x),
-                system,
-                jacobian: solution.jacobian,
-            }),
+            Ok(solution) => {
+                solved(sketch, before, system, solution, &pulled).map(|solved| Solved { is_followed, ..solved })
+            }
             Err(_) => {
                 let (_, residuals, jacobian) = best.expect("the solver evaluates the start before it can fail");
                 if diagnosis == Diagnosis::Conflicts {
@@ -213,9 +420,61 @@ pub(crate) fn solve(
     })
 }
 
-/// `sketch` with the solved positions and radii of `x`, and the points of instances that have no unknown where these
-/// put them; only what changed is written, so that unchanged leaves stay shared with the previous version.
-fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
+/// The solved sketch of `solution`, which `system` has for `sketch`; `pulled` are the points a drag pulls.
+///
+/// A radius below 0 is written by its size. The conditions a circle is in hold for that one as well where they name
+/// the side it lies on, e.g. a tangency, once the side is taken from the solution instead of the sketch before. So the
+/// system of the sketch as solved replaces `system` then, and is asked whether it holds there.
+///
+/// # Errors
+/// [`SketchError::Degenerate`] with the first circle of a radius below 0 where it does not.
+///
+/// # Cost
+/// O(what changed); with a radius below 0 the system is built and evaluated once more.
+fn solved(
+    sketch: &Sketch,
+    before: &Sketch,
+    system: System,
+    solution: GaussNewtonResult,
+    pulled: &[SketchPointId],
+) -> Result<Solved, SketchError> {
+    let out = written(sketch, before, &system, &solution.x);
+    let below = system.radius_columns().find(|&(_, c)| {
+        compare_exact(
+            solution.x[c],
+            0.0,
+            "the sign of an unknown as it is: the size that is written differs from it only below 0",
+        ) == Ordering::Less
+    });
+    let Some((circle, _)) = below else {
+        return Ok(Solved {
+            sketch: out,
+            system,
+            jacobian: solution.jacobian,
+            is_followed: false,
+        });
+    };
+    let system = System::with_pulled(&out, &out, pulled);
+    let (residuals, jacobian) = system.evaluate(&system.start());
+    match compare_exact(
+        residuals.max_abs(),
+        CONSTRAINT_RESOLUTION,
+        "the largest residual against the one a solve accepts",
+    ) {
+        Ordering::Less | Ordering::Equal => Ok(Solved {
+            sketch: out,
+            system,
+            jacobian,
+            is_followed: false,
+        }),
+        Ordering::Greater => Err(SketchError::Degenerate(sketch.entity(circle).name.clone())),
+    }
+}
+
+/// `sketch` with the solved positions and the sizes of the solved radii of `x`, and the points of instances that have
+/// no unknown where these put them, by the signs of `before` as the system has them; only what changed is written, so
+/// that unchanged leaves stay shared with the previous version.
+fn written(sketch: &Sketch, before: &Sketch, system: &System, x: &Vector) -> Sketch {
     let mut out = sketch.clone();
     for (id, c) in system.point_columns() {
         let z = match system.dimension() {
@@ -232,22 +491,89 @@ fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
         }
     }
     for (id, c) in system.radius_columns() {
+        let radius = x[c].abs();
         if let EntityGeometry::Circle(circle) = &out.entity(id).geometry
             && compare_exact(
                 circle.radius,
-                x[c],
+                radius,
                 "the stored radius against the solved one: only a changed number is written, an unchanged one keeps \
                  the leaf shared",
             ) != Ordering::Equal
         {
-            out.set_radius(id, x[c]);
+            out.set_radius(id, radius);
         }
     }
-    out.place_instances(system.followers());
+    out.place_images(system.followers(), before);
     out
 }
 
 impl Sketch {
+    /// The angle by which an arc in the plane turns from its start through its middle to its end, with the sense it
+    /// runs in ([`turn_through`]), its points where `positions` has them, one it does not have as it stands here.
+    fn turn_of(&self, arc: EntityId, positions: &Sketch) -> f64 {
+        let arc = self.entity(arc).geometry.arc();
+        let at = |p: SketchPointId| positions.try_point(p).unwrap_or(self.point(p)).position.xy();
+        let [start, middle, end] = [arc.start, arc.mid, arc.end].map(|p| at(p) - at(arc.center));
+        turn_through(start, middle, end)
+    }
+
+    /// The first opening angle of an arc in the plane that is the one of the rest of the circle: the arc through its
+    /// middle opens by a full turn less the value of the dimension.
+    ///
+    /// # Cost
+    /// O(constraints).
+    fn opening_not_held(&self) -> Option<&Name> {
+        if self.space() == SketchSpace::Spatial {
+            return None;
+        }
+        self.constraints().find_map(|(_, held)| {
+            let Constraint::Value(ValueConstraint::ArcAngle { arc, value }) = held.constraint else {
+                return None;
+            };
+            let opening = self.turn_of(arc, self).abs();
+            let is_the_rest = compare_exact(
+                (opening - value).abs(),
+                (opening - (TAU - value)).abs(),
+                "which of the two arcs with these ends the solved one is: they differ by far more than the solve \
+                 leaves open but at half a turn, where the dimension holds on both",
+            ) == Ordering::Greater;
+            is_the_rest.then_some(&held.name)
+        })
+    }
+
+    /// The first step of a pattern about a centre whose arc runs the other way than in `signs`, from where the sense of
+    /// its instances was taken ([`Sketch::instance_motion`]).
+    ///
+    /// # Cost
+    /// O(patterns).
+    fn step_run_back(&self, signs: &Sketch) -> Option<&Name> {
+        let steps = self.patterns().filter_map(|(_, pattern)| match &pattern.layout {
+            PatternLayout::Circular { turn, .. } => turn.as_ref().map(|turn| turn.step),
+            PatternLayout::Linear { .. } => None,
+        });
+        let mut run_back = steps.filter(|&step| {
+            match [self, signs].map(|positions| classify(self.turn_of(step, positions), ANGULAR_RESOLUTION)) {
+                [Comparison::Less, Comparison::Greater] | [Comparison::Greater, Comparison::Less] => true,
+                [Comparison::Less, Comparison::Less] | [Comparison::Greater, Comparison::Greater] => false,
+                // An arc that opens by nothing runs in neither sense.
+                [Comparison::Within, _] | [_, Comparison::Within] => false,
+            }
+        });
+        run_back.next().map(|step| &self.entity(step).name)
+    }
+
+    /// This sketch with what `drag` pulls at its target, and nothing else moved.
+    fn pulled(&self, drag: &[DragPull]) -> Sketch {
+        let mut pulled = self.clone();
+        for pull in drag {
+            match *pull {
+                DragPull::Point { point, target } => pulled.set_position(point, target),
+                DragPull::Radius { circle, target } => pulled.set_radius(circle, target),
+            }
+        }
+        pulled
+    }
+
     /// Solves every constraint from the stored state as the start and returns the sketch with the solved coordinates
     /// and radii. The analysis stays that of the last structural change. The sketch feature solves at every
     /// regeneration through [`Sketch::with_derived`], which is this solve for a sketch without derivations: because the
@@ -354,5 +680,38 @@ impl Sketch {
                 vec![pull(a.center, center), onto(a.start), onto(a.mid), onto(a.end)]
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::constraint::{Constraint, GeometricConstraint};
+    use crate::test_support::{circle, constrain, empty, point};
+
+    #[test]
+    fn a_radius_below_zero_is_refused_where_no_circle_of_its_size_fulfils_the_constraints() {
+        // A circle through a point 5 from its centre, and a solution as no solve finds it: 7 below zero.
+        let mut s = empty();
+        let (center, rim) = (point(&mut s, 0.0, 0.0), point(&mut s, 5.0, 0.0));
+        let ring = circle(&mut s, center, 5.0);
+        let on = GeometricConstraint::PointOnCurve {
+            point: rim,
+            curve: ring,
+        };
+        constrain(&mut s, Constraint::Geometric(on));
+        let at = |radius: f64| {
+            let system = System::new(&s, &s);
+            let mut x = system.start();
+            x[system.radius_column(ring).expect("a circle has a radius")] = radius;
+            let jacobian = system.evaluate(&x).1;
+            solved(&s, &s, system, GaussNewtonResult { x, jacobian }, &[])
+        };
+        assert_eq!(
+            at(-7.0).err(),
+            Some(SketchError::Degenerate(s.entity(ring).name.clone()))
+        );
+        let written = at(-5.0).expect("the circle of radius 5 runs through the point").sketch;
+        assert_eq!(written.content(), s.content());
     }
 }

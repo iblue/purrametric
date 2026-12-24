@@ -2039,10 +2039,6 @@ export const en = {
   'error.Parameter.ControlsCoincide': 'Two control points of a set of the fillet lie at the same place.',
   'error.Parameter.LengthNegative': 'The radius at a control point must not be below 0 (it is {n0} mm).',
   'error.Reference.Ambiguous': 'The chosen object cannot be found again reliably. Choose another one.',
-  'error.Parameter.ChamferOpeningVaries':
-    'The angle between the faces changes along {o0}, so one angle gives no even chamfer. Use two offsets or equal offsets.',
-  'error.Parameter.ChamferAngleMissesSupport':
-    'At the opening of {o0} a chord at this angle does not run between the faces. Choose another angle.',
   'error.Parameter.ChamferAngleOutOfRange': 'The angle of the chamfer must lie between 0° and 90°.',
   'error.Parameter.HoleMeasureNotPositive.Diameter': 'The diameter of the hole must be greater than 0 (it is {n0} mm).',
   'error.Parameter.HoleMeasureNotPositive.Depth': 'The depth of the hole must be greater than 0 (it is {n0} mm).',
@@ -2259,6 +2255,8 @@ export const en = {
     'The length of {o0} cannot be measured, so the radius cannot vary along it.',
   'error.Operation.Blend.CannotRunOut':
     'The chamfer cannot run out along {o0}: the faces become tangent there and it would have no depth.',
+  'error.Operation.Blend.AngleMisses':
+    'The faces at {o0} turn by no more than the angle of the chamfer, so its cut meets only one of them. Choose a smaller angle.',
   'error.Operation.Blend.TooSmall': 'The round or chamfer along {o0} becomes smaller than the minimum size.',
   'error.Operation.Blend.ChainConflict': 'Two chains meet at {o0} with different cross sections.',
   'error.Operation.Blend.Consumed':
@@ -2330,6 +2328,8 @@ export const en = {
   'error.Operation.Thicken.EdgeLost': 'The offset faces at {o0} no longer meet along an edge.',
   'error.Operation.Thicken.Steps':
     'The faces at {o0} meet smoothly but move by different distances: their offsets no longer meet.',
+  'error.Operation.Thicken.SideLeans':
+    'The side face along {o0} is curved and would have to end at a slant, because a sharp edge of the surface ends beside it. The kernel cannot build that exactly yet.',
   'error.Operation.Thicken.LayersCross':
     'The two layers of {o0} cut through each other. Reduce the thickness or change the side.',
   'error.Operation.Thicken.Crosses': 'The offsets of {o0} and {o1} cut each other: the solid would run through itself.',
@@ -2431,6 +2431,8 @@ export const en = {
   'error.Operation.Offset.EdgeLost': 'The moved faces at {o0} no longer meet along an edge.',
   'error.Operation.Offset.Steps':
     'The faces at {o0} meet smoothly but are moved differently: moved, they no longer meet.',
+  'error.Operation.Offset.SideLeans':
+    'The step face along {o0} is curved and would have to end at a slant, because a sharp edge ends beside it. The kernel cannot build that exactly yet.',
   'error.Operation.Offset.Crosses':
     'The moved faces at {o0} and {o1} cut each other: the result would run through itself.',
   'error.Operation.Offset.LoopsPass': 'The edges of {o0} would pass each other: the face is moved too far.',

@@ -25,6 +25,33 @@ Two Bodies can share a geometric boundary. For example, a cut through a circular
 
 The ordinary path scans the m keys once. Only an unresolved group across Bodies needs another ranking. Gathering the Body neighbourhoods scans the Faces of the World per member. Sorting and comparing up to F Face names per Body costs O(m F log F) time and O(m F) temporary space in addition to ranking. The index and the stored link format are unchanged.
 
+## The direction of an Edge
+
+An Edge runs along its Curve, and later features read which way: an unequal chamfer takes its first width on the right of the first Edge of its set and its second on the left. The name says which Edge a feature means, so the direction has to stay with the name. An operation that builds an Edge anew does not see to that by itself: the Edge between two moved Faces is a new intersection, which runs the way it was constructed.
+
+**Rule: a new Edge with the name of an Edge of the input has the Face on its left that this Edge had on its left**, seen from outside the material. The naming applies it at the end of every feature, when the Edges have their names (`keep_directions` in `Namer`), and turns the Edge around with its Lanes where the Face lies on the other side (`World::reverse_edge`).
+
+| New Edge | Direction |
+|---|---|
+| no Edge of the input has its name: the inner side of a Hollow, an Edge a cut creates | as the operation built it |
+| an Edge of the input has its name, and both border a Face of one name | the Face stays on its side, wherever both have moved |
+| that Face was turned over where it lies, as the outside of a tool becomes the wall of a pocket | as the operation built it: the Face has exchanged the sides of all its Edges, and the Edges have stayed |
+| one Face lies on both sides of the Edge: a slit, a meridian of a torus | as the operation built it |
+
+**Decided on 2026-12-24**, after an unequal chamfer behind a Move Face had come out with its widths exchanged. The rule stands in the naming and not in the operations, because there it holds for all of them: Move Face, Draft, Extend Surface and the rounds that a Fillet or a Move Face takes out and rolls again all turned Edges around, each at a place of its own. It costs one lookup per new Edge.
+
+**What it changes in parts saved before.** Behind a feature that had turned an Edge around, whatever reads the direction of that Edge now reads the other one:
+
+| Saved behind the turned Edge | From now on |
+|---|---|
+| an unequal chamfer on it | its two widths change sides, to where they would have been without the feature in between |
+| a place on the round over it, stored as a share of the data of the round (`CarriedParameters` with `ranges`, in files since 2026-12-04): the origin of a Surface Sketch | the place lies turned by half a turn on the round, because the parameters of a round run along its Edge |
+| the same as bare values of the parameters, in older files | the same where the values still lie on the round; where they lie beyond its data the sketch fails with a lost reference (`ReferenceError::Lost`) and has to be placed again |
+
+Of the 1,372 part tests one held such a place, as bare values beyond the data; it now stores the same point in the new parameters. There is no flag in the file that would keep the old direction for old parts: the direction such a part was saved with is the accident the rule removes, and it could change with any edit upstream.
+
+It does not reach further than the names. Turning every Edge of a skin into the direction of the Edge it is the image of, those of the inner side of a Hollow too, was tried and dropped: which piece of a divided Face keeps its ID and its name can still depend on the direction of the Edges that divide it, and references stored in parts break when that changes.
+
 ## The keys of a name
 
 A key is a path from the name down to one of its leaves, written as the steps it passes and the leaf it ends at, and stored as its hash (`NameKey`, 64 bits). The steps and leaves:

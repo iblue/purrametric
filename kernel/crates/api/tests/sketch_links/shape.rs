@@ -1,5 +1,6 @@
-//! What an object outside a sketch is in space and what its image is in the plane of the sketch, from the numbers of
-//! the scene or from the model itself and computed here, without the derivations and the solver under test.
+//! What an object outside a sketch is in space, how a 3D sketch takes it, and what its image is in the plane of a
+//! sketch, from the numbers of the scene or from the model itself and computed here, without the derivations and the
+//! solver under test.
 
 use std::f64::consts::TAU;
 
@@ -9,7 +10,7 @@ use pm_geometry::{Circle, Curve, CurveEval, Frame, Line};
 use pm_naming::Token;
 use pm_numerics::{Vec2, Vec3, atan2};
 
-use crate::bench::{FOUND, position};
+use crate::bench::{FOUND, has_face_in, position};
 
 /// How finely a curve is sampled for a place on it, before the place is refined.
 const SAMPLES: u32 = 2000;
@@ -17,11 +18,12 @@ const SAMPLES: u32 = 2000;
 /// The halvings of a step that refine a place on a curve to the last digit.
 const HALVINGS: u32 = 60;
 
-/// What an object is in space: a point or a piece of a curve.
+/// What an object is in space: a point, a piece of a curve or a plane, the xy plane of a frame.
 #[derive(Clone, Debug)]
 pub enum Shape {
     Point(Vec3),
     Curve(Curve, f64, f64),
+    Plane(Frame),
 }
 
 /// The segment from `a` to `b`.
@@ -36,6 +38,11 @@ pub fn ring(center: Vec3, axis: Vec3, radius: f64) -> Shape {
     Shape::Curve(Curve::Circle(Circle::new(frame, radius)), 0.0, TAU)
 }
 
+/// The plane through a point across a direction.
+pub fn plane(through: Vec3, normal: Vec3) -> Shape {
+    Shape::Plane(Frame::new(through, normal, normal.any_perpendicular()).expect("a frame"))
+}
+
 impl Shape {
     /// The object as the model has it now: the point where a vertex is, and of a curve the stretch of it from the first
     /// edge that lies on it to the last of those that touch the shape or one another across a gap in it; none where
@@ -47,6 +54,7 @@ impl Shape {
                 let there = vertices.iter().any(|(_, v)| v.point().dist(*p) < FOUND);
                 return there.then(|| self.clone());
             }
+            Shape::Plane(frame) => return has_face_in(state, frame).then(|| self.clone()),
             Shape::Curve(curve, a, b) => (curve, *a, *b),
         };
         let mut on: Vec<(f64, f64)> = Vec::new();
@@ -68,7 +76,7 @@ impl Shape {
     pub fn start(&self) -> Shape {
         match self {
             Shape::Curve(curve, a, _) => Shape::Point(curve.eval(*a)),
-            Shape::Point(_) => self.clone(),
+            Shape::Point(_) | Shape::Plane(_) => self.clone(),
         }
     }
 
@@ -83,6 +91,7 @@ impl Shape {
                 return there.then(|| self.clone());
             }
             Shape::Curve(curve, ..) => curve,
+            Shape::Plane(_) => panic!("a sketch draws no plane"),
         };
         let mut on = Vec::new();
         for (id, entity) in sketch.entities() {
@@ -101,7 +110,7 @@ impl Shape {
     /// The stretch of the curve from the first to the last of the pieces of it at `on` that touch the shape.
     fn spanning(&self, mut on: Vec<(f64, f64)>) -> Option<Shape> {
         let Shape::Curve(curve, a, b) = self else {
-            panic!("a point has no pieces")
+            panic!("only a curve has pieces")
         };
         on.retain(|&(from, to)| from < b - FOUND && to > a + FOUND);
         let from = on.iter().map(|s| s.0).fold(f64::INFINITY, f64::min);
@@ -143,6 +152,8 @@ pub enum Kind {
     Ellipse,
     /// Any other curve.
     Free,
+    /// A plane, which has no image.
+    Plane,
 }
 
 /// The image of a shape in the plane of a sketch.
@@ -153,10 +164,11 @@ pub struct Image {
 }
 
 impl Image {
-    fn curve(&self) -> (&Curve, f64, f64) {
+    /// The curve of the object and its range.
+    pub fn curve(&self) -> (&Curve, f64, f64) {
         match &self.shape {
             Shape::Curve(curve, a, b) => (curve, *a, *b),
-            Shape::Point(p) => panic!("a point has no curve: {p:?}"),
+            other => panic!("no curve: {other:?}"),
         }
     }
 
@@ -178,6 +190,7 @@ impl Image {
             (Shape::Point(p), _) => self.frame.local(*p).xy(),
             (Shape::Curve(..), Kind::EdgeOn) => (self.span()[0] + self.span()[1]) * 0.5,
             (Shape::Curve(_, a, b), _) => self.at((a + b) / 2.0),
+            (Shape::Plane(_), _) => panic!("a plane has no image"),
         }
     }
 
@@ -195,10 +208,11 @@ impl Image {
 
     /// What the image is.
     pub fn kind(&self) -> Kind {
-        let Shape::Curve(curve, a, b) = &self.shape else {
-            return Kind::Point;
+        let (curve, a, b) = match &self.shape {
+            Shape::Point(_) => return Kind::Point,
+            Shape::Plane(_) => return Kind::Plane,
+            Shape::Curve(curve, a, b) => (curve, *a, *b),
         };
-        let (a, b) = (*a, *b);
         let normal = self.frame.z();
         let conic = |axis: Vec3, is_round: bool| {
             if axis.cross(normal).length() < 1e-9 {
@@ -275,6 +289,15 @@ impl Image {
         [1.0, -1.0].map(|sense| self.at(lowest(a, b, |t| sense * self.at(t).dot(along))))
     }
 
+    /// Whether the image of the curve lies on a straight line.
+    pub fn is_straight(&self) -> bool {
+        let (a, b) = self.range();
+        let (from, middle) = (self.at(a), self.at((a + b) / 2.0));
+        let along = (middle - from).normalized().unwrap_or(Vec2::ZERO);
+        let places = (0..=SAMPLES).map(|i| self.at(a + (b - a) * f64::from(i) / f64::from(SAMPLES)));
+        places.into_iter().all(|p| (p - from).cross(along).abs() < FOUND)
+    }
+
     /// The length of the image of the curve between two parameters.
     pub fn length(&self, from: f64, to: f64) -> f64 {
         let at = |i: u32| self.at(from + (to - from) * f64::from(i) / f64::from(SAMPLES));
@@ -338,6 +361,86 @@ impl Image {
             found.push((self.at(touch), true));
         }
         found
+    }
+}
+
+/// The object itself, as a 3D sketch takes it.
+impl Image {
+    /// What the object is.
+    pub fn kind_in_space(&self) -> Kind {
+        match &self.shape {
+            Shape::Point(_) => Kind::Point,
+            Shape::Plane(_) => Kind::Plane,
+            Shape::Curve(Curve::Line(_), ..) => Kind::Line,
+            Shape::Curve(Curve::Circle(_), ..) if self.is_closed() => Kind::Circle,
+            Shape::Curve(Curve::Circle(_), ..) => Kind::Arc,
+            Shape::Curve(Curve::Ellipse(_), ..) => Kind::Ellipse,
+            Shape::Curve(Curve::Nurbs(_) | Curve::Surface(_), ..) => Kind::Free,
+        }
+    }
+
+    /// The point, the middle of the range of a curve, or the origin of a plane.
+    pub fn middle(&self) -> Vec3 {
+        match &self.shape {
+            Shape::Point(p) => *p,
+            Shape::Curve(curve, a, b) => curve.eval((a + b) / 2.0),
+            Shape::Plane(frame) => frame.origin(),
+        }
+    }
+
+    /// The ends of a curve.
+    pub fn ends(&self) -> [Vec3; 2] {
+        let (curve, a, b) = self.curve();
+        [curve.eval(a), curve.eval(b)]
+    }
+
+    /// Where the curve comes nearest to `p`, a conic all the way around: the parameter and the distance.
+    pub fn nearest_in_space(&self, p: Vec3) -> (f64, f64) {
+        let (curve, a, b) = self.curve();
+        let apart = |t: f64| curve.eval(t).dist(p);
+        let (a, b) = match curve {
+            Curve::Circle(_) | Curve::Ellipse(_) if self.is_closed() => (0.0, TAU),
+            Curve::Circle(_) | Curve::Ellipse(_) => ((a + b) / 2.0 - TAU / 2.0, (a + b) / 2.0 + TAU / 2.0),
+            _ => (a, b),
+        };
+        let t = lowest(a, b, apart);
+        (t, apart(t))
+    }
+
+    /// Whether a curve without a closed form runs on beyond an end to `p`: the end is the nearest place, and `p` lies
+    /// ahead of it.
+    pub fn runs_on_to(&self, p: Vec3) -> bool {
+        let (curve, a, b) = self.curve();
+        let (t, _) = self.nearest_in_space(p);
+        let ahead = |end: f64, sense: f64| {
+            curve.eval(t).dist(curve.eval(end)) < FOUND
+                && (p - curve.eval(end)).dot(curve.derivative(end)) * sense > 0.0
+        };
+        self.kind_in_space() == Kind::Free && !self.is_closed() && (ahead(a, -1.0) || ahead(b, 1.0))
+    }
+
+    /// The length of the curve between two parameters.
+    pub fn length_in_space(&self, from: f64, to: f64) -> f64 {
+        let curve = self.curve().0;
+        let at = |i: u32| curve.eval(from + (to - from) * f64::from(i) / f64::from(SAMPLES));
+        (0..SAMPLES).map(|i| at(i + 1).dist(at(i))).sum()
+    }
+
+    /// The centre of a conic.
+    pub fn center_in_space(&self) -> Option<Vec3> {
+        match self.curve().0 {
+            Curve::Circle(c) => Some(c.frame().origin()),
+            Curve::Ellipse(e) => Some(e.frame().origin()),
+            _ => None,
+        }
+    }
+
+    /// How far `p` lies over a plane.
+    pub fn height(&self, p: Vec3) -> f64 {
+        match &self.shape {
+            Shape::Plane(frame) => frame.local(p).z,
+            other => panic!("no plane: {other:?}"),
+        }
     }
 }
 

@@ -44,13 +44,14 @@ A click on the corner of two lines cuts it by an equal distance, by two distance
 | 1 | two lines at a shared end, or at two ends on each other that nothing else uses | the chamfer; the two ends are merged first, as for the fillet |
 | 2 | in a 3D sketch | the same, in the plane of the two lines |
 | 3 | both lines construction geometry | the chamfer is as well |
-| 4 | an arc or another curve at the corner, a third entity, an end alone | refused, naming it |
+| 4 | an arc or another curve at the corner, a third entity, an end alone | refused, naming it; construction geometry beside two drawn lines is no third entity: it stays at the sharp corner, as the diagonals of a rectangle about its centre do |
 | 5 | a line of a derivation | refused (`Derived`) |
 | 6 | a line straight on or back | refused: no corner |
 | 7 | a distance not shorter than its line | refused, naming the line that would vanish |
 | 8 | an angle that leaves no triangle with the angle of the corner | refused, naming the second line |
 | 9 | the corner is dimensioned or a neighbour is mirrored about it | the point stays, with everything on it |
-| 10 | the corner of a pattern | on a seed in every instance, on an instance only there ([sketch-mirror-pattern.md](sketch-mirror-pattern.md)) |
+| 10 | a line has an equal length, or a point held in its middle | the relation stays, under its name, that of the line up to the sharp corner (`EqualDistance` between its ends, for a middle the point on the line as well): a polygon stays regular when its corners are cut |
+| 11 | the corner of a pattern | on a seed in every instance, on an instance only there ([sketch-mirror-pattern.md](sketch-mirror-pattern.md)) |
 
 ### Errors
 

@@ -102,7 +102,8 @@ pub use bernstein::{
     VectorSpace, bernstein_derivative_gram, bernstein_elevate, bernstein_elevation_matrix, bernstein_gram,
     bernstein_pair_weight, bernstein_product, bernstein_product_of, bernstein_product_over, bernstein_split_left,
     bernstein_split_right, bernstein_split_rows_left, bernstein_split_rows_right, bernstein_to_power,
-    bernstein_value_and_slope, bernstein_within, binomial, power_derivative, power_derivatives, power_to_bernstein,
+    bernstein_value_and_slope, bernstein_within, bernstein_within_of, binomial, power_derivative, power_derivatives,
+    power_to_bernstein,
 };
 pub use bound::{LowerBound, UpperBound};
 pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
@@ -147,8 +148,8 @@ pub use scatter::Scatter;
 pub use sets::DisjointSets;
 pub use solve::{
     DRAG_WEIGHT, GN_DAMPING, GN_LEAST_PART, GN_MAX_SHRINKS, GN_MAX_STEPS, GN_PART, GN_PART_STEPS, GN_SHRINK,
-    GN_SLIDE_RATIO, GaussNewton, GaussNewtonResult, LeastSquares, Minimum, NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM,
-    SolveError, solve_small, solve_small_over,
+    GN_SLIDE_FALL, GN_SLIDE_RATIO, GN_SLIDE_SHRINKS, GaussNewton, GaussNewtonResult, LeastSquares, Minimum,
+    NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM, SolveError, solve_small, solve_small_over,
 };
 pub use traced::{TracedPoints, TracedPolyline, TracedSegments, TracedVector};
 pub use transform::Transform;

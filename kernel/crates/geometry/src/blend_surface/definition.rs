@@ -284,8 +284,8 @@ impl BlendDefinition {
         self.closed
     }
 
-    /// Per side the distance of the centre from that support as a fraction of the larger one: 1 on both for a circle,
-    /// the offsets over their larger one for a chord.
+    /// Per side the distance of the centre from that support as a fraction of the larger one: 1 on both for a circle
+    /// and for a chord measured from the edge, the offsets over their larger one for a chord by offsets.
     ///
     /// # Cost
     /// O(1).
@@ -293,7 +293,7 @@ impl BlendDefinition {
         self.offset_scale
     }
 
-    /// Whether the cross section is a chord ([`BlendSection::Chamfer`]), not the curve of a ball.
+    /// Whether the cross section is a chord ([`BlendSection::is_chord`]), not the curve of a ball.
     ///
     /// # Cost
     /// O(1).

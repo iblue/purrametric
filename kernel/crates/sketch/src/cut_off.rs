@@ -70,7 +70,8 @@ impl Sketch {
     /// The entity the points were cut off is gone from the sketch with its legs, and what is left of it is there.
     ///
     /// # Errors
-    /// [`SketchError::Lost`] with the copies on other turns in a sketch that does not go around any more.
+    /// [`SketchError::Lost`] with the copies on other turns in a sketch that does not go around any more; those of
+    /// [`Sketch::settle_patterns`].
     ///
     /// # Cost
     /// O(entities + constraints) per point, and for a point with relations [`PLACES_ALONG`] evaluations of the system.
@@ -164,7 +165,8 @@ impl Sketch {
 
     /// The relations on the point `turns` lists on every turn it has a copy on, ascending by ID, each with its
     /// equations and whether they are met along the carrier of `piece`: at [`PLACES_ALONG`] places inside it,
-    /// everything else where it is.
+    /// everything else where it is. Asked of the sketch with its patterns up to date, as they are after the edit: what
+    /// went with the entity may have been a seed. A relation that goes with the instances of one holds nothing.
     ///
     /// # Errors
     /// As for [`Sketch::settle_cut_off`].
@@ -176,7 +178,9 @@ impl Sketch {
             return Ok(Vec::new());
         }
         self.refuse_lost_copies()?;
-        let system = System::new(self, self);
+        let mut settled = self.clone();
+        settled.settle_patterns()?;
+        let system = System::new(&settled, &settled);
         let mut holds: Vec<Hold> = relations
             .into_iter()
             .map(|relation| Hold {
@@ -184,7 +188,7 @@ impl Sketch {
                 equations: (0..system.rows())
                     .filter(|&row| system.owner(row) == Some(relation))
                     .count(),
-                along: true,
+                along: settled.has_constraint(relation),
             })
             .collect();
         let curve = self.entity_curve(piece)?.expect("a piece of a curve is a curve");

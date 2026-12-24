@@ -227,10 +227,25 @@ impl Build<'_> {
             (ma_rate + mb_rate) * (1.0 / denominator) - sum * (g_rate / (denominator * denominator)),
         )))
     }
+
+    /// The sign of the outer side of a chord, on which the edge lies, along the way to it from the point its contact
+    /// points are measured from: 1 from the centre of two offsets, on the other side of the chord, −1 from the point of
+    /// the edge itself ([`pm_geometry::BlendSection::EdgeChord`]).
+    ///
+    /// # Cost
+    /// O(1).
+    fn outward(&self) -> f64 {
+        match self.definition.section().edge_chord() {
+            Some(_) => -1.0,
+            None => 1.0,
+        }
+    }
+
     /// The derivative by u of the point of the fit of a chord, in closed form from the first order of the solution:
     /// with d = R − L and x = d / |d|, M′ = (L′ + R′) / 2, X′ = d′ / 2, x′ = (d′ − x (x·d′)) / |d|; for the normal
     /// y = w / |w| with w = (M − B) − x (x·(M − B)), w′ = (M − B)′ − x′ (x·(M − B)) − x (x′·(M − B) + x·(M − B)′) and
-    /// y′ = (w′ − y (y·w′)) / |w|. The parameters move by the rates of the solution.
+    /// y′ = (w′ − y (y·w′)) / |w|, both reversed where the chord is measured from its edge ([`Self::outward`]). The
+    /// parameters move by the rates of the solution.
     ///
     /// # Preconditions
     /// The solution has a cross section ([`Self::cross_section`]).
@@ -257,7 +272,7 @@ impl Build<'_> {
         Ok(SectionPoint {
             centre: middle_rate,
             x: d_rate * 0.5,
-            y: (w_rate - y * y.dot(w_rate)) * (1.0 / w.length()),
+            y: (w_rate - y * y.dot(w_rate)) * (self.outward() / w.length()),
             left: Vec2::new(s.rate[0], s.rate[1]),
             right: Vec2::new(s.rate[2], s.rate[3]),
         })
@@ -348,7 +363,7 @@ impl Build<'_> {
             Comparison::Greater => {}
             Comparison::Less | Comparison::Within => return Err(SolveError::NotConverged),
         }
-        let y = w.normalized().ok_or(SolveError::NotConverged)?;
+        let y = w.normalized().ok_or(SolveError::NotConverged)? * self.outward();
         let contact = |side: usize, v: f64| ContactPoint {
             position: s.contacts[side],
             uv: s.on_support(side)[0],
@@ -374,12 +389,20 @@ impl Build<'_> {
     /// between them ([`Self::chord_section`], [`Self::conic_section`]); where a spine guides the cross sections
     /// ([`BlendGuide::Spine`]), with the contact points in their order around the circle, the left one first: the edge
     /// lies on its supports only within its tolerance, and beside the run-out at which the spine ends the band is
-    /// narrower than that, so the point of the edge tells no side there.
+    /// narrower than that, so the point of the edge tells no side there. A chord measured from its edge has no circle:
+    /// its contact points lie on their sides where the edge lies beyond the chord ([`Self::edge_lies_beyond`]).
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] where there is no circle ([`Self::circle_of`]), or the contact points lie on the
-    /// wrong sides of the shoulder, on a spine in the wrong order.
+    /// wrong sides of the shoulder, on a spine in the wrong order, or of an edge a chord is measured from.
     pub(super) fn cross_section(&self, s: &SectionSolution) -> Result<CrossSection, SolveError> {
+        if self.definition.section().edge_chord().is_some() {
+            return if self.edge_lies_beyond(s) {
+                self.chord_section(s)
+            } else {
+                Err(SolveError::NotConverged)
+            };
+        }
         let circle = self.circle_of(s)?;
         let [vl, vr] = circle.places;
         let rho = circle.rho;
@@ -450,6 +473,8 @@ impl Build<'_> {
     /// the point of the edge moved across the plane of the circle into it, so these tell where the
     /// contact curves pass that point of the edge ([`GeometricAlgorithmsBlendSurface::contact_offsets`]).
     ///
+    /// The contact points of a chord measured from its edge have their distances from the point of the edge.
+    ///
     /// [`GeometricAlgorithmsBlendSurface::contact_offsets`]: crate::GeometricAlgorithmsBlendSurface::contact_offsets
     ///
     /// # Errors
@@ -458,6 +483,9 @@ impl Build<'_> {
     /// # Cost
     /// O(1).
     pub(super) fn contact_offsets(&self, s: &SectionSolution) -> Result<[f64; 2], SolveError> {
+        if self.definition.section().edge_chord().is_some() {
+            return Ok([-s.contacts[0].dist(s.ball), s.contacts[1].dist(s.ball)]);
+        }
         let circle = self.circle_of(s)?;
         Ok(circle.places.map(|v| v * circle.rho))
     }

@@ -96,7 +96,7 @@ A blend lies in space with its placement; fit, supports and edge stay in the spa
 - Vertex: point T, tolerance · s.
 - Edge: curve as above, range [k · t0, k · t1] with the factor k of its curve, tolerance · s.
 - Lane: its PCurve p (parameter of the edge, values in (u, v) of the face) becomes q(t′) = D · p(t′ / k) with k the factor of the edge and D = diag(k_u, k_v) that of the surface (`PCurve::mapped`). Line2 and NURBS2 map every D and k. Circle2, Ellipse2 and Sinusoid2 have an angle as their parameter; they lie only on edges with an angular parameter (k = 1). Circle2 and Ellipse2 map a D with k_u = k_v; a D with k_u ≠ k_v turns them into an ellipse with oblique semi-diameters, which no type of the PCurves represents: that is a clean failure (`TransformError::PCurveUnmapped`), not a case that occurs in the model as long as such PCurves lie only on surfaces with equal factors (Plane, Sphere, Torus, NURBS, Blend).
-- Face: surface as above; the cross section of a blend (`BlendSection`) has lengths as laws (radius, offsets): multiplied by s, the shares of the arc length stay; a mirror additionally swaps the offsets of a chamfer as before.
+- Face: surface as above; the cross section of a blend (`BlendSection`) has lengths, most of them as laws (radius, offsets, the lengths of a chamfer from its Edge): multiplied by s, the shares of the arc length and the angle of a chamfer stay; a mirror additionally swaps the sides of a chamfer as before.
 
 A rigid motion is the special case s = 1 of every row; the tests check the image of every type under a similarity against T(C(t)) or T(S(u, v)) and the rigid motion as a case of it.
 

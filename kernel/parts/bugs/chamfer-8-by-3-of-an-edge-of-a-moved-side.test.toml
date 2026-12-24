@@ -1,0 +1,12 @@
+description = "An unequal chamfer of 8 by 3 mm of a vertical Edge of a bar of 40 by 4 mm, one of whose long sides was moved out by 2 mm before. The Edge is still the same one after the move and runs the same way, so the chamfer takes 8 mm of the long side and 3 mm of the 6 mm of the end. The other way round it would take the whole end."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 2280.0000000000005
+area = 1351.4400374531756
+centroid = [20.912280701754387, 1.1052631578947365, 5.0]

@@ -300,11 +300,12 @@ export interface SketchTool<S> {
   /** What the pointer can snap to now; everything if not given. */
   snapScope?(state: S): SnapScope;
   /**
-   * Which objects of the sketch a click means now, those the tool can work on: of several curves in its reach, and of
-   * several points at one place (see `hitTest`). The nearest, whatever it is, if not given or none is among them, so
-   * that a click on another one says why it is refused.
+   * Which objects of the sketch and of the model before it a click means now, those the tool can work on: they go
+   * before others in its reach, a curve also before a point and an axis of the origin (see `hitTest`). A tool that
+   * takes points as well names them too. The nearest, whatever it is, if not given or none is in reach, so that a click
+   * on another one says why it is refused.
    */
-  prefers?(state: S, lookup: SketchLookup): ((object: NameId) => boolean) | null;
+  prefers?(state: S, context: ToolContext): ((object: NameId) => boolean) | null;
   /** The positions placed already that a click on them means again (see `SnapOptions.placed`); none if not given. */
   placed?(state: S): readonly SketchPosition[];
   /**
@@ -338,7 +339,7 @@ export interface ToolInstance {
   /** See `SketchTool.snapScope`. */
   snapScope(): SnapScope;
   /** See `SketchTool.prefers`. */
-  prefers(lookup: SketchLookup): ((object: NameId) => boolean) | null;
+  prefers(context: ToolContext): ((object: NameId) => boolean) | null;
   /** See `SketchTool.placed`. */
   placed(): readonly SketchPosition[];
   /** Takes over a change of the history of the sketch that no batch of the tool made (see `SketchTool.revised`). */
@@ -375,7 +376,7 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     excluded: (lookup) => tool.excluded?.(state, lookup) ?? NOTHING_EXCLUDED,
     marksSnap: () => tool.marksSnap?.(state) ?? true,
     snapScope: () => tool.snapScope?.(state) ?? WHOLE_SCOPE,
-    prefers: (lookup) => tool.prefers?.(state, lookup) ?? null,
+    prefers: (context) => tool.prefers?.(state, context) ?? null,
     placed: () => tool.placed?.(state) ?? [],
     revise(lookup) {
       state = tool.revised?.(state, lookup) ?? state;

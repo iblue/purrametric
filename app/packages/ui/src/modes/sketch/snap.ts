@@ -1006,8 +1006,10 @@ type FoundPoint = Found & { readonly name: NameId; readonly turn: number };
  * What lies under a screen position: a label, else a point, else an axis of the origin (the origin, which a point lying
  * on it would cover), else a curve, else a face or a plane of the model. Of points and of curves the one meant is found
  * as `snap` finds it: the nearest, and of those that cannot be aimed apart one of the sketch before one of the model.
- * Of several curves in reach, and of several points of the sketch that cannot be aimed apart, the click means one that
- * it `prefers`, if one is among them, e.g. one the tool can change.
+ * What the click `prefers` goes before what it does not, e.g. what the tool can change: of several points of the sketch
+ * that cannot be aimed apart, of several curves in reach, and a curve before a point the click has no use for, as the
+ * end of a line for a tool that takes lines, and before an axis of the origin that is drawn on it. Without any in reach
+ * it means the nearest, whatever it is.
  *
  * # Cost
  * O(labels + points + segments of the drawn sketch), and one pick in the model.
@@ -1028,24 +1030,40 @@ export function hitTest(
   const drawn =
     (nearestDrawn &&
       prefers &&
-      index.points.find(
-        ({ name, screen }) => screenDistance(screen, nearestDrawn.screen) <= SAME_AIM_PX && prefers(name),
+      nearest(
+        index.points.filter(
+          ({ name, screen }) => screenDistance(screen, nearestDrawn.screen) <= SAME_AIM_PX && prefers(name),
+        ),
+        at,
+        POINT_PICK_RADIUS,
       )) ??
     nearestDrawn;
   const point = meant<FoundPoint>(at, [
     drawn && { at: drawn.screen, name: drawn.name, turn: drawn.turn },
     picked?.kind === 'point' ? { at: picked.seen, name: picked.name, turn: 0 } : null,
   ]);
-  if (point) {
+  if (point && (!prefers || prefers(point.name))) {
+    return { kind: 'point', name: point.name, turn: point.turn };
+  }
+  const preferred =
+    prefers &&
+    curveMeant(
+      at,
+      { ...index, curves: index.curves.filter(({ name }) => prefers(name)) },
+      picked?.kind === 'curve' && prefers(picked.name) ? picked : null,
+    );
+  if (point && !preferred) {
     return { kind: 'point', name: point.name, turn: point.turn };
   }
   // The origin's mark is drawn on the main turn.
   const { origin } = index;
-  if (origin && origin.ends.some((end) => nearestOnSegment(at, origin.screen, end).distance <= CURVE_PICK_RADIUS)) {
+  if (
+    !preferred &&
+    origin?.ends.some((end) => nearestOnSegment(at, origin.screen, end).distance <= CURVE_PICK_RADIUS)
+  ) {
     return { kind: 'point', name: origin.name, turn: 0 };
   }
-  const preferred = prefers && { ...index, curves: index.curves.filter(({ name }) => prefers(name)) };
-  const curve = (preferred && curveMeant(at, preferred, null)) ?? curveMeant(at, index, picked);
+  const curve = preferred ?? curveMeant(at, index, picked);
   if (curve?.of === 'model') {
     return { kind: 'curve', name: curve.picked.name, turn: 0, position: curve.picked.position };
   }

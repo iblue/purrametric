@@ -616,6 +616,10 @@ button {
 .pm {
   background: var(--panel);
 }
+/* What hears the keys of the fields of a page: its parts lie in the page as if it was not there. */
+.pm-keyed {
+  display: contents;
+}
 .pm-top {
   display: flex;
   align-items: center;

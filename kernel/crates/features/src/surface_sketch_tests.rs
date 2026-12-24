@@ -14,14 +14,15 @@ use pm_topology::FaceId;
 
 use pm_oriented_geometry::prelude::*;
 
+use crate::move_face_tests::edit_faces;
 use crate::prelude::*;
 use crate::seed_tests::{along_x, mirror, pattern};
 use crate::tests::{Collect, circle, created, extrude_with, face_reference, near, sketch_on};
 use crate::tool::{ProfileResult, ToolOperation};
 use crate::{
-    BasePlane, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, HelixFeature, HelixSize,
-    Located, ParameterError, Part, PlaneChoice, ReferenceError, RevolveExtent, RevolveFeature, Seed, SketchFeature,
-    SketchPlace, SketchPlacement, SmoothNeighbours, SurfacePlacement, resolve_faces,
+    BasePlane, Coordinate, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, FaceMotion, Feature, FeatureError,
+    HelixFeature, HelixSize, Located, ParameterError, Part, PlaneChoice, ReferenceError, RevolveExtent, RevolveFeature,
+    Seed, SketchFeature, SketchPlace, SketchPlacement, SmoothNeighbours, SurfacePlacement, resolve_faces,
 };
 
 /// The radius of the cylinder of [`cylinder`].
@@ -1281,6 +1282,51 @@ fn a_face_lost_upstream_fails_the_sketch_as_a_lost_reference() {
     let error = part.regenerate(sketch - 1).expect_err("the mantle is lost").error;
     assert!(
         matches!(error, FeatureError::Reference(_, ReferenceError::Lost)),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn an_origin_beyond_the_data_of_a_round_is_lost() {
+    // Half a cylinder whose lid is tilted: the round along its rim, half an ellipse, has data only as far as the rim
+    // goes. A place kept by the values of its parameters, from a round over another range, can lie beyond them.
+    let corners = [(0.0, 0.0), (RADIUS, 0.0), (0.0, RADIUS), (-RADIUS, 0.0)];
+    let (mut part, at, wall) = wall(&corners, &[&[0, 1, 2, 3], &[3, 1]]);
+    let state = part.state_after(at).expect("computed");
+    let is_mantle = |reference: &&Reference| {
+        let Some(Located::Face(face)) = state.locate(reference.name()) else {
+            panic!("a Face of the wall")
+        };
+        matches!(state.world().face(face).surface(), pm_geometry::Surface::Cylinder(_))
+    };
+    let mantle = wall.iter().find(is_mantle).expect("the cylinder").name().clone();
+    let lid = face_reference(&part, at, Token::End).name().clone();
+    // About an axis in the plane of the lid; the neutral axis is its normal.
+    let tilt = FaceMotion {
+        axis: Coordinate::X,
+        angle: 0.2,
+        ..FaceMotion::NEUTRAL
+    };
+    edit_faces(&mut part, std::slice::from_ref(&lid), 0.0, tilt).expect("the lid tilts");
+    let set = crate::FilletSet {
+        targets: vec![crate::tool_tests::reference(&part, &Name::edge(vec![lid, mantle]))],
+        size: 0.5,
+        controls: Vec::new(),
+    };
+    let name = part.new_feature_name(Token::Fillet);
+    let at = part.insert(Feature::Fillet(crate::FilletFeature::new(name, vec![set], true)));
+    part.regenerate(at).expect("the rim rounds");
+    let round = face_reference(&part, at, Token::Blend);
+    let middle = middle_of(&part, at, &round, 0);
+    let data = middle.parameters.ranges[0].expect("the data of the round end with the rim");
+    let beyond = Vec2::new(data.hi() + (data.hi() - data.lo()), middle.parameters.uv.y);
+    let origin = SurfacePlace {
+        parameters: pm_geometry::CarriedParameters::values(beyond),
+        ..middle
+    };
+    let error = surface_sketch(&mut part, vec![round], origin, &[]).expect_err("no place of the round");
+    assert!(
+        matches!(error, FeatureError::Reference(0, ReferenceError::Lost)),
         "{error:?}"
     );
 }

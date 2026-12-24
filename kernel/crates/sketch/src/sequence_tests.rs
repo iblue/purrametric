@@ -1,0 +1,682 @@
+//! Random sequences of edits with the tools that cut corners, mirror and repeat entities, in between what a user does
+//! to a sketch anyway: drawing, relating, dimensioning, dragging, trimming, removing. After every edit the sketch is
+//! measured from the places of its points alone, without the equations the solver uses. A sequence depends on its
+//! number only, so that one that fails is found again.
+
+use std::collections::BTreeSet;
+use std::f64::consts::TAU;
+
+use pm_geometry::CurveEval;
+use pm_naming::Name;
+use pm_numerics::{LINEAR_RESOLUTION, Motion2, SplitMix64, Vec2, Vec3, atan2, sin_cos};
+
+use crate::chamfer::ChamferSize;
+use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+use crate::edit::{SketchEdit, SketchRef, SplitPlace};
+use crate::entity::{CircleEntity, EntityGeometry, LineEntity};
+use crate::error::SketchError;
+use crate::id::{EntityId, SketchPointId};
+use crate::pattern::{
+    AngularStep, LinearStep, PatternAngle, PatternDirection, PatternLayout, PatternSpec, Spacing, StepSpec,
+};
+use crate::shape::Shape;
+use crate::sketch::Sketch;
+use crate::test_support::{created, empty, named};
+
+/// How many sequences run: enough for every edit with every other, and few enough for a test of every build.
+const SEQUENCES: u64 = 80;
+
+/// The edits of a sequence: with fewer the images and instances of what is an image or an instance itself are rare,
+/// with more a sketch is so constrained that most edits are refused.
+const EDITS: u32 = 25;
+
+/// The first edits of a sequence draw, so that there is something to edit.
+const DRAWN_FIRST: u32 = 3;
+
+/// The side of the square the sketches are drawn in, in mm.
+const PAPER: f64 = 100.0;
+
+/// How far a place may be off, in mm: five linear resolutions, because a solve ends within one per equation and a
+/// place measured here depends on a few.
+const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
+
+/// How far a point may move that an edit leaves alone, in mm: the solve after the edit moves it by the residuals the
+/// solve before left, which add up over the relations that hold it.
+const STAYS: f64 = 20.0 * LINEAR_RESOLUTION;
+
+/// The steps of a drag, each solved from the one before it as while the pointer moves.
+const DRAG_STEPS: u32 = 5;
+
+/// What a user does to a sketch.
+#[derive(Clone, Debug)]
+enum Act {
+    /// A batch of edits.
+    Edit(SketchEdits),
+    /// The point is pulled by the vector and let go.
+    Drag(Name, Vec3),
+}
+
+/// A batch of edits.
+type SketchEdits = Vec<SketchEdit>;
+
+impl Act {
+    /// The sketch after it.
+    fn apply(&self, s: &Sketch) -> Result<Sketch, SketchError> {
+        match self {
+            Act::Edit(edits) => s.edit(edits).map(|(after, _)| after),
+            Act::Drag(point, by) => {
+                let from = s.point(s.point_id(point).expect("a point of the sketch")).position;
+                let mut now = s.clone();
+                for step in 1..=DRAG_STEPS {
+                    now = now.drag(point, from + *by * (f64::from(step) / f64::from(DRAG_STEPS)))?;
+                }
+                now.edit(&[]).map(|(after, _)| after)
+            }
+        }
+    }
+}
+
+/// Draws the acts of one sequence.
+struct Hand {
+    random: SplitMix64,
+}
+
+impl Hand {
+    /// A number in 0..n.
+    fn below(&mut self, n: usize) -> usize {
+        self.random.below(n as u64) as usize
+    }
+
+    /// Yes once in `n`.
+    fn once_in(&mut self, n: usize) -> bool {
+        self.below(n) == 0
+    }
+
+    /// One of the list; none of an empty one.
+    fn of<T: Clone>(&mut self, list: &[T]) -> Option<T> {
+        (!list.is_empty()).then(|| list[self.below(list.len())].clone())
+    }
+
+    /// A place on the paper, two times of three on a grid of ten by ten, so that things lie on each other.
+    fn place(&mut self) -> Vec3 {
+        let half = PAPER / 2.0;
+        let (x, y) = (self.random.between(-half, half), self.random.between(-half, half));
+        let snapped = |v: f64| (v / 10.0).round() * 10.0;
+        if self.once_in(3) {
+            Vec3::new(x, y, 0.0)
+        } else {
+            Vec3::new(snapped(x), snapped(y), 0.0)
+        }
+    }
+
+    /// One of the entities that are `kind`, by name.
+    fn entity(&mut self, s: &Sketch, kind: fn(&EntityGeometry<SketchPointId>) -> bool) -> Option<SketchRef> {
+        let all: Vec<Name> = s
+            .entities()
+            .filter(|(_, e)| kind(&e.geometry))
+            .map(|(_, e)| e.name.clone())
+            .collect();
+        self.of(&all).map(|name| named(&name))
+    }
+
+    /// Up to `most` entities, one possibly named twice; none of a sketch without any.
+    fn entities(&mut self, s: &Sketch, most: usize) -> Option<Vec<SketchRef>> {
+        let count = 1 + self.below(most);
+        (0..count).map(|_| self.entity(s, |_| true)).collect()
+    }
+
+    /// One of the points, by name.
+    fn point(&mut self, s: &Sketch) -> SketchRef {
+        let all: Vec<Name> = s.points().map(|(_, p)| p.name.clone()).collect();
+        named(&self.of(&all).expect("the origin"))
+    }
+
+    /// A point to draw from: one of the sketch, or a new one.
+    fn end(&mut self, s: &Sketch, edits: &mut SketchEdits) -> SketchRef {
+        if self.once_in(3) {
+            return self.point(s);
+        }
+        edits.push(SketchEdit::AddPoint { position: self.place() });
+        created(edits.len() - 1, 0)
+    }
+
+    /// Lines one after the other, a rectangle, an arc or a circle.
+    fn draw(&mut self, s: &Sketch) -> SketchEdits {
+        let mut edits = Vec::new();
+        let construction = self.once_in(6);
+        let drawn = match self.below(4) {
+            0 => {
+                let mut start = self.end(s, &mut edits);
+                for _ in 0..1 + self.below(3) {
+                    let end = self.end(s, &mut edits);
+                    let geometry = EntityGeometry::Line(LineEntity {
+                        start,
+                        end: end.clone(),
+                    });
+                    edits.push(SketchEdit::AddEntity { geometry, construction });
+                    start = end;
+                }
+                return edits;
+            }
+            1 => Shape::Rectangle {
+                first: self.end(s, &mut edits),
+                opposite: self.end(s, &mut edits),
+            },
+            2 => Shape::ArcThrough {
+                start: self.end(s, &mut edits),
+                end: self.end(s, &mut edits),
+                through: self.place(),
+            },
+            _ => {
+                let circle = CircleEntity {
+                    center: self.end(s, &mut edits),
+                    radius: self.random.between(0.02, 0.3) * PAPER,
+                };
+                let geometry = EntityGeometry::Circle(circle);
+                edits.push(SketchEdit::AddEntity { geometry, construction });
+                return edits;
+            }
+        };
+        edits.push(SketchEdit::AddShape {
+            shape: drawn,
+            construction,
+        });
+        edits
+    }
+
+    /// A relation between lines, points and curves, or a dimension of what is picked.
+    fn relate(&mut self, s: &Sketch) -> Option<SketchEdit> {
+        let is_line = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(_));
+        let relation = match self.below(10) {
+            0 => G::HorizontalLine {
+                line: self.entity(s, is_line)?,
+            },
+            1 => G::VerticalLine {
+                line: self.entity(s, is_line)?,
+            },
+            2 => G::Perpendicular {
+                line_a: self.entity(s, is_line)?,
+                line_b: self.entity(s, is_line)?,
+            },
+            3 => G::EqualLength {
+                line_a: self.entity(s, is_line)?,
+                line_b: self.entity(s, is_line)?,
+            },
+            4 => G::PointOnCurve {
+                point: self.point(s),
+                curve: self.entity(s, is_line)?,
+            },
+            5 => G::Midpoint {
+                point: self.point(s),
+                curve: self.entity(s, is_line)?,
+            },
+            6 => G::Symmetric {
+                a: self.point(s),
+                b: self.point(s),
+                line: self.entity(s, is_line)?,
+            },
+            _ => {
+                let picks: Vec<Name> = s
+                    .entities()
+                    .map(|(_, e)| e.name.clone())
+                    .chain(s.points().map(|(_, p)| p.name.clone()))
+                    .collect();
+                let picks = [self.of(&picks)?, self.of(&picks)?];
+                let candidates = s.dimension_candidates(&picks).ok()?;
+                let constraint = self.of(&candidates)?.constraint.map(named, named);
+                return Some(SketchEdit::AddConstraint { constraint });
+            }
+        };
+        let constraint = Constraint::Geometric(relation);
+        Some(SketchEdit::AddConstraint { constraint })
+    }
+
+    /// Another value for one of the dimensions.
+    fn value(&mut self, s: &Sketch) -> Option<SketchEdit> {
+        let all: Vec<(Name, f64)> = s
+            .constraints()
+            .filter_map(|(_, c)| Some((c.name.clone(), c.constraint.value()?)))
+            .collect();
+        let (name, value) = self.of(&all)?;
+        Some(SketchEdit::SetValue {
+            constraint: named(&name),
+            value: value * self.random.between(0.7, 1.4),
+        })
+    }
+
+    /// A chamfer or a fillet of a corner of two lines, at times larger than one of them.
+    fn cut_corner(&mut self, s: &Sketch) -> Option<SketchEdit> {
+        // Only of corners at which nothing but two lines ends: an arc that loses its middle there gains freedom.
+        let at = |p: SketchPointId| -> Vec<EntityId> {
+            let there = s.entities().filter(|(_, e)| e.geometry.points().contains(&p));
+            let lines = there.map(|(id, e)| (id, matches!(e.geometry, EntityGeometry::Line(_))));
+            lines
+                .map(|(id, is_line)| is_line.then_some(id))
+                .collect::<Option<_>>()
+                .unwrap_or_default()
+        };
+        let corners: Vec<(Name, Vec<EntityId>)> = s
+            .points()
+            .map(|(id, p)| (p.name.clone(), at(id)))
+            .filter(|(_, lines)| lines.len() == 2)
+            .collect();
+        let (corner, lines) = self.of(&corners)?;
+        let first = lines[self.below(2)];
+        let (a, b) = s.entity(first).geometry.ends().expect("a line has two ends");
+        let distance = self.random.between(0.05, 1.2) * apart(place(s, a), place(s, b));
+        let size = match self.below(4) {
+            0 => {
+                return Some(SketchEdit::Fillet {
+                    corner: named(&corner),
+                    radius: distance / 2.0,
+                });
+            }
+            1 => ChamferSize::Equal { distance },
+            2 => ChamferSize::Distances {
+                first: distance,
+                second: self.random.between(0.5, 1.5) * distance,
+            },
+            _ => ChamferSize::DistanceAngle {
+                distance,
+                angle: self.random.between(0.05, 2.5),
+            },
+        };
+        Some(SketchEdit::Chamfer {
+            corner: named(&corner),
+            first: named(&s.entity(first).name),
+            size,
+        })
+    }
+
+    /// What a step spans.
+    fn spacing(&mut self) -> Spacing {
+        if self.once_in(2) { Spacing::Step } else { Spacing::Whole }
+    }
+
+    /// A direction of a linear pattern, with the step it has if `kept`.
+    fn direction(&mut self, kept: bool) -> PatternDirection<SketchRef> {
+        let new = LinearStep {
+            along: None,
+            reverse: self.once_in(3),
+            distance: self.random.between(0.05, 0.8) * PAPER,
+        };
+        PatternDirection {
+            step: if kept { StepSpec::Kept } else { StepSpec::New(new) },
+            spacing: self.spacing(),
+            count: 1 + self.below(4) as u32,
+        }
+    }
+
+    /// A pattern, linear or about a point.
+    fn pattern(&mut self, s: &Sketch) -> Option<SketchEdit> {
+        let seeds = self.entities(s, 4)?;
+        let layout = if self.once_in(2) {
+            PatternSpec::Linear {
+                first: self.direction(false),
+                second: self.once_in(3).then(|| self.direction(false)),
+            }
+        } else {
+            let step = AngularStep {
+                reverse: self.once_in(3),
+                angle: self.random.between(0.05, 4.0),
+            };
+            let turn = PatternAngle {
+                step: StepSpec::New(step),
+                spacing: self.spacing(),
+            };
+            PatternSpec::Circular {
+                center: self.point(s),
+                count: 1 + self.below(6) as u32,
+                turn: self.once_in(2).then_some(turn),
+            }
+        };
+        Some(SketchEdit::AddPattern {
+            seeds,
+            layout,
+            skipped: if self.once_in(3) { vec![(2, 1)] } else { Vec::new() },
+        })
+    }
+
+    /// Another number of instances for one of the linear patterns, and what it skips.
+    fn change_pattern(&mut self, s: &Sketch) -> Option<SketchEdit> {
+        let all: Vec<_> = s
+            .patterns()
+            .filter(|(_, p)| matches!(p.layout, PatternLayout::Linear { .. }))
+            .map(|(id, _)| id)
+            .collect();
+        let pattern = s.pattern(self.of(&all)?);
+        let two = pattern.layout.steps().count() > 1;
+        Some(SketchEdit::SetPattern {
+            pattern: named(&pattern.name),
+            seeds: pattern.seeds.iter().map(|&e| named(&s.entity(e).name)).collect(),
+            layout: PatternSpec::Linear {
+                first: self.direction(true),
+                second: two.then(|| self.direction(true)),
+            },
+            skipped: if self.once_in(3) { vec![(3, 1)] } else { Vec::new() },
+        })
+    }
+
+    /// Cuts something off an entity at a random place of it, or splits it there.
+    fn cut(&mut self, s: &Sketch) -> Option<SketchEdit> {
+        let all: Vec<EntityId> = s.entities().map(|(id, _)| id).collect();
+        let id = self.of(&all)?;
+        let curve = s.entity_curve(id).ok()??;
+        let pick = curve.curve.eval(self.random.between(curve.t0, curve.t1));
+        let entity = named(&s.entity(id).name);
+        Some(if self.once_in(2) {
+            SketchEdit::Trim { entity, pick }
+        } else {
+            let at = SplitPlace::Nearest(pick);
+            SketchEdit::Split { entity, at }
+        })
+    }
+
+    /// Any of these; none if the sketch has not what it needs.
+    fn any(&mut self, s: &Sketch) -> Option<Act> {
+        let is_line = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(_));
+        let edit = match self.below(16) {
+            0 => return Some(Act::Edit(self.draw(s))),
+            1..4 => self.relate(s)?,
+            4 => self.value(s)?,
+            5..8 => SketchEdit::Mirror {
+                entities: self.entities(s, 4)?,
+                line: self.entity(s, is_line)?,
+            },
+            8 | 9 => self.cut_corner(s)?,
+            10 | 11 => self.pattern(s)?,
+            12 => self.change_pattern(s)?,
+            13 => self.cut(s)?,
+            14 => SketchEdit::RemoveEntity {
+                entity: self.entity(s, |_| true)?,
+            },
+            _ => {
+                let free: Vec<Name> = s
+                    .points()
+                    .filter(|&(id, _)| id != s.origin())
+                    .map(|(_, p)| p.name.clone())
+                    .collect();
+                let mut by = || self.random.between(-0.2, 0.2) * PAPER;
+                let by = Vec3::new(by(), by(), 0.0);
+                return Some(Act::Drag(self.of(&free)?, by));
+            }
+        };
+        Some(Act::Edit(vec![edit]))
+    }
+}
+
+/// Where a point lies in the plane of the sketch.
+fn place(s: &Sketch, p: SketchPointId) -> Vec2 {
+    s.point(p).position.xy()
+}
+
+/// The distance of two places.
+fn apart(a: Vec2, b: Vec2) -> f64 {
+    (a - b).length()
+}
+
+/// The ends of a line; none of another entity.
+fn line(s: &Sketch, e: EntityId) -> Option<[Vec2; 2]> {
+    match &s.entity(e).geometry {
+        EntityGeometry::Line(l) => Some([place(s, l.start), place(s, l.end)]),
+        _ => None,
+    }
+}
+
+/// The centre and the radius of a circle or an arc; none of another entity.
+fn round(s: &Sketch, e: EntityId) -> Option<(Vec2, f64)> {
+    match &s.entity(e).geometry {
+        EntityGeometry::Circle(c) => Some((place(s, c.center), c.radius)),
+        EntityGeometry::Arc(a) => Some((place(s, a.center), apart(place(s, a.start), place(s, a.center)))),
+        _ => None,
+    }
+}
+
+/// How far `p` lies from the line through two points.
+fn from_line(p: Vec2, [a, b]: [Vec2; 2]) -> f64 {
+    (p - a).cross(b - a).abs() / (b - a).length()
+}
+
+/// How far a constraint of the kinds the edits here make is off, in mm; none for another kind.
+fn off(s: &Sketch, constraint: &Constraint<SketchPointId, EntityId>) -> Option<f64> {
+    let p = |p: SketchPointId| place(s, p);
+    let along = |e: EntityId| line(s, e).map(|[a, b]| b - a);
+    Some(match *constraint {
+        Constraint::Geometric(G::HorizontalLine { line }) => along(line)?.y.abs(),
+        Constraint::Geometric(G::VerticalLine { line }) => along(line)?.x.abs(),
+        Constraint::Geometric(G::Perpendicular { line_a, line_b }) => {
+            let (a, b) = (along(line_a)?, along(line_b)?);
+            a.dot(b).abs() / a.length().max(b.length())
+        }
+        Constraint::Geometric(G::EqualLength { line_a, line_b }) => {
+            (along(line_a)?.length() - along(line_b)?.length()).abs()
+        }
+        Constraint::Geometric(G::EqualDistance { a, b, c, d }) => (apart(p(a), p(b)) - apart(p(c), p(d))).abs(),
+        Constraint::Geometric(G::EqualRadius { a, b }) => (round(s, a)?.1 - round(s, b)?.1).abs(),
+        Constraint::Geometric(G::Symmetric { a, b, line: axis }) => {
+            let axis = line(s, axis)?;
+            let along = axis[1] - axis[0];
+            let foot = axis[0] + along * ((p(a) - axis[0]).dot(along) / along.dot(along));
+            apart(foot + (foot - p(a)), p(b))
+        }
+        Constraint::Geometric(G::Midpoint { point, curve }) => {
+            let [a, b] = line(s, curve)?;
+            apart(p(point), (a + b) * 0.5)
+        }
+        Constraint::Geometric(G::PointOnCurve { point, curve }) => match round(s, curve) {
+            Some((center, radius)) => (apart(p(point), center) - radius).abs(),
+            None => from_line(p(point), line(s, curve)?),
+        },
+        Constraint::Value(V::PointPointDistance { a, b, value }) => (apart(p(a), p(b)) - value).abs(),
+        Constraint::Value(V::PointLineDistance { point, line: l, value }) => {
+            (from_line(p(point), line(s, l)?) - value).abs()
+        }
+        Constraint::Value(V::Radius { circle, value }) => (round(s, circle)?.1 - value).abs(),
+        Constraint::Value(V::ArcAngle { arc, value }) => {
+            let EntityGeometry::Arc(ends) = &s.entity(arc).geometry else {
+                return None;
+            };
+            // From the start to the middle and on to the end, each the shorter way.
+            let [start, middle, end] = [ends.start, ends.mid, ends.end].map(|q| p(q) - p(ends.center));
+            ((start.angle(middle) + middle.angle(end)).abs() - value).abs() * start.length()
+        }
+        Constraint::Value(V::Diameter { circle, value }) => (2.0 * round(s, circle)?.1 - value).abs(),
+        _ => return None,
+    })
+}
+
+/// The share of what a step spans that the instance `steps` steps from the seed lies at.
+fn share(steps: u32, spacing: Spacing, count: u32) -> f64 {
+    match spacing {
+        Spacing::Step => f64::from(steps),
+        // Of one instance alone the seed: 0 of anything.
+        Spacing::Whole => f64::from(steps) / f64::from(count.max(2) - 1),
+    }
+}
+
+/// How the instance `(i, j)` lies to the seed, the seed being (1, 1).
+fn motion(s: &Sketch, layout: &PatternLayout<SketchPointId, EntityId>, (i, j): (u32, u32)) -> Motion2 {
+    match layout {
+        PatternLayout::Linear { first, second } => {
+            let way = |d: &crate::pattern::LinearDirection<EntityId>, k: u32| {
+                let [a, b] = line(s, d.step).expect("a step is a line");
+                (b - a) * share(k - 1, d.spacing, d.count)
+            };
+            let second = second.as_ref().map_or(Vec2::ZERO, |d| way(d, j));
+            Motion2::translation(way(first, i) + second)
+        }
+        PatternLayout::Circular { center, count, turn } => {
+            let angle = match turn {
+                None => TAU * f64::from(i - 1) / f64::from(*count),
+                Some(turn) => {
+                    let EntityGeometry::Arc(a) = &s.entity(turn.step).geometry else {
+                        panic!("the step about a point is an arc");
+                    };
+                    let [start, mid, end] = [a.start, a.mid, a.end].map(|q| place(s, q) - place(s, a.center));
+                    // From the start to the middle and as far again, which is less than a full turn.
+                    let half = atan2(start.cross(mid), start.dot(mid));
+                    let (sin, cos) = sin_cos(2.0 * half);
+                    let turned = Vec2::new(cos * start.x - sin * start.y, sin * start.x + cos * start.y);
+                    assert!(apart(turned, end) < OFF, "the middle of a step halves it");
+                    2.0 * half * share(i - 1, turn.spacing, *count)
+                }
+            };
+            Motion2::rotation_about(place(s, *center), angle)
+        }
+    }
+}
+
+/// Whether an entity has lost its size, which a solve can do to a line whose ends come to lie on each other. Nothing is
+/// measured on such a sketch.
+fn is_collapsed(s: &Sketch) -> bool {
+    // A hundred resolutions: shorter, the direction of a line is not known well enough to measure from it.
+    let small = |a: SketchPointId, b: SketchPointId| apart(place(s, a), place(s, b)) < 100.0 * LINEAR_RESOLUTION;
+    s.entities().any(|(_, e)| match &e.geometry {
+        EntityGeometry::Line(l) => small(l.start, l.end),
+        EntityGeometry::Arc(a) => small(a.start, a.mid) || small(a.mid, a.end) || small(a.start, a.center),
+        EntityGeometry::Circle(c) => c.radius < 100.0 * LINEAR_RESOLUTION,
+        _ => false,
+    })
+}
+
+/// Checks a sketch as it stands: every instance lies where its pattern puts it, every pattern has its instances once,
+/// every relation holds, a name is that of one object, and a file with its content gives the same sketch.
+fn assert_sound(s: &Sketch, case: &str) {
+    // A place of an instance is off by what its step is off, as many times as it is steps away.
+    let allowed = |(i, j): (u32, u32)| OFF * f64::from(i.max(j));
+    for (_, p) in s.points() {
+        let Some(instance) = p.instance else { continue };
+        let index = instance.steps.index();
+        let moved = motion(s, &s.pattern(instance.pattern).layout, index).apply(place(s, instance.of));
+        let away = apart(moved, p.position.xy());
+        assert!(
+            away <= allowed(index),
+            "{case}: {:?} is {away} away from {moved:?}",
+            p.name
+        );
+    }
+    for (id, pattern) in s.patterns() {
+        let mut made: Vec<_> = s
+            .entities()
+            .filter_map(|(_, e)| e.instance.filter(|i| i.pattern == id).map(|i| (i.of, i.steps)))
+            .collect();
+        made.sort();
+        let mut meant: Vec<_> = pattern
+            .places()
+            .filter(|steps| !pattern.skipped.contains(steps))
+            .flat_map(|steps| pattern.seeds.iter().map(move |&seed| (seed, steps)))
+            .filter(|place| !pattern.taken.contains(place))
+            .collect();
+        meant.sort();
+        assert_eq!(made, meant, "{case}: the instances of {:?}", pattern.name);
+    }
+    for (_, c) in s.constraints() {
+        if let Some(off) = off(s, &c.constraint) {
+            assert!(off <= OFF, "{case}: {:?} {:?} is {off} off", c.name, c.constraint);
+        }
+    }
+    let content = s.content();
+    let names: Vec<&Name> = s
+        .points()
+        .map(|(_, p)| &p.name)
+        .chain(s.entities().map(|(_, e)| &e.name))
+        .chain(s.constraints().map(|(_, c)| &c.name))
+        .chain(s.patterns().map(|(_, p)| &p.name))
+        .collect();
+    assert_eq!(
+        names.iter().collect::<BTreeSet<_>>().len(),
+        names.len(),
+        "{case}: a name twice"
+    );
+    let read = Sketch::from_content(s.name().clone(), *s.frame(), content.clone());
+    let read = read.unwrap_or_else(|e| panic!("{case}: the file does not open: {e:?}"));
+    assert_eq!(read.content(), content, "{case}: the file");
+}
+
+/// Checks what an edit leaves alone. Every pattern stays, unless what it repeats is removed. A corner that is cut, an
+/// image and a pattern are added to what is solved already, so that every point stays where it is and every relation
+/// there; a corner that is cut and a pattern, held by their dimensions, leave the sketch the freedom it has.
+fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
+    let Act::Edit(edits) = act else { return };
+    if !matches!(
+        edits[0],
+        SketchEdit::RemoveEntity { .. } | SketchEdit::SetPattern { .. }
+    ) {
+        let kept: BTreeSet<&Name> = after.patterns().map(|(_, p)| &p.name).collect();
+        for (_, pattern) in before.patterns() {
+            assert!(kept.contains(&pattern.name), "{case}: {:?} is gone", pattern.name);
+        }
+    }
+    let keeps_freedom = match edits[0] {
+        SketchEdit::Chamfer { .. } | SketchEdit::Fillet { .. } | SketchEdit::AddPattern { .. } => true,
+        // A point of a source on the line is held there, which takes a degree of freedom.
+        SketchEdit::Mirror { .. } => false,
+        _ => return,
+    };
+    let mut has_joined = false;
+    for (id, p) in before.points() {
+        let Ok(now) = after.point_id(&p.name) else {
+            // The corner of an instance goes where no curve ends any more, and of two ends that lie on each other at a
+            // corner that is cut one stays.
+            let there = after.points().any(|(_, q)| q.position.coincides(p.position, OFF));
+            assert!(p.instance.is_some() || there, "{case}: {:?} is gone", p.name);
+            has_joined |= p.instance.is_none();
+            continue;
+        };
+        let moved = apart(place(after, now), place(before, id));
+        assert!(moved <= STAYS, "{case}: {:?} moves by {moved}", p.name);
+    }
+    let kept: BTreeSet<&Name> = after.constraints().map(|(_, c)| &c.name).collect();
+    for (_, c) in before.constraints() {
+        assert!(
+            kept.contains(&c.name),
+            "{case}: {:?} {:?} is gone",
+            c.name,
+            c.constraint
+        );
+    }
+    // Two ends that became one could go apart before.
+    if keeps_freedom && !has_joined {
+        let [was, is] = [before, after].map(|s| s.analysis().degrees_of_freedom);
+        assert_eq!(is, was, "{case}: the degrees of freedom");
+    }
+}
+
+#[test]
+fn whatever_is_cut_mirrored_and_repeated_the_sketch_stays_sound() {
+    let (mut done, mut refused) = (0, 0);
+    for sequence in 0..SEQUENCES {
+        let mut hand = Hand {
+            random: SplitMix64::new(sequence),
+        };
+        let mut s = empty();
+        for edit in 0..EDITS {
+            let act = if edit < DRAWN_FIRST {
+                Some(Act::Edit(hand.draw(&s)))
+            } else {
+                hand.any(&s)
+            };
+            let Some(act) = act else { continue };
+            let case = format!("sequence {sequence}, edit {edit}, {act:?}");
+            let after = act.apply(&s);
+            match (&after, act.apply(&s)) {
+                (Ok(a), Ok(b)) => assert_eq!(a.content(), b.content(), "{case}: the same edit twice"),
+                (Err(a), Err(b)) => assert_eq!(*a, b, "{case}: the same refusal twice"),
+                (a, b) => panic!("{case}: {:?} once and {:?} again", a.is_ok(), b.is_ok()),
+            }
+            let Ok(after) = after else {
+                refused += 1;
+                continue;
+            };
+            done += 1;
+            if is_collapsed(&after) {
+                break;
+            }
+            assert_sound(&after, &case);
+            assert_added(&s, &act, &after, &case);
+            s = after;
+        }
+    }
+    // Most of what is drawn at random can be done, so that the sequences test edits and not refusals.
+    assert!(done > refused, "{done} edits done and {refused} refused");
+}

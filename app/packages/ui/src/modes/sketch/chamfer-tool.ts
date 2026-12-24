@@ -101,6 +101,6 @@ export const CHAMFER_TOOL: SketchTool<ChamferState> = {
   preview: () => NO_PREVIEW,
   anchor: () => null,
   marksSnap: ({ pointed }) => pointed !== null,
-  prefers: ({ pointed }, lookup) => cornersToCut(pointed, lookup, cuts),
+  prefers: ({ pointed }, { lookup }) => cornersToCut(pointed, lookup, cuts),
   revised: () => ({ pointed: null }),
 };

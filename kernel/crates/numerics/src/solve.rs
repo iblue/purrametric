@@ -99,15 +99,23 @@ impl<P> Minimum<P> {
 /// Most steps of each phase of Gauss-Newton: of restoring, and of sliding towards the anchor.
 ///
 /// The slides converge linearly, and every kept full slide at least halves the remaining way to the closest solution
-/// ([`GN_SLIDE_RATIO`]). From the farthest an anchor can lie, across the model space ([`crate::MODEL_EXTENT`], about
-/// 2¹⁹ mm), down to the target of a sketch ([`crate::CONSTRAINT_TARGET`], about 2⁻²⁷ mm) that takes at most
-/// log₂(`MODEL_EXTENT` / `CONSTRAINT_TARGET`) ≈ 46 halvings; 60 leaves room for slides that had to be shrunk. Restoring
-/// converges quadratically near a solution, like Newton ([`NEWTON_MAX_STEPS`]), and needs far fewer steps; it shares
-/// the limit, so that one constant bounds the work per phase. Depends on the model space and the constraint target: a
-/// larger ratio of the two needs more steps.
+/// ([`GN_SLIDE_RATIO`]); one that has to be shorter lets the next begin at twice its length, so they come back to full
+/// ones. From the farthest an anchor can lie, across the model space ([`crate::MODEL_EXTENT`], about 2¹⁹ mm), down to
+/// the target of a sketch ([`crate::CONSTRAINT_TARGET`], about 2⁻²⁷ mm) that takes at most log₂(`MODEL_EXTENT` /
+/// `CONSTRAINT_TARGET`) ≈ 46 halvings; 60 leaves room for slides that had to be shrunk. Restoring converges
+/// quadratically near a solution, like Newton ([`NEWTON_MAX_STEPS`]), and needs far fewer steps; it shares the limit,
+/// so that one constant bounds the work per phase. Depends on the model space and the constraint target: a larger ratio
+/// of the two needs more steps.
 pub const GN_MAX_STEPS: usize = 60;
 
-/// Damping λ of Gauss-Newton relative to the largest diagonal entry of J·W⁻¹·Jᵀ.
+/// Damping λ of Gauss-Newton relative to the largest diagonal entry of J·W⁻¹·Jᵀ, once every equation whose gradient is
+/// longer than 1 in the weighted norm is divided by that length.
+///
+/// Residuals and unknowns share a unit, so 1 is what the residual of an equation changes by where an unknown moves by
+/// as much. It is far more where a lever acts, e.g. thousands for the distance of a point from the extension of a short
+/// line. Damping relative to such an equation would hold back what others say nearly alike, step after step. A shorter
+/// gradient stays: an equation that changes nothing at first order, as at a maximum, has one of rounding alone, whose
+/// direction means nothing.
 ///
 /// Without damping the matrix is singular for redundant but consistent equations (e.g. a sketch constrained twice the
 /// same way), and its Cholesky decomposition fails when a pivot is at most [`SINGULAR_PIVOT`] (about 1.4·10⁻¹⁴) times
@@ -116,9 +124,9 @@ pub const GN_MAX_STEPS: usize = 60;
 /// by how much it shifts a step: along a direction whose eigenvalue σ is near the largest, the damped step leaves the
 /// share λ / (σ + λ) ≈ 10⁻¹⁰ of the residual, so that one step from a residual of 100 mm (a large drag in a sketch)
 /// lands at 10⁻⁸ mm, the order of [`crate::CONSTRAINT_TARGET`]; the next step removes the rest. Directions with an
-/// eigenvalue below λ, conditioned worse than 10¹⁰, count as redundant and are hardly moved. Depends on
-/// `SINGULAR_PIVOT` (the lower bound) and on the ratio of the constraint target to the largest residual (the upper
-/// bound).
+/// eigenvalue below λ count as redundant and are hardly moved: equations whose gradients differ by an angle of less
+/// than about 10⁻⁵. Depends on `SINGULAR_PIVOT` (the lower bound) and on the ratio of the constraint target to the
+/// largest residual (the upper bound).
 pub const GN_DAMPING: f64 = 1e-10;
 
 /// Weight of what a drag pulls in a solve of constraints with [`GaussNewton::solve`] (the coordinates of a dragged
@@ -159,11 +167,26 @@ pub const GN_PART: f64 = 1.0 / 16.0;
 /// fails.
 pub const GN_LEAST_PART: f64 = GN_PART / 64.0;
 
-/// Most steps in which a part of [`GaussNewton::follow`] has to be restored. From a start close enough Gauss-Newton
-/// converges quadratically: a residual of 1 mm falls to about 10⁻², 10⁻⁴ and 10⁻⁸ mm in three steps, and as many again
-/// leave room for first steps that are slower. A part that needs more did not start close to its solution, and what it
-/// reaches may be another one.
+/// Most steps in which a part of [`GaussNewton::follow`] has to be restored, and those a slide of
+/// [`GaussNewton::solve`] has before it has to show progress ([`GN_SLIDE_FALL`]). From a start close enough
+/// Gauss-Newton converges quadratically: a residual of 1 mm falls to about 10⁻², 10⁻⁴ and 10⁻⁸ mm in three steps, and
+/// as many again leave room for first steps that are slower. A part that needs more did not start close to its
+/// solution, and what it reaches may be another one.
 pub const GN_PART_STEPS: usize = 6;
+
+/// What a step that restores a slide of [`GaussNewton::solve`] leaves at most of the largest residual, from the one
+/// after [`GN_PART_STEPS`] on. A slide that ends beside its solutions over a long lever, e.g. the end of a line of
+/// metres held along one of half a millimetre, comes back by a share per step before it converges quadratically, and
+/// slides short enough to come back at once would be hundreds. Where a step gains less than a half no solution is
+/// near, and a shorter slide costs less. With a half per step a residual comes from the size of the model space
+/// ([`crate::MODEL_EXTENT`]) to the target of a sketch ([`crate::CONSTRAINT_TARGET`]) within [`GN_MAX_STEPS`].
+pub const GN_SLIDE_FALL: f64 = 0.5;
+
+/// Most shrinkings of a step that restores a slide of [`GaussNewton::solve`]. Close to the solutions a step needs none;
+/// two, down to a quarter, leave room for a first one that overshoots. A slide whose steps have to be shorter ended too
+/// far from the solutions, and a shorter slide costs less than the search for a way back: up to [`GN_MAX_SHRINKS`]
+/// evaluations per step.
+pub const GN_SLIDE_SHRINKS: usize = 2;
 
 /// Least share of its decrease on flat solutions that a slide of Gauss-Newton must achieve in the squared weighted
 /// distance to the anchor. A slide t from x lowers that distance by (2s − s²)·|t|² at scale s if the solutions are
@@ -958,19 +981,22 @@ impl GaussNewton {
     ///
     /// Two phases:
     ///
-    /// 1. **Restoring** from `start`: iterates dx = −W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·r with λ = [`GN_DAMPING`] times the
-    ///    largest diagonal entry of J·W⁻¹·Jᵀ: among all steps that solve the linearized equations, the one of smallest
-    ///    weighted norm. A step that does not make the largest residual smaller is shrunk by [`GN_SHRINK`], at most
-    ///    [`GN_MAX_SHRINKS`] times. Stops when the largest residual is below `target`, after [`GN_MAX_STEPS`] steps, or
-    ///    when no step improves any more.
+    /// 1. **Restoring** from `start`: iterates dx = −W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·D²)⁻¹·r with λ from [`GN_DAMPING`] and the
+    ///    lengths D of the gradients, at least 1: among all steps that solve the linearized equations, the one of
+    ///    smallest weighted norm. A step that does not make the largest residual smaller is shrunk by [`GN_SHRINK`], at
+    ///    most [`GN_MAX_SHRINKS`] times. Stops when the largest residual is below `target`, after [`GN_MAX_STEPS`]
+    ///    steps, or when no step improves any more.
     /// 2. **Sliding** from the solution towards `anchor` within the solutions: the step t = Pᵏ·d with d = `anchor` − x
-    ///    and P = I − W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·J (the part of d that the linearized equations leave free; k times,
+    ///    and P = I − W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·D²)⁻¹·J (the part of d that the linearized equations leave free; k times,
     ///    until the last changes less than `target`, as the damping keeps back a share of the part they hold, which
-    ///    would lead off the solutions), followed by restoring. A slide is kept if the restored point is solved at
-    ///    least as well (below `target`, or not worse than before) and brings it closer to `anchor` by at least
-    ///    [`GN_SLIDE_RATIO`] of what the slide would on flat solutions; otherwise it is shrunk by [`GN_SHRINK`], at most
-    ///    [`GN_MAX_SHRINKS`] times. Stops when the largest entry of t is below `target`, after [`GN_MAX_STEPS`] slides,
-    ///    or when no slide is kept.
+    ///    would lead off the solutions), followed by restoring as long as it makes progress: each step shrunk at most
+    ///    [`GN_SLIDE_SHRINKS`] times, and those after the first [`GN_PART_STEPS`] each leaving at most
+    ///    [`GN_SLIDE_FALL`] of the largest residual. A slide is kept if the restored point is solved at least as well
+    ///    (below `target`, or not worse than before) and brings it closer to `anchor` by at least [`GN_SLIDE_RATIO`] of
+    ///    what the slide would on flat solutions; otherwise it is shrunk by [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`]
+    ///    times. The first slide is tried whole, every further one at twice the share of t that was kept last, at most
+    ///    whole: how far the solutions are flat changes little from one slide to the next. Stops when the largest entry
+    ///    of what is tried of t is below `target`, after [`GN_MAX_STEPS`] slides, or when no slide is kept.
     ///
     /// The minimal norm of every single step does not make the solution the closest one, which the slides add. The
     /// first steps linearize the equations far from the solution, and the part of their move that the equations leave
@@ -995,7 +1021,8 @@ impl GaussNewton {
     ///
     /// # Cost
     /// Per step of either phase one evaluation of `residuals` per shrinking, O(m·n + m²·z + m³) for m equations in n
-    /// unknowns with z entries of J that are not zero each, and O(m²) memory.
+    /// unknowns with z entries of J that are not zero each, and O(m²) memory. The slides are tried about twice each at
+    /// most, but for [`GN_MAX_SHRINKS`] more in all: a shrinking is made up for by a slide that was doubled.
     pub fn solve(
         mut residuals: impl FnMut(&Vector) -> (Vector, Matrix),
         start: Vector,
@@ -1020,8 +1047,9 @@ impl GaussNewton {
                 s + weights[i] * (x[i] - y[i]) * (x[i] + y[i] - 2.0 * anchor[i])
             })
         };
-        let mut current = restore(&mut residuals, start, &inverse_weights, target, GN_MAX_STEPS)?;
+        let mut current = restore(&mut residuals, start, &inverse_weights, target, Budget::FULL)?;
         if current.norm <= accepted {
+            let mut scale = 1.0;
             for _ in 0..GN_MAX_STEPS {
                 let d = Vector::from_values((0..n).map(|i| anchor[i] - current.x[i]).collect());
                 if d.max_abs() < target {
@@ -1031,33 +1059,31 @@ impl GaussNewton {
                 let Ok(equations) = DampedEquations::new(&current.jacobian, &inverse_weights) else {
                     break;
                 };
-                let mut slide = equations.free_part(&d, target);
-                if slide.max_abs() < target {
-                    break;
-                }
-                Trace::count(Counter::GaussNewtonSteps, 1);
+                let slide = equations.free_part(&d, target);
+                let longest = slide.max_abs();
                 let length = (0..n).fold(0.0, |s, i| s + weights[i] * slide[i] * slide[i]);
-                let mut scale = 1.0;
-                let mut kept = false;
+                let mut kept = None;
                 for _ in 0..=GN_MAX_SHRINKS {
-                    let candidate = Vector::from_values((0..n).map(|i| current.x[i] + slide[i]).collect());
+                    if scale * longest < target {
+                        break;
+                    }
+                    Trace::count(Counter::GaussNewtonSteps, 1);
+                    let candidate = Vector::from_values((0..n).map(|i| current.x[i] + scale * slide[i]).collect());
                     let flat = (2.0 * scale - scale * scale) * length;
-                    if let Ok(next) = restore(&mut residuals, candidate, &inverse_weights, target, GN_MAX_STEPS)
+                    if let Ok(next) = restore(&mut residuals, candidate, &inverse_weights, target, Budget::SLIDE)
                         && (next.norm < target || next.norm <= current.norm)
                         && closer(&current.x, &next.x) >= GN_SLIDE_RATIO * flat
                     {
-                        current = next;
-                        kept = true;
+                        kept = Some(next);
                         break;
-                    }
-                    for s in slide.values_mut() {
-                        *s *= GN_SHRINK;
                     }
                     scale *= GN_SHRINK;
                 }
-                if !kept {
+                let Some(next) = kept else {
                     break;
-                }
+                };
+                current = next;
+                scale = f64::min(scale / GN_SHRINK, 1.0);
             }
         }
         if current.norm <= accepted {
@@ -1154,7 +1180,7 @@ impl GaussNewton {
                 current.x.clone(),
                 &inverse_weights,
                 target,
-                GN_PART_STEPS,
+                Budget::PART,
             )?;
             // The last part may leave what a solve accepts.
             if restored.norm < target || (next == 1.0 && restored.norm <= accepted) {
@@ -1250,7 +1276,7 @@ impl GaussNewton {
         assert!(weights.values().iter().all(|&w| w > 0.0), "weights are positive");
         assert!(floor > 0.0, "the floor is positive, got {floor}");
         let inverse_weights: Vec<f64> = weights.values().iter().map(|w| 1.0 / w).collect();
-        let refined = restore(&mut residuals, x, &inverse_weights, floor, GN_MAX_STEPS)?;
+        let refined = restore(&mut residuals, x, &inverse_weights, floor, Budget::FULL)?;
         Ok(GaussNewtonResult {
             x: refined.x,
             jacobian: refined.jacobian,
@@ -1265,14 +1291,53 @@ struct Iterate {
     jacobian: Matrix,
 }
 
-/// Phase 1 of [`GaussNewton::solve`]: at most `steps` steps of minimal weighted norm from `x` until the largest
+/// How long [`restore`] goes on.
+#[derive(Clone, Copy, Debug)]
+struct Budget {
+    /// Most steps.
+    steps: usize,
+    /// Most shrinkings of a step.
+    shrinks: usize,
+    /// The steps after which each further one has to leave at most a share of the largest residual, and that share.
+    progress: Option<(usize, f64)>,
+}
+
+impl Budget {
+    /// Of the restoring phase of [`GaussNewton::solve`].
+    const FULL: Budget = Budget {
+        steps: GN_MAX_STEPS,
+        shrinks: GN_MAX_SHRINKS,
+        progress: None,
+    };
+    /// Of a part of [`GaussNewton::follow`].
+    const PART: Budget = Budget {
+        steps: GN_PART_STEPS,
+        shrinks: GN_MAX_SHRINKS,
+        progress: None,
+    };
+    /// Of a slide of [`GaussNewton::solve`].
+    const SLIDE: Budget = Budget {
+        steps: GN_MAX_STEPS,
+        shrinks: GN_SLIDE_SHRINKS,
+        progress: Some((GN_PART_STEPS, GN_SLIDE_FALL)),
+    };
+
+    /// Whether a restoring that has taken `taken` steps goes on after the last one took the largest residual from
+    /// `before` to `now`.
+    fn goes_on(&self, taken: usize, before: f64, now: f64) -> bool {
+        self.progress
+            .is_none_or(|(free, share)| taken <= free || now <= share * before)
+    }
+}
+
+/// Phase 1 of [`GaussNewton::solve`]: steps of minimal weighted norm from `x` within `budget`, until the largest
 /// residual is below `target` or no step improves any more; returns the last accepted iterate, solved or not.
 fn restore(
     residuals: &mut impl FnMut(&Vector) -> (Vector, Matrix),
     x: Vector,
     inverse_weights: &[f64],
     target: f64,
-    steps: usize,
+    budget: Budget,
 ) -> Result<Iterate, SolveError> {
     let n = x.len();
     let (mut r, jacobian) = evaluate(residuals, &x);
@@ -1281,14 +1346,15 @@ fn restore(
         x,
         jacobian,
     };
-    for _ in 0..steps {
+    for taken in 1..=budget.steps {
         if current.norm < target {
             break;
         }
+        let before = current.norm;
         Trace::count(Counter::GaussNewtonSteps, 1);
         let mut step = DampedEquations::new(&current.jacobian, inverse_weights)?.correction(&r);
         let mut improved = false;
-        for _ in 0..=GN_MAX_SHRINKS {
+        for _ in 0..=budget.shrinks {
             let candidate = Vector::from_values((0..n).map(|i| current.x[i] - step[i]).collect());
             let (rc, jc) = evaluate(residuals, &candidate);
             let nc = rc.max_abs();
@@ -1308,7 +1374,7 @@ fn restore(
                 *s *= GN_SHRINK;
             }
         }
-        if !improved {
+        if !improved || !budget.goes_on(taken, before, current.norm) {
             break;
         }
     }
@@ -1326,20 +1392,23 @@ fn evaluate(residuals: &mut impl FnMut(&Vector) -> (Vector, Matrix), x: &Vector)
 }
 
 /// The equations linearized at an iterate, ready to be solved for moves of minimal weighted norm: the damped matrix
-/// J·W⁻¹·Jᵀ + λ·I, decomposed once for all right sides.
+/// J·W⁻¹·Jᵀ + λ·D², decomposed once for all right sides as D·(D⁻¹·J·W⁻¹·Jᵀ·D⁻¹ + λ·I)·D. D holds the lengths of the
+/// rows of J in the weighted norm, those shorter than 1 as 1, and λ is [`GN_DAMPING`] times the largest diagonal entry
+/// of the first term: so a long gradient of one equation does not damp the others.
 ///
 /// An equation of a system of constraints depends on the few unknowns of what it relates, so every product takes only
 /// the entries of J that are not zero ([`SparseRows`]). Each sum is, bit for bit, that over all entries in the order of
 /// the unknowns: it begins at +0.0, and the terms left out are products with zero, ±0, which change no such sum.
 ///
-/// Invariant: `decomposed` is the decomposition for the entries `rows` of J and the weights. Established by
-/// [`DampedEquations::new`].
+/// Invariant: `lengths` are those of the `rows` of J in the norm of the weights, at least 1, and `decomposed` is the
+/// decomposition of the matrix divided by them. Established by [`DampedEquations::new`].
 ///
 /// # Cost
 /// The entries of J that are not zero and the envelope of the decomposition, at most m² / 2 numbers for m equations.
 struct DampedEquations<'w> {
     rows: SparseRows,
     inverse_weights: &'w [f64],
+    lengths: Vec<f64>,
     decomposed: Cholesky,
 }
 
@@ -1374,29 +1443,36 @@ impl<'w> DampedEquations<'w> {
                 weighted[k] = 0.0;
             }
         }
-        let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram[(a, a)]));
-        let damping = GN_DAMPING * largest;
+        let lengths: Vec<f64> = (0..m).map(|a| f64::max(crate::sqrt(gram[(a, a)]), 1.0)).collect();
         for a in 0..m {
-            gram[(a, a)] += damping;
+            for b in 0..m {
+                gram[(a, b)] /= lengths[a] * lengths[b];
+            }
+        }
+        let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram[(a, a)]));
+        for a in 0..m {
+            gram[(a, a)] += GN_DAMPING * largest;
         }
         Ok(DampedEquations {
             rows,
             inverse_weights,
+            lengths,
             decomposed: gram.cholesky()?,
         })
     }
 
     /// The damped move of minimal weighted norm that changes the linearized residuals by `v`,
-    /// W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·v: with `v` = r the negated step of restoring.
+    /// W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·D²)⁻¹·v: with `v` = r the negated step of restoring.
     ///
     /// # Cost
     /// O(m²) for the decomposition within its envelope and O(m · z) for the products.
     fn correction(&self, v: &Vector) -> Vector {
-        let y = self.decomposed.solve(v);
+        let shortened = v.values().iter().zip(&self.lengths).map(|(v, length)| v / length);
+        let y = self.decomposed.solve(&Vector::from_values(shortened.collect()));
         let mut correction = Vector::zeros(self.inverse_weights.len());
         for a in 0..v.len() {
             for (k, value) in self.rows.row(a) {
-                correction[k] += value * y[a];
+                correction[k] += value * y[a] / self.lengths[a];
             }
         }
         for (c, w) in correction.values_mut().iter_mut().zip(self.inverse_weights) {
@@ -1418,12 +1494,12 @@ impl<'w> DampedEquations<'w> {
     /// off again and again until that is shorter than `target`.
     ///
     /// The damping keeps back the share λ / (σ + λ) of what the equations hold along a direction with the eigenvalue σ
-    /// of J·W⁻¹·Jᵀ. λ is relative to the largest eigenvalue, and an equation of heavy unknowns alone has one smaller by
-    /// their weight: at [`DRAG_WEIGHT`] the share is 10⁻⁶ and more, and of a move of millimetres more is kept back than
-    /// the solver aims at. Such a rest leads off the solutions, not along them, however short it is. Every pass takes
-    /// the share of what the last one left, so the third is usually the last. A direction the damping holds back by
-    /// more than half (an equation all but redundant) ends the passes: [`GN_SHRINK`] bounds how a pass has to shrink
-    /// from the last.
+    /// of the damped matrix. λ is relative to the largest eigenvalue, and an equation of heavy unknowns alone has one
+    /// smaller by their weight: at [`DRAG_WEIGHT`] the share is 10⁻⁶ and more, and of a move of millimetres more is
+    /// kept back than the solver aims at. Such a rest leads off the solutions, not along them, however short it is.
+    /// Every pass takes the share of what the last one left, so the third is usually the last. A direction the damping
+    /// holds back by more than half (an equation all but redundant) ends the passes: [`GN_SHRINK`] bounds how a pass
+    /// has to shrink from the last.
     ///
     /// # Preconditions
     /// `target` > 0.
@@ -1629,6 +1705,8 @@ mod tests {
         // The parts of a followed solution are powers of two, so that their sums are exact.
         const { assert!(GN_LEAST_PART * 1024.0 == 1.0 && GN_PART * 16.0 == 1.0) };
         const { assert!(GN_PART_STEPS < GN_MAX_STEPS) };
+        // A slide that falls by the least share comes back from across the model space within the steps.
+        assert!(log2(MODEL_EXTENT / CONSTRAINT_TARGET) / -log2(GN_SLIDE_FALL) < (GN_MAX_STEPS - GN_PART_STEPS) as f64);
     }
 
     #[test]
@@ -2086,6 +2164,124 @@ mod tests {
         assert!((result.x[0] - target.0).abs() <= 1e-11 && (result.x[1] - target.1).abs() <= 1e-11);
     }
 
+    #[test]
+    fn an_equation_with_a_long_gradient_does_not_hold_back_what_others_say_nearly_alike() {
+        // 2400 · x = 2400 beside two equations in y and z whose gradients differ by an angle of about 0.005, and one
+        // that depends on nothing: linear, so solved in the first step but for what the damping keeps back.
+        let evaluations = std::cell::Cell::new(0);
+        let residuals = |v: &Vector| {
+            evaluations.set(evaluations.get() + 1);
+            let r = vec![2400.0 * (v[0] - 1.0), v[1] + v[2] - 1.0, v[1] + 1.01 * v[2] - 2.0, 0.0];
+            let j = vec![2400.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.01, 0.0, 0.0, 0.0];
+            (Vector::from_values(r), Matrix::from_rows(4, 3, j))
+        };
+        let (start, weights) = (Vector::zeros(3), Vector::from_values(vec![1.0; 3]));
+        let found = GaussNewton::solve(residuals, start.clone(), &start, &weights, 1e-9, 1e-7).expect("converges");
+        for (value, expected) in found.x.values().iter().zip([1.0, -99.0, 100.0]) {
+            assert!((value - expected).abs() < 1e-6, "{value} for {expected}");
+        }
+        // The start and three steps, each of which leaves about 10⁻⁵ of the last.
+        assert!(evaluations.get() <= 4, "{} evaluations", evaluations.get());
+    }
+
+    #[test]
+    fn an_equation_that_changes_nothing_at_first_order_moves_nothing() {
+        // x = 1 beside an equation at a maximum: it is as good as holds, and its gradient by y is rounding alone.
+        let residuals = |v: &Vector| {
+            (
+                Vector::from_values(vec![v[0] - 1.0, 5e-8]),
+                Matrix::from_rows(2, 2, vec![1.0, 0.0, 0.0, 2e-14]),
+            )
+        };
+        let (start, weights) = (Vector::zeros(2), Vector::from_values(vec![1.0; 2]));
+        let found = GaussNewton::solve(residuals, start.clone(), &start, &weights, 1e-9, 1e-7).expect("converges");
+        assert!(
+            (found.x[0] - 1.0).abs() < 1e-9 && found.x[1].abs() < 1e-9,
+            "{:?}",
+            found.x
+        );
+    }
+
+    #[test]
+    fn a_slide_beside_the_solutions_over_a_long_lever_comes_back_to_them() {
+        // Two points 10 and 20 m out on the line through the origin and a point half a millimetre beside it, the
+        // farther one pulled 3 m across: the short end turns by an angle that the slide, which is straight, misses by
+        // hundreds of millimetres out there.
+        let distance = |s: [f64; 2], p: [f64; 2]| {
+            let length = sqrt(s[0] * s[0] + s[1] * s[1]);
+            let u = [s[0] / length, s[1] / length];
+            let (across, along) = (u[0] * p[1] - u[1] * p[0], u[0] * p[0] + u[1] * p[1]);
+            // The unit vector turns by the part of a move of s across it.
+            let by_s = [u[1] * along / length, -u[0] * along / length];
+            (across, by_s, [-u[1], u[0]])
+        };
+        let residuals = |v: &Vector| {
+            let short = [v[0], v[1]];
+            let (near, near_by_s, near_by_p) = distance(short, [v[2], v[3]]);
+            let (far, far_by_s, far_by_p) = distance(short, [v[4], v[5]]);
+            let [a, b] = near_by_s;
+            let [c, d] = far_by_s;
+            let j = vec![
+                a,
+                b,
+                near_by_p[0],
+                near_by_p[1],
+                0.0,
+                0.0, //
+                c,
+                d,
+                0.0,
+                0.0,
+                far_by_p[0],
+                far_by_p[1],
+            ];
+            (Vector::from_values(vec![near, far]), Matrix::from_rows(2, 6, j))
+        };
+        let start = Vector::from_values(vec![0.5, 0.0, 10_000.0, 0.0, 20_000.0, 0.0]);
+        let weights = Vector::from_values(vec![1.0, 1.0, 1.0, 1.0, DRAG_WEIGHT, DRAG_WEIGHT]);
+        for (x, y) in [
+            (3e3, 3e3),
+            (0.0, 3e3),
+            (-3e3, 3e3),
+            (-3e3, -1e3),
+            (1e3, -2e3),
+            (0.0, 1e3),
+        ] {
+            let mut anchor = start.clone();
+            (anchor[4], anchor[5]) = (20_000.0 + x, y);
+            let found = GaussNewton::solve(residuals, start.clone(), &anchor, &weights, 1e-9, 1e-7).expect("converges");
+            let [dx, dy] = [4, 5].map(|k| found.x[k] - anchor[k]);
+            let off = sqrt(dx * dx + dy * dy);
+            assert!(off < 1.0, "{off} from where it is pulled, by ({x}, {y})");
+        }
+    }
+
+    #[test]
+    fn slides_along_solutions_that_are_flat_only_nearby_stay_short() {
+        // A point on the unit circle by an equation that bends away from linear within a hundredth of it, pulled from
+        // (1, 0) towards a place far beyond (-1, 0.1): the way around takes many slides, all of them short.
+        let evaluations = std::cell::Cell::new(0);
+        let residuals = |v: &Vector| {
+            evaluations.set(evaluations.get() + 1);
+            let u = 100.0 * (v[0] * v[0] + v[1] * v[1] - 1.0);
+            let by_u = 100.0 / (1.0 + u * u);
+            let j = vec![2.0 * v[0] * by_u, 2.0 * v[1] * by_u];
+            (Vector::from_values(vec![crate::atan(u)]), Matrix::from_rows(1, 2, j))
+        };
+        let (start, weights) = (Vector::from_values(vec![1.0, 0.0]), Vector::from_values(vec![1.0; 2]));
+        let anchor = Vector::from_values(vec![-50.0, 5.0]);
+        let found = GaussNewton::solve(residuals, start, &anchor, &weights, 1e-9, 1e-7).expect("converges");
+        let length = sqrt(anchor.values().iter().map(|a| a * a).sum::<f64>());
+        for (value, wanted) in found.x.values().iter().zip(anchor.values()) {
+            assert!(
+                (value - wanted / length).abs() < 1e-3,
+                "{value} for {}",
+                wanted / length
+            );
+        }
+        assert!(evaluations.get() <= 400, "{} evaluations", evaluations.get());
+    }
+
     /// The equations of a chain of `bodies` bodies with six unknowns each, as mates relate them: per neighbouring pair
     /// `rows` equations, each in the twelve unknowns of the pair, some of whose entries are zero as well.
     fn chain(bodies: usize, rows: usize) -> Matrix {
@@ -2112,14 +2308,21 @@ mod tests {
                 gram[(a, b)] = (0..n).fold(0.0, |s, k| s + j[(a.max(b), k)] * inverse_weights[k] * j[(a.min(b), k)]);
             }
         }
+        let lengths: Vec<f64> = (0..m).map(|a| f64::max(sqrt(gram[(a, a)]), 1.0)).collect();
+        for a in 0..m {
+            for b in 0..m {
+                gram[(a, b)] /= lengths[a] * lengths[b];
+            }
+        }
         let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram[(a, a)]));
         for a in 0..m {
             gram[(a, a)] += GN_DAMPING * largest;
         }
-        let y = gram.cholesky()?.solve(v);
+        let shortened = (0..m).map(|a| v[a] / lengths[a]).collect();
+        let y = gram.cholesky()?.solve(&Vector::from_values(shortened));
         Ok(Vector::from_values(
             (0..n)
-                .map(|k| inverse_weights[k] * (0..m).fold(0.0, |s, a| s + j[(a, k)] * y[a]))
+                .map(|k| inverse_weights[k] * (0..m).fold(0.0, |s, a| s + j[(a, k)] * y[a] / lengths[a]))
                 .collect(),
         ))
     }

@@ -10,7 +10,7 @@
 #
 #     tools/kernel_tests.sh       # from anywhere in the repository
 #
-# The run is a heavy job (`tools/heavy.sh`): it waits until no other one runs on the machine.
+# The run is a heavy job (`tools/heavy.sh`): it waits for its turn on the machine.
 #
 # Every test runs, also after one has failed: a run names all that fail.
 #

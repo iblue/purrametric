@@ -37,16 +37,21 @@ export function imageSources(names: readonly NameId[], lookup: SketchLookup): re
   return [...sources];
 }
 
-/** The line under the pointer: one of the sketch, or an edge or a curve outside it that is a line; none for others. */
+/** Whether `name` is a curve images can be made of: an entity of the sketch but a point, or a curve outside it. */
+export function isSource(name: NameId, lookup: SketchLookup): boolean {
+  const type = lookup.entity(name)?.geometry.type;
+  return type === undefined ? imageSources([name], lookup).length > 0 : type !== 'point';
+}
+
+/** Whether `name` is a line: one of the sketch, or an edge or a curve outside it that is one. */
+export function isLine(name: NameId, lookup: SketchLookup): boolean {
+  const outside = lookup.outside(name);
+  return outside ? outsideKind(outside, lookup.sketch.space) === 'line' : lookup.entity(name)?.geometry.type === 'line';
+}
+
+/** The line under the pointer (see `isLine`); none for others. */
 export function lineUnder(hit: SketchHit | null, lookup: SketchLookup): Seen | null {
-  if (hit?.kind !== 'curve') {
-    return null;
-  }
-  const outside = lookup.outside(hit.name);
-  const straight = outside
-    ? outsideKind(outside, lookup.sketch.space) === 'line'
-    : lookup.entity(hit.name)?.geometry.type === 'line';
-  return straight ? { name: hit.name, turn: hit.turn } : null;
+  return hit?.kind === 'curve' && isLine(hit.name, lookup) ? { name: hit.name, turn: hit.turn } : null;
 }
 
 /** A point picked as a centre: the reference an operation names it by, and the object the page lists it as. */

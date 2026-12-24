@@ -14,9 +14,10 @@
 //! hang together by entities has a rigid motion as a whole among the unknowns, at a small part of the cost of its
 //! points: what is free moves and turns first, and deforms only as far as the equations ask for it.
 //!
-//! **Where it starts.** Points the model holds lie at their new places when a solve begins, and what hangs on them does
-//! not: a chord moved past the apex of its conic has the apex on its other side by then. So what an entity was, and the
-//! way on which it goes along, are taken with what the model holds where it was ([`System::unmoved`]).
+//! **Where it starts.** Where the solve does: points the model moved lie at their new places there, and what hangs on them
+//! does not. A chord moved past the apex of its conic has the apex on its other side by then, so the conic is lost before
+//! anything is solved. Then the way starts with all that the model holds where it was, and what the conic was is taken
+//! from there ([`beginning`]).
 //!
 //! A point of a group lies at x + t + R(q) · v − v: x its own unknowns, t and q the motion of the group and v its place
 //! at the start seen from the middle of the group. R(q) is the rotation of the quaternion q = (a, b) of any length,
@@ -30,7 +31,6 @@
 //! it is sought once more with the first part starting beside it, which tells the side on which it leaves, while what
 //! would vanish keeps its shape.
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 
 use pm_numerics::{
@@ -39,6 +39,7 @@ use pm_numerics::{
 };
 
 use crate::entity::{ConicEntity, EntityGeometry};
+use crate::hanging::Hanging;
 use crate::id::{EntityId, SketchPointId};
 use crate::quantity::{self, Axis};
 use crate::shoulder::Shoulders;
@@ -169,15 +170,12 @@ impl Size {
         let (a, b) = match self {
             Size::Radius(column) => return lost(&|x| exceeds(x[column], LINEAR_RESOLUTION)),
             Size::Side(conic) => {
-                // How far the apex lies from the chord, with the sign of its side.
-                let height = |x: &Vector| {
-                    let chord = way(x, dimension, conic.start, conic.end);
-                    let (height, _, _) =
-                        quantity::cross_over_length(way(x, dimension, conic.start, conic.apex), chord, Axis::Z);
-                    height
+                let [was, is] = [start, x].map(|x| conic.map(|&c| place(x, dimension, c)));
+                return if is.is_on_the_side_of(&was) {
+                    Fate::Stays
+                } else {
+                    Fate::Vanishes
                 };
-                let is_positive = exceeds(height(start), LINEAR_RESOLUTION);
-                return lost(&|x| exceeds(if is_positive { height(x) } else { -height(x) }, LINEAR_RESOLUTION));
             }
             Size::Between(conic) => return lost(&|x| conic.map(|&c| place(x, dimension, c)).has_shoulder_between()),
             Size::Distance(a, b) => (a, b),
@@ -264,12 +262,34 @@ fn free_along(system: &System, x: &Vector, sizes: &[(usize, usize, Vec3)]) -> Ve
     free(&held, &gradients)
 }
 
+/// Where the way of [`followed`] starts: the start of `system`, or that with all the model holds where it is in `was`
+/// ([`System::start_as_it_lay`]) if one of `sizes` that is there is lost at the start already. A conic alone loses one
+/// that way, the side of its chord or the place of its shoulder: a distance that a move of the model took to nothing has
+/// none to keep.
+///
+/// # Cost
+/// O(points + entities) where there are conics among `sizes`, else that of a copy of the start.
+fn beginning(sketch: &Sketch, was: &Sketch, system: &System, sizes: &[(EntityId, Size)]) -> Vector {
+    let start = system.start();
+    let of_conics = |size: &Size| matches!(size, Size::Side(_) | Size::Between(_));
+    let mut of_conics = sizes.iter().map(|&(_, size)| size).filter(of_conics).peekable();
+    if of_conics.peek().is_none() {
+        return start;
+    }
+    let as_it_lay = system.start_as_it_lay(sketch, was);
+    match of_conics.any(|size| size.fate(&as_it_lay, &start, system.dimension()) != Fate::Stays) {
+        true => as_it_lay,
+        false => start,
+    }
+}
+
 /// The solution followed from the start of a solve, where the direct one is none, or takes an entity of the user to
 /// nothing (see the module). Of the direct solution and those found the one in which the fewest entities vanish, the
 /// first of equal ones.
 ///
 /// # Parameters
 /// - `sketch`: the sketch of `system`.
+/// - `was`: the sketch in which what hangs together in `sketch` lay together.
 /// - `weights`: the weights of the unknowns in the direct solve.
 /// - `shoulders`: the shoulders of its conics that go with their triangles.
 /// - `direct`: the solution of the direct solve, if it found one.
@@ -285,13 +305,13 @@ fn free_along(system: &System, x: &Vector, sizes: &[(usize, usize, Vec3)]) -> Ve
 /// group of points, seven in space.
 pub(crate) fn followed(
     sketch: &Sketch,
+    was: &Sketch,
     system: &System,
     weights: &Vector,
     shoulders: &Shoulders,
     direct: Option<&Vector>,
     bounds: (f64, f64),
 ) -> Option<GaussNewtonResult> {
-    let start = &system.unmoved();
     let dimension = system.dimension();
     // An entity of an instance has the size of its original.
     let own = sketch
@@ -304,6 +324,7 @@ pub(crate) fn followed(
                 .map(move |size| (id, size))
         })
         .collect();
+    let start = &beginning(sketch, was, system, &sizes);
     // The entities that vanish in a solution, one per size that does.
     let vanishing = |x: &Vector| -> Vec<EntityId> {
         let (mut vanishing, mut little, mut of) = (Vec::new(), Vec::new(), Vec::new());
@@ -455,7 +476,7 @@ impl<'a> Carried<'a> {
         let dimension = system.dimension();
         let mut unknowns = system.unknowns();
         let mut groups = Vec::new();
-        for ids in hanging_together(sketch) {
+        for ids in Hanging::of(sketch).groups() {
             // What follows an instance has no unknowns and moves with its original.
             let ids = ids.into_iter().filter(|&p| system.has_unknowns(p));
             let columns: Vec<usize> = ids.map(|p| system.point_column(p)).collect();
@@ -675,36 +696,6 @@ impl Turned {
     }
 }
 
-/// The groups of points of the sketch that hang together by the entities on them, those of two points and more, each
-/// ascending, in the order of their first points. The step of a pattern joins none: it keeps its direction where the
-/// seed it starts at turns.
-///
-/// # Cost
-/// O(entities · patterns), and O(entities · log points) lookups per step to the first point of a group, of which there
-/// are few as every group keeps its first point.
-fn hanging_together(sketch: &Sketch) -> Vec<Vec<SketchPointId>> {
-    fn first_of(first: &BTreeMap<SketchPointId, SketchPointId>, mut point: SketchPointId) -> SketchPointId {
-        while first[&point] != point {
-            point = first[&point];
-        }
-        point
-    }
-    let mut first: BTreeMap<SketchPointId, SketchPointId> = sketch.points().map(|(id, _)| (id, id)).collect();
-    for (_, entity) in sketch.entities().filter(|&(id, _)| !sketch.is_step(id)) {
-        let points = entity.geometry.points();
-        let mut firsts: Vec<SketchPointId> = points.iter().map(|&p| first_of(&first, p)).collect();
-        firsts.sort();
-        for &other in firsts.iter().skip(1) {
-            first.insert(other, firsts[0]);
-        }
-    }
-    let mut groups: BTreeMap<SketchPointId, Vec<SketchPointId>> = BTreeMap::new();
-    for (id, _) in sketch.points() {
-        groups.entry(first_of(&first, id)).or_default().push(id);
-    }
-    groups.into_values().filter(|group| group.len() > 1).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -882,23 +873,6 @@ mod tests {
         assert!(at(a).dist(Vec3::X * 5.0) < 1e-12, "what nothing asks to move stays");
     }
 
-    #[test]
-    fn points_hang_together_by_their_entities() {
-        let mut s = empty();
-        let points: Vec<SketchPointId> = (0..7).map(|i| point(&mut s, f64::from(i), 0.0)).collect();
-        line(&mut s, points[4], points[1]);
-        line(&mut s, points[2], points[5]);
-        line(&mut s, points[5], points[4]);
-        line(&mut s, points[0], points[6]);
-        assert_eq!(
-            hanging_together(&s),
-            [
-                vec![points[0], points[6]],
-                vec![points[1], points[2], points[4], points[5]]
-            ]
-        );
-    }
-
     /// A free line 10 long along x and a held line along x, with the angle between them dimensioned to `angle`.
     fn turned(angle: f64) -> (Sketch, [SketchPointId; 2]) {
         let mut s = empty();
@@ -1005,7 +979,7 @@ mod tests {
         let evaluate = |x: &Vector| system.evaluate(x);
         let direct = GaussNewton::solve(evaluate, start.clone(), &start, &ones, 1e-8, 1e-7).ok();
         let direct = direct.map(|solution| solution.x);
-        let found = followed(s, &system, &ones, &shoulders, direct.as_ref(), (1e-8, 1e-7));
+        let found = followed(s, s, &system, &ones, &shoulders, direct.as_ref(), (1e-8, 1e-7));
         (direct, found.map(|solution| solution.x))
     }
 

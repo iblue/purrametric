@@ -1,0 +1,92 @@
+{
+  "test": "bugs/chamfer-2-by-1-along-the-side-of-a-loft-that-opens",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 15,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 34631.028986635196,
+      "area": 6616.097257782589,
+      "centroid": [
+        18.123665903386208,
+        18.123933236168682,
+        19.61616111153101
+      ],
+      "min": [
+        -4.147893140071801e-11,
+        -1.7036027311068125e-8,
+        -4.1253927357542976e-11
+      ],
+      "max": [
+        40.00000000000001,
+        40.000000000000014,
+        40.00000000004153
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 4)))",
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 4)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 716,
+        "CurveSurfaceIntersections": 8,
+        "Projections": 8,
+        "QuadratureIntervals": 8,
+        "SurfaceEvaluations": 266
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "BandParts": 2,
+        "BlendSections": 64,
+        "Classifications": 18,
+        "CurveEvaluations": 9384,
+        "CurveSurfaceIntersections": 20,
+        "Fits": 3,
+        "IsolationParts": 380,
+        "LeafCopies": 27,
+        "MarchingSteps": 6,
+        "MatrixRounds": 27,
+        "NewtonSolves": 536,
+        "NewtonSteps": 361,
+        "Projections": 458,
+        "RootSteps": 111,
+        "SurfaceEvaluations": 5311,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

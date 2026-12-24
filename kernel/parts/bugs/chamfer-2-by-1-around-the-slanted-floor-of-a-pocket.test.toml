@@ -1,0 +1,13 @@
+description = "A chamfer of 2 and 1 around the slanted floor of a pocket with rounded corners, an inner Edge: along it the Faces turn by 59° up to 121°, and at every place the contacts lie at 2 on the wall and at 1 on the floor."
+# The sections, integrated along the Edge apart from the kernel, fill 132.9678; the kernel fills 132.9669.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 27
+edges = 64
+vertices = 40
+genus = 0
+volume = 211214.56020453098
+area = 28618.40909438969
+centroid = [0.4238262367857983, 0.00000000000008853170957980198, 27.702850505751375]

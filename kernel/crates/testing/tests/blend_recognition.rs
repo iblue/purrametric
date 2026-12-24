@@ -73,6 +73,7 @@ fn the_bin_read_from_a_file_records_its_rounds_and_chamfers_and_neither_its_wall
                     *rounds.entry(hundredths(radius)).or_default() += 1;
                     assert!(!is_cone, "a cone is no round of one radius");
                 }
+                BlendSection::EdgeChord(_) => panic!("a chamfer read from faces is measured by its offsets"),
             },
             Some(other) => panic!("a body read from a file records {other:?}"),
             None => cones[1] += usize::from(is_cone),

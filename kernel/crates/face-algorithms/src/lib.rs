@@ -246,6 +246,19 @@ pub struct Crossing {
     pub kind: Transition,
 }
 
+/// A stretch of a Curve on a Face, inside it or along its boundary ([`FaceAlgorithmsFaceRef::stretches`]).
+///
+/// Invariant: t0 < t1. Established by [`FaceAlgorithmsFaceRef::stretches`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stretch {
+    /// The parameter of the curve where it begins.
+    pub t0: f64,
+    /// Where it ends.
+    pub t1: f64,
+    /// Whether it runs along the boundary, within the tolerances there, else inside the face.
+    pub is_along_boundary: bool,
+}
+
 impl Crossing {
     /// Whether every Lane met here was hit in a point. The bounds of the crossing can still be apart
     /// where hits join at a Vertex or a stretch reaches a Curve end within tolerance.
@@ -691,6 +704,28 @@ pub trait FaceAlgorithmsFaceRef {
         tol: f64,
     ) -> Result<Vec<Crossing>, IntersectionError>;
 
+    /// The stretches of `curve` over [t0, t1] on the face, ascending and apart from one another only where the curve
+    /// leaves the face or its kind changes: those inside, between the places where it meets the boundary
+    /// ([`FaceAlgorithmsFaceRef::crossings`], with the tolerance `tol` of the curve), and those along the boundary. A
+    /// place where the curve only touches the face, as short as the tolerances there, is none.
+    ///
+    /// # Preconditions
+    /// As for [`FaceAlgorithmsFaceRef::crossings`].
+    ///
+    /// # Errors
+    /// As for [`FaceAlgorithmsFaceRef::crossings`].
+    ///
+    /// # Cost
+    /// The crossings and a classification per stretch between them.
+    fn stretches(
+        self,
+        curve: &Curve,
+        pcurve: &PCurve,
+        t0: f64,
+        t1: f64,
+        tol: f64,
+    ) -> Result<Vec<Stretch>, IntersectionError>;
+
     /// True if `curve` over [t0, t1], whose curve on the surface of the face is `pcurve`, has a point on the face:
     /// its middle on the face or on its boundary, or a place where it meets the boundary
     /// ([`FaceAlgorithmsFaceRef::crossings`], with the tolerance `tol` of the curve). A curve that meets no boundary
@@ -1042,6 +1077,27 @@ pub trait FaceAlgorithmsEdgeRef {
     /// # Cost
     /// The normals of both faces; where they are opposite, also their second derivatives.
     fn convexity(self, t: f64) -> Convexity;
+
+    /// Where along the edge its faces turn least against each other, and by how much there: the angle between their
+    /// normals, whichever way the edge opens ([`FaceAlgorithmsEdgeRef::convexity`]).
+    ///
+    /// The angle is asked at `samples` places at equal steps of the parameter, the two ends of the edge among them.
+    /// Beside every place that is no higher than its neighbours, on a ring also across the place where it closes, the
+    /// least angle is sought between those neighbours ([`Extremum`](pm_numerics::Extremum)). A dip that lies between
+    /// two places and shows in neither is not found.
+    ///
+    /// # Parameters
+    /// - `samples`: how many places are asked before the search between them.
+    ///
+    /// # Returns
+    /// The parameter and the angle in [0, π] there; of places with the same angle the first.
+    ///
+    /// # Preconditions
+    /// `samples` ≥ 2; the edge has two lanes that form no slit.
+    ///
+    /// # Cost
+    /// `samples` openings; where they differ, some 30 more per place that is no higher than its neighbours.
+    fn least_turn(self, samples: usize) -> (f64, f64);
 
     /// The wedge between the two faces of the edge at t where they are tangent there with opposite normals: whether the
     /// material between them has no angle or the empty space. The tangent planes do not tell the two apart, the
@@ -1647,6 +1703,17 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         crossings::crossings(self, curve, pcurve, t0, t1, tol)
     }
 
+    fn stretches(
+        self,
+        curve: &Curve,
+        pcurve: &PCurve,
+        t0: f64,
+        t1: f64,
+        tol: f64,
+    ) -> Result<Vec<Stretch>, IntersectionError> {
+        crossings::stretches(self, curve, pcurve, t0, t1, tol)
+    }
+
     fn meets(self, curve: &Curve, pcurve: &PCurve, t0: f64, t1: f64, tol: f64) -> Result<bool, IntersectionError> {
         self.meets_except_ends(curve, pcurve, t0, t1, tol, [false; 2])
     }
@@ -1751,6 +1818,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
     fn convexity(self, t: f64) -> Convexity {
         convexity::convexity(self, t)
+    }
+
+    fn least_turn(self, samples: usize) -> (f64, f64) {
+        convexity::least_turn(self, samples)
     }
 
     fn cusp_at(self, t: f64, tol: f64) -> Option<Cusp> {

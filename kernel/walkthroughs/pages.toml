@@ -62,6 +62,8 @@ only = [
   "rim-of-a-cylinder",
   "curved-supports",
   "chamfer-edge-of-a-block",
+  "chamfer-two-offsets",
+  "chamfer-lengths-along-a-changing-opening",
   "chamfer-rim-of-a-hole",
   "chamfer-rim-to-an-apex",
 ]

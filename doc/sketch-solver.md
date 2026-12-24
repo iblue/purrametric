@@ -28,11 +28,15 @@ An entity of the user vanishes if both hold for one of its sizes:
 | conic | the three sides of its triangle; it vanishes as well where its apex reaches its chord or passes to the other side of it, and where its shoulder leaves the way from the middle of the chord to the apex |
 | spline, text | none: its size lies in no fixed number of points |
 
+**A radius has no sign.** For the solve it is an unknown that may pass 0: a line that touches a circle is dragged across its centre, and the circle shrinks to nothing and grows again on the other side. What is written is its size, and the side is the one the line lies on now.
+
+**No curve runs through its own centre.** The relation of a centre with its own circle, arc or ellipse, and merging a point of the curve with it, are refused: only a curve of no size fulfils them.
+
 **What gets short with what it hangs on is what the user asked for.** When the width of a rectangle goes from 100 to 5, everything between its sides gets shorter, whether the constraints determine its length or not. A line between the sides whose ends only lie on them could keep its length by standing at an angle; it does not turn, a twentieth is left of it along what it was, and it stays as the closest solution has it.
 
 **3. Then the solution is followed.** What the constraints are off by at the start is taken back in parts, a sixteenth at a time, each solved from the solution of the part before (`GaussNewton::follow`); a part that is not found is halved, down to a sixty-fourth of that. So what holds at the start holds all the way. On that way every group of points that hang together by entities has a rigid motion as a whole, at a ten-thousandth of the cost of moving its points one by one: what is free moves and turns first, and is deformed only as far as the constraints ask for it.
 
-It starts where the sketch was before what is being solved, also for what the model holds: points the model moved are taken back to where they were (`System::unmoved`), and their way is followed like every other. Started where they are now, a conic whose chord moved past its apex would begin on the other side of it.
+It starts where the solve does, where the points the model moved lie at their new places already and what hangs on them does not. A conic can be lost there before anything is solved: a chord moved past its apex has the apex on its other side, or the shoulder outside. Only then the points of the model are taken back to where they were (`System::start_as_it_lay`), and their way is followed like every other. Doing so always would lead an edge that turned far along straight ways, on which it shrinks, and what hangs on it with it.
 
 **4. At a right angle nothing tells the side.** Where a line at a right angle to another has to become parallel to it, turning changes nothing at first order, and shrinking does. If following from the start leads nowhere or to an entity of no size, it is done once more from a place a little beside the start, which decides the side, and what would vanish keeps its size on the way: a distance by a condition of its own, a size that is an unknown itself (the radius of a circle, the place of a shoulder in the triangle of its conic) by its weight.
 
@@ -40,7 +44,41 @@ It starts where the sketch was before what is being solved, also for what the mo
 
 **6. What is measured across a direction is measured across it wherever it turns.** A point on a line, parallel lines, a point on a fixed curve and the continuity of curves have in space two rows across a direction. The two directions these are measured along turn with it. With directions fixed at the start, a turn by a right angle hid a whole component: a point drawn onto a circle ended 20 mm below it and was reported as solved.
 
-**7. The shoulder of a conic is kept in its triangle.** The points move as little as they can, with this one exception: what is kept small for the shoulder is its way from its place in the triangle of the ends and the apex, not from its place in the sketch. So a conic keeps its fullness when its triangle moves, and where something asks for another fullness, the shoulder gives way and not the triangle ([sketch-chamfer-conic.md](sketch-chamfer-conic.md), principle 8). It is a change of variables: the solutions are the same, and only which of them is the closest changes.
+**7. A curve leaves another one to the side it did.** A tangency, a continuity and parallel or collinear lines ask for one direction, not for its sense, and perpendicular lines for a right angle, not for which. So their rows hold as well where one of the curves is turned half around at the point they share. Where one of them turns by more than a right angle, e.g. with the edge of the model it is, the closest solution turns the other one against it, by what is left to half a turn: a spline that continued the edge comes out as a cusp, a line lies back over the edge at half its length, a line that stood on the edge stands on its other side, in the body.
+
+So where a curve leaves another one, at an end on it, to another side than before the change, held there by the same relation, or where no solution is found or it had to be followed (3), the solve starts again with what hangs there turned along: at the shared point what hangs together with one of the two curves is moved with the point and turned about it as the other curve turned. The starts are tried in this order; which solution is taken is said under **Starting again**.
+
+1. **What hangs on what moved before the solve:** at every shared point where one curve moved and the other hangs on it, the other one, also where it did not change its side. What moved is a curve of the model, or an instance of a pattern whose step has a new number.
+2. **Along with the model, without a turn:** what hangs together with a curve that changed its side, and stands on a point of the model that moved, goes with that point and keeps its direction. This is for what stands on the model without a relation on its direction there.
+3. **What gave way:** at the points where a curve changed its side the one that turned less, or the other one if nothing of it can move.
+4. **The other one:** as 3, with the curve that turned more.
+
+**From what is turned along it goes on** until nothing is left that hangs on it. Every point is moved once:
+
+| What | Goes along |
+|---|---|
+| what hangs together with it by its entities | as one, up to a point that is held or was moved already; the step of a pattern joins nothing. The sharp corner of a fillet or a chamfer is a point of both segments still and goes with them |
+| a spline whose other end stays (it is held, was moved already, or ends the step of a pattern) | the half of its points next to the end that moves, with its handle. The other half goes the way of the other end. A spline bends; a line, an arc, a conic and a spline that is free at the other end move as one, a conic whose other end is held with its apex and its shoulder |
+| a curve held to it in one direction or at a right angle, at an end or at a point inside | with the point, turned as the curve turned |
+| an instance of a pattern, a copy on another turn of a Surface Sketch | never by itself: it lies where its original and the step put it. If it hangs on a curve, its original is moved so that the image comes to lie right |
+| a point held mirrored to a moved one | to its mirror image; what hangs together does not reach from a point to its mirror image |
+
+| The relation | The sides |
+|---|---|
+| one direction, both curves end at the point | on from the other, or folded back over it; one that is folded back is on no side |
+| one direction, one ends on the other (at a fraction of it, on it) | to its start, or to its end |
+| a right angle, in a plane | to the left of it, or to the right |
+| a right angle, in space | none: the line may turn all around |
+
+What this does not touch: a fold the user drew stays one, a change of the side that the dimensions ask for is taken (no solution has fewer), and a drag keeps to the closest solution.
+
+**8. A cut corner stays cut on its inside.** A fillet and a chamfer leave the sharp corner as a point on the curves of both segments, beyond the ends they were cut back to. The rows (the point on the curves, the distances of the chamfer, the tangencies of the fillet) hold as well with a segment on the other side of that point, and where the corner goes past the far end of a segment, or the far end past the corner, the closest solution has it there: the vertex of the model a corner hangs on moves far, or either is dragged. What is asked is the side a segment lies on in the sketch before the change, and whether the cut came to nothing. A corner is known by what it consists of: a point on the curves of two segments, one end of each of which a line or an arc joins. Another point on the curve of a line, e.g. one the user put on its extension, has no such side: a line may be drawn out over it.
+
+Where a corner is turned over, it is cut anew where the solution has it, by as much as the solution cuts off, and the solve starts from there: first towards the far ends of the segments as the change found them, then as the solution has them. Everything else starts where it was, so it stays as near as by 1. This holds for a drag as well, as the next step of the pointer goes on from this one and would never get the corner back.
+
+**Starting again (7, 8 and 9).** One list and one rule for all. What a solution turned over is counted: every curve on another side, every cut corner that is not on its side or whose cut is gone, and every conic on the other side of its chord. If there is none and the solution is the closest one, not one that was followed, it is taken. Otherwise the starts of 7 are tried in their order and after them the two of 8, until one gives such a solution. If none does, the first of the best is taken: the one with the fewest curves and corners turned over, of these with the fewest conics, as the apex has to change its side where the leg that a tangency holds turns past the chord, and of these one that did not have to be followed, as the way deforms what it carries. The corners come last, as what hangs on a curve turns along with the corners in it, so a drawing on an edge that turned stays as it was drawn; a corner still turned over after that is cut anew in the best solution so far. A drag tries the starts of 8 alone.
+
+**9. The shoulder of a conic is kept in its triangle.** The points move as little as they can, with this one exception: what is kept small for the shoulder is its way from its place in the triangle of the ends and the apex, not from its place in the sketch. So a conic keeps its fullness when its triangle moves, and where something asks for another fullness, the shoulder gives way and not the triangle ([sketch-chamfer-conic.md](sketch-chamfer-conic.md), principle 8). It is a change of variables: the solutions are the same, and only which of them is the closest changes. The place in the triangle is that before the change. A start of 7 turns some of the corners along and not always all, so it puts the shoulder into the triangle it makes, as full as the conic was, and the place there counts. The shoulder of an image goes with the triangle of the image in the same way; held at its old place it would hold back the one of the original.
 
 ## Cases
 
@@ -51,7 +89,12 @@ It starts where the sketch was before what is being solved, also for what the mo
 | finds a solution | a size that could be longer | the solution that is followed, if fewer entities vanish in it; else the direct one |
 | finds none | – | `Overconstrained` with the constraints in conflict, if some contradict each other (5) |
 | finds none | – | else the solution that is followed; if there is none either, the error of the direct solve |
+| finds a solution, or none, or has to be followed | curves leave others to another side than before, or cut corners or conics are turned over, or nothing | of it and the solutions from the starts of 7 and 8 the best (see **Starting again**); from every start the cases above apply again |
 | of a drag | – | what the direct solve gives: a step of the pointer is short, and the next one goes on from it |
+| finds a solution, of a drag as well | a circle, whose radius is below 0 | the circle of that size, touched from the other side, if it fulfils the constraints so; else the circle would degenerate |
+| finds a solution, of a drag as well | the opening angle of an arc is that of the rest of the circle: its middle lies on the other part | the solution from the same start with the arc run the other way, else from the solution itself; if the angle does not hold on the arc as drawn there either, `NotConverged` with the angle |
+| finds a solution, of a drag as well | the arc of the step of a circular pattern runs the other way than before the change: its middle lies on the other part of the circle, and the instances lie in the sense it had | the solution from there with the instances in the sense the arc has now, else from the same start; if the arc turns once more, `NotConverged` with the step |
+| finds one of a drag | cut corners are turned over | the same, with the starts of 8 alone |
 
 ## At the bound
 
@@ -86,9 +129,13 @@ All of these are the closest solution. The bound as a share of the length alone,
 - **Where enough is left of every size:** the sizes of the entities are compared before and after, O(entities). The result is that of the direct solve to the bit.
 - **Where little is left of one, or the direct solve fails:** one decomposition of the rows to tell what could be longer or is in conflict. The common failure, a second dimension on what has one, ends there.
 - **Where the solution is followed:** up to twice the steps of a followed solution, with four further unknowns per group of points (seven in space). The motion of a group enters every row of its points, so the system is dense.
+- **Per opening angle of an arc and per step of a circular pattern:** the angle of the arc as it came to lie, O(1). Where it is that of the rest of the circle or the step runs the other way, up to two solves more.
+- **Where a corner was cut:** which corners were is told from the constraints and the entities, O(constraints + entities · log entities), at every solve. Where one is not on its side, the solve is done again, up to six times, in a drag up to twice.
+- **Per relation of 7 at a point on both curves:** the point and the directions of the curves there, in the solution and before the change. Only where one changed its side, or no solution was found, is the solve done again, up to four times. An unchanged sketch and one whose curves keep their sides cost the same as without the rule; 50 instances of 20 lines on an edge that turns by 170° take 1.5 instead of 0.5 ms, with a line on from every instance 10.6 instead of 3.5 ms (2026-12-24).
 
 ## Not included
 
 - A contradiction only among constraints that do not hold at the start is not told by 5. It is followed first and fails after that.
 - A spline or a text that is drawn together is not seen as vanishing.
 - A drag that takes an entity to nothing does so, as before.
+- Where a chain hangs on two curves of the model that move differently, its lines and arcs go along with the one it is reached from first, and the solve does the rest. A curve may be left on another side then, where no start leads to a solution without that.

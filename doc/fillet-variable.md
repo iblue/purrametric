@@ -40,7 +40,7 @@ Every fillet profile is a ball and a curve between the ball's contacts with the 
 | curvature continuous | radius r·q(shape) given | two transitions and a middle arc, G2 (G3) to the supports | [fillet-profiles.md](fillet-profiles.md) |
 | chord width | solved: its contacts lie w apart | the arc of the ball | [fillet-profiles.md](fillet-profiles.md) |
 | full round | solved: it touches a third support | the arc of the ball through the three contacts | [fillet-full-round.md](fillet-full-round.md) |
-| chamfer (for comparison) | none: two offsets | the line between the contacts | the design notes |
+| chamfer (for comparison) | none: two offsets, or two contacts measured from the Edge ([chamfer-lengths.md](chamfer-lengths.md)) | the line between the contacts | the design notes |
 
 The values a user gives (r, w, rho, offsets) are the **values of the section**. Each of them may be a course.
 
@@ -498,7 +498,7 @@ None. Decided at the sign-off:
 
 1. **The frozen section, not the envelope** (Principle 3). It replaces a definition the kernel has built and tested. The frozen section is closed at every joint and every control place, is what the old files built, gives a circular arc of the given radius at every control place, and is tangent to both supports along its rails, since at each place it is the arc of a ball that touches them there. The envelope is the true rolling ball and gives the exact cone on planes, but it has a gap wherever the rate of the radius by the motion of the centre jumps: at every control place of a straight course, at every joint of a line and an arc with a course that is not stationary, at every change of support onto another curvature. Closing those gaps needs a lune of the ball at each of them, a two-sided sliver Face.
 2. **A Vertex without a value is interpolated or held** (Principle 2). With a default per Vertex, a course over a tangent run would fall back to the set's value at every inner Vertex.
-3. **The page offers as courses the radius or the width and, for a conic, rho,** as the old application does. The rule takes the offsets of a chamfer as courses unchanged; the page adds them when a user needs them. The shape of a curvature-continuous section stays constant: a course of it would change the ball as well ([fillet-profiles.md](fillet-profiles.md)).
+3. **The page offers as courses the radius or the width and, for a conic, rho,** as the old application does. The rule takes the offsets of a chamfer as courses unchanged; the page adds them when a user needs them. The lengths of a chamfer measured from its Edge, and its angle, are constant ([chamfer-lengths.md](chamfer-lengths.md)). The shape of a curvature-continuous section stays constant: a course of it would change the ball as well ([fillet-profiles.md](fillet-profiles.md)).
 4. **The apex, a radius of 0, is stage 2,** after the positive course, since it needs a new end of the blend surface. No old file has one (the old refused it).
 5. **Corners of three blends with a course fail until the corner patch exists** (the rule of a blend at a Vertex); no old file needs them, and the design of the corner patch takes the varying ball.
 

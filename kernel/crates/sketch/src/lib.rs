@@ -60,6 +60,7 @@ mod corner;
 mod curve;
 mod curve_on_faces;
 mod cut;
+mod cut_corner;
 mod cut_off;
 mod derivation;
 mod detach;
@@ -71,8 +72,10 @@ mod error;
 mod fillet;
 mod followed;
 mod graph;
+mod hanging;
 mod history;
 mod id;
+mod images;
 mod lengths;
 mod loops;
 mod mirror;
@@ -85,6 +88,7 @@ mod place;
 mod profiles;
 mod quantity;
 mod regions;
+mod runs_on;
 mod shape;
 mod shoulder;
 mod sketch;
@@ -97,6 +101,9 @@ mod taken;
 mod text;
 mod tracking;
 mod wall;
+
+#[cfg(test)]
+mod sequence_tests;
 
 #[cfg(test)]
 mod test_support;
@@ -150,6 +157,12 @@ mod spline_tests;
 
 #[cfg(test)]
 mod far_start_tests;
+#[cfg(test)]
+mod runs_on_conics_tests;
+#[cfg(test)]
+mod runs_on_images_tests;
+#[cfg(test)]
+mod runs_on_tests;
 #[cfg(test)]
 mod taken_tests;
 #[cfg(test)]
