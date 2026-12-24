@@ -211,7 +211,9 @@ pub enum Propagation {
 pub const WIDE_KINK: f64 = std::f64::consts::PI / 36.0;
 
 /// The largest kink of a chain at a vertex over which every other blend goes on along the next edge, in radians: a
-/// tenth of a degree, whatever the radius; beyond it the round ends at the vertex, capped by the faces there.
+/// tenth of a degree, whatever the radius. Beyond it the round ends at the vertex, capped by the faces there that reach
+/// both of its contacts. Up to [`WIDE_KINK`] no face does: those beyond the vertex go on almost as its supports do, and a
+/// flat face in the cross section ends the round.
 pub const NARROW_KINK: f64 = std::f64::consts::PI / 1800.0;
 
 impl Propagation {

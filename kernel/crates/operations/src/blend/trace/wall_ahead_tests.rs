@@ -414,6 +414,51 @@ fn a_face_that_runs_along_the_band_does_not_end_it() {
     }
 }
 
+/// The block as far as `length` beyond [`END`], with a step on it from there on whose wall leans over the Edge: its rim on
+/// the top leaves the Vertex at 45° to the Edge, and below the top its plane goes away from the end. With the Edge up to
+/// [`END`].
+fn step_on_the_top(world: &mut World, length: f64) -> (BodyId, EdgeId) {
+    const HIGH: f64 = 20.0;
+    const LEAN: f64 = 0.3;
+    let full = block(world, 1, Vec3::ZERO, Vec3::new(END.x + length, BLOCK.y, HIGH));
+    let on_the_wall = |y: f64, z: f64| Vec3::new(END.x + y - LEAN * (z - END.z), y, z);
+    let corners = [
+        on_the_wall(-10.0, END.z),
+        on_the_wall(-10.0, 30.0),
+        on_the_wall(20.0, 30.0),
+        on_the_wall(20.0, END.z),
+    ];
+    let loops = [ProfileLoop {
+        segments: (0..4)
+            .map(|i| segment(corners[i], corners[(i + 1) % 4], i as u32 + 1))
+            .collect(),
+        corners: corners.to_vec(),
+    }];
+    let wall = Frame::new(END, Vec3::new(-1.0, 1.0, -LEAN), Vec3::Z).expect("not parallel");
+    let before = extruded_along(world, 2, wall, &loops, Vec3::X * -100.0);
+    let done = world.boolean(full, &[before], BoolOp::Subtract).expect("a step");
+    name_all(world);
+    let body = done.bodies[0];
+    (body, edge_to_end(world, body))
+}
+
+#[test]
+fn a_contact_that_goes_in_under_a_rising_face_leaves_the_band_open() {
+    // The contact on the top comes to the step 2 beyond the Vertex and goes on inside the material below it, the one on
+    // the front leaves at the end of the block, 1.5 farther on, half a width of the band. In between no Face bounds the
+    // band below the step, and the end of the block closes nothing there.
+    let mut world = World::new();
+    let (body, edge) = step_on_the_top(&mut world, 3.5);
+    for section in &sections() {
+        assert_eq!(wall_at(&world, (body, edge), section, END), None, "{section:?}");
+    }
+    let hollow = hollow_of(&mut world, body);
+    let edge = edge_to_end(&world, hollow);
+    for section in &sections() {
+        assert_eq!(wall_at(&world, (hollow, edge), section, END), None, "{section:?}");
+    }
+}
+
 /// `body`, which lies in [`BLOCK`], as the hollow of a block around it: every Edge opens the other way there, between the
 /// same Faces.
 fn hollow_of(world: &mut World, body: BodyId) -> BodyId {

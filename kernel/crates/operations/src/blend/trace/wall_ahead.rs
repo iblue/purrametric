@@ -106,6 +106,8 @@ struct Rolled {
 
 /// A section of the band between its contacts.
 struct BandSection {
+    /// Where it stands on the way of the ball.
+    station: f64,
     curve: SectionCurve,
     /// The parameters of the contacts on the curve, left and right.
     places: [f64; 2],
@@ -273,6 +275,18 @@ impl BandSection {
     /// The middle of the section, on its curve.
     fn middle(&self) -> Vec3 {
         self.curve.curve.eval(self.curve.range.middle())
+    }
+
+    /// The sides of its contacts in their order along its curve.
+    fn sides(&self) -> [usize; 2] {
+        match compare_exact(
+            self.places[0],
+            self.places[1],
+            "the ends of one section in the parameter of its curve",
+        ) {
+            Ordering::Greater => [1, 0],
+            Ordering::Less | Ordering::Equal => [0, 1],
+        }
     }
 
     /// The length along the section of a way in the parameter of its curve.
@@ -541,6 +555,7 @@ impl<'a> ChainEnd<'a> {
         };
         let range = curve.range;
         Some(BandSection {
+            station: u,
             places,
             supports,
             tolerance,
@@ -1030,7 +1045,7 @@ impl<'a> ChainEnd<'a> {
         }
         let Some(first) = first else { return Ok(None) };
         let ends = self.follow((first, self.rolled_to()), tan(WIDE_KINK), |section| {
-            self.left_in_body(section).map(Some)
+            self.left_in_body(section)
         })?;
         // The band runs out where the second contact leaves its supports, and the ball has not come to that place yet.
         let is_about_to_leave = ends == Some(true) && self.exits.contains(&None);
@@ -1049,7 +1064,8 @@ impl<'a> ChainEnd<'a> {
     }
 
     /// The length along `section` over which the blend still works: in the material for a convex blend, outside of it for a
-    /// concave one.
+    /// concave one. None where a contact beyond the place at which it left its supports stands in there itself, e.g. behind a
+    /// Face that rises from its support: no Face bounds the band on that side.
     ///
     /// # Preconditions
     /// `section` stands where a contact has left its supports or beyond.
@@ -1060,11 +1076,13 @@ impl<'a> ChainEnd<'a> {
     /// # Cost
     /// The cuts of the section with the Faces whose boxes meet its own, and a classification of its middle in the Body
     /// where both contacts have left their supports and no Face cuts it.
-    fn left_in_body(&self, section: &BandSection) -> Result<f64, IntersectionError> {
+    fn left_in_body(&self, section: &BandSection) -> Result<Option<f64>, IntersectionError> {
         let world = self.edge.world();
         let range = section.curve.range;
         // Where a Face crosses the section, and whether the blend works before that place on it and not beyond.
         let mut cuts: Vec<(f64, bool)> = Vec::new();
+        // Per side whether a Face passes through the contact.
+        let mut is_bounded = [false; 2];
         for (id, space) in self.faces() {
             if section.supports.contains(id) || !space.intersects(&section.space) {
                 continue;
@@ -1073,12 +1091,17 @@ impl<'a> ChainEnd<'a> {
             let curve = &section.curve.curve;
             let cut =
                 curve.intersect_surface(face.surface(), range.lo(), range.hi(), face.uv_box(), section.tolerance)?;
-            for p in &cut.points {
+            for p in cut
+                .points
+                .iter()
+                .filter(|p| face.classify(p.uv) != Containment::Outside)
+            {
                 let is_contact = |c: &Vec3| c.coincides(p.position, section.tolerance);
-                if p.contact != Contact::Transversal
-                    || section.curve.contacts.iter().any(is_contact)
-                    || face.classify(p.uv) == Containment::Outside
-                {
+                if let Some(side) = section.curve.contacts.iter().position(is_contact) {
+                    is_bounded[side] = true;
+                    continue;
+                }
+                if p.contact != Contact::Transversal {
                     continue;
                 }
                 let leaves_material = compare_exact(
@@ -1090,20 +1113,40 @@ impl<'a> ChainEnd<'a> {
             }
         }
         cuts.sort_by(|a, b| compare_exact(a.0, b.0, "places along one curve in their order, not told apart"));
-        let Some(&(last, ends)) = cuts.last() else {
-            let body = self.lanes[0].face().body();
-            let works = self.exits.contains(&None) || works_at(body, section.middle(), self.convex);
-            return Ok(if works { section.length } else { 0.0 });
+        let has_left = [0, 1].map(|side| {
+            let exit = self.exits[side].as_ref();
+            exit.is_some_and(|exit| !self.is_ahead(section.station, exit.station))
+        });
+        // Whether the blend works at both ends of the section, and how much of it lies behind the last cut.
+        let (works, mut left) = match (cuts.first(), cuts.last()) {
+            (Some(&(_, ends_first)), Some(&(last, ends))) => {
+                let behind = if ends { 0.0 } else { range.hi() - last };
+                ([ends_first, !ends], behind)
+            }
+            _ => {
+                let body = self.lanes[0].face().body();
+                let works = has_left.contains(&false) || works_at(body, section.middle(), self.convex);
+                let whole = if works { range.hi() - range.lo() } else { 0.0 };
+                ([works; 2], whole)
+            }
         };
-        let mut works = if ends { 0.0 } else { range.hi() - last };
+        // At its exit itself a contact stands on the boundary of its support, in front of the Faces that begin there.
+        let is_beyond = |side: usize| {
+            let exit = self.exits[side].as_ref();
+            exit.is_some_and(|exit| self.is_ahead(exit.station, section.station))
+        };
+        let is_open = |(side, works): (usize, bool)| works && is_beyond(side) && !is_bounded[side];
+        if section.sides().into_iter().zip(works).any(is_open) {
+            return Ok(None);
+        }
         let mut from = range.lo();
         for (at, ends) in cuts {
             if ends {
-                works += at - from;
+                left += at - from;
             }
             from = at;
         }
-        Ok(section.length_of(works))
+        Ok(Some(section.length_of(left)))
     }
 
     /// The Face that stands for `barrier`: of the Faces together the one beyond the Edge across which a contact left.
