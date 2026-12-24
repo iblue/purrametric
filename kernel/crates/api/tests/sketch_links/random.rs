@@ -1072,11 +1072,15 @@ fn sound(play: &Play, regenerated: &Result<(), FeatureFailure>) -> Result<(), St
         (Ok(()), Ok(())) => {
             let (is, was) = (again.solved(&play.sketch), play.solved().expect("the part regenerates"));
             // What is free to move is solved for from places that the file gives but for their last digit, and may
-            // come to lie a little elsewhere where the relations hardly tell.
-            match is_same_within(&was.content(), &is.content(), FOUND) || was.analysis().degrees_of_freedom > 0 {
-                true => holds(is).map_err(|e| format!("reopened: {e}")),
-                false => Err("reopened: it lies elsewhere".to_string()),
+            // come to lie a little elsewhere where the relations hardly tell. What is taken from the model is not free.
+            let is_free = was.analysis().degrees_of_freedom > 0;
+            if !is_free && !is_same_within(&was.content(), &is.content(), FOUND) {
+                return Err("reopened: it lies elsewhere".to_string());
             }
+            if !is_same_within(&taken(was), &taken(is), FOUND) {
+                return Err("reopened: what is taken from the model lies elsewhere".to_string());
+            }
+            holds(is).map_err(|e| format!("reopened: {e}"))
         }
         // What does not hold where a line has no length depends on where it is sought from.
         (Err(a), Err(b)) if a.feature == b.feature => Ok(()),
@@ -1085,6 +1089,35 @@ fn sound(play: &Play, regenerated: &Result<(), FeatureFailure>) -> Result<(), St
             Err(format!("reopened: {:?} and not {:?}", told(&a), told(b)))
         }
     }
+}
+
+/// The content of a sketch with the points alone that it takes from the model.
+fn taken(sketch: &Sketch) -> SketchContent {
+    let names: BTreeSet<&Name> = sketch
+        .points()
+        .filter(|(_, p)| p.is_taken())
+        .map(|(_, p)| &p.name)
+        .collect();
+    let mut content = sketch.content();
+    content.points.retain(|p| names.contains(&p.name));
+    content
+}
+
+/// Whether every point of the sketch `before` that both of what became of it still have, `is` and `other`, lies at the
+/// same place in them. One may have two points where the other has one, where two vertices became one or a vertex took
+/// the place of another.
+fn lies_as(before: Option<&Sketch>, is: Option<&Sketch>, other: &Sketch) -> bool {
+    let (Some(before), Some(is)) = (before, is) else {
+        return false;
+    };
+    let places = |sketch: &Sketch| -> BTreeMap<SketchPointId, Vec3> {
+        sketch.points().map(|(id, p)| (id, p.position)).collect()
+    };
+    let (is, other) = (places(is), places(other));
+    before.points().all(|(id, _)| match (is.get(&id), other.get(&id)) {
+        (Some(p), Some(q)) => p.dist(*q) < FOUND,
+        _ => true,
+    })
 }
 
 /// What is wrong with where a change of the model led from `before`: taken back, the part is not as it was, or done in
@@ -1125,10 +1158,17 @@ fn led(before: &Play, play: &Play, done: &Done, regenerated: &Result<(), Feature
         }
         let Some(s) = slowly.solved() else { return Ok(()) };
         return match regenerated {
-            // A change that is too large to tell which of several alike is meant says so.
-            Err(e) if matches!(e.error, FeatureError::Reference(_, ReferenceError::Unclear(_))) => Ok(()),
+            // A change that is too large to tell which of several alike is left says so.
+            Err(e)
+                if matches!(
+                    &e.error,
+                    FeatureError::Reference(_, ReferenceError::Unclear(_) | ReferenceError::Lost)
+                ) =>
+            {
+                Ok(())
+            }
             Err(e) => Err(format!("fails at once and not in steps: {}", said(&e.error))),
-            Ok(()) if s.analysis().degrees_of_freedom == 0 && !is_as(&content(play), &content(&slowly)) => {
+            Ok(()) if s.analysis().degrees_of_freedom == 0 && !lies_as(before.solved(), play.solved(), s) => {
                 Err("in steps it leads elsewhere".to_string())
             }
             Ok(()) => Ok(()),
