@@ -18,7 +18,7 @@ use std::cmp::Ordering;
 use pm_geometry::{Curve, CurveEval};
 use pm_numerics::{
     Box3, BoxTree, Comparison, Placement, Range, Roots, Transform, Vec3, classify, compare_exact, compare_parameters,
-    equal_exact, larger_exact, total_order_key,
+    equal_exact, larger_exact, same_parameter, total_order_key,
 };
 
 use super::{PROBE_GROWTH, Pair, Reach, Scan, scan};
@@ -230,46 +230,83 @@ impl Gaps {
     }
 }
 
-/// Adds to `found` the places where the curve `a` passes the other one, `onto`, in a gap of its scan (`gaps`) beside a
-/// meeting that scan has not found: `meetings`, ascending parameters of `a` where the curves meet within the tolerance
-/// `tol`, divide the gaps, and in every part the sides tell of a passing ([`Passings::between`]). A meeting at an end
-/// of a gap is one the scan knows.
+/// The candidates that only another scan than that of one curve has found, by the parameter on that curve, ascending:
+/// those of `candidates` outside `own`, the ones of its scan, that none of `own` repeats ([`same_parameter`] in both
+/// parameters). `seen_from` puts the parameter on that curve first.
+///
+/// # Cost
+/// O(c log c) for c candidates, no evaluation of a curve.
+fn only_by_others(
+    candidates: &[(f64, f64)],
+    own: &std::ops::Range<usize>,
+    seen_from: impl Fn(&(f64, f64)) -> (f64, f64),
+) -> Vec<(f64, f64)> {
+    let ascending = |mut places: Vec<(f64, f64)>| {
+        places.sort_by_key(|&(t, _)| total_order_key(t));
+        places
+    };
+    let others = candidates[..own.start].iter().chain(&candidates[own.end..]);
+    let others: Vec<(f64, f64)> = others.map(&seen_from).collect();
+    if others.is_empty() {
+        return others;
+    }
+    let own = ascending(candidates[own.clone()].iter().map(&seen_from).collect());
+    let is_repeated = |&(t, s): &(f64, f64)| {
+        let first = own.partition_point(|&(u, _)| compare_parameters(u, t) == Comparison::Less);
+        own[first..]
+            .iter()
+            .take_while(|&&(u, _)| same_parameter(u, t))
+            .any(|&(_, r)| same_parameter(r, s))
+    };
+    ascending(others.into_iter().filter(|place| !is_repeated(place)).collect())
+}
+
+/// Adds to `found` the places where the curve `a` passes the other one, `b`, prepared as `onto`, in a gap of its scan
+/// (`gaps`) beside a meeting that scan has not found: those of `places`, ascending parameters of `a` each with that of
+/// `b`, at which the curves meet within the tolerance `tol` divide the gaps, and in every part the sides tell of a
+/// passing ([`Passings::between`]). A meeting at an end of a gap is one the scan knows.
 ///
 /// # Errors
 /// Those of [`Passings::between`].
 ///
 /// # Cost
-/// O(gaps + meetings); per gap with a meeting inside a separation at its ends and one per meeting, and what
-/// [`Passings::between`] costs per part.
+/// O(gaps + places) and two evaluations per place in a gap; per gap with a meeting inside a separation at its ends and
+/// one per meeting, and what [`Passings::between`] costs per part.
 fn beside_meetings(
     (a, gaps): (&Curve, &Gaps),
-    onto: &PreparedCurve,
-    meetings: &[f64],
+    (b, onto): (&Curve, &PreparedCurve),
+    places: &[(f64, f64)],
     tol: f64,
     found: &mut Vec<Seen>,
 ) -> Result<(), IntersectionError> {
+    if places.is_empty() {
+        return Ok(());
+    }
     let separation = |t: f64| separation(a, onto, t);
     let passings = Passings {
         a,
         separation: &separation,
         tol,
     };
-    let mut rest = meetings;
+    let mut rest = places;
     for gap in &gaps.list {
         let range = Range::new(gap.range.0, gap.range.1);
         let before = rest
             .iter()
-            .take_while(|&&t| range.holds(t) == Placement::Before)
+            .take_while(|&&(t, _)| range.holds(t) == Placement::Before)
             .count();
         rest = &rest[before..];
         let within = rest
             .iter()
-            .take_while(|&&t| range.holds(t) == Placement::Within)
+            .take_while(|&&(t, _)| range.holds(t) == Placement::Within)
             .count();
         let (inside, beyond) = rest.split_at(within);
         rest = beyond;
-        let is_new = |t: f64| gap.ends.iter().all(|end| !end.coincides(a.eval(t), tol));
-        let mut parts = inside.iter().copied().filter(|&t| is_new(t)).peekable();
+        let is_new_meeting = |&&(t, s): &&(f64, f64)| {
+            let point = a.eval(t);
+            point.coincides(b.eval(s), tol) && gap.ends.iter().all(|end| !end.coincides(point, tol))
+        };
+        let mut parts = inside.iter().filter(is_new_meeting).map(|&(t, _)| t).peekable();
         if parts.peek().is_none() {
             continue;
         }
@@ -435,34 +472,29 @@ fn carried(offset: Vec3, from: Vec3, to: Vec3) -> Vec3 {
 
 impl Pair<'_> {
     /// Adds to `candidates` the passings in the gaps of the scan of either curve beside the meetings that only the scan
-    /// of the other one has found (see the module). `of_a` and `of_b` are the curves, prepared, with their gaps.
+    /// of the other one has found (see the module). `of_a` and `of_b` are the curves, prepared, with their gaps, `by_a`
+    /// and `by_b` the places in `candidates` of what the scan of either has found.
     ///
     /// # Errors
     /// Those of [`Passings::between`].
     ///
     /// # Cost
-    /// O(c log c + n + m) for c candidates and n and m gaps where both scans have found the same meetings; a few
-    /// separations per meeting that one of them lacks.
+    /// O(c log c + n + m) for c candidates and n and m gaps, without an evaluation of a curve where both scans have
+    /// found the same; two evaluations per candidate that one of them lacks, and a few separations where it is a
+    /// meeting.
     pub(super) fn beside_meetings(
         &self,
         (onto_a, of_a): (&PreparedCurve, &Gaps),
         (onto_b, of_b): (&PreparedCurve, &Gaps),
+        [by_a, by_b]: [std::ops::Range<usize>; 2],
         candidates: &mut Vec<(f64, f64)>,
     ) -> Result<(), IntersectionError> {
-        let ascending = |parameter: &dyn Fn(&(f64, f64)) -> f64, candidates: &[(f64, f64)]| {
-            let meeting = candidates
-                .iter()
-                .filter(|&&(t, s)| self.a.eval(t).coincides(self.b.eval(s), self.tol));
-            let mut parameters: Vec<f64> = meeting.map(parameter).collect();
-            parameters.sort_by_key(|&t| total_order_key(t));
-            parameters
-        };
         let mut found = Vec::new();
-        let meetings = ascending(&|&(t, _)| t, candidates);
-        beside_meetings((self.a, of_a), onto_b, &meetings, self.tol, &mut found)?;
+        let places = only_by_others(candidates, &by_a, |&(t, s)| (t, s));
+        beside_meetings((self.a, of_a), (self.b, onto_b), &places, self.tol, &mut found)?;
         candidates.extend(found.drain(..).map(|(t, there)| (t, there.s)));
-        let meetings = ascending(&|&(_, s)| s, candidates);
-        beside_meetings((self.b, of_b), onto_a, &meetings, self.tol, &mut found)?;
+        let places = only_by_others(candidates, &by_b, |&(t, s)| (s, t));
+        beside_meetings((self.b, of_b), (self.a, onto_a), &places, self.tol, &mut found)?;
         candidates.extend(found.drain(..).map(|(s, there)| (there.s, s)));
         Ok(())
     }
@@ -515,6 +547,7 @@ impl Pair<'_> {
                 );
                 let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
                 let mut gaps = (Gaps::default(), Gaps::default());
+                let before = candidates.len();
                 scan(
                     spans_a,
                     (&onto_b, &Reach::near(spans_b, spans_a, self.tol), None),
@@ -523,6 +556,7 @@ impl Pair<'_> {
                     |_, _| {},
                     |gap| gaps.0.push(gap),
                 )?;
+                let by_a = before..candidates.len();
                 scan(
                     spans_b,
                     (&onto_a, &Reach::near(spans_a, spans_b, self.tol), None),
@@ -531,7 +565,8 @@ impl Pair<'_> {
                     |_, _| {},
                     |gap| gaps.1.push(gap),
                 )?;
-                self.beside_meetings((&onto_a, &gaps.0), (&onto_b, &gaps.1), candidates)?;
+                let by_b = by_a.end..candidates.len();
+                self.beside_meetings((&onto_a, &gaps.0), (&onto_b, &gaps.1), [by_a, by_b], candidates)?;
                 self.unseen_after((&gaps.0, &gaps.1), round + 1, candidates)?;
             }
         }

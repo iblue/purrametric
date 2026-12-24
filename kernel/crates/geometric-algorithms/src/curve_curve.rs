@@ -1944,6 +1944,7 @@ impl Pair<'_> {
                 |gap| gaps_a.push(gap),
             )?,
         };
+        let by_a = 0..candidates.len();
         let within_a;
         let (near, within) = match in_plane {
             Some(_) => (near_a, Some(&first[..])),
@@ -1997,7 +1998,8 @@ impl Pair<'_> {
         // The scan of the signed distance of a line or a circle has no gaps: it has no foot that could jump.
         if in_plane.is_none() {
             gaps_a.leave_out(&overlaps);
-            self.beside_meetings((onto_a, &gaps_a), (onto_b, &gaps_b), &mut candidates)?;
+            let by_b = by_a.end..candidates.len();
+            self.beside_meetings((onto_a, &gaps_a), (onto_b, &gaps_b), [by_a, by_b], &mut candidates)?;
             self.unseen((&gaps_a, &gaps_b), &mut candidates)?;
         }
         if self.uncovered_endpoints(&candidates, &overlaps) {
