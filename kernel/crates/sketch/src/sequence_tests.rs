@@ -472,6 +472,14 @@ fn off(s: &Sketch, constraint: &Constraint<SketchPointId, EntityId>) -> Option<f
             (from_line(p(point), line(s, l)?) - value).abs()
         }
         Constraint::Value(V::Radius { circle, value }) => (round(s, circle)?.1 - value).abs(),
+        Constraint::Value(V::ArcAngle { arc, value }) => {
+            let EntityGeometry::Arc(ends) = &s.entity(arc).geometry else {
+                return None;
+            };
+            // From the start to the middle and on to the end, each the shorter way.
+            let [start, middle, end] = [ends.start, ends.mid, ends.end].map(|q| p(q) - p(ends.center));
+            ((start.angle(middle) + middle.angle(end)).abs() - value).abs() * start.length()
+        }
         Constraint::Value(V::Diameter { circle, value }) => (2.0 * round(s, circle)?.1 - value).abs(),
         _ => return None,
     })
