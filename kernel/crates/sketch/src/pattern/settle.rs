@@ -11,8 +11,9 @@
 //!    user took over is not made; the points it stands on are kept where something uses them.
 //! 3. A point that a cut took off a seed and that lies on its curve since (`PointOnCurve`, the sharp corner of a fillet
 //!    or a chamfer) keeps its image in an instance as long as something hangs on it there or on an image of that in a
-//!    later pattern, as it stays itself. Where the user takes over the entity in that instance, the corner is held on
-//!    the curve of that one ([`Sketch::own_entity`]).
+//!    later pattern, as it stays itself. A point of an instance on the curve of a seed does so only where it stays
+//!    itself: one that goes, or becomes a point of the user, is followed by nothing. Where the user takes over the
+//!    entity in that instance, the corner is held on the curve of that one ([`Sketch::own_entity`]).
 //! 4. A point of an instance at which a seed ends, where a chain runs on from one instance to the next, stays as long
 //!    as what it repeats is there, also where its instance is skipped or lies beyond the number: the images of the seed
 //!    run on over it. So does one that is the sharp corner of a fillet or a chamfer at the end of a seed
@@ -308,12 +309,21 @@ impl Sketch {
                 .iter()
                 .flat_map(|&seed| self.points_on_seed(seed))
                 .collect();
+            // A point on the curve of a seed that is itself one of an instance keeps its images only if it stays.
+            let unwanted: BTreeSet<SketchPointId> = points.values().copied().collect();
+            let mut of_those_that_stay: Vec<SketchPointId> = cut_off.difference(&unwanted).copied().collect();
             let images = Images::of(self, id);
-            let of_cut_off: BTreeSet<SketchPointId> = pattern
-                .made()
-                .flat_map(|steps| cut_off.iter().map(move |&point| (point, steps)))
-                .filter_map(|(point, steps)| images.existing(self, point, steps).ok())
-                .collect();
+            let mut of_cut_off: BTreeSet<SketchPointId> = BTreeSet::new();
+            while let Some(point) = of_those_that_stay.pop() {
+                for image in pattern
+                    .made()
+                    .filter_map(|steps| images.existing(self, point, steps).ok())
+                {
+                    if of_cut_off.insert(image) && unwanted.contains(&image) && cut_off.contains(&image) {
+                        of_those_that_stay.push(image);
+                    }
+                }
+            }
             points.retain(|_, image| {
                 let stays = of_cut_off.contains(image);
                 if stays {

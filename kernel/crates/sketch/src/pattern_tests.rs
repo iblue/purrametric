@@ -1487,6 +1487,42 @@ fn what_a_cut_corner_repeats_stays_when_only_an_instance_ended_there() {
 }
 
 #[test]
+fn an_image_that_a_point_going_with_its_seed_held_becomes_the_users_at_once() {
+    // Four about the origin. The image of the start of the second seed after a quarter turn lies on the first one by a
+    // relation, and a line of the user ends at its image after three quarters.
+    let mut s = empty();
+    let center = s.origin();
+    let [near, far, from, to, aside] =
+        [(5.0, 0.0), (30.0, 0.0), (0.0, -12.0), (6.0, -20.0), (-25.0, 9.0)].map(|(x, y)| point(&mut s, x, y));
+    let [along, second] = [line(&mut s, near, far), line(&mut s, from, to)];
+    let layout = about(&s, center, 4, None);
+    let (mut s, _) = repeated(&s, &[along, second], layout);
+    let start = |s: &Sketch, k: u32| {
+        let copy = instance(s, second, (k, 1)).expect("an instance");
+        s.entity(copy).geometry.line().start
+    };
+    let [on_it, hung] = [start(&s, 2), start(&s, 4)];
+    let mine = line(&mut s, hung, aside);
+    let held = condition(G::PointOnCurve {
+        point: named(&s.point(on_it).name),
+        curve: named(&s.entity(along).name),
+    });
+    let (s, _) = s.edit(&[held]).expect("it lies there");
+    let without = edited(
+        &s,
+        SketchEdit::RemoveEntity {
+            entity: named(&s.entity(second).name),
+        },
+    );
+    // Without the second seed nothing repeats its start any more, whatever was said of an image of it.
+    assert!(!without.has_point(on_it) && !without.has_point(hung) && !without.has_point(from));
+    let end = without.entity(mine).geometry.line().start;
+    assert!(without.point(end).instance.is_none());
+    assert!(at(&without, end).coincides(Vec2::new(-12.0, 0.0), SOLVED));
+    assert_eq!(read_again(&without).content(), without.content());
+}
+
+#[test]
 fn what_hangs_on_a_line_of_an_instance_of_an_instance_stays_when_that_becomes_the_users() {
     let mut s = empty();
     let [far, corner, up, beside] = [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0), (1.0, 60.0)].map(|(x, y)| point(&mut s, x, y));
