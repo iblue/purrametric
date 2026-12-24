@@ -102,6 +102,32 @@ impl ConicArc {
         rho / (1.0 - rho)
     }
 
+    /// The fraction ρ at which the shoulder lies for the weight `weight` of the apex, the inverse of
+    /// [`ConicArc::weight_of`]: ρ = w / (1 + w).
+    ///
+    /// # Preconditions
+    /// `weight` > 0 and finite.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::ConicArc;
+    ///
+    /// assert_eq!(ConicArc::rho_of(1.0), 0.5);
+    /// assert!((ConicArc::weight_of(ConicArc::rho_of(3.0)) - 3.0).abs() < 1e-14);
+    /// ```
+    pub fn rho_of(weight: f64) -> f64 {
+        assert!(
+            weight.is_finite()
+                && compare_exact(
+                    weight,
+                    0.0,
+                    "a weight as the caller gives it, checked as the precondition"
+                ) == Ordering::Greater,
+            "the weight of the apex of a conic is positive and finite, got {weight}"
+        );
+        weight / (1.0 + weight)
+    }
+
     /// The arc of the ball with the centre `centre` that touches its supports at `left` and `right`, with the shoulder at
     /// `rho`; empty where the apex is not decided: where turning a support by the angular resolution would move it by
     /// more than the linear resolution, the edge of a blade whose tangents run almost parallel. The apex moves by

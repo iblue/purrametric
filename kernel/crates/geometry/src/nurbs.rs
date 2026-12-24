@@ -519,6 +519,38 @@ impl<P: InnerProductSpace> Nurbs<P> {
         Nurbs::new(Arc::new(knots), points, Vec::new())
     }
 
+    /// The arc of a conic over [0, 1] from `start` to `end`, whose tangents there meet in `apex`: the rational
+    /// quadratic Bézier curve of the three points with the weights 1, w, 1. At 1/2 it passes its shoulder, the point at
+    /// the fraction ρ = w / (1 + w) of the way from the middle of the ends to the apex ([`crate::ConicArc::rho_of`]).
+    /// Below w = 1 it is an arc of an ellipse, at 1 of a parabola, above of a hyperbola.
+    ///
+    /// # Parameters
+    /// - `start`, `apex`, `end`: the control points.
+    /// - `weight`: the weight w of the apex ([`crate::ConicArc::weight_of`]).
+    ///
+    /// # Errors
+    /// [`NurbsError::Weight`] for a weight that is not positive and finite; [`NurbsError::Singular`] where the
+    /// regularity cannot be proven, e.g. an apex beyond the ends on the line through them.
+    ///
+    /// # Cost
+    /// As [`Nurbs::new`]; the knot vector is allocated.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ConicArc, CurveEval, NurbsCurve};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A flat arc of an ellipse: its shoulder lies at a quarter of the way to the apex.
+    /// let [start, apex, end] = [Vec3::ZERO, Vec3::new(1.0, 2.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+    /// let arc = NurbsCurve::conic(start, apex, end, ConicArc::weight_of(0.25)).expect("regular");
+    /// assert!(arc.eval(0.5).dist(Vec3::new(1.0, 0.5, 0.0)) < 1e-15);
+    /// ```
+    pub fn conic(start: P, apex: P, end: P, weight: f64) -> Result<Nurbs<P>, NurbsError> {
+        let points = vec![start, apex, end];
+        let knots = KnotVector::clamped_uniform(points.len() - 1, 1).expect("the clamped knots of a single span");
+        Nurbs::new(Arc::new(knots), points, vec![1.0, weight, 1.0])
+    }
+
     /// The periodic curve that moves by `winding` per period (see the module), checked like [`Nurbs::new`].
     ///
     /// # Preconditions
@@ -2937,6 +2969,22 @@ mod tests {
         assert!((line.eval(0.25) - Vec2::new(0.25, 0.0)).length() < 1e-15);
         // A control point beyond the end on the line through the ends turns the curve back: not regular.
         assert!(NurbsCurve2::bezier(vec![Vec2::new(0.0, 0.0), Vec2::new(3.0, 0.0), Vec2::new(1.0, 0.0)]).is_err());
+    }
+
+    #[test]
+    fn a_conic_is_tangent_to_its_legs_and_passes_its_shoulder() {
+        let [s, a, e] = [(1.0, 2.0), (4.0, 9.0), (12.0, 3.0)].map(|(x, y)| Vec2::new(x, y));
+        for weight in [0.02, 0.5, 1.0, 3.0, 49.0] {
+            let conic = NurbsCurve2::conic(s, a, e, weight).expect("regular");
+            assert_eq!((conic.eval(0.0), conic.eval(1.0)), (s, e));
+            let (at_start, at_end) = (conic.derivatives_at(0.0, 1)[1], conic.derivatives_at(1.0, 1)[1]);
+            assert!((at_start - (a - s) * (2.0 * weight)).length() < 1e-9 * (1.0 + weight));
+            assert!((at_end - (e - a) * (2.0 * weight)).length() < 1e-9 * (1.0 + weight));
+            let middle = (s + e) * 0.5;
+            let shoulder = middle + (a - middle) * crate::ConicArc::rho_of(weight);
+            assert!((conic.eval(0.5) - shoulder).length() < 1e-12);
+        }
+        assert_eq!(NurbsCurve2::conic(s, a, e, 0.0), Err(NurbsError::Weight(1)));
     }
 
     #[test]
