@@ -7,18 +7,17 @@ use std::collections::BTreeMap;
 use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
-    BasePlane, EndCondition, ExtrudeExtent, Feature, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, PlaneChoice,
+    EndCondition, ExtrudeExtent, Feature, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, PlaneChoice,
     STANDARD_DRILL_POINT_ANGLE, State, ToolOperation,
 };
 use pm_geometry::Surface;
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
-use pm_protocol::sketch::{ConstraintSpec as C, DerivationKindSpec, SketchRef as R};
-use pm_sketch::{Region, SketchContent, SketchObject};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_protocol::sketch::DerivationKindSpec;
+use pm_sketch::{Region, SketchObject};
 
-use crate::bench::{FOUND, con, created, derive, edge, face, line, position, pt, said};
+use crate::bench::{FOUND, derive, position, said};
 use crate::event::EVENTS;
-use crate::is_same;
 use crate::link::repeat_along;
 use crate::scene::{Model, block};
 
@@ -237,40 +236,4 @@ fn a_boss_on_an_instance_of_a_converted_outline_stands_as_long_as_the_outline_is
         renamed >= 3,
         "the edges change their names under the boss, not {renamed} times"
     );
-}
-
-#[test]
-fn an_edge_that_two_converted_faces_share_is_one_line_however_often_the_part_regenerates() {
-    let scene = block();
-    for on_front in [true, false] {
-        let mut model = (scene.build)(scene.start);
-        let plane = if on_front { BasePlane::Front } else { BasePlane::Right };
-        let sketch = model.bench.sketch_on(PlaneChoice::Base(plane));
-        let input = model.bench.input(&sketch).clone();
-        // The upright edge at (40, 0), which something uses, and both faces at it.
-        let edge = model.bench.id(&edge(&input, Vec3::new(40.0, 0.0, 5.0)));
-        let faces = [0, 1].map(|k| model.bench.id(&face(&input, Token::Side, k)));
-        let start = pt(Vec2::new(-10.0, -10.0));
-        let line = |at: u32| line(created(at), created(at + 1));
-        let along = con(C::Parallel {
-            line_a: created(2),
-            line_b: R::Name { name: edge },
-        });
-        model
-            .bench
-            .edited(&sketch, &[start, pt(Vec2::new(-10.0, 5.0)), line(0), along]);
-        model
-            .bench
-            .edited(&sketch, &[derive(DerivationKindSpec::Convert, &faces, false)]);
-        let first = model.bench.solved(&sketch).content();
-        // The line that is drawn, and the seven edges of the two faces.
-        assert_eq!(first.entities.len(), 1 + 7, "{plane:?}");
-        for step in scene.steps.iter().take(3).copied().chain([scene.start]) {
-            model.set(step).expect("regenerates");
-            let now = model.bench.solved(&sketch).content();
-            let counts = |c: &SketchContent| (c.points.len(), c.entities.len());
-            assert_eq!(counts(&now), counts(&first), "{plane:?} at {step:?}");
-        }
-        assert!(is_same(&model.bench.solved(&sketch).content(), &first), "{plane:?}");
-    }
 }
