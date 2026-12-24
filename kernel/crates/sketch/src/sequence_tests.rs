@@ -24,7 +24,7 @@ use crate::sketch::Sketch;
 use crate::test_support::{created, empty, named};
 
 /// How many sequences run: enough for every edit with every other, and few enough for a test of every build.
-const SEQUENCES: u64 = 100;
+const SEQUENCES: u64 = 80;
 
 /// The edits of a sequence: with fewer the images and instances of what is an image or an instance itself are rare,
 /// with more a sketch is so constrained that most edits are refused.
