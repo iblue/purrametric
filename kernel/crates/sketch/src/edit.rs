@@ -1187,7 +1187,7 @@ impl Sketch {
 
     /// Appends an entity with this name after checking that it is not degenerate ([`EntityGeometry::is_degenerate`]):
     /// a circle needs a radius above the linear resolution, a line or an arc distinct points. The check of every
-    /// entity that comes from outside the sketch (an edit, a derivation or a file).
+    /// entity an edit or a derivation makes.
     ///
     /// # Preconditions
     /// The name is new in the sketch; the radius of a circle is finite.
@@ -1201,10 +1201,53 @@ impl Sketch {
         geometry: EntityGeometry<SketchPointId>,
         construction: bool,
     ) -> Result<EntityId, SketchError> {
-        if let EntityGeometry::Circle(c) = &geometry {
+        self.refuse_unplaced(&name, &geometry)?;
+        if geometry.is_degenerate() {
+            return Err(SketchError::Degenerate(name));
+        }
+        Ok(self.insert_entity(name, geometry, construction))
+    }
+
+    /// Appends an entity of a sketch that is read, as [`Sketch::insert_checked_entity`] does, but with the size it has:
+    /// a solve may have left a circle no radius, as it may put the ends of a line on each other. The sketch says so
+    /// where it needs the curve ([`Sketch::entity_curve`]), after the reading as before.
+    ///
+    /// # Preconditions
+    /// As for [`Sketch::insert_checked_entity`].
+    ///
+    /// # Errors
+    /// Those of [`Sketch::insert_checked_entity`], for a circle only with a negative radius.
+    pub(crate) fn insert_stored_entity(
+        &mut self,
+        name: Name,
+        geometry: EntityGeometry<SketchPointId>,
+        construction: bool,
+    ) -> Result<EntityId, SketchError> {
+        self.refuse_unplaced(&name, &geometry)?;
+        let refused = match &geometry {
+            EntityGeometry::Circle(c) => {
+                compare_exact(c.radius, 0.0, "a stored radius against the least one there is") == Ordering::Less
+            }
+            other => other.is_degenerate(),
+        };
+        if refused {
+            return Err(SketchError::Degenerate(name));
+        }
+        Ok(self.insert_entity(name, geometry, construction))
+    }
+
+    /// Refuses an entity of a kind this sketch cannot have, whatever its points.
+    ///
+    /// # Preconditions
+    /// The radius of a circle is finite.
+    ///
+    /// # Errors
+    /// [`SketchError::PlanarOnly`] with the name for a circle, an ellipse or a text in a spatial sketch.
+    fn refuse_unplaced(&self, name: &Name, geometry: &EntityGeometry<SketchPointId>) -> Result<(), SketchError> {
+        if let EntityGeometry::Circle(c) = geometry {
             assert!(c.radius.is_finite(), "a circle has a finite radius, got {}", c.radius);
         }
-        match (self.space(), &geometry) {
+        match (self.space(), geometry) {
             (SketchSpace::Planar, _)
             | (
                 SketchSpace::Spatial,
@@ -1215,19 +1258,15 @@ impl Sketch {
                 | EntityGeometry::ControlPointSpline(_)
                 | EntityGeometry::FixedCurve(_)
                 | EntityGeometry::FixedPlane(_),
-            ) => {}
+            ) => Ok(()),
             (
                 SketchSpace::Spatial,
                 EntityGeometry::Circle(_)
                 | EntityGeometry::Ellipse(_)
                 | EntityGeometry::EllipticalArc(_)
                 | EntityGeometry::Text(_),
-            ) => return Err(SketchError::PlanarOnly(Some(name))),
+            ) => Err(SketchError::PlanarOnly(Some(name.clone()))),
         }
-        if geometry.is_degenerate() {
-            return Err(SketchError::Degenerate(name));
-        }
-        Ok(self.insert_entity(name, geometry, construction))
     }
 
     /// Refuses an operation that exists only in the plane (a shape, split, trim, extend, a derivation other than
