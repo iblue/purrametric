@@ -8,6 +8,7 @@ import { named, type Op, type SketchPosition } from '@purrametric/store';
 import { type ScreenPoint, vec3 } from '@purrametric/viewer/api';
 
 import type { ValueRange } from '../../features/expression';
+import type { MessageKey } from '../../i18n/i18n';
 
 import { inSectorAbout } from './dimension-geometry';
 import { AXES } from './space';
@@ -50,6 +51,8 @@ export const DEFAULT_OFFSET = 5;
 /** A dimension about to be added or changed, with its current value. */
 export interface DimensionDraft {
   readonly target: DimensionTarget;
+  /** What the editor asks for. */
+  readonly title: MessageKey;
   readonly unit: 'length' | 'angle' | 'factor';
   /** The values the editor accepts (the size of a distance of an offset, whose sign is its side). */
   readonly range: ValueRange;
@@ -66,7 +69,9 @@ export function isDimension<C extends ViewConstraint | OpConstraint>(
   return 'value' in constraint;
 }
 
-/** The unit a kind of dimension is entered in: an angle, a ratio of two lengths as a factor, else a length. */
+/**
+ * The unit a kind of dimension is entered in: an angle, a ratio of two lengths (a fullness) as a factor, else a length.
+ */
 export function unitOf(type: ValueConstraint['type']): DimensionDraft['unit'] {
   switch (type) {
     case 'angle':
@@ -74,6 +79,7 @@ export function unitOf(type: ValueConstraint['type']): DimensionDraft['unit'] {
       return 'angle';
     case 'distanceRatio':
     case 'curveFraction':
+    case 'rho':
       return 'factor';
     case 'pointPointDistance':
     case 'horizontalDistance':
@@ -90,7 +96,8 @@ export function unitOf(type: ValueConstraint['type']): DimensionDraft['unit'] {
 /**
  * The values a kind of dimension is entered in: a length, a radius and a diameter above 0; the angle between two lines
  * above 0 and below a half turn, the angle between two directions; the opening angle of an arc above 0 and below a full
- * turn. The kernel checks the value again against the range of its dimension.
+ * turn; the place on a curve and the fullness of a conic between 0 and 1. The kernel checks the value again against the
+ * range of its dimension.
  */
 export function rangeOf(type: ValueConstraint['type']): ValueRange {
   switch (type) {
@@ -109,6 +116,7 @@ export function rangeOf(type: ValueConstraint['type']): ValueRange {
     case 'distanceRatio':
       return 'positive';
     case 'curveFraction':
+    case 'rho':
       return 'fraction';
   }
 }
@@ -127,6 +135,7 @@ export function existingDimension(
   const { type, value } = constraint;
   return {
     target: { kind: 'existing', constraint: name },
+    title: type === 'rho' ? 'dimension.title.rho' : `dimension.title.${unitOf(type)}`,
     unit: unitOf(type),
     range: rangeOf(type),
     value,
@@ -138,6 +147,7 @@ export function existingDimension(
 export function offsetDraft(sources: readonly NameId[], construction: boolean): DimensionDraft {
   return {
     target: { kind: 'offset', sources, construction },
+    title: 'dimension.title.offset',
     unit: 'length',
     range: 'positive',
     value: DEFAULT_OFFSET,
@@ -154,6 +164,7 @@ export function existingOffsetDraft(derivation: Revived<SketchDerivationView>): 
   return kind.type === 'offset' && !derivation.held
     ? {
         target: { kind: 'existingOffset', derivation: derivation.name },
+        title: 'dimension.title.offset',
         unit: 'length',
         range: 'positive',
         value: kind.distance,

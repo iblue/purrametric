@@ -55,6 +55,7 @@ export function constraintKindKey(constraint: ViewConstraint): MessageKey {
     case 'arcAngle':
     case 'distanceRatio':
     case 'curveFraction':
+    case 'rho':
       return `constraint.${constraint.type}`;
   }
 }
@@ -79,6 +80,8 @@ function dimensionKey(type: ValueConstraint['type']): MessageKey {
     case 'distanceRatio':
     case 'curveFraction':
       return 'dimension.ratio';
+    case 'rho':
+      return 'dimension.rho';
   }
 }
 

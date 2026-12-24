@@ -168,7 +168,7 @@ export function useValueEntry(editing: DimensionEditing, previewed: boolean): Va
   const invalid = batch === null && !pending;
   const error = evaluation.status === 'error' ? evaluation.error : null;
   return {
-    title: isSigned(draft) ? t('dimension.title.offset') : t(`dimension.title.${draft.unit}`),
+    title: t(draft.title),
     input: {
       autoFocus: true,
       inputMode: 'decimal',

@@ -10,12 +10,15 @@ use std::sync::Arc;
 
 use pm_geometry::{CubicEnds, Curve, KnotVector, NurbsError, greville_abscissae};
 use pm_naming::{Name, Token};
-use pm_numerics::{SolveError, Vec3, compare_exact, equal_exact, smaller_exact};
+use pm_numerics::{
+    CONSTRAINT_RESOLUTION, Comparison, SolveError, Vec3, classify, compare_exact, equal_exact, smaller_exact,
+};
 
 use crate::curve::beyond_resolution;
 use crate::curve_on_faces::CurveOnFaces;
 use crate::id::{DerivationId, EntityId, SketchPointId};
 use crate::pattern::InstanceOf;
+use crate::quantity::foot_fraction;
 use crate::text::TextEntity;
 
 /// The copy of a point or an entity of a Surface Sketch on another turn: the original moved by Rᵗᵘʳⁿ, R the motion by
@@ -98,7 +101,6 @@ impl Entity {
 /// The kind of an entity with its points. `P` refers to a point: inside the sketch a [`SketchPointId`], at the
 /// interface a [`Name`] or a reference into a batch of edits.
 ///
-/// Only the kinds that exist are present; splines by control points are a new variant when they are added.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EntityGeometry<P> {
     /// A single point that means something on its own, e.g. the centre of a hole.
@@ -113,6 +115,8 @@ pub enum EntityGeometry<P> {
     Ellipse(EllipseEntity<P>),
     /// An arc of an ellipse.
     EllipticalArc(EllipticalArcEntity<P>),
+    /// An arc of a conic by its end tangents and its shoulder.
+    Conic(ConicEntity<P>),
     /// A spline through fit points.
     InterpolatingSpline(InterpolatingSplineEntity<P>),
     /// A spline by control points.
@@ -291,6 +295,90 @@ pub struct EllipticalArcEntity<P> {
     pub mid: P,
     /// The end point.
     pub end: P,
+}
+
+/// An arc of an ellipse, a parabola or a hyperbola from `start` to `end`: its tangents there meet in `apex`, and it
+/// passes `shoulder`, which lies on the way from the middle M of the chord to the apex at the fullness ρ of it,
+/// `shoulder` = M + ρ · (`apex` − M) with ρ in (0, 1). Below 0.5 it is an arc of an ellipse, at 0.5 of a parabola,
+/// above of a hyperbola. It is the rational quadratic Bézier curve of `start`, `apex` and `end` with the weights 1, w,
+/// 1, w = ρ / (1 − ρ) ([`pm_geometry::Nurbs::conic`]).
+///
+/// The solver keeps the shoulder on the median, so the fullness is measured and not stored, as the radius of an arc.
+/// The legs from the ends to the apex are its end tangents ([`EntityGeometry::leg_pairs`]). An arc of an ellipse of
+/// half a turn or more has no apex and is no conic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConicEntity<P> {
+    /// The start point.
+    pub start: P,
+    /// The end point.
+    pub end: P,
+    /// Where the tangents at the start and at the end meet; off the curve.
+    pub apex: P,
+    /// The point of the curve on the way from the middle of the chord to the apex, where its tangent runs along the
+    /// chord.
+    pub shoulder: P,
+}
+
+impl<P> ConicEntity<P> {
+    /// The conic with every point translated by `f`.
+    pub(crate) fn map<Q>(&self, mut f: impl FnMut(&P) -> Q) -> ConicEntity<Q> {
+        ConicEntity {
+            start: f(&self.start),
+            end: f(&self.end),
+            apex: f(&self.apex),
+            shoulder: f(&self.shoulder),
+        }
+    }
+}
+
+impl ConicEntity<Vec3> {
+    /// The fullness ρ of a placed conic: the fraction of the way from the middle of the chord to the apex at which the
+    /// foot of the shoulder on it lies. Outside (0, 1) the points give no conic; 0 where the apex lies in the middle of
+    /// the chord.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::ConicEntity;
+    ///
+    /// let conic = ConicEntity {
+    ///     start: Vec3::ZERO,
+    ///     end: Vec3::new(4.0, 0.0, 0.0),
+    ///     apex: Vec3::new(2.0, 8.0, 0.0),
+    ///     shoulder: Vec3::new(2.0, 2.0, 0.0),
+    /// };
+    /// assert!((conic.fullness() - 0.25).abs() < 1e-12);
+    /// ```
+    pub fn fullness(&self) -> f64 {
+        let middle = self.middle();
+        foot_fraction(self.shoulder - middle, self.apex - middle)
+    }
+
+    /// The middle of the chord.
+    pub(crate) fn middle(&self) -> Vec3 {
+        (self.start + self.end) * 0.5
+    }
+
+    /// Whether the shoulder lies between the chord and the apex, farther than the constraint resolution from each: only
+    /// there the points give a conic.
+    pub(crate) fn has_shoulder_between(&self) -> bool {
+        let (fullness, median) = (self.fullness(), self.apex.dist(self.middle()));
+        let is_off = |way: f64| match classify(way, CONSTRAINT_RESOLUTION) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        };
+        is_off(fullness * median) && is_off((1.0 - fullness) * median)
+    }
+
+    /// The place at the fraction `rho` of the way from the middle of the chord to the apex: that of the shoulder at
+    /// this fullness.
+    pub(crate) fn at_fullness(&self, rho: f64) -> Vec3 {
+        let middle = self.middle();
+        middle + (self.apex - middle) * rho
+    }
 }
 
 /// A spline through fit points: the cubic B-spline through `points` in their order at its parameters, C2 everywhere,
@@ -692,6 +780,7 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
@@ -715,12 +804,37 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => {
                 panic!("the entity is an arc, as the kinds of a constraint are checked when it is added")
+            }
+        }
+    }
+
+    /// The conic.
+    ///
+    /// # Preconditions
+    /// The entity is a conic, e.g. one a constraint refers to as a conic: the kinds of a constraint are checked when it
+    /// is added.
+    pub fn conic(&self) -> &ConicEntity<P> {
+        match self {
+            EntityGeometry::Conic(c) => c,
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => {
+                panic!("the entity is a conic, as the kinds of a constraint are checked when it is added")
             }
         }
     }
@@ -738,6 +852,7 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Line(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
@@ -769,6 +884,7 @@ impl<P> EntityGeometry<P> {
             EntityGeometry::EllipticalArc(a) => Some(&a.center),
             EntityGeometry::Point(_)
             | EntityGeometry::Line(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
@@ -799,6 +915,7 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Line(_)
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
@@ -817,6 +934,7 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Line(_)
             | EntityGeometry::Circle(_)
             | EntityGeometry::Arc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
@@ -839,6 +957,7 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
@@ -857,6 +976,7 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::Arc(_) => Token::Arc,
             EntityGeometry::Ellipse(_) => Token::Ellipse,
             EntityGeometry::EllipticalArc(_) => Token::EllipticalArc,
+            EntityGeometry::Conic(_) => Token::Conic,
             EntityGeometry::InterpolatingSpline(_) => Token::InterpolatingSpline,
             EntityGeometry::ControlPointSpline(_) => Token::ControlPointSpline,
             EntityGeometry::Text(_) => Token::Text,
@@ -885,6 +1005,9 @@ impl<P: Clone> EntityGeometry<P> {
                 e.mid.clone(),
                 e.end.clone(),
             ],
+            EntityGeometry::Conic(c) => {
+                vec![c.start.clone(), c.end.clone(), c.apex.clone(), c.shoulder.clone()]
+            }
             EntityGeometry::InterpolatingSpline(s) => s
                 .points
                 .iter()
@@ -898,14 +1021,15 @@ impl<P: Clone> EntityGeometry<P> {
         }
     }
 
-    /// The start and end point of a line, an arc of a circle or an ellipse, or an open spline (by control points its
-    /// first and its last, where it is clamped); empty for a closed curve, a point entity and a text, whose strokes end
-    /// at no point of the sketch.
+    /// The start and end point of a line, an arc of a circle, an ellipse or a conic, or an open spline (by control
+    /// points its first and its last, where it is clamped); empty for a closed curve, a point entity and a text, whose
+    /// strokes end at no point of the sketch.
     pub fn ends(&self) -> Option<(P, P)> {
         match self {
             EntityGeometry::Line(l) => Some((l.start.clone(), l.end.clone())),
             EntityGeometry::Arc(a) => Some((a.start.clone(), a.end.clone())),
             EntityGeometry::EllipticalArc(e) => Some((e.start.clone(), e.end.clone())),
+            EntityGeometry::Conic(c) => Some((c.start.clone(), c.end.clone())),
             EntityGeometry::InterpolatingSpline(s) if !s.is_closed() => {
                 Some((s.points.first()?.clone(), s.points.last()?.clone()))
             }
@@ -924,10 +1048,11 @@ impl<P: Clone> EntityGeometry<P> {
     }
 
     /// The points of the entity that lie on its curve by its definition, the ends first: start and end of a line;
-    /// start, end and mid of an arc of a circle or an ellipse; the ends of the semi-axes of an ellipse; the point of a
-    /// point entity; none of a circle, whose only point is its centre, and of a text, whose points lie off its
-    /// strokes; the fit points of a spline, of an open one its first and its last before the others; the ends of an
-    /// open spline by control points, whose other control points lie off its curve.
+    /// start, end and mid of an arc of a circle or an ellipse; start, end and shoulder of a conic, whose apex lies off
+    /// it; the ends of the semi-axes of an ellipse; the point of a point entity; none of a circle, whose only point is
+    /// its centre, and of a text, whose points lie off its strokes; the fit points of a spline, of an open one its
+    /// first and its last before the others; the ends of an open spline by control points, whose other control points
+    /// lie off its curve.
     ///
     /// # Cost
     /// No allocation; at most three references, or the fit points of a spline.
@@ -944,6 +1069,10 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::EllipticalArc(e) => {
                 ([Some(e.start.clone()), Some(e.end.clone()), Some(e.mid.clone())], none)
             }
+            EntityGeometry::Conic(c) => (
+                [Some(c.start.clone()), Some(c.end.clone()), Some(c.shoulder.clone())],
+                none,
+            ),
             EntityGeometry::InterpolatingSpline(s) => match self.ends() {
                 Some((first, last)) => ([Some(first), Some(last), None], &s.points[1..s.points.len() - 1]),
                 None => ([None, None, None], &s.points[..]),
@@ -960,10 +1089,10 @@ impl<P: Clone> EntityGeometry<P> {
         points.into_iter().flatten().chain(inner.iter().cloned())
     }
 
-    /// The pairs of points the legs of a spline join, the construction lines that ordinary relations hold its shape by:
-    /// of a spline through points each end with its handle, the start first; of a spline by control points each two
-    /// neighbours in their order, of a closed one the last and the first too (its control polygon); none of any other
-    /// kind.
+    /// The pairs of points the legs of a spline or a conic join, the construction lines that ordinary relations hold
+    /// its shape by: of a spline through points each end with its handle, the start first; of a spline by control
+    /// points each two neighbours in their order, of a closed one the last and the first too (its control polygon); of
+    /// a conic each end with the apex, the start first; none of any other kind.
     ///
     /// # Cost
     /// One allocation of a pair per leg.
@@ -998,6 +1127,7 @@ impl<P: Clone> EntityGeometry<P> {
                 }
                 pairs
             }
+            EntityGeometry::Conic(c) => vec![[c.start.clone(), c.apex.clone()], [c.end.clone(), c.apex.clone()]],
             EntityGeometry::Point(_)
             | EntityGeometry::Line(_)
             | EntityGeometry::Circle(_)
@@ -1052,6 +1182,12 @@ impl<P: Clone> EntityGeometry<P> {
                 mid: f(&e.mid)?,
                 end: f(&e.end)?,
             }),
+            EntityGeometry::Conic(c) => EntityGeometry::Conic(ConicEntity {
+                start: f(&c.start)?,
+                end: f(&c.end)?,
+                apex: f(&c.apex)?,
+                shoulder: f(&c.shoulder)?,
+            }),
             EntityGeometry::InterpolatingSpline(s) => EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
                 points: s.points.iter().map(&mut f).collect::<Result<_, _>>()?,
                 ends: match &s.ends {
@@ -1103,12 +1239,12 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
         self.ends().is_some_and(|(start, end)| start == *point || end == *point)
     }
 
-    /// True if two points that must differ for the kind are the same (the ends of a line, any two of centre, start,
-    /// mid and end of an arc, the centre and the ends of the semi-axes of an ellipse, or start, mid and end of an arc
-    /// of it, any two of the fit points and the handles of a spline or of the control points of one, the origin and the
-    /// top of a text), a spline has fewer points than its kind needs ([`InterpolatingSplineEntity::fewest_points`],
-    /// [`ControlPointSplineEntity::fewest_points`]), nodes it cannot have
-    /// ([`InterpolatingSplineEntity::has_valid_nodes`]) or knots that do not fit its degree and its points
+    /// True if two points that must differ for the kind are the same (the ends of a line, any two of centre, start, mid
+    /// and end of an arc, the centre and the ends of the semi-axes of an ellipse, or start, mid and end of an arc of
+    /// it, any two of the four points of a conic, any two of the fit points and the handles of a spline or of the
+    /// control points of one, the origin and the top of a text), a spline has fewer points than its kind needs
+    /// ([`InterpolatingSplineEntity::fewest_points`], [`ControlPointSplineEntity::fewest_points`]), nodes it cannot
+    /// have ([`InterpolatingSplineEntity::has_valid_nodes`]) or knots that do not fit its degree and its points
     /// ([`ControlPointSplineEntity::has_valid_knots`]), or a circle has no radius above the linear resolution.
     ///
     /// # Cost
@@ -1126,6 +1262,7 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
             EntityGeometry::EllipticalArc(e) => {
                 repeats(&[&e.center, &e.major, &e.minor]) || repeats(&[&e.center, &e.start, &e.mid, &e.end])
             }
+            EntityGeometry::Conic(c) => repeats(&[&c.start, &c.end, &c.apex, &c.shoulder]),
             EntityGeometry::InterpolatingSpline(s) => {
                 s.points.len() < s.fewest_points()
                     || !s.has_valid_nodes()
@@ -1245,6 +1382,7 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => None,
@@ -1467,6 +1605,52 @@ mod tests {
         assert_eq!(on(EntityGeometry::Line(LineEntity { start: 1, end: 2 })), vec![1, 2]);
         assert_eq!(on(EntityGeometry::Point(PointEntity { point: 7 })), vec![7]);
         assert!(on(EntityGeometry::Circle(CircleEntity { center: 1, radius: 1.0 })).is_empty());
+    }
+
+    #[test]
+    fn a_conic_has_its_ends_and_its_shoulder_on_its_curve_and_a_leg_from_each_end_to_its_apex() {
+        let conic = ConicEntity {
+            start: 1,
+            end: 2,
+            apex: 3,
+            shoulder: 4,
+        };
+        let e = EntityGeometry::Conic(conic);
+        assert_eq!(e.token(), Token::Conic);
+        assert_eq!(e.points(), [1, 2, 3, 4]);
+        assert_eq!(e.ends(), Some((1, 2)));
+        assert_eq!(e.points_on_curve().collect::<Vec<_>>(), [1, 2, 4]);
+        assert_eq!(e.leg_pairs(), [[1, 3], [2, 3]]);
+        assert_eq!((e.center(), e.mid(), e.ellipse_axes()), (None, None, None));
+        assert_eq!(e.map(|p| p * 10).points(), [10, 20, 30, 40]);
+        for point in e.points() {
+            assert_eq!(e.without_point(&point), None, "a conic needs each of its points");
+        }
+        assert!(!e.is_degenerate());
+        for same in 2..=4 {
+            assert!(e.map(|&p| if p == same { 1 } else { p }).is_degenerate());
+        }
+    }
+
+    #[test]
+    fn the_fullness_of_a_conic_is_the_place_of_its_shoulder_on_the_median() {
+        let at = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+        let mut conic = ConicEntity {
+            start: at(1.0, 1.0),
+            end: at(5.0, 3.0),
+            apex: at(2.0, 9.0),
+            shoulder: Vec3::ZERO,
+        };
+        for rho in [-0.5, 0.02, 0.5, 0.98, 1.5] {
+            conic.shoulder = conic.at_fullness(rho);
+            assert!((conic.fullness() - rho).abs() < 1e-12);
+        }
+        conic.apex = conic.middle();
+        assert_eq!(
+            conic.fullness(),
+            0.0,
+            "an apex in the middle of the chord gives no fullness"
+        );
     }
 
     #[test]

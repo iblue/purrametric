@@ -14,6 +14,10 @@
 //! hang together by entities has a rigid motion as a whole among the unknowns, at a small part of the cost of its
 //! points: what is free moves and turns first, and deforms only as far as the equations ask for it.
 //!
+//! **Where it starts.** Points the model holds lie at their new places when a solve begins, and what hangs on them does
+//! not: a chord moved past the apex of its conic has the apex on its other side by then. So what an entity was, and the
+//! way on which it goes along, are taken with what the model holds where it was ([`System::unmoved`]).
+//!
 //! A point of a group lies at x + t + R(q) · v − v: x its own unknowns, t and q the motion of the group and v its place
 //! at the start seen from the middle of the group. R(q) is the rotation of the quaternion q = (a, b) of any length,
 //! R(q) v = v + 2 (a (b × v) + b × (b × v)) / (a² + b²), which is smooth for every rotation. In the plane b lies along
@@ -27,15 +31,17 @@
 //! would vanish keeps its shape.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, Comparison, DRAG_WEIGHT, GaussNewton, GaussNewtonResult,
     LINEAR_RESOLUTION, Matrix, SolveError, Vec3, Vector, classify, compare_with_tolerance, cos, larger_exact, sin,
 };
 
-use crate::entity::EntityGeometry;
+use crate::entity::{ConicEntity, EntityGeometry};
 use crate::id::{EntityId, SketchPointId};
 use crate::quantity::{self, Axis};
+use crate::shoulder::Shoulders;
 use crate::sketch::Sketch;
 use crate::system::System;
 
@@ -79,6 +85,10 @@ enum Size {
     Radius(usize),
     /// The distance of two points of the entity.
     Distance(usize, usize),
+    /// The side of its chord on which the apex of a conic lies.
+    Side(ConicEntity<usize>),
+    /// The way of the shoulder of a conic from the chord and from the apex, between which it lies.
+    Between(ConicEntity<usize>),
 }
 
 /// What becomes of a size in a solution (see the module).
@@ -94,7 +104,8 @@ enum Fate {
 
 impl Size {
     /// The sizes that give an entity its shape: the length of a line, the radius of a circle, the distances of the
-    /// start of an arc from its centre, its middle and its end, the semi-axes of an ellipse. None for the kinds whose
+    /// start of an arc from its centre, its middle and its end, the semi-axes of an ellipse, the sides of the triangle
+    /// of a conic, the side of its chord it lies on and its shoulder between chord and apex. None for the kinds whose
     /// shape lies in no fixed number of points.
     fn shape(geometry: &EntityGeometry<SketchPointId>, entity: EntityId, system: &System) -> Vec<Size> {
         let distance = |a, b| Size::Distance(system.point_column(a), system.point_column(b));
@@ -107,6 +118,14 @@ impl Size {
                 let axes = [e.major, e.minor].map(|p| distance(e.center, p));
                 axes.into_iter()
                     .chain([e.mid, e.end].map(|p| distance(e.start, p)))
+                    .collect()
+            }
+            EntityGeometry::Conic(c) => {
+                let sides = [(c.start, c.apex), (c.end, c.apex), (c.start, c.end)].map(|(a, b)| distance(a, b));
+                let columns = c.map(|&p| system.point_column(p));
+                sides
+                    .into_iter()
+                    .chain([Size::Side(columns), Size::Between(columns)])
                     .collect()
             }
             EntityGeometry::Point(_)
@@ -129,16 +148,38 @@ impl Size {
         sizes
     }
 
+    /// The unknowns that are this size alone, in a sketch of `dimension` coordinates per point: the radius of a circle,
+    /// and the shoulder of a conic, whose unknowns are its place in its triangle ([`Shoulders`]).
+    fn own_unknowns(self, dimension: usize) -> Range<usize> {
+        match self {
+            Size::Radius(column) => column..column + 1,
+            Size::Between(conic) => conic.shoulder..conic.shoulder + dimension,
+            Size::Distance(..) | Size::Side(_) => 0..0,
+        }
+    }
+
     /// What becomes of the size from `start` to `x`, in a sketch of `dimension` coordinates per point. What had no size
     /// at the start has none to lose.
     fn fate(self, start: &Vector, x: &Vector, dimension: usize) -> Fate {
+        // What is there at the start and not in the solution, vanishes.
+        let lost = |is_there: &dyn Fn(&Vector) -> bool| match is_there(start) && !is_there(x) {
+            true => Fate::Vanishes,
+            false => Fate::Stays,
+        };
         let (a, b) = match self {
-            Size::Radius(column) => {
-                return match exceeds(start[column], LINEAR_RESOLUTION) && !exceeds(x[column], LINEAR_RESOLUTION) {
-                    true => Fate::Vanishes,
-                    false => Fate::Stays,
+            Size::Radius(column) => return lost(&|x| exceeds(x[column], LINEAR_RESOLUTION)),
+            Size::Side(conic) => {
+                // How far the apex lies from the chord, with the sign of its side.
+                let height = |x: &Vector| {
+                    let chord = way(x, dimension, conic.start, conic.end);
+                    let (height, _, _) =
+                        quantity::cross_over_length(way(x, dimension, conic.start, conic.apex), chord, Axis::Z);
+                    height
                 };
+                let is_positive = exceeds(height(start), LINEAR_RESOLUTION);
+                return lost(&|x| exceeds(if is_positive { height(x) } else { -height(x) }, LINEAR_RESOLUTION));
             }
+            Size::Between(conic) => return lost(&|x| conic.map(|&c| place(x, dimension, c)).has_shoulder_between()),
             Size::Distance(a, b) => (a, b),
         };
         let (was, is) = (way(start, dimension, a, b), way(x, dimension, a, b));
@@ -162,10 +203,15 @@ impl Size {
     }
 }
 
+/// Where the point at column `c` lies, the unknowns at `x`, in a sketch of `dimension` coordinates per point.
+fn place(x: &Vector, dimension: usize, c: usize) -> Vec3 {
+    (0..dimension).fold(Vec3::ZERO, |place, k| place + Axis::ALL[k].unit() * x[c + k])
+}
+
 /// The way from the point at column `a` to that at column `b`, the unknowns at `x`, in a sketch of `dimension`
 /// coordinates per point.
 fn way(x: &Vector, dimension: usize, a: usize, b: usize) -> Vec3 {
-    (0..dimension).fold(Vec3::ZERO, |way, k| way + Axis::ALL[k].unit() * (x[b + k] - x[a + k]))
+    place(x, dimension, b) - place(x, dimension, a)
 }
 
 /// Whether a value is above a tolerance.
@@ -224,7 +270,8 @@ fn free_along(system: &System, x: &Vector, sizes: &[(usize, usize, Vec3)]) -> Ve
 ///
 /// # Parameters
 /// - `sketch`: the sketch of `system`.
-/// - `start`, `weights`: where the direct solve started, and the weights of its unknowns.
+/// - `weights`: the weights of the unknowns in the direct solve.
+/// - `shoulders`: the shoulders of its conics that go with their triangles.
 /// - `direct`: the solution of the direct solve, if it found one.
 /// - `bounds`: the target and the accepted residual of a solve ([`GaussNewton::follow`]).
 ///
@@ -239,11 +286,12 @@ fn free_along(system: &System, x: &Vector, sizes: &[(usize, usize, Vec3)]) -> Ve
 pub(crate) fn followed(
     sketch: &Sketch,
     system: &System,
-    start: &Vector,
     weights: &Vector,
+    shoulders: &Shoulders,
     direct: Option<&Vector>,
     bounds: (f64, f64),
 ) -> Option<GaussNewtonResult> {
+    let start = &system.unmoved();
     let dimension = system.dimension();
     // An entity of an instance has the size of its original.
     let own = sketch
@@ -283,11 +331,16 @@ pub(crate) fn followed(
     if least.as_ref().is_some_and(Vec::is_empty) {
         return None;
     }
-    let mut carried = Carried::new(sketch, system, start);
-    let beside = carried.beside(start);
-    if direct.is_none() && is_contradiction(&system.evaluate(start).0, &system.evaluate(&beside).1) {
-        return None;
+    let mut carried = Carried::new(sketch, system, start, shoulders);
+    if direct.is_none() {
+        // Where the direct solve started: there the conditions of the model hold, against which one of the user is
+        // told.
+        let at = system.start();
+        if is_contradiction(&system.evaluate(&at).0, &system.evaluate(&carried.beside(&at)).1) {
+            return None;
+        }
     }
+    let beside = carried.beside(start);
     let mut vanishes = least.clone().unwrap_or_default();
     let mut weights = weights.clone();
     let mut best = None;
@@ -296,10 +349,13 @@ pub(crate) fn followed(
             break;
         }
         // The radius of a circle is an unknown of its own, which moves as readily as its centre and gives way where a
-        // line it touches moves past the centre: held, it lets the centre move.
+        // line it touches moves past the centre: held, it lets the centre move. So does the shoulder of a conic in its
+        // triangle, where it is drawn past the chord or the apex: held, it takes the triangle along.
         for &entity in &vanishes {
-            if let Some(column) = system.radius_column(entity) {
-                weights[column] = DRAG_WEIGHT;
+            for size in Size::shape(&sketch.entity(entity).geometry, entity, system) {
+                for column in size.own_unknowns(dimension) {
+                    weights[column] = DRAG_WEIGHT;
+                }
             }
         }
         let from = match is_beside {
@@ -357,6 +413,7 @@ struct Group {
 /// The unknowns of a system with the motions of its groups after them.
 struct Carried<'a> {
     system: &'a System,
+    shoulders: &'a Shoulders,
     groups: Vec<Group>,
     /// Two points, by the columns of their first coordinates, and the distance they keep on the way.
     kept: Vec<(usize, usize, f64)>,
@@ -394,7 +451,7 @@ impl<'a> Carried<'a> {
     }
 
     /// The unknowns of `system` with those of the groups of `sketch`, which stand still at `start`.
-    fn new(sketch: &Sketch, system: &'a System, start: &Vector) -> Carried<'a> {
+    fn new(sketch: &Sketch, system: &'a System, start: &Vector, shoulders: &'a Shoulders) -> Carried<'a> {
         let dimension = system.dimension();
         let mut unknowns = system.unknowns();
         let mut groups = Vec::new();
@@ -425,6 +482,7 @@ impl<'a> Carried<'a> {
         }
         Carried {
             system,
+            shoulders,
             groups,
             kept: Vec::new(),
             unknowns,
@@ -521,10 +579,12 @@ impl<'a> Carried<'a> {
         (y[first], b)
     }
 
-    /// The unknowns of the system at `y`: every point moved with its group.
+    /// The unknowns of the system at `y`: every shoulder of a conic moved with its triangle, then every point with its
+    /// group.
     fn positions(&self, y: &Vector) -> Vector {
         let dimension = self.system.dimension();
         let mut x: Vec<f64> = y.values()[..self.system.unknowns()].to_vec();
+        self.shoulders.carry(&mut x);
         for group in &self.groups {
             let (a, b) = self.quaternion(group, y);
             for &(column, v) in &group.points {
@@ -575,6 +635,8 @@ impl<'a> Carried<'a> {
                 }
             }
         }
+        // Last: the motions of the groups move every point as it is, a shoulder among them.
+        self.shoulders.by_own(&mut jacobian, rows);
         (Vector::from_values(residuals), jacobian)
     }
 }
@@ -650,7 +712,7 @@ mod tests {
     use crate::edit::SketchEdit;
     use crate::entity::SketchPoint;
     use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec, Steps};
-    use crate::test_support::{arc, constrain, empty, ground, line, named, point, sketch_name};
+    use crate::test_support::{arc, constrain, empty, entity, ground, line, named, point, sketch_name};
 
     #[test]
     fn a_quaternion_of_any_length_turns_a_place_and_its_derivatives_match_difference_quotients() {
@@ -674,6 +736,51 @@ mod tests {
     }
 
     #[test]
+    fn a_conic_vanishes_flat_on_the_other_side_of_its_chord_and_with_its_shoulder_beyond_its_triangle() {
+        let mut s = empty();
+        let [start, end, apex, shoulder] =
+            [(0.0, 0.0), (10.0, 0.0), (4.0, 6.0), (4.5, 3.0)].map(|(x, y)| point(&mut s, x, y));
+        let conic = ConicEntity {
+            start,
+            end,
+            apex,
+            shoulder,
+        };
+        let id = entity(&mut s, EntityGeometry::Conic(conic));
+        let system = System::new(&s, &s);
+        let before = system.start();
+        let sizes = Size::shape(&s.entity(id).geometry, id, &system);
+        let vanishes = |moved: &[(SketchPointId, f64, f64)]| {
+            let mut x = before.values().to_vec();
+            for &(p, to_x, to_y) in moved {
+                let column = system.point_column(p);
+                (x[column], x[column + 1]) = (to_x, to_y);
+            }
+            let x = Vector::from_values(x);
+            sizes
+                .iter()
+                .any(|size| matches!(size.fate(&before, &x, system.dimension()), Fate::Vanishes))
+        };
+        assert!(!vanishes(&[]));
+        assert!(
+            !vanishes(&[(apex, 9.0, 2.0), (shoulder, 6.0, 0.5)]),
+            "another triangle, the same way round"
+        );
+        assert!(vanishes(&[(apex, 4.0, 0.0), (shoulder, 4.5, 0.0)]), "flat");
+        assert!(
+            vanishes(&[(apex, 4.0, -6.0), (shoulder, 4.5, -3.0)]),
+            "the other side of the chord"
+        );
+        assert!(vanishes(&[(shoulder, 5.5, -3.0)]), "the shoulder through the chord");
+        assert!(vanishes(&[(shoulder, 3.5, 9.0)]), "the shoulder beyond the apex");
+        assert!(vanishes(&[(shoulder, 4.0, 6.0)]), "the shoulder on the apex");
+        assert!(
+            vanishes(&[(apex, 0.0, 0.0), (shoulder, 2.5, 0.0)]),
+            "a leg without length"
+        );
+    }
+
+    #[test]
     fn the_derivatives_by_the_motions_of_groups_match_difference_quotients() {
         for spatial in [false, true] {
             let mut s = match spatial {
@@ -692,7 +799,8 @@ mod tests {
             constrain(&mut s, Constraint::Geometric(G::Parallel { line_a: l, line_b: k }));
             let system = System::new(&s, &s);
             let start = system.start();
-            let mut carried = Carried::new(&s, &system, &start);
+            let shoulders = Shoulders::new(&s, &s, &system, &[]);
+            let mut carried = Carried::new(&s, &system, &start, &shoulders);
             for line in [l, k] {
                 carried.keep(&start, Size::shape(&s.entity(line).geometry, line, &system));
             }
@@ -757,7 +865,8 @@ mod tests {
         );
         let system = System::new(&s, &s);
         let (start, ones) = (system.start(), Vector::from_values(vec![1.0; system.unknowns()]));
-        let mut carried = Carried::new(&s, &system, &start);
+        let shoulders = Shoulders::new(&s, &s, &system, &[]);
+        let mut carried = Carried::new(&s, &system, &start, &shoulders);
         carried.keep(&start, Size::shape(&s.entity(free).geometry, free, &system));
         let beside = carried.beside(&start);
         let found = carried.follow(&start, &beside, &ones, (1e-8, 1e-7)).expect("a way");
@@ -892,10 +1001,11 @@ mod tests {
     fn beyond_the_direct(s: &Sketch) -> (Option<Vector>, Option<Vector>) {
         let system = System::new(s, s);
         let (start, ones) = (system.start(), Vector::from_values(vec![1.0; system.unknowns()]));
+        let shoulders = Shoulders::new(s, s, &system, &[]);
         let evaluate = |x: &Vector| system.evaluate(x);
         let direct = GaussNewton::solve(evaluate, start.clone(), &start, &ones, 1e-8, 1e-7).ok();
         let direct = direct.map(|solution| solution.x);
-        let found = followed(s, &system, &start, &ones, direct.as_ref(), (1e-8, 1e-7));
+        let found = followed(s, &system, &ones, &shoulders, direct.as_ref(), (1e-8, 1e-7));
         (direct, found.map(|solution| solution.x))
     }
 
@@ -998,7 +1108,8 @@ mod tests {
         }
         let system = System::new(&s, &s);
         let start = system.start();
-        let beside = Carried::new(&s, &system, &start).beside(&start);
+        let shoulders = Shoulders::new(&s, &s, &system, &[]);
+        let beside = Carried::new(&s, &system, &start, &shoulders).beside(&start);
         let (residuals, general) = (system.evaluate(&start).0, system.evaluate(&beside).1);
         assert!(is_contradiction(&residuals, &general));
         // A dimensioned line perpendicular to a parallel one: at the start itself neither can change.
@@ -1011,7 +1122,8 @@ mod tests {
         constrain(&mut s, Constraint::Geometric(G::Perpendicular { line_a, line_b }));
         let system = System::new(&s, &s);
         let start = system.start();
-        let beside = Carried::new(&s, &system, &start).beside(&start);
+        let shoulders = Shoulders::new(&s, &s, &system, &[]);
+        let beside = Carried::new(&s, &system, &start, &shoulders).beside(&start);
         let (residuals, at_start) = system.evaluate(&start);
         assert!(
             is_contradiction(&residuals, &at_start),

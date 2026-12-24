@@ -9,6 +9,9 @@
 //! the solutions towards the targets (see [`GaussNewton::solve`]), so a drag the constraints forbid moves nothing, and
 //! a drag that repeats many solves does not accumulate their errors.
 //!
+//! The geometry moves least with one exception: the shoulder of a conic goes with its triangle ([`Shoulders`]), so that
+//! a conic keeps its fullness where nothing else changes it.
+//!
 //! The sketch shares [`CONSTRAINT_RESOLUTION`], [`CONSTRAINT_TARGET`] and [`DRAG_WEIGHT`] with the other systems
 //! of constraints. A solve with integrated lengths aims at [`SKETCH_METRIC_TARGET`], also within that resolution.
 
@@ -16,7 +19,7 @@ use std::cmp::Ordering;
 
 use pm_naming::Name;
 use pm_numerics::{
-    CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, DRAG_WEIGHT, GaussNewton, LINEAR_RESOLUTION, Matrix,
+    CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, DRAG_WEIGHT, GaussNewton, GaussNewtonResult, LINEAR_RESOLUTION, Matrix,
     SKETCH_METRIC_TARGET, Vec3, Vector, compare_exact, equal_exact,
 };
 use pm_trace::{Module, Span, Trace};
@@ -26,6 +29,7 @@ use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::followed;
 use crate::id::{EntityId, SketchPointId};
+use crate::shoulder::Shoulders;
 use crate::sketch::Sketch;
 use crate::system::System;
 
@@ -67,7 +71,8 @@ pub enum DragPull {
 /// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). The
 /// solution is the one closest to the stored state with what `drag` pulls at its target, weighted with
 /// [`DRAG_WEIGHT`]. Without a drag, where the solver finds no such solution or one in which an entity of the user
-/// vanishes, the solution is followed from the stored state instead ([`followed`]).
+/// vanishes, the solution is followed from the stored state instead, what the model holds from where it was
+/// ([`followed`]).
 ///
 /// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
 /// resolution is still solved.
@@ -80,7 +85,8 @@ pub enum DragPull {
 /// # Cost
 /// Per step of Gauss-Newton one evaluation of the system per shrinking and O(m²·n + m³); where the solution has to be
 /// followed, the cost of [`followed`] more; for a failure with
-/// [`Diagnosis::Conflicts`] one QR decomposition more.
+/// [`Diagnosis::Conflicts`] one QR decomposition more, and an evaluation and a second one where the first tells
+/// nothing.
 pub(crate) fn solve(
     sketch: &Sketch,
     before: &Sketch,
@@ -119,6 +125,8 @@ pub(crate) fn solve(
                 }
             }
         }
+        let shoulders = Shoulders::new(sketch, before, &system, &pulled);
+        shoulders.weigh(&mut weights);
         if system.rows() == 0 {
             let (_, jacobian) = system.evaluate(&anchor);
             return Ok(Solved {
@@ -136,8 +144,11 @@ pub(crate) fn solve(
         // state at which a failure is diagnosed.
         let mut best: Option<(f64, Vector, Matrix)> = None;
         let mut result = GaussNewton::solve(
-            |x| {
-                let (r, j) = system.evaluate(x);
+            |y| {
+                let (r, mut j) = match shoulders.is_empty() {
+                    true => system.evaluate(y),
+                    false => system.evaluate(&shoulders.carried(y)),
+                };
                 let norm = r.max_abs();
                 if best.as_ref().is_none_or(|(b, _, _)| {
                     compare_exact(
@@ -149,6 +160,8 @@ pub(crate) fn solve(
                 }) {
                     best = Some((norm, r.clone(), j.clone()));
                 }
+                let rows = r.len();
+                shoulders.by_own(&mut j, rows);
                 (r, j)
             },
             start.clone(),
@@ -157,10 +170,17 @@ pub(crate) fn solve(
             target,
             CONSTRAINT_RESOLUTION,
         );
+        if !shoulders.is_empty() {
+            result = result.map(|solution| {
+                let x = shoulders.carried(&solution.x);
+                let (_, jacobian) = system.evaluate(&x);
+                GaussNewtonResult { x, jacobian }
+            });
+        }
         if drag.is_empty() {
             let direct = result.as_ref().ok().map(|solution| &solution.x);
             let bounds = (target, CONSTRAINT_RESOLUTION);
-            if let Some(followed) = followed(sketch, &system, &start, &weights, direct, bounds) {
+            if let Some(followed) = followed(sketch, &system, &weights, &shoulders, direct, bounds) {
                 result = Ok(followed);
             }
         }
@@ -176,7 +196,13 @@ pub(crate) fn solve(
                     if let Some(arc) = system.arc_beyond_diameter(sketch) {
                         return Err(SketchError::ArcDiameterTooSmall(sketch.entity(arc).name.clone()));
                     }
-                    let conflicting = conflicts(sketch, &system, &residuals, &jacobian);
+                    let mut conflicting = conflicts(sketch, &system, &residuals, &jacobian);
+                    if conflicting.is_empty() {
+                        // What held before holds at the start, but not where the residuals are smallest: rows that
+                        // depend on each other only where it does are found there.
+                        let (residuals, jacobian) = system.evaluate(&start);
+                        conflicting = conflicts(sketch, &system, &residuals, &jacobian);
+                    }
                     if !conflicting.is_empty() {
                         return Err(SketchError::Overconstrained(conflicting));
                     }
@@ -239,7 +265,8 @@ impl Sketch {
     }
 
     /// Pulls the point towards `target` (its z discarded) and solves, without analysis: the point is anchored at the
-    /// target with a high weight, the rest at where it is, and the solution is the one closest to these anchors. For
+    /// target with a high weight, the rest at where it is, and the solution is the one closest to these anchors. The
+    /// shoulder of a conic goes along the way from the middle of its chord to its apex ([`Sketch::shoulder_pull`]). For
     /// dragging with the mouse, called many times per second; the result is for display, and the end of a drag enters
     /// the history as one step (see [`Sketch::edit`] with no edits, which solves and analyses).
     ///
@@ -251,7 +278,10 @@ impl Sketch {
     /// As [`Sketch::solve`], without a decomposition for the analysis.
     pub fn drag(&self, point: &Name, target: Vec3) -> Result<Sketch, SketchError> {
         let p = self.point_id(point)?;
-        self.drag_pulls(&[DragPull::Point { point: p, target }])
+        self.drag_pulls(&[DragPull::Point {
+            point: p,
+            target: self.shoulder_pull(p, target),
+        }])
     }
 
     /// Pulls what `pulls` names towards its targets and solves, without analysis, as [`Sketch::drag`] does for one
@@ -270,10 +300,10 @@ impl Sketch {
     }
 
     /// What dragging an entity of this sketch from `grab` to `target` pulls, taken on the sketch as it was before the
-    /// drag (this one), so that every step of the drag pulls from the same start: a line, an ellipse, an arc of one and
-    /// a spline move along with the pointer (all their points by `target` − `grab`); a circle keeps its centre and
-    /// takes the radius out to the pointer; an arc keeps its centre and puts its points on the radius out to the
-    /// pointer; a point entity follows the pointer.
+    /// drag (this one), so that every step of the drag pulls from the same start: a line, an ellipse, an arc of one, a
+    /// conic and a spline move along with the pointer (all their points by `target` − `grab`); a circle keeps its
+    /// centre and takes the radius out to the pointer; an arc keeps its centre and puts its points on the radius out to
+    /// the pointer; a point entity follows the pointer.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if `entity` is no entity of this sketch.
@@ -289,6 +319,7 @@ impl Sketch {
             EntityGeometry::Line(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)

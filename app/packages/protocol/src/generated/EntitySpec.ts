@@ -79,7 +79,23 @@ mid: R,
 /**
  * End point.
  */
-end: R, } | { "type": "interpolatingSpline", 
+end: R, } | { "type": "conic", 
+/**
+ * Start point.
+ */
+start: R, 
+/**
+ * End point.
+ */
+end: R, 
+/**
+ * Where the tangents at the ends meet.
+ */
+apex: R, 
+/**
+ * The point of the arc on the way from the middle of the chord to the apex.
+ */
+shoulder: R, } | { "type": "interpolatingSpline", 
 /**
  * The fit points in their order along the spline, at least two (three for a closed one), none twice.
  */

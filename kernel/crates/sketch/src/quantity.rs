@@ -15,7 +15,9 @@
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Matrix, Vec2, Vec3, Vector, atan2, classify, compare_exact, sqrt};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, Matrix, Polynomial, Vec2, Vec3, Vector, atan2, classify, compare_exact, sqrt,
+};
 
 use pm_geometry::representative_from;
 
@@ -708,6 +710,15 @@ pub(crate) fn dot_over_length(a: Vec3, b: Vec3) -> (f64, Vec3, Vec3) {
     (d * k, da, db)
 }
 
+/// r = dot(a, b) / |b|²: the foot of the tip of `a` on the straight line along `b`, as the fraction of the way to the
+/// tip of `b`. Returns r and its derivatives by `a` and by `b`, in 1/mm.
+pub(crate) fn fraction_along(a: Vec3, b: Vec3) -> (f64, Vec3, Vec3) {
+    let k = guarded_inverse(b.length());
+    let k2 = k * k;
+    let fraction = a.dot(b) * k2;
+    (fraction, b * k2, (a - b * (2.0 * fraction)) * k2)
+}
+
 /// The residual of a point on an ellipse, in mm: b · (s − 1) with s² = (x/a)² + (y/b)², where `p` is the point
 /// relative to the centre, `u` the semi-axis of length a, `b` the length of the other semi-axis (taken as
 /// perpendicular), and x, y the coordinates of `p` along and across `u`. On a circle (a = b) it is the distance from
@@ -732,6 +743,157 @@ pub(crate) fn on_ellipse(p: Vec2, u: Vec2, b: f64) -> (f64, Vec2, Vec2, f64) {
     let du = (p * dq_dx - p.perpendicular() * dq_dy + u * (2.0 * dq_da2)) * dr_dq;
     let db = (s - 1.0) + dr_dq * dq_db;
     (b * (s - 1.0), dp, du, db)
+}
+
+/// `area` over its own square: 1 / `area` guarded as a division by the product of two lengths, with the sign of the
+/// area. For a quantity that a flat triangle or a point on another gives as 0, where the quotient is then 0 too.
+fn guarded_area_inverse(area: f64) -> f64 {
+    let least = LENGTH_GUARD * LENGTH_GUARD;
+    area / (area * area + least * least)
+}
+
+/// The derivatives of the residual of a point on a conic ([`on_conic`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ByConic {
+    /// By the point: the unit normal of the conic at its foot.
+    pub(crate) point: Vec2,
+    /// By the start, the apex and the end of the conic.
+    pub(crate) corners: [Vec2; 3],
+    /// By the weight of the apex.
+    pub(crate) weight: f64,
+}
+
+/// The residual of a point on a conic, in mm, on all of its ellipse, parabola or hyperbola, with its derivatives: the
+/// distance of the point `q` from its foot there, with the sign of the side of the tangent. `corners` are the start P₀,
+/// the apex P₁ and the end P₂, `w` the weight of the apex.
+///
+/// The conic is the rational quadratic of the weights 1, w, 1 over [0, 1] from the start to the end, and that of the
+/// weights 1, −w, 1 the rest of it, through infinity for a hyperbola. With the control points Xᵢ = dᵢ (Pᵢ − q) in
+/// homogeneous coordinates seen from `q` and the weights dᵢ its place is q + X(t) / D(t), and its derivative 2 V(t) /
+/// D(t)² for the quadratic V of the coefficients d₀d₁ (P₁ − P₀), d₀d₂ (P₂ − P₀) / 2 and d₁d₂ (P₂ − P₁). The distance
+/// turns at the roots of X · V ([`Polynomial::distance_slope`]). The rest runs from the end to the start, against its
+/// parameter, so that the sides are those of one way around the conic and the residual keeps its sign where the foot
+/// passes an end.
+///
+/// The foot moves along the tangent, and the way to it lies across: so the derivatives are those of the place on the
+/// conic at a fixed t, against the unit normal.
+///
+/// # Cost
+/// The roots of two polynomials of degree 5.
+pub(crate) fn on_conic(q: Vec2, corners: [Vec2; 3], w: f64) -> (f64, ByConic) {
+    let feet = [1.0, -1.0].map(|part| ConicFoot::nearest(q, corners, w, part));
+    let foot = match compare_exact(
+        feet[0].distance,
+        feet[1].distance,
+        "the distances of the feet on the two parts of a conic, of which the nearer is taken: at a tie the first",
+    ) {
+        Ordering::Less | Ordering::Equal => &feet[0],
+        Ordering::Greater => &feet[1],
+    };
+    let normal = foot.tangent.perpendicular() * guarded_inverse(foot.tangent.length());
+    let [b0, b1, b2] = foot.shares;
+    (
+        -foot.way.dot(normal),
+        ByConic {
+            point: normal,
+            corners: [b0, b1, b2].map(|share| normal * -share),
+            // The apex has the share d₁ B₁ / D, which grows by B₁ / D with its weight, and the place towards the apex.
+            weight: -normal.dot(corners[1] - q - foot.way) * b1 * guarded_inverse(w),
+        },
+    )
+}
+
+/// The foot of a point on a part of a conic ([`on_conic`]).
+struct ConicFoot {
+    /// The way from the point to its foot, X / D.
+    way: Vec2,
+    /// Along the tangent at the foot.
+    tangent: Vec2,
+    /// The shares of the corners in the place of the foot, dᵢ Bᵢ / D.
+    shares: [f64; 3],
+    distance: f64,
+}
+
+impl ConicFoot {
+    /// The nearest foot of `q` on a part of the conic with the weight `w`: that between its ends for `part` = 1, the
+    /// rest for −1; an end of it where that is nearer.
+    fn nearest(q: Vec2, corners: [Vec2; 3], w: f64, part: f64) -> ConicFoot {
+        let w = part * w;
+        let weights = [1.0, w, 1.0];
+        let x: [Vec2; 3] = std::array::from_fn(|i| (corners[i] - q) * weights[i]);
+        let v = [
+            (corners[1] - corners[0]) * w,
+            (corners[2] - corners[0]) * 0.5,
+            (corners[2] - corners[1]) * w,
+        ];
+        let slope = Polynomial::distance_slope(&x, &weights, Vec2::ZERO);
+        // Seen from the centre of a circle every place is a foot.
+        let roots = if slope.is_zero() {
+            Vec::new()
+        } else {
+            slope.sign_changes()
+        };
+        let at = |t: f64| {
+            let basis = [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t];
+            let sum = |c: &[Vec2; 3]| c[0] * basis[0] + c[1] * basis[1] + c[2] * basis[2];
+            let weight = basis[0] + w * basis[1] + basis[2];
+            // Where the weight vanishes the conic lies at infinity, a root of its own of a parabola: no foot.
+            let (k, is_far) = match compare_exact(weight, 0.0, "a weight, which divides unless it is 0 exactly") {
+                Ordering::Equal => (0.0, true),
+                Ordering::Less | Ordering::Greater => (1.0 / weight, false),
+            };
+            let way = sum(&x) * k;
+            ConicFoot {
+                way,
+                tangent: sum(&v) * part,
+                shares: std::array::from_fn(|i| weights[i] * basis[i] * k),
+                distance: if is_far { f64::INFINITY } else { way.length() },
+            }
+        };
+        roots.into_iter().chain([1.0]).map(at).fold(at(0.0), |best, foot| {
+            match compare_exact(
+                foot.distance,
+                best.distance,
+                "the distances of the feet of one point, of which the nearest is taken: at a tie the first",
+            ) {
+                Ordering::Less => foot,
+                Ordering::Equal | Ordering::Greater => best,
+            }
+        })
+    }
+}
+
+/// The weight w = ρ / (1 − ρ) of the apex of a conic whose shoulder lies at the fraction ρ of the way `a` from the
+/// middle of its chord to its apex, `p` the way to the shoulder: w = (p · a) / ((a − p) · a), with its derivatives by
+/// `p` and by `a`. A shoulder on the apex gives 0.
+pub(crate) fn apex_weight(p: Vec3, a: Vec3) -> (f64, Vec3, Vec3) {
+    let k = guarded_area_inverse((a - p).dot(a));
+    let w = p.dot(a) * k;
+    (w, a * (k * (1.0 + w)), (p * (1.0 + w) - a * (2.0 * w)) * k)
+}
+
+/// The first three derivatives of a conic at its start by the parameter of its rational quadratic
+/// ([`pm_geometry::Nurbs::conic`]) for the way `a` from the start to the apex, the way `e` to the end and the weight
+/// `w` of the apex: C′ = 2w a, C″ = 2e + 4w (1 − 2w) a, C‴ = 12 (1 − w)(e − 4w² a). At its end the same with the roles
+/// of the ends exchanged, by the parameter running into the curve.
+pub(crate) fn conic_derivatives(a: Vec3, e: Vec3, w: f64) -> [Vec3; 3] {
+    [
+        a * (2.0 * w),
+        e * 2.0 + a * (4.0 * w * (1.0 - 2.0 * w)),
+        (e - a * (4.0 * w * w)) * (12.0 * (1.0 - w)),
+    ]
+}
+
+/// The derivatives by `a`, `e` and `w` of a residual whose derivatives by the three derivatives of a conic
+/// ([`conic_derivatives`]) are `g`.
+pub(crate) fn conic_derivatives_back(a: Vec3, e: Vec3, w: f64, g: [Vec3; 3]) -> (Vec3, Vec3, f64) {
+    let rest = 12.0 * (1.0 - w);
+    (
+        g[0] * (2.0 * w) + g[1] * (4.0 * w * (1.0 - 2.0 * w)) - g[2] * (rest * 4.0 * w * w),
+        g[1] * 2.0 + g[2] * rest,
+        2.0 * g[0].dot(a) + (4.0 - 16.0 * w) * g[1].dot(a)
+            - g[2].dot((e - a * (4.0 * w * w)) * 12.0 + a * (rest * 8.0 * w)),
+    )
 }
 
 /// The angle from the direction of `a` to that of `b`, counterclockwise, in (−π, π], with its derivatives by `a` and
@@ -914,7 +1076,7 @@ mod tests {
             assert!(close(da, numeric(|v| f(v, b).0, a)));
             assert!(close(db, numeric(|v| f(a, v).0, b)));
         }
-        for f in [dot_over_length, distance_from_line] {
+        for f in [dot_over_length, fraction_along, distance_from_line] {
             let (_, da, db) = f(a, b);
             assert!(close(da, numeric(|v| f(v, b).0, a)));
             assert!(close(db, numeric(|v| f(a, v).0, b)));
@@ -933,6 +1095,138 @@ mod tests {
         let (n, dn) = length(a);
         assert!((n - a.length()).abs() < 1e-15);
         assert!(close(dn, numeric(|v| v.length(), a)));
+    }
+
+    #[test]
+    fn the_residual_of_a_point_on_a_conic_is_its_distance_and_matches_difference_quotients() {
+        let (start, end) = (Vec2::new(-4.6, -1.9), Vec2::new(4.6, 1.9));
+        for rho in [0.02, 0.3, 0.5, 0.8, 0.98] {
+            for apex in [Vec2::new(1.0, 7.0), Vec2::new(-20.0, 3.0), Vec2::new(0.4, -0.2)] {
+                let corners = [start, apex, end];
+                let w = rho / (1.0 - rho);
+                // The place at t of the rational quadratic of the weights 1, w, 1, beyond [0, 1] on the rest of the
+                // conic.
+                let at = |t: f64| {
+                    let (b0, b1, b2) = ((1.0 - t) * (1.0 - t), 2.0 * w * t * (1.0 - t), t * t);
+                    (start * b0 + apex * b1 + end * b2) * (1.0 / (b0 + b1 + b2))
+                };
+                // All of it: t = tan(u) runs over the whole line.
+                let places: Vec<Vec2> = (0..20_000)
+                    .map(|k| {
+                        at(pm_numerics::tan(
+                            (f64::from(k) / 20_000.0 - 0.4999) * std::f64::consts::PI,
+                        ))
+                    })
+                    .collect();
+                for t in [0.0, 0.1, 0.5, 0.7, 1.0, -0.3, 1.4] {
+                    let q = at(t);
+                    let scale = 1.0 + q.length();
+                    let (r, by) = on_conic(q, corners, w);
+                    assert!(r.abs() < 1e-9 * scale, "{rho} {apex:?} at {t}: {r}");
+                    let along = at(t + 1e-6) - at(t - 1e-6);
+                    assert!(
+                        (by.point.length() - 1.0).abs() < 1e-9 && by.point.dot(along).abs() < 1e-5 * along.length()
+                    );
+                }
+                for q in [
+                    at(0.3) + Vec2::new(0.01, 0.02),
+                    Vec2::new(3.0, 4.0),
+                    Vec2::new(-31.0, 12.0),
+                ] {
+                    let (r, by) = on_conic(q, corners, w);
+                    let least = places.iter().map(|&p| (p - q).length()).fold(f64::INFINITY, f64::min);
+                    // No place is nearer, and the foot is one: a point there has none of the distance.
+                    assert!(r.abs() < least + 1e-9, "{rho} {apex:?} {q:?}: {r} {least}");
+                    let at_foot = on_conic(q - by.point * r, corners, w).0;
+                    assert!(
+                        at_foot.abs() < 1e-9 * (1.0 + q.length()),
+                        "{rho} {apex:?} {q:?}: {at_foot}"
+                    );
+                    let planar = |f: &dyn Fn(Vec2) -> f64, v: Vec2| numeric(|w| f(w.xy()), v.with_z(0.0)).xy();
+                    let near = |a: Vec2, b: Vec2| (a - b).length() <= 2e-5 * (1.0 + b.length());
+                    assert!(
+                        near(by.point, planar(&|v| on_conic(v, corners, w).0, q)),
+                        "{rho} {apex:?} {q:?}"
+                    );
+                    for k in 0..3 {
+                        let moved = |v: Vec2| {
+                            let mut corners = corners;
+                            corners[k] = v;
+                            on_conic(q, corners, w).0
+                        };
+                        assert!(
+                            near(by.corners[k], planar(&moved, corners[k])),
+                            "{rho} {apex:?} {q:?} {k}"
+                        );
+                    }
+                    let step = 1e-5 * w;
+                    let quotient = (on_conic(q, corners, w + step).0 - on_conic(q, corners, w - step).0) / (2.0 * step);
+                    assert!(
+                        (by.weight - quotient).abs() < 1e-4 * (1.0 + quotient.abs()),
+                        "{rho} {apex:?} {q:?}"
+                    );
+                }
+            }
+        }
+        // Seen from the centre of its circle, and for corners on one place: finite.
+        let corners = [Vec2::new(-1.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)];
+        let (r, by) = on_conic(Vec2::new(0.0, -1.0), corners, sqrt(0.5));
+        assert!((r.abs() - sqrt(2.0)).abs() < 1e-9 && by.weight.is_finite());
+        let (r, by) = on_conic(Vec2::new(1.0, 2.0), [Vec2::ZERO; 3], 1.0);
+        assert!(r.is_finite() && by.point.length().is_finite() && by.weight.is_finite());
+    }
+
+    #[test]
+    fn the_derivatives_of_a_conic_at_its_start_match_difference_quotients() {
+        let (a, e) = (Vec3::new(1.3, 2.4, 0.0), Vec3::new(4.7, -0.6, 0.0));
+        for w in [0.02, 0.7, 1.0, 9.0] {
+            let curve = |t: f64| {
+                let (b1, b2) = (2.0 * w * t * (1.0 - t), t * t);
+                (a * b1 + e * b2) * (1.0 / ((1.0 - t) * (1.0 - t) + b1 + b2))
+            };
+            let d = conic_derivatives(a, e, w);
+            let h = 2e-3 / (1.0 + w);
+            let quotients = [
+                (curve(h) - curve(-h)) * (0.5 / h),
+                (curve(h) + curve(-h)) * (1.0 / (h * h)),
+                (curve(2.0 * h) - curve(-2.0 * h) - (curve(h) - curve(-h)) * 2.0) * (0.5 / (h * h * h)),
+            ];
+            for (k, (is, quotient)) in d.iter().zip(quotients).enumerate() {
+                assert!(
+                    (*is - quotient).length() < 1e-3 * (1.0 + is.length()),
+                    "{w}: derivative {k}"
+                );
+            }
+            let g = [
+                Vec3::new(0.3, -0.7, 0.0),
+                Vec3::new(1.1, 0.2, 0.0),
+                Vec3::new(-0.4, 0.9, 0.0),
+            ];
+            let r = |a: Vec3, e: Vec3, w: f64| {
+                let d = conic_derivatives(a, e, w);
+                (0..3).map(|k| g[k].dot(d[k])).sum::<f64>()
+            };
+            let (ga, ge, gw) = conic_derivatives_back(a, e, w, g);
+            assert!((ga - numeric(|v| r(v, e, w), a)).length() < 1e-5 * (1.0 + ga.length()));
+            assert!((ge - numeric(|v| r(a, v, w), e)).length() < 1e-5 * (1.0 + ge.length()));
+            let step = 1e-5 * w;
+            let quotient = (r(a, e, w + step) - r(a, e, w - step)) / (2.0 * step);
+            assert!((gw - quotient).abs() < 1e-5 * (1.0 + gw.abs()), "{w}: {gw} {quotient}");
+        }
+    }
+
+    #[test]
+    fn the_weight_of_the_apex_is_that_of_the_fullness() {
+        let a = Vec3::new(1.5, 4.0, 0.0);
+        for rho in [0.02, 0.5, 0.98] {
+            let p = a * rho;
+            let (w, dp, da) = apex_weight(p, a);
+            assert!((w - rho / (1.0 - rho)).abs() < 1e-9 * (1.0 + w));
+            let near = |x: Vec3, y: Vec3| (x - y).length() <= 1e-5 * (1.0 + y.length());
+            assert!(near(dp, numeric(|v| apex_weight(v, a).0, p)));
+            assert!(near(da, numeric(|v| apex_weight(p, v).0, a)));
+        }
+        assert_eq!(apex_weight(a, a).0, 0.0, "a shoulder on the apex");
     }
 
     #[test]

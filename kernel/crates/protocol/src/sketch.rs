@@ -213,7 +213,7 @@ pub enum SketchOp {
     SetValue {
         /// The value constraint.
         constraint: SketchRef,
-        /// Its new value, in millimetres or radians as the constraint measures.
+        /// Its new value, in millimetres or radians or without a unit, as the constraint measures.
         value: f64,
     },
     /// Set the value of a dimension to the value of an expression of the variables of the part; the dimension follows
@@ -544,6 +544,20 @@ pub enum EntitySpec<R> {
         /// End point.
         end: R,
     },
+    /// An arc of an ellipse, a parabola or a hyperbola from `start` to `end` whose tangents there meet in `apex` and
+    /// which passes `shoulder`, a point on the way from the middle of the chord to the apex. How far along it lies, as
+    /// a fraction, is how full the arc is ([`ConstraintSpec::Rho`]). Adding one adds its legs, a construction line from
+    /// each end to the apex.
+    Conic {
+        /// Start point.
+        start: R,
+        /// End point.
+        end: R,
+        /// Where the tangents at the ends meet.
+        apex: R,
+        /// The point of the arc on the way from the middle of the chord to the apex.
+        shoulder: R,
+    },
     /// A spline through fit points: the cubic B-spline through `points` in their order, its parameter running from 0
     /// at the first point to 1 at the last by the square roots of the distances between consecutive points, or by
     /// `nodes`.
@@ -738,6 +752,19 @@ pub enum ShapeSpec<R> {
         /// A position whose distance from the line of that semi-axis is the length of the other.
         width: [f64; 3],
     },
+    /// The conic from `start` to `end` whose tangents there meet in `apex`, with its shoulder at a new point: the foot
+    /// of a position on the way from the middle of the chord to the apex. It gets a construction line from each end to
+    /// the apex where there is none.
+    Conic {
+        /// Start point.
+        start: R,
+        /// End point.
+        end: R,
+        /// Where the tangents at the ends meet.
+        apex: R,
+        /// A position beside the shoulder, which sets how full the conic is.
+        shoulder: [f64; 3],
+    },
 }
 
 /// A constraint on references `R` to points and entities (names in views, [`SketchRef`]s in operations, indices of names
@@ -826,10 +853,10 @@ pub enum ConstraintSpec<R> {
         line_b: R,
     },
     /// Two curves tangent at their common point or anywhere; a curve the sketch takes from the model as it is (a fixed
-    /// curve) only at a point the sketch puts on both (an end they share, or a point held on a curve), a spline by
-    /// control points only at an end they share. An operation may name an open spline through points for a curve: it
-    /// stands for the leg of its end that lies on the other curve (the line from the end to its handle, which the
-    /// kernel shows), and the sketch then holds the constraint on that leg.
+    /// curve) only at a point the sketch puts on both (an end they share, or a point held on a curve), a conic only at
+    /// such a point that is an end of it, a spline by control points only at an end they share. An operation may name
+    /// an open spline through points for a curve: it stands for the leg of its end that lies on the other curve (the
+    /// line from the end to its handle, which the kernel shows), and the sketch then holds the constraint on that leg.
     Tangent {
         /// The first curve.
         curve_a: R,
@@ -837,7 +864,7 @@ pub enum ConstraintSpec<R> {
         curve_b: R,
     },
     /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: two lines, two
-    /// arcs, or a spline by control points with a line, an arc, a curve of the model or another one.
+    /// arcs, or a spline by control points with a line, an arc, a conic, a curve of the model or another one.
     CurvatureContinuous {
         /// The first curve.
         curve_a: R,
@@ -999,6 +1026,14 @@ pub enum ConstraintSpec<R> {
         /// The arc.
         arc: R,
         /// The opening angle in radians.
+        value: f64,
+    },
+    /// The fullness of a conic: how far its shoulder lies from the middle of its chord towards its apex, as a fraction
+    /// of that way. Its dimension lies from the middle of the chord to the shoulder.
+    Rho {
+        /// The conic.
+        conic: R,
+        /// The fraction, above 0 and below 1.
         value: f64,
     },
     /// The distance from `a` to `b` as a multiple of a `parts`-th of the distance from `c` to `d`, e.g. the tension
@@ -1335,6 +1370,10 @@ pub struct SketchEntityView {
     pub copy: Option<TurnCopyView>,
     /// What it repeats in an instance of a pattern: it follows its seed.
     pub instance: Option<InstanceOfView>,
+    /// How full a conic is ([`ConstraintSpec::Rho`]), whether a dimension holds it or not; absent for every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fullness: Option<f64>,
 }
 
 /// One end of a bridge.
@@ -1342,8 +1381,8 @@ pub struct SketchEntityView {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct BridgeEndSpec {
-    /// The curve the bridge continues: a line, an arc, a curve taken from the model or a spline by control points (of
-    /// G0 any curve with ends).
+    /// The curve the bridge continues: a line, an arc, a conic, a curve taken from the model or a spline by control
+    /// points (of G0 any curve with ends).
     pub curve: SketchRef,
     /// Where the bridge touches the curve.
     pub contact: BridgeContactSpec,

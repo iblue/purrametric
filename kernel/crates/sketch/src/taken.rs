@@ -494,7 +494,7 @@ impl TakenName {
 /// Where a geometry lies whose points lie where `at` says.
 ///
 /// # Preconditions
-/// The geometry is of a kind a derivation yields: no spline and no text.
+/// The geometry is of a kind a derivation yields: no conic, no spline and no text.
 fn place<P>(geometry: &EntityGeometry<P>, at: impl Fn(&P) -> Vec3) -> Place {
     Place(match geometry {
         EntityGeometry::Point(p) => [at(&p.point); 3],
@@ -511,8 +511,11 @@ fn place<P>(geometry: &EntityGeometry<P>, at: impl Fn(&P) -> Vec3) -> Place {
         EntityGeometry::EllipticalArc(a) => [at(&a.start), at(&a.mid), at(&a.end)],
         EntityGeometry::FixedCurve(f) => [f.t0, (f.t0 + f.t1) / 2.0, f.t1].map(|t| f.curve.eval(t)),
         EntityGeometry::FixedPlane(p) => [p.origin, p.origin, p.origin + p.normal],
-        EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_) | EntityGeometry::Text(_) => {
-            panic!("no derivation yields a spline or a text")
+        EntityGeometry::Conic(_)
+        | EntityGeometry::InterpolatingSpline(_)
+        | EntityGeometry::ControlPointSpline(_)
+        | EntityGeometry::Text(_) => {
+            panic!("no derivation yields a conic, a spline or a text")
         }
     })
 }

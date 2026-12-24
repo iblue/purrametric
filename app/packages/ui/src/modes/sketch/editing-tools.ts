@@ -25,6 +25,7 @@ import {
   isCurveEntity,
   isExtendable,
   isFixed,
+  isLeg,
   isSpline,
   outsideKind,
   piecesThrough,
@@ -460,10 +461,10 @@ const NO_END: ExtendState = { picked: null, target: null };
 /**
  * The end of a curve of the sketch of a kind `takes` that is meant under the pointer (see `curveEnds`), on the turn it
  * is found on: of a curve hit its end nearer to where it is hit; at a point of the sketch that of the only such curve
- * that ends there. None if no end is meant.
+ * that ends there, where a leg stands for no curve of its own (see `isLeg`). None if no end is meant.
  *
  * # Cost
- * O(entities) for a point, O(1) for a curve.
+ * O(entities) for a point, and for every line that ends there that of `isLeg`; O(1) for a curve.
  */
 function pickedEnd(
   hit: SketchHit | null,
@@ -472,7 +473,9 @@ function pickedEnd(
 ): PickedEnd | null {
   const endsOf = (geometry: ViewGeometry) => (takes(geometry) ? curveEnds(geometry) : null);
   if (hit?.kind === 'point') {
-    const ending = lookup.sketch.entities.filter(({ geometry }) => endsOf(geometry)?.includes(hit.name) === true);
+    const ending = lookup.sketch.entities.filter(
+      (entity) => endsOf(entity.geometry)?.includes(hit.name) === true && !isLeg(entity, lookup.sketch),
+    );
     const [entity] = ending;
     return entity && ending.length === 1 ? { entity: entity.name, end: hit.name, turn: hit.turn } : null;
   }
@@ -591,18 +594,19 @@ const NO_BRIDGE: BridgeState = { first: null, second: null };
 
 /**
  * The contact the pointer means: at a point of the sketch the end of the only curve with two ends that ends there (see
- * `pickedEnd`); on such a curve elsewhere the place it is hit, inside it, also on an edge or a curve of the model before the
- * sketch, which the kernel takes in. None for anything else.
+ * `pickedEnd`); on such a curve elsewhere the place it is hit, inside it, also on an edge or a curve of the model
+ * before the sketch, which the kernel takes in; on a conic, which takes a bridge only at its ends, the end nearer to
+ * that place. None for anything else.
  */
 function touched(hit: SketchHit | null, lookup: SketchLookup): BridgeTouch | null {
-  if (hit?.kind === 'point') {
-    const end = pickedEnd(hit, lookup, hasTwoEnds);
-    return end ? { entity: end.entity, turn: end.turn, contact: { type: 'end', point: end.end } } : null;
-  }
-  if (hit?.kind !== 'curve') {
+  if (hit?.kind !== 'point' && hit?.kind !== 'curve') {
     return null;
   }
   const geometry = lookup.entity(hit.name)?.geometry;
+  if (hit.kind === 'point' || geometry?.type === 'conic') {
+    const end = pickedEnd(hit, lookup, hasTwoEnds);
+    return end ? { entity: end.entity, turn: end.turn, contact: { type: 'end', point: end.end } } : null;
+  }
   const outside = lookup.outside(hit.name);
   return (geometry && hasTwoEnds(geometry)) || (outside && 'closed' in outside && !outside.closed)
     ? { entity: hit.name, turn: hit.turn, contact: { type: 'near', at: hit.position } }

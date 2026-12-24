@@ -1,5 +1,5 @@
 //! What becomes of a point that a cut takes off its entity: an end that is trimmed away, the middle of an arc whose
-//! pieces have middles of their own, a point of a spline that no piece has.
+//! pieces have middles of their own, the apex of a conic, a point of a spline that no piece has.
 //!
 //! Such a point may still carry relations. On the straight line or the circle of the piece that is left, its carrier,
 //! the point has one freedom, its place along it. **One equation that decides this place says nothing of the carrier**
@@ -27,7 +27,9 @@
 //!
 //! An end that only another entity ends on is let go: there the user cuts the corner open. A relation of a point
 //! another entity ends on stays with it. A spline takes no point on it, so nothing holds it through a point that was
-//! cut off, and only a point that something else uses stays.
+//! cut off, and only a point that something else uses stays. So it is with a point that did not lie on the curve, the
+//! apex of a conic or a control point of a spline: it has no place along the carrier, and what held the curve through
+//! it goes with it.
 //!
 //! The relations of the copies of a point on other turns of a Surface Sketch count as its own.
 
@@ -35,14 +37,15 @@ use pm_geometry::CurveEval;
 use pm_naming::Name;
 use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, Vec3, classify};
 
+use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::sketch::Sketch;
 use crate::system::System;
 
 /// At how many places inside a piece an equation has to be met to be met along its carrier. The point meets a relation
-/// on a straight line, a circle or an ellipse, and two of these that differ have at most four places in common; five
-/// tell them apart.
+/// on a straight line, a circle or a conic, an ellipse among them, and two of these that differ have at most four
+/// places in common; five tell them apart.
 const PLACES_ALONG: u32 = 5;
 
 /// The freedom of a point on a carrier: its place along it.
@@ -58,10 +61,10 @@ struct Hold {
 }
 
 impl Sketch {
-    /// Decides what becomes of `points`, which a cut took off their entity, by the table of the module: the carrier is
-    /// that of `piece`, and `end` the end where it was cut, none if it has no end of its own there. A point that goes
-    /// has no relation and no copy afterwards; removing it is left to the caller. Returns the names of the new
-    /// constraints.
+    /// Decides what becomes of `points`, which a cut took off their entity of the geometry `original`, by the table of
+    /// the module: the carrier is that of `piece`, and `end` the end where it was cut, none if it has no end of its own
+    /// there. A point that goes has no relation and no copy afterwards; removing it is left to the caller. Returns the
+    /// names of the new constraints.
     ///
     /// # Preconditions
     /// The entity the points were cut off is gone from the sketch with its legs, and what is left of it is there.
@@ -74,17 +77,58 @@ impl Sketch {
     pub(crate) fn settle_cut_off(
         &mut self,
         points: &[SketchPointId],
+        original: &EntityGeometry<SketchPointId>,
         piece: EntityId,
         end: Option<SketchPointId>,
     ) -> Result<Vec<Name>, SketchError> {
+        let on_carrier: Vec<SketchPointId> = original.points_on_curve().collect();
         let mut created = Vec::new();
         for &point in points {
-            created.extend(self.settle_cut_off_point(point, piece, end)?);
+            if on_carrier.contains(&point) {
+                created.extend(self.settle_cut_off_point(point, piece, end)?);
+            } else {
+                self.let_go_beside(point);
+            }
         }
         Ok(created)
     }
 
-    /// [`Sketch::settle_cut_off`] for one point.
+    /// [`Sketch::settle_cut_off`] for a point that did not lie on the curve: its relations and its copies go, unless it
+    /// is held or another entity is on it.
+    fn let_go_beside(&mut self, point: SketchPointId) {
+        let turns = self.on_every_turn(point);
+        if self.is_held(point) || self.ends_another(&turns) {
+            return;
+        }
+        for &(p, _) in &turns {
+            for relation in self.constraints_on_point(p) {
+                self.delete_constraint(relation);
+            }
+        }
+        self.remove_copies(&turns);
+    }
+
+    /// The point itself and its copies on other turns, each with its turn, the point first.
+    fn on_every_turn(&self, point: SketchPointId) -> Vec<(SketchPointId, i32)> {
+        let copies = self.points().filter_map(|(id, p)| {
+            let copy = p.copy.filter(|c| c.of == point)?;
+            Some((id, copy.turn))
+        });
+        std::iter::once((point, 0)).chain(copies).collect()
+    }
+
+    /// Whether an entity is on the point `turns` lists on any turn.
+    fn ends_another(&self, turns: &[(SketchPointId, i32)]) -> bool {
+        turns.iter().any(|&(p, _)| !self.entities_on_point(p).is_empty())
+    }
+
+    /// Removes the copies of the point `turns` lists that nothing uses: a copy would keep its original.
+    fn remove_copies(&mut self, turns: &[(SketchPointId, i32)]) {
+        let copies: Vec<SketchPointId> = turns[1..].iter().map(|&(p, _)| p).collect();
+        self.remove_unused(&copies);
+    }
+
+    /// [`Sketch::settle_cut_off`] for one point of the curve.
     fn settle_cut_off_point(
         &mut self,
         point: SketchPointId,
@@ -94,12 +138,8 @@ impl Sketch {
         if self.is_held(point) {
             return Ok(self.hold_on(point, piece));
         }
-        let mut turns = vec![(point, 0)];
-        turns.extend(self.points().filter_map(|(id, p)| {
-            let copy = p.copy.filter(|c| c.of == point)?;
-            Some((id, copy.turn))
-        }));
-        let ends_another = turns.iter().any(|&(p, _)| !self.entities_on_point(p).is_empty());
+        let turns = self.on_every_turn(point);
+        let ends_another = self.ends_another(&turns);
         let mut holds = self.holds_on(&turns, piece)?;
         if let (Some(end), false) = (end, ends_another) {
             let mut left = Vec::with_capacity(holds.len());
@@ -117,9 +157,7 @@ impl Sketch {
             for hold in holds {
                 self.delete_constraint(hold.relation);
             }
-            // A copy would keep its original.
-            let copies: Vec<SketchPointId> = turns[1..].iter().map(|&(p, _)| p).collect();
-            self.remove_unused(&copies);
+            self.remove_copies(&turns);
         }
         Ok(on)
     }
