@@ -189,7 +189,7 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 16 | a seed that is an instance of an earlier pattern | allowed; an instance of the same or a later one is refused |
 | 17 | a mirror image as a seed; an instance as a source of Mirror | allowed; the second brings the points of the instance into the system |
 | 18 | instances that lie on each other, on the seed or across it | allowed, each is made; the regions take curves on each other as one |
-| 19 | a chain that runs on (principle 4), closed in a full turn | one closed contour that shares its points |
+| 19 | a chain that runs on (principle 4), closed in a full turn | one closed contour that shares its points. The point of the instance at which the seed ends stays also where that instance is skipped or its entity became one of the user; where what the point repeats is deleted, it becomes a point of the user at its place |
 | 20 | a Surface Sketch | the motion acts in the flat: true on Faces that unroll; on Faces laid with strain only the first step has the length of its dimension on the Faces |
 | 21 | a 3D sketch | refused (`PlanarOnly`) |
 | 22 | a copy of the sketch (Transform Sketch) | the pattern goes with it, renamed |

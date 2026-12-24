@@ -632,6 +632,100 @@ fn a_chain_that_runs_on_shares_its_points_and_closes_once_around() {
     }
 }
 
+/// The sketch written and read again.
+fn read_again(s: &Sketch) -> Sketch {
+    Sketch::from_content(s.name().clone(), *s.frame(), s.content()).expect("it opens")
+}
+
+#[test]
+fn a_chain_runs_on_over_an_instance_that_is_skipped() {
+    // Six teeth about the origin, each from (20, 0) out to where the next one begins.
+    let teeth = 6;
+    let mut s = empty();
+    let c = s.origin();
+    let (y, x) = sin_cos(FRAC_PI_3);
+    let p = [(20.0, 0.0), (24.0, 12.0), (20.0 * x, 20.0 * y)].map(|(x, y)| point(&mut s, x, y));
+    let tooth = [line(&mut s, p[0], p[1]), line(&mut s, p[1], p[2])];
+    let (after, _) = repeated(&s, &tooth, about(&s, c, teeth, None));
+    let next = instance(&after, tooth[0], (2, 1)).expect("the first flank of the second tooth");
+    let next = after.entity(next).geometry.line().start;
+    let (keep, remove) = (named(&after.point(next).name), named(&after.point(p[2]).name));
+    let chain = edited(&after, SketchEdit::MergePoints { keep, remove });
+    // A dimension at the end of the second tooth, where the third one begins.
+    let second = instance(&chain, tooth[1], (2, 1)).expect("the last flank of the second tooth");
+    let end = chain.entity(second).geometry.line().end;
+    let held = edited(
+        &chain,
+        dimension(V::PointPointDistance {
+            a: named(&chain.point(c).name),
+            b: named(&chain.point(end).name),
+            value: 20.0,
+        }),
+    );
+    // The first two of the instances are skipped, one after the other.
+    let without = |s: &Sketch, skipped: &[(u32, u32)]| edited(s, change(s, about(s, c, teeth, None), skipped));
+    let one = without(&held, &[(3, 1)]);
+    let two = without(&one, &[(2, 1)]);
+    for (s, k) in [(&one, 3), (&two, 2)] {
+        assert!(instance(s, tooth[0], (k, 1)).is_none());
+        assert_eq!(
+            s.constraints().count(),
+            held.constraints().count(),
+            "{k}: the dimension stays"
+        );
+        assert_eq!(freedom(s), freedom(&held), "{k}");
+        assert_eq!(
+            s.entity(tooth[1]).geometry.line().end,
+            next,
+            "{k}: the seed ends where it did"
+        );
+        assert_eq!(read_again(s).content(), s.content(), "{k}");
+    }
+    let back = without(&two, &[]);
+    let second = instance(&back, tooth[0], (2, 1)).expect("the first flank of the second tooth");
+    assert_eq!(
+        back.entity(second).geometry.line().start,
+        next,
+        "the chain is whole again"
+    );
+    assert_eq!(freedom(&back), freedom(&held));
+}
+
+#[test]
+fn a_seed_that_ends_on_an_instance_keeps_its_end_when_what_is_repeated_there_is_gone() {
+    // A row of circles with a line from beside them to the centre of the third one; the first circle goes.
+    let mut s = empty();
+    let [center, from] = [(0.0, 5.0), (3.0, 12.0)].map(|(x, y)| point(&mut s, x, y));
+    let (round, along) = (circle(&mut s, center, 2.0), {
+        let end = point(&mut s, 20.0, 5.0);
+        line(&mut s, from, end)
+    });
+    let (after, id) = repeated(&s, &[round, along], row(10.0, 3));
+    let third = instance(&after, round, (3, 1)).expect("the third circle");
+    let EntityGeometry::Circle(c) = &after.entity(third).geometry else {
+        panic!("a circle")
+    };
+    let (keep, remove) = (
+        named(&after.point(c.center).name),
+        named(&after.point(after.entity(along).geometry.line().end).name),
+    );
+    let joined = edited(&after, SketchEdit::MergePoints { keep, remove });
+    let alone = joined
+        .remove_entity(&joined.entity(round).name)
+        .expect("the circle goes");
+    assert_eq!(alone.pattern(id).seeds, [along]);
+    for k in [1, 2, 3] {
+        let line = match k {
+            1 => along,
+            k => instance(&alone, along, (k, 1)).expect("an instance of the line"),
+        };
+        let end = at(&alone, alone.entity(line).geometry.line().end);
+        let x = 20.0 + 10.0 * f64::from(k - 1);
+        assert!(end.coincides(Vec2::new(x, 5.0), SOLVED), "{k}: {end:?}");
+    }
+    assert_eq!(read_again(&alone).content(), alone.content());
+}
+
 #[test]
 fn in_a_row_that_runs_on_the_chain_ends_one_beyond_the_last() {
     let mut s = empty();

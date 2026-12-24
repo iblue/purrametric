@@ -12,7 +12,10 @@
 //! 3. A point that a cut took off a seed and that lies on its curve since (`PointOnCurve`, the sharp corner of a fillet
 //!    or a chamfer) keeps its image in an instance as long as something hangs on it there or on an image of that in a
 //!    later pattern, as it stays itself.
-//! 4. What is left over goes with the relations on it. A point on which an entity of the user ends, or which something
+//! 4. A point of an instance at which a seed ends, where a chain runs on from one instance to the next, stays as long as
+//!    what it repeats is there, also where its instance is skipped or lies beyond the number: the images of the seed run
+//!    on over it. Where what it repeats is gone, it becomes a point of the user before the instances are made.
+//! 5. What is left over goes with the relations on it. A point on which an entity of the user ends, or which something
 //!    else than a relation uses, becomes a point of the user where it is, with a new name.
 //!
 //! A pattern whose step, centre or seed would follow from its own instances is refused: it would be placed by itself.
@@ -231,6 +234,18 @@ impl Sketch {
         for &seed in &pattern.seeds {
             self.refuse_unrepeatable(seed)?;
         }
+        let mut changed = lost;
+        let run_on = self.ends_on_instances(&pattern.seeds, id);
+        let mut wanted: BTreeSet<SketchPointId> = BTreeSet::new();
+        for point in run_on {
+            let of = self.point(point).instance.expect("a point of an instance").of;
+            if self.has_point(of) {
+                wanted.insert(point);
+            } else {
+                self.free_point(point);
+                changed = true;
+            }
+        }
         let mut images = Images::of(self, id);
         let mut entities: BTreeMap<(EntityId, Steps), EntityId> = self
             .entities()
@@ -239,9 +254,7 @@ impl Sketch {
                 Some(((instance.of, instance.steps), e))
             })
             .collect();
-        let had = (images.points.len(), entities.len());
-        let mut changed = lost;
-        let mut wanted: BTreeSet<SketchPointId> = BTreeSet::new();
+        let had = images.points.len();
         for steps in pattern.made() {
             for &seed in &pattern.seeds {
                 let geometry = self.entity(seed).geometry.clone();
@@ -259,7 +272,7 @@ impl Sketch {
                 changed |= self.settle_entity(id, seed, steps, geometry, entities.remove(&(seed, steps)))?;
             }
         }
-        changed |= images.points.len() != had.0;
+        changed |= images.points.len() != had;
         // What was not asked for is left over.
         let left: BTreeSet<EntityId> = entities.into_values().collect();
         let taken = !pattern.taken.is_empty();
@@ -467,9 +480,22 @@ impl Sketch {
         }
         self.leave(stood_on);
         for point in freed {
-            let (free, _) = self.insert_point(self.point(point).position);
-            self.replace_point(free, point);
+            self.free_point(point);
         }
+    }
+
+    /// Makes a point of an instance one of the user where it is, with a new name and all that uses it.
+    fn free_point(&mut self, point: SketchPointId) {
+        let (free, _) = self.insert_point(self.point(point).position);
+        self.replace_point(free, point);
+    }
+
+    /// The points of instances of `pattern` that `seeds` stand on, ascending.
+    fn ends_on_instances(&self, seeds: &[EntityId], pattern: PatternId) -> BTreeSet<SketchPointId> {
+        let points = seeds.iter().flat_map(|&seed| self.entity(seed).geometry.points());
+        points
+            .filter(|&p| self.point(p).instance.is_some_and(|i| i.pattern == pattern))
+            .collect()
     }
 
     /// Refuses a pattern whose step, centre or seed follows from one of its own instances.
