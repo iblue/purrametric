@@ -23,15 +23,16 @@ use pm_numerics::{
     classify, compare_with_tolerance, cos, larger_exact, sin, sin_cos, sqrt, tan,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendKind, BlendSide, BodyId, Direction, EdgeId, FaceId, Facing, VertexId, World};
+use pm_topology::{BlendKind, BlendSide, BodyId, Direction, EdgeId, EdgeRef, FaceId, Facing, VertexId, World};
 
 use std::collections::BTreeMap;
 
 use crate::Propagation;
 use crate::blend::{blend, end_in_input};
-use crate::boolean_tests::{self, block, column, column_on, extruded, name_all, prism_at};
+use crate::boolean_tests::{self, block, column, column_on, extruded, extruded_from, name_all, prism_at};
 use crate::drafted_tests::length_of;
 use crate::prelude::*;
+use crate::sweep_tests::polygon;
 use crate::tests::{segment, sheet};
 use crate::{
     BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, BlendResult, BlendUnsupported, BoolOp,
@@ -6741,6 +6742,101 @@ fn a_chamfer_whose_contact_runs_onto_an_older_round_is_not_supported_yet() {
         lost += (1.0 - b) * (10.0 - depth) / f64::from(steps);
     }
     assert_valid_with_volume(&mut world, body, 1000.0 - spandrel(2.0) * 10.0 - lost);
+}
+
+#[test]
+fn a_chamfer_measured_from_its_edge_goes_around_a_smaller_round_in_its_way() {
+    // The upper front edge of a cube has a round of 1, the vertical edge beside it gets a chamfer of 3 by 2: longer than
+    // the round, over which the chain goes on. The body is that of the opposite order.
+    let edge_along = |world: &World, body: BodyId, line: &dyn Fn(Vec3) -> f64| {
+        let on_the_line = |p: Vec3| line(p) < 1e-9;
+        let of_the_body = world.body(body).edges();
+        let on_it = |e: &EdgeRef<'_>| on_the_line(e.curve().eval(e.t0())) && on_the_line(e.curve().eval(e.t1()));
+        of_the_body
+            .filter(on_it)
+            .map(|e| e.id())
+            .next()
+            .expect("an edge on the line")
+    };
+    let chamfered = |world: &mut World, body: BodyId| {
+        let edge = edge_along(world, body, &|p| p.x.abs() + p.y.abs());
+        let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([3.0, 2.0])));
+        blend_sections(world, body, &[(vec![edge], section)], BlendOptions::default()).expect("the chamfer");
+        name_all(world);
+    };
+    let rounded = |world: &mut World, body: BodyId| {
+        let edge = edge_along(world, body, &|p| p.y.abs() + (p.z - 10.0).abs());
+        fillet(world, body, &[(vec![edge], 1.0)]).expect("the round");
+        name_all(world);
+    };
+    let volumes = [true, false].map(|round_first| {
+        let mut world = World::new();
+        let body = cube(&mut world);
+        name_all(&mut world);
+        if round_first {
+            rounded(&mut world, body);
+            chamfered(&mut world, body);
+        } else {
+            chamfered(&mut world, body);
+            rounded(&mut world, body);
+        }
+        assert_eq!(world.deep_check(Some(body)), vec![]);
+        world
+            .body(body)
+            .mass_properties(VOLUME_TARGET)
+            .expect("converges")
+            .volume
+    });
+    assert!((volumes[0] - volumes[1]).abs() < 1e-6, "{volumes:?}");
+}
+
+#[test]
+fn a_chamfer_measured_from_its_edge_is_none_where_an_older_round_built_again_makes_it_longer() {
+    // A slot rises by 0.3 along x through a block. Its wall y = 0 ends at the top z = 0 in an edge that begins where the
+    // roof of the slot comes out of the top and ends where the round at the foot of the wall comes up to it: there the
+    // wall has no height left, and the contact point on it lies on the round. The chamfer of 4 at 60° builds on the
+    // sharp edge under the round; the round built again takes the whole wall beside it, and the face of the chamfer
+    // would go on beyond its contact point until it meets the round.
+    let mut world = World::new();
+    let body = block(
+        &mut world,
+        1,
+        Vec3::new(-40.0, -20.0, -30.0),
+        Vec3::new(60.0, 20.0, 0.0),
+    );
+    let front = Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("perpendicular axes");
+    let corners = [(-40.0, -24.0), (40.0, 0.0), (0.0, 0.0), (-40.0, -12.0)].map(|(x, z)| Vec3::new(x, 0.0, z));
+    let slot = extruded_from(&mut world, 2, front, &[polygon(&corners)], 30.0);
+    let body = world.boolean(body, &[slot], BoolOp::Subtract).expect("a slot").bodies[0];
+    name_all(&mut world);
+    let foot = edge_between(&world, body, Vec3::new(-40.0, 0.0, -24.0), Vec3::new(40.0, 0.0, 0.0));
+    fillet(&mut world, body, &[(vec![foot], 4.0)]).expect("the round at the foot of the wall");
+    name_all(&mut world);
+    let upper = world
+        .body(body)
+        .edges()
+        .find(|e| {
+            let on_the_wall = |p: Vec3| p.y.abs() < 1e-9 && p.z.abs() < 1e-9;
+            on_the_wall(e.curve().eval(e.t0())) && on_the_wall(e.curve().eval(e.t1()))
+        })
+        .map(|e| e.id())
+        .expect("the upper edge of the wall");
+    for side in [SupportSide::Left, SupportSide::Right] {
+        let chord = EdgeChord::LengthAngle {
+            side,
+            length: 4.0,
+            angle: 60f64.to_radians(),
+        };
+        let chains = [(vec![upper], Arc::new(BlendSection::EdgeChord(chord)))];
+        let refused = blend_sections(&mut world.clone(), body, &chains, BlendOptions::default());
+        assert!(
+            matches!(
+                refused,
+                Err(BlendError::NoSection(_, SectionStop { rejection: None, .. }) | BlendError::AngleMisses(..))
+            ),
+            "{side:?}: {refused:?}"
+        );
+    }
 }
 
 #[test]

@@ -37,19 +37,26 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{ContactWay, OnTheWay, SoughtContact};
 use pm_geometry::{BlendSection, CurveEval, EdgeChord, PCurveEval, SectionStop, SupportSide, SurfaceEval};
 use pm_numerics::{
-    Comparison, MIN_FEATURE_FACTOR, Vec2, Vec3, clamp_exact, classify, compare_exact, compare_parameters,
-    larger_tolerance, parameter_step,
+    Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, clamp_exact, classify, compare_exact,
+    compare_parameters, larger_tolerance, parameter_step, part_bounds,
 };
 use pm_oriented_geometry::faces_space_box;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexRef, World};
+use pm_topology::{BlendKind, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexRef, World};
 
 use super::BlendError;
+use super::definition::Chain;
 use super::trace::support_lanes;
 
 /// Over how many faces a way is followed before it proves nothing. A plane cuts a wall of a body in few faces, and a way
 /// that winds over more, such as over the turns of a thread, has left the edge it is measured from far behind.
 const WAY_FACES: usize = 64;
+
+/// Into how many parts a rim of the face of a chamfer is divided to ask at the places between them whether the face
+/// keeps to its chords ([`keep_to_their_chords`]). A rim beyond a contact curve is one of the chamfer with a blend built
+/// after it; it leaves the contact curve and comes back to it at its ends, where the support begins again between the
+/// two, and lies the farthest beyond it in between.
+const RIM_PARTS: usize = 4;
 
 /// The failure that the first of `places` on `edge` proves of the chamfer `section`, measured from the edge (see the
 /// module): [`BlendError::AngleMisses`] where the way beside the angle has no contact point and the faces turn there by
@@ -78,18 +85,16 @@ pub(super) fn refusal(
     places: impl IntoIterator<Item = f64>,
 ) -> Option<BlendError> {
     let chord = section.edge_chord()?;
-    let e = world.edge(edge);
-    let lanes = support_lanes(e, convex);
-    let reach = faces_space_box(lanes[0].face().body().faces()).diagonal();
+    let across = AcrossTheEdge::new(world, (edge, convex));
     places.into_iter().find_map(|t| {
-        let t = clear_of_the_ends(e, t);
-        let place = (e.curve().eval(t), e.curve().derivative(t));
-        let limit = || Some(BlendError::NoSection(edge, SectionStop::limit(t)));
-        let way = |side: SupportSide, sought: SoughtContact| way_over_the_body(world, lanes[side.index()], t, &sought);
-        let at_length = |side, length| way(side, SoughtContact::at_length(place, length, reach));
+        let across = across.at(clear_of_the_ends(across.edge, t));
+        let limit = || Some(BlendError::NoSection(edge, SectionStop::limit(across.t)));
         let ways = match chord {
             EdgeChord::Lengths([left, right]) => {
-                let ways = [at_length(SupportSide::Left, left), at_length(SupportSide::Right, right)];
+                let ways = [
+                    across.way_to_length(SupportSide::Left, left),
+                    across.way_to_length(SupportSide::Right, right),
+                ];
                 if ways.iter().flatten().any(WayOverTheBody::never_comes) {
                     return limit();
                 }
@@ -97,21 +102,21 @@ pub(super) fn refusal(
                 [left?, right?]
             }
             EdgeChord::LengthAngle { side, length, angle } => {
-                let given = at_length(side, length)?;
+                let given = across.way_to_length(side, length)?;
                 if given.never_comes() {
                     return limit();
                 }
                 let mut other = None;
                 for from in given.contacts()? {
-                    let found = way(side.other(), SoughtContact::at_angle(place, (side, from), angle, reach))?;
+                    let found = across.way_to_chord((side, from), angle)?;
                     if found.met.is_some() {
                         other = Some(found);
                     }
                 }
                 let Some(other) = other else {
-                    return match chord.lengths_at(e.convexity(t).signed_angle().abs()) {
+                    return match chord.lengths_at(across.edge.convexity(across.t).signed_angle().abs()) {
                         Some(_) => limit(),
-                        None => Some(BlendError::AngleMisses(edge, t)),
+                        None => Some(BlendError::AngleMisses(edge, across.t)),
                     };
                 };
                 match side {
@@ -121,10 +126,104 @@ pub(super) fn refusal(
             }
         };
         match ways.map(|way| way.only_contact_on_a_face()) {
-            [Some(left), Some(right)] if !EdgeChord::cuts_off([left, right], place) => limit(),
+            [Some(left), Some(right)] if !EdgeChord::cuts_off([left, right], across.place) => limit(),
             _ => None,
         }
     })
+}
+
+/// The plane across a blended edge at a place of it, in which the measures of a chamfer name its contact points.
+#[derive(Clone, Copy)]
+struct AcrossTheEdge<'w> {
+    world: &'w World,
+    edge: EdgeRef<'w>,
+    /// The lanes of the edge in its supports, left and right ([`support_lanes`]).
+    lanes: [LaneRef<'w>; 2],
+    /// No two points of the body lie farther apart.
+    reach: f64,
+    /// The place by the parameter of the edge.
+    t: f64,
+    /// The point of the edge there and its derivative.
+    place: (Vec3, Vec3),
+}
+
+impl<'w> AcrossTheEdge<'w> {
+    /// The plane across `edge`, given with the convexity of its blend, at the start of the edge.
+    ///
+    /// # Preconditions
+    /// The edge has a lane in each direction.
+    ///
+    /// # Cost
+    /// The box of the body.
+    fn new(world: &'w World, (edge, convex): (EdgeId, bool)) -> Self {
+        let edge = world.edge(edge);
+        let lanes = support_lanes(edge, convex);
+        AcrossTheEdge {
+            world,
+            edge,
+            lanes,
+            reach: faces_space_box(lanes[0].face().body().faces()).diagonal(),
+            t: edge.t0(),
+            place: (edge.curve().eval(edge.t0()), edge.curve().derivative(edge.t0())),
+        }
+    }
+
+    /// The plane across the same edge at its parameter `t`, which lies in its range.
+    fn at(self, t: f64) -> Self {
+        let place = (self.edge.curve().eval(t), self.edge.curve().derivative(t));
+        AcrossTheEdge { t, place, ..self }
+    }
+
+    /// The way over the face on `side` and on to the contact point at a length ([`way_over_the_body`]).
+    fn way_to_length(&self, side: SupportSide, length: f64) -> Option<WayOverTheBody> {
+        self.way(side, &SoughtContact::at_length(self.place, length, self.reach))
+    }
+
+    /// The way over the other face than that on the side of the contact point `from`, and on to the chord at `angle` in
+    /// `from` ([`way_over_the_body`]).
+    fn way_to_chord(&self, from: (SupportSide, Vec3), angle: f64) -> Option<WayOverTheBody> {
+        let sought = SoughtContact::at_angle(self.place, from, angle, self.reach);
+        self.way(from.0.other(), &sought)
+    }
+
+    fn way(&self, side: SupportSide, sought: &SoughtContact) -> Option<WayOverTheBody> {
+        way_over_the_body(self.world, self.lanes[side.index()], self.t, sought)
+    }
+
+    /// The chords between the two contact points that the measures `chord` name here, each from the left one to the
+    /// right one: one for every two places at which the contact points may lie ([`WayOverTheBody::contacts`]).
+    ///
+    /// # Returns
+    /// Empty where one of the contact points is unknown or does not exist.
+    ///
+    /// # Cost
+    /// One way per side, and with an angle one per place of the given contact point.
+    fn chords(&self, chord: EdgeChord) -> Vec<[Vec3; 2]> {
+        let places = |way: Option<WayOverTheBody>| -> Vec<Vec3> {
+            way.and_then(|way| way.contacts().map(Iterator::collect))
+                .unwrap_or_default()
+        };
+        match chord {
+            EdgeChord::Lengths([left, right]) => {
+                let right = places(self.way_to_length(SupportSide::Right, right));
+                places(self.way_to_length(SupportSide::Left, left))
+                    .into_iter()
+                    .flat_map(|left| right.iter().map(move |&right| [left, right]))
+                    .collect()
+            }
+            EdgeChord::LengthAngle { side, length, angle } => places(self.way_to_length(side, length))
+                .into_iter()
+                .flat_map(|from| {
+                    places(self.way_to_chord((side, from), angle))
+                        .into_iter()
+                        .map(move |to| match side {
+                            SupportSide::Left => [from, to],
+                            SupportSide::Right => [to, from],
+                        })
+                })
+                .collect(),
+        }
+    }
 }
 
 /// A contact point as the way over the body comes to it.
@@ -353,6 +452,120 @@ pub(super) fn leads_out(face: FaceRef<'_>, (from, to): (Vec3, Vec3), (depth, int
     }
 }
 
+/// A body and the chains of its edges along which a call builds its blends.
+type Along<'a> = (&'a World, &'a [Chain]);
+
+/// Whether the faces of the chamfers of a call that was built on the sharp edges under older rounds keep to the chords
+/// that their measures name: where a chamfer is measured from its edge, no rim of its face lies beyond a contact point.
+///
+/// An older round built again after the chamfer can reach over the strip beside it. The face of the chamfer grows then
+/// until both meet, and what lies beyond its contact points is no chamfer of these measures.
+///
+/// # Parameters
+/// - `faces`: blend faces of `world` with the rims they have in the end; those of the call of the number `call` are
+///   asked.
+/// - `given`: the body with its older rounds. Only along its edges the measures bind.
+/// - `sharp`: the body without them, on which the call was built.
+///
+/// # Returns
+/// True also where nothing is told: for a rim beyond the ends of the given edges, where a contact point is unknown, and
+/// for a chamfer that is not measured from its edge.
+///
+/// # Cost
+/// The box of the body per edge of the chains; per place on a rim the nearest point of the edges of its chamfer and the
+/// ways to both contact points there.
+pub(super) fn keep_to_their_chords(
+    (world, faces): (&World, &[FaceId]),
+    given: Along<'_>,
+    sharp: Along<'_>,
+    call: u32,
+) -> bool {
+    let bound: Vec<EdgeRef<'_>> = {
+        let (world, chains) = given;
+        chains
+            .iter()
+            .flat_map(|chain| chain.edges.iter().map(|&edge| world.edge(edge)))
+            .collect()
+    };
+    let measured: Vec<(AcrossTheEdge<'_>, EdgeChord)> = sharp
+        .1
+        .iter()
+        .flat_map(|chain| chain.edges.iter().map(move |&edge| (chain, edge)))
+        .filter_map(|(chain, edge)| {
+            let chord = chain.section_along(edge).edge_chord()?;
+            Some((AcrossTheEdge::new(sharp.0, (edge, chain.convex)), chord))
+        })
+        .collect();
+    faces.iter().all(|&face| {
+        let face = world.face(face);
+        let Some(BlendKind::Section(_, Some(record))) = face.blend() else {
+            return true;
+        };
+        if record.call().number != call {
+            return true;
+        }
+        let own: Vec<(AcrossTheEdge<'_>, EdgeChord)> = measured
+            .iter()
+            .filter(|(across, _)| record.is_between(across.lanes.map(|lane| lane.face().name())))
+            .copied()
+            .collect();
+        face.edges().all(|rim| {
+            // The rim lies on the face up to its tolerance, the contact points on their faces up to the resolution.
+            let tol = rim.tolerance() + LINEAR_RESOLUTION;
+            let inner = part_bounds(rim.t0(), rim.t1(), RIM_PARTS).skip(1).take(RIM_PARTS - 1);
+            inner.map(|t| rim.curve().eval(t)).all(|point| {
+                let Some((across, chord)) = beside(&own, point, tol) else {
+                    return true;
+                };
+                if !bound.iter().any(|edge| holds(*edge, across.place.0, tol)) {
+                    return true;
+                }
+                let chords = across.chords(chord);
+                chords.is_empty() || chords.iter().any(|&chord| lies_between(chord, point, tol))
+            })
+        })
+    })
+}
+
+/// Whether `edge` passes through `point` up to `tol`.
+fn holds(edge: EdgeRef<'_>, point: Vec3, tol: f64) -> bool {
+    let (_, far) = edge.curve().project(point, edge.t0(), edge.t1());
+    classify(far, tol) != Comparison::Greater
+}
+
+/// The plane across the nearest of `edges` that holds `point` up to `tol`, with the measures of the chamfer there.
+/// Empty where the nearest place is an end of an edge that the point lies beyond, or so close to one that the plane is
+/// not clear of what stands there ([`clear_of_the_ends`]).
+fn beside<'w>(
+    edges: &[(AcrossTheEdge<'w>, EdgeChord)],
+    point: Vec3,
+    tol: f64,
+) -> Option<(AcrossTheEdge<'w>, EdgeChord)> {
+    let (across, chord, t, _) = edges
+        .iter()
+        .map(|&(across, chord)| {
+            let edge = across.edge;
+            let (t, far) = edge.curve().project(point, edge.t0(), edge.t1());
+            (across, chord, t, far)
+        })
+        .min_by(|a, b| compare_exact(a.3, b.3, "which of several edges is the nearest; a tie keeps the first"))?;
+    let across = across.at(t);
+    let off = (point - across.place.0).dot(across.place.1.normalized()?);
+    let in_the_plane = classify(off, tol) == Comparison::Within;
+    let clear = compare_parameters(clear_of_the_ends(across.edge, t), t) == Comparison::Within;
+    (in_the_plane && clear).then_some((across, chord))
+}
+
+/// Whether `point` lies between the ends of a chord along it, up to `tol`; a point beside the chord counts by its foot.
+fn lies_between([left, right]: [Vec3; 2], point: Vec3, tol: f64) -> bool {
+    let Some(along) = (right - left).normalized() else {
+        return true;
+    };
+    let from_the_left = classify((point - left).dot(along), tol) != Comparison::Less;
+    let to_the_right = classify((point - right).dot(along), tol) != Comparison::Greater;
+    from_the_left && to_the_right
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -360,11 +573,12 @@ mod tests {
 
     use pm_geometry::{Circle, Curve, EdgeChord, Frame, Law, SupportSide, Surface};
     use pm_naming::{Name, Token};
-    use pm_numerics::{LINEAR_RESOLUTION, Vec3, asin, cos, sin, sqrt};
+    use pm_numerics::{Vec3, asin, cos, sin, sqrt};
     use pm_topology::{BodyId, Direction};
 
+    use super::super::{BlendChainSpec, BlendOptions, Propagation, SectionCourses, definition};
     use super::*;
-    use crate::blend_tests::{edge_between, halved_rod};
+    use crate::blend_tests::{blend_sections, edge_between, halved_rod};
     use crate::boolean_tests::{ball, block, column_on, extruded, name_all};
     use crate::tests::segment;
     use crate::{BoolOp, OperationsWorld, ProfileLoop, ProfileSegment};
@@ -381,6 +595,53 @@ mod tests {
     fn refused(world: &World, edge: EdgeId, chord: EdgeChord) -> Option<BlendError> {
         let section = Arc::new(BlendSection::EdgeChord(chord));
         refusal(world, (edge, true), &section, [middle_of(world, edge)])
+    }
+
+    /// The chain of a chamfer of the lengths `lengths` along `edge` alone.
+    fn chain_of(world: &World, body: BodyId, edge: EdgeId, lengths: [f64; 2]) -> Vec<Chain> {
+        let spec = BlendChainSpec {
+            edges: vec![edge],
+            section: Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths))),
+            skip_unblendable: false,
+            courses: SectionCourses::default(),
+        };
+        let alone = (|_| false, Propagation::default().kink());
+        definition::chains_of_whole_edges(world, body, &[spec], alone).expect("a chain")
+    }
+
+    #[test]
+    fn a_chamfer_keeps_to_its_chords_where_it_ends_at_its_contact_points_or_before() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(HEIGHT, HEIGHT, HEIGHT));
+        name_all(&mut world);
+        let edge = edge_between(&world, body, Vec3::ZERO, Vec3::new(HEIGHT, 0.0, 0.0));
+        let sharp = world.clone();
+        let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([3.0, 2.0])));
+        let made = blend_sections(&mut world, body, &[(vec![edge], section)], BlendOptions::default())
+            .expect("a chamfer of a block");
+        let face = world.face(made.faces[0]);
+        let call = face.blend().and_then(BlendKind::call).expect("a chamfer").number;
+        let kept = |lengths: [f64; 2], call: u32| {
+            let chains = chain_of(&sharp, body, edge, lengths);
+            keep_to_their_chords((&world, &made.faces), (&sharp, &chains), (&sharp, &chains), call)
+        };
+        // Lengths that the chamfer has, or that would reach farther than it does.
+        for lengths in [[3.0, 2.0], [3.1, 2.0], [3.0, 2.1]] {
+            assert!(kept(lengths, call), "{lengths:?}");
+        }
+        // Lengths beyond whose contact points it goes on, on one side or the other.
+        for lengths in [[2.9, 2.0], [3.0, 1.9], [2.9, 2.1]] {
+            assert!(!kept(lengths, call), "{lengths:?}");
+        }
+        // The chamfer of another call is not asked, and off the given edges the lengths bind nothing.
+        assert!(kept([2.9, 2.0], call + 1));
+        let shorter = chain_of(&sharp, body, edge, [2.9, 2.0]);
+        assert!(keep_to_their_chords(
+            (&world, &made.faces),
+            (&sharp, &[]),
+            (&sharp, &shorter),
+            call
+        ));
     }
 
     fn is_plane(face: FaceRef<'_>) -> bool {

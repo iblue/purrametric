@@ -57,12 +57,13 @@ The equal chamfer keeps its offsets because they are its definition, and with th
 | A chosen Edge goes on tangentially in an Edge that cannot carry the chamfer, e.g. since the Faces become tangent at its far end, or since the chamfer would move away from it ([Where a chain ends](#where-a-chain-ends)) | The chain ends at the joint, [as for every blend](#how-the-chamfer-ends-there): a wall there that reaches both contact Curves ends it, and only where none does a flat end Face. Where neither can, it is refused with the reason of that Edge. |
 | A contact point goes on over a Face that rises beyond the rim, e.g. an older inner round, and the chord leaves the Body | Refused, `Blend.TooBig`: under a part of the chord there is nothing to take away. |
 | The chord leaves the Body only beyond the end of the Edge, before the contact points come to the Face that ends the chamfer | Refused, `Blend.CannotExtend`: along the Edge the lengths hold, but the band cannot go on as far as it has to. |
+| The chamfer fails on the Body as it is, and an older round built again after it takes the whole Face beside it ([An older round in the way](#an-older-round-in-the-way)) | Refused with the reason for which it failed on the Body as it is. |
 
 A limit is a proof about the size: a chamfer a little smaller is built, unless something else stops it.
 
-An example of the last row is a flat Face that runs out between its Edge and the hollow round at the foot of a wall, as beside a countersink that reaches a rib. Towards the end of the Edge the flat Face gets narrower than the length, and the point at the length lies on the round. Once it has come about to the bottom of the round, the chord from there to the other contact point bridges the hollow and runs outside the Body, for 1.5 and 0.6 beside a round of 0.5 by up to 0.065. No chamfer has these lengths there. Before, one was built whose contact points came ever closer to the Edge, down to 0.16 instead of 0.6 and 1.43 instead of 1.5.
+A chord leaves the Body for example beside a flat Face that runs out between its Edge and the hollow round at the foot of a wall, as beside a countersink that reaches a rib. Towards the end of the Edge the flat Face gets narrower than the length, and the point at the length lies on the round. Once it has come about to the bottom of the round, the chord from there to the other contact point bridges the hollow and runs outside the Body, for 1.5 and 0.6 beside a round of 0.5 by up to 0.065. No chamfer has these lengths there. Before, one was built whose contact points came ever closer to the Edge, down to 0.16 instead of 0.6 and 1.43 instead of 1.5.
 
-The last two rows are told apart on the ridge between two bores of radius 7 that cross at 30°. It opens towards the crossing, and with it the chord of a chamfer of 3 by 1.2 comes to lie flatter on the walls, until it leaves the Body 13.33 from the crossing. A hole around the crossing ends the ridge, and the contact points reach the wall of the hole up to 0.3 closer to the crossing than the Edge does.
+Whether it does so on the Edge or only beyond it is told apart on the ridge between two bores of radius 7 that cross at 30°. It opens towards the crossing, and with it the chord of a chamfer of 3 by 1.2 comes to lie flatter on the walls, until it leaves the Body 13.33 from the crossing. A hole around the crossing ends the ridge, and the contact points reach the wall of the hole up to 0.3 closer to the crossing than the Edge does.
 
 | Radius of the hole | The chord leaves the Body | |
 |---|---|---|
@@ -153,6 +154,20 @@ Where the contact point lies beyond the rim along the whole Edge, there is no su
 The second row is what the two lengths mean to whoever sets them: they are set on the two Faces of the Edge. Going on over any smooth skin would hold the distances from the Edge as well, but it can take away more than was asked: on a plate 0.5 thick with a small round at its lower rim, a chamfer of 1.0 down and 0.4 across would find its lower contact point on the underside, 0.87 inside the side, and cut the whole side off along a chord that leans the other way. In the third row there is no such choice: the chord on the two Faces of the Edge ends inside the Body under the round, and nothing could trim it. The rule holds at an inner Edge as well, with the material and the air exchanged.
 
 A chamfer that is built again after a change of the Body keeps its lengths on whatever Face its contact has moved to ([local-face-operations.md](local-face-operations.md)).
+
+### An older round in the way
+
+Where a blend fails on the Body as it is and an older round lies in its way, that round is taken out, the blend built on the sharp Edges under it, and the round built again on the result. This gives the Body of the opposite order. A chamfer measured from its Edge is then measured on the sharp Faces, and what the older round does to it decides:
+
+| The older round, built again | What happens |
+|---|---|
+| leaves a strip of the Face beside the chamfer | The chamfer ends at its contact point. |
+| cuts the chamfer off before its contact point | The chamfer keeps its chord, and the round trims it, as a Face beyond a smooth rim does. |
+| takes the whole Face beside the chamfer and does not reach its chord | The Face of the chamfer would go on beyond its contact point until it meets the round. That chamfer is longer than the one asked for, so it is not built: the reason for which it failed on the Body as it is stands. |
+
+This is asked along the Edges of the Body as it is. Where only the sharp Edge under the round goes on, no length is asked for.
+
+An example of the last row is [a slot that rises to the top of a block](../kernel/parts/bugs/chamfer-4-at-60-degrees-of-the-wall-of-a-slot-that-rises-to-the-top-above-a-round-r-4.test.toml), with a round of 4 at the foot of its wall. Towards the end of the upper Edge of the wall the round comes up to the top, and the wall beside the Edge has no height left. A chamfer of 4 on the top at 60° has its other contact point 6.93 down the wall. Before, it was built with up to 10.58, for the round took the wall away beside it.
 
 ### At the ends
 
