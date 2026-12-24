@@ -462,7 +462,7 @@ fn check_front(
             tol: draft.tol,
         })
         .collect();
-    match first_meeting(&spans, &joints, &|_, _, _| true) {
+    match first_meeting(&spans, &joints, draft.normal, &|_, _, _| true) {
         Some((i, j)) => Err(SweepError::DraftCrosses(active[i].0.edge, active[j].0.edge)),
         None => Ok(()),
     }
