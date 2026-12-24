@@ -919,6 +919,7 @@ fn flat_lane(lane: LaneRef<'_>, shift: Vec2) -> FlatLane {
         range: (edge.t0(), edge.t1()),
         backwards: lane.direction() == Direction::Against,
         join: None,
+        ring: edge.is_ring(),
     }
 }
 

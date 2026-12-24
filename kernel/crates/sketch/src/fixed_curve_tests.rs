@@ -896,3 +896,81 @@ fn a_fixed_curve_is_tangent_only_at_a_point_on_it_and_only_to_a_line_or_an_arc()
         Err(SketchError::WrongEntityKind(_))
     ));
 }
+
+/// A curve that ends where it starts, at (1, 2), with a corner there: a drop that opens to the right, around it
+/// counterclockwise.
+fn drop() -> Curve {
+    let at = |x: f64, y: f64| Vec3::new(1.0 + x, 2.0 + y, 0.0);
+    let points = vec![at(0.0, 0.0), at(6.0, -4.0), at(6.0, 4.0), at(0.0, 0.0)];
+    Curve::Nurbs(Arc::new(NurbsCurve::bezier(points).expect("a cubic")))
+}
+
+#[test]
+fn a_fixed_curve_that_ends_where_it_starts_is_an_open_curve_with_one_point_at_both_ends() {
+    let key = |name: u32| DerivedKey::new(Token::Projected, vec![Name::numbered(None, Token::Import, name)]);
+    let mut derived = Derived::default();
+    let corner = derived.point(key(1), drop().eval(0.0));
+    derived.entity(
+        key(2),
+        EntityGeometry::FixedCurve(FixedCurveEntity {
+            curve: Arc::new(drop()),
+            t0: 0.0,
+            t1: 1.0,
+            ends: Some([corner, corner]),
+            on_faces: None,
+        }),
+    );
+    let convert = SketchEdit::AddDerivation {
+        kind: DerivationKind::Convert,
+        sources: vec![Reference::restore(
+            EntityKind::Edge,
+            Name::numbered(None, Token::Import, 2),
+        )],
+        construction: false,
+        derived,
+    };
+    // A line that ends on it, whose end cuts it once more.
+    let edits = [
+        convert,
+        SketchEdit::AddPoint {
+            position: Vec3::new(5.5, 2.0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(9.0, 2.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(1, 0),
+                end: created(2, 0),
+            }),
+            construction: false,
+        },
+        condition(G::PointOnCurve {
+            point: created(1, 0),
+            curve: created(0, 1),
+        }),
+    ];
+    for (edits, segments) in [(&edits[..1], 1), (&edits[..], 2)] {
+        let (s, _) = empty().edit(edits).expect("solves");
+        let (id, _) = s
+            .entities()
+            .find(|(_, e)| matches!(e.geometry, EntityGeometry::FixedCurve(_)))
+            .expect("the drop");
+        let curve = s.entity_curve(id).expect("valid").expect("a curve");
+        assert!(!curve.closed && curve.start.is_some() && curve.start == curve.end);
+        // It bounds the area inside it, with its corner as a corner of the loop.
+        let regions = s.regions().expect("an arrangement");
+        let [region] = &regions[..] else {
+            panic!("one region: {}", regions.len())
+        };
+        let [outer] = &region.loops[..] else { panic!("one loop") };
+        assert_eq!((outer.segments.len(), outer.corners.len()), (segments, segments));
+        let at_corner = |p: &Vec3| p.coincides(Vec3::new(1.0, 2.0, 0.0), LINEAR_RESOLUTION);
+        assert_eq!(outer.corners.iter().filter(|p| at_corner(p)).count(), 1);
+        // The path along it closes at its corner.
+        let paths = s.paths(&[id]).expect("a path");
+        let [path] = &paths[..] else { panic!("one path") };
+        assert!(path.chain.is_closed());
+        assert_eq!(path.corners.len(), 1);
+    }
+}

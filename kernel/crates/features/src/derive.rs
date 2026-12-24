@@ -29,8 +29,9 @@
 //! straight edge or a line a line on the points of its ends, an edge on a circle that is not closed an arc on its
 //! centre, its ends and its middle (moved to fit its ends as in the plane). Every other curve (a closed circle, an
 //! ellipse, a NURBS curve, a curve on a surface) becomes a fixed curve of itself, with the points of its ends where it
-//! is not closed; a curve on a surface is fitted, within the accuracy of the fits, by a NURBS curve of the same
-//! parameter. Offset, Intersection and Silhouette are projections onto the plane, which a spatial sketch has not.
+//! is not closed (an edge with one vertex ends there on both sides, with a corner or without); a curve on a surface is
+//! fitted, within the accuracy of the fits, by a NURBS curve of the same parameter. Offset, Intersection and Silhouette
+//! are projections onto the plane, which a spatial sketch has not.
 //!
 //! **In a Surface Sketch** (Convert, Offset): what lies on the Faces of the sketch comes into its flat through its
 //! curve in the parameter plane of its Face, laid by the map of the Face onto the main turn
@@ -123,7 +124,8 @@ struct CurveSource {
     t1: f64,
     /// The tolerance of the decisions of the projection.
     tol: f64,
-    /// The points at the ends, by key and place in the world; empty for a closed curve.
+    /// The points at the ends, by key and place in the world, one point twice where the curve ends where it starts;
+    /// empty for a closed curve, which runs on over its start.
     ends: Option<[(DerivedKey, Vec3); 2]>,
     /// The key of the centre of the image of a circle or an arc.
     center: DerivedKey,
@@ -295,8 +297,7 @@ impl Yield<'_> {
     /// fixed curve either ([`Yield::local_curve`]).
     fn curve(&mut self, source: CurveSource) -> Result<(), ParameterError> {
         let Some(image) = source.image(self.frame) else {
-            let open = source.ends.clone().filter(|[a, b]| a.0 != b.0);
-            return self.fixed(&source, open.as_ref());
+            return self.fixed(&source);
         };
         let key = source.key.clone();
         match (image, &source.ends) {
@@ -433,18 +434,20 @@ impl Yield<'_> {
                     }),
                 );
             }
-            (_, open) => self.fixed(&source, open)?,
+            _ => self.fixed(&source)?,
         }
         Ok(())
     }
 
-    /// Adds the fixed curve of a source with the points of its ends where it is `open` (none where it is closed), and
-    /// with the Curve on the Faces of a Surface Sketch it was laid from, kept for it in its own parameter; the fixed
-    /// curves of its arcs where its image folds ([`Yield::arcs`]).
+    /// Adds the fixed curve of a source with the points of its ends (none where it is closed; one point twice where it
+    /// ends where it starts, as an Edge with one Vertex does, with a corner there or not), and with the Curve on the
+    /// Faces of a Surface Sketch it was laid from, kept for it in its own parameter; the fixed curves of its arcs where
+    /// its image folds ([`Yield::arcs`]).
     ///
     /// # Errors
     /// [`ParameterError::ProjectionUnsupported`] as for [`Yield::local_curve`] and [`Yield::arcs`].
-    fn fixed(&mut self, source: &CurveSource, open: Option<&[(DerivedKey, Vec3); 2]>) -> Result<(), ParameterError> {
+    fn fixed(&mut self, source: &CurveSource) -> Result<(), ParameterError> {
+        let open = source.ends.as_ref();
         let (curve, scale, shift) = match self.local_curve(source, open.is_none())? {
             LocalCurve::Whole(curve, scale, shift) => (curve, scale, shift),
             LocalCurve::Folded(curve) => return self.arcs(source, &curve, open),

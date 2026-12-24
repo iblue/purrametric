@@ -399,7 +399,7 @@ What takes an image as a whole (a path, a guide, Convert) refuses an entity that
 
 Offset works in the flat. On developable Faces it gives the offset along the Faces. On a strained chart the distance is the planar distance in that chart. Intersection and Silhouette require a plane (`PlanarOnly`).
 
-The offset follows chains of lines, arcs and fixed Curves. A closed fixed Curve with no endpoints forms its own chain. The signed area integral over the actual Curves determines the outside of a closed chain, even when its endpoints alone enclose no area. An open chain follows its first piece. Reversing a piece for travel exchanges its endpoint assignments where its own parameter runs backwards.
+The offset follows chains of lines, arcs and fixed Curves. A closed fixed Curve with no endpoints forms its own chain, and its offset closes as smoothly. So does a fixed Curve that ends at the Point it starts at, but with a corner at that Point, treated as in the table. The signed area integral over the actual Curves determines the outside of a closed chain, even when its endpoints alone enclose no area. An open chain follows its first piece. Reversing a piece for travel exchanges its endpoint assignments where its own parameter runs backwards.
 
 | At a corner | Result |
 |---|---|

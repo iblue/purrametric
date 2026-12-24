@@ -552,7 +552,9 @@ impl Derived {
             let start = out.point(key_of(k).in_role(Token::End), m.start);
             let end = out.point(key_of(j).in_role(Token::Start), m.end);
             let mut sources = key_of(k).sources.clone();
-            sources.extend(key_of(j).sources.iter().cloned());
+            if j != k {
+                sources.extend(key_of(j).sources.iter().cloned());
+            }
             let before = out.entities.iter().filter(|e| is_corner(e, &sources)).count();
             let rank = FIRST_NUMBER + u32::try_from(before).expect("a yield has fewer corners than u32 counts");
             out.entity(
@@ -1053,6 +1055,61 @@ mod tests {
                 assert!((f.curve.eval(FRAC_PI_2).length() - 2.0 - distance).abs() < pm_numerics::LINEAR_RESOLUTION);
             }
             assert_eq!(d.offset(-1.5, &[]), Err(SketchError::NotOffsettable(model(110))));
+        }
+    }
+
+    #[test]
+    fn a_fixed_curve_that_ends_where_it_starts_is_offset_around_its_corner() {
+        use pm_geometry::NurbsCurve;
+        // A drop with its corner at the origin, opening to the right, given in either direction.
+        let points = [(0.0, 0.0), (6.0, -4.0), (6.0, 4.0), (0.0, 0.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+        let drop = Curve::Nurbs(Arc::new(NurbsCurve::bezier(points.to_vec()).expect("a cubic")));
+        for (curve, t0, t1) in [(drop.clone(), 0.0, 1.0), (drop.reversed(), -1.0, 0.0)] {
+            let mut d = Derived::default();
+            let corner = d.point(key(1), Vec3::ZERO);
+            d.entity(
+                key(110),
+                G::FixedCurve(FixedCurveEntity {
+                    curve: Arc::new(curve),
+                    t0,
+                    t1,
+                    ends: Some([corner, corner]),
+                    on_faces: None,
+                }),
+            );
+            // Outward an arc about the corner closes it.
+            let offset = d.offset(0.5, &[]).expect("a closed chain");
+            let [moved, arc] = &offset.entities[..] else {
+                panic!("the curve and an arc: {}", offset.entities.len())
+            };
+            let (G::FixedCurve(f), G::Arc(arc)) = (&moved.geometry, &arc.geometry) else {
+                panic!("a fixed curve and an arc")
+            };
+            let ends = f.ends.expect("it is open");
+            assert!(ends[0] != ends[1]);
+            let mut meets = [arc.start, arc.end];
+            meets.sort();
+            let mut ends = ends;
+            ends.sort();
+            assert_eq!(meets, ends, "the arc runs from one end of the curve to the other");
+            assert!(near(offset.at(arc.center), Vec3::ZERO));
+            assert!(near(offset.at(arc.mid), Vec3::new(-0.5, 0.0, 0.0)));
+            // Inward the curve is cut where it crosses itself: it ends where it starts again.
+            let offset = d.offset(-0.5, &[]).expect("a closed chain");
+            let [moved] = &offset.entities[..] else {
+                panic!("one curve: {}", offset.entities.len())
+            };
+            let G::FixedCurve(f) = &moved.geometry else {
+                panic!("a fixed curve")
+            };
+            let [a, b] = f.ends.expect("it is open");
+            assert_eq!(a, b);
+            assert!(
+                offset.at(a).x > 0.5 && offset.at(a).y.abs() < 1e-6,
+                "{:?}",
+                offset.at(a)
+            );
+            assert_eq!(offset.points.len(), 1);
         }
     }
 

@@ -166,7 +166,8 @@ pub struct FixedCurveEntity<P> {
     pub t0: f64,
     /// The end of the range of its parameter.
     pub t1: f64,
-    /// The points at its start and its end; none if the curve is closed over the range.
+    /// The points at its start and its end, one point twice where it ends where it starts, with a corner there or
+    /// without; none if the curve is closed over the range.
     pub ends: Option<[P; 2]>,
     /// The Curve on the Faces of a Surface Sketch the curve was converted from, its image there; none for a curve that
     /// lies in a plane or in space, or that no Curve on the Faces gives.
@@ -1186,11 +1187,11 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
     pub fn is_degenerate(&self) -> bool {
         let repeats = |p: &[&P]| (0..p.len()).any(|i| (i + 1..p.len()).any(|j| p[i] == p[j]));
         match self {
-            EntityGeometry::Point(_) | EntityGeometry::FixedPlane(_) => false,
+            // The points at the ends of a fixed curve do not define it: it may end where it starts.
+            EntityGeometry::Point(_) | EntityGeometry::FixedPlane(_) | EntityGeometry::FixedCurve(_) => false,
             EntityGeometry::Circle(c) => !beyond_resolution(c.radius),
             EntityGeometry::Line(l) => l.start == l.end,
             EntityGeometry::Text(t) => t.origin == t.top,
-            EntityGeometry::FixedCurve(f) => f.ends.as_ref().is_some_and(|[a, b]| a == b),
             EntityGeometry::Arc(a) => repeats(&[&a.center, &a.start, &a.mid, &a.end]),
             EntityGeometry::Ellipse(e) => repeats(&[&e.center, &e.major, &e.minor]),
             EntityGeometry::EllipticalArc(e) => {

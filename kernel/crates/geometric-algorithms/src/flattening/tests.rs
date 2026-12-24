@@ -17,6 +17,15 @@ pub(super) fn lane(from: Vec2, direction: Vec2, length: f64, backwards: bool, jo
         range: (0.0, length),
         backwards,
         join,
+        ring: false,
+    }
+}
+
+/// The lane of a ring, an edge without vertices: from `from` along `direction` over a period of 2π, alone in its loop.
+pub(super) fn around(from: Vec2, direction: Vec2, backwards: bool) -> FlatLane {
+    FlatLane {
+        ring: true,
+        ..lane(from, direction, TAU, backwards, None)
     }
 }
 
@@ -27,6 +36,7 @@ pub(super) fn segment(a: Vec2, b: Vec2, join: Option<usize>) -> FlatLane {
         range: (0.0, 1.0),
         backwards: false,
         join,
+        ring: false,
     }
 }
 
@@ -89,8 +99,8 @@ pub(super) fn band(surface: Surface, height: f64) -> FlatPatch {
         surface,
         against: false,
         loops: vec![
-            vec![lane(Vec2::ZERO, Vec2::X, TAU, false, None)],
-            vec![lane(Vec2::new(0.0, height), Vec2::X, TAU, true, None)],
+            vec![around(Vec2::ZERO, Vec2::X, false)],
+            vec![around(Vec2::new(0.0, height), Vec2::X, true)],
         ],
         winds: Some(0),
     }
@@ -200,6 +210,7 @@ fn a_plate_around_a_drilled_hole_lies_flat_in_one_piece() {
         range: (0.0, TAU),
         backwards: true,
         join: None,
+        ring: true,
     }]);
     let flat = Flattening::new(
         vec![plate],
@@ -878,6 +889,7 @@ fn curled() -> (Vec<FlatPatch>, FlatOrigin) {
         range: (0.0, 1.0),
         backwards: true,
         join: None,
+        ring: false,
     };
     let patches = vec![patch(
         ground(),
@@ -1253,8 +1265,8 @@ pub(super) fn torus_band(width: f64) -> FlatPatch {
         surface: Surface::Torus(pm_geometry::Torus::new(frame, 5.0, 1.0)),
         against: false,
         loops: vec![
-            vec![lane(Vec2::new(width, 0.0), Vec2::Y, TAU, false, None)],
-            vec![lane(Vec2::ZERO, Vec2::Y, TAU, true, None)],
+            vec![around(Vec2::new(width, 0.0), Vec2::Y, false)],
+            vec![around(Vec2::ZERO, Vec2::Y, true)],
         ],
         winds: Some(1),
     }
@@ -1888,7 +1900,7 @@ fn the_images_of_the_lanes_and_the_box_lie_on_the_main_turn_whichever_period_the
     // The same band, its upper ring given one and two periods on.
     let shifted = |periods: f64| {
         let mut patch = band(cylinder(2.0), 3.0);
-        patch.loops[1][0] = lane(Vec2::new(periods * TAU, 3.0), Vec2::X, TAU, true, None);
+        patch.loops[1][0] = around(Vec2::new(periods * TAU, 3.0), Vec2::X, true);
         Flattening::new(
             vec![patch],
             Vec::new(),
@@ -2285,6 +2297,7 @@ fn fitted(surface: &Surface, point: impl Fn(f64) -> Vec3, length: f64, near: Vec
         range: (0.0, length),
         backwards: false,
         join: None,
+        ring: false,
     }
 }
 
@@ -2324,7 +2337,7 @@ fn cap_about_its_pole(angle: f64) -> (Result<Flattening, FlatteningError>, Vec2)
     let cap = FlatPatch {
         surface: sphere(Vec3::Z, Vec3::X),
         against: false,
-        loops: vec![vec![lane(Vec2::new(0.0, FRAC_PI_2 - angle), Vec2::X, TAU, false, None)]],
+        loops: vec![vec![around(Vec2::new(0.0, FRAC_PI_2 - angle), Vec2::X, false)]],
         winds: Some(0),
     };
     let middle = Vec2::new(1.0, FRAC_PI_2 - angle / 2.0);
@@ -2459,7 +2472,7 @@ fn nurbs_dome() -> FlatPatch {
     FlatPatch {
         surface,
         against: false,
-        loops: vec![vec![lane(Vec2::new(0.0, CAP_ANGLE), Vec2::X, TAU, true, None)]],
+        loops: vec![vec![around(Vec2::new(0.0, CAP_ANGLE), Vec2::X, true)]],
         winds: Some(0),
     }
 }
@@ -2552,7 +2565,7 @@ fn a_hemisphere_below_its_equator_lies_flat_as_the_one_above_mirrored() {
     let hemisphere = |below: bool| FlatPatch {
         surface: surface.clone(),
         against: false,
-        loops: vec![vec![lane(Vec2::ZERO, Vec2::X, TAU, below, None)]],
+        loops: vec![vec![around(Vec2::ZERO, Vec2::X, below)]],
         winds: Some(0),
     };
     let flats = [false, true].map(|below| {
@@ -2875,8 +2888,8 @@ pub(super) fn sphere_band(lo: f64, hi: f64) -> FlatPatch {
         surface: sphere(Vec3::Z, Vec3::X),
         against: false,
         loops: vec![
-            vec![lane(Vec2::new(0.0, lo), Vec2::X, TAU, false, None)],
-            vec![lane(Vec2::new(0.0, hi), Vec2::X, TAU, true, None)],
+            vec![around(Vec2::new(0.0, lo), Vec2::X, false)],
+            vec![around(Vec2::new(0.0, hi), Vec2::X, true)],
         ],
         winds: Some(0),
     }
@@ -2974,6 +2987,7 @@ fn a_curved_patch_joined_to_developable_ones_is_refused_at_every_such_join() {
                 range: (0.0, FRAC_PI_2),
                 backwards: false,
                 join: Some(0),
+                ring: false,
             },
             segment(Vec2::new(0.0, rho), Vec2::ZERO, None),
         ],

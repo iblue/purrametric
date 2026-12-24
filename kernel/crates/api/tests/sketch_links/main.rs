@@ -37,6 +37,7 @@ mod scene;
 mod shape;
 mod smooth;
 mod space;
+mod strained;
 mod tool;
 mod tree;
 mod turns;

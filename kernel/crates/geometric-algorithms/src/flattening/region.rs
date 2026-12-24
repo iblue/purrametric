@@ -661,7 +661,7 @@ fn crossings(polyline: &[Vec2], q: Vec2, turned: bool) -> i32 {
 mod tests {
     use std::f64::consts::TAU;
 
-    use super::super::tests::{cylinder, ground, lane, patch, segment, torus_band};
+    use super::super::tests::{around, cylinder, ground, patch, segment, torus_band};
     use super::*;
 
     /// The lanes from each of `points` to the next.
@@ -710,7 +710,7 @@ mod tests {
                     },
                     against: false,
                     loops: vec![
-                        vec![lane(Vec2::ZERO, turned(Vec2::X), TAU, false, None)],
+                        vec![around(Vec2::ZERO, turned(Vec2::X), false)],
                         chain(&notched.map(turned)),
                     ],
                     winds: Some(usize::from(along_v)),

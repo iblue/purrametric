@@ -65,7 +65,7 @@ A face or an edge whose curves turn back in the image converts into the curves t
 |---|---|
 | within the tolerance of a point | the point |
 | within the tolerance of a line | one segment, from the smallest to the largest place the edge reaches along the line |
-| without a fold | one fixed curve of the exact image |
+| without a fold | one fixed curve of the exact image; without points where the edge is a ring, whose curve runs on over its start; with its vertex as the point at both ends where the edge starts and ends at one vertex, at which it may have a corner |
 | folds, the arcs between them cover one another | one fixed curve of the arc |
 | folds, an arc covers no other (a cusp) | one fixed curve per arc, the arcs meeting at the point of the fold, ranked along the edge |
 | the fit of an arc fails | none (`ProjectionUnsupported`) |

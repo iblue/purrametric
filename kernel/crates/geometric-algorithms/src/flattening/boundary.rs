@@ -40,10 +40,10 @@ impl FlatImage {
     /// parameters of the curve put it: the exact image where the development has one
     /// ([`pm_geometry::Development::image`]) and the mirror and the placement keep its kind
     /// ([`PCurve::affine_image`]), otherwise the cubic B-spline fitted to Φ along the curve. Where the curve `closes`
-    /// on the surface (a lane alone in its loop) and its image ends where it starts (within [`CUT_TOLERANCE`], as two
-    /// cuts of a curve are one: a ring around a pole of the surface, which the flat goes around by a whole turn), the
-    /// image is a closed curve, fitted periodic over the range: its pieces may run past the end of the range around
-    /// through its start, as those of a closed curve of a sketch do.
+    /// on the surface (a lane whose edge has no vertex) and its image ends where it starts (within [`CUT_TOLERANCE`],
+    /// as two cuts of a curve are one: a ring around a pole of the surface, which the flat goes around by a whole
+    /// turn), the image is a closed curve, fitted periodic over the range: its pieces may run past the end of the range
+    /// around through its start, as those of a closed curve of a sketch do.
     ///
     /// # Errors
     /// [`FlatteningError::NotComputed`] naming the patch where the fit fails.
@@ -238,13 +238,7 @@ impl FlatCurve {
     ) -> Result<FlatCurve, FlatteningError> {
         let (f, l, i) = lane;
         let source = &patches[f].loops[l][i];
-        let image = FlatImage::of(
-            &maps[f],
-            f,
-            &source.pcurve,
-            source.range,
-            patches[f].loops[l].len() == 1,
-        )?;
+        let image = FlatImage::of(&maps[f], f, &source.pcurve, source.range, source.ring)?;
         Ok(FlatCurve {
             lane,
             range: source.range,

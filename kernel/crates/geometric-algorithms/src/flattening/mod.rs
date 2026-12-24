@@ -115,6 +115,9 @@ pub struct FlatLane {
     pub backwards: bool,
     /// The join the lane belongs to, none for a lane on the boundary of the flat.
     pub join: Option<usize>,
+    /// True if its edge has no vertex: the lane is alone in its loop, and its curve on the surface runs on smoothly
+    /// over its start. A lane alone in its loop whose edge has a vertex may have a corner there.
+    pub ring: bool,
 }
 
 /// A patch: a surface over the region its loops bound.
@@ -1703,6 +1706,7 @@ impl Flattening {
     ///     range: (0.0, 1.0),
     ///     backwards: false,
     ///     join: None,
+    ///     ring: false,
     /// };
     /// let square = FlatPatch {
     ///     surface: Surface::Plane(Plane::new(Frame::WORLD)),
