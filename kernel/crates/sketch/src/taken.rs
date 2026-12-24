@@ -53,7 +53,7 @@ use crate::error::SketchError;
 use crate::id::{DerivationId, EntityId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
 use crate::solve::{Diagnosis, solve};
-use crate::tracking::{Image, Place, Tracked, tracked};
+use crate::tracking::{Image, Place, Tracked, nearest, tracked};
 
 /// A source of a derivation of the sketch some object of it is named after alone, as [`Sketch::sources_in_use`] gives
 /// it.
@@ -212,7 +212,9 @@ impl Sketch {
     /// what the derivation yielded from it alone before, else its image, which is there for a first offset too, else
     /// what is there from an object the source is now or is a piece of. A source several things are yielded from or
     /// the sketch has several things of, one the sketch knows nothing of, and one whose copy there would lie beyond the
-    /// reach stay on the main turn.
+    /// reach stay on the main turn. Where one object is several now, the sketch knows the one it goes on in alone: the
+    /// one called as it was, else the one whose copy lies nearest to it. That one alone has its name afterwards
+    /// ([`Sketch::refreshed`]), and the turns are the same from the sketch with the names of before and of after.
     ///
     /// # Parameters
     /// - `derivation`: the derivation that yields; none for one the sketch has not yet.
@@ -246,24 +248,41 @@ impl Sketch {
             let of = self.derivation(d);
             of.kind.shares() && !of.held
         });
+        let relation = |had: &Name, now: &Name| had.relate(now, locator).relation;
+        let yielded = yielded_alone(derived);
+        let turn_of = |now: &Alone, had: &Alone| turns.turn_nearest(now.middle, was.coordinate(had.middle));
+        let is_what_it_goes_on_in = |now: &Alone, had: &Alone| {
+            let is_it =
+                |other: &&Alone| other.role == had.role && relation(&had.source, &other.source) == Relation::Same;
+            let several: Vec<&Alone> = yielded.iter().filter(is_it).collect();
+            let copy = |other: &&Alone| point_place(turns.power(turn_of(other, had)).apply(other.middle));
+            let copies: Vec<Place> = several.iter().map(copy).collect();
+            let is_called_so = |other: &Alone| other.role == had.role && other.source == had.source;
+            !yielded.iter().any(is_called_so)
+                && several[nearest(&point_place(had.middle), copies.iter())].source == now.source
+        };
         let mut turned: Vec<(Name, i32)> = Vec::new();
-        for (role, source, middle) in yielded_alone(derived) {
-            let it = |r: Token, name: &Name| r == role && *name == source;
-            let it_or_whole = |r: Token, name: &Name| {
-                r == role
-                    && matches!(
-                        name.relate(&source, locator).relation,
-                        Relation::Same | Relation::Inside | Relation::Overlaps
-                    )
+        for now in &yielded {
+            let is_it = |had: &Alone| had.role == now.role && had.source == now.source;
+            let is_it_or_its_whole = |had: &Alone| {
+                had.role == now.role
+                    && match relation(&had.source, &now.source) {
+                        Relation::Same => is_what_it_goes_on_in(now, had),
+                        Relation::Inside | Relation::Overlaps => true,
+                        Relation::Contains | Relation::Unclear | Relation::Disjoint => false,
+                    }
             };
-            let lay = only(&own, it)
-                .or_else(|| only(&images, it))
-                .or_else(|| only(&own, it_or_whole))
-                .or_else(|| only(&images, it_or_whole));
-            let Some(lay) = lay else { continue };
-            let turn = turns.turn_nearest(middle, was.coordinate(lay));
-            if turn != 0 && turns.copy_reaches(middle, turn) && turned.iter().all(|(name, _)| *name != source) {
-                turned.push((source, turn));
+            let had = only(&own, is_it)
+                .or_else(|| only(&images, is_it))
+                .or_else(|| only(&own, is_it_or_its_whole))
+                .or_else(|| only(&images, is_it_or_its_whole));
+            let Some(had) = had else { continue };
+            let turn = turn_of(now, had);
+            if turn != 0
+                && turns.copy_reaches(now.middle, turn)
+                && turned.iter().all(|(source, _)| *source != now.source)
+            {
+                turned.push((now.source.clone(), turn));
             }
         }
         turned
@@ -272,7 +291,7 @@ impl Sketch {
     /// The entities of the derivations `of` takes that are named after one source alone, and the points that are the
     /// image of one, with their role, that source and the point in their middle; of several in one role from one source
     /// none.
-    fn taken_alone(&self, of: impl Fn(DerivationId) -> bool) -> Vec<(Token, Name, Vec2)> {
+    fn taken_alone(&self, of: impl Fn(DerivationId) -> bool) -> Vec<Alone> {
         let entities = self
             .entities()
             .filter(|(_, entity)| entity.derivations.iter().any(|&d| of(d)))
@@ -287,7 +306,7 @@ impl Sketch {
         let named = entities.chain(points).filter_map(|(name, place)| {
             let TakenName { role, sources, .. } = TakenName::of(name)?;
             let [source] = <[Name; 1]>::try_from(sources).ok()?;
-            Some((role, source, place.0[1].xy()))
+            Some(Alone::at(role, source, &place))
         });
         alone(named)
     }
@@ -673,11 +692,30 @@ fn rank_of(name: &Name) -> u32 {
     name.links().last().map_or(NO_RANK, |link| link.key().rank)
 }
 
+/// The one object in its role that a sketch has, or a derivation yields, from one source alone.
+#[derive(Clone, Debug)]
+struct Alone {
+    role: Token,
+    source: Name,
+    /// The point in its middle.
+    middle: Vec2,
+}
+
+impl Alone {
+    fn at(role: Token, source: Name, place: &Place) -> Alone {
+        Alone {
+            role,
+            source,
+            middle: place.0[1].xy(),
+        }
+    }
+}
+
 /// The entities of a yield that are named after one source alone, and the points that are the image of one, with their
 /// role, that source and the point in their middle; of several in one role from one source none. A point on a curve in
 /// another role, e.g. its centre, says nothing of where the curve lies: that of a ring on a cone is the point the flat
 /// turns about.
-fn yielded_alone(derived: &Derived) -> Vec<(Token, Name, Vec2)> {
+fn yielded_alone(derived: &Derived) -> Vec<Alone> {
     let entities = derived
         .entities
         .iter()
@@ -690,27 +728,32 @@ fn yielded_alone(derived: &Derived) -> Vec<(Token, Name, Vec2)> {
     let named = entities
         .chain(points)
         .filter_map(|(key, place)| match &key.sources[..] {
-            [source] => Some((key.role, source.clone(), place.0[1].xy())),
+            [source] => Some(Alone::at(key.role, source.clone(), &place)),
             _ => None,
         });
     alone(named)
 }
 
 /// `named` without those that share their role and their source with another one.
-fn alone(named: impl Iterator<Item = (Token, Name, Vec2)>) -> Vec<(Token, Name, Vec2)> {
-    let named: Vec<(Token, Name, Vec2)> = named.collect();
-    let is_alone = |(role, source, _): &&(Token, Name, Vec2)| {
-        let same = |(r, s, _): &&(Token, Name, Vec2)| r == role && s == source;
+fn alone(named: impl Iterator<Item = Alone>) -> Vec<Alone> {
+    let named: Vec<Alone> = named.collect();
+    let is_alone = |one: &&Alone| {
+        let same = |other: &&Alone| other.role == one.role && other.source == one.source;
         named.iter().filter(same).count() == 1
     };
     named.iter().filter(is_alone).cloned().collect()
 }
 
-/// The place of the one object of `had` whose role and source are `asked` for; none where it is none or several.
-fn only(had: &[(Token, Name, Vec2)], asked: impl Fn(Token, &Name) -> bool) -> Option<Vec2> {
-    let mut found = had.iter().filter(|(role, source, _)| asked(*role, source));
-    let (_, _, at) = found.next()?;
-    found.next().is_none().then_some(*at)
+/// The one object of `had` that is `asked` for; none where it is none or several.
+fn only(had: &[Alone], asked: impl Fn(&Alone) -> bool) -> Option<&Alone> {
+    let mut found = had.iter().filter(|one| asked(one));
+    let one = found.next()?;
+    found.next().is_none().then_some(one)
+}
+
+/// The place of the point `at` of the plane.
+fn point_place(at: Vec2) -> Place {
+    Place([at.with_z(0.0); 3])
 }
 
 /// Where a geometry lies whose points lie where `at` says.

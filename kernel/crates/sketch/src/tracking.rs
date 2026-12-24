@@ -60,9 +60,7 @@ impl Place {
 
     /// The box around it.
     fn bounds(&self) -> Box3 {
-        self.0
-            .iter()
-            .fold(Box3::empty(), |bounds, &p| bounds.union(&Box3::new(p, p)))
+        Box3::from_points(self.0)
     }
 
     /// Whether both are the same place, each of the three within `tol`, whichever way the curve runs.
@@ -187,7 +185,7 @@ pub(crate) fn tracked(
                 let others: Vec<usize> = doubles.chain(wholes).collect();
                 match others.is_empty() {
                     true => Tracked::Gone,
-                    false => Tracked::With(others[nearest(image, &others, now)]),
+                    false => Tracked::With(others[nearest(&image.place, others.iter().map(|&j| &now[j].place))]),
                 }
             }
         })
@@ -235,10 +233,9 @@ fn by_place(
     clear
 }
 
-/// The place in `among`, positions of objects of `now`, at least one, of the object nearest to `image`; the first of
-/// those equally far.
-fn nearest(image: &Image, among: &[usize], now: &[Image]) -> usize {
-    let apart: Vec<f64> = among.iter().map(|&j| image.place.apart(&now[j].place)).collect();
+/// Which of the places `among`, at least one, is the nearest to `place`; the first of those equally far.
+pub(crate) fn nearest<'a>(place: &Place, among: impl Iterator<Item = &'a Place>) -> usize {
+    let apart: Vec<f64> = among.map(|other| place.apart(other)).collect();
     let largest = largest_exact(
         apart.iter().copied(),
         0.0,

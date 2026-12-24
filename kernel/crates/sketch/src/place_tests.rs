@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, Circle, Curve, CurveEval, Frame, PlaneMetric};
-use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{Motion2, Vec2, Vec3};
+use pm_naming::{EntityKind, Evidence, Key, Link, LinkKind, Name, Reference, Relation, SplitGroup, Token};
+use pm_numerics::{Box3, Motion2, Vec2, Vec3};
 
 use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
 use crate::derivation::{DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint, OffsetSides};
@@ -566,4 +566,59 @@ fn what_a_sketch_has_taken_lies_on_the_turn_nearest_to_where_the_sketch_has_it()
     let turned = |of| both.turned_sources(of, &projected_upright(&edge, 19.0), &narrower, &Nowhere);
     assert_eq!(turned(Some(id)), vec![(edge.clone(), -1)]);
     assert_eq!(turned(None), vec![]);
+}
+
+/// The edges of the model that Extrude 2 left with one name where each number of `boxes` begins a box of size 1 along
+/// x, told from each other by their boxes.
+fn alike(boxes: &[f64]) -> Vec<Name> {
+    let at = |x: f64| Box3::new(Vec3::new(x, 0.0, 0.0), Vec3::new(x + 1.0, 1.0, 1.0));
+    let nothing = vec![Evidence::Around(Vec::new()); boxes.len()];
+    let group = Arc::new(SplitGroup::ranked(nothing, boxes.iter().map(|&x| at(x)).collect()));
+    let cut = Name::numbered(None, Token::Extrude, 2);
+    let link = |key: &Key| Link::new(LinkKind::Twin, cut.clone(), key.clone(), Some(group.clone()));
+    group
+        .keys()
+        .iter()
+        .map(|key| Name::linked(model(7), link(key)))
+        .collect()
+}
+
+/// What a derivation yields of two lines upright at places along x, each named after its source.
+fn two_upright(sources: [(&Name, f64); 2]) -> Derived {
+    let [mut both, second] = sources.map(|(source, x)| projected_upright(source, x));
+    let by = both.points.len();
+    let ends = second.points.iter().enumerate();
+    both.points.extend(ends.map(|(k, p)| DerivedPoint {
+        key: DerivedKey::new(p.key.role, vec![model(20 + k as u32)]),
+        ..p.clone()
+    }));
+    both.entities.extend(second.entities.iter().map(|e| DerivedEntity {
+        geometry: e.geometry.map(|&p| p + by),
+        ..e.clone()
+    }));
+    both
+}
+
+#[test]
+fn of_what_was_one_edge_only_that_it_goes_on_in_lies_on_its_turn_and_does_so_when_the_sketch_is_opened_again() {
+    let was = alike(&[0.0, 50.0]);
+    let (sketch, _) = on(Mantle::of(40.0 / PI), &[]);
+    let (sketch, _) = sketch
+        .edit(&[taking(projected_upright(&was[0], 39.0))])
+        .expect("solves");
+    let turns = Turns::Beside(Motion2::translation(Vec2::new(80.0, 0.0)));
+    // The first of the two is two now, both beyond the end of the main turn: by its name it goes on in the one, by
+    // their names both are what it was.
+    let now = alike(&[0.0, 2.0, 50.0]);
+    let is_it = |now: &Name| was[0].relate(now, &Nowhere).relation == Relation::Same;
+    assert!(is_it(&now[0]) && is_it(&now[1]));
+    let laid = |x: f64| two_upright([(&now[0], x), (&now[1], -37.0)]);
+    let turned = |sketch: &Sketch| sketch.turned_sources(None, &laid(-39.0), &turns, &Nowhere);
+    assert_eq!(turned(&sketch), vec![(now[0].clone(), 1)]);
+    let none = Derived::in_space(SketchSpace::Planar);
+    let solved = sketch.with_derived(&[none, laid(41.0)], &Nowhere).expect("solves");
+    let stored = sketch.refreshed(&solved, |had, now| {
+        had.relate(now, &Nowhere).relation == Relation::Same && had.has_links_of(now)
+    });
+    assert_eq!(turned(&stored.expect("other evidence")), turned(&sketch));
 }
