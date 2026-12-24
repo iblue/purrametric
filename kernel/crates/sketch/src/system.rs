@@ -46,7 +46,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use pm_numerics::{LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, larger_exact, smaller_exact};
+use pm_numerics::{
+    LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, larger_exact, part_bounds, smaller_exact,
+};
 
 use pm_geometric_algorithms::CurveFoot;
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
@@ -297,6 +299,10 @@ const PLANAR_ROWS: usize = 2;
 
 /// The orders of a jet: the place itself and its first three derivatives, which G3 takes.
 const JET_ORDERS: usize = 4;
+
+/// The chords of equal steps of the parameter whose length stands for that of a fixed curve where it scales a row
+/// ([`Builder::scale_of`]): enough that an S and a loop are not cut short by more than a few percent.
+const SCALE_CHORDS: usize = 16;
 
 /// A curve at one place as continuity there and a point held there take it: its first three derivatives by a parameter
 /// that runs from that place to the side its curve comes from (into the curve at an end, see [`Builder::sides`] inside
@@ -1913,7 +1919,7 @@ impl Builder<'_> {
 
     /// Continuity of `order` (1 for tangency, 2 or 3) at the common point. With a spline by control points every order
     /// from 1 on by the rows of [`Equation::EndContinuity`] from the jets there ([`Builder::jets_at`]), scaled by the
-    /// length of the shorter curve where signs are taken from (at least the linear resolution). Otherwise two lines
+    /// length of the shorter curve ([`Builder::scale_of`], at least the linear resolution). Otherwise two lines
     /// continue straight, two arcs share their centre, in space also their plane (the tangent of the one in the plane
     /// of the other); for them G3 is G2, because their curvature is constant.
     fn continuous(&mut self, owner: ConstraintId, a: EntityId, b: EntityId, order: usize) {
@@ -1924,8 +1930,8 @@ impl Builder<'_> {
             self.jets.extend([ja, jb]);
             let (ja, jb) = (self.jets.len() - 2, self.jets.len() - 1);
             let length = smaller_exact(
-                self.curve_length(a),
-                self.curve_length(b),
+                self.scale_of(a),
+                self.scale_of(b),
                 "lengths of the state the system is built from, the scale of rows: at a tie either",
             );
             let length = larger_exact(
@@ -2114,15 +2120,29 @@ impl Builder<'_> {
         }
     }
 
-    /// The length of the curve of `e` in the sketch the system is built from; where its points give none there, as the
-    /// model moved some of them, that before the change; 0 where it has none in both.
-    fn curve_length(&self, e: EntityId) -> f64 {
-        let length_in = |sketch: &Sketch| {
-            sketch.try_entity(e)?;
-            let curve = sketch.entity_curve(e).ok().flatten()?;
-            curve.curve.length(curve.t0, curve.t1).ok()
+    /// The length that scales a row of the curve of `e`: of the chain of the points that give the curve, from its start
+    /// to its end (over the middle of an arc, the apex of a conic, the control points of a spline), in the sketch the
+    /// system is built from; of a fixed curve that of [`SCALE_CHORDS`] chords. It is of the order of the length of the
+    /// curve, and there also where the points give no curve or one whose length no integral reaches: a spline that turns
+    /// back in a cusp, a conic whose apex the model moved onto its chord. 0 only where all the points lie on each other.
+    ///
+    /// # Preconditions
+    /// `e` is a line, an arc, a conic, a fixed curve or a spline by control points, as the kinds of a constraint are
+    /// checked.
+    ///
+    /// # Cost
+    /// O(points of the curve), an allocation for them; for a fixed curve [`SCALE_CHORDS`] + 1 evaluations.
+    fn scale_of(&self, e: EntityId) -> f64 {
+        let at = |p: &SketchPointId| self.sketch.point(*p).position;
+        let chain: Vec<Vec3> = match self.geometry(e) {
+            EntityGeometry::Line(l) => [l.start, l.end].iter().map(at).collect(),
+            EntityGeometry::Arc(a) => [a.start, a.mid, a.end].iter().map(at).collect(),
+            EntityGeometry::Conic(c) => [c.start, c.apex, c.end].iter().map(at).collect(),
+            EntityGeometry::ControlPointSpline(s) => s.points.iter().map(at).collect(),
+            EntityGeometry::FixedCurve(f) => part_bounds(f.t0, f.t1, SCALE_CHORDS).map(|t| f.curve.eval(t)).collect(),
+            _ => unreachable!("continuity takes lines, arcs, conics, fixed curves and splines by control points"),
         };
-        length_in(self.sketch).or_else(|| length_in(self.before)).unwrap_or(0.0)
+        chain.windows(2).map(|w| w[0].dist(w[1])).sum()
     }
 
     /// The straight direction of `e` in a condition at the point `common`: of a line its own; of a conic the leg from

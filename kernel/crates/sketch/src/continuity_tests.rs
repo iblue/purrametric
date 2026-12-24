@@ -956,3 +956,53 @@ fn a_bridge_to_an_end_of_a_line_is_held_there_where_its_other_end_lies_on_the_li
         assert_eq!(bridged.common_point(line, spline), Some(joint));
     }
 }
+
+#[test]
+fn a_spline_that_turns_back_in_a_cusp_is_as_tangent_as_any_other() {
+    // The control points lie on one line or nearly so and fold back, so the spline turns back at two places: it is no
+    // curve there, or one whose length no integral reaches.
+    for off in [0.0, 1e-4, 1e-2] {
+        for order in [1, 2, 3] {
+            let mut s = empty();
+            let along = |x: f64, y: f64| Vec3::new(0.98 * x - 0.17 * y, 0.17 * x + 0.98 * y, 0.0);
+            let points = [(0.0, 0.0), (26.0, off), (-103.0, -off), (-78.0, 0.0), (-40.0, 0.0)];
+            let points: Vec<_> = points.map(|(x, y)| point(&mut s, along(x, y), false)).to_vec();
+            let joint = points[0];
+            let start = point(&mut s, along(-60.0, 0.4), false);
+            let spline = entity(
+                &mut s,
+                EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+                    points,
+                    degree: 4,
+                    closed: false,
+                    knots: None,
+                }),
+            );
+            let line = entity(&mut s, EntityGeometry::Line(LineEntity { start, end: joint }));
+            let (curve_a, curve_b) = (spline, line);
+            constrain(
+                &mut s,
+                Constraint::Geometric(match order {
+                    1 => G::Tangent { curve_a, curve_b },
+                    2 => G::CurvatureContinuous { curve_a, curve_b },
+                    _ => G::G3 { curve_a, curve_b },
+                }),
+            );
+            let (s, _) = s.edit(&[]).unwrap_or_else(|e| panic!("{off}, {order}: {e:?}"));
+            // A spline agrees with a line to an order where as many of its points after the first lie on it.
+            let at = |p: SketchPointId| s.point(p).position;
+            let line = (at(joint) - at(start)).normalized().expect("a line");
+            let EntityGeometry::ControlPointSpline(spline) = &s.entity(spline).geometry else {
+                unreachable!("the spline")
+            };
+            for &p in &spline.points[1..=order] {
+                let beside = (at(p) - at(joint)).cross(line).length();
+                assert!(
+                    beside < 1e-6,
+                    "{off}, {order}: {:?} lies {beside} beside the line",
+                    at(p)
+                );
+            }
+        }
+    }
+}
