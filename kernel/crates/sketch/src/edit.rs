@@ -983,7 +983,9 @@ impl Sketch {
             SketchEdit::Extend { entity: e, end, target } => {
                 let (e, end, target) = (entity(self, e)?, point(self, end)?, entity(self, target)?);
                 self.refuse_spatial(Some(e))?;
-                let e = self.own_entity(e)?;
+                let own = self.own_entity(e)?;
+                // An entity of an instance that is its own target is that of the user in its place there as well.
+                let (e, target) = (own, if target == e { own } else { target });
                 self.refuse_derived(e)?;
                 let end = if self.point(end).instance.is_some() && self.entity(e).geometry.ends_at(&end) {
                     self.detach_end(e, end)

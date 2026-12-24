@@ -12,7 +12,7 @@ use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, Vec2, Vec3,
 use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
-use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
+use crate::entity::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, PatternId, SketchPointId};
 use crate::pattern::{
@@ -1096,6 +1096,72 @@ fn extending_an_instance_moves_its_end_alone_and_extending_a_seed_every_end() {
         .line()
         .end;
     assert!((at(&every, second).x - 18.5).abs() < SOLVED);
+}
+
+#[test]
+fn an_instance_is_no_target_of_its_own_extension() {
+    let mut s = empty();
+    let (seed, _) = slanted(&mut s);
+    let (after, _) = repeated(&s, &[seed], row(10.0, 3));
+    let second = after.entity(instance(&after, seed, (2, 1)).expect("the second"));
+    let end = after.point(second.geometry.line().end).name.clone();
+    let refused = after.extend(&second.name, &end, &second.name).err();
+    assert_eq!(refused, Some(SketchError::WrongEntityKind(second.name.clone())));
+}
+
+#[test]
+fn a_spline_whose_leg_is_a_seed_is_trimmed_and_the_seed_goes_with_the_leg() {
+    let mut s = empty();
+    let [center, a, b, c, d, beside, from, to] = [
+        (0.0, 40.0),
+        (-34.0, 2.0),
+        (-50.0, 38.0),
+        (-50.0, 50.0),
+        (17.0, 33.0),
+        (-48.0, 62.0),
+        (-30.0, 60.0),
+        (-79.0, 65.0),
+    ]
+    .map(|(x, y)| point(&mut s, x, y));
+    let spline = ControlPointSplineEntity {
+        points: vec![a, b, c, d],
+        degree: 3,
+        closed: false,
+        knots: None,
+    };
+    let (chord, along) = (line(&mut s, b, d), line(&mut s, from, to));
+    let (s, created) = s
+        .edit(&[SketchEdit::AddEntity {
+            geometry: EntityGeometry::ControlPointSpline(spline).map(|&p| named(&s.point(p).name)),
+            construction: false,
+        }])
+        .expect("the spline is drawn");
+    let spline = s.entity_id(&created[0][0]).expect("the spline");
+    let leg = s.leg([c, d]).expect("the leg");
+    // The chord and the last leg of the control polygon once more about a point, with a relation on both instances:
+    // one of them holds a control point that is cut off with the leg.
+    let (repeated, id) = repeated(&s, &[chord, leg], about(&s, center, 2, None));
+    let name = |e: EntityId| named(&repeated.entity(e).name);
+    let there = |seed: EntityId| name(instance(&repeated, seed, (2, 1)).expect("the second"));
+    let relations = [
+        condition(G::Symmetric {
+            a: named(&repeated.point(b).name),
+            b: named(&repeated.point(beside).name),
+            line: there(chord),
+        }),
+        condition(G::Parallel {
+            line_a: there(leg),
+            line_b: name(along),
+        }),
+    ];
+    let (related, _) = repeated.edit(&relations).expect("they hold");
+    let curve = related.entity_curve(spline).expect("valid").expect("a curve");
+    let trimmed = related
+        .trim(&related.entity(spline).name, curve.curve.eval(0.1 * curve.t1))
+        .expect("trims");
+    assert!(!trimmed.has_entity(leg), "a leg of the whole spline");
+    assert_eq!(trimmed.pattern(id).seeds, [chord], "the pattern goes on without it");
+    assert_eq!(instances(&trimmed).len(), 1);
 }
 
 #[test]
