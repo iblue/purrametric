@@ -516,13 +516,21 @@ pub(crate) fn joined_points(positions: &[Vec3]) -> JoinedPoints {
 /// longer describes a plane graph: tracing gives a cycle that runs along both sides of every edge.
 ///
 /// # Cost
-/// A query of a tree over the boxes of the curves per node and a projection (closed form for lines and circles) per
-/// curve whose box contains the node, which outside such chains are the curves through it.
+/// O(occurrences) for the lists of the curves through each node. A query of a tree over the boxes of the curves per node
+/// and a projection (closed form for lines and circles) per curve whose box contains the node and which does not pass
+/// it yet: of circles that overlap closely all those around the node.
 fn passes_through_nodes(curves: &[NamedCurve], nodes: &[Vec3], occurrences: &mut [Vec<Occurrence>]) {
     let tree = BoxTree::new(curve_boxes(curves));
+    // The curves through each node, ascending.
+    let mut through: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    for (c, list) in occurrences.iter().enumerate() {
+        for o in list {
+            through[o.item].push(c);
+        }
+    }
     for (n, &node) in nodes.iter().enumerate() {
         for c in tree.query(&Box3::from_point(node)) {
-            if occurrences[c].iter().any(|o| o.item == n) {
+            if through[n].binary_search(&c).is_ok() {
                 continue;
             }
             let curve = &curves[c].curve;
