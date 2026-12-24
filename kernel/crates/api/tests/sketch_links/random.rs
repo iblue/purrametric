@@ -27,7 +27,7 @@ use pm_sketch::{
     SketchPointId,
 };
 
-use crate::bench::{Bench, FOUND, TOP, circle, created, derive, line, pt, rectangle, said};
+use crate::bench::{Bench, FOUND, TOP, bugs_written, circle, created, derive, line, pt, rectangle, said};
 use crate::is_same_within;
 use crate::relations::{has_collapsed, off, osculate};
 use crate::scene::{Model, block};
@@ -1044,6 +1044,7 @@ fn played(start: u64, acts: &[u64]) -> Story {
         let before = play.clone();
         let was_whole = is_whole;
         let told = story.told.len();
+        let bugs = bugs_written();
         let acted = catch_unwind(AssertUnwindSafe(|| -> Option<String> {
             let done = hand.act(&mut play)?;
             story.told.push(done.what.clone());
@@ -1078,6 +1079,8 @@ fn played(start: u64, acts: &[u64]) -> Story {
                 Some(format!("panics: {}", text.unwrap_or_default()))
             }
         };
+        let is_buggy = bugs_written() > bugs;
+        let wrong = wrong.or_else(|| is_buggy.then(|| "refused for a bug of the kernel".to_string()));
         if wrong.is_some() {
             story.wrong = wrong;
             return story;
