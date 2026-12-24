@@ -428,7 +428,7 @@ impl Sketch {
             work.release_relations();
         }
         work.settle_copies()?;
-        let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
+        let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts)?;
         let analysis = analyze(&solved.sketch, &solved.system, &solved.jacobian);
         let mut sketch = solved.sketch;
         sketch.set_analysis(analysis);

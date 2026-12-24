@@ -8,9 +8,9 @@ use std::cmp::Ordering;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use pm_geometry::{CubicEnds, Curve, KnotVector, NurbsError, greville_abscissae};
+use pm_geometry::{CubicEnds, Curve, CurveEval, KnotVector, NurbsError, greville_abscissae};
 use pm_naming::{Name, Token};
-use pm_numerics::{SolveError, Vec3, compare_exact, equal_exact, smaller_exact};
+use pm_numerics::{SolveError, Transform, Vec3, compare_exact, equal_exact, smaller_exact};
 
 use crate::curve::beyond_resolution;
 use crate::curve_on_faces::CurveOnFaces;
@@ -212,6 +212,30 @@ impl<P> FixedCurveEntity<P> {
     /// ```
     pub fn middle(&self) -> Result<f64, SolveError> {
         self.curve.at_length_share(self.t0, self.t1, MIDDLE_SHARE)
+    }
+
+    /// The curve moved by the similarity `t`, over the same part of it: its range follows the parameter where that is
+    /// a length. It keeps its ends, which whoever moves it puts where `t` takes them, and the Curve on the Faces it was
+    /// converted from, kept for it over its new range.
+    ///
+    /// # Cost
+    /// The image of the curve and a clone of the Curve on the Faces.
+    pub(crate) fn moved(&self, t: &Transform) -> FixedCurveEntity<P>
+    where
+        P: Clone,
+    {
+        let factor = self.curve.parameter_factor(t);
+        let curve = self.curve.similar(t);
+        FixedCurveEntity {
+            curve: Arc::new(curve.expect("a fixed curve is no curve on a surface, the only one without an image")),
+            t0: self.t0 * factor,
+            t1: self.t1 * factor,
+            ends: self.ends.clone(),
+            on_faces: self
+                .on_faces
+                .as_ref()
+                .map(|kept| Arc::new(kept.reparametrized(1.0 / factor, 0.0))),
+        }
     }
 }
 

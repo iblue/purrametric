@@ -31,8 +31,8 @@ pub struct ContentPoint {
     pub position: Vec3,
     /// The names of the derivations it belongs to ([`crate::SketchPoint::derivations`]).
     pub derivations: Vec<Name>,
-    /// Its place on the Faces of a Surface Sketch ([`Sketch::place_of_point`]); none in every other sketch, for a
-    /// point of a derivation, a copy or a point of an instance and for a point the Faces have no place for.
+    /// Its place on the Faces of a Surface Sketch ([`Sketch::place_of_point`]); none in every other sketch, for the
+    /// origin, a copy or a point of an instance and for a point the Faces have no place for.
     pub place: Option<PointPlace>,
     /// The point it is the copy of on another turn of a Surface Sketch, by name; none for every other point.
     pub copy: Option<TurnCopy<Name>>,
@@ -258,8 +258,8 @@ impl Sketch {
     /// derivation has at least one source but the boundary and a held derivation, which have none, and the boundary is
     /// not held; at most one derivation is the boundary,
     /// and only in a planar sketch, which it makes a Surface Sketch; the content keeps Faces (`faces`) exactly if it
-    /// has the boundary, and only a point of a Surface Sketch that belongs to no derivation, is no copy and repeats no
-    /// other in a pattern has a place.
+    /// has the boundary, and only a point of a Surface Sketch that is no copy and repeats no other in a pattern has a
+    /// place.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a reference to an object the content lacks, also an original that does not come
@@ -332,11 +332,7 @@ impl Sketch {
         let turn_motion = content.faces.and_then(|f| f.turns.motion());
         for point in content.points {
             assert!(
-                point.place.is_none()
-                    || (content.faces.is_some()
-                        && point.derivations.is_empty()
-                        && point.copy.is_none()
-                        && point.instance.is_none()),
+                point.place.is_none() || (content.faces.is_some() && point.copy.is_none() && point.instance.is_none()),
                 "only a point of a Surface Sketch that follows nothing else has a place"
             );
             let follows = [
@@ -349,14 +345,13 @@ impl Sketch {
             }
             if !point.derivations.is_empty() {
                 let derivations = sketch.derivation_ids(&point.derivations)?;
-                sketch.insert_derived_point(point.name, point.position, derivations);
+                let id = sketch.insert_derived_point(point.name, point.position, derivations);
+                places.extend(point.place.map(|place| (id, place)));
                 continue;
             }
             let name = point.name.clone();
             let id = sketch.insert_named_point(point.name, point.position);
-            if let Some(place) = point.place {
-                places.insert(id, place);
-            }
+            places.extend(point.place.map(|place| (id, place)));
             if let Some(instance) = point.instance {
                 repeated_points.push((id, instance));
             }

@@ -50,6 +50,7 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod analysis;
+mod before;
 mod bridge;
 mod chamfer;
 mod constraint;

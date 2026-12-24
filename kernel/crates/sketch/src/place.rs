@@ -12,8 +12,14 @@
 //! the next solve. Turns and not lengths say which copy that is: the origin is carried as well, so a point lies as many
 //! turns from it before and after the change, however much wider or narrower a turn became. A point without a place
 //! (beyond the reach of the old flat) or whose place has no point on the new Faces keeps its position, as in every
-//! planar sketch; so does every point of a derivation, which the derivation places anew. A copy of a point on another
-//! turn has no place of its own: it starts at its original moved by R_newᵏ.
+//! planar sketch. A copy of a point on another turn has no place of its own: it starts at its original moved by R_newᵏ.
+//!
+//! What a derivation yields is carried as well, although the derivation places it anew: the sketch as a whole lies in
+//! one flat. So the solve finds what the user drew on the side of a taken curve on that side, and a sketch whose
+//! derivation fails can be opened, edited and stored as it is. A taken Arc goes with the three points on it, about the
+//! centre of the circle through them, since its own centre may lie off its Face. A taken curve that its points do not
+//! define goes with its ends ([`Transform::from_segment_onto`]); a closed one, which has none, stays until its
+//! derivation places it.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -23,10 +29,10 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, Frame, PlaneMetric};
-use pm_numerics::{Motion2, Vec2, compare_exact};
+use pm_numerics::{LINEAR_RESOLUTION, Motion2, Transform, Vec2, Vec3, compare_exact, equal_exact};
 
-use crate::entity::TurnCopy;
-use crate::id::SketchPointId;
+use crate::entity::{EntityGeometry, TurnCopy};
+use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 
 /// A place on the Faces of a Surface Sketch: the Face and the parameters on its Surface, in the form in which they are
@@ -101,8 +107,8 @@ pub(crate) enum FacesMemory {
 
 /// The places of the points of a Surface Sketch and how its flat went around, as its content kept them.
 ///
-/// Invariant: every point with a place is a point of the user of the sketch. Established by
-/// [`Sketch::from_content`].
+/// Invariant: every point with a place follows no other point of the sketch, as [`Sketch::place_of_point`] says, and
+/// is not its origin. Established by [`Sketch::from_content`].
 #[derive(Debug)]
 pub(crate) struct KeptPlaces {
     /// The turns of the Faces the places were taken on.
@@ -209,9 +215,8 @@ impl Sketch {
     }
 
     /// The place on its Faces of the point `id` of a Surface Sketch; none in every other sketch, for the origin, whose
-    /// place the feature keeps, for a point of a derivation, which the derivation places, for a copy on another turn
-    /// and a point of an instance of a pattern, which follow their originals, and for a point the Faces have no place
-    /// for.
+    /// place the feature keeps, for a copy on another turn and a point of an instance of a pattern, which follow their
+    /// originals, and for a point the Faces have no place for.
     ///
     /// # Preconditions
     /// `id` is a point of the sketch.
@@ -220,7 +225,8 @@ impl Sketch {
     /// One [`FacesLaidFlat::place_of`], or a lookup in what the content kept.
     pub fn place_of_point(&self, id: SketchPointId) -> Option<PointPlace> {
         let memory = self.faces_memory()?;
-        if self.is_held(id) {
+        let point = self.point(id);
+        if id == self.origin() || point.copy.is_some() || point.instance.is_some() {
             return None;
         }
         match memory {
@@ -230,15 +236,17 @@ impl Sketch {
     }
 
     /// The Surface Sketch laid on the Faces `faces` in the frame `frame`, as its feature lays it at every regeneration:
-    /// every point that has a place on the Faces of the last solve carried to its place on `faces` (module doc), as
-    /// the start value of the next solve, which the caller runs with the derivations brought up to date. Where the
-    /// Faces did not change, every point stays where it is.
+    /// every point that has a place on the Faces of the last solve carried to its place on `faces` with the taken
+    /// curves between them (module doc), as the start value of the next solve, which the caller runs with the
+    /// derivations brought up to date. A point whose place lies where the point does, within [`LINEAR_RESOLUTION`],
+    /// stays as it is: every one where the Faces did not change.
     ///
     /// # Preconditions
     /// The sketch is a Surface Sketch; `frame` is right-handed.
     ///
     /// # Cost
-    /// Per point a [`FacesLaidFlat::place_of`] on the old Faces and a [`FacesLaidFlat::point_at`] on `faces`.
+    /// Per point a [`FacesLaidFlat::place_of`] on the old Faces and a [`FacesLaidFlat::point_at`] on `faces`; per taken
+    /// curve whose ends moved its image.
     pub fn laid_on(&self, frame: Frame, faces: Arc<dyn FacesLaidFlat>) -> Sketch {
         assert!(self.boundary().is_some(), "only a Surface Sketch is laid on Faces");
         let turns = faces.turns();
@@ -247,14 +255,19 @@ impl Sketch {
         for (id, point) in self.points() {
             let place = self.place_of_point(id);
             if let Some(on_main_turn) = place.and_then(|place| faces.point_at(&place.place)) {
-                let turn = turns.turn_nearest(on_main_turn, was.coordinate(point.position.xy()));
-                moved.push((id, turns.power(turn).apply(on_main_turn).with_z(0.0)));
+                let at = point.position.xy();
+                let turn = turns.turn_nearest(on_main_turn, was.coordinate(at));
+                let carried = turns.power(turn).apply(on_main_turn);
+                if !carried.coincides(at, LINEAR_RESOLUTION) {
+                    moved.push((id, carried.with_z(0.0)));
+                }
             }
         }
         let mut sketch = self.with_frame(frame);
         for (id, position) in moved {
             sketch.set_position(id, position);
         }
+        sketch.carry_taken_curves(self);
         if counts_the_other_way {
             sketch.count_turns_the_other_way();
         }
@@ -275,5 +288,49 @@ impl Sketch {
         sketch.place_images(repeated, self);
         sketch.set_faces_memory(FacesMemory::Laid(faces));
         sketch
+    }
+
+    /// Puts what the points of the taken curves leave open where the points on them are now, those that were carried
+    /// from where they are in `was`: the centre of an Arc to that of the circle through its three points, and a curve
+    /// that its points do not define onto its ends, turned and scaled with them. What has no such place stays: an Arc
+    /// whose points came to lie on a straight line, a curve whose ends lie on each other.
+    fn carry_taken_curves(&mut self, was: &Sketch) {
+        let moved = |sketch: &Sketch, points: &[SketchPointId]| {
+            let place = |of: &Sketch, &point: &SketchPointId| of.point(point).position;
+            let stayed = |point| {
+                equal_exact(
+                    &place(sketch, point),
+                    &place(was, point),
+                    "a place against the one it was carried from: carried or not",
+                )
+            };
+            !points.iter().all(stayed)
+        };
+        let mut centers: Vec<(SketchPointId, Vec2)> = Vec::new();
+        let mut curves: Vec<(EntityId, EntityGeometry<SketchPointId>)> = Vec::new();
+        for (id, entity) in self.entities().filter(|(_, entity)| entity.is_taken()) {
+            match &entity.geometry {
+                EntityGeometry::Arc(arc) if moved(self, &[arc.start, arc.mid, arc.end]) => {
+                    let [a, b, c] = [arc.start, arc.mid, arc.end].map(|p| self.point(p).position.xy());
+                    centers.extend(Vec2::circumcentre(a, b, c).map(|center| (arc.center, center)));
+                }
+                EntityGeometry::FixedCurve(curve) => {
+                    let Some(ends) = curve.ends.filter(|ends| moved(self, ends)) else {
+                        continue;
+                    };
+                    let [from, to] = [was, &*self].map(|sketch| ends.map(|end| sketch.point(end).position));
+                    if let Some(way) = Transform::from_segment_onto(from, to, Some(Vec3::Z)) {
+                        curves.push((id, EntityGeometry::FixedCurve(curve.moved(&way))));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (center, position) in centers {
+            self.set_position(center, position.with_z(0.0));
+        }
+        for (id, geometry) in curves {
+            self.set_geometry(id, geometry);
+        }
     }
 }

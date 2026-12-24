@@ -721,8 +721,9 @@ struct PointFile {
     /// Added without a new version of the format: an older kernel refuses a file with it as an unknown field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     shared_with: Vec<NameIndex>,
-    /// The place of a point of a Surface Sketch on its Faces; missing in every other sketch, for a point of a
-    /// derivation, a copy or a point of an instance and where the Faces had no place for it.
+    /// The place of a point of a Surface Sketch on its Faces; missing in every other sketch, for a copy or a point of
+    /// an instance, where the Faces had no place for it, and for a point of a derivation in files written before those
+    /// kept theirs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     place: Option<PointPlaceFile>,
     /// The point this one is the copy of on another turn of a Surface Sketch; missing for every other point.
@@ -2490,9 +2491,9 @@ impl<'f> NameReader<'f> {
                 let name = self.at(p.name)?;
                 let place = match &p.place {
                     None => None,
-                    Some(_) if !on_faces || p.derivation.is_some() || p.copy.is_some() || p.instance.is_some() => {
+                    Some(_) if !on_faces || p.copy.is_some() || p.instance.is_some() => {
                         return Err(Refusal::BadRequest(format!(
-                            "{} has a place on Faces, but is no point of the user in a Surface Sketch",
+                            "{} has a place on Faces, but lies in no Surface Sketch or follows another point",
                             name.to_text()
                         )));
                     }

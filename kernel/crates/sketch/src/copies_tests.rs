@@ -681,7 +681,7 @@ fn on_a_turning_flat_a_copy_lies_at_its_original_turned() {
 #[test]
 fn the_jacobian_of_the_copies_on_a_turning_flat_matches_central_differences() {
     let (sketch, _) = on_the_fan();
-    let system = System::new(&sketch, &sketch);
+    let system = System::new(&sketch);
     let x = system.start();
     let (_, j) = system.evaluate(&x);
     // The step of the central differences and the agreement they reach with it.

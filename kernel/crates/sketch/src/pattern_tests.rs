@@ -377,7 +377,7 @@ fn what_only_instances_use_costs_no_unknown_and_what_holds_one_two() {
     let mut s = empty();
     let (seed, _) = slanted(&mut s);
     let (after, id) = repeated(&s, &[seed], row(10.0, 50));
-    let unknowns = |s: &Sketch| System::new(s, s).unknowns();
+    let unknowns = |s: &Sketch| System::new(s).unknowns();
     // The origin, the ends of the seed and the end of the step.
     assert_eq!(unknowns(&after), 2 * (1 + 2 + 1));
     assert_eq!(
@@ -512,7 +512,7 @@ fn the_rows_of_held_instances_are_the_derivatives() {
         constrain(&mut after, Constraint::Geometric(G::HorizontalLine { line: third }));
         assert_rows_match_quotients(&after);
         // Held as they lie, the instances meet their equations.
-        let system = System::new(&after, &after);
+        let system = System::new(&after);
         let (residuals, _) = system.evaluate(&system.start());
         for row in (0..system.rows()).filter(|&row| system.owner(row).is_none()) {
             assert!(residuals[row].abs() < 1e-12, "row {row}: {}", residuals[row]);

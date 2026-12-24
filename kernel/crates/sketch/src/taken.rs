@@ -43,6 +43,7 @@ use pm_naming::{FIRST_NUMBER, Locator, NO_RANK, Name, NameBody, Reference, Relat
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
 use crate::analysis::analyze;
+use crate::before::Before;
 use crate::derivation::{
     Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint, Wholes, ranked_name,
 };
@@ -99,6 +100,35 @@ impl Sketch {
     /// per object whose source changed its name and object it may go on in, the solve, and a QR decomposition if the
     /// structure changed.
     pub fn with_derived(&self, derived: &[Derived], locator: &impl Locator) -> Result<Sketch, SketchError> {
+        self.with_derived_after(self, derived, locator)
+    }
+
+    /// This sketch, which is `solved` laid on its Faces as they are now ([`Sketch::laid_on`]), with its derivations
+    /// brought up to date and solved, as [`Sketch::with_derived`]; but the sides are those of `solved`: on which side
+    /// of a line a point lay, in which sense an arc ran, whether a curve ran on from another one. Two points of
+    /// different Faces may lie the other way round here before the solve, where a Face between them became shorter.
+    ///
+    /// # Parameters
+    /// - `solved`: the sketch as it was solved last, from which this one was laid.
+    /// - `derived`, `locator`: as for [`Sketch::with_derived`].
+    ///
+    /// # Returns
+    /// The sketch, up to date and solved.
+    ///
+    /// # Preconditions
+    /// Those of [`Sketch::with_derived`]; this sketch has the objects of `solved`, with the same IDs.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::with_derived`].
+    ///
+    /// # Cost
+    /// That of [`Sketch::with_derived`].
+    pub fn with_derived_after(
+        &self,
+        solved: &Sketch,
+        derived: &[Derived],
+        locator: &impl Locator,
+    ) -> Result<Sketch, SketchError> {
         let ids: Vec<DerivationId> = self.live_derivations().map(|(id, _)| id).collect();
         assert_eq!(
             ids.len(),
@@ -115,7 +145,8 @@ impl Sketch {
             changed = true;
         }
         changed |= work.settle_copies()?;
-        let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
+        let before = Before { solved, laid: self };
+        let solved = solve(&work, before, &[], Diagnosis::Conflicts)?;
         let mut sketch = solved.sketch;
         if changed {
             sketch.set_analysis(analyze(&sketch, &solved.system, &solved.jacobian));

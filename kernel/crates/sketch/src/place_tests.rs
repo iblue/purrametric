@@ -1,18 +1,23 @@
 //! Tests of the places of the points of a Surface Sketch on its Faces and of their carrying to new Faces.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometric_algorithms::Turns;
-use pm_geometry::Frame;
+use pm_geometry::{CarriedParameters, Circle, Curve, CurveEval, Frame, PlaneMetric};
+use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Motion2, Vec2, Vec3};
 
-use crate::derivation::Derived;
-use crate::edit::SketchEdit;
+use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
+use crate::derivation::{DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint};
+use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef};
+use crate::entity::{EntityGeometry, FixedCurveEntity};
 use crate::id::SketchPointId;
-use crate::place::{FacesLaidFlat, KeptTurns, PointPlace};
+use crate::place::{FacesLaidFlat, KeptTurns, PointPlace, SurfacePlace};
 use crate::sketch::{Sketch, SketchSpace};
-use crate::test_support::{Mantle, sketch_name};
+use crate::test_support::{
+    Mantle, Nowhere, circle_edits, condition, created, dimension, model, position, projected, sketch_name,
+};
 
 /// A Surface Sketch on `faces`, without a boundary to derive, with points at `at`: the sketch and the points.
 fn on(faces: Arc<dyn FacesLaidFlat>, at: &[Vec2]) -> (Sketch, Vec<SketchPointId>) {
@@ -157,7 +162,7 @@ fn the_sizes_of_the_places_and_the_sketch() {
     assert_eq!(
         (
             size_of::<pm_geometry::CarriedParameters>(),
-            size_of::<crate::place::SurfacePlace>(),
+            size_of::<SurfacePlace>(),
             size_of::<PointPlace>(),
             size_of::<Option<crate::place::FacesMemory>>(),
             size_of::<Sketch>()
@@ -208,4 +213,237 @@ fn turns_kept_the_shorter_way_round_are_counted_the_other_way_where_a_turn_is_wi
         KeptTurns::Shorter(beside).counted(&Turns::Beside(beside)),
         (Turns::Beside(beside), false)
     );
+}
+
+/// How far the point and the circle of [`linked_to_an_edge`] lie from the edge.
+const DISTANCE: f64 = 3.0;
+
+/// What Convert yields of the upright edge at 1 rad of a mantle of the radius `radius`.
+fn upright(radius: f64) -> Derived {
+    projected(&[(1, Vec3::new(radius, -10.0, 0.0), Vec3::new(radius, 20.0, 0.0))])
+}
+
+/// Takes `derived` from the edge of the model as construction geometry.
+fn taking(derived: Derived) -> SketchEdit {
+    SketchEdit::AddDerivation {
+        kind: DerivationKind::Convert,
+        sources: vec![Reference::restore(EntityKind::Edge, model(1))],
+        construction: true,
+        derived,
+    }
+}
+
+/// The upright edge of a mantle of the radius `radius`, to its left a point dimensioned to it and a circle that touches
+/// it: the sketch, and the names of the point and of the centre of the circle.
+fn linked_to_an_edge(radius: f64) -> (Sketch, [Name; 2]) {
+    let (sketch, _) = on(Mantle::of(radius), &[]);
+    let x = radius - DISTANCE;
+    let mut edits = vec![
+        taking(upright(radius)),
+        SketchEdit::AddPoint {
+            position: Vec3::new(x, 3.0, 0.0),
+        },
+    ];
+    let circle = edits.len();
+    edits.extend(circle_edits(circle, x, 9.0, DISTANCE));
+    let edge = SketchRef::Created {
+        edit: 0,
+        index: FIRST_YIELDED,
+    };
+    edits.push(dimension(V::PointLineDistance {
+        point: created(1, 0),
+        line: edge.clone(),
+        value: DISTANCE,
+    }));
+    edits.push(condition(G::Tangent {
+        curve_a: created(circle + 1, 0),
+        curve_b: edge,
+    }));
+    edits.push(dimension(V::Radius {
+        circle: created(circle + 1, 0),
+        value: DISTANCE,
+    }));
+    let (sketch, names) = sketch.edit(&edits).expect("solves");
+    let named = [1, circle].map(|k| names[k][0].clone());
+    (sketch, named)
+}
+
+/// The sketch laid on a mantle of the radius `radius`, solved with its edge where that has it.
+fn regenerated(sketch: &Sketch, radius: f64) -> Sketch {
+    let yields = [Derived::in_space(SketchSpace::Planar), upright(radius)];
+    let laid = sketch.laid_on(Frame::WORLD, Mantle::of(radius));
+    laid.with_derived_after(sketch, &yields, &Nowhere).expect("solves")
+}
+
+/// How far a named point lies from the edge at 1 rad of a mantle of the radius `radius`, below 0 on its left.
+fn beside_the_edge(sketch: &Sketch, name: &Name, radius: f64) -> f64 {
+    position(sketch, name).x - radius
+}
+
+#[test]
+fn what_hangs_on_an_edge_stays_on_its_side_however_much_wider_or_narrower_the_mantle_becomes() {
+    let (sketch, names) = linked_to_an_edge(8.0);
+    // The same from the content, as a file keeps it.
+    let content = sketch.content();
+    let read = Sketch::from_content(sketch_name(), Frame::WORLD, content.clone()).expect("the content reads");
+    assert_eq!(read.content(), content);
+    for (sketch, from) in [(&sketch, "solved"), (&read, "read")] {
+        for radius in [8.2, 9.0, 14.0, 30.0, 4.0] {
+            let solved = regenerated(sketch, radius);
+            for name in &names {
+                let beside = beside_the_edge(&solved, name, radius);
+                assert!(
+                    (beside + DISTANCE).abs() < 1e-6,
+                    "{from}, {radius}: {name:?} is {beside}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sketch_whose_derivation_fails_is_stored_as_it_is_laid_and_keeps_its_sides() {
+    let (sketch, names) = linked_to_an_edge(8.0);
+    // The edge is not there while the mantle is wider: the sketch is opened as it is laid, edited and stored.
+    let laid = sketch.laid_on(Frame::WORLD, Mantle::of(14.0));
+    let edge = laid.entities().find(|(_, e)| e.is_taken()).expect("the edge").1;
+    let ends = edge.geometry.line();
+    for (end, y) in [(ends.start, -10.0), (ends.end, 20.0)] {
+        assert!(
+            (at(&laid, end) - Vec2::new(14.0, y)).length() < 1e-9,
+            "the edge lies at 1 rad"
+        );
+    }
+    let stored = laid.with_frame(*laid.frame()).content();
+    let read = Sketch::from_content(sketch_name(), Frame::WORLD, stored).expect("the content reads");
+    for radius in [14.0, 8.0, 25.0] {
+        let solved = regenerated(&read, radius);
+        for name in &names {
+            let beside = beside_the_edge(&solved, name, radius);
+            assert!((beside + DISTANCE).abs() < 1e-6, "{radius}: {name:?} is {beside}");
+        }
+    }
+}
+
+/// A quarter of a circle about the origin as a fixed curve between the points at 0 and at a quarter turn.
+fn quarter(radius: f64) -> Derived {
+    let circle = Circle::new(Frame::WORLD, radius);
+    let ends = [0.0, FRAC_PI_2].map(|t| circle.eval(t));
+    let point = |role: Token, position: Vec3| DerivedPoint {
+        key: DerivedKey::new(role, vec![model(1)]),
+        position,
+    };
+    let mut derived = Derived::in_space(SketchSpace::Planar);
+    derived.points = vec![point(Token::Start, ends[0]), point(Token::End, ends[1])];
+    derived.entities = vec![DerivedEntity {
+        key: DerivedKey::new(Token::Projected, vec![model(1)]),
+        geometry: EntityGeometry::FixedCurve(FixedCurveEntity {
+            curve: Arc::new(Curve::Circle(circle)),
+            t0: 0.0,
+            t1: FRAC_PI_2,
+            ends: Some([0, 1]),
+            on_faces: None,
+        }),
+    }];
+    derived
+}
+
+#[test]
+fn a_taken_curve_that_its_points_do_not_define_goes_with_its_ends() {
+    let (sketch, _) = on(Mantle::of(2.0), &[]);
+    let (sketch, _) = sketch.edit(&[taking(quarter(2.0))]).expect("a fixed curve");
+    let laid = sketch.laid_on(Frame::WORLD, Mantle::of(3.0));
+    let entity = laid.entities().find(|(_, e)| e.is_taken()).expect("the curve").1;
+    let EntityGeometry::FixedCurve(curve) = &entity.geometry else {
+        panic!("a fixed curve, got {:?}", entity.geometry)
+    };
+    let ends = curve.ends.expect("it is open");
+    // The start lay at 1 rad on the mantle, the end on the upright line through the origin.
+    for (end, t, there) in [
+        (ends[0], curve.t0, Vec3::new(3.0, 0.0, 0.0)),
+        (ends[1], curve.t1, Vec3::new(0.0, 2.0, 0.0)),
+    ] {
+        assert!((laid.point(end).position - there).length() < 1e-9);
+        assert!((curve.curve.eval(t) - there).length() < 1e-9);
+    }
+    // On the same mantle nothing changes at all.
+    let same = sketch.laid_on(Frame::WORLD, Mantle::of(2.0));
+    assert_eq!(same.content(), sketch.content());
+}
+
+/// Two walls in a row that lie in one plane as they are laid flat, the first `first` long with the origin and the zero
+/// of its parameter at its middle, the second from where the first ends on.
+#[derive(Debug)]
+struct Walls {
+    first: f64,
+}
+
+impl Walls {
+    /// Where the first wall ends and the second begins.
+    fn joint(&self) -> f64 {
+        self.first / 2.0
+    }
+}
+
+impl FacesLaidFlat for Walls {
+    fn turns(&self) -> Turns {
+        Turns::None
+    }
+
+    fn place_of(&self, p: Vec2) -> Option<PointPlace> {
+        let (face, u) = match p.x <= self.joint() {
+            true => (0, p.x),
+            false => (1, p.x - self.joint()),
+        };
+        Some(PointPlace {
+            place: SurfacePlace {
+                face,
+                parameters: CarriedParameters::values(Vec2::new(u, p.y)),
+            },
+            turn: 0,
+        })
+    }
+
+    fn point_at(&self, place: &SurfacePlace) -> Option<Vec2> {
+        let uv = place.parameters.uv;
+        let from = if place.face == 0 { 0.0 } else { self.joint() };
+        Some(Vec2::new(from + uv.x, uv.y))
+    }
+
+    fn metric(&self) -> Option<Arc<dyn PlaneMetric>> {
+        None
+    }
+}
+
+#[test]
+fn what_lies_beyond_an_edge_stays_beyond_it_where_the_face_before_it_becomes_shorter() {
+    // On the second wall a point 3 beyond the joint. As the first wall is measured from its middle, the end it had lies
+    // beyond the point once the wall is much shorter.
+    let walls = Walls { first: 40.0 };
+    let (sketch, _) = on(Arc::new(Walls { first: 40.0 }), &[]);
+    let edge = SketchRef::Created {
+        edit: 0,
+        index: FIRST_YIELDED,
+    };
+    let edits = [
+        taking(upright(walls.joint())),
+        SketchEdit::AddPoint {
+            position: Vec3::new(walls.joint() + DISTANCE, 3.0, 0.0),
+        },
+        dimension(V::PointLineDistance {
+            point: created(1, 0),
+            line: edge,
+            value: DISTANCE,
+        }),
+    ];
+    let (sketch, names) = sketch.edit(&edits).expect("solves");
+    for first in [100.0, 38.0, 10.0] {
+        let now = Walls { first };
+        let joint = now.joint();
+        let yields = [Derived::in_space(SketchSpace::Planar), upright(joint)];
+        let laid = sketch.laid_on(Frame::WORLD, Arc::new(now));
+        let solved = laid.with_derived_after(&sketch, &yields, &Nowhere).expect("solves");
+        let beyond = position(&solved, &names[1][0]).x - joint;
+        assert!((beyond - DISTANCE).abs() < 1e-6, "{first}: {beyond}");
+    }
 }

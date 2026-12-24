@@ -159,7 +159,7 @@ impl Sketch {
             .map(|(id, _)| id)
             .expect("the boundary was just added");
         work.set_boundary(boundary);
-        let solved = solve(&work, &empty, &[], Diagnosis::Conflicts)?;
+        let solved = solve(&work, (&empty).into(), &[], Diagnosis::Conflicts)?;
         let analysis = analyze(&solved.sketch, &solved.system, &solved.jacobian);
         let mut sketch = solved.sketch;
         sketch.set_analysis(analysis);

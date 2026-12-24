@@ -17,11 +17,10 @@
 //! entity takes the copies of the points of its original again; a copy whose original is gone goes, with what needs
 //! it; a copy that nothing uses goes.
 
-use pm_geometry::CurveEval;
 use pm_naming::Name;
 use pm_numerics::Motion2;
 
-use crate::entity::{EntityGeometry, FixedCurveEntity, TurnCopy};
+use crate::entity::{EntityGeometry, TurnCopy};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
@@ -332,17 +331,7 @@ impl Sketch {
             EntityGeometry::Text(_) | EntityGeometry::FixedPlane(_) => {
                 return Err(SketchError::WrongEntityKind(original.name));
             }
-            EntityGeometry::FixedCurve(f) => EntityGeometry::FixedCurve(FixedCurveEntity {
-                curve: std::sync::Arc::new(
-                    f.curve
-                        .similar(&motion.in_space())
-                        .expect("a rigid motion moves every curve, keeping its parameter"),
-                ),
-                t0: f.t0,
-                t1: f.t1,
-                ends: f.ends,
-                on_faces: f.on_faces.clone(),
-            }),
+            EntityGeometry::FixedCurve(f) => EntityGeometry::FixedCurve(f.moved(&motion.in_space())),
             EntityGeometry::Point(_)
             | EntityGeometry::Line(_)
             | EntityGeometry::Circle(_)

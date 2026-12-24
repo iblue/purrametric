@@ -422,7 +422,7 @@ fn the_jacobian_matches_central_differences() {
     for c in constraints {
         constrain(&mut s, c);
     }
-    let system = System::new(&s, &s);
+    let system = System::new(&s);
     let x = system.start();
     let (_, j) = system.evaluate(&x);
     let h = 1e-6;

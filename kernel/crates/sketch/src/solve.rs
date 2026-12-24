@@ -24,6 +24,7 @@ use pm_numerics::{
 use pm_trace::{Module, Span, Trace};
 
 use crate::analysis::{conflicts, worst};
+use crate::before::Before;
 use crate::constraint::{Constraint, ValueConstraint};
 use crate::cut_corner::CutCorner;
 use crate::entity::EntityGeometry;
@@ -71,7 +72,7 @@ pub enum DragPull {
     },
 }
 
-/// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). The
+/// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::after`]). The
 /// solution is the one closest to the stored state with what `drag` pulls at its target, weighted with
 /// [`DRAG_WEIGHT`]. Without a drag, where the solver finds no such solution or one in which an entity of the user
 /// vanishes, the solution is followed from the stored state instead ([`followed`]).
@@ -103,7 +104,7 @@ pub enum DragPull {
 /// all of it once more per start; of a start that is left out, that of [`contradicts_itself`] alone.
 pub(crate) fn solve(
     sketch: &Sketch,
-    before: &Sketch,
+    before: Before<'_>,
     drag: &[DragPull],
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
@@ -112,7 +113,7 @@ pub(crate) fn solve(
             [] => sketch.hinges(before, Among::Moved),
             _ => Vec::new(),
         },
-        corners: sketch.overturned_corners(before),
+        corners: sketch.overturned_corners(before.solved),
     };
     let first = match solve_from(sketch, before, drag, diagnosis) {
         Ok(solved) => {
@@ -142,11 +143,13 @@ pub(crate) fn solve(
             (_, Err(_)) => None,
             (_, Ok((_, turned_over))) if turned_over.corners.is_empty() => None,
             (Again::CutFromItsStart, Ok((solved, turned_over))) => {
-                Some(best_start.cut_anew(before, &solved.sketch, &turned_over.corners))
+                Some(best_start.cut_anew(before.laid, &solved.sketch, &turned_over.corners))
             }
-            (Again::CutFromTheSolution, Ok((solved, turned_over))) => {
-                Some(solved.sketch.cut_anew(before, &solved.sketch, &turned_over.corners))
-            }
+            (Again::CutFromTheSolution, Ok((solved, turned_over))) => Some(solved.sketch.cut_anew(
+                before.laid,
+                &solved.sketch,
+                &turned_over.corners,
+            )),
         };
         let Some(start) = start else {
             continue;
@@ -223,15 +226,15 @@ impl Again {
 ///
 /// # Cost
 /// That of the system and of [`contradicts_itself`].
-fn is_hopeless(sketch: &Sketch, before: &Sketch) -> bool {
-    let system = System::with_pulled(sketch, before, &[]);
+fn is_hopeless(sketch: &Sketch, before: Before<'_>) -> bool {
+    let system = System::after(sketch, before, &[]);
     contradicts_itself(sketch, &system, &system.start())
 }
 
 /// Solves `sketch` from its stored state as [`solve`] says, without a second start for what was turned over.
 ///
 /// The opening angle of an arc in the plane is measured in the sense in which the arc runs as signs are taken
-/// ([`System::new`]), and the instances of a pattern about a centre lie in the sense of the arc of its step. The
+/// ([`System::after`]), and the instances of a pattern about a centre lie in the sense of the arc of its step. The
 /// solution may have the arc run the other way, as its middle came to lie on the other part of the circle. Then the
 /// sketch is solved with the signs of that solution:
 /// - An opening angle is that of the rest of the circle there ([`Sketch::opening_not_held`]), so the solution does not
@@ -247,20 +250,20 @@ fn is_hopeless(sketch: &Sketch, before: &Sketch) -> bool {
 /// That of [`solve`], without its second start; where an arc runs against the signs up to twice more.
 fn solve_from(
     sketch: &Sketch,
-    before: &Sketch,
+    before: Before<'_>,
     drag: &[DragPull],
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
     let first = solve_with_signs(sketch, before, drag, diagnosis)?;
     let (against, starts) = if let Some(opening) = first.sketch.opening_not_held() {
         (opening, [sketch, &first.sketch])
-    } else if let Some(step) = first.sketch.step_run_back(before) {
+    } else if let Some(step) = first.sketch.step_run_back(before.solved) {
         (step, [&first.sketch, sketch])
     } else {
         return Ok(first);
     };
     let holding = starts.into_iter().find_map(|start| {
-        let second = solve_with_signs(start, &first.sketch, drag, Diagnosis::Worst).ok()?;
+        let second = solve_with_signs(start, (&first.sketch).into(), drag, Diagnosis::Worst).ok()?;
         let holds = second.sketch.opening_not_held().is_none() && second.sketch.step_run_back(&first.sketch).is_none();
         holds.then_some(second)
     });
@@ -277,7 +280,7 @@ fn solve_from(
 /// That of [`solve`], without its second start.
 fn solve_with_signs(
     sketch: &Sketch,
-    before: &Sketch,
+    before: Before<'_>,
     drag: &[DragPull],
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
@@ -290,7 +293,7 @@ fn solve_with_signs(
                 DragPull::Radius { .. } => None,
             })
             .collect();
-        let system = System::with_pulled(sketch, before, &pulled);
+        let system = System::after(sketch, before, &pulled);
         let n = system.unknowns();
         let start = system.start();
         let mut anchor = start.clone();
@@ -390,7 +393,7 @@ fn solve_with_signs(
 /// O(what changed); with a radius below 0 the system is built and evaluated once more.
 fn solved(
     sketch: &Sketch,
-    before: &Sketch,
+    before: Before<'_>,
     system: System,
     solution: GaussNewtonResult,
     pulled: &[SketchPointId],
@@ -410,7 +413,7 @@ fn solved(
             jacobian: solution.jacobian,
         });
     };
-    let system = System::with_pulled(&out, &out, pulled);
+    let system = System::after(&out, (&out).into(), pulled);
     let (residuals, jacobian) = system.evaluate(&system.start());
     match compare_exact(
         residuals.max_abs(),
@@ -429,7 +432,7 @@ fn solved(
 /// `sketch` with the solved positions and the sizes of the solved radii of `x`, and the points of instances that have
 /// no unknown where these put them, by the signs of `before` as the system has them; only what changed is written, so
 /// that unchanged leaves stay shared with the previous version.
-fn written(sketch: &Sketch, before: &Sketch, system: &System, x: &Vector) -> Sketch {
+fn written(sketch: &Sketch, before: Before<'_>, system: &System, x: &Vector) -> Sketch {
     let mut out = sketch.clone();
     for (id, c) in system.point_columns() {
         let z = match system.dimension() {
@@ -458,7 +461,7 @@ fn written(sketch: &Sketch, before: &Sketch, system: &System, x: &Vector) -> Ske
             out.set_radius(id, radius);
         }
     }
-    out.place_images(system.followers(), before);
+    out.place_images(system.followers(), before.solved);
     out
 }
 
@@ -542,7 +545,7 @@ impl Sketch {
     /// # Cost
     /// See the solver: per step O(m²·n + m³) for m equations and n unknowns.
     pub fn solve(&self) -> Result<Sketch, SketchError> {
-        solve(self, self, &[], Diagnosis::Conflicts).map(|s| s.sketch)
+        solve(self, self.into(), &[], Diagnosis::Conflicts).map(|s| s.sketch)
     }
 
     /// Pulls the point towards `target` (its z discarded) and solves, without analysis: the point is anchored at the
@@ -573,7 +576,7 @@ impl Sketch {
     /// # Cost
     /// As [`Sketch::drag`].
     pub fn drag_pulls(&self, pulls: &[DragPull]) -> Result<Sketch, SketchError> {
-        solve(self, self, pulls, Diagnosis::Worst).map(|s| s.sketch)
+        solve(self, self.into(), pulls, Diagnosis::Worst).map(|s| s.sketch)
     }
 
     /// What dragging an entity of this sketch from `grab` to `target` pulls, taken on the sketch as it was before the
@@ -651,11 +654,11 @@ mod tests {
         };
         constrain(&mut s, Constraint::Geometric(on));
         let at = |radius: f64| {
-            let system = System::new(&s, &s);
+            let system = System::new(&s);
             let mut x = system.start();
             x[system.radius_column(ring).expect("a circle has a radius")] = radius;
             let jacobian = system.evaluate(&x).1;
-            solved(&s, &s, system, GaussNewtonResult { x, jacobian }, &[])
+            solved(&s, (&s).into(), system, GaussNewtonResult { x, jacobian }, &[])
         };
         assert_eq!(
             at(-7.0).err(),

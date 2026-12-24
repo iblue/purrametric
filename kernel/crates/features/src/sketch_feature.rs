@@ -307,7 +307,8 @@ pub(crate) fn placed_sketch(sketch: &Sketch, frame: Frame, faces: Option<&Arc<Su
 /// 1. **Derive:** every derivation that is not held yields what it takes from the input now, in the plane of `frame`
 ///    (the boundary from the Faces `faces`); its sources are the references of the feature from `first` on, in the
 ///    order of the derivations. A held derivation keeps what it holds.
-/// 2. **Solve:** the sketch placed in `frame` and on `faces` ([`placed_sketch`]) with what the derivations yield.
+/// 2. **Solve:** the sketch placed in `frame` and on `faces` ([`placed_sketch`]) with what the derivations yield, its
+///    sides those of `stored` ([`Sketch::with_derived_after`]).
 /// 3. **Regions:** the regions of the solved sketch, on Faces the pieces of the Faces under them.
 ///
 /// # Preconditions
@@ -330,7 +331,7 @@ pub(crate) fn solved_entry(
 ) -> Result<SketchEntry, FeatureError> {
     let derived = derive(ctx, stored, &frame, faces.as_deref(), first)?;
     let solved = placed_sketch(stored, frame, faces.as_ref())
-        .with_derived(&derived, ctx.input())
+        .with_derived_after(stored, &derived, ctx.input())
         .map_err(FeatureError::Sketch)?;
     Ok(match faces {
         None => {
