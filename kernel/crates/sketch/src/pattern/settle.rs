@@ -230,11 +230,8 @@ impl Sketch {
         if lost {
             *self.patterns_arena_mut().get_mut(id) = pattern.clone();
         }
-        self.refuse_circle(id)?;
-        for &seed in &pattern.seeds {
-            self.refuse_unrepeatable(seed)?;
-        }
         let mut changed = lost;
+        // A point the seeds end on that repeats what is gone is freed first, as what it repeats is followed next.
         let run_on = self.ends_on_instances(&pattern.seeds, id);
         let mut wanted: BTreeSet<SketchPointId> = BTreeSet::new();
         for point in run_on {
@@ -245,6 +242,10 @@ impl Sketch {
                 self.free_point(point);
                 changed = true;
             }
+        }
+        self.refuse_circle(id)?;
+        for &seed in &pattern.seeds {
+            self.refuse_unrepeatable(seed)?;
         }
         let mut images = Images::of(self, id);
         let mut entities: BTreeMap<(EntityId, Steps), EntityId> = self

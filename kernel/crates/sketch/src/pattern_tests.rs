@@ -727,6 +727,32 @@ fn a_seed_that_ends_on_an_instance_keeps_its_end_when_what_is_repeated_there_is_
 }
 
 #[test]
+fn a_seed_that_is_cut_where_its_own_instance_begins_ends_there() {
+    // Four lines about the origin, each running through the start of the next one, which is cut off at its own start.
+    let mut s = empty();
+    let ends = [(10.0, 0.0), (-5.0, 15.0)].map(|(x, y)| point(&mut s, x, y));
+    let seed = line(&mut s, ends[0], ends[1]);
+    let (around, id) = repeated(&s, &[seed], about(&s, s.origin(), 4, None));
+    let after = edited(
+        &around,
+        SketchEdit::Trim {
+            entity: named(&around.entity(seed).name),
+            pick: Vec3::new(8.0, 2.0, 0.0),
+        },
+    );
+    let [left] = after.pattern(id).seeds[..] else {
+        panic!("one piece is left")
+    };
+    let segment = after.entity(left).geometry.line();
+    assert!(after.point(segment.start).instance.is_none(), "what it repeated is gone");
+    assert!(at(&after, segment.start).coincides(Vec2::new(0.0, 10.0), SOLVED));
+    assert!(at(&after, segment.end).coincides(Vec2::new(-5.0, 15.0), SOLVED));
+    let next = instance(&after, left, (2, 1)).expect("the next one");
+    assert_moved(&after, left, next, &Motion2::rotation_about(Vec2::ZERO, FRAC_PI_2));
+    assert_eq!(read_again(&after).content(), after.content());
+}
+
+#[test]
 fn in_a_row_that_runs_on_the_chain_ends_one_beyond_the_last() {
     let mut s = empty();
     let p = [(0.0, 5.0), (4.0, 9.0), (10.0, 5.0)].map(|(x, y)| point(&mut s, x, y));
