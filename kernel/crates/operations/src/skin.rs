@@ -66,8 +66,8 @@ use pm_geometry::{
 use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MODEL_EXTENT, Range,
-    Transform, Vec2, Vec3, classify, compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact,
-    larger_tolerance, part_bound, same_parameter, second_order_step, smaller_exact,
+    Transform, Vec2, Vec3, classify, compare_exact, compare_parameters, equal_exact, exceeds_local_tolerance,
+    floored_tolerance, larger_exact, larger_tolerance, part_bound, same_parameter, second_order_step, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -900,7 +900,7 @@ impl EdgePlan {
         let measured = self.curve.deviations_on_surfaces(sides, lo, hi);
         for ((surface, pcurve), deviation) in sides.into_iter().zip(measured) {
             if self.verify_trim || pm_numerics::exceeds_stored_tolerance(deviation, self.tol) {
-                if !storable(deviation) {
+                if exceeds_local_tolerance(deviation) {
                     return None;
                 }
                 let allowed = Range::new(deviation, MAX_LOCAL_TOL);
@@ -1823,7 +1823,7 @@ fn free_crease_end(
         return None;
     }
     let tol = node.tolerance() + a.dist(*b) * 0.5;
-    storable(tol).then_some((id, ((*a + *b) * 0.5, tol)))
+    (!exceeds_local_tolerance(tol)).then_some((id, ((*a + *b) * 0.5, tol)))
 }
 
 /// The kind of `edge` where its places determine it, or none where [`edge_kinds`] must check its ends.
@@ -1999,15 +1999,15 @@ fn crease_places(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], [a, b]: [&Moving; 2
 /// its ends: where they keep one image of their vertices ([`keeps_end`]), as between the pieces of a round, which are
 /// tangent to the supports at the ends of their edge. Where the faces part at an end as along the edge, as two planes
 /// creased by 0.003 rad do, and around a ring, which closes nowhere, the image ends nowhere the offsets meet, and they
-/// are intersected. A crease that closes is still cut where its plan does not hold the image ([`Stop::Cut`]): its curve on
-/// the other face, that of the feet of its points ([`feet_of`]), lies off the image by more than a plan may hold
-/// ([`storable`]), or is not found. Its tolerance is that of its plan, and so is the decision. The tolerance of the plan
-/// holds each of four distances whose sum bounds how far the exact image under the first face lies from the exact
-/// offset of the second ([`CREASE_PLAN_TERMS`]): so where that distance exceeds four times what a plan may hold at one
-/// of the places of the crease ([`crease_places`]), either way, no plan holds it, and it is cut before one is made. The tolerance of the image and
-/// the zone of the crossing ([`on_crossing`]) part at small angles in opposite directions: of two pieces of a round
-/// that part along their edge by 0.003 rad, offset by 2, the image lies 1.2·10⁻⁵ from the other offset, while their
-/// crossing is determined to 0.005 only by offsets within 2·10⁻⁵.
+/// are intersected. A crease that closes is still cut where its plan does not hold the image ([`Stop::Cut`]): its curve
+/// on the other face, that of the feet of its points ([`feet_of`]), lies off the image by more than a plan may hold
+/// ([`exceeds_local_tolerance`]), or is not found. Its tolerance is that of its plan, and so is the decision. The
+/// tolerance of the plan holds each of four distances whose sum bounds how far the exact image under the first face
+/// lies from the exact offset of the second ([`CREASE_PLAN_TERMS`]): so where that distance exceeds four times what a
+/// plan may hold at one of the places of the crease ([`crease_places`]), either way, no plan holds it, and it is cut
+/// before one is made. The tolerance of the image and the zone of the crossing ([`on_crossing`]) part at small angles
+/// in opposite directions: of two pieces of a round that part along their edge by 0.003 rad, offset by 2, the image
+/// lies 1.2·10⁻⁵ from the other offset, while their crossing is determined to 0.005 only by offsets within 2·10⁻⁵.
 ///
 /// # Cost
 /// One pass over the places and, for a candidate image, [`crease_places`] either way.
@@ -2023,8 +2023,11 @@ fn crease_kind(
             .all(|end| end.is_some_and(PlaceImages::agree));
     // Where the distance at a place exceeds the sum of its terms at what a plan may hold, one of them exceeds it.
     let unheld = |lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]| {
-        crease_places(edge, lanes, moving)
-            .is_some_and(|places| places.iter().any(|place| !storable(place.off / CREASE_PLAN_TERMS)))
+        crease_places(edge, lanes, moving).is_some_and(|places| {
+            places
+                .iter()
+                .any(|place| exceeds_local_tolerance(place.off / CREASE_PLAN_TERMS))
+        })
     };
     let touches_inside = !closes
         && edge.start().is_some()
@@ -2105,12 +2108,6 @@ fn feet_of(curve: &Curve, range: (f64, f64), ring: bool, plan: &FacePlan, near: 
     let (pcurve, _) = surface.fit_pcurve(vec![range.0, range.1], winding, exact).ok()?;
     let off = curve.deviation_on_surface(surface, &pcurve, range.0, range.1);
     Some((pcurve, off))
-}
-
-/// Whether a plan may hold the tolerance `tol`: within the largest local tolerance, whatever the world admits for the
-/// bodies of a file. An edge or a point of a vertex that would need more is not where the plan put it.
-fn storable(tol: f64) -> bool {
-    !pm_numerics::exceeds_local_tolerance(tol)
 }
 
 /// The other lane of the new edge of `lane` in the faces of the skin (`index` by their IDs) around `gaps`
@@ -3772,7 +3769,7 @@ fn edge_plan(
             }
         }
     }
-    let verify_trim = !storable(branch.tolerance());
+    let verify_trim = exceeds_local_tolerance(branch.tolerance());
     let mut plan = EdgePlan {
         curve: branch.curve.clone(),
         at: ends,
@@ -5359,7 +5356,7 @@ enum Stop {
 /// what showed the pair. [`Stop::Banded`] where the faces around a node have no corner and two of them each a loop
 /// wholly on the gap; where a face has such a loop at a node where no face has a corner otherwise, [`Stop::Fails`]
 /// with what showed the first gap. [`Stop::Cut`] with every crease whose image is not planned within what a plan may
-/// hold ([`storable`]), or whose curve on a face is not found, where no other edge fails.
+/// hold ([`exceeds_local_tolerance`]), or whose curve on a face is not found, where no other edge fails.
 fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &Gaps) -> Result<Plan, Stop> {
     // A failure at the node `node` of a gap is the failure that showed the gap.
     let at_node = |node: VertexId, error: SkinError| gaps.cause(world, node).unwrap_or(error);
@@ -5731,7 +5728,7 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
             }
             let unheld: BTreeSet<EdgeId> = edge_plans
                 .iter()
-                .filter(|(_, plan)| !storable(plan.tol))
+                .filter(|(_, plan)| exceeds_local_tolerance(plan.tol))
                 .map(|(image, _)| image.edge())
                 .collect();
             if let Some(&lost) = unheld.iter().find(|&&id| !is_image_crease(id)) {
@@ -5741,8 +5738,8 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 return Err(Stop::Cut(unheld));
             }
             if let Some((id, _)) = vertex_plans.iter().find(|(_, vertex)| {
-                !(vertex.points.iter().all(|&(_, tol)| storable(tol))
-                    && vertex.corners.iter().all(|corner| storable(corner.tol)))
+                vertex.points.iter().any(|&(_, tol)| exceeds_local_tolerance(tol))
+                    || vertex.corners.iter().any(|corner| exceeds_local_tolerance(corner.tol))
             }) {
                 return Err(Stop::Fails(at_node(*id, SkinError::VertexSplits(*id))));
             }
@@ -7674,7 +7671,10 @@ mod tests {
                 let tol = planned.iter().fold(0.0, |most, (_, plan)| {
                     larger_exact(most, plan.tol, "tolerances, the largest of which is held")
                 });
-                assert!(!storable(tol), "the plan holds the image to {tol} at {above}");
+                assert!(
+                    exceeds_local_tolerance(tol),
+                    "the plan holds the image to {tol} at {above}"
+                );
             }
             Err(error) => assert_eq!(error, SkinError::EdgeLost(edge.id()), "no curve of the feet at {above}"),
         }
@@ -7743,7 +7743,7 @@ mod tests {
             (tol((t0, far)) - 1.0).abs() < 1e-9,
             "beyond, it lies 1 beside the edge at the far end"
         );
-        assert!(!storable(tol((t0, far))));
+        assert!(exceeds_local_tolerance(tol((t0, far))));
     }
 
     /// The plan of an edge on the unit circle about z, a branch over one period from 0, followed from `around` where
