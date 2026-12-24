@@ -5946,17 +5946,17 @@ fn beyond_joints(
 
 /// B2, the changes of support: every piece whose contact curve crosses a smooth edge of its support inside its range,
 /// on its edge or in the extension beyond the end of its chain, is split there into pieces joined at cross sections,
-/// those beyond the edge rolling on the faces the ball rolls onto ([`walk_beyond`]): the contact point runs on, and
-/// the pieces meet G1 because their supports do. The contact of a chord measured from the edge also passes over an
-/// edge that opens, from one support of its chain to the next ([`support_beyond`]); its pieces share the chord there
-/// and open as their supports do. A piece is split again as long as one of its contact curves passes over
-/// an edge; the lowest part keeps the index of the piece, the others are appended in the order of u, and the
-/// joints at its ends are carried over ([`replace_piece`]). The joint between two parts is one like those between the
-/// edges of a chain: its cross curve has its corner on the edge between ([`support_change`]). A change in the extension
-/// matters where the faces at the end of the chain cut the sheet only beyond it: the contact curve of a round along
-/// the foot of a slanted wall standing on a prism with rounded edges, where the prism ends under the wall, runs over
-/// the smooth edge below a round onto the side before the end face of the prism caps the blend, and that face cuts
-/// the parts on both sides of the change.
+/// those beyond the edge rolling on the faces the ball rolls onto ([`walk_beyond`]): the contact point runs on, and the
+/// pieces meet G1 because their supports do. The contact of a chord measured from the edge also passes over an edge
+/// that opens, from one support of its chain to the next ([`support_beyond`]); its pieces share the chord there and
+/// open as their supports do. A piece is split again as long as one of its contact curves passes over an edge; the
+/// lowest part keeps the index of the piece, the others are appended in the order of u, and the joints at its ends are
+/// carried over ([`replace_piece`]). The joint between two parts is one like those between the edges of a chain: its
+/// cross curve has its corner on the edge between ([`support_change`]). A change in the extension matters where the
+/// faces at the end of the chain cut the sheet only beyond it: the contact curve of a round along the foot of a slanted
+/// wall standing on a prism with rounded edges, where the prism ends under the wall, runs over the smooth edge below a
+/// round onto the side before the end face of the prism caps the blend, and that face cuts the parts on both sides of
+/// the change.
 ///
 /// A crossing through a vertex of the support changes the support onto the face its continuation enters there if every
 /// edge crossed on the way is smooth ([`through_vertex`]); otherwise the segments resolve it as an overflow over the
@@ -6600,13 +6600,13 @@ fn rounds_between(
 ///
 /// # Errors
 /// [`BlendError::NoSection`] where a blend has no cross section on the edge and its contact curve does not leave its
-/// support before, or its band folds; [`BlendError::CannotExtend`] where a blend ends on the edge
+/// support before, or its band folds on the edge; [`BlendError::CannotExtend`] where a blend ends on the edge
 /// beyond the change or no part of it can be fitted; [`BlendError::IntersectionFailed`] where the crossings of a
 /// contact curve fail.
 ///
-/// Where a blend ends in the extension beyond the end of the chain before the end of the range, the walk ends there
-/// too, its end kept in `bounded`: the sheet need not reach farther than where its contact curves are ended, which the
-/// segments decide ([`Builder::bounded`]); only a contact curve not ended there fails, with
+/// Where a blend ends or folds in the extension beyond the end of the chain before the end of the range, the walk ends
+/// there too, its end kept in `bounded`: the sheet need not reach farther than where its contact curves are ended,
+/// which the segments decide ([`Builder::bounded`]); only a contact curve not ended there fails, with
 /// [`BlendError::CannotExtend`].
 ///
 /// # Cost
@@ -6788,19 +6788,28 @@ fn walk_beyond(
                         "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
                     ),
                 ));
-                let Some((limit, ended)) = ends[usize::from(upper)] else {
-                    out.push(rolled_piece(piece, blended, toward(range_end), supports, rolls_on)?);
-                    return Ok(Beyond {
-                        pieces: out,
-                        last: None,
-                        runs_out: run_out.filter(|_| reaches_run_out(piece_end)).map(|(v, _)| v),
-                    });
-                };
+                let past_the_edge = |t: f64| compare_parameters(t, edge_end) == ahead;
                 // The blend ends before the range: beyond the end of the chain the sheet reaches as far as it does;
-                // on the edge, up to its end within the parameter resolution, it cannot extend.
-                if compare_parameters(range_end, edge_end) != ahead {
-                    return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
-                }
+                // on the edge, up to its end within the parameter resolution, it cannot extend. A band that folds
+                // beyond the end of the chain ends there as well.
+                let (limit, ended) = match ends[usize::from(upper)] {
+                    Some(found) if past_the_edge(range_end) => found,
+                    Some((limit, _)) => {
+                        return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
+                    }
+                    None => match blended.band_folds(at.t, range_end) {
+                        Some(fold) if past_the_edge(fold) => (DomainLimit::NoSection, fold),
+                        Some(fold) => return Err(BlendError::NoSection(piece.edge, SectionStop::limit(fold))),
+                        None => {
+                            out.push(rolled_part(piece, blended, toward(range_end), supports, rolls_on)?);
+                            return Ok(Beyond {
+                                pieces: out,
+                                last: None,
+                                runs_out: run_out.filter(|_| reaches_run_out(piece_end)).map(|(v, _)| v),
+                            });
+                        }
+                    },
+                };
                 let mut last = None;
                 for depth in (1..=BLEND_MARCH_HALVINGS).rev() {
                     let end = ended + (at.t - ended) / f64::from(1u32 << depth);
@@ -9075,11 +9084,11 @@ impl Change {
     }
 }
 
-/// The changes of support of a piece along its edge ([`change_supports`]): the crossings of its contact curves with
-/// the loops of their supports inside the range of the piece at which the contact passes over a single edge in its
+/// The changes of support of a piece along its edge ([`change_supports`]): the crossings of its contact curves with the
+/// loops of their supports inside the range of the piece at which the contact passes over a single edge in its
 /// interior, across it ([`change_place`]), or over the edges at a vertex ([`support_beyond`]), unless the face beyond
-/// caps the blend ([`caps_beyond_end`]). A hit belonging to an end of the range ([`is_own_end`]) is
-/// already a corner and cannot change support inside the piece. A ring has only its seam.
+/// caps the blend ([`caps_beyond_end`]). A hit belonging to an end of the range ([`is_own_end`]) is already a corner
+/// and cannot change support inside the piece. A ring has only its seam.
 ///
 /// A crossing lies on its edge from an end of the range where the contact curve lies on the edge it crosses
 /// ([`on_edge_within`]) from that end up to the crossing: for a crossing in a point at the end and halfway to the
@@ -9400,13 +9409,13 @@ fn support_beyond(
     }
 }
 
-/// Whether the face `beyond` that the contact curve on `side` of `piece` enters across edges it passes over at `crossing`
-/// ([`support_beyond`]), at the parameter `t` of the contact curve and `lane_t` of the edge it crosses, caps the blend
-/// there instead of becoming its support: the crossing lies at an end of the edge or wholly beyond it, so that the
-/// piece beyond it would lie in the extension beyond the end of the chain; `beyond` is a face at the vertex where the
-/// chain ends that is no support of the piece; and the extension of the blend meets it ([`meets_the_extension`]). The
-/// contact curve then leaves its support there as across a sharp edge at the end of the chain (B2), and the face beyond
-/// is cut against the sheet in phase C like every face that caps it.
+/// Whether the face `beyond` that the contact curve on `side` of `piece` enters across edges it passes over at
+/// `crossing` ([`support_beyond`]), at the parameter `t` of the contact curve and `lane_t` of the edge it crosses, caps
+/// the blend there instead of becoming its support: the crossing lies at an end of the edge or wholly beyond it, so
+/// that the piece beyond it would lie in the extension beyond the end of the chain; `beyond` is a face at the vertex
+/// where the chain ends that is no support of the piece; and the extension of the blend meets it
+/// ([`meets_the_extension`]). The contact curve then leaves its support there as across a sharp edge at the end of the
+/// chain (B2), and the face beyond is cut against the sheet in phase C like every face that caps it.
 ///
 /// A change of support in the extension onto any other face stays a change, and so does one before the end. A face
 /// that the extension does not meet caps nothing: the contact curve changes its support onto it as before the end, and

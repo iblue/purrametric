@@ -4173,9 +4173,9 @@ impl Blended {
         &self.supports[side.index()]
     }
 
-    /// The first u from u0 on at which the band of a folded blend folds over itself, in closed form: u0 where it folds
-    /// along its whole length, empty where it never does. The closed form of `band_folds` of the build, which is the
-    /// general way and answers a blend surface too (see there).
+    /// The first u from u0 in either direction at which the band of a folded blend folds over itself, in closed form:
+    /// u0 where it folds along its whole length, empty where it never does. The closed form of `band_folds` of the
+    /// build, which is the general way and answers a blend surface too (see there).
     ///
     /// # Preconditions
     /// The blend is folded.

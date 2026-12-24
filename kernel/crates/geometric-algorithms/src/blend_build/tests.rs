@@ -3371,6 +3371,19 @@ fn eccentric_tubes(radius: f64) -> BlendSurface {
 }
 
 #[test]
+fn the_nearest_fold_of_a_band_is_sought_from_either_end() {
+    let b = eccentric_tubes(1.0);
+    let folds: Vec<f64> = b
+        .knots(0.0, TAU)
+        .into_iter()
+        .filter(|&u| b.band_folds(u, u).is_some())
+        .collect();
+    assert!(folds.len() > 1, "the band folds over a stretch: {folds:?}");
+    assert_eq!(b.band_folds(0.0, TAU), folds.first().copied());
+    assert_eq!(b.band_folds(TAU, 0.0), folds.last().copied());
+}
+
+#[test]
 fn the_hidden_belt_of_a_closed_round_ends_on_the_symmetry_plane() {
     assert!(box_round().inner_ridge().is_none());
     let regular = eccentric_tubes(0.5);

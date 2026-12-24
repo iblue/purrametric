@@ -136,22 +136,23 @@ pub trait GeometricAlgorithmsBlended {
     /// of [`BlendSurface::extended`].
     fn extended(&self, w0: f64, w1: f64) -> Blended;
 
-    /// The first u in [u0, u1] at which the band between the contact curves folds over itself (a swallowtail): a point
-    /// of its cross section moves backwards against the motion of the cross section, 1 − r · κ · cos θ ≤ 0 for a
-    /// constant radius r, κ the curvature of the path of the centre and θ the angle of the point from its principal
-    /// normal. At a contact point it is a contact curve that runs backwards and forms a loop on its support; between
-    /// them the shoulder of a full round of a tightly curved wall. A blend surface is checked at the knots of its fit
-    /// ([`BlendSurface::band_folds`]); a cylinder never folds; a torus or a sphere folds along its whole length where
-    /// the band crosses the axis, R + r · cos w < 0 over its arc (R the radius of the path of the centre, w the place
-    /// on the circle of the torus), and touches it in a pole where that is 0 within the linear resolution, no fold. A
-    /// folded chord never folds: its contact points lie on one side of the axis, and a line between them stays there.
+    /// The first u from `from` towards `to`, in either direction, at which the band between the contact curves folds
+    /// over itself (a swallowtail): a point of its cross section moves backwards against the motion of the cross
+    /// section, 1 − r · κ · cos θ ≤ 0 for a constant radius r, κ the curvature of the path of the centre and θ the
+    /// angle of the point from its principal normal. At a contact point it is a contact curve that runs backwards and
+    /// forms a loop on its support; between them the shoulder of a full round of a tightly curved wall. A blend surface
+    /// is checked at the knots of its fit ([`BlendSurface::band_folds`]); a cylinder never folds; a torus or a sphere
+    /// folds along its whole length where the band crosses the axis, R + r · cos w < 0 over its arc (R the radius of
+    /// the path of the centre, w the place on the circle of the torus), and touches it in a pole where that is 0 within
+    /// the linear resolution, no fold. A folded chord never folds: its contact points lie on one side of the axis, and
+    /// a line between them stays there.
     ///
     /// A curvature strip must already have passed the inverse check
     /// over its complete represented domain.
     ///
     /// # Cost
     /// A blend surface: an exact cross section and the first derivatives of its fit per knot. Folded: O(1).
-    fn band_folds(&self, u0: f64, u1: f64) -> Option<f64>;
+    fn band_folds(&self, from: f64, to: f64) -> Option<f64>;
 
     /// Returns the rolling centre and both contact points in world coordinates
     /// at one station, ordered left then right. All three share one cross section.
@@ -456,13 +457,13 @@ impl GeometricAlgorithmsBlended for Blended {
         }
     }
 
-    fn band_folds(&self, u0: f64, u1: f64) -> Option<f64> {
+    fn band_folds(&self, from: f64, to: f64) -> Option<f64> {
         if let Surface::Blend(b) = &self.surface {
-            return b.band_folds(u0, u1);
+            return b.band_folds(from, to);
         }
         // The inverse of a fitted curvature strip has already been
         // certified over the complete net including its extensions.
-        self.symmetry.and_then(|_| self.folded_band_folds(u0))
+        self.symmetry.and_then(|_| self.folded_band_folds(from))
     }
 
     fn ball_and_contacts(&self, u: f64) -> Result<(Vec3, [Vec3; 2]), BlendSurfaceError> {
