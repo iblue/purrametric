@@ -4963,6 +4963,7 @@ pub(super) fn trace(
                 first.get_or_insert(failure);
                 options.no_roll_edges.push(edge);
             }
+            Ok(Attempt::NotchBeside(edges)) => options.no_roll_edges.extend(edges),
             // The table of overflows asks for a ball along an edge, and no piece along it can be built (the contact
             // curve only touches the edge, or lies beyond it from the start): as for a ball that does not get on.
             Err(failure @ BlendError::Unsupported(BlendUnsupported::Overflow(_, crossed)))
@@ -5101,6 +5102,9 @@ enum Attempt {
     /// A ball that the table of overflows sends along this edge does not get on along it: the phase runs again, with
     /// the blend notching over it. With the failure of the ball, which stands if that fails too.
     NoRoll(EdgeId, BlendError),
+    /// Balls roll along these edges of supports over which blends beside them notch ([`kept_beside_a_notch`]): the
+    /// phase runs again, with all of them notching.
+    NotchBeside(Vec<EdgeId>),
 }
 
 /// The longest way a contact curve can run on the supports of the piece `piece` from the vertex `v`, to where it has
@@ -5569,6 +5573,10 @@ fn trace_guided(
         )
     })? {
         return Ok(Attempt::NoRoll(edge, failure));
+    }
+    let beside = kept_beside_a_notch(world, (options, chains), &traced)?;
+    if !beside.is_empty() {
+        return Ok(Attempt::NotchBeside(beside));
     }
     join_walks(world, chains, &mut traced, &mut ends, &mut builder.crossings);
     if let Some(failure) = unfitted_fold(world, &traced, &unjoined) {
@@ -8121,6 +8129,99 @@ fn cliff_from_start(
         }
     }
     Ok(off_its_support)
+}
+
+/// The far edges of supports narrower than the reach of a ball that `pieces` keep where a blend that ends at the same
+/// vertex notches over the same support. Where two blends of one convexity meet over a support beyond which both lie,
+/// one ball on its far edge and one on its continuation have their centres at different depths, and the blends end in a
+/// step beside each other. So the blends that meet there keep the far edges of the support together or notch over it
+/// together: an edge kept beside a notch is given up, which makes a notch of its blend and so reaches the next blend at
+/// the other end of that.
+///
+/// | The blend beside it over the same support | An edge the table keeps where it can be built ([`Overflowed::Kept`]) |
+/// |---|---|
+/// | Keeps its far edge | Stays |
+/// | Stands on the support somewhere along its edge | Stays: the depth of its ball follows from the support |
+/// | Lies beyond the whole support and notches, because its far edge is smooth, blended, or no ball rolls along it | Is given up |
+///
+/// An edge of the opposite convexity, one the caller names and every edge where the options keep them all stay in any
+/// case.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the crossings of a contact curve with its support fail.
+///
+/// # Cost
+/// O(pieces) without a kept edge. With one, a map over the ends of the pieces, and per blend beside a kept edge the
+/// crossings of its contact curve with the support.
+fn kept_beside_a_notch(
+    world: &World,
+    (options, chains): (&BlendOptions, &[Chain]),
+    pieces: &[TracedPiece],
+) -> Result<Vec<EdgeId>, BlendError> {
+    if options.overflow.keep || !options.overflow.notch {
+        return Ok(Vec::new());
+    }
+    let kept = |piece: &TracedPiece, side: usize| {
+        piece.rolls_on[side].filter(|far| {
+            let entry = overflowed(options, &chains[piece.chain], world.edge(*far), OverflowPlace::Beyond);
+            entry == Overflowed::Kept && !options.cliff_edges.contains(far)
+        })
+    };
+    if !pieces
+        .iter()
+        .any(|piece| (0..2).any(|side| kept(piece, side).is_some()))
+    {
+        return Ok(Vec::new());
+    }
+    // Per vertex where a chain ends, support there and convexity the sides of the pieces over it: of the parts of a
+    // split piece the one that reaches the vertex along the edge.
+    let mut over: BTreeMap<(VertexId, FaceId, bool), Vec<(usize, usize)>> = BTreeMap::new();
+    let mut beside_edge = vec![None; pieces.len()];
+    for (i, piece) in pieces.iter().enumerate() {
+        let edge = world.edge(piece.edge);
+        let (t0, t1) = piece.edge_range(world);
+        let part = Range::new(piece.range.0, piece.range.1).overlap(Range::new(t0, t1));
+        let Some(part) = part.filter(|part| !is_sliver(part.lo(), part.hi())) else {
+            continue;
+        };
+        beside_edge[i] = Some(part);
+        for (upper, t, vertex) in [(false, t0, edge.start()), (true, t1, edge.end())] {
+            let Some(vertex) = vertex else { continue };
+            if part.holds(t) != Placement::Within || chains[piece.chain].joined_to((piece.edge, upper)).is_some() {
+                continue;
+            }
+            for side in 0..2 {
+                over.entry((vertex.id(), piece.supports[side], piece.convex))
+                    .or_default()
+                    .push((i, side));
+            }
+        }
+    }
+    let mut notched = Vec::new();
+    for (&place, beside) in &over {
+        if !beside.iter().any(|&(i, side)| kept(&pieces[i], side).is_some()) {
+            continue;
+        }
+        for &(i, side) in beside {
+            let part = beside_edge[i].expect("a piece at a vertex lies beside its edge");
+            if parts_on_support(world, &pieces[i], side, part)?.is_empty() {
+                notched.push(place);
+                break;
+            }
+        }
+    }
+    let mut given_up = BTreeSet::new();
+    while let Some(place) = notched.pop() {
+        let (_, support, convex) = place;
+        for &(i, side) in over.get(&place).into_iter().flatten() {
+            if let Some(far) = kept(&pieces[i], side)
+                && given_up.insert(far)
+            {
+                notched.extend(world.edge(pieces[i].edge).vertices().map(|v| (v.id(), support, convex)));
+            }
+        }
+    }
+    Ok(given_up.into_iter().collect())
 }
 
 /// Whether the chord and length of this spring both fail to resolve an Edge

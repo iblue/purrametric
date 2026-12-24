@@ -3168,6 +3168,77 @@ fn a_round_wider_than_the_face_beside_it_notches_where_no_cliff_edge_is_allowed(
     assert_valid_with_volume(&mut world, body, (300.0 - lost) * 10.0);
 }
 
+/// The frame of walls 5 thick and 30 high around a square bore 30 wide about the z axis, and the four rims of the bore
+/// at its top. With `rounded` the outer rim of the wall at y = 20 carries a round of r = 2, so the top of that wall ends
+/// in a smooth edge.
+fn frame_around_a_bore(world: &mut World, rounded: bool) -> (BodyId, Vec<EdgeId>) {
+    let body = block(world, 1, Vec3::new(-20.0, -20.0, 0.0), Vec3::new(20.0, 20.0, 30.0));
+    let bore = block(world, 2, Vec3::new(-15.0, -15.0, -1.0), Vec3::new(15.0, 15.0, 31.0));
+    world.boolean(body, &[bore], BoolOp::Subtract).expect("the bore");
+    name_all(world);
+    if rounded {
+        let outer = edge_between(world, body, Vec3::new(-20.0, 20.0, 30.0), Vec3::new(20.0, 20.0, 30.0));
+        fillet(world, body, &[(vec![outer], 2.0)]).expect("the round of the outer rim");
+        name_all(world);
+    }
+    let corners = [(-15.0, -15.0), (15.0, -15.0), (15.0, 15.0), (-15.0, 15.0)].map(|(x, y)| Vec3::new(x, y, 30.0));
+    let rims = (0..4).map(|k| edge_between(world, body, corners[k], corners[(k + 1) % 4]));
+    (body, rims.collect())
+}
+
+/// How far the arc of radius `r` lies from the wall it touches, `depth` above the touch, for 0 ≤ `depth` ≤ r.
+fn off_the_wall(r: f64, depth: f64) -> f64 {
+    r - sqrt(r * r - depth * depth)
+}
+
+#[test]
+fn the_rounds_of_a_bore_in_walls_thinner_than_them_keep_the_outer_rims_together() {
+    // r = 8 against walls 5 thick: each ball touches the wall of the bore and rolls along the outer rim, its centre 8
+    // from the wall and √(8² − 3²) below the top. The section at the height u above the touches is the square of the
+    // outside less one that has grown by the distance of the arc from the wall.
+    let mut world = World::new();
+    let (body, rims) = frame_around_a_bore(&mut world, false);
+    fillet(&mut world, body, &[(rims, 8.0)]).expect("the rounds along the outer rims");
+    let lost = integral(
+        |u| {
+            let bore = 30.0 + 2.0 * off_the_wall(8.0, u);
+            bore * bore - 900.0
+        },
+        0.0,
+        sqrt(55.0),
+    );
+    assert_valid_with_volume(&mut world, body, 700.0 * 30.0 - lost);
+}
+
+#[test]
+fn the_rounds_of_a_bore_notch_together_where_the_top_of_one_wall_has_no_sharp_far_edge() {
+    // The frame above with its outer rim at y = 20 rounded with r = 2: no ball rolls along the smooth end of the top
+    // there, and that round of the bore notches. The three beside it could keep their outer rims, with centres
+    // 8 − √55 higher: all four notch, their centres 8 below the top. At the depth d the square bore has grown by the
+    // distance of the arc from the wall, through the outer walls as long as that is more than 5.
+    let mut world = World::new();
+    let (body, rims) = frame_around_a_bore(&mut world, true);
+    fillet(&mut world, body, &[(rims, 8.0)]).expect("the rounds through the walls");
+    let through = 8.0 - sqrt(55.0);
+    let section = |d: f64| {
+        let grown = off_the_wall(8.0, 8.0 - d);
+        let outer = 20.0 - if d < 2.0 { off_the_wall(2.0, 2.0 - d) } else { 0.0 };
+        40.0 * (20.0 + outer) - (30.0 + 2.0 * grown) * (15.0 + grown + outer.min(15.0 + grown))
+    };
+    // The depth at which the arc leaves the wall at y = 20 through its round.
+    let (mut lo, mut hi) = (through, 2.0);
+    for _ in 0..60 {
+        let d = (lo + hi) / 2.0;
+        if off_the_wall(8.0, 8.0 - d) + off_the_wall(2.0, 2.0 - d) > 5.0 {
+            lo = d;
+        } else {
+            hi = d;
+        }
+    }
+    let kept = integral(section, through, lo) + integral(section, lo, 2.0) + integral(section, 2.0, 8.0);
+    assert_valid_with_volume(&mut world, body, kept + 700.0 * 22.0);
+}
+
 #[test]
 fn a_round_whose_contact_curve_crosses_an_edge_of_its_own_convexity_notches_over_it() {
     // A prism 10 high whose top is the trapezoid of width w(x) = 2 + x / 5 from x = 0 to 40: r = 5 on the edge of the
