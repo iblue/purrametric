@@ -1,23 +1,38 @@
 #!/usr/bin/env bash
 # Runs a heavy job: a command that compiles more than a crate or two, or that runs all tests. One heavy job runs at a
-# time on the machine, whatever worktree it belongs to; the next one waits for its turn.
+# time on the machine, whatever worktree it belongs to; the next one waits for its turn. A machine with room for more
+# has their number in the file `JOBS_FILE`, which belongs to the machine and not to the repository.
 #
 #     tools/heavy.sh <command> [argument…]                 # e.g. tools/heavy.sh cargo nextest run -p pm-operations
 #     tools/heavy.sh --own-limits <command> [argument…]    # a job that starts its own steps, each under a limit
+#     tools/heavy.sh --alone <command> [argument…]         # a job beside which no other one runs, on any machine
 #
 # The job runs in a scope of its own that may take `MEMORY_LIMIT_GB`, so that one that runs away ends alone instead of
 # taking the machine with it, and with `COMPILERS` compilers side by side. With `--own-limits` the job itself gets no
 # limit: it gives one to each of its steps (`tools/gate.sh`).
 #
-# Called from within a heavy job it runs the command at once, as a part of that job. The lock is a file that
-# `flock <file> <command>` takes as well, so a job started that way counts as one too.
+# Called from within a heavy job it runs the command at once, as a part of that job. The first turn is the lock of a
+# file that `flock <file> <command>` takes as well, so a job started that way counts as one too. The jobs that wait
+# get their turn in the order in which they came; one that runs alone lets no later one pass.
 #
 # Ends with the status of the command. A signal that ends this script ends the command first.
 
 set -euo pipefail
 
-# The file whose lock is the turn. One for the machine, not one per worktree: they share the memory.
+# The file whose lock is the first turn; the second is that of `$LOCK.2`, and so on. One set for the machine, not one
+# per worktree: they share the memory.
 readonly LOCK=/tmp/purrametric-build.lock
+
+# The file whose lock the first of the waiting jobs holds until it has its turn.
+readonly DOOR=$LOCK.door
+
+# The file with the number of heavy jobs that may run at a time on this machine; without it, one. The machine needs
+# `MEMORY_LIMIT_GB` for each of them besides `RESERVE_GB`, and should have `COMPILERS` processors for each.
+readonly JOBS_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/purrametric/heavy-jobs
+
+# How often the first of the waiting jobs looks for a free turn where there are several, in seconds: `flock` waits for
+# one file only.
+readonly TURN_POLL=1
 
 # The memory of a job, in GiB: what every command of the repository may take.
 readonly MEMORY_LIMIT_GB=8
@@ -34,12 +49,17 @@ readonly MEMORY_POLL=5
 readonly COMPILERS=5
 
 own_limits=
-if [[ ${1:-} == --own-limits ]]; then
-  own_limits=1
-  shift
-fi
+alone=
+while [[ ${1:-} == --* ]]; do
+  case $1 in
+    --own-limits) own_limits=1 ;;
+    --alone) alone=1 ;;
+    *) set -- ;;
+  esac
+  (($# == 0)) || shift
+done
 if (($# == 0)); then
-  echo "usage: tools/heavy.sh [--own-limits] <command> [argument…]" >&2
+  echo "usage: tools/heavy.sh [--own-limits] [--alone] <command> [argument…]" >&2
   exit 2
 fi
 
@@ -63,11 +83,59 @@ if within_heavy_job; then
   exec env PURRAMETRIC_HEAVY_JOB=1 "${run[@]}"
 fi
 
-exec {turn}>>"$LOCK"
-if ! flock --nonblock "$turn"; then
-  echo "heavy: waiting for another heavy job on this machine" >&2
-  flock "$turn"
+jobs_at_a_time=1
+if [[ -e $JOBS_FILE ]]; then
+  jobs_at_a_time=$(<"$JOBS_FILE")
+  if [[ ! $jobs_at_a_time =~ ^[1-9][0-9]?$ ]]; then
+    echo "heavy: $JOBS_FILE does not hold a number of jobs from 1 to 99" >&2
+    exit 2
+  fi
 fi
+
+# The descriptors of the turns this job holds.
+turns=()
+
+# Takes the turn of the number `$1` if it is free, or waits for it with `$2` = wait. Fails if it is not free.
+take_turn() {
+  local file=$LOCK turn
+  (($1 == 1)) || file=$LOCK.$1
+  exec {turn}>>"$file"
+  if [[ ${2:-} == wait ]]; then
+    flock "$turn"
+  elif ! flock --nonblock "$turn"; then
+    exec {turn}>&-
+    return 1
+  fi
+  turns+=("$turn")
+}
+
+# Takes a turn that is free. Fails if there is none.
+take_any_turn() {
+  local number
+  for ((number = 1; number <= jobs_at_a_time; number++)); do
+    take_turn "$number" && return 0
+  done
+  return 1
+}
+
+exec {door}>>"$DOOR"
+if ! flock --nonblock "$door"; then
+  echo "heavy: waiting behind another job that waits" >&2
+  flock "$door"
+fi
+if [[ -n $alone ]]; then
+  echo "heavy: waiting until no other heavy job runs on this machine" >&2
+  for ((number = 1; number <= jobs_at_a_time; number++)); do
+    take_turn "$number" wait
+  done
+elif ! take_any_turn; then
+  echo "heavy: waiting for a heavy job on this machine to end" >&2
+  until take_any_turn; do
+    sleep "$TURN_POLL"
+  done
+fi
+exec {door}>&-
+
 if (($(available_gb) < MEMORY_LIMIT_GB + RESERVE_GB)); then
   echo "heavy: waiting for $((MEMORY_LIMIT_GB + RESERVE_GB)) GiB of free memory" >&2
   while (($(available_gb) < MEMORY_LIMIT_GB + RESERVE_GB)); do
@@ -81,8 +149,13 @@ if [[ -z $own_limits ]]; then
   run=(systemd-run --user --scope --quiet -p MemoryMax="${MEMORY_LIMIT_GB}G" "${run[@]}")
 fi
 
-# The lock is closed for the command: a process it leaves behind would keep the turn for good.
-"${run[@]}" {turn}>&- <&0 &
+# The locks are closed for the command: a process it leaves behind would keep the turn for good.
+(
+  for turn in "${turns[@]}"; do
+    exec {turn}>&-
+  done
+  exec "${run[@]}"
+) <&0 &
 job=$!
 trap 'kill "$job" 2>/dev/null || true' INT TERM HUP
 status=0
