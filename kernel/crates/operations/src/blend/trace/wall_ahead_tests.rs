@@ -188,6 +188,28 @@ fn a_wall_that_both_contacts_pass_by_ends_nothing() {
 }
 
 #[test]
+fn a_step_that_leaves_a_narrower_ridge_ends_nothing() {
+    // At the Vertex the front steps back by 1, half as far as the contact on the top lies from the Edge. The step leans
+    // away from the section there, and its plane comes to that contact 1 beyond the Vertex, where the step itself has
+    // ended and the narrower ridge goes on behind it.
+    let mut world = World::new();
+    let corners = [
+        (0.0, 0.0),
+        (END.x, 0.0),
+        (END.x + 0.5, 1.0),
+        (BLOCK.x, 1.0),
+        (BLOCK.x, BLOCK.y),
+        (0.0, BLOCK.y),
+    ];
+    let body = prism_at(&mut world, 1, &corners, 0.0, BLOCK.z);
+    name_all(&mut world);
+    let edge = edge_to_end(&world, body);
+    for section in &sections() {
+        assert_eq!(wall_at(&world, (body, edge), section, END), None, "{section:?}");
+    }
+}
+
+#[test]
 fn a_contact_that_runs_around_the_body_comes_to_no_wall() {
     // The same groove in the mantle of a shaft: the contact on its end passes behind the groove and runs around.
     let mut world = World::new();
@@ -352,12 +374,12 @@ fn two_faces_end_a_blend_that_leaves_its_supports_over_both() {
 }
 
 /// The block as far as `length` beyond [`END`], and there only what lies above the plane that falls back at 45° from the
-/// line of the Edge: the line goes on as the rim of an overhang over a ledge, which slopes back by 12° along the front.
-/// With the Edge up to [`END`].
+/// line of the Edge: the line goes on as the rim of an overhang over a ledge, which slopes back by 12° along the front
+/// and out by 12° across it. With the Edge up to [`END`].
 fn overhang(world: &mut World, length: f64) -> (BodyId, EdgeId) {
     let slope = tan(f64::to_radians(12.0));
     let full = block(world, 1, Vec3::ZERO, Vec3::new(END.x + length, BLOCK.y, BLOCK.z));
-    let on_the_ledge = |y: f64, z: f64| Vec3::new(END.x - slope * (END.z - z), y, z);
+    let on_the_ledge = |y: f64, z: f64| Vec3::new(END.x - slope * (END.z - z) + slope * y, y, z);
     let corners = [
         on_the_ledge(-10.0, 20.0),
         on_the_ledge(-10.0, -10.0),
@@ -369,7 +391,7 @@ fn overhang(world: &mut World, length: f64) -> (BodyId, EdgeId) {
             .collect(),
         corners: corners.to_vec(),
     }];
-    let ledge = Frame::new(END, Vec3::new(1.0, 0.0, -slope), Vec3::Y).expect("not parallel");
+    let ledge = Frame::new(END, Vec3::new(1.0, -slope, -slope), Vec3::Y).expect("not parallel");
     let below = extruded_along(world, 2, ledge, &loops, Vec3::X * 100.0);
     let done = world.boolean(full, &[below], BoolOp::Subtract).expect("an overhang");
     name_all(world);
@@ -388,6 +410,36 @@ fn a_face_that_runs_along_the_band_does_not_end_it() {
         for section in &sections() {
             let wall = wall_at(&world, (body, edge), section, END);
             assert_eq!(wall.is_some(), ends, "{length}, {section:?}: {wall:?}");
+        }
+    }
+}
+
+/// `body`, which lies in [`BLOCK`], as the hollow of a block around it: every Edge opens the other way there, between the
+/// same Faces.
+fn hollow_of(world: &mut World, body: BodyId) -> BodyId {
+    const WALL: Vec3 = Vec3::new(20.0, 20.0, 20.0);
+    let around = block(world, 9, -WALL, BLOCK + WALL);
+    let done = world.boolean(around, &[body], BoolOp::Subtract).expect("a hollow");
+    name_all(world);
+    done.bodies[0]
+}
+
+#[test]
+fn a_concave_blend_ends_where_the_convex_one_between_the_same_faces_does() {
+    // In the hollow of a body the ball rolls on the same Faces as around it, in the air instead of the material.
+    let two_faces = |world: &mut World| falling_ridge(world, 0.5, [0.5, 0.0]).0;
+    let long_ledge = |world: &mut World| overhang(world, 10.0).0;
+    let short_ledge = |world: &mut World| overhang(world, 2.0).0;
+    let bodies: [(&dyn Fn(&mut World) -> BodyId, bool); 3] =
+        [(&two_faces, true), (&long_ledge, false), (&short_ledge, true)];
+    for (i, (made, ends)) in bodies.into_iter().enumerate() {
+        let mut world = World::new();
+        let body = made(&mut world);
+        let hollow = hollow_of(&mut world, body);
+        let edge = edge_to_end(&world, hollow);
+        for section in &sections() {
+            let wall = wall_at(&world, (hollow, edge), section, END);
+            assert_eq!(wall.is_some(), ends, "body {i}, {section:?}: {wall:?}");
         }
     }
 }

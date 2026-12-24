@@ -2270,7 +2270,7 @@ export const en = {
   'error.Operation.Blend.CannotExtend': 'A surface would have to grow beyond its end. Choose a smaller size.',
   'error.Operation.Blend.NoCap': 'The round or chamfer cannot be closed at {o0}.',
   'error.Operation.Blend.WallBeyondEnd':
-    'The round or chamfer would have to go on beyond {o0} and end at {o1}, but it cannot be continued to there.',
+    'At {o0} the round or chamfer has to end at {o1}, but it cannot be joined to it there.',
   'error.Operation.Blend.UntoldEnd': 'Could not determine how the round or chamfer ends at {o0}.',
   'error.Operation.Blend.CornerFailed': 'The corner at {o0} could not be built.',
   'error.Operation.Blend.IntersectionFailed': 'An intersection of the round or chamfer failed.',

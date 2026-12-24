@@ -3010,6 +3010,24 @@ mod tests {
     use crate::blend::{NARROW_KINK, WIDE_KINK};
     use crate::blend_tests::pentagon_loft;
 
+    #[test]
+    fn a_convex_blend_works_in_the_material_and_a_concave_one_beside_it() {
+        let mut world = World::new();
+        let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 4.0, 4.0));
+        let body = world.body(body);
+        for (p, convex, concave) in [
+            (Vec3::new(2.0, 2.0, 2.0), true, false),
+            (Vec3::new(2.0, 2.0, 5.0), false, true),
+            (Vec3::new(2.0, 2.0, 4.0), false, false),
+        ] {
+            assert_eq!(
+                [works_at(body, p, true), works_at(body, p, false)],
+                [convex, concave],
+                "{p:?}"
+            );
+        }
+    }
+
     /// Phase A of the round of radius `r` of `edge` of `body`, and the splits it made.
     fn defined(
         world: &mut World,

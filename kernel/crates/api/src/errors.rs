@@ -2971,6 +2971,25 @@ mod tests {
     }
 
     #[test]
+    fn an_end_in_front_of_a_wall_is_named_by_its_vertex_and_the_wall() {
+        let end = Name::numbered(None, Token::Point, 5);
+        let error = BlendError::WallBeyondEnd(
+            <pm_topology::VertexId as pm_arena::Id>::from_index(3),
+            <pm_topology::FaceId as pm_arena::Id>::from_index(4),
+        );
+        let failure = OperationFailure {
+            operation: OperationKind::Blend,
+            error: OperationError::Blend(Box::new(error)),
+            objects: vec![end.clone(), face()],
+            position: None,
+        };
+        let mut names = NameTable::new();
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Blend.WallBeyondEnd");
+        assert_eq!(view.objects, vec![names.id(&end), names.id(&face())]);
+    }
+
+    #[test]
     fn an_unverified_boundary_does_not_claim_a_tolerance_violation() {
         let edge = <pm_topology::EdgeId as pm_arena::Id>::from_index(3);
         let interval = pm_geometric_algorithms::UnverifiedInterval {

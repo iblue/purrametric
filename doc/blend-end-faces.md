@@ -1,0 +1,55 @@
+# End Faces of a blend
+
+A chain of blended Edges ends at a Vertex where it does not go on: the selection leaves the next Edge out, the next Edge was refused, or no Edge continues the chain. Faces around the Vertex close the band there, or the end gets a flat Face of its own in the cross section through the Vertex. This page states when such a flat end Face may stand. How each kind of end is built stands in [Fillets at smaller radii](fillet-radius.md#a-chain-that-ends-where-the-edges-go-on).
+
+## Goal
+
+A flat end Face stands only where the band is open: where no Face of the Body, nor several of them together, reach from the one contact to the other. In front of Faces that do reach, a flat end is wrong, however well it is sewn. Between it and those Faces a rest of what the blend has to take away stays (at a concave Edge: a gap that it has to fill). Such a blend is refused, and the refusal names the Vertex and a Face of those that close the band.
+
+## Principle
+
+**Whether something ends the band is asked apart from how the end is built.** The search for a cap needs rims that go on far enough, contacts that meet them and cuts that can be sewn. Where one of these fails it finds no cap, although one is there. The question therefore has an answer of its own, from the ball and the Body alone. From the end of the last Edge on the ball rolls on over the Surfaces of both supports, and across smooth Edges onto the next Face, as anywhere along a chain. What is left of the cross section in the Body, place after place, tells whether the band is closed.
+
+| Answer | The flat end Face |
+|---|---|
+| Nothing ends the band. | Stands. |
+| A Face ends the band, or several do together. | Refused with `WallBeyondEnd`: the Vertex and a Face of those that end it. |
+| Not to be told: a cut with the Body fails, or no cross section stands at the Vertex. | Refused with `UntoldEnd`: the Vertex. |
+
+Every flat end Face of a round or a chamfer is asked at one [place](../kernel/crates/operations/src/blend/trace/wall_ahead.rs), whichever step of the search has made it.
+
+## What ends a band
+
+The rows are asked from top to bottom. A contact leaves its supports for good where it crosses an Edge that is not smooth for the ball.
+
+| Around the end of the chain | Answer |
+|---|---|
+| Another Edge between the supports leaves the Vertex along the chain, with a kink of at most 5 degrees, and its Faces meet those of the last Edge across creases of at most 5 degrees. | Nothing: the chain ends by the choice of its Edges. 5 degrees is the largest kink over which any choice of the propagation takes the next Edge. |
+| A Face at the Vertex has a rim there on both supports, or on what continues them, and both contacts come to it. | That Face, however slowly it crosses the band. |
+| Both contacts leave their supports, and behind the first of the two places less and less of the section lies in the material, until nothing is left (concave: less and less outside of it). | The Faces around that place together. |
+| The same, but on the way along the boundary of the supports from the Vertex to one of these places comes an Edge between both supports. | Nothing: the blended line goes on there after an interruption, and what ends the contact ends another stretch of it. |
+| The same, but over more than one width of the band in all the Faces take less from it than a wall at 5 degrees would. | Nothing: the Faces run along the band and leave a narrower ridge of its own beside them. What ends that ridge ends another Edge. |
+| A Face stands at the Vertex beside one support, and another Face stands between it and the other support. | Nothing by this Face alone. The two Faces together are asked as in the rows above. |
+| A contact never leaves its supports, or no cross section stands any more before both have left them. | Nothing: the band ends by itself. |
+
+**One wall or several.** One Face that both contacts reach is a wall at any angle. A bore of radius 10 that lies 1.04 mm beside a pin of the same radius leaves the band of a round of 1 mm slowly: its Surface comes to the second contact 13 mm beyond the Vertex, and the round ends in the bore. Several Faces have to cross the band to end it. The rib that grows out of a support, and the ledge beyond which only one support goes on, cut every section too, but in its middle, and the rest runs on along them.
+
+**Before and beyond the Vertex.** Beyond the Vertex a contact comes to a Face across its rim. Before it the Surface of a Face at the Vertex counts beyond its rim as well: the blend works between its contacts as far as the section through the Vertex, and before that section only as far as the walls and what continues them allow. A bore whose wall leans back over the blended Edge ends the band there.
+
+**Smooth Edges.** A contact that crosses a smooth Edge goes on over the next Face, also just before the Vertex. A wall goes on over its smooth Edges in the same way.
+
+## Limits
+
+| Limit | What it means |
+|---|---|
+| Before the Vertex a Face beyond its rim counts as far as the middle of the last Edge. | A wall that leans back and meets a contact farther inwards is not seen, and the flat end stands. |
+| Several Faces count as they are, without what would continue them. | Where two Faces rise from the Vertex, one from each support, and only their continuations would meet above the band, the flat end stands. |
+| The section is asked at 8 places per width of the band. | An opening between several Faces that is shorter than an eighth of the width can be missed: the blend is refused although it is open there. |
+| Several Faces that cross the band at less than 5 degrees over more than a width count as running along it. | The flat end stands in front of them. |
+| Beyond the Face of a support the ball rolls on the Surface that continues it. For a freeform Surface that is a [convention of the kernel](nurbs-extension.md). | The blend is built on the same continuation, so the question and the result speak of the same shape. |
+
+Not asked are ends that something else decides: the flat Face of a corner, which stands where the ball rests between the Faces of that corner; the section in which two blends meet, at which no Face is made; and an end where the wall itself lies in the section or grows over the end.
+
+## Checks
+
+The [unit tests](../kernel/crates/operations/src/blend/trace/wall_ahead_tests.rs) ask the question at the end of an Edge of a block whose end Face is upright, turned, below a bore, behind a groove, parted into two Faces, or under an overhang, for a round and a chamfer, and compare the answer with the shape that was made. The bore beside the pin is blended as a whole and has to be refused without a change to the Body.
