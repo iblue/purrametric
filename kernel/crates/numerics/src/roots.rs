@@ -468,9 +468,9 @@ impl Polynomial {
     /// negative.
     ///
     /// With H the polynomial of the homogeneous control points and D that of the weights the curve is H / D, seen from
-    /// `q` it is X / D with X = H − D q, and half the derivative of (X / D)² is X · (X′ D − X D′) / D³. The numerator is
-    /// the polynomial returned, divided by the degree of the curve. Where a weight is negative and D with it, D³ turns
-    /// the sign, but no place where the distance turns.
+    /// `q` it is X / D with X = H − D q, and half the derivative of (X / D)² is X · (X′ D − X D′) / D³. The numerator
+    /// is the polynomial returned, divided by the degree of the curve. Where a weight is negative and D with it, D³
+    /// turns the sign, but no place where the distance turns.
     ///
     /// # Parameters
     /// - `points`: the homogeneous control points wᵢ Pᵢ of the curve.
