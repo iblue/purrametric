@@ -5947,10 +5947,12 @@ fn beyond_joints(
 /// B2, the changes of support: every piece whose contact curve crosses a smooth edge of its support inside its range,
 /// on its edge or in the extension beyond the end of its chain, is split there into pieces joined at cross sections,
 /// those beyond the edge rolling on the faces the ball rolls onto ([`walk_beyond`]): the contact point runs on, and
-/// the pieces meet G1 because their supports do. A piece is split again as long as one of its contact curves crosses
-/// a smooth edge; the lowest part keeps the index of the piece, the others are appended in the order of u, and the
+/// the pieces meet G1 because their supports do. The contact of a chord measured from the edge also passes over an
+/// edge that opens, from one support of its chain to the next ([`support_beyond`]); its pieces share the chord there
+/// and open as their supports do. A piece is split again as long as one of its contact curves passes over
+/// an edge; the lowest part keeps the index of the piece, the others are appended in the order of u, and the
 /// joints at its ends are carried over ([`replace_piece`]). The joint between two parts is one like those between the
-/// edges of a chain: its cross curve has its corner on the smooth edge ([`support_change`]). A change in the extension
+/// edges of a chain: its cross curve has its corner on the edge between ([`support_change`]). A change in the extension
 /// matters where the faces at the end of the chain cut the sheet only beyond it: the contact curve of a round along
 /// the foot of a slanted wall standing on a prism with rounded edges, where the prism ends under the wall, runs over
 /// the smooth edge below a round onto the side before the end face of the prism caps the blend, and that face cuts
@@ -8596,7 +8598,7 @@ fn crosses_its_support(world: &World, piece: &TracedPiece, side: usize) -> Resul
 /// over it onto the face beyond: over a smooth edge, unless the options keep edges ([`super::OverflowPolicy::keep`]);
 /// then only onto an older round of the opposite convexity ([`rolls_onto_opposite_round`]), and the ball rolls along
 /// every other smooth edge as along a cliff edge. The one answer for a contact curve that crosses the edge, whose
-/// support changes there ([`cliff_at`] leaves the crossing to [`smooth_beyond`]), and for a ball that stands beyond the
+/// support changes there ([`cliff_at`] leaves the crossing to [`support_beyond`]), and for a ball that stands beyond the
 /// edge from the start ([`cliff_from_start`]). At a crossing, smoothness is local to the ball at the measured
 /// parameter. Without a crossing the Edge must be smooth along its length.
 ///
@@ -9043,7 +9045,7 @@ impl Changes {
     }
 }
 
-/// Where a contact curve of a piece crosses a smooth edge of its support.
+/// Where the contact of a piece passes over an edge of its support ([`support_beyond`]) or onto a cliff edge.
 #[derive(Clone, Copy, PartialEq)]
 struct Change {
     /// The side of the contact curve.
@@ -9052,7 +9054,7 @@ struct Change {
     t: f64,
     /// Whether the contact curve enters the support there or leaves it.
     kind: Transition,
-    /// The face beyond the smooth edge.
+    /// The face beyond the edge.
     beyond: FaceId,
     /// The parameters of the crossing on that face: on an edge the ball rolls along, (s, φ) on it.
     uv_beyond: Vec2,
@@ -9066,7 +9068,7 @@ struct Change {
 }
 
 impl Change {
-    /// Whether the change is a plain crossing of a smooth edge: the ball neither rolls on a cliff edge beyond it nor
+    /// Whether the change is a plain crossing of an edge: the ball neither rolls on a cliff edge beyond it nor
     /// returns over one. Only plain changes form a group ([`changes_at_one_cross_section`]).
     fn is_plain(&self) -> bool {
         self.rolls_on.is_none() && self.comes_back.is_none()
@@ -9074,8 +9076,8 @@ impl Change {
 }
 
 /// The changes of support of a piece along its edge ([`change_supports`]): the crossings of its contact curves with
-/// the loops of their supports inside the range of the piece that meet a single smooth edge in its interior, across
-/// it ([`change_place`]), or a vertex whose edges on the way are smooth ([`smooth_beyond`]), unless the face beyond
+/// the loops of their supports inside the range of the piece at which the contact passes over a single edge in its
+/// interior, across it ([`change_place`]), or over the edges at a vertex ([`support_beyond`]), unless the face beyond
 /// caps the blend ([`caps_beyond_end`]). A hit belonging to an end of the range ([`is_own_end`]) is
 /// already a corner and cannot change support inside the piece. A ring has only its seam.
 ///
@@ -9213,7 +9215,8 @@ fn changes(
                 out.push(change);
                 continue;
             }
-            let Some((beyond, uv_beyond)) = smooth_beyond(world, piece, side, crossing, lane_t) else {
+            let Some((beyond, uv_beyond)) = support_beyond(world, &rules.1[piece.chain], piece, side, crossing, lane_t)
+            else {
                 continue;
             };
             if caps_beyond_end(world, piece, side, crossing, (t, lane_t), (beyond, uv_beyond))? {
@@ -9348,34 +9351,41 @@ fn covered_edge(
         })
 }
 
-/// The face a contact curve enters where it crosses the loop of its support `support` across smooth edges only, with
-/// the parameters of the crossing on it: across a single smooth edge the face beyond it (`lane_t` the parameter of the
-/// crossing on that edge), through a vertex the face its continuation enters if every edge it crosses on the way there
-/// is smooth ([`through_vertex`]). None where it crosses a sharp edge (an overflow, which the segments resolve) or
-/// enters no face.
+/// The face that becomes the support of `piece`, a piece of `chain`, where its contact curve crosses the loop of its
+/// support across edges it passes over, with the parameters of the crossing on it: across a single edge the face beyond
+/// it (`lane_t` the parameter of the crossing on that edge), through a vertex the face its continuation enters if it
+/// passes over every edge it crosses on the way there ([`through_vertex`]). It passes over an edge that is smooth for
+/// the ball at the crossing ([`smooth_for_ball`]), and the contact of a chord measured from the edge over one between
+/// the supports of two edges at a joint of the chain ([`Chain::passes_between_supports`]). None where it crosses any
+/// other edge (an overflow, which the segments resolve) or enters no face.
 ///
 /// # Cost
-/// Across an edge one point of a pcurve; through a vertex that of [`through_vertex`].
-fn smooth_beyond(
+/// Across an edge one point of a pcurve and the joints of the chain; through a vertex that of [`through_vertex`].
+fn support_beyond(
     world: &World,
+    chain: &Chain,
     piece: &TracedPiece,
     side: usize,
     crossing: &Crossing,
     lane_t: f64,
 ) -> Option<(FaceId, Vec2)> {
     let face = world.face(piece.supports[side]);
+    let passes = |edge: EdgeRef<'_>, t: f64| {
+        smooth_for_ball(edge, t, piece.radius)
+            || (chain.section.edge_chord().is_some() && chain.passes_between_supports(world, edge))
+    };
     match &crossing.lanes[..] {
         [span] => {
             let edge = face.lane_at(span.lane).edge();
-            if !smooth_for_ball(edge, lane_t, piece.radius) {
+            if !passes(edge, lane_t) {
                 return None;
             }
             let beyond = edge.lanes().find(|l| l.face().id() != piece.supports[side])?;
             Some((beyond.face().id(), beyond.pcurve().eval(lane_t)))
         }
         _ => {
-            // Through a vertex of the support: onto the face its continuation enters, if every edge it crosses on
-            // the way there is smooth; otherwise an overflow.
+            // Through a vertex of the support: onto the face its continuation enters, if it passes over every edge on
+            // the way there; otherwise an overflow.
             let through = through_vertex(world, piece, side, crossing)?;
             let entered = through.entered?;
             through
@@ -9383,15 +9393,15 @@ fn smooth_beyond(
                 .iter()
                 .all(|&e| {
                     let edge = world.edge(e);
-                    smooth_for_ball(edge, edge.leaving(through.vertex).0, piece.radius)
+                    passes(edge, edge.leaving(through.vertex).0)
                 })
                 .then_some(entered)
         }
     }
 }
 
-/// Whether the face `beyond` that the contact curve on `side` of `piece` enters across smooth edges at `crossing`
-/// ([`smooth_beyond`]), at the parameter `t` of the contact curve and `lane_t` of the edge it crosses, caps the blend
+/// Whether the face `beyond` that the contact curve on `side` of `piece` enters across edges it passes over at `crossing`
+/// ([`support_beyond`]), at the parameter `t` of the contact curve and `lane_t` of the edge it crosses, caps the blend
 /// there instead of becoming its support: the crossing lies at an end of the edge or wholly beyond it, so that the
 /// piece beyond it would lie in the extension beyond the end of the chain; `beyond` is a face at the vertex where the
 /// chain ends that is no support of the piece; and the extension of the blend meets it ([`meets_the_extension`]). The
@@ -12047,7 +12057,7 @@ impl<'w> Builder<'w> {
             let crossed = self.crossed_edge(piece, side, crossing);
             let caps = || {
                 let lane_t = crossing.lanes[0].lane_t0;
-                match smooth_beyond(self.world, piece, side, crossing, lane_t) {
+                match support_beyond(self.world, chain, piece, side, crossing, lane_t) {
                     Some(beyond) => caps_beyond_end(self.world, piece, side, crossing, (crossing.t0, lane_t), beyond),
                     None => Ok(false),
                 }

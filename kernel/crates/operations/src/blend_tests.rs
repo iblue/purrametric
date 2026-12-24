@@ -2612,6 +2612,48 @@ pub(crate) fn d_prism(world: &mut World) -> BodyId {
     body
 }
 
+/// The radius of the arc of the drop-shaped prism ([`drop_prism`]).
+const DROP_RADIUS: f64 = 3.0;
+
+/// The feet of the upright edges of the drop-shaped prism ([`drop_prism`]): its sharp corner at twice the radius from
+/// the centre of the arc, and the points at ±60° in which the lines from it touch the arc.
+pub(crate) fn drop_corners() -> [Vec3; 3] {
+    let touch = |angle: f64| Vec3::new(DROP_RADIUS * cos(angle), DROP_RADIUS * sin(angle), 0.0);
+    [
+        Vec3::new(2.0 * DROP_RADIUS, 0.0, 0.0),
+        touch(PI / 3.0),
+        touch(-PI / 3.0),
+    ]
+}
+
+/// A prism in the shape of a drop, 10 high from z = 0, with its bottom edges: the arc of radius 3 about the origin
+/// from 60° over 180° to −60°, and the lines that touch it at both ends and meet in the corner at (6, 0). The edges of
+/// a rim continue each other tangentially but for that one corner.
+pub(crate) fn drop_prism(world: &mut World) -> (BodyId, Vec<EdgeId>) {
+    let [corner, upper, lower] = drop_corners();
+    let profile = [ProfileLoop {
+        segments: vec![
+            segment(corner, upper, 1),
+            ProfileSegment {
+                curve: Curve::Circle(Circle::new(
+                    Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+                    DROP_RADIUS,
+                )),
+                t0: PI / 3.0,
+                t1: 5.0 * PI / 3.0,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Circle, 2),
+            },
+            segment(lower, corner, 3),
+        ],
+        corners: vec![corner, upper, lower],
+    }];
+    let body = extruded(world, 1, 0.0, &profile, 10.0);
+    name_all(world);
+    let foot = world.body(body).edges().filter(|e| e.middle().z.abs() < 1e-9);
+    (body, foot.map(|e| e.id()).collect())
+}
+
 /// The half width of the square block under the D-shaped boss.
 const D_FLOOR_HALF: f64 = 15.0;
 
@@ -5698,7 +5740,7 @@ pub(crate) fn pentagons_lofted(world: &mut World, below: f64, above: f64, z: f64
 
 /// [`pentagons_lofted`] with the fifth corner of the lower pentagon at `below` and that of the upper one at `above`
 /// (x, y): off y = 5 the body is not symmetric about that plane.
-fn pentagons_lofted_with_corners(world: &mut World, below: (f64, f64), above: (f64, f64), z: f64) -> BodyId {
+pub(crate) fn pentagons_lofted_with_corners(world: &mut World, below: (f64, f64), above: (f64, f64), z: f64) -> BodyId {
     use crate::loft::tests::{polygon, sheet};
     let pentagon = |corner: (f64, f64)| [(0.0, 0.0), (10.0, 0.0), corner, (10.0, 10.0), (0.0, 10.0)];
     let sections = [
@@ -8049,6 +8091,76 @@ fn contact_distances(
         }
     }
     (smallest, largest)
+}
+
+#[test]
+fn a_chamfer_of_two_lengths_goes_on_over_the_edge_that_opens_from_a_joint_of_its_chain() {
+    // Both halves of the straight edge at the foot of the loft, whose side faces are tangent at the vertex between the
+    // halves and open above it. The edge between them rises across the halves or leaves their plane to one side, where
+    // the contact on the side passes over it beside the joint. At the share s of a half, from its outer end to the
+    // vertex, the side leaves the vertical by the slope 0.2 · s, and the section of the chamfer has the area
+    // a · b / 2 · 1 / √(1 + 0.04 s²). Where the corner moves along the edge as well, the side faces at one height hold
+    // the same slopes, spread over other parts of the edge, and the chamfer takes the same volume.
+    let (a, b) = (1.0, 0.7);
+    let halves_length = 10.0;
+    // The mean of 1 / √(1 + 0.04 s²) for s from 0 to 1: asinh(0.2) / 0.2.
+    let mean_sine = 0.993_450_551_746_207;
+    let taken = halves_length * a * b / 2.0 * mean_sine;
+    for corner in [(12.0, 5.0), (12.0, 9.0), (8.0, 5.0), (8.0, 9.0)] {
+        for lengths in [[a, b], [b, a]] {
+            let mut world = World::new();
+            let body = pentagons_lofted_with_corners(&mut world, (10.0, 5.0), corner, 0.0);
+            name_all(&mut world);
+            let volume = world
+                .body(body)
+                .mass_properties(VOLUME_TARGET)
+                .expect("converges")
+                .volume;
+            let middle = Vec3::new(10.0, 5.0, 0.0);
+            let halves = [Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0)];
+            let edges = halves.map(|end| edge_between(&world, body, end, middle));
+            let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths)));
+            blend_sections(&mut world, body, &[(edges.to_vec(), section)], BlendOptions::default())
+                .unwrap_or_else(|failure| panic!("{lengths:?} to {corner:?}: {failure:?}"));
+            assert_valid_with_volume(&mut world, body, volume - taken);
+        }
+    }
+}
+
+#[test]
+fn a_chamfer_of_two_lengths_around_a_rim_with_one_corner_meets_itself_there_in_a_mitre() {
+    // The rim of the drop is one chain that ends at its corner from both sides. The faces of its first and last edge
+    // meet there in an edge as sharp as the corner, over which no contact passes: each band ends in the mitre. The
+    // outline inset by d is the drop scaled by 1 − d / r about the centre of the arc, which all its edges touch, so
+    // the chamfer takes the area of the drop times b · (a / r − (a / r)² / 3), a below and b up the walls.
+    let area = DROP_RADIUS * DROP_RADIUS * (sqrt(3.0) + 2.0 * PI / 3.0);
+    for (a, b) in [(1.0, 0.7), (0.7, 1.0)] {
+        let mut taken = Vec::new();
+        for lengths in [[a, b], [b, a]] {
+            let mut world = World::new();
+            let (body, rim) = drop_prism(&mut world);
+            let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths)));
+            blend_sections(&mut world, body, &[(rim, section)], BlendOptions::default()).expect("the chamfer");
+            name_all(&mut world);
+            assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+            let left = world
+                .body(body)
+                .mass_properties(VOLUME_TARGET)
+                .expect("converges")
+                .volume;
+            taken.push(10.0 * area - left);
+        }
+        let expected = |a: f64, b: f64| {
+            let inset = a / DROP_RADIUS;
+            area * b * (inset - inset * inset / 3.0)
+        };
+        // Which side has the first length depends on the direction of the chain.
+        let sides = [[expected(a, b), expected(b, a)], [expected(b, a), expected(a, b)]];
+        assert!(
+            sides.iter().any(|e| (0..2).all(|k| (taken[k] - e[k]).abs() < 1e-6)),
+            "{taken:?} against {sides:?}"
+        );
+    }
 }
 
 #[test]

@@ -126,6 +126,19 @@ impl Chain {
         (first.is_constant() && own.all(|s| Arc::ptr_eq(s, first) || s == first)).then_some(first)
     }
 
+    /// The support of `edge` on one side of the chain: on the left of the direction of the chain (`side` 0) or on its
+    /// right (1), whichever way the edge runs along it.
+    ///
+    /// # Preconditions
+    /// `edge` belongs to the chain.
+    ///
+    /// # Cost
+    /// O(log edges).
+    fn support_on(&self, world: &World, edge: EdgeId, side: usize) -> FaceId {
+        let of_the_edge = if self.runs_along[&edge] { side } else { 1 - side };
+        support_lanes(world.edge(edge), self.convex)[of_the_edge].face().id()
+    }
+
     /// Whether two faces carry the blend on the same side of the chain: both are supports of its edges, on the left of
     /// its direction or on its right. Beyond a joint the blend stands on the next of these faces with the same cross
     /// section.
@@ -133,13 +146,30 @@ impl Chain {
     /// # Cost
     /// O(edges) of the chain.
     pub fn on_one_side(&self, world: &World, faces: [FaceId; 2]) -> bool {
-        let carries = |side: usize, face: FaceId| {
-            self.edges.iter().any(|e| {
-                let of_the_edge = if self.runs_along[e] { side } else { 1 - side };
-                support_lanes(world.edge(*e), self.convex)[of_the_edge].face().id() == face
-            })
-        };
+        let carries = |side: usize, face: FaceId| self.edges.iter().any(|&e| self.support_on(world, e, side) == face);
         (0..2).any(|side| faces.iter().all(|&face| carries(side, face)))
+    }
+
+    /// Whether the edge `x` leaves a joint of the chain between the supports of the two edges that continue each other
+    /// there, on one side of the chain.
+    ///
+    /// The contact of a chord measured from the edge ([`BlendSection::EdgeChord`]) passes over such an edge from one
+    /// support to the other, however far they open along it: it is the point of the side of the chain at its place in
+    /// the plane across the edge, and where it lies on `x` both supports hold that same point, so that the sections on
+    /// both share their chord there. Two balls touch both faces at different points of them.
+    ///
+    /// # Cost
+    /// O(joints) of the chain, and the lanes of `x` per joint at one of its vertices.
+    pub fn passes_between_supports(&self, world: &World, x: EdgeRef<'_>) -> bool {
+        self.joints
+            .iter()
+            .filter(|joint| x.vertices().any(|v| v.id() == joint.vertex))
+            .any(|joint| {
+                (0..2).any(|side| {
+                    let [a, b] = joint.ends.map(|(e, _)| self.support_on(world, e, side));
+                    a != b && x.lane_in(a).is_some() && x.lane_in(b).is_some()
+                })
+            })
     }
 
     /// The vertices where the chain ends, one per end: the ends of its edges that continue into no other edge of the
@@ -2028,18 +2058,22 @@ fn one_support(world: &World, a: FaceId, b: FaceId, v: VertexId, radius: f64) ->
 }
 
 /// Whether the blends along the edge `e` of the end `a` and the edge `f`, which continue each other at their common
-/// vertex `v` ([`continues`]), meet at the cross section through `v` and share it as a joint: on each side the balls
-/// of both stand there on the same support, or on supports that join smoothly where the ball passes from one to the
-/// other. Where they do not, the two blends are two rounds that end at `v` and meet in a mitre.
+/// vertex `v` ([`continues`]), meet at the cross section through `v` and share it as a joint: on each side the sections
+/// of both stand there on the same support, or on supports that join where the contact passes from one to the other.
+/// Where they do not, the two blends are two bands that end at `v` and meet in a mitre.
 ///
-/// Per side of `e`: a face of `f` that is one support with that of `e` ([`one_support`]) carries both balls, whatever
+/// Per side of `e`: a face of `f` that is one support with that of `e` ([`one_support`]) carries both sections, whatever
 /// else ends at `v` between them. Otherwise the edges at `v` between the support of `e` and the face of `f` lie under
-/// the band, where the contacts pass. One that carries the smooth flag joins its faces along its whole
-/// length, and the support changes across it. For one that may open away from `v`, estimate the crossing
-/// by projecting the contact Point along the tangent of `e` onto the tangent of the crossing Edge.
-/// Use the speed at the Vertex to step along that Edge, at most to its far end. The two balls touch its faces there,
-/// and their contact points lie apart by its opening times the radius: they meet where that stays within the largest
-/// local tolerance, which is what a cross curve shared by both blends may carry.
+/// the band, where the contacts pass:
+///
+/// - One that carries the smooth flag joins its faces along its whole length, and the support changes across it.
+/// - The contact of a chord measured from the edge passes over one between both supports, however far it opens
+///   ([`Chain::passes_between_supports`]).
+/// - For any other one, which may open away from `v`, estimate the crossing by projecting the contact Point along the
+///   tangent of `e` onto the tangent of the crossing Edge. Use the speed at the Vertex to step along that Edge, at most
+///   to its far end. The two balls touch its faces there, and their contact points lie apart by its opening times the
+///   radius: they meet where that stays within the largest local tolerance, which is what a cross curve shared by both
+///   blends may carry. The lever of a chord stands in for the radius.
 ///
 /// # Preconditions
 /// `a` lies at `v`, and an end of `f` there continues it ([`continues`]).
@@ -2093,6 +2127,10 @@ fn meet_at_the_cross_section(world: &World, a: End, f: EdgeId, v: VertexId, exte
         }
         for x in between(support) {
             if x.is_smooth() || x.lanes().count() != 2 || x.is_slit() {
+                continue;
+            }
+            let holds = |f: FaceId| x.lane_in(f).is_some();
+            if matches!(extent, Extent::Chord(_)) && holds(support) && other.iter().any(|&g| holds(g)) {
                 continue;
             }
             let contact = match contacts {
@@ -2923,7 +2961,13 @@ mod tests {
     fn loft_with_the_corner_at(world: &mut World, below: f64, above: f64) -> (BodyId, [EdgeId; 2], VertexId) {
         let body = crate::blend_tests::pentagons_lofted(world, below, above, 0.0);
         crate::boolean_tests::name_all(world);
-        let corner = Vec3::new(below, 5.0, 0.0);
+        let (halves, vertex) = halves_at(world, body, Vec3::new(below, 5.0, 0.0));
+        (body, halves, vertex)
+    }
+
+    /// The edges of the side x = 10 of the lower pentagon of a loft of two to its fifth corner `corner`, and the vertex
+    /// there.
+    fn halves_at(world: &World, body: BodyId, corner: Vec3) -> ([EdgeId; 2], VertexId) {
         let halves = [Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0)]
             .map(|end| crate::blend_tests::edge_between(world, body, end, corner));
         let vertex = world
@@ -2932,7 +2976,7 @@ mod tests {
             .find(|v| v.point().dist(corner) < 1e-9)
             .expect("the halves meet in a vertex")
             .id();
-        (body, halves, vertex)
+        (halves, vertex)
     }
 
     /// The end of `edge` at `vertex`, of an edge whose ends lie at two vertices.
@@ -2942,9 +2986,14 @@ mod tests {
 
     /// The chains of the round of radius `r` of `edges` of `body`, named together.
     fn chains_of(world: &mut World, body: BodyId, edges: &[EdgeId], r: f64) -> Vec<Chain> {
+        chains_with_section(world, body, edges, BlendSection::circular(Law::Constant(r)))
+    }
+
+    /// The chains of the blend with the cross section `section` of `edges` of `body`, named together.
+    fn chains_with_section(world: &mut World, body: BodyId, edges: &[EdgeId], section: BlendSection) -> Vec<Chain> {
         let specs = [BlendChainSpec {
             edges: edges.to_vec(),
-            section: Arc::new(BlendSection::circular(Law::Constant(r))),
+            section: Arc::new(section),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         }];
@@ -3047,6 +3096,73 @@ mod tests {
         let chains = chains_of(&mut world, body, &halves, 0.05);
         assert_eq!(chains.len(), 1, "one round over the joint");
         assert_eq!(chains[0].edges.len(), 2);
+    }
+
+    #[test]
+    fn two_chords_measured_from_the_edge_share_their_cross_section_however_far_the_edge_between_their_supports_opens() {
+        // The side edge opens by 0.08 rad per unit of height. Of the first loft it rises in the plane across both
+        // halves, of the others it leaves that plane by 0.4 per unit, so that the contact points of the two halves at
+        // their vertex would lie 0.032 apart if each stayed on the face of its own half. Two balls of r = 1 part there.
+        for corner in [(12.0, 5.0), (12.0, 9.0), (8.0, 5.0), (8.0, 9.0)] {
+            let mut world = World::new();
+            let body = crate::blend_tests::pentagons_lofted_with_corners(&mut world, (10.0, 5.0), corner, 0.0);
+            crate::boolean_tests::name_all(&mut world);
+            let (halves, vertex) = halves_at(&world, body, Vec3::new(10.0, 5.0, 0.0));
+            let at_angle = |side| EdgeChord::LengthAngle {
+                side,
+                length: 1.0,
+                angle: 0.6,
+            };
+            for chord in [
+                EdgeChord::Lengths([1.0, 0.7]),
+                EdgeChord::Lengths([0.7, 1.0]),
+                at_angle(SupportSide::Left),
+                at_angle(SupportSide::Right),
+            ] {
+                let chains = chains_with_section(&mut world.clone(), body, &halves, BlendSection::EdgeChord(chord));
+                assert_eq!(chains.len(), 1, "{chord:?} to {corner:?}");
+                let side = world.edge(side_edge(&world, halves, vertex));
+                assert!(
+                    chains[0].passes_between_supports(&world, side),
+                    "{chord:?} to {corner:?}"
+                );
+            }
+            assert_eq!(
+                chains_of(&mut world, body, &halves, 1.0).len(),
+                2,
+                "two balls to {corner:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_contact_passes_between_supports_over_the_edges_at_the_joints_of_its_chain_and_not_at_its_ends() {
+        // The rim of the drop is one chain from its sharp corner around the arc and back to it. The first and the last
+        // of its supports carry the chain on one side and share the edge at the corner, where the chain ends.
+        let mut world = World::new();
+        let (body, rim) = crate::blend_tests::drop_prism(&mut world);
+        let upright = crate::blend_tests::drop_corners()
+            .map(|foot| crate::blend_tests::edge_between(&world, body, foot, foot + Vec3::Z * 10.0));
+        let section = BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 0.7]));
+        let chains = chains_with_section(&mut world, body, &rim, section);
+        let [chain] = &chains[..] else {
+            panic!("one chain around the rim, got {}", chains.len());
+        };
+        assert_eq!((chain.edges.len(), chain.joints.len()), (3, 2));
+        for (edge, passes) in upright.into_iter().zip([false, true, true]) {
+            let edge = world.edge(edge);
+            let [a, b] = faces(edge)[..] else {
+                panic!("an edge between two walls");
+            };
+            assert!(chain.on_one_side(&world, [a, b]), "both walls are supports on one side");
+            assert_eq!(chain.passes_between_supports(&world, edge), passes);
+        }
+        for edge in rim {
+            assert!(
+                !chain.passes_between_supports(&world, world.edge(edge)),
+                "an edge of the chain"
+            );
+        }
     }
 
     /// The edge at `vertex` that is none of `halves`: the edge between their side faces.
