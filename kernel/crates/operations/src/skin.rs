@@ -60,14 +60,15 @@ use pm_geometric_algorithms::{
     PointKind, SearchRegion, SurfaceOffset,
 };
 use pm_geometry::{
-    Carrier, Circle, Curve, CurveContinuation, CurveEval, Frame, Frame2, Line, PCurve, PCurveEval, ParameterAxis,
-    Plane, Surface, SurfaceCurve, SurfaceEval, covers_period, periods_from,
+    Carrier, Circle, Curve, CurveContinuation, CurveEval, Frame2, Line, PCurve, PCurveEval, ParameterAxis, Plane,
+    Surface, SurfaceCurve, SurfaceEval, covers_period, periods_from,
 };
 use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MODEL_EXTENT, Range,
-    Transform, Vec2, Vec3, classify, compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact,
-    larger_tolerance, part_bound, same_parameter, second_order_step, smaller_exact,
+    Transform, Vec2, Vec3, classify, compare_exact, compare_parameters, crossing_zone, equal_exact,
+    exceeds_local_tolerance, floored_tolerance, larger_exact, larger_tolerance, part_bound, same_parameter,
+    smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -78,7 +79,7 @@ use pm_trace::{Module, Span, Trace};
 
 use crate::extend::grown_until;
 use crate::merge;
-use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, on_side, ruled_side, special_surface};
+use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, on_side, ruled_side, special_surface};
 
 mod gap;
 #[cfg(test)]
@@ -433,7 +434,7 @@ impl FaceImage {
             face.facing()
         };
         let found = base
-            .offset(self.distance * sign_of(facing), self.carry.region(face.uv_box()))
+            .offset(self.distance * facing.normal_sign(), self.carry.region(face.uv_box()))
             .ok()?;
         match compare_exact(
             found.deviation,
@@ -459,7 +460,7 @@ impl FaceImage {
         } else {
             face.facing()
         };
-        base.inverted_by(self.distance * sign_of(facing))
+        base.inverted_by(self.distance * facing.normal_sign())
     }
 
     /// Whether this image and `other` are one image: the same base surface, the same map, the same distance and both
@@ -794,7 +795,7 @@ impl FacePlan {
 
     /// The unit normal of the offset at `uv`, a place of it, on the side the image faces.
     fn normal(&self, uv: Vec2) -> Vec3 {
-        self.surface.normal(uv.x, uv.y) * sign_of(self.facing)
+        self.surface.normal(uv.x, uv.y) * self.facing.normal_sign()
     }
 
     /// The largest magnitude of a normal curvature of the offset at `uv`, a place of it
@@ -808,25 +809,6 @@ impl FacePlan {
             .fundamental_forms()
             .map_or(0.0, |forms| forms.principal().largest_magnitude())
     }
-}
-
-/// Whether a point `distance` from a curve along which two surfaces cross lies on the crossing within what the surfaces
-/// are tolerated, `tol`: within the zone in which they stay within `tol` of each other across it, by their first and
-/// second order. At the distance x across the curve they part by x · sin α, `sine` that of the angle α between them
-/// there, and their bending apart by at most ½ · κ · x², `bend` the bound κ of the difference of their normal
-/// curvatures; the zone ends where that reaches `tol` ([`second_order_step`]). At a large angle it is the zone of the
-/// first order, tol / sin α ([`pm_numerics::first_order_reach`]); where they touch it is that of the second order,
-/// √(2 · tol / κ); where they neither part nor bend apart, as two planes on each other, they lie on each other within
-/// `tol` there and every point does.
-///
-/// # Preconditions
-/// `distance` ≥ 0, `sine` ≥ 0, `bend` ≥ 0, `tol` ≥ 0.
-///
-/// # Cost
-/// O(1).
-fn on_crossing(distance: f64, sine: f64, bend: f64, tol: f64) -> bool {
-    let zone = second_order_step(tol, -sine, bend);
-    zone.is_infinite() || classify(distance, zone) != Comparison::Greater
 }
 
 /// The new geometry of an edge.
@@ -900,7 +882,7 @@ impl EdgePlan {
         let measured = self.curve.deviations_on_surfaces(sides, lo, hi);
         for ((surface, pcurve), deviation) in sides.into_iter().zip(measured) {
             if self.verify_trim || pm_numerics::exceeds_stored_tolerance(deviation, self.tol) {
-                if !storable(deviation) {
+                if exceeds_local_tolerance(deviation) {
                     return None;
                 }
                 let allowed = Range::new(deviation, MAX_LOCAL_TOL);
@@ -1168,24 +1150,6 @@ impl Plan {
     }
 }
 
-/// The sign of the normal of a face that faces its surface so, against that of the surface.
-fn sign_of(facing: Facing) -> f64 {
-    match facing {
-        Facing::Outward => 1.0,
-        Facing::Inward => -1.0,
-    }
-}
-
-/// The sign of the normal of a face against that of its surface.
-fn facing_sign(face: FaceRef<'_>) -> f64 {
-    sign_of(face.facing())
-}
-
-/// The normal of `face` at the place (u, v) of its surface, on the side the face faces.
-fn normal_at(face: FaceRef<'_>, uv: Vec2) -> Vec3 {
-    face.surface().normal(uv.x, uv.y) * facing_sign(face)
-}
-
 /// The lanes of `edge` in the faces of the plan, in the order of the lanes of the edge.
 fn lanes_in<'w>(edge: EdgeRef<'w>, faces: &BTreeMap<FaceId, usize>) -> Vec<LaneRef<'w>> {
     edge.lanes()
@@ -1365,7 +1329,7 @@ impl Moving {
         let Surface::Plane(plane) = &supports[cap].surface else {
             return None;
         };
-        let normal = plane.frame().z() * sign_of(supports[cap].facing);
+        let normal = plane.frame().z() * supports[cap].facing.normal_sign();
         let contact = across[round].edge();
         let initial = (contact.middle() - plane.frame().origin()).dot(normal);
         if classify(initial, contact.tolerance() + across[cap].edge().tolerance()) != Comparison::Less {
@@ -1421,7 +1385,7 @@ impl Moving {
             regular_as_own: image.similar || (image.base.is_none() && image.carry.0.is_none()),
             carry: image.carry,
             distance: image.distance,
-            signed: image.distance * sign_of(facing),
+            signed: image.distance * facing.normal_sign(),
             facing,
             own,
             identity: image.is_identity(),
@@ -1554,7 +1518,7 @@ impl Moving {
     /// The unit normal of the base surface at the image of the place `uv` of the face, on the side the image faces.
     fn normal_of(&self, uv: Vec2) -> Vec3 {
         let at = self.carry.point(uv);
-        self.surface.normal(at.x, at.y) * sign_of(self.facing)
+        self.surface.normal(at.x, at.y) * self.facing.normal_sign()
     }
 
     /// The unit direction of the edge of `lane`, a lane of the face, as the image carries it at the place `t` of the
@@ -1841,7 +1805,7 @@ fn free_crease_end(
         return None;
     }
     let tol = node.tolerance() + a.dist(*b) * 0.5;
-    storable(tol).then_some((id, ((*a + *b) * 0.5, tol)))
+    (!exceeds_local_tolerance(tol)).then_some((id, ((*a + *b) * 0.5, tol)))
 }
 
 /// The kind of `edge` where its places determine it, or none where [`edge_kinds`] must check its ends.
@@ -2017,15 +1981,15 @@ fn crease_places(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], [a, b]: [&Moving; 2
 /// its ends: where they keep one image of their vertices ([`keeps_end`]), as between the pieces of a round, which are
 /// tangent to the supports at the ends of their edge. Where the faces part at an end as along the edge, as two planes
 /// creased by 0.003 rad do, and around a ring, which closes nowhere, the image ends nowhere the offsets meet, and they
-/// are intersected. A crease that closes is still cut where its plan does not hold the image ([`Stop::Cut`]): its curve on
-/// the other face, that of the feet of its points ([`feet_of`]), lies off the image by more than a plan may hold
-/// ([`storable`]), or is not found. Its tolerance is that of its plan, and so is the decision. The tolerance of the plan
-/// holds each of four distances whose sum bounds how far the exact image under the first face lies from the exact
-/// offset of the second ([`CREASE_PLAN_TERMS`]): so where that distance exceeds four times what a plan may hold at one
-/// of the places of the crease ([`crease_places`]), either way, no plan holds it, and it is cut before one is made. The tolerance of the image and
-/// the zone of the crossing ([`on_crossing`]) part at small angles in opposite directions: of two pieces of a round
-/// that part along their edge by 0.003 rad, offset by 2, the image lies 1.2·10⁻⁵ from the other offset, while their
-/// crossing is determined to 0.005 only by offsets within 2·10⁻⁵.
+/// are intersected. A crease that closes is still cut where its plan does not hold the image ([`Stop::Cut`]): its curve
+/// on the other face, that of the feet of its points ([`feet_of`]), lies off the image by more than a plan may hold
+/// ([`exceeds_local_tolerance`]), or is not found. Its tolerance is that of its plan, and so is the decision. The
+/// tolerance of the plan holds each of four distances whose sum bounds how far the exact image under the first face
+/// lies from the exact offset of the second ([`CREASE_PLAN_TERMS`]): so where that distance exceeds four times what a
+/// plan may hold at one of the places of the crease ([`crease_places`]), either way, no plan holds it, and it is cut
+/// before one is made. The tolerance of the image and the zone of the crossing ([`crossing_zone`]) part at small angles
+/// in opposite directions: of two pieces of a round that part along their edge by 0.003 rad, offset by 2, the image
+/// lies 1.2·10⁻⁵ from the other offset, while their crossing is determined to 0.005 only by offsets within 2·10⁻⁵.
 ///
 /// # Cost
 /// One pass over the places and, for a candidate image, [`crease_places`] either way.
@@ -2041,8 +2005,11 @@ fn crease_kind(
             .all(|end| end.is_some_and(PlaceImages::agree));
     // Where the distance at a place exceeds the sum of its terms at what a plan may hold, one of them exceeds it.
     let unheld = |lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]| {
-        crease_places(edge, lanes, moving)
-            .is_some_and(|places| places.iter().any(|place| !storable(place.off / CREASE_PLAN_TERMS)))
+        crease_places(edge, lanes, moving).is_some_and(|places| {
+            places
+                .iter()
+                .any(|place| exceeds_local_tolerance(place.off / CREASE_PLAN_TERMS))
+        })
     };
     let touches_inside = !closes
         && edge.start().is_some()
@@ -2125,12 +2092,6 @@ fn feet_of(curve: &Curve, range: (f64, f64), ring: bool, plan: &FacePlan, near: 
     Some((pcurve, off))
 }
 
-/// Whether a plan may hold the tolerance `tol`: within the largest local tolerance, whatever the world admits for the
-/// bodies of a file. An edge or a point of a vertex that would need more is not where the plan put it.
-fn storable(tol: f64) -> bool {
-    !pm_numerics::exceeds_local_tolerance(tol)
-}
-
 /// The other lane of the new edge of `lane` in the faces of the skin (`index` by their IDs) around `gaps`
 /// ([`lanes_of_new_edge`]): the lane of the face beyond the edge, which lies on the edge of `lane` or, where a face of
 /// two edges vanished between them, on the other edge of that face.
@@ -2177,13 +2138,6 @@ fn ends_between<'w>(
         }
     }
     found
-}
-
-/// The plane through `point` across the direction `along`, as a surface: what holds a point of two offsets beside a
-/// place of their edge. None where `along` has no direction or `beside` runs along it.
-pub(super) fn plane_across(point: Vec3, along: Vec3, beside: Vec3) -> Option<Surface> {
-    let normal = along.normalized()?;
-    Frame::new(point, normal, beside).map(|frame| Surface::Plane(Plane::new(frame)))
 }
 
 /// A point of the new curve of a sharp edge beside a place of the old one: the point at the distances of its two faces
@@ -2330,11 +2284,11 @@ fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving
                     tangent: common_end || images.touch(edge, [a, b], room, LINEAR_RESOLUTION),
                 });
             }
-            let across = plane_across(
+            let across = Surface::Plane(Plane::across(
                 images.points[carrier],
                 carried.tangents[carrier]?,
                 carried.normals[carrier],
-            )?;
+            )?);
             let in_plane = AtDistance {
                 surface: &across,
                 distance: 0.0,
@@ -2499,11 +2453,11 @@ fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<B
         places[k]
             .iter()
             .map(|&(t, point, uv)| {
-                let across = plane_across(
+                let across = Surface::Plane(Plane::across(
                     point,
                     ring.curve().derivatives(t, 1).at(1),
-                    normal_at(lanes[k].face(), uv[k]),
-                )?;
+                    lanes[k].face().normal(uv[k]),
+                )?);
                 let in_plane = AtDistance {
                     surface: &across,
                     distance: 0.0,
@@ -2648,7 +2602,7 @@ fn side_of_ring(lane: LaneRef<'_>, point: Vec3, tol: f64) -> Ordering {
         along: lane.direction() == Direction::Along,
         tol: edge.tolerance(),
     };
-    side_of(&[ring], face.surface(), facing_sign(face), point, tol)
+    side_of(&[ring], face.surface(), face.facing().normal_sign(), point, tol)
 }
 
 /// The reach of the face `face` around a gap: the image of its box in the parameter plane of its base surface, with
@@ -2880,7 +2834,7 @@ fn corner_point(
         }
         let miss = image_of(lanes[k])
             .miss(side, at_vertex(k))
-            .map(|miss| miss * facing_sign(other.face()));
+            .map(|miss| miss * other.face().facing().normal_sign());
         let before = miss.map_or(Comparison::Within, |miss| classify(miss, LINEAR_RESOLUTION));
         match shared.convexity(at_vertex(1 - k)) {
             Convexity::Concave(_) => before == Comparison::Less,
@@ -3035,7 +2989,7 @@ fn corner_point(
                 } else {
                     into + lanes[1].tangent(at_vertex(1)).normalized()?
                 };
-                let across = plane_across(vertex.point(), along, normal_at(lanes[0].face(), here))?;
+                let across = Surface::Plane(Plane::across(vertex.point(), along, lanes[0].face().normal(here))?);
                 let in_plane = AtDistance {
                     surface: &across,
                     distance: 0.0,
@@ -3399,7 +3353,7 @@ fn kept_direction(old: Vec3, before: [Vec3; 2], images: [Vec3; 2]) -> Option<Vec
 /// `places` ([`beside`], [`drawn_beside`]): beside the edge, and for the edge a face of two edges draws its edges into
 /// also beside the edge drawn into it (empty otherwise). It is followed from the place nearest to the middle of its
 /// edge, of the edge that stays where two are equally near ([`GeometricAlgorithmsSurface::branch_near`]), runs through
-/// that place within the zone of the crossing of the offsets there ([`on_crossing`]: where they cross at a small
+/// that place within the zone of the crossing of the offsets there ([`crossing_zone`]: where they cross at a small
 /// angle, the tolerances of the offsets move their crossing far along the plane across), and runs straight through a
 /// place at an end where the offsets are tangent. `lanes` are its lanes in the faces of the skin
 /// ([`lanes_around`]): for the edge a face of two edges that vanishes draws its edges into, the lane of the face across
@@ -3599,7 +3553,7 @@ fn edge_plan(
         let both_here = first.edge().id() == edge.id() && second.edge().id() == edge.id();
         both_here
             .then(|| {
-                let before = [first, second].map(|lane| normal_at(lane.face(), lane.pcurve().eval(t)));
+                let before = [first, second].map(|lane| OrientedLaneRef::normal(lane, t));
                 let images = [a.normal(from.uv[0] + a.shift), b.normal(from.uv[1] + b.shift)];
                 kept_direction(old, before, images)
             })
@@ -3745,13 +3699,10 @@ fn edge_plan(
     // where those distances put it.
     let sine = a.normal(guess.uv_a).cross(b.normal(guess.uv_b)).length();
     let bend = a.bend_at(guess.uv_a) + b.bend_at(guess.uv_b);
-    if !on_crossing(
-        branch.curve.eval(at_start).dist(from.position),
-        sine,
-        bend,
-        tol + branch.tolerance(),
-    ) {
-        return Err(lost);
+    let beside = branch.curve.eval(at_start).dist(from.position);
+    match crossing_zone(beside, sine, bend, tol + branch.tolerance()) {
+        Comparison::Less | Comparison::Within => {}
+        Comparison::Greater => return Err(lost),
     }
     let reversed = compare_exact(
         branch.curve.derivatives(at_start, 1).at(1).dot(along),
@@ -3790,7 +3741,7 @@ fn edge_plan(
             }
         }
     }
-    let verify_trim = !storable(branch.tolerance());
+    let verify_trim = exceeds_local_tolerance(branch.tolerance());
     let mut plan = EdgePlan {
         curve: branch.curve.clone(),
         at: ends,
@@ -4696,7 +4647,8 @@ fn step_vertex_plan(
             return Err(failed);
         }
         let (from, to) = (points[ends[0]].0, points[ends[1]].0);
-        let (line, length) = line_between(from, to).ok_or(failed)?;
+        let (line, length) = pm_geometry::Line::from_to(from, to).ok_or(failed)?;
+        let line = Curve::Line(line);
         let tol = floored_tolerance(larger_tolerance(points[ends[0]].1, points[ends[1]].1));
         // The curves of a corner on the offsets of its faces, where it lies on each within `tol`.
         let on_offsets = |curve: &Curve, range: (f64, f64), tol: f64| -> Option<Vec<(FaceId, Hang, PCurve)>> {
@@ -4970,14 +4922,6 @@ fn one_point(
     })
 }
 
-/// The other direction.
-fn opposite(direction: Direction) -> Direction {
-    match direction {
-        Direction::Along => Direction::Against,
-        Direction::Against => Direction::Along,
-    }
-}
-
 /// The step face at the step edge `edge` ([`StepPlan`]) with the images `images` (each with its plan and its range):
 /// the ruled side between the images of the edge on the images of its two faces ([`ruled_side`]), bounded by the two images and
 /// by the corners that close it at the vertices of the edge ([`step_vertex_plan`]). Each image runs in it against the
@@ -5008,7 +4952,7 @@ fn step_plan(
     };
     let (on_a, on_b) = (image_on(a)?, image_on(b)?);
     // The images run in the step against their lanes in the faces: the image on a from the vertex it ends at in a.
-    let (dir_a, dir_b) = (opposite(a.direction()), opposite(b.direction()));
+    let (dir_a, dir_b) = (a.direction().reversed(), b.direction().reversed());
     // The end of the edge at which the image on a ends, as it runs in the step.
     let end_a = match dir_a {
         Direction::Along => 1,
@@ -5385,7 +5329,7 @@ enum Stop {
 /// what showed the pair. [`Stop::Banded`] where the faces around a node have no corner and two of them each a loop
 /// wholly on the gap; where a face has such a loop at a node where no face has a corner otherwise, [`Stop::Fails`]
 /// with what showed the first gap. [`Stop::Cut`] with every crease whose image is not planned within what a plan may
-/// hold ([`storable`]), or whose curve on a face is not found, where no other edge fails.
+/// hold ([`exceeds_local_tolerance`]), or whose curve on a face is not found, where no other edge fails.
 fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &Gaps) -> Result<Plan, Stop> {
     // A failure at the node `node` of a gap is the failure that showed the gap.
     let at_node = |node: VertexId, error: SkinError| gaps.cause(world, node).unwrap_or(error);
@@ -5757,7 +5701,7 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
             }
             let unheld: BTreeSet<EdgeId> = edge_plans
                 .iter()
-                .filter(|(_, plan)| !storable(plan.tol))
+                .filter(|(_, plan)| exceeds_local_tolerance(plan.tol))
                 .map(|(image, _)| image.edge())
                 .collect();
             if let Some(&lost) = unheld.iter().find(|&&id| !is_image_crease(id)) {
@@ -5767,8 +5711,8 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 return Err(Stop::Cut(unheld));
             }
             if let Some((id, _)) = vertex_plans.iter().find(|(_, vertex)| {
-                !(vertex.points.iter().all(|&(_, tol)| storable(tol))
-                    && vertex.corners.iter().all(|corner| storable(corner.tol)))
+                vertex.points.iter().any(|&(_, tol)| exceeds_local_tolerance(tol))
+                    || vertex.corners.iter().any(|corner| exceeds_local_tolerance(corner.tol))
             }) {
                 return Err(Stop::Fails(at_node(*id, SkinError::VertexSplits(*id))));
             }
@@ -6315,7 +6259,7 @@ fn sides_kept(
     read: impl Fn(usize, usize) -> bool,
     whole: impl Fn(usize) -> bool,
 ) -> (bool, bool) {
-    let (sign, new_sign) = (facing_sign(face), sign_of(face_plan.facing));
+    let (sign, new_sign) = (face.facing().normal_sign(), face_plan.facing.normal_sign());
     let (mut kept, mut left) = (false, false);
     for i in 0..old.len() {
         for j in (0..old.len()).filter(|&j| j != i && read(i, j)) {
@@ -6371,7 +6315,7 @@ fn ring_pair(
     old: &[SideLane<'_>; 2],
     new: &[Option<SideLane<'_>>; 2],
 ) -> Option<(bool, [bool; 2])> {
-    let (sign, new_sign) = (facing_sign(face), sign_of(face_plan.facing));
+    let (sign, new_sign) = (face.facing().normal_sign(), face_plan.facing.normal_sign());
     let before = |own: usize| {
         let arc = &old[own];
         let side = side_of(
@@ -6462,7 +6406,7 @@ fn lanes_cross(loops: &[Vec<SideLane<'_>>]) -> bool {
 fn new_direction(lane: LaneRef<'_>, image: Image, edge: &EdgePlan) -> Direction {
     let own = |lane: LaneRef<'_>| {
         if edge.reversed {
-            opposite(lane.direction())
+            lane.direction().reversed()
         } else {
             lane.direction()
         }
@@ -6477,7 +6421,7 @@ fn new_direction(lane: LaneRef<'_>, image: Image, edge: &EdgePlan) -> Direction 
         .lanes()
         .find(|other| edge.lanes.iter().any(|(id, _)| *id == other.id()))
         .expect("a ring drawn into an edge lies beside the lane of the face across that edge");
-    opposite(own(beside))
+    own(beside).reversed()
 }
 
 /// The range of the new edge `image` of `edge` between its new vertices, in the direction of its new curve: the
@@ -7599,7 +7543,8 @@ fn merged_at(world: &mut World, skin: &mut Skin, vertices: &BTreeSet<VertexId>) 
 mod tests {
     use std::f64::consts::{PI, TAU};
 
-    use pm_numerics::{sin_cos, sqrt};
+    use pm_geometry::Frame;
+    use pm_numerics::sin_cos;
 
     use super::*;
 
@@ -7700,7 +7645,10 @@ mod tests {
                 let tol = planned.iter().fold(0.0, |most, (_, plan)| {
                     larger_exact(most, plan.tol, "tolerances, the largest of which is held")
                 });
-                assert!(!storable(tol), "the plan holds the image to {tol} at {above}");
+                assert!(
+                    exceeds_local_tolerance(tol),
+                    "the plan holds the image to {tol} at {above}"
+                );
             }
             Err(error) => assert_eq!(error, SkinError::EdgeLost(edge.id()), "no curve of the feet at {above}"),
         }
@@ -7769,7 +7717,7 @@ mod tests {
             (tol((t0, far)) - 1.0).abs() < 1e-9,
             "beyond, it lies 1 beside the edge at the far end"
         );
-        assert!(!storable(tol((t0, far))));
+        assert!(exceeds_local_tolerance(tol((t0, far))));
     }
 
     /// The plan of an edge on the unit circle about z, a branch over one period from 0, followed from `around` where
@@ -7838,24 +7786,6 @@ mod tests {
         assert_eq!(against.in_turn(1, 6.0), 6.0 - TAU);
         // A branch that does not close keeps the parameter.
         assert_eq!(on_a_circle(None, false).in_turn(0, 6.0), 6.0);
-    }
-
-    #[test]
-    fn a_crossing_has_a_zone_also_where_the_surfaces_touch() {
-        let tol = 1e-5;
-        // At a large angle the zone of the first order: 1e-5 / 0.5 = 2e-5, which the bend changes by 4e-11 only.
-        assert!(on_crossing(1.99e-5, 0.5, 0.1, tol));
-        assert!(!on_crossing(2.01e-5, 0.5, 0.1, tol));
-        // Where they touch, the zone of the second order: √(2 · 1e-5 / 0.2) = 0.01.
-        assert!(on_crossing(0.0099, 0.0, 0.2, tol));
-        assert!(!on_crossing(0.0101, 0.0, 0.2, tol));
-        // Between, the root of 1e-5 − 1e-3 · x − 0.1 · x² = 0: x = 2 · 1e-5 / (√(1e-6 + 4e-6) + 1e-3) = 0.00618.
-        let x = 2.0 * tol / (sqrt(1e-6 + 4e-6) + 1e-3);
-        assert!((x - 0.00618).abs() < 1e-5, "{x}");
-        assert!(on_crossing(0.99 * x, 1e-3, 0.2, tol));
-        assert!(!on_crossing(1.01 * x, 1e-3, 0.2, tol));
-        // Neither parting nor bending apart, they lie on each other within the tolerance there.
-        assert!(on_crossing(1.0, 0.0, 0.0, tol));
     }
 
     #[test]

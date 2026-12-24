@@ -163,9 +163,9 @@ impl Convex {
                 let b = face.corners[(k + 1) % face.corners.len()];
                 let (a, b) = (a.min(b), a.max(b));
                 let (p, q) = (self.corners[a], self.corners[b]);
-                let line = Line::new(p.point, (q.point - p.point).normalized()?);
+                let (line, length) = Line::from_to(p.point, q.point)?;
                 let tolerance = floored_tolerance(larger_tolerance(p.tolerance, q.tolerance));
-                curves.insert((a, b), (line, p.point.dist(q.point), tolerance));
+                curves.insert((a, b), (line, length, tolerance));
             }
         }
         let mut loops = Vec::with_capacity(self.faces.len());

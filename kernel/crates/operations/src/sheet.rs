@@ -3,10 +3,8 @@
 //! kernel intersects them inside a boolean or a blend, where the loops bound the search.
 
 use std::cmp::Ordering;
-use std::sync::Arc;
 
-use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, Line2, PCurve, ParameterAxis, Surface, SurfaceCurve, SurfaceEval};
+use pm_geometry::{Curve, Line2, PCurve, ParameterAxis, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, larger_exact, smaller_exact};
 use pm_topology::{BodyId, BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
@@ -253,12 +251,9 @@ impl Side {
         let d = b - a;
         let length = d.length();
         let pcurve = PCurve::Line2(Line2::new(a, d * (1.0 / length)));
-        let curve = match surface {
-            Surface::Plane(plane) => pcurve.on(plane),
-            _ => Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve.clone()))),
-        };
+        // The line has the speed 1, so its image on a plane keeps its parameter, as a curve on the surface does.
         Side {
-            curve,
+            curve: pcurve.curve_on(surface).0,
             t0: 0.0,
             t1: length,
             direction: Direction::Along,
@@ -270,11 +265,13 @@ impl Side {
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_2, TAU};
+    use std::sync::Arc;
 
     use pm_analysis::DeepCheckError;
     use pm_analysis::prelude::*;
     use pm_face_algorithms::Containment;
     use pm_face_algorithms::prelude::*;
+    use pm_geometric_algorithms::prelude::*;
     use pm_geometry::{
         BlendSection, BlendStart, BlendSupport, BlendSurface, CurveEval, Cylinder, Frame, Law, NormalSide, PCurveEval,
         Plane, Sphere,

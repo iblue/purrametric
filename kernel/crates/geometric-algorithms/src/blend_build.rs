@@ -66,7 +66,7 @@ pub(crate) use blended::blend_opening;
 pub use contact::ContactContinuation;
 pub use curvature::{CurvatureBounds, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild};
 pub use curvature_fit::{GeometricAlgorithmsCurvatureStrip, SupportSearch};
-pub use edge_chord::ContactCrossing;
+pub use edge_chord::{ContactCrossing, ContactWay, OnTheWay, SoughtContact};
 pub use opening::ExposedSection;
 pub use ridge::BlendRidge;
 pub use run_out::run_out_opening;
@@ -663,12 +663,12 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// [`BlendSurfaceError::NoSection`] if there is no cross section at u.
     fn contact(&self, u: f64, side: SupportSide) -> Result<ContactPoint, BlendSurfaceError>;
 
-    /// The first knot of the fit in [u0, u1] at which the band between the contact points does not move forward
-    /// everywhere ([`BlendSurface::band_folds_with`]), with the exact cross sections of [`Self::section_at`].
+    /// The first knot of the fit from `from` towards `to` at which the band between the contact points does not move
+    /// forward everywhere ([`BlendSurface::band_folds_with`]), with the exact cross sections of [`Self::section_at`].
     ///
     /// # Cost
     /// Per knot an exact cross section and the first derivatives of the fit.
-    fn band_folds(&self, u0: f64, u1: f64) -> Option<f64>;
+    fn band_folds(&self, from: f64, to: f64) -> Option<f64>;
 
     /// Find a single ridge inside a closed band of balls of constant radius.
     /// The two PCurves bound the region covered by other balls. Returns none
@@ -736,6 +736,10 @@ fn grown_section<T>(
         range,
         BlendStart::Edge(seeds),
     )?);
+    // The solver may parametrize a support in a frame of its own, and the seeds with it.
+    let BlendStart::Edge(seeds) = *definition.start() else {
+        unreachable!("the solver keeps the kind of the start")
+    };
     let build = BlendBuild::new(definition, None)?;
     let at = Build::of(&build);
     at.grown_at(u, seeds, &mut Vec::new())
@@ -984,8 +988,8 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         if self.is_closed() { BlendRidge::of(self) } else { None }
     }
 
-    fn band_folds(&self, u0: f64, u1: f64) -> Option<f64> {
-        self.band_folds_with(u0, u1, |u| self.section_at(u))
+    fn band_folds(&self, from: f64, to: f64) -> Option<f64> {
+        self.band_folds_with(from, to, |u| self.section_at(u))
     }
 
     fn contact_pcurves(&self, side: SupportSide, u0: f64, u1: f64) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {

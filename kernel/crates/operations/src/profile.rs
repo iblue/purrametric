@@ -611,8 +611,8 @@ mod fit_tests {
     use super::*;
 
     fn line(a: Vec3, b: Vec3) -> (Curve, f64, f64) {
-        let length = a.dist(b);
-        (Curve::Line(Line::new(a, (b - a) * (1.0 / length))), 0.0, length)
+        let (line, length) = Line::from_to(a, b).expect("two points apart");
+        (Curve::Line(line), 0.0, length)
     }
 
     fn fit(pieces: &[(Curve, f64, f64)]) -> CurveFit {

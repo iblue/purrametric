@@ -644,9 +644,9 @@ impl HoleFeature {
         let segments = (0..corners.len())
             .map(|i| {
                 let (from, to) = (at(corners[i].0), at(corners[(i + 1) % corners.len()].0));
-                let length = from.dist(to);
+                let (line, length) = Line::from_to(from, to).expect("the corners of the outline of a hole lie apart");
                 ProfileSegment {
-                    curve: Curve::Line(Line::new(from, (to - from) * (1.0 / length))),
+                    curve: Curve::Line(line),
                     t0: 0.0,
                     t1: length,
                     direction: Direction::Along,

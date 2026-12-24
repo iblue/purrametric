@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Frame, Plane, Surface};
+use pm_geometry::{Curve, CurveEval, Frame, Line, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{
     Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, classify, compare_with_tolerance,
@@ -24,7 +24,7 @@ use pm_topology::{
 
 use super::{ThickenCell, Thickened, between, side_plan};
 use crate::planar::PolygonEdges;
-use crate::ruled::{ImagePlaces, SideImage, line_between, on_side};
+use crate::ruled::{ImagePlaces, SideImage, on_side};
 use crate::{OperationsWorld, SkinCell};
 
 /// The sheet of the centres. Each rim Vertex maps to one Vertex. Each noncollapsed rim Edge maps
@@ -474,8 +474,8 @@ pub(super) fn through(
         .chain(ruled.iter().map(|(ends, _)| ends[0]))
     {
         let start = centres.vertices[&v];
-        let (curve, length) = line_between(work.vertex(start).point(), work.vertex(v).point())?;
-        let link = work.add_edge(curve, 0.0, length, Some(start), Some(v), None, None);
+        let (line, length) = Line::from_to(work.vertex(start).point(), work.vertex(v).point())?;
+        let link = work.add_edge(Curve::Line(line), 0.0, length, Some(start), Some(v), None, None);
         links.insert(v, link);
     }
     for side in &sides {

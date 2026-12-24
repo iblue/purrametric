@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer of 0.3 on the end and 0.21 on the walls around the foot circle of a loft from a circle to a square. The walls are tangent at the joints of the chain and turn against each other above them, so the contact points on the walls pass from wall to wall over the Edges that begin there."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 53
+edges = 123
+vertices = 71
+genus = 2
+volume = 165473.8698064808
+area = 26437.68002132215
+centroid = [0.13747181635274372, -0.041739084487873626, 14.201190641468827]

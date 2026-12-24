@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 5,
     "name": "Chamfer 1",
-    "error": "Operation.Blend.WrongMaterial"
+    "error": "Operation.Blend.TooBig"
   },
   "bodies": [
     {
@@ -91,7 +91,7 @@
         "BandParts": 9,
         "BlendSections": 1999,
         "Classifications": 57,
-        "CurveEvaluations": 45920,
+        "CurveEvaluations": 46190,
         "CurveSurfaceIntersections": 99,
         "FaceIntersections": 2,
         "Fits": 33,
@@ -112,21 +112,18 @@
       "feature": "Chamfer 1",
       "counters": {
         "BlendSections": 346,
-        "Classifications": 57,
-        "CurveEvaluations": 3089,
-        "CurveSurfaceIntersections": 39,
+        "Classifications": 48,
+        "CurveEvaluations": 1576,
         "Fits": 5,
-        "IsolationParts": 538,
-        "LeafCopies": 26,
-        "MarchingSteps": 132,
+        "IsolationParts": 360,
         "MatrixRounds": 297,
-        "NewtonSolves": 1325,
-        "NewtonSteps": 1333,
-        "NotConverged": 12,
-        "Projections": 555,
-        "RootSteps": 434,
-        "SurfaceEvaluations": 12001,
-        "SurfaceIntersections": 4
+        "NewtonSolves": 719,
+        "NewtonSteps": 763,
+        "NotConverged": 10,
+        "Projections": 156,
+        "RootSteps": 64,
+        "SurfaceEvaluations": 7547,
+        "SurfaceIntersections": 2
       }
     }
   ]

@@ -102,6 +102,34 @@ impl Plane {
         }
     }
 
+    /// The plane through `point` across the direction `along`, its x axis the part of `beside` that lies in it.
+    ///
+    /// # Parameters
+    /// - `point`: the origin of the plane.
+    /// - `along`: the direction of its normal, of any length, e.g. the tangent of a curve at the point.
+    /// - `beside`: a direction that does not run along `along`, e.g. the normal of a surface the curve lies on.
+    ///
+    /// # Returns
+    /// None where `along` is zero, or `beside` is zero or runs along it within the angular resolution
+    /// ([`Frame::new`]).
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Plane;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let plane = Plane::across(Vec3::X, Vec3::Z * 3.0, Vec3::Y + Vec3::Z).expect("two directions");
+    /// assert_eq!((plane.frame().origin(), plane.frame().z(), plane.frame().x()), (Vec3::X, Vec3::Z, Vec3::Y));
+    /// assert!(Plane::across(Vec3::X, Vec3::ZERO, Vec3::Y).is_none());
+    /// assert!(Plane::across(Vec3::X, Vec3::Z, Vec3::Z).is_none());
+    /// ```
+    pub fn across(point: Vec3, along: Vec3, beside: Vec3) -> Option<Plane> {
+        Frame::new(point, along.normalized()?, beside).map(Plane::new)
+    }
+
     /// The point where this plane and the planes `second` and `third` meet, with its lever: how far the point moves at
     /// most for each unit the three planes move along their normals.
     ///
@@ -403,6 +431,30 @@ mod tests {
     /// The plane through `origin` with the unit normal `normal`.
     fn plane_at(origin: Vec3, normal: Vec3) -> Plane {
         Plane::new(Frame::new(origin, normal, normal.any_perpendicular()).expect("not parallel"))
+    }
+
+    #[test]
+    fn a_plane_across_a_direction_holds_the_point_and_has_the_direction_as_its_normal() {
+        let (point, along, beside) = (
+            Vec3::new(1.0, -2.0, 3.0),
+            Vec3::new(2.0, -1.0, 2.0),
+            Vec3::new(0.0, 0.6, -0.8),
+        );
+        for length in [1.0, 1e-3, 1e3] {
+            let plane = Plane::across(point, along * length, beside).expect("two directions");
+            assert!(plane.holds(point, 0.0));
+            let normal = along * (1.0 / 3.0);
+            assert!(plane.frame().z().dist(normal) < 1e-15, "{:?}", plane.frame().z());
+            // The x axis lies in the plane of both directions, on the side of `beside`.
+            assert!(plane.frame().x().dot(along.cross(beside)).abs() < 1e-14 && plane.frame().x().dot(beside) > 0.0);
+        }
+        // Turned around, the normal is.
+        let back = Plane::across(point, -along, beside).expect("two directions");
+        assert!(back.frame().z().dist(along * (-1.0 / 3.0)) < 1e-15);
+        // Without a direction there is none, neither for the normal nor for the x axis.
+        assert!(Plane::across(point, Vec3::ZERO, beside).is_none());
+        assert!(Plane::across(point, along, Vec3::ZERO).is_none());
+        assert!(Plane::across(point, along, along * -2.0).is_none());
     }
 
     #[test]

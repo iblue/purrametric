@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer of 0.75 at 60° around what two cross bores have left of the floor of a blind bore r = 6.5. The Edge on which the chain would go on ends where its Faces are tangent, so a chamfer at 60° moves away from it: the chain ends before it, and there nothing closes the chamfer. Towards that end both contact points leave their Faces and come back onto them farther on, where there is no Edge."
+
+[fails]
+feature = "Chamfer 2"
+error = "Operation.Blend.NoCap"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 17
+edges = 30
+vertices = 12
+genus = 3
+volume = 104615.18967999675
+area = 17887.354416914677
+centroid = [0.0000000000006347370443860032, 0.08231285224926359, -0.38447787677891243]

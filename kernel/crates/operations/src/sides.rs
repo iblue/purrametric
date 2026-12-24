@@ -50,8 +50,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use pm_analysis::prelude::*;
+use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Convexity};
 use pm_geometric_algorithms::GeometricAlgorithmsSurface;
 use pm_geometry::{Circle, Coincidence, Curve, Frame, Implicit, Line, Plane, Surface, SurfaceEval};
 use pm_naming::Name;
@@ -66,7 +66,7 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeRef, FaceId, FaceRef, Facing,
 use crate::boolean::boolean;
 use crate::prelude::*;
 use crate::skin::Skin;
-use crate::solid_offset::{Extent, is_concave};
+use crate::solid_offset::Extent;
 use crate::{BoolOp, FaceImage, ProfileLoop, ProfileSegment, SkinCell, SweepCell, SweepEnd};
 
 /// How far the farthest point of a solid of the construction lies from the centre of the cube, in half-sizes of the
@@ -645,8 +645,7 @@ fn walls_at(cap: FaceRef<'_>) -> Option<BTreeSet<FaceId>> {
     }
     cap.lanes()
         .map(|lane| {
-            let edge = lane.edge();
-            if !matches!(edge.convexity((edge.t0() + edge.t1()) / 2.0), Convexity::Convex(_)) {
+            if !lane.edge().middle_convexity().is_convex() {
                 return None;
             }
             Some(lane.partner()?.face().id())
@@ -1058,10 +1057,7 @@ fn met_convexly(world: &World, skin: &Skin, pieces: &[BTreeSet<FaceId>]) -> Opti
         if pieces.iter().any(|piece| piece.contains(&a) && piece.contains(&b)) {
             return None;
         }
-        match edge.convexity((edge.t0() + edge.t1()) / 2.0) {
-            Convexity::Convex(_) => Some((a, b)),
-            Convexity::Concave(_) | Convexity::Smooth => None,
-        }
+        edge.middle_convexity().is_convex().then_some((a, b))
     })
 }
 
@@ -1088,14 +1084,20 @@ fn met_convexly(world: &World, skin: &Skin, pieces: &[BTreeSet<FaceId>]) -> Opti
 /// chain two signed distances.
 fn outgrown(world: &World, body: BodyId, skin: &Skin, pieces: &[BTreeSet<FaceId>]) -> Option<(FaceId, FaceId)> {
     let changed = |face: FaceId| skin.changed.binary_search(&face).is_ok();
-    let touched = skin
-        .changed
-        .iter()
-        .any(|&face| world.face(face).lanes().any(|lane| is_concave(lane.edge())));
+    let touched = skin.changed.iter().any(|&face| {
+        world
+            .face(face)
+            .lanes()
+            .any(|lane| lane.edge().middle_convexity().is_concave())
+    });
     if !touched {
         return None;
     }
-    let concave: Vec<EdgeRef<'_>> = world.body(body).edges().filter(|&edge| is_concave(edge)).collect();
+    let concave: Vec<EdgeRef<'_>> = world
+        .body(body)
+        .edges()
+        .filter(|edge| edge.middle_convexity().is_concave())
+        .collect();
     // The chains: the concave edges that hang together at their vertices.
     let mut chains = DisjointSets::new(concave.len());
     let mut first_at: BTreeMap<VertexId, usize> = BTreeMap::new();
@@ -1289,9 +1291,9 @@ fn square(corners: &[Vec3; 4], name: &Name) -> ProfileLoop {
     let segments = (0..4)
         .map(|k| {
             let (a, b) = (corners[k], corners[(k + 1) % 4]);
-            let length = (b - a).length();
+            let (line, length) = Line::from_to(a, b).expect("the corners of a square lie apart");
             ProfileSegment {
-                curve: Curve::Line(Line::new(a, (b - a) * (1.0 / length))),
+                curve: Curve::Line(line),
                 t0: 0.0,
                 t1: length,
                 direction: Direction::Along,
@@ -2015,7 +2017,7 @@ fn bounding(sides: Vec<ImageSide>) -> Option<Vec<(Surface, Facing, Name)>> {
 /// the others in groups, each the faces of one piece that is cut out. A face holds the solid where the inner point
 /// of every other face lies in its side within the linear resolution; faces on one surface facing one side have one
 /// side ([`have_one_side`]) and are not asked against each other. The faces that do not hold the solid are joined
-/// along the concave edges between them ([`is_concave`]): around a convex space that is cut out, its faces meet
+/// along the concave edges between them: around a convex space that is cut out, its faces meet
 /// along concave edges of the solid, and the faces of two such spaces that cross meet along convex ones. None where a
 /// face has no side ([`side_of_face`]), and where the faces that hold the solid are not those of one piece: joined
 /// along the edges between them that are not concave, or on one surface facing one side ([`have_one_side`]). A face
@@ -2073,7 +2075,7 @@ fn held_and_cut(world: &World, faces: &[FaceId]) -> Option<(Vec<FaceId>, Vec<Vec
                     .partner()
                     .and_then(|across| of.iter().position(|&other| other == across.face().id()));
                 if let Some(other) = across
-                    && is_concave(lane.edge()) == along_concave
+                    && lane.edge().middle_convexity().is_concave() == along_concave
                 {
                     joined.union(k, other);
                 }

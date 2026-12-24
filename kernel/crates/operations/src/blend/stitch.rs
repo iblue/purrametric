@@ -6767,7 +6767,7 @@ fn ball_sector(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector>
     // Contact directions without an angle between them span no wedge.
     let n = l.cross(r).normalized()?;
     let beyond = piece.blended.beyond_section(x, u, centre, left);
-    if piece.blended.measured_from_edge() {
+    if piece.blended.edge_chord().is_some() {
         let [Some(a), Some(b)] = piece
             .blended
             .contact_normals(u)?

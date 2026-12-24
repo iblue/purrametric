@@ -27,8 +27,8 @@ use std::sync::Arc;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    Cone, Curve, CurveEval, Cylinder, Frame, Line, Line2, LoftBlend, LoftSection, LoftSurface, PCurve, PCurveEval,
-    Plane, SectionMap, Surface, SurfaceEval,
+    Cone, Curve, CurveEval, Cylinder, Frame, Line2, LoftBlend, LoftSection, LoftSurface, PCurve, PCurveEval, Plane,
+    SectionMap, Surface, SurfaceEval,
 };
 use pm_numerics::{
     Box2, Comparison, Extremum, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact,
@@ -53,12 +53,6 @@ const LARGEST_LEAN_ALONG_NORMALS: f64 = 2.1e-3;
 /// the edge that leaves 10⁻⁴ mm across the lines, which as the leg of a right triangle beside a distance of
 /// [`LARGEST_LEAN_ALONG_NORMALS`] changes it by less than the linear resolution.
 const LINE_SHARE: f64 = 1e-5;
-
-/// The line from `from` to `to`, over [0, its length]; none where they coincide.
-pub(crate) fn line_between(from: Vec3, to: Vec3) -> Option<(Curve, f64)> {
-    let along = (to - from).normalized()?;
-    Some((Curve::Line(Line::new(from, along)), to.dist(from)))
-}
 
 /// An image of an edge that bounds its ruled side: the curve and the range of the image on it.
 #[derive(Clone, Copy)]
@@ -581,7 +575,7 @@ fn special_side(
 
 #[cfg(test)]
 mod tests {
-    use pm_geometry::{Circle, DomainLimit, Ellipse, KnotVector, NurbsCurve};
+    use pm_geometry::{Circle, DomainLimit, Ellipse, KnotVector, Line, NurbsCurve};
     use pm_topology::World;
 
     use super::*;
@@ -784,9 +778,9 @@ mod tests {
         }
         // Down at the end of the edge, from the image at 2 to the one on the ground, its top end 0.001 off the image.
         let (top, bottom) = (Vec3::new(12.0, 0.0, 2.001), Vec3::new(10.0, 0.0, 0.0));
-        let (down, length) = line_between(top, bottom).expect("apart");
+        let (down, length) = Line::from_to(top, bottom).expect("apart");
         let closing = SideClosing {
-            curve: &down,
+            curve: &Curve::Line(down),
             range: (0.0, length),
             end: SideEnd::End,
             from: 1,
@@ -816,9 +810,9 @@ mod tests {
         // The ruling itself at the start, from the image on the ground up: on the loft at every point.
         let (from, to) = (images[0].at(0.0), images[1].at(0.0));
         assert!(to.dist(Vec3::new(-1.0, 0.0, 2.0)) < 1e-12);
-        let (up, length) = line_between(from, to).expect("apart");
+        let (up, length) = Line::from_to(from, to).expect("apart");
         let ruling = SideClosing {
-            curve: &up,
+            curve: &Curve::Line(up),
             range: (0.0, length),
             end: SideEnd::Start,
             from: 0,

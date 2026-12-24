@@ -1,0 +1,76 @@
+{
+  "test": "bugs/chamfer-0-2-at-30-degrees-of-an-edge-whose-faces-turn-by-30-degrees",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Chamfer 1",
+    "error": "Operation.Blend.AngleMisses"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 15,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 16330.127018922196,
+      "area": 4939.230484541327,
+      "centroid": [
+        27.44651528047146,
+        15.618711030178215,
+        5.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        57.32050807568879,
+        30.0,
+        10.000000000000007
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 5)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 57,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 503,
+        "CurveSurfaceIntersections": 30,
+        "Projections": 32,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 4,
+        "CurveEvaluations": 136,
+        "NewtonSolves": 2,
+        "Projections": 6,
+        "RootSteps": 1,
+        "SurfaceEvaluations": 18,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

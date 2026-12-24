@@ -1,0 +1,16 @@
+description = "A chamfer of 0.04 at 31° along a groove r = 5 that falls off by 30° from the flat top. The wall turns away from the chord from the Edge on, and the whole circle of the groove lies on the other side of it."
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.AngleMisses"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 23932.060444720442
+area = 5202.550328994188
+centroid = [19.992902872337666, -15.0, 9.972376701191601]
