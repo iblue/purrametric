@@ -211,7 +211,7 @@ export const en = {
   'command.xray': 'X-Ray',
   'command.finishSketch': 'Exit sketch',
   'command.cancelSketch': 'Discard sketch changes',
-  'command.construction': 'Construction geometry',
+  'command.construction': 'Construction',
   'command.convertEntities': 'Convert entities',
   'command.intersectionPoints': 'Intersection points',
   'command.offsetEntities': 'Offset entities',
@@ -301,6 +301,7 @@ export const en = {
   'tip.mirror': 'Mirror bodies in a plane, as bodies of their own or united with their originals.',
   'tip.linearPattern': 'Copy bodies along one or two directions, each copy a body of its own.',
   'tip.circularPattern': 'Copy bodies about an axis, each copy a body of its own.',
+  'search.construction': 'Construction geometry',
   'search.transform': 'Transform (Move and Copy)',
   'tip.transform': 'Move, turn or copy bodies; a copy is a body of its own.',
   'tip.deleteFace':
@@ -595,7 +596,7 @@ export const en = {
   'strain.largest.angle': '{value}°',
   'command.angleRaster': 'Angle raster',
   'tip.grid': 'Show a grid in the sketch and snap free positions to it.',
-  'tip.angleRaster': 'Snap lines to steps of 15° from their start. Makes no relation.',
+  'tip.angleRaster': 'Snap lines to steps of 15° from their start. Makes no constraint.',
   'command.sketchComb': 'Curvature comb',
   'tip.sketchComb': 'Show the curvature along the splines of the sketch as a comb, as they change.',
   'command.showHandles': 'Show handles',
@@ -644,7 +645,7 @@ export const en = {
   'sketch.loadFont': 'Load font…',
   'sketch.gridSnap': 'Snap to the grid',
   'sketch.angleRaster': 'Snap to steps of 15°',
-  'sketch.snapHint': 'Hold Ctrl to place freely: no snapping, no relations.',
+  'sketch.snapHint': 'Hold Ctrl to place freely: no snapping, no constraints.',
   'sketch.snapSection': 'Snapping',
   'sketch.status': 'Status',
   'sketch.status.under': 'Under defined',
@@ -1471,7 +1472,7 @@ export const en = {
     'Click a corner where two lines meet. The first distance lies on the line nearer to the pointer. The original corner stays as a point on both lines.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
   'hint.tool.bridge':
-    'Click a curve near the end to bridge from, then a curve near the end to bridge to. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
+    'Click where the bridge leaves a curve, at its end or along it, then where it meets another curve. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
   'hint.tool.mirror':
     'Select entities, press Enter, then click a line of the sketch or of the model. Images and originals follow each other.',
   'hint.tool.linearPattern':
@@ -2550,7 +2551,7 @@ export const en = {
     '{o0} has no other turn: only a sketch on faces that go around repeats. Use it on the turn where it is.',
   'error.Sketch.NotCubic':
     'Only a cubic spline by control points becomes a spline through points without changing its shape. {o0} is not cubic.',
-  'error.Sketch.SpatialOnly': '{o0} applies only in a spatial sketch.',
+  'error.Sketch.SpatialOnly': '{o0} exists only in a 3D sketch.',
   'error.Sketch.InvalidSpline': 'The spline is invalid.',
   'error.Internal.InvalidId': 'Internal error of the kernel (invalid ID). The part is unchanged.',
   'error.Internal.LocalInvariant': 'Internal error of the kernel (broken topology). The part is unchanged.',
@@ -3662,9 +3663,7 @@ export const en = {
   'tip.editInContext': 'Edit the part of the selected component in the context of the assembly.',
   'command.exitInContext': 'Exit Part',
   'tip.exitInContext': 'End the edit of the part and return to the assembly.',
-  'command.componentLinearPattern': 'Linear Component Pattern',
   'tip.componentLinearPattern': 'Copy components along one or two directions.',
-  'command.componentCircularPattern': 'Circular Component Pattern',
   'tip.componentCircularPattern': 'Copy components around an axis.',
   'command.mirrorComponents': 'Mirror Components',
   'tip.mirrorComponents': 'Place the mirror images of components across a plane.',

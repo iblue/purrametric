@@ -21,6 +21,8 @@ import { SkipList } from '../../features/pattern';
 import { MIN_INSTANCES, withoutSkip } from '../../features/pattern-instances';
 import { requestErrorMessage } from '../../i18n/errors';
 import { Icon } from '../../icons';
+import { inTurn } from '../../sketch-turn';
+import { editInTurn } from './edit-in-turn';
 import {
   changedPattern,
   type CircularDraft,
@@ -46,7 +48,6 @@ import {
   withTurnKind,
 } from './pattern-draft';
 import { openingPattern } from './pattern-tool';
-import type { SketchLookup } from './sketch-model';
 
 /** What the length or the opening of a step spans, in the order the page lists it. */
 const SPACINGS: readonly ChoiceOption<StepDraft['spacing']>[] = [
@@ -106,7 +107,10 @@ function Count({ count, change }: CountProps) {
   );
 }
 
-/** Changes the pattern of the page: `edit` makes of the pattern it holds then the changed one. */
+/**
+ * Changes the pattern of the page in its turn (see `inTurn`): `edit` makes the changed one of the pattern the page holds
+ * then.
+ */
 type ChangePattern = (edit: (draft: PatternDraft) => PatternDraft) => void;
 
 /** Properties of the parts of the page. */
@@ -210,12 +214,13 @@ export function PatternPage({ draft }: { readonly draft: PatternDraft }) {
   const tool = useUi((state) => state.sketchTool);
   const command = commandById(`tool.${tool}`);
   const { layout, pattern, skipped } = draft;
-  const change: ChangePattern = (edit) => {
-    const { sketchPattern } = ui.getState();
-    if (sketchPattern) {
-      ui.setState({ sketchPattern: edit(sketchPattern) });
-    }
-  };
+  const change: ChangePattern = (edit) =>
+    inTurn(ui, () => {
+      const { sketchPattern } = ui.getState();
+      if (sketchPattern) {
+        ui.setState({ sketchPattern: edit(sketchPattern) });
+      }
+    });
   return (
     <>
       <PageHeader
@@ -257,7 +262,6 @@ export function PatternPage({ draft }: { readonly draft: PatternDraft }) {
 /** Properties of the list of the patterns of a selection. */
 interface PatternListProps {
   readonly sketch: Revived<SketchView>;
-  readonly lookup: SketchLookup;
   readonly selection: readonly NameId[];
 }
 
@@ -265,17 +269,19 @@ interface PatternListProps {
  * The patterns the selection belongs to, each with a button that opens its page and one that takes it away with its
  * instances; nothing without one.
  */
-export function PatternList({ sketch, lookup, selection }: PatternListProps) {
+export function PatternList({ sketch, selection }: PatternListProps) {
   const t = useTranslate();
   const nameLabel = useNameLabel();
   const { app, ui } = useUiContext();
   const patterns = patternsOf(selection, sketch);
-  const edit = ({ name }: Revived<SketchPatternView>) => {
-    const opening = openingPattern(name, lookup);
-    if (opening) {
-      ui.setState(opening);
-    }
-  };
+  const edit = ({ name }: Revived<SketchPatternView>) =>
+    inTurn(ui, () => {
+      const now = app.store.getState().sketch;
+      const opening = now && openingPattern(name, now);
+      if (opening) {
+        ui.setState(opening);
+      }
+    });
   return (
     patterns.length > 0 && (
       <Section title="sketch.patterns" icon="sketchLinearPattern">
@@ -295,7 +301,7 @@ export function PatternList({ sketch, lookup, selection }: PatternListProps) {
                 className="pm-x"
                 title={t('sketch.removePattern')}
                 aria-label={t('sketch.removePattern')}
-                onClick={() => void app.actions.editSketch([{ type: 'removePattern', pattern: named(pattern.name) }])}
+                onClick={() => editInTurn(app, ui, [{ type: 'removePattern', pattern: named(pattern.name) }])}
               >
                 {t('pm.removeSymbol')}
               </button>

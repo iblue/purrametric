@@ -24,6 +24,7 @@ import {
   type Message,
   messageText,
   parametersOf,
+  type Locale,
   preferredLocale,
   translate,
   translateMessage,
@@ -69,6 +70,16 @@ describe('the dictionaries', () => {
         expect(text.trim()).not.toBe('');
       }
     }
+  });
+
+  it('call a sketch and what holds it by one word each', () => {
+    const others = { en: /\brelations?\b/iu, de: /\bSketch(?:e|es|s)?\b|\bRelation(?:en)?\b/u };
+    // The relation of a mate, between components, is a word of its own.
+    const said = (locale: Locale) =>
+      Object.entries(DICTIONARIES[locale]).filter(([key, text]) => others[locale].test(text) && key !== 'tip.mate');
+    expect(LOCALES.map((locale) => said(locale))).toEqual(LOCALES.map(() => []));
+    const constraints = Object.entries(DICTIONARIES.de).filter(([key]) => /constraint/iu.test(key));
+    expect(constraints.filter(([, text]) => text.includes('Bedingung'))).toEqual([]);
   });
 
   it('have a text for every token of the names the first features create', () => {
@@ -853,7 +864,7 @@ describe('errorMessage', () => {
     expect(messageText(noticeMessage('en', contradiction([3, 7]), nameOf))).toBe(
       `The sketch is over constrained: ${nameOf(3)} and the new constraint contradict each other.`,
     );
-    expect(messageText(noticeMessage('de', contradiction([7]), nameOf))).toContain('die neue Bedingung widerspricht');
+    expect(messageText(noticeMessage('de', contradiction([7]), nameOf))).toContain('der neue Constraint widerspricht');
   });
 
   it('writes the notices', () => {

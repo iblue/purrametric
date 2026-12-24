@@ -29,6 +29,7 @@ import {
   openSketch,
   openSketchOnBlock,
   type Position,
+  ROUND_BLOCK,
   type ToPage,
 } from './sketch';
 
@@ -36,8 +37,8 @@ import {
 const DIGITS = 5;
 
 /**
- * What the open sketch has now, preview or not: the centres of its circles from left to right, rounded to `DIGITS`, and
- * what else counts. A preview has no regions.
+ * What the open sketch has now, preview or not: the centres of its circles but those of construction geometry, from left
+ * to right, rounded to `DIGITS`, and what else counts. A preview has no regions.
  */
 async function content(page: Page) {
   return page.evaluate((digits) => {
@@ -49,7 +50,9 @@ async function content(page: Page) {
     const rounded = (value: number) => Number(value.toFixed(digits)) + 0;
     const at = (name: number) => sketch.points.find((point) => point.name === name)?.position ?? [0, 0, 0];
     const centers = sketch.entities
-      .flatMap(({ geometry }) => (geometry.type === 'circle' ? [at(geometry.center)] : []))
+      .flatMap(({ geometry, construction }) =>
+        geometry.type === 'circle' && !construction ? [at(geometry.center)] : [],
+      )
       .map(([x, y]): [number, number] => [rounded(x), rounded(y)])
       .toSorted(([ax, ay], [bx, by]) => ax - bx || ay - by);
     return {
@@ -229,8 +232,8 @@ test('a row is spread over its whole length, and its spacing is changed at the d
   await page.keyboard.press('Escape');
   await expect(page.getByText(PAGE)).toBeHidden();
   await expect.poll(async () => (await content(page)).centers).toHaveLength(5);
-  // The edit button on the page of a selection opens it as well.
-  await addToSelection(page, toPage, [0, 5]);
+  // The edit button on the page of a selection opens it as well: here that of an instance.
+  await clickAt(page, toPage, [20, 5]);
   await page.getByRole('button', { name: 'Edit the pattern', exact: true }).click();
   await enter(page, 'Instances', 3);
   await enter(page, 'Distance', 60);
@@ -417,10 +420,7 @@ test('an instance is trimmed alone, deleted and brought back, saved and opened, 
   await page.screenshot({ path: testInfo.outputPath('opened.png') });
 });
 
-test('a pattern runs along an edge of a body and about the centre of a circular one', async ({
-  page,
-  kernel,
-}, testInfo) => {
+test('a pattern runs along an edge of a body', async ({ page, kernel }, testInfo) => {
   const { x, height } = BLOCK;
   await openSketchOnBlock(page, appUrl(kernel), height);
   await addCircle(page, [-15, -10], 3);
@@ -439,6 +439,32 @@ test('a pattern runs along an edge of a body and about the centre of a circular 
     ]);
   await viewShown(page);
   await page.screenshot({ path: testInfo.outputPath('along-an-edge.png') });
+  await ok(page);
+  expect((await content(page)).patterns).toBe(1);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('a pattern goes about the centre of a circular edge of a body', async ({ page, kernel }, testInfo) => {
+  const { height } = BLOCK;
+  const { center, radius } = ROUND_BLOCK;
+  await openSketchOnBlock(page, appUrl(kernel), height, 'round');
+  await addCircle(page, [center[0] + 12, 0], 3);
+  await choose(page, 'tool.circularPattern');
+  await expect(page.getByText(PAGE)).toBeVisible();
+  await clickWorld(page, [center[0] + 15, 0, height]);
+  // Four about the origin, until the edge is clicked for its centre.
+  await expect.poll(async () => (await content(page)).centers).toHaveLength(4);
+  await page.getByRole('listbox', { name: 'Centre', exact: true }).click();
+  const diagonal = radius * Math.SQRT1_2;
+  await clickWorld(page, [center[0] + diagonal, center[1] + diagonal, height]);
+  await expectCircles(page, [
+    [center[0] - 12, 0],
+    [center[0], -12],
+    [center[0], 12],
+    [center[0] + 12, 0],
+  ]);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('about-an-edge.png') });
   await ok(page);
   expect((await content(page)).patterns).toBe(1);
   expect((await snapshot(page)).notices).toEqual([]);

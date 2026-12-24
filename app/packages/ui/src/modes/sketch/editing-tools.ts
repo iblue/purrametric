@@ -4,7 +4,7 @@ import type { NameId } from '@purrametric/protocol';
 import { named, type Op, type Ref, SketchBatch, type SketchPosition, turned } from '@purrametric/store';
 import { type ScreenPoint, staysClick, vec3 } from '@purrametric/viewer/api';
 
-import { cornerUnder, type PointedCorner } from './corner';
+import { cornersToCut, cornerUnder, type PointedCorner } from './corner';
 import {
   type Candidate,
   chooseCandidate,
@@ -100,18 +100,17 @@ function isHeld(pressed: Pressed, lookup: SketchLookup): boolean {
 }
 
 /**
- * The batch of what a point, as found on its turn, let go at a snap means, seen from that turn, but for the relations it
- * has already, e.g. with the curve it slides along; none if it means nothing new or the turn is no longer shown.
+ * The operations a point, as found on its turn, let go at a snap means, seen from that turn, but for the relations it has
+ * already, e.g. with the curve it slides along; none if it means nothing new or the turn is no longer shown.
  */
-function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): ToolEffect | null {
+function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): readonly Op[] {
   const turn = lookup.turn(point.turn);
   if (!snapped || !turn) {
-    return null;
+    return [];
   }
   const batch = new SketchBatch();
   snapPoint(point.name, relativeTo(snapped, turn), batch);
-  const ops = batch.ops.filter((op) => op.type !== 'addConstraint' || !hasRelation(op.constraint, lookup));
-  return ops.length > 0 ? { type: 'batch', ops } : null;
+  return batch.ops.filter((op) => op.type !== 'addConstraint' || !hasRelation(op.constraint, lookup));
 }
 
 /**
@@ -245,8 +244,8 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
           return { state: RELEASED, effects: [] };
         }
         if (pressed.kind !== 'label') {
-          const relations = pressed.kind === 'point' ? letGo(pressed.point, event.input.snap, context.lookup) : null;
-          return { state: RELEASED, effects: [{ type: 'endDrag' }, ...(relations ? [relations] : [])] };
+          const ops = pressed.kind === 'point' ? letGo(pressed.point, event.input.snap, context.lookup) : [];
+          return { state: RELEASED, effects: [{ type: 'endDrag', ops }] };
         }
         const effect = label && moveLabel(pressed.constraint, label, context.lookup);
         return { state: RELEASED, effects: effect ? [effect] : [] };
@@ -310,6 +309,15 @@ function pickTool(
     preview: () => NO_PREVIEW,
     anchor: () => null,
     marksSnap: () => false,
+    prefers: (_, lookup) => changeable(takes, lookup),
+  };
+}
+
+/** Which curves are the user's own, so that a tool can change them, of the kinds it `takes`. */
+function changeable(takes: (geometry: ViewGeometry) => boolean, lookup: SketchLookup): (curve: NameId) => boolean {
+  return (curve) => {
+    const geometry = lookup.entity(curve)?.geometry;
+    return geometry !== undefined && takes(geometry) && !isFixed(curve, lookup);
   };
 }
 
@@ -386,6 +394,7 @@ export const SPLIT_TOOL: SketchTool<SplitState> = {
   preview: () => NO_PREVIEW,
   anchor: () => null,
   marksSnap: ({ splits }) => splits,
+  prefers: (_, lookup) => changeable(hasTwoEnds, lookup),
 };
 
 /** The batch that rounds the corner `point` with the radius of the context. */
@@ -398,11 +407,6 @@ function filletBatch(point: NameId, context: ToolContext): SketchBatch {
 /** The state of the fillet tool: the corner under the pointer, or none. */
 export interface FilletState {
   readonly pointed: PointedCorner | null;
-}
-
-/** Whether the fillet tool can round a corner, so that it is marked and previewed. */
-function rounds(pointed: PointedCorner | null, lookup: SketchLookup): pointed is PointedCorner {
-  return pointed !== null && canBeCutBack(pointed.curves, lookup);
 }
 
 /**
@@ -425,12 +429,14 @@ export const FILLET_TOOL: SketchTool<FilletState> = {
     }
     const pointed = cornerUnder(event.input, context.lookup, state.pointed);
     const effects = pointed !== null && event.type === 'down' ? [send(filletBatch(pointed.corner, context))] : [];
-    return { state: { pointed: rounds(pointed, context.lookup) ? pointed : null }, effects };
+    // A corner it cannot round is neither marked nor previewed.
+    return { state: { pointed: pointed && canBeCutBack(pointed.curves, context.lookup) ? pointed : null }, effects };
   },
   draft: ({ pointed }, _cursor, context) => (pointed ? filletBatch(pointed.corner, context) : null),
   preview: () => NO_PREVIEW,
   anchor: () => null,
   marksSnap: ({ pointed }) => pointed !== null,
+  prefers: ({ pointed }, lookup) => cornersToCut(pointed, lookup, canBeCutBack),
   revised: () => ({ pointed: null }),
 };
 
@@ -555,13 +561,15 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
   preview: ({ picked }) => (picked ? { ...NO_PREVIEW, picked: [picked.entity, picked.end] } : NO_PREVIEW),
   anchor: () => null,
   marksSnap: () => false,
+  // The curve to extend to may be any.
+  prefers: ({ picked }, lookup) => (picked === null ? changeable(isExtendable, lookup) : null),
   revised: (state, lookup) =>
     state.picked && lookup.entity(state.picked.entity) && lookup.point(state.picked.end) ? state : NO_END,
 };
 
 /**
- * Where a bridge touches a curve of the sketch with two ends, as found on its turn (see `Seen`): at an end point, or
- * inside it at a place the kernel holds at its fraction of the curve, where it is seen.
+ * Where a bridge touches a curve with two ends, of the sketch or of the model before it, as found on its turn (see
+ * `Seen`): at an end point, or inside it at a place the kernel holds at its fraction of the curve, where it is seen.
  */
 export interface BridgeTouch {
   readonly entity: NameId;
@@ -583,7 +591,8 @@ const NO_BRIDGE: BridgeState = { first: null, second: null };
 
 /**
  * The contact the pointer means: at a point of the sketch the end of the only curve with two ends that ends there (see
- * `pickedEnd`); on such a curve elsewhere the place it is hit, inside it. None for anything else.
+ * `pickedEnd`); on such a curve elsewhere the place it is hit, inside it, also on an edge or a curve of the model before the
+ * sketch, which the kernel takes in. None for anything else.
  */
 function touched(hit: SketchHit | null, lookup: SketchLookup): BridgeTouch | null {
   if (hit?.kind === 'point') {
@@ -594,7 +603,8 @@ function touched(hit: SketchHit | null, lookup: SketchLookup): BridgeTouch | nul
     return null;
   }
   const geometry = lookup.entity(hit.name)?.geometry;
-  return geometry && hasTwoEnds(geometry)
+  const outside = lookup.outside(hit.name);
+  return (geometry && hasTwoEnds(geometry)) || (outside && 'closed' in outside && !outside.closed)
     ? { entity: hit.name, turn: hit.turn, contact: { type: 'near', at: hit.position } }
     : null;
 }
@@ -695,7 +705,8 @@ export const BRIDGE_TOOL: SketchTool<BridgeState> = {
       : NO_PREVIEW,
   anchor: () => null,
   marksSnap: () => false,
-  revised: (state, lookup) => (state.first && lookup.entity(state.first.entity) ? state : NO_BRIDGE),
+  revised: (state, lookup) =>
+    state.first && (lookup.entity(state.first.entity) || lookup.outside(state.first.entity)) ? state : NO_BRIDGE,
 };
 
 /** The state of the dimension tool. */

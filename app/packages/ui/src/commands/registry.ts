@@ -172,19 +172,6 @@ function atDocument({ state }: CommandContext): boolean {
   return documentReady(state) && state.mode.kind === 'model';
 }
 
-/**
- * Runs a command that belongs after what the user drew in the open sketch: at once, or, while clicks and keys made before
- * it still wait for the kernel, once the tools took them (see `UiState.sketchInput`).
- */
-function afterSketchInput(context: CommandContext, run: (context: CommandContext) => void): void {
-  const taken = context.ui.getState().sketchInput?.() ?? null;
-  if (taken === null) {
-    run(context);
-  } else {
-    void taken.then(() => run(context));
-  }
-}
-
 const FILE_COMMANDS: readonly Command[] = [
   command({
     id: 'newPart',
@@ -264,10 +251,7 @@ const FILE_COMMANDS: readonly Command[] = [
     enabled: (context) =>
       MODE_HISTORY[context.state.mode.kind]?.canUndo(context.state) ??
       (atDocument(context) && canUndoDocument(context.state)),
-    run: (context) =>
-      afterSketchInput(context, ({ app, state }) => {
-        void (MODE_HISTORY[state.mode.kind]?.undo(app) ?? app.actions.undo());
-      }),
+    run: ({ app, state }) => void (MODE_HISTORY[state.mode.kind]?.undo(app) ?? app.actions.undo()),
   }),
   command({
     id: 'redo',
@@ -278,10 +262,7 @@ const FILE_COMMANDS: readonly Command[] = [
     enabled: (context) =>
       MODE_HISTORY[context.state.mode.kind]?.canRedo(context.state) ??
       (atDocument(context) && canRedoDocument(context.state)),
-    run: (context) =>
-      afterSketchInput(context, ({ app, state }) => {
-        void (MODE_HISTORY[state.mode.kind]?.redo(app) ?? app.actions.redo());
-      }),
+    run: ({ app, state }) => void (MODE_HISTORY[state.mode.kind]?.redo(app) ?? app.actions.redo()),
   }),
   command({
     id: 'bugReport',
@@ -289,6 +270,7 @@ const FILE_COMMANDS: readonly Command[] = [
     label: 'command.bugReport',
     tip: 'tip.bugReport',
     shortcut: ctrl('b', true),
+    independent: true,
     enabled: ({ bugReporter }) => bugReporter !== null,
     run: ({ bugReporter }) => bugReporter?.actions.open(),
   }),
@@ -297,6 +279,7 @@ const FILE_COMMANDS: readonly Command[] = [
     icon: 'log',
     label: 'command.requestLog',
     tip: 'tip.requestLog',
+    independent: true,
     active: ({ uiState }) => uiState.logOpen,
     run: ({ ui, uiState }) => ui.setState({ logOpen: !uiState.logOpen }),
   }),
@@ -315,6 +298,7 @@ const SEARCH_COMMAND: Command = command({
   icon: 'search',
   label: 'command.searchCommands',
   tip: 'tip.searchCommands',
+  independent: true,
   shortcut: key('s'),
   run: ({ ui }) => ui.setState({ commandSearch: true }),
 });
@@ -327,6 +311,7 @@ function toolCommand(tool: SketchToolId, icon: IconName, label: MessageKey, tip:
     label,
     tip,
     ...(shortcut ? { shortcut } : {}),
+    independent: true,
     enabled: (context) => inSketchOf(context, !SPATIAL_TOOLS.has(tool), false),
     active: ({ uiState }) => uiState.sketchTool === tool,
     run: ({ ui }) => ui.setState({ sketchTool: tool, dimension: null, editedPattern: null }),
@@ -424,7 +409,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     label: 'command.finishSketch',
     tip: 'tip.finishSketch',
     enabled: inSketch,
-    run: (context) => afterSketchInput(context, ({ app }) => void app.actions.finishSketch()),
+    run: ({ app }) => void app.actions.finishSketch(),
   }),
   command({
     id: 'cancelSketch',
@@ -458,12 +443,20 @@ const SKETCH_COMMANDS: readonly Command[] = [
   toolCommand('chamfer', 'sketchChamfer', 'tool.chamfer', 'tip.tool.chamfer'),
   toolCommand('bridge', 'bridge', 'tool.bridge', 'tip.tool.bridge'),
   toolCommand('mirror', 'sketchMirror', 'tool.mirror', 'tip.tool.mirror'),
-  toolCommand('linearPattern', 'sketchLinearPattern', 'tool.linearPattern', 'tip.tool.linearPattern'),
-  toolCommand('circularPattern', 'sketchCircularPattern', 'tool.circularPattern', 'tip.tool.circularPattern'),
+  {
+    ...toolCommand('linearPattern', 'sketchLinearPattern', 'token.LinearPattern', 'tip.tool.linearPattern'),
+    searchLabel: 'tool.linearPattern',
+  },
+  {
+    ...toolCommand('circularPattern', 'sketchCircularPattern', 'token.CircularPattern', 'tip.tool.circularPattern'),
+    searchLabel: 'tool.circularPattern',
+  },
   command({
     id: 'construction',
+    independent: true,
     icon: 'construction',
     label: 'command.construction',
+    searchLabel: 'search.construction',
     tip: 'tip.construction',
     shortcut: key('g'),
     enabled: inSketch,
@@ -472,6 +465,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
   }),
   command({
     id: 'grid',
+    independent: true,
     icon: 'grid',
     label: 'command.grid',
     tip: 'tip.grid',
@@ -542,6 +536,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
   }),
   command({
     id: 'angleRaster',
+    independent: true,
     icon: 'angleRaster',
     label: 'command.angleRaster',
     tip: 'tip.angleRaster',
@@ -858,6 +853,7 @@ const VIEW_COMMANDS: readonly Command[] = [
   }),
   command({
     id: 'origin',
+    independent: true,
     icon: 'origin',
     label: 'command.origin',
     tip: 'tip.origin',
@@ -919,6 +915,7 @@ const DEBUG_COMMANDS: readonly Command[] = [
     icon: 'continue',
     label: 'command.debugContinue',
     tip: 'tip.debugContinue',
+    independent: true,
     shortcut: key('f5'),
     enabled: debugStopped,
     run: ({ debug }) => void debug?.debugger.actions.continue(),
@@ -928,6 +925,7 @@ const DEBUG_COMMANDS: readonly Command[] = [
     icon: 'pause',
     label: 'command.debugPause',
     tip: 'tip.debugPause',
+    independent: true,
     shortcut: key('f6'),
     enabled: ({ debug }) => debug?.state.status === 'running',
     run: ({ debug }) => void debug?.debugger.actions.pause(),
@@ -937,6 +935,7 @@ const DEBUG_COMMANDS: readonly Command[] = [
     icon: 'stepOver',
     label: 'command.debugStepOver',
     tip: 'tip.debugStepOver',
+    independent: true,
     shortcut: key('f10'),
     enabled: debugStopped,
     run: ({ debug }) => void debug?.debugger.actions.stepOver(),
@@ -946,6 +945,7 @@ const DEBUG_COMMANDS: readonly Command[] = [
     icon: 'stepInto',
     label: 'command.debugStepInto',
     tip: 'tip.debugStepInto',
+    independent: true,
     shortcut: key('f11'),
     enabled: debugStopped,
     run: ({ debug }) => void debug?.debugger.actions.stepInto(),
@@ -955,6 +955,7 @@ const DEBUG_COMMANDS: readonly Command[] = [
     icon: 'stepOut',
     label: 'command.debugStepOut',
     tip: 'tip.debugStepOut',
+    independent: true,
     shortcut: STEP_OUT_SHORTCUT,
     enabled: debugStopped,
     run: ({ debug }) => void debug?.debugger.actions.stepOut(),
@@ -965,6 +966,7 @@ const DEBUG_COMMANDS: readonly Command[] = [
     icon: 'hide',
     label: 'command.debugHideModel',
     tip: 'tip.debugHideModel',
+    independent: true,
     active: ({ uiState }) => uiState.debugModelHidden,
     run: ({ ui, uiState }) => ui.setState({ debugModelHidden: !uiState.debugModelHidden }),
   }),
@@ -973,6 +975,7 @@ const DEBUG_COMMANDS: readonly Command[] = [
     icon: 'docs',
     label: 'command.debugDocs',
     tip: 'tip.debugDocs',
+    independent: true,
     run: ({ environment }) => environment.openPage(`${DOCS_PATH}/`),
   }),
 ];

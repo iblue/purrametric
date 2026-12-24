@@ -1006,6 +1006,8 @@ type FoundPoint = Found & { readonly name: NameId; readonly turn: number };
  * What lies under a screen position: a label, else a point, else an axis of the origin (the origin, which a point lying
  * on it would cover), else a curve, else a face or a plane of the model. Of points and of curves the one meant is found
  * as `snap` finds it: the nearest, and of those that cannot be aimed apart one of the sketch before one of the model.
+ * Of several curves in reach, and of several points of the sketch that cannot be aimed apart, the click means one that
+ * it `prefers`, if one is among them, e.g. one the tool can change.
  *
  * # Cost
  * O(labels + points + segments of the drawn sketch), and one pick in the model.
@@ -1015,13 +1017,21 @@ export function hitTest(
   index: ScreenIndex,
   toSketch: ToSketch,
   model: ModelPick = NO_MODEL,
+  prefers: ((object: NameId) => boolean) | null = null,
 ): SketchHit | null {
   const label = index.labels.find((candidate) => inBox(candidate.box, at));
   if (label) {
     return { kind: 'label', constraint: label.constraint };
   }
   const picked = model(at);
-  const drawn = nearest(index.points, at, POINT_PICK_RADIUS);
+  const nearestDrawn = nearest(index.points, at, POINT_PICK_RADIUS);
+  const drawn =
+    (nearestDrawn &&
+      prefers &&
+      index.points.find(
+        ({ name, screen }) => screenDistance(screen, nearestDrawn.screen) <= SAME_AIM_PX && prefers(name),
+      )) ??
+    nearestDrawn;
   const point = meant<FoundPoint>(at, [
     drawn && { at: drawn.screen, name: drawn.name, turn: drawn.turn },
     picked?.kind === 'point' ? { at: picked.seen, name: picked.name, turn: 0 } : null,
@@ -1034,7 +1044,8 @@ export function hitTest(
   if (origin && origin.ends.some((end) => nearestOnSegment(at, origin.screen, end).distance <= CURVE_PICK_RADIUS)) {
     return { kind: 'point', name: origin.name, turn: 0 };
   }
-  const curve = curveMeant(at, index, picked);
+  const preferred = prefers && { ...index, curves: index.curves.filter(({ name }) => prefers(name)) };
+  const curve = (preferred && curveMeant(at, preferred, null)) ?? curveMeant(at, index, picked);
   if (curve?.of === 'model') {
     return { kind: 'curve', name: curve.picked.name, turn: 0, position: curve.picked.position };
   }

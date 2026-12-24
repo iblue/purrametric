@@ -121,7 +121,7 @@ Two unknowns and two equations per image point. For S sources with P points in a
 
 ### In the sketcher
 
-**Mirror Entities** (panel Modify) is a tool. With entities selected when it is chosen, they are its sources and it asks for the line at once; otherwise a click adds or removes an entity, and Enter or the button on the page goes on to the line. Escape goes back from the line to the entities, then leaves the tool. Over a line, of the sketch or outside it, the kernel previews the whole image; the click makes it. The page lists the sources and says what is asked for next. Afterwards the images are the selection and the tool is left; a click made before that was seen, e.g. the second of a double click on the line, does nothing. If an undo takes all sources away, the tool asks for entities again.
+**Mirror Entities** (panel Modify) is a tool. With entities selected when it is chosen, they are its sources and it asks for the line at once; otherwise a click adds or removes an entity, and Enter or the button on the page goes on to the line. Escape goes back from the line to the entities, then leaves the tool. Over a line, of the sketch or outside it, the kernel previews the whole image; the click makes it. The page lists the sources and says what is asked for next. Afterwards the images are the selection and the tool is left; what only repeats the click on the line, e.g. the second of a double click, goes with the tool, so that the images stay selected. Whether a click picks entities or the line is what the clicks, keys and buttons before it left, not a setting the click carries: entities, Enter and the line may follow each other faster than the kernel answers. If an undo takes all sources away, the tool asks for entities again.
 
 ## Pattern
 
@@ -139,7 +139,7 @@ Two unknowns and two equations per image point. For S sources with P points in a
 | trim or round one instance | as every entity | a rule is needed (principle 5) |
 | dragging and dimensioning an instance | yes | yes |
 | a chain that runs on from instance to instance | no: a point has one tie | yes (principle 4) |
-| cost of 50 instances of 20 entities | 2,000 unknowns in one block: **56 s per edit, 0.9 s per step of a drag** (measured) | the unknowns of the seed and the step: 1–3 ms per edit, 0.2–0.5 ms per step of a drag (measured) |
+| cost of 50 instances of 20 entities | 2,000 unknowns in one block: **56 s per edit, 0.9 s per step of a drag** (measured) | the unknowns of the seed and the step: 1–3 ms per edit, 0.1–0.5 ms per step of a drag (measured) |
 | file | a relation per point | an optional list and an optional field per instance object |
 
 **Recommendation: (b), with the step of (a) as real geometry.** The number, the skipped instances and the names decide it: they need something that knows the pattern, and (a) has nothing that does. The cost points the same way. It could be lifted for (a) by a solver that eliminates points only one relation holds, but that would not give (a) the rest.
@@ -236,7 +236,7 @@ For I instances of a seed with E entities and P points, of which U points are us
 
 ### In the sketcher
 
-**Linear Sketch Pattern** and **Circular Sketch Pattern** (panel Modify) are tools with a page of their own. The page begins with the selected entities, a linear one along one horizontal direction, a circular one over the full turn about the origin of the sketch, and holds: the entities; per direction the line or straight edge it runs along, reversible, the distance to the next instance or from the first to the last, and the number; a second direction to switch on; or the centre (a point, or a circle or an arc for its centre), the full turn or an angle to the next instance or from the first to the last, and the number. The other way of spacing keeps the instances where they are. A click in the view picks what the active box of the page takes.
+**Linear Sketch Pattern** and **Circular Sketch Pattern** (panel Modify, on their buttons Linear pattern and Circular pattern) are tools with a page of their own. The page begins with the selected entities, a linear one along one horizontal direction, a circular one over the full turn about the origin of the sketch, and holds: the entities; per direction the line or straight edge it runs along, reversible, the distance to the next instance or from the first to the last, and the number; a second direction to switch on; or the centre (a point, or a circle or an arc for its centre), the full turn or an angle to the next instance or from the first to the last, and the number. The other way of spacing keeps the instances where they are. A click in the view picks what the active box of the page takes.
 
 The kernel previews the page at every change, wherever the pointer is, and the page says why it refuses one. Every instance has a marker in the view: a click on it skips the instance, or brings it back. OK or Enter makes the pattern in one step; Cancel, Escape or another tool drops it. An undo under the page takes away what it no longer finds.
 
@@ -244,16 +244,16 @@ A double click on an instance or on the step, or the edit button on the page of 
 
 ## Measured on what is built
 
-On 2026-12-23, optimized test build on a machine under load (the range over several runs): 50 instances of a closed contour of 20 lines, and 1,000 instances of a circle.
+On 2026-12-23 and 2026-12-24, optimized test build on a machine whose 16 threads were busy with other jobs (the range over several runs): 50 instances of a closed contour of 20 lines, and 1,000 instances of a circle.
 
 | Sketch | Unknowns | One edit | One step of a drag | Regions |
 |---|---|---|---|---|
-| 50 × 20 lines, nothing on the instances | 44 | 1.0–2.7 ms | 0.2–0.5 ms | 5–10 ms |
+| 50 × 20 lines, nothing on the instances | 44 | 0.7–2.7 ms | 0.1–0.5 ms | 4–10 ms |
 | 50 × 20 lines, one point of every instance held | 142 | 1.5–8.5 ms | 0.3–0.7 ms | |
-| 50 × 20 lines, the length of one line of every instance dimensioned | 238 | 21.5 ms | 1.5 ms | |
-| 1,000 circles | few | 1.0–2.5 ms | 0.2–0.6 ms | 3–11 ms; drawn by hand 3–6 ms |
+| 50 × 20 lines, the length of one line of every instance dimensioned | 238 | 21–28 ms | 1.4–1.5 ms | 3 ms |
+| 1,000 circles | few | 0.9–2.5 ms | 0.2–0.6 ms | 3–11 ms; drawn by hand 3–6 ms |
 
-Making the 50 instances takes 1.6–6.5 ms, the 1,000 circles 1.8–5.6 ms. Through the session, with the regions and the answer to the UI, the 50 instances of 20 lines take 32 ms to make, 14 ms to edit and 17 ms to open from a file; the most a pattern may have of them, 1,000 instances with 20,000 lines, 1.4 s to make, 0.6 s to edit and 0.9 s to open. With a dimension on every instance 17.5 ms of the edit are the QR of the analysis: seed, step and all held points are one block of 247 equations. It grows with the third power of what is held, as for every large block (open point 2).
+Making the 50 instances takes 1.6–6.5 ms, the 1,000 circles 1.8–5.6 ms. Through the session, with the regions and the answer to the UI, the 50 instances of 20 lines take 32–52 ms to make (the first ones of a process up to 120 ms), 14–32 ms to edit and 17–64 ms to open from a file; the most a pattern may have of them, 1,000 instances with 20,000 lines, 1.4–1.5 s to make, 0.6–0.8 s to edit and 0.8–0.9 s to open. With a dimension on every instance 17–18 ms of the edit are the analysis, almost all of it its QR: seed, step and all held points are one block of 247 equations. It grows with the third power of what is held, as for every large block (open point 2).
 
 ## Measurement
 

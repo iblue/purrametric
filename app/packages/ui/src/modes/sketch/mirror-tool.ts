@@ -23,14 +23,9 @@ export function mirrorPicks(chosen: MirrorPicks, selection: readonly NameId[], l
 export interface MirrorState {
   /** The line under the pointer, as found on its turn, where a click would mirror; none beside a line. */
   readonly line: Seen | null;
-  /**
-   * Whether the images are made and the tool is left: a click made before that was seen, e.g. the second of a double
-   * click on the line, means nothing any more, as the images are the selection now.
-   */
-  readonly done: boolean;
 }
 
-const NO_LINE: MirrorState = { line: null, done: false };
+const NO_LINE: MirrorState = { line: null };
 
 /** What a click picks in a context (see `mirrorPicks`). */
 function picksIn({ mirrorPicks: chosen, selection, lookup }: ToolContext): MirrorPicks {
@@ -65,9 +60,6 @@ export const MIRROR_TOOL: SketchTool<MirrorState> = {
     effects: [{ type: 'mirrorPicks', picks: mirrorPicks('line', selection, lookup) }],
   }),
   handle(state, event, context): ToolStep<MirrorState> {
-    if (state.done) {
-      return { state, effects: [] };
-    }
     const picks = picksIn(context);
     switch (event.type) {
       case 'escape':
@@ -78,11 +70,11 @@ export const MIRROR_TOOL: SketchTool<MirrorState> = {
       case 'enter':
         return { state, effects: [{ type: 'mirrorPicks', picks: 'line' }] };
       case 'move':
-        return { state: { ...state, line: lineUnder(event.input.hit, context.lookup) }, effects: [] };
+        return { state: { line: lineUnder(event.input.hit, context.lookup) }, effects: [] };
       case 'down': {
         const { hit } = event.input;
         if (picks === 'line') {
-          const next = { ...state, line: lineUnder(hit, context.lookup) };
+          const next = { line: lineUnder(hit, context.lookup) };
           const batch = mirrorBatch(next, context);
           return { state: next, effects: batch ? [send(batch)] : [] };
         }
@@ -105,7 +97,7 @@ export const MIRROR_TOOL: SketchTool<MirrorState> = {
           return entity !== null && !isLeg(entity, context.lookup.sketch);
         });
         return {
-          state: { line: null, done: true },
+          state: NO_LINE,
           effects: [
             // Where only relations were missing, e.g. of a circle about the line, the sources stay selected.
             ...(images.length === 0 ? [] : [{ type: 'select', names: images, toggle: false } as const]),
@@ -125,5 +117,5 @@ export const MIRROR_TOOL: SketchTool<MirrorState> = {
   anchor: () => null,
   marksSnap: () => false,
   // The pointer that rests is taken again in the sketch as it is now.
-  revised: (state) => ({ ...state, line: null }),
+  revised: () => NO_LINE,
 };

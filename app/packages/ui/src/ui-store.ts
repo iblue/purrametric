@@ -236,10 +236,11 @@ export interface UiState {
   /** The sketcher's tool. */
   readonly sketchTool: SketchToolId;
   /**
-   * Resolves once the tools of the open sketch took every click and key made so far, or null if none waits; never if the
-   * sketch closes before. A command that belongs after them, e.g. an undo, waits for it. None outside a sketch.
+   * Has an act done in its turn after everything the user did in the open sketch before it: at once, or, while clicks and
+   * keys wait for the kernel, after them. An act within an act belongs to it and is done at once. None outside a sketch;
+   * an act that waits when the sketch closes is done then. See `inTurn`.
    */
-  readonly sketchInput: (() => Promise<void> | null) | null;
+  readonly sketchTurn: ((act: () => void) => void) | null;
   /**
    * Gives the active tool of the open sketch a key as if it was pressed in the 3D view, after the clicks made so far:
    * what OK and Cancel on the page of a tool do. None outside a sketch.
@@ -675,7 +676,7 @@ export function createUiStore(
     commandTab: recalled?.commandTab ?? 'features',
     featureTab: recalled?.featureTab ?? 'features',
     sketchTool: 'select',
-    sketchInput: null,
+    sketchTurn: null,
     sketchKey: null,
     sketchRefused: null,
     construction: false,

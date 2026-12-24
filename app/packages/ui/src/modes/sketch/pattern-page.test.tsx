@@ -104,7 +104,7 @@ function ok(container: HTMLElement): HTMLButtonElement {
 async function newPage(kernel = previewing()) {
   const shell = await openSketchShell(kernel);
   await act(async () => shell.app.actions.select([60]));
-  fireEvent.click(barCommand(t('tool.linearPattern')));
+  fireEvent.click(barCommand(t('token.LinearPattern')));
   await screen.findByText(t('pattern.seedSection'));
   const previews = () => shell.transport.requestsOf('previewSketch').map(({ ops }) => ops[0]);
   await waitFor(() => expect(previews()).toHaveLength(1));
@@ -119,7 +119,7 @@ function tooMany(ops: readonly SketchOp[]): boolean {
 describe('the page of a new pattern', () => {
   it('previews what it describes without the pointer, and OK makes what was previewed last', async () => {
     const { app, container, transport, previews } = await newPage();
-    expect(container.querySelector('.pm-title')?.textContent).toBe(t('tool.linearPattern'));
+    expect(container.querySelector('.pm-title')?.textContent).toBe(t('token.LinearPattern'));
     // What is repeated is on the page, no longer selected for other commands.
     expect(app.store.getState().selection).toEqual([]);
     expect(previews()[0]).toMatchObject({ type: 'addPattern', seeds: [named(60)], layout: { first: { count: 2 } } });
@@ -184,7 +184,7 @@ describe('the page of a new pattern', () => {
       () => fireEvent.keyDown(window, { key: 'Escape' }),
       () => fireEvent.click(barCommand(t('tool.line'))),
     ]) {
-      fireEvent.click(barCommand(t('tool.circularPattern')));
+      fireEvent.click(barCommand(t('token.CircularPattern')));
       // One after the other: the page opens again after it closed.
       // oxlint-disable-next-line no-await-in-loop
       await screen.findByText(t('pattern.seedSection'));
@@ -198,7 +198,7 @@ describe('the page of a new pattern', () => {
   it('stays as it is when its tool is chosen again', async () => {
     await newPage();
     fireEvent.change(field('pattern.count'), { target: { value: '7' } });
-    fireEvent.click(barCommand(t('tool.linearPattern')));
+    fireEvent.click(barCommand(t('token.LinearPattern')));
     expect(field('pattern.count')).toHaveProperty('value', '7');
   });
 });

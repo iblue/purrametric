@@ -13,10 +13,11 @@ declare module 'react' {
 }
 
 /**
- * The width of a promoted button, in CSS pixels: room for the icon of 26 pixels and a label of two lines of about ten
- * letters each, as wide as the narrowest labelled buttons of the bar were before panels.
+ * The width of a promoted button, in CSS pixels: the widest at which the tab with the most buttons, 16 in six panels,
+ * still fits the guaranteed window. A label has two lines of 71 pixels, 11 to 12 letters in the widest of the fonts
+ * the page may fall back to; a command whose name needs more has a short label and its name in the search of commands.
  */
-export const BUTTON_WIDTH = 72;
+export const BUTTON_WIDTH = 75;
 
 /** The width of one segment of a segmented control, in CSS pixels: an icon of 20 pixels and the room to press it. */
 export const SEGMENT_WIDTH = 36;

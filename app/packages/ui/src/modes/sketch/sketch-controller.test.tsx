@@ -2,14 +2,14 @@
 // The sketcher in the shell: what the pointer shows, what a click then sends, and the order in which clicks, answers of
 // the kernel and other commands meet. The scripted kernel solves nothing; it answers with the sketch it was given.
 import type { ScriptedAnswer } from '@purrametric/kernel-client/testing';
-import type { DimensionCandidate, ReplyBody, Request, SketchView } from '@purrametric/protocol';
+import type { DimensionCandidate, ReplyBody, Request, SketchEntityView, SketchView } from '@purrametric/protocol';
 import { named } from '@purrametric/store';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { answer } from '../../components/shell.fixture';
+import { answer, barCommand } from '../../components/shell.fixture';
 import { translate } from '../../i18n/i18n';
-import { lineBetween, openSketchShell, pointerAt, pointOn } from './sketch-shell.fixture';
+import { lineBetween, openSketchShell, pointerAt, pointOn, withSketch } from './sketch-shell.fixture';
 
 afterEach(cleanup);
 
@@ -116,24 +116,29 @@ const FIRST = lineBetween(60, [61, [-60, 40]], [62, [-20, 40]]);
 
 /**
  * The test kernel, whose edits, undos and measurements of dimensions wait until the test releases their answers: after
- * the n-th edit the sketch is `edits[n]`, by default with the first segment; after an undo it is empty again.
+ * the n-th change the sketch is `edits[n]`, by default with the first segment; after an undo it is as `opened`. A preview
+ * shows the sketch as it is.
  */
-function slowly(edits: readonly Partial<SketchView>[] = []) {
-  const opened = answerOfOpen();
+function slowly(edits: readonly Partial<SketchView>[] = [], opened: SketchView = answerOfOpen()) {
   const first = { points: [...opened.points, ...FIRST.points], entities: [FIRST.entity] };
   let revision = 0;
+  let sketch = opened;
   return (request: Request): ScriptedAnswer => {
     const { type } = request.body;
     if (type === 'dimensionCandidates') {
       return held({ type, candidates: [LENGTH] });
+    }
+    if (type === 'previewSketch' || type === 'endSketchPreview') {
+      return { kind: 'ok', body: { type: 'sketch', sketch, views: [] } };
     }
     if (type !== 'editSketch' && type !== 'undoSketch') {
       return answer(request);
     }
     const edited = edits[revision] ?? { ...first, created: [[61], [62], [60]] };
     revision += 1;
-    const change = type === 'editSketch' ? edited : {};
-    return held({ type: 'sketch', sketch: { ...opened, ...change, revision }, views: [] });
+    const change = type === 'editSketch' ? { canUndo: true, ...edited } : {};
+    sketch = { ...opened, ...change, revision };
+    return held({ type: 'sketch', sketch, views: [] });
   };
 }
 
@@ -163,9 +168,23 @@ const LENGTH = {
   },
 } satisfies DimensionCandidate;
 
+/** The button that ends the sketch, the first of those the shell shows. */
+function finishButton(): HTMLElement {
+  const [button] = screen.getAllByRole('button', { name: new RegExp(translate('en', 'command.finishSketch'), 'u') });
+  if (button === undefined) {
+    throw new Error('an open sketch can be ended');
+  }
+  return button;
+}
+
 /** Opens the sketch on the slow kernel; `click` clicks at a position, `release` lets the kernel answer. */
-async function slow(edits: readonly Partial<SketchView>[] = []) {
-  const opened = await openSketchShell(slowly(edits));
+function slow(edits: readonly Partial<SketchView>[] = []) {
+  return slowSketch(slowly(edits));
+}
+
+/** Opens the sketch on a kernel whose `answers` wait until they are released, as `slow` does. */
+async function slowSketch(answers: (request: Request) => ScriptedAnswer) {
+  const opened = await openSketchShell(answers);
   const click = (x: number, y: number) => {
     fireEvent.pointerMove(opened.overlay, pointerAt(x, y));
     fireEvent.pointerDown(opened.overlay, pointerAt(x, y));
@@ -178,6 +197,181 @@ async function slow(edits: readonly Partial<SketchView>[] = []) {
   const batches = () => opened.transport.requestsOf('editSketch').map(({ ops }) => ops);
   return { ...opened, click, release, batches };
 }
+
+/** Chooses a tool of the sketch by its button. */
+function chooseTool(tool: 'chamfer' | 'line' | 'mirror'): void {
+  fireEvent.click(barCommand(translate('en', `tool.${tool}`)));
+}
+
+/** A line of a sketch before the open one, to mirror at and to repeat along. */
+const AXIS = 900;
+
+/** A point entity on the point `on`, as the kernel sends it. */
+function pointEntity(name: number, on: number): SketchEntityView {
+  return { ...FIRST.entity, name, geometry: { type: 'point', point: on } };
+}
+
+/** Has the slow kernel at work until its answer is released: it undoes something else. */
+function occupy(): void {
+  fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+}
+
+/**
+ * The sketch on the slow kernel with the free point entities 71 on the point 70 at (30, 90) and 75 on the point 74 at
+ * (30, 120), which an edit answers with the image 73 of the first; `clickAxis` clicks the line `AXIS` of an earlier
+ * sketch.
+ */
+async function withTwoPoints() {
+  const points = [...answerOfOpen().points, pointOn(70, [30, 90]), pointOn(74, [30, 120])];
+  const before = { points, entities: [pointEntity(71, 70), pointEntity(75, 74)], canUndo: true };
+  const imaged = {
+    points: [...points, pointOn(72, [90, 90])],
+    entities: [...before.entities, pointEntity(73, 72)],
+    created: [[73, 72]],
+  };
+  // The second is the edit after an undo.
+  const answers = slowly([imaged, imaged], { ...answerOfOpen(), ...before });
+  const withPoint = withSketch(
+    (sketch) => ({ ...sketch, ...before }),
+    (view) => ({
+      ...view,
+      sketches: [
+        {
+          feature: 899,
+          frame: answerOfOpen().frame,
+          curves: [{ entity: AXIS, curve: 'line', polylines: [], middle: null }],
+          regions: [],
+          points: [],
+          pieces: [],
+        },
+      ],
+    }),
+  );
+  const opened = await slowSketch((request) =>
+    request.body.type === 'openSketch' ? withPoint(request) : answers(request),
+  );
+  const clickAxis = () => {
+    opened.viewer.hit = { kind: 'sketchCurve', name: AXIS, point: [60, 0, 0] };
+    opened.click(60, 0);
+  };
+  return { ...opened, clickAxis };
+}
+
+/** The sketch of `withTwoPoints` with the mirror tool chosen while `selected` is selected. */
+async function mirroring(...selected: readonly number[]) {
+  const opened = await withTwoPoints();
+  opened.app.actions.select(selected);
+  chooseTool('mirror');
+  return opened;
+}
+
+/** The operation that mirrors the point entity 71 at `AXIS`. */
+const MIRRORED = [{ type: 'mirror', entities: [named(71)], line: named(AXIS) }];
+
+describe('The mirror tool on a kernel slower than the clicks', () => {
+  it('takes the entity, Enter and the line in the order they came', async () => {
+    const { click, clickAxis, release, batches, transport } = await mirroring();
+    occupy();
+    click(30, 90);
+    press('Enter');
+    clickAxis();
+    expect(batches()).toEqual([]);
+    expect(transport.requestsOf('undoSketch')).toHaveLength(1);
+    await release();
+    await waitFor(() => expect(batches()).toEqual([MIRRORED]));
+  });
+
+  it('mirrors with a click made before its page went back to the entities', async () => {
+    const { clickAxis, release, batches } = await mirroring(71);
+    occupy();
+    clickAxis();
+    fireEvent.click(screen.getByRole('button', { name: translate('en', 'sketch.mirrorPick.sources') }));
+    await release();
+    await waitFor(() => expect(batches()).toEqual([MIRRORED]));
+  });
+
+  it('leaves the images selected after a double click on the line', async () => {
+    const { app, clickAxis, release, batches } = await mirroring(71);
+    clickAxis();
+    clickAxis();
+    await release();
+    await screen.findAllByText(translate('en', 'hint.tool.select'));
+    expect(app.store.getState().selection).toEqual([73]);
+    expect(batches()).toEqual([MIRRORED]);
+  });
+});
+
+/** Has a box of the page of a pattern take the clicks. */
+function activate(label: 'sketch.pattern.entities' | 'pattern.direction'): void {
+  fireEvent.click(screen.getByRole('listbox', { name: translate('en', label) }));
+}
+
+/** The sketch of `withTwoPoints` with the page of a new linear pattern of the point entity 71 open. */
+async function repeating() {
+  const opened = await withTwoPoints();
+  opened.app.actions.select([71]);
+  fireEvent.click(barCommand(translate('en', 'token.LinearPattern')));
+  await screen.findByText(translate('en', 'pattern.seedSection'));
+  /** Presses a button of the page of the pattern. */
+  const pressOn = (button: '.pm-ok' | '.pm-cancel') => {
+    const found = opened.container.querySelector(button);
+    if (!found) {
+      throw new Error('the page has its buttons');
+    }
+    fireEvent.click(found);
+  };
+  return { ...opened, pressOn };
+}
+
+/** The operation that repeats the entities named along `along`, `count` of them. */
+function repeated(names: readonly number[], along: number | null, count: number) {
+  return {
+    type: 'addPattern',
+    seeds: names.map((name) => named(name)),
+    layout: { type: 'linear', first: { step: { along: along && named(along) }, count }, second: null },
+  };
+}
+
+describe('The page of a pattern on a kernel slower than the user', () => {
+  it('takes every click with the box that was active when it was made, and a number typed meanwhile', async () => {
+    const { click, clickAxis, release, transport } = await repeating();
+    activate('sketch.pattern.entities');
+    occupy();
+    click(30, 120);
+    activate('pattern.direction');
+    clickAxis();
+    fireEvent.change(screen.getByRole('textbox', { name: translate('en', 'pattern.count') }), {
+      target: { value: '7' },
+    });
+    await release();
+    await waitFor(() =>
+      expect(transport.requestsOf('previewSketch').at(-1)?.ops).toMatchObject([repeated([71, 75], AXIS, 7)]),
+    );
+  });
+
+  it('makes the pattern by an OK before another tool was chosen, which stays', async () => {
+    const { pressOn, release, batches } = await repeating();
+    occupy();
+    pressOn('.pm-ok');
+    chooseTool('line');
+    expect(screen.queryByText(translate('en', 'pattern.seedSection'))).toBeNull();
+    await release();
+    await waitFor(() => expect(batches()).toMatchObject([[repeated([71], null, 2)]]));
+    await release();
+    await waitFor(() => expect(barCommand(translate('en', 'tool.line')).className).toContain('active'));
+    expect(screen.queryByText(translate('en', 'pattern.seedSection'))).toBeNull();
+  });
+
+  it('drops the pattern by Cancel, and the click that repeats nothing selects', async () => {
+    const { app, click, pressOn, release, batches } = await repeating();
+    occupy();
+    pressOn('.pm-cancel');
+    click(30, 120);
+    await release();
+    await waitFor(() => expect(app.store.getState().selection).toEqual([74]));
+    expect(batches()).toEqual([]);
+  });
+});
 
 describe('Clicks faster than the kernel', () => {
   it('find the sketch as the clicks before them left it: a corner drawn a moment ago closes the outline', async () => {
@@ -266,6 +460,117 @@ describe('Clicks faster than the kernel', () => {
     expect(app.store.getState().selection).toEqual([]);
   });
 
+  it('come before every command that follows them, and after every one before them', async () => {
+    const { app, transport, click, release, batches } = await slow();
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    await release();
+    await waitFor(() => expect(app.store.getState().sketch?.canUndo).toBe(true));
+    click(-20, 90);
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    click(30, 90);
+    // The second segment, the undo that takes it back, and the segment clicked after the undo.
+    await release();
+    await waitFor(() => expect(transport.requestsOf('undoSketch')).toHaveLength(1));
+    expect(batches()).toHaveLength(2);
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(3));
+    expect(transport.requestsOf('undoSketch')).toHaveLength(1);
+  });
+
+  it('select what Delete then deletes, though nothing was selected when its key was pressed', async () => {
+    const { app, click, release, batches } = await slow([
+      {
+        points: [...answerOfOpen().points, ...FIRST.points, pointOn(65, [30, 90])],
+        entities: [FIRST.entity],
+        created: [[61], [62], [60]],
+      },
+    ]);
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    press('Escape');
+    press('Escape');
+    click(30, 90);
+    press('Delete');
+    expect(app.store.getState().selection).toEqual([]);
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(2));
+    expect(batches()[1]).toEqual([{ type: 'removePoint', point: named(65) }]);
+  });
+
+  it('draw with the settings they were made with, whatever is set while they wait', async () => {
+    const { click, release, batches } = await slow();
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    click(-20, 90);
+    fireEvent.click(screen.getByRole('checkbox', { name: translate('en', 'command.construction') }));
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(2));
+    await release();
+    click(30, 90);
+    await waitFor(() => expect(batches()).toHaveLength(3));
+    const construction = batches().map((ops) =>
+      ops.flatMap((op) => (op.type === 'addEntity' ? [op.construction] : [])),
+    );
+    expect(construction).toEqual([[false], [false], [true]]);
+  });
+
+  it('draw with what a key set before them, though it was pressed while others waited', async () => {
+    const { click, release, batches } = await slow();
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    press('g');
+    click(-20, 90);
+    press('g');
+    click(30, 90);
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(2));
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(3));
+    expect(batches().map((ops) => ops.flatMap((op) => (op.type === 'addEntity' ? [op.construction] : [])))).toEqual([
+      [false],
+      [true],
+      [false],
+    ]);
+  });
+
+  it('cut a corner drawn a moment ago by the numbers of their moment', async () => {
+    const up = lineBetween(63, [62, [-20, 40]], [64, [-20, 90]]);
+    const { click, release, batches } = await slow([
+      {
+        points: [...answerOfOpen().points, ...FIRST.points, pointOn(64, [-20, 90])],
+        entities: [FIRST.entity, up.entity],
+        created: [[61], [62], [60]],
+      },
+    ]);
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    chooseTool('chamfer');
+    click(-20, 40);
+    const distance = screen.getByRole('textbox', { name: translate('en', 'chamfer.width') });
+    fireEvent.change(distance, { target: { value: '7' } });
+    fireEvent.keyDown(distance, { key: 'Enter' });
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(2));
+    expect(batches()[1]).toEqual([
+      expect.objectContaining({ type: 'chamfer', corner: named(62), size: { type: 'equal', distance: 2 } }),
+    ]);
+  });
+
+  it('let a command that follows the end of the sketch run once it closed', async () => {
+    const { app, transport } = await slow();
+    fireEvent.click(finishButton());
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    expect(transport.requestsOf('savePart')).toEqual([]);
+    await waitFor(() => expect(transport.requestsOf('savePart')).toHaveLength(1));
+    expect(app.store.getState().mode.kind).toBe('model');
+  });
+
   it('come before an undo and the end of the sketch that follow them', async () => {
     const second = lineBetween(63, [62, [-20, 40]], [64, [-20, 90]]);
     const { app, transport, click, release, batches } = await slow([
@@ -290,10 +595,7 @@ describe('Clicks faster than the kernel', () => {
     click(-20, 90);
     click(-70, 90);
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
-    fireEvent.click(
-      screen.getAllByRole('button', { name: new RegExp(translate('en', 'command.finishSketch'), 'u') })[0] ??
-        document.body,
-    );
+    fireEvent.click(finishButton());
     expect(transport.requestsOf('undoSketch')).toEqual([]);
     await release();
     await waitFor(() => expect(batches()).toHaveLength(3));

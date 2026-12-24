@@ -19,6 +19,7 @@ import type { ModeConfirmation, ModePageProps } from '../mode';
 import { CONSTRAINT_KINDS } from './constraints';
 import { existingOffsetDraft, OFFSET_PAGE } from './dimensions';
 import { ChamferFields } from './chamfer-fields';
+import { editInTurn } from './edit-in-turn';
 import { constraintLabel } from './labels';
 import { MirrorFields } from './mirror-fields';
 import { PatternList, PatternPage } from './pattern-page';
@@ -253,7 +254,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
           </ul>
         </Section>
       )}
-      <PatternList sketch={sketch} lookup={lookup} selection={state.selection} />
+      <PatternList sketch={sketch} selection={state.selection} />
       {constraintsOfSelection.length > 0 && (
         <Section title="sketch.constraints" icon="horizontal">
           <ul className="pm-list">
@@ -271,7 +272,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
                   onClick={() => {
                     // The row under the pointer goes, and with it the hover it set.
                     app.actions.setHover(null);
-                    void app.actions.editSketch([{ type: 'removeConstraint', constraint: named(constraint.name) }]);
+                    editInTurn(app, ui, [{ type: 'removeConstraint', constraint: named(constraint.name) }]);
                   }}
                 >
                   {t('pm.removeSymbol')}

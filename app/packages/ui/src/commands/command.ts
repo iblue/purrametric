@@ -13,8 +13,9 @@ import {
 import type { Motion, Viewer } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
-import type { MessageKey, Translate } from '../i18n/i18n';
+import { type MessageKey, type MessageParams, translate, type Translate } from '../i18n/i18n';
 import type { IconName } from '../icons';
+import { inTurn } from '../sketch-turn';
 import type { UiState } from '../ui-store';
 
 /** What the browser provides for files, pages and questions; replaced in tests. */
@@ -92,6 +93,35 @@ export interface CommandContext {
   readonly bugReporter: BugReporter | null;
 }
 
+/**
+ * The commands' context as the stores are now.
+ *
+ * # Preconditions
+ * None.
+ */
+export function currentCommandContext(
+  app: App,
+  ui: StoreApi<UiState>,
+  environment: UiEnvironment,
+  debug: Debugger | null,
+  partTests: PartTests | null,
+  bugReporter: BugReporter | null,
+): CommandContext {
+  const uiState = ui.getState();
+  return {
+    app,
+    ui,
+    state: app.store.getState(),
+    uiState,
+    viewer: uiState.viewer,
+    environment,
+    t: (message: MessageKey, params?: MessageParams) => translate(uiState.locale, message, params),
+    debug: debug === null ? null : { debugger: debug, state: debug.store.getState() },
+    partTests: partTests === null ? null : { partTests, state: partTests.store.getState() },
+    bugReporter,
+  };
+}
+
 /** The part tests as the commands see them. */
 export interface PartTestsContext {
   readonly partTests: PartTests;
@@ -121,9 +151,22 @@ export interface Command {
   /** The longer explanation of the tooltip. */
   readonly tip: MessageKey;
   readonly shortcut: Shortcut | null;
+  /**
+   * Whether the command runs at once also while clicks in the open sketch wait for the kernel: one that says what the
+   * clicks and keys after it mean, and one the user needs where the kernel does not answer (the debugger, the log, the
+   * bug report). The first are the choice of a tool, which begins in its turn, the search of commands, and the switches of
+   * what drawing and snapping go by: every click carries these settings as they are when it is made, so that a switch
+   * that waited would miss the clicks after it. Every other command takes its turn (see `run`).
+   */
+  readonly independent: boolean;
   enabled(context: CommandContext): boolean;
   /** Whether the command is on (a chosen tool, a shown option). */
   active(context: CommandContext): boolean;
+  /**
+   * Runs the command in its turn after what the user did in the open sketch before it (see `inTurn`), so that it finds the
+   * sketch and the selection as the user left them: at once in `context`, or, if clicks still wait for the kernel, once
+   * they are taken, in the context of that moment, and then only if it is enabled in it.
+   */
   run(context: CommandContext): void;
 }
 
@@ -169,14 +212,51 @@ export function sectioned(list: readonly string[]): readonly (readonly string[])
 /** A command with defaults for what it leaves out: enabled, never active, without a shortcut. */
 export function command(
   definition: Pick<Command, 'id' | 'icon' | 'label' | 'searchLabel' | 'tip' | 'run'> &
-    Partial<Pick<Command, 'enabled' | 'active'>> & { readonly shortcut?: Shortcut },
+    Partial<Pick<Command, 'enabled' | 'active' | 'independent'>> & { readonly shortcut?: Shortcut },
 ): Command {
-  return {
+  const { run } = definition;
+  const made = {
     shortcut: definition.shortcut ?? null,
+    independent: false,
     enabled: () => true,
     active: () => false,
     ...definition,
   };
+  return made.independent
+    ? made
+    : {
+        ...made,
+        run: (context) =>
+          inTurnOf(context, (now) => {
+            if (now === context || made.enabled(now)) {
+              run(now);
+            }
+          }),
+      };
+}
+
+/**
+ * Has `act` done in its turn after what the user did in the open sketch: at once with `context`, or later with the context
+ * as the stores are then; only the open menu stays the one of `context`, as it says what the user pointed at.
+ */
+export function inTurnOf(context: CommandContext, act: (now: CommandContext) => void): void {
+  let waited = false;
+  inTurn(context.ui, () => act(waited ? contextNow(context) : context));
+  waited = true;
+}
+
+/** `context` with the states as they are now, but for its open menu. */
+function contextNow(context: CommandContext): CommandContext {
+  const { app, ui, environment, debug, partTests, bugReporter } = context;
+  const now = currentCommandContext(
+    app,
+    ui,
+    environment,
+    debug?.debugger ?? null,
+    partTests?.partTests ?? null,
+    bugReporter,
+  );
+  return { ...now, uiState: { ...now.uiState, menu: context.uiState.menu } };
 }
 
 /**

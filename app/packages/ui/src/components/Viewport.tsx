@@ -27,8 +27,8 @@ import {
 } from 'react';
 import { shallow } from 'zustand/vanilla/shallow';
 
-import { currentCommandContext, runShortcut } from '../commands/current-context';
-import { ENTER_KEY, SEPARATOR, SPACE_KEY } from '../commands/command';
+import { runShortcut } from '../commands/current-context';
+import { currentCommandContext, ENTER_KEY, SEPARATOR, SPACE_KEY } from '../commands/command';
 import {
   CURVE_MENU,
   DISPLAY_STYLE_COMMANDS,

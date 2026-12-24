@@ -32,6 +32,7 @@ import { errorMessage } from '../i18n/errors';
 import { formatNumber, messageText } from '../i18n/i18n';
 import { Icon } from '../icons';
 import { type DimensionDraft, dimensionExpressionOps, dimensionOps, isSigned } from '../modes/sketch/dimensions';
+import { editInTurn } from '../modes/sketch/edit-in-turn';
 import type { DimensionEditing } from '../ui-store';
 
 /**
@@ -159,7 +160,7 @@ export function useValueEntry(editing: DimensionEditing, previewed: boolean): Va
   const commit = () => {
     if (batch) {
       applied.current = true;
-      void app.actions.editSketch(batch);
+      editInTurn(app, ui, batch);
       close();
     }
   };

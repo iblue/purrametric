@@ -140,7 +140,7 @@ describe('MIRROR_TOOL', () => {
     expect(tool.handle({ type: 'escape' }, selected())).toEqual([{ type: 'exitTool' }]);
   });
 
-  it('selects the images and leaves once they are made, and takes no click that was made before', () => {
+  it('selects the images and leaves once they are made', () => {
     const tool = instantiate(MIRROR_TOOL);
     // The circle stands for the image; a point and a constraint were made with it.
     const applied = { type: 'applied', created: [[CIRCLE, 7, 13]] } as const;
@@ -148,9 +148,6 @@ describe('MIRROR_TOOL', () => {
       { type: 'select', names: [CIRCLE], toggle: false },
       { type: 'exitTool' },
     ]);
-    // The second click of a double click on the line: the images are selected, and are not mirrored in their turn.
-    expect(tool.handle(on('down', curve(LINE_1)), selected(CIRCLE))).toEqual([]);
-    expect(tool.draft(ANYWHERE, selected(CIRCLE))).toBeNull();
   });
 
   it('leaves the selection where only relations were missing, and stays with a refusal', () => {

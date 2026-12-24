@@ -20,6 +20,7 @@ import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '..
 import { errorMessage } from '../i18n/errors';
 import { formatNumber, type MessageKey, messageText } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
+import { inTurn } from '../sketch-turn';
 import {
   displayValue,
   drivenText,
@@ -1090,7 +1091,7 @@ function ListItem({ item, inInput, remove, proposed = false }: ListItemProps) {
 
 /**
  * The objects of a selection field. Clicking the box makes it the active field, which receives the picks of the 3D
- * view; hovering an item emphasizes its object. An item whose removal leaves the parameters as they are (e.g. the Face
+ * view, after those made before (see `inTurn`); hovering an item emphasizes its object. An item whose removal leaves the parameters as they are (e.g. the Face
  * of the origin of a Surface Sketch) has no button that removes it, nor has one that only stands there until a pick
  * replaces it (see `SpecField.vacant`), above which the hint says what to pick.
  */
@@ -1113,7 +1114,7 @@ export function PickBox<S>({ field, spec, takeOut, proposes = true }: PickBoxPro
         className={`pm-selbox${active ? ' active' : ''}`}
         role="listbox"
         aria-label={t(field.label)}
-        onClick={() => ui.setState({ activeField: field.id })}
+        onClick={() => inTurn(ui, () => ui.setState({ activeField: field.id }))}
       >
         {(items.length === 0 || vacant) && <div className="pm-selhint">{t(field.hint)}</div>}
         {items.map((item) => {

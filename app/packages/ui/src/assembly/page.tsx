@@ -93,8 +93,8 @@ function pageHead(page: AssemblyPage, t: Translate): { readonly icon: IconName; 
       return { icon: 'moveComponent', title: t('command.moveComponent') };
     case 'pattern':
       return page.spec.layout.type === 'linear'
-        ? { icon: 'componentLinearPattern', title: t('command.componentLinearPattern') }
-        : { icon: 'componentCircularPattern', title: t('command.componentCircularPattern') };
+        ? { icon: 'componentLinearPattern', title: t('token.ComponentLinearPattern') }
+        : { icon: 'componentCircularPattern', title: t('token.ComponentCircularPattern') };
     case 'mirror':
       return { icon: 'mirrorComponents', title: t('command.mirrorComponents') };
     case 'explode':

@@ -5,7 +5,7 @@ import { SELECT_TOOL } from './editing-tools';
 import { existingPattern, newPattern, type PatternDraft, withDirection } from './pattern-draft';
 import { isPatternTool, openingPattern, patternOnPage, patternTool } from './pattern-tool';
 import { lookupSketch } from './sketch-model';
-import { LINE_1, PATTERN, PATTERN_SKETCH, TEST_LOOKUP, TOOL_CONTEXT } from './sketch.fixture';
+import { LINE_1, PATTERN, PATTERN_SKETCH, TEST_LOOKUP, TEST_SKETCH, TOOL_CONTEXT } from './sketch.fixture';
 import type { SketchHit } from './snap';
 import { instantiate, type ToolContext, type ToolEvent, type ToolInput } from './tools';
 
@@ -117,12 +117,12 @@ describe('the tools of the patterns', () => {
 
 describe('openingPattern', () => {
   it('chooses the tool of the kind of a pattern of the sketch for it', () => {
-    expect(openingPattern(PATTERN.name, PATTERN_LOOKUP)).toEqual({
+    expect(openingPattern(PATTERN.name, PATTERN_SKETCH)).toEqual({
       sketchTool: 'linearPattern',
       editedPattern: PATTERN.name,
       dimension: null,
     });
-    expect(openingPattern(PATTERN.name, TEST_LOOKUP)).toBeNull();
+    expect(openingPattern(PATTERN.name, TEST_SKETCH)).toBeNull();
   });
 });
 

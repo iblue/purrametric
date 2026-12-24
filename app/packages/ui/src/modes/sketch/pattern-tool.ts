@@ -1,7 +1,7 @@
 // The tools of the patterns of the sketch, linear and circular: while the page of a pattern is open, clicks pick what its
 // active field takes, and a click on the marker of an instance skips it or brings it back. What the page holds is the
 // kernel's preview all the time, wherever the pointer is; Enter makes it.
-import type { NameId } from '@purrametric/protocol';
+import type { NameId, Revived, SketchView } from '@purrametric/protocol';
 import type { Op } from '@purrametric/store';
 
 import { toggledSkip } from '../../features/pattern-instances';
@@ -17,7 +17,6 @@ import {
   patternOps,
 } from './pattern-draft';
 import { imageSources } from './picks';
-import type { SketchLookup } from './sketch-model';
 import {
   NO_PREVIEW,
   type SketchTool,
@@ -45,9 +44,9 @@ export function isPatternTool(tool: SketchToolId): boolean {
  */
 export function openingPattern(
   name: NameId,
-  { sketch }: SketchLookup,
+  { patterns }: Pick<Revived<SketchView>, 'patterns'>,
 ): Pick<UiState, 'sketchTool' | 'editedPattern' | 'dimension'> | null {
-  const view = sketch.patterns.find((pattern) => pattern.name === name);
+  const view = patterns.find((pattern) => pattern.name === name);
   return view ? { sketchTool: TOOLS[view.layout.type], editedPattern: name, dimension: null } : null;
 }
 
