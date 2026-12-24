@@ -3,6 +3,7 @@
 // Escape of the tool. Also the list of the patterns the selection belongs to, on the page of the sketch.
 import type { NameId, Revived, SketchPatternView, SketchView } from '@purrametric/protocol';
 import { named } from '@purrametric/store';
+import type { KeyboardEvent } from 'react';
 
 import { commandById } from '../../commands/registry';
 import { ErrorBox, PageHeader } from '../../components/PageHeader';
@@ -204,7 +205,13 @@ function CircularSection({ draft, change, layout }: PartProps & { readonly layou
   );
 }
 
-/** The page of the pattern `draft`. The view shows the kernel's preview of it; why there is none the page says. */
+/** What says that an entry of a field on a page has no value the page took: a wrong one, or one the kernel evaluates. */
+const UNSETTLED_ENTRY = 'input[aria-invalid="true"], input[aria-busy="true"]';
+
+/**
+ * The page of the pattern `draft`. The view shows the kernel's preview of it; why there is none the page says. Enter and
+ * Escape act as in the view while a field of the page has the keys, Enter only once every entry has a value.
+ */
 export function PatternPage({ draft }: { readonly draft: PatternDraft }) {
   const t = useTranslate();
   const nameLabel = useNameLabel();
@@ -221,13 +228,25 @@ export function PatternPage({ draft }: { readonly draft: PatternDraft }) {
         ui.setState({ sketchPattern: edit(sketchPattern) });
       }
     });
+  const makes = patternOps(draft) !== null && refused === null;
+  const keyed = (event: KeyboardEvent<HTMLElement>) => {
+    // A button and a list take the keys themselves, and what a method of input still composes takes them to end it.
+    if (!(event.target instanceof HTMLInputElement) || event.nativeEvent.isComposing) {
+      return;
+    }
+    if (event.key === 'Escape') {
+      ui.getState().sketchKey?.('escape');
+    } else if (event.key === 'Enter' && makes && event.currentTarget.querySelector(UNSETTLED_ENTRY) === null) {
+      ui.getState().sketchKey?.('enter');
+    }
+  };
   return (
-    <>
+    <div className="pm-keyed" onKeyDown={keyed}>
       <PageHeader
         icon={command.icon}
         title={pattern === null ? t(command.label) : nameLabel(pattern)}
         ok={{
-          enabled: patternOps(draft) !== null && refused === null,
+          enabled: makes,
           run: () => ui.getState().sketchKey?.('enter'),
           label: t('common.ok'),
           icon: 'ok',
@@ -255,7 +274,7 @@ export function PatternPage({ draft }: { readonly draft: PatternDraft }) {
           change={(_, index) => change((now) => changedPattern(now, { skipped: withoutSkip(now.skipped, index) }))}
         />
       </Section>
-    </>
+    </div>
   );
 }
 
