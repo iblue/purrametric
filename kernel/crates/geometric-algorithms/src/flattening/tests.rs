@@ -1206,6 +1206,90 @@ fn a_band_around_the_tube_of_a_torus_lies_flat_beside_itself_strained() {
     }
 }
 
+/// The band or patch of `patch` flattened from `uv`.
+fn from_place(patch: FlatPatch, uv: Vec2) -> Result<Flattening, FlatteningError> {
+    Flattening::new(vec![patch], Vec::new(), FlatOrigin { patch: 0, uv })
+}
+
+#[test]
+fn an_origin_beyond_its_patch_moves_the_flat_and_keeps_its_shape() {
+    // A development in closed form goes on beyond its patch, a computed and a strained one are continued from the
+    // nearest place by their derivatives there: the flat from an origin beyond the patch is the one from an origin on
+    // it, moved rigidly, with the nearest place where those derivatives put it.
+    let circle = pm_geometry::Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0);
+    let extrusion = Surface::Extrusion(std::sync::Arc::new(pm_geometry::ExtrusionSurface::new(
+        pm_geometry::Curve::Circle(circle),
+        Vec3::Z,
+    )));
+    // The patch, a place on it, a place beyond it, the place of the patch nearest to that, and their distance in the
+    // flat where it is known: that on the surface.
+    let cases = [
+        (
+            band(cylinder(2.0), 3.0),
+            Vec2::new(0.3, 1.0),
+            Vec2::new(0.3, 5.0),
+            Vec2::new(0.3, 3.0),
+            Some(2.0),
+        ),
+        (
+            quad(extrusion, 0.0, FRAC_PI_2, 1.0, [None; 4]),
+            Vec2::new(0.5, 0.5),
+            Vec2::new(-0.25, 0.5),
+            Vec2::new(0.0, 0.5),
+            Some(0.5),
+        ),
+        (
+            torus_band(FRAC_PI_4),
+            Vec2::new(0.4, PI),
+            Vec2::new(FRAC_PI_2, PI),
+            Vec2::new(FRAC_PI_4, PI),
+            None,
+        ),
+    ];
+    for (patch, on, beyond, nearest, distance) in cases {
+        let of = patch.surface.clone();
+        let (at, from) = (
+            from_place(patch.clone(), on).expect("a flat"),
+            from_place(patch, beyond).expect("a flat from beyond the patch"),
+        );
+        let samples = [on, nearest, on + (nearest - on) * 0.3 + Vec2::new(0.0, 0.2)];
+        for a in samples {
+            for b in samples {
+                let [one, other] = [&at, &from].map(|flat| (flat.point(0, a) - flat.point(0, b)).length());
+                assert!((one - other).abs() < LINEAR_RESOLUTION, "{of:?}: {one} against {other}");
+            }
+        }
+        let [du, dv] = from.jacobian(0, nearest);
+        let way = beyond - nearest;
+        let there = from.point(0, nearest) + du * way.x + dv * way.y;
+        assert!(there.length() < LINEAR_RESOLUTION, "{of:?}: the origin at {there:?}");
+        assert!(
+            du.y.abs() < LINEAR_RESOLUTION && du.x > 0.0,
+            "{of:?}: x along u, {du:?}"
+        );
+        if let Some(distance) = distance {
+            let measured = from.point(0, nearest).length();
+            assert!((measured - distance).abs() < LINEAR_RESOLUTION, "{of:?}: {measured}");
+        }
+    }
+}
+
+#[test]
+fn an_origin_at_the_apex_of_a_cone_or_beyond_it_has_no_place() {
+    // The band of a cone of radius 1 at v = 0 that widens along v: its apex lies at v = −1 / sin α.
+    let apex = -1.0 / sin_cos(0.4).0;
+    let band = band(cone(1.0, 0.4, 0.0), 2.0);
+    let flat = from_place(band.clone(), Vec2::new(0.5, 0.5 * apex)).expect("between the apex and the band");
+    assert!((flat.point(0, Vec2::new(0.5, 0.0)).length() + 0.5 * apex).abs() < 1e-9);
+    for v in [apex, 1.5 * apex] {
+        let error = from_place(band.clone(), Vec2::new(0.5, v)).expect_err("no place");
+        assert!(
+            matches!(error, FlatteningError::OriginBeyondApex),
+            "at v = {v}: {error:?}"
+        );
+    }
+}
+
 /// The turns about `center` by `angle` whose main turn has its middle where the origin lies.
 fn about(center: Vec2, angle: f64) -> Turns {
     Turns::About {

@@ -325,7 +325,16 @@ In formulas: with p the point's last position in the flat, c = coordinate_old(p)
 
 **The sides are those of the last solve.** The solve that follows takes from the sketch as it was solved, in the flat of the Faces as they were, on which side of a line a point lies, in which sense an arc runs and whether a curve runs on from another one; and from the sketch as it was carried where a fixed point stays and what moved. Carrying alone does not keep the sides: every place is carried by its own Face, and on a wall that becomes much shorter the end it had comes to lie beyond a point that stood behind it.
 
-**The origin is a place like every other**, carried by the same rule, and the flat is laid out from it again.
+**The origin is a place like every other**, carried by the same rule, and the flat is laid out from it again. It need not lie on a Face: a wall may become shorter than the height of the origin, or a hole be cut where it is. The Face it was on is laid out about it all the same, so the origin and all points stay where they were in space.
+
+| The origin comes to lie | The flat |
+|---|---|
+| on a Face of its reference | is laid out from its place there |
+| in a hole of its Face, or beyond its boundary, where the Surface goes on (a plane, a cylinder, a cone short of its apex, an extrusion) | is laid out from its place on the Surface: the development in closed form goes on there |
+| beyond a Face whose development is computed, or which is strained | is laid out as if the map went on beyond the nearest place of the box of the Face by its derivatives there |
+| on several pieces of a split Face | from the first piece that holds it, or else from the first whose Surface goes on to it |
+| at the apex of a cone or beyond it | the origin is lost (`Lost` for its reference): the flat has no direction there |
+| where the Surface has no data (beyond the rim of a round, the knots of a NURBS Surface) | the origin is lost likewise |
 
 This carries the sketch when Faces change before it. A feature after the sketch (Split Line, Extrude) does not lay the sketch out again on the Faces as they are when it regenerates: it takes the images the sketch drew with its own flat (section 12, Faces changed since the sketch).
 

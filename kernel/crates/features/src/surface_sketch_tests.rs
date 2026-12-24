@@ -20,9 +20,10 @@ use crate::seed_tests::{along_x, mirror, pattern};
 use crate::tests::{Collect, circle, created, extrude_with, face_reference, near, sketch_on};
 use crate::tool::{ProfileResult, ToolOperation};
 use crate::{
-    BasePlane, Coordinate, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, FaceMotion, Feature, FeatureError,
-    HelixFeature, HelixSize, Located, ParameterError, Part, PlaneChoice, ReferenceError, RevolveExtent, RevolveFeature,
-    Seed, SketchFeature, SketchPlace, SketchPlacement, SmoothNeighbours, SurfacePlacement, resolve_faces,
+    BasePlane, Coordinate, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, FaceMotion, Feature,
+    FeatureError, HelixFeature, HelixSize, Located, ParameterError, Part, PlaneChoice, ReferenceError, RevolveExtent,
+    RevolveFeature, Seed, SketchFeature, SketchPlace, SketchPlacement, SmoothNeighbours, SurfacePlacement,
+    resolve_faces,
 };
 
 /// The radius of the cylinder of [`cylinder`].
@@ -1284,6 +1285,156 @@ fn a_face_lost_upstream_fails_the_sketch_as_a_lost_reference() {
         matches!(error, FeatureError::Reference(_, ReferenceError::Lost)),
         "{error:?}"
     );
+}
+
+/// The box of the Faces of the Surface Sketch at `sketch` in its flat, on the main turn.
+fn boundary_box(part: &Part, sketch: usize) -> pm_numerics::Box2 {
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let placement = entry.faces().expect("on Faces");
+    placement.flattening().extent()
+}
+
+/// True if the origin of the Surface Sketch at `sketch` lies on its Faces.
+fn origin_is_on_the_faces(part: &Part, sketch: usize) -> bool {
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    entry.place().point_in_space(Vec3::ZERO).is_some()
+}
+
+#[test]
+fn a_sketch_whose_origin_comes_to_lie_beyond_its_face_stays_where_it_was() {
+    // The origin halfway up the mantle, then the cylinder a quarter as high.
+    let (mut part, sketch, _) = sketch_on_cylinder();
+    let before = origin_of(&part, sketch);
+    assert!(origin_is_on_the_faces(&part, sketch));
+    let Feature::Extrude(extrude) = part.features()[sketch - 1].clone() else {
+        panic!("the extrusion of the cylinder")
+    };
+    let lower = ExtrudeFeature::new(
+        extrude.header().name().clone(),
+        extrude.profile().to_vec(),
+        ExtrudeExtent::OneSide(EndCondition::Blind(HEIGHT / 4.0)),
+        false,
+        extrude.result().clone(),
+    );
+    part.replace(sketch - 1, Feature::Extrude(lower));
+    part.regenerate(sketch - 1)
+        .expect("the mantle lies flat about an origin beyond it");
+    assert!(origin_of(&part, sketch).coincides(before, LINEAR_RESOLUTION));
+    assert!(!origin_is_on_the_faces(&part, sketch));
+    // The mantle lies where it is from the origin: from half the old height to a quarter of it on its side.
+    let flat = boundary_box(&part, sketch);
+    let (near_rim, far_rim) = (
+        flat.min.y.abs().min(flat.max.y.abs()),
+        flat.min.y.abs().max(flat.max.y.abs()),
+    );
+    assert!(near(near_rim, HEIGHT / 4.0) && near(far_rim, HEIGHT / 2.0), "{flat:?}");
+}
+
+#[test]
+fn the_origin_may_lie_in_a_hole_of_its_face() {
+    // A plate with a hole in its middle, where the origin is: the flat is the plate about the middle of the hole.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let mut edits = crate::tests::rectangle(0.0, 0.0, 8.0, 6.0);
+    let hole = edits.len();
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(4.0, 3.0, 0.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Circle(pm_sketch::CircleEntity {
+            center: created(hole),
+            radius: 1.0,
+        }),
+        construction: false,
+    });
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let extent = ExtrudeExtent::OneSide(EndCondition::Blind(1.0));
+    let at = extrude_with(&mut part, profile, extent, false).expect("the plate extrudes");
+    let lid = face_reference(&part, at, Token::End);
+    let origin = middle_of(&part, at, &lid, 0);
+    let (sketch, _) = surface_sketch(&mut part, vec![lid], origin, &[]).expect("the plate lies flat");
+    assert!(!origin_is_on_the_faces(&part, sketch), "the hole");
+    let flat = boundary_box(&part, sketch);
+    let mut halves = [-flat.min.x, flat.max.x, -flat.min.y, flat.max.y];
+    halves.sort_by(f64::total_cmp);
+    assert!(
+        halves.iter().zip([3.0, 3.0, 4.0, 4.0]).all(|(a, b)| near(*a, b)),
+        "{flat:?}"
+    );
+}
+
+#[test]
+fn a_strained_flat_goes_on_to_an_origin_beyond_its_face() {
+    // Half a torus with the origin in its middle, then a sixth of one, which ends before the origin.
+    let (mut part, at) = torus(PI);
+    let tube = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &tube, 0);
+    let (sketch, _) = surface_sketch(&mut part, vec![tube], origin, &[]).expect("the half lies flat");
+    let before = origin_of(&part, sketch);
+    let Feature::Revolve(revolve) = part.features()[at].clone() else {
+        panic!("the revolution of the torus")
+    };
+    let shorter = RevolveFeature::new(
+        revolve.header().name().clone(),
+        revolve.profile().to_vec(),
+        revolve.axis().clone(),
+        RevolveExtent::OneSide(PI / 3.0),
+        revolve.flip(),
+        revolve.result().clone(),
+    );
+    part.replace(at, Feature::Revolve(shorter));
+    part.regenerate(at)
+        .expect("the piece lies flat about an origin beyond it");
+    assert!(origin_of(&part, sketch).coincides(before, LINEAR_RESOLUTION));
+    assert!(!origin_is_on_the_faces(&part, sketch));
+    // The piece lies to one side of the origin: along the axis of the tube, which the flat turns to y or to x by how
+    // the Surface runs, neither end of it reaches the origin.
+    let flat = boundary_box(&part, sketch);
+    let beside = |lo: f64, hi: f64| lo > 0.5 || hi < -0.5;
+    assert!(
+        beside(flat.min.x, flat.max.x) || beside(flat.min.y, flat.max.y),
+        "{flat:?}"
+    );
+}
+
+#[test]
+fn an_origin_at_the_apex_of_a_cone_or_beyond_it_is_lost() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, RADIUS));
+    let region = crate::tests::region_reference(&part, profile, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    let extent = ExtrudeExtent::OneSide(EndCondition::Blind(HEIGHT));
+    let result = ProfileResult::Solid(ToolOperation::NewBody);
+    let draft = Draft {
+        angle: 0.3,
+        outward: false,
+    };
+    let at = part.insert(Feature::Extrude(
+        ExtrudeFeature::new(name, vec![region], extent, false, result).with_drafts(Some(draft), None),
+    ));
+    part.regenerate(at).expect("a frustum");
+    let mantle = face_reference(&part, at, Token::Side);
+    let state = part.state_after(at).expect("computed").clone();
+    let faces = resolve_faces(std::slice::from_ref(&mantle), &state).expect("the mantle");
+    let surface = state.world().face(faces[0][0]).surface();
+    let (middle, apex) = (middle_of(&part, at, &mantle, 0), surface.poles()[0].at);
+    let along = middle.parameters.uv.y;
+    let placed = |v: f64| {
+        let parameters = surface.carried(Vec2::new(0.3, v));
+        SurfacePlacement::new(&state, &faces, &SurfacePlace { face: 0, parameters })
+    };
+    assert!(
+        placed((along + apex) / 2.0).is_ok(),
+        "above the frustum, short of the apex"
+    );
+    for v in [apex, 2.0 * apex - along] {
+        let error = placed(v).expect_err("no place of the flat");
+        assert!(
+            matches!(error, FeatureError::Reference(0, ReferenceError::Lost)),
+            "at v = {v}: {error:?}"
+        );
+    }
 }
 
 #[test]
