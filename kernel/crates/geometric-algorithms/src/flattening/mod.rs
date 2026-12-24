@@ -97,6 +97,7 @@ pub use boundary::{FlatCurve, FlatImage};
 pub use laid::LaidMesh;
 pub use layout::{JOIN_PARTS, SWEEP_PARTS};
 pub use metric::{FacesMetric, METRIC_FADE_SHARE};
+use pieces::passes;
 pub use pieces::{CUT_TOLERANCE, FlatCrossing, FlatPiece, PiecesError};
 pub use proof::{ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, PROBE_DEPTH, PROBE_OFFSET};
 use region::PatchRegion;
@@ -1639,6 +1640,70 @@ impl Flattening {
             }
         }
         beyond
+    }
+
+    /// The place of the point `p` of the flat on the patches with their edges: that of [`Flattening::place_of`] on a
+    /// patch, and that of a point on the image of an edge, within the linear resolution, also where its parameters lie
+    /// beyond the patch by that much. So a point laid from an edge or a vertex has a place, on whichever side of the
+    /// edge the rounding puts it.
+    ///
+    /// # Parameters
+    /// - `p`: the point of the flat.
+    ///
+    /// # Returns
+    /// The place, on its patch; none where `p` lies beyond the patches or beyond the reach.
+    ///
+    /// # Cost
+    /// That of [`Flattening::place_of`]; for a point off the patches also a box test per lane and candidate turn, and
+    /// per lane whose box holds the point the samples of its image and a Newton.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{FlatLane, FlatOrigin, FlatPatch, Flattening};
+    /// use pm_geometry::{Frame, Line2, PCurve, Plane, Surface};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // A square of side 1 on the plane z = 0, laid out from its middle.
+    /// let corners = [Vec2::ZERO, Vec2::X, Vec2::X + Vec2::Y, Vec2::Y];
+    /// let side = |k: usize| FlatLane {
+    ///     pcurve: PCurve::Line2(Line2::new(corners[k], corners[(k + 1) % 4] - corners[k])),
+    ///     range: (0.0, 1.0),
+    ///     backwards: false,
+    ///     join: None,
+    /// };
+    /// let square = FlatPatch {
+    ///     surface: Surface::Plane(Plane::new(Frame::WORLD)),
+    ///     against: false,
+    ///     loops: vec![(0..4).map(side).collect()],
+    ///     winds: None,
+    /// };
+    /// let origin = FlatOrigin { patch: 0, uv: Vec2::new(0.5, 0.5) };
+    /// let flat = Flattening::new(vec![square], Vec::new(), origin).expect("a flattening");
+    ///
+    /// // Every side belongs to the square; what lies farther out does not.
+    /// for out in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
+    ///     assert!(flat.place_with_edges(out * 0.5).is_some());
+    ///     assert!(flat.place_with_edges(out * 0.501).is_none());
+    /// }
+    /// ```
+    pub fn place_with_edges(&self, p: Vec2) -> Option<FlatPlace> {
+        if let Some(place) = self.place_of(p, None).filter(|place| place.on_patch) {
+            return Some(place);
+        }
+        self.turn_candidates(p).into_iter().find_map(|k| {
+            let q = self.turns.power(-k).apply(p);
+            self.lanes_in_reach.iter().find_map(|image| {
+                let (f, l, i) = image.lane;
+                let feet = passes(&image.curve, image.curve_range(), q, LINEAR_RESOLUTION);
+                let at = feet.first().map(|s| (s - image.shift) / image.scale)?;
+                let on_edge = self.patches[f].loops[l][i].pcurve.eval(at);
+                let (place, at_p) = self.place_on(f, p, k + image.turn, on_edge)?;
+                at_p.then_some(FlatPlace {
+                    on_patch: true,
+                    ..place
+                })
+            })
+        })
     }
 
     /// The place on patch `f` of the point `p` of the flat as the copy k turns on of a point of the layout: the

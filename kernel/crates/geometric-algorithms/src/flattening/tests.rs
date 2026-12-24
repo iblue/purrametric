@@ -342,6 +342,58 @@ fn a_band_around_a_cylinder_lies_in_turns_side_by_side() {
     );
 }
 
+#[test]
+fn every_point_of_an_edge_has_a_place_and_what_lies_beside_the_boundary_has_none() {
+    // Three times the linear resolution beyond an edge is no longer on it.
+    let beside = 3.0 * LINEAR_RESOLUTION;
+    let flats = [
+        strip(),
+        cylinder_band(0.3),
+        cylinder_halves(),
+        cone_band(0.0),
+        cone_halves(0.4, 1.0),
+    ];
+    for (n, flat) in flats.iter().enumerate() {
+        // The same on the turn beside, as far as the flat reaches.
+        for (k, edge) in [0, 1]
+            .into_iter()
+            .flat_map(|k| flat.lanes_in_reach().iter().map(move |e| (k, e)))
+        {
+            let turned = flat.turns().power(k);
+            let bounds = flat.boundary_in_reach().contains(edge);
+            let (t0, t1) = edge.range;
+            let at = |share: f64| turned.apply(edge.point(t0 + (t1 - t0) * share));
+            for share in [0.0, 0.1, 0.25, 0.37, 0.5, 0.61, 0.75, 0.93, 1.0] {
+                let p = at(share);
+                if !flat.reaches(p) {
+                    continue;
+                }
+                let place = flat
+                    .place_with_edges(p)
+                    .unwrap_or_else(|| panic!("no place on {:?} of flat {n}", edge.lane));
+                assert!(
+                    place.on_patch && flat.point_of(&place).coincides(p, LINEAR_RESOLUTION),
+                    "{place:?}"
+                );
+                let along = (at(share + 1e-3) - at(share - 1e-3)).normalized().expect("a direction");
+                // The patch lies left of its edges.
+                let out = if edge.backwards {
+                    along.perpendicular()
+                } else {
+                    -along.perpendicular()
+                };
+                if bounds && share > 0.0 && share < 1.0 {
+                    assert!(
+                        flat.place_with_edges(p + out * beside).is_none(),
+                        "beyond {:?} of {n}",
+                        edge.lane
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Two halves of a band around a cylinder of radius 2, 3 high, joined along their sides: the second join closes the
 /// way around. Flattened from (0.3, 1) on the first.
 pub(super) fn cylinder_halves() -> Flattening {

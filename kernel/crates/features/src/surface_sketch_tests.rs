@@ -1853,6 +1853,42 @@ fn the_boundary_follows_the_faces_and_its_points_stay_where_they_are_named() {
 }
 
 #[test]
+fn every_point_of_the_boundary_has_its_place_on_the_edges_of_the_faces() {
+    // On walls joined by a round, on a mantle that goes around and on a strained band of a torus.
+    let rounded = {
+        let (mut part, at, faces) = rounded_block(2.0);
+        let origin = middle_of(&part, at, &faces[0], 0);
+        let (sketch, _) = surface_sketch(&mut part, faces.to_vec(), origin, &[]).expect("the walls lie flat");
+        (part, sketch)
+    };
+    let mantle = {
+        let (part, sketch, _) = sketch_on_cylinder();
+        (part, sketch)
+    };
+    let strained = {
+        let (mut part, at) = torus(PI);
+        let tube = face_reference(&part, at, Token::Side);
+        let origin = middle_of(&part, at, &tube, 0);
+        let (sketch, _) = surface_sketch(&mut part, vec![tube], origin, &[]).expect("the half lies flat");
+        (part, sketch)
+    };
+    for (part, sketch) in [rounded, mantle, strained] {
+        let state = part.state_after(sketch).expect("computed");
+        let entry = state.sketches().last().expect("the sketch");
+        let edges = state.world().edges();
+        let mut count = 0;
+        for (_, end) in entry.sketch.points().filter(|(_, p)| p.is_taken()) {
+            let at = entry.place().point_in_space(end.position);
+            let at = at.unwrap_or_else(|| panic!("{} at {:?} is nowhere", end.name.to_text(), end.position));
+            let is_on = |e: &pm_topology::Edge| e.curve().project(at, e.t0(), e.t1()).1 < 2.0 * LINEAR_RESOLUTION;
+            assert!(edges.iter().any(|(_, e)| is_on(e)), "{} at {at:?}", end.name.to_text());
+            count += 1;
+        }
+        assert!(count > 0, "the boundary has points");
+    }
+}
+
+#[test]
 fn an_edge_that_bounds_the_flat_on_both_sides_is_a_curve_of_the_boundary_on_each() {
     // The teardrop's wall goes around, torn at its sharp corner: that Edge bounds the flat at both its ends, a curve
     // of the boundary at each, ranked; every other Edge of the boundary (the rims) once.

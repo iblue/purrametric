@@ -438,13 +438,13 @@ impl SurfacePlacement {
         boundary_derived(state, &faces, &self.flattening, &turned)
     }
 
-    /// The image of the point `p` of the flat on the Faces: the point of the Surface over its parameters, with its
-    /// place; none where `p` lies beyond the Faces or beyond the reach of the flat.
+    /// The image of the point `p` of the flat on the Faces, their Edges included: the point of the Surface over its
+    /// parameters, with its place; none where `p` lies beyond the Faces or beyond the reach of the flat.
     ///
     /// # Cost
-    /// That of [`Flattening::place_of`] and one evaluation of the Surface.
+    /// That of [`Flattening::place_with_edges`] and one evaluation of the Surface.
     pub fn point(&self, p: Vec2) -> Option<(Vec3, FlatPlace)> {
-        let place = self.flattening.place_of(p, None).filter(|place| place.on_patch)?;
+        let place = self.flattening.place_with_edges(p)?;
         let surface = &self.flattening.patches()[place.patch].surface;
         Some((surface.eval(place.uv.x, place.uv.y), place))
     }

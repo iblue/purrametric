@@ -553,7 +553,7 @@ fn whole_period(curve: &PCurve, (t0, t1): (f64, f64)) -> bool {
 /// # Cost
 /// The box of the curve; where it holds the point, O(spans) evaluations and a Newton from each sample nearer than both
 /// beside it.
-fn passes(curve: &PCurve, range: (f64, f64), point: Vec2, tol: f64) -> Vec<f64> {
+pub(super) fn passes(curve: &PCurve, range: (f64, f64), point: Vec2, tol: f64) -> Vec<f64> {
     let (t0, t1) = range;
     if !curve.bounding_box(t0, t1).expanded(tol).contains(point) {
         return Vec::new();
