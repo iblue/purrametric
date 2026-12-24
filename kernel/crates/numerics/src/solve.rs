@@ -107,7 +107,14 @@ impl<P> Minimum<P> {
 /// larger ratio of the two needs more steps.
 pub const GN_MAX_STEPS: usize = 60;
 
-/// Damping λ of Gauss-Newton relative to the largest diagonal entry of J·W⁻¹·Jᵀ.
+/// Damping λ of Gauss-Newton relative to the largest diagonal entry of J·W⁻¹·Jᵀ, once every equation whose gradient is
+/// longer than 1 in the weighted norm is divided by that length.
+///
+/// Residuals and unknowns share a unit, so 1 is what the residual of an equation changes by where an unknown moves by
+/// as much. It is far more where a lever acts, e.g. thousands for the distance of a point from the extension of a short
+/// line. Damping relative to such an equation would hold back what others say nearly alike, step after step. A shorter
+/// gradient stays: an equation that changes nothing at first order, as at a maximum, has one of rounding alone, whose
+/// direction means nothing.
 ///
 /// Without damping the matrix is singular for redundant but consistent equations (e.g. a sketch constrained twice the
 /// same way), and its Cholesky decomposition fails when a pivot is at most [`SINGULAR_PIVOT`] (about 1.4·10⁻¹⁴) times
@@ -116,9 +123,9 @@ pub const GN_MAX_STEPS: usize = 60;
 /// by how much it shifts a step: along a direction whose eigenvalue σ is near the largest, the damped step leaves the
 /// share λ / (σ + λ) ≈ 10⁻¹⁰ of the residual, so that one step from a residual of 100 mm (a large drag in a sketch)
 /// lands at 10⁻⁸ mm, the order of [`crate::CONSTRAINT_TARGET`]; the next step removes the rest. Directions with an
-/// eigenvalue below λ, conditioned worse than 10¹⁰, count as redundant and are hardly moved. Depends on
-/// `SINGULAR_PIVOT` (the lower bound) and on the ratio of the constraint target to the largest residual (the upper
-/// bound).
+/// eigenvalue below λ count as redundant and are hardly moved: equations whose gradients differ by an angle of less
+/// than about 10⁻⁵. Depends on `SINGULAR_PIVOT` (the lower bound) and on the ratio of the constraint target to the
+/// largest residual (the upper bound).
 pub const GN_DAMPING: f64 = 1e-10;
 
 /// Weight of what a drag pulls in a solve of constraints with [`GaussNewton::solve`] (the coordinates of a dragged
@@ -958,13 +965,13 @@ impl GaussNewton {
     ///
     /// Two phases:
     ///
-    /// 1. **Restoring** from `start`: iterates dx = −W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·r with λ = [`GN_DAMPING`] times the
-    ///    largest diagonal entry of J·W⁻¹·Jᵀ: among all steps that solve the linearized equations, the one of smallest
-    ///    weighted norm. A step that does not make the largest residual smaller is shrunk by [`GN_SHRINK`], at most
-    ///    [`GN_MAX_SHRINKS`] times. Stops when the largest residual is below `target`, after [`GN_MAX_STEPS`] steps, or
-    ///    when no step improves any more.
+    /// 1. **Restoring** from `start`: iterates dx = −W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·D²)⁻¹·r with λ from [`GN_DAMPING`] and the
+    ///    lengths D of the gradients, at least 1: among all steps that solve the linearized equations, the one of
+    ///    smallest weighted norm. A step that does not make the largest residual smaller is shrunk by [`GN_SHRINK`], at
+    ///    most [`GN_MAX_SHRINKS`] times. Stops when the largest residual is below `target`, after [`GN_MAX_STEPS`]
+    ///    steps, or when no step improves any more.
     /// 2. **Sliding** from the solution towards `anchor` within the solutions: the step t = Pᵏ·d with d = `anchor` − x
-    ///    and P = I − W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·J (the part of d that the linearized equations leave free; k times,
+    ///    and P = I − W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·D²)⁻¹·J (the part of d that the linearized equations leave free; k times,
     ///    until the last changes less than `target`, as the damping keeps back a share of the part they hold, which
     ///    would lead off the solutions), followed by restoring. A slide is kept if the restored point is solved at
     ///    least as well (below `target`, or not worse than before) and brings it closer to `anchor` by at least
@@ -1326,20 +1333,23 @@ fn evaluate(residuals: &mut impl FnMut(&Vector) -> (Vector, Matrix), x: &Vector)
 }
 
 /// The equations linearized at an iterate, ready to be solved for moves of minimal weighted norm: the damped matrix
-/// J·W⁻¹·Jᵀ + λ·I, decomposed once for all right sides.
+/// J·W⁻¹·Jᵀ + λ·D², decomposed once for all right sides as D·(D⁻¹·J·W⁻¹·Jᵀ·D⁻¹ + λ·I)·D. D holds the lengths of the
+/// rows of J in the weighted norm, those shorter than 1 as 1, and λ is [`GN_DAMPING`] times the largest diagonal entry
+/// of the first term: so a long gradient of one equation does not damp the others.
 ///
 /// An equation of a system of constraints depends on the few unknowns of what it relates, so every product takes only
 /// the entries of J that are not zero ([`SparseRows`]). Each sum is, bit for bit, that over all entries in the order of
 /// the unknowns: it begins at +0.0, and the terms left out are products with zero, ±0, which change no such sum.
 ///
-/// Invariant: `decomposed` is the decomposition for the entries `rows` of J and the weights. Established by
-/// [`DampedEquations::new`].
+/// Invariant: `lengths` are those of the `rows` of J in the norm of the weights, at least 1, and `decomposed` is the
+/// decomposition of the matrix divided by them. Established by [`DampedEquations::new`].
 ///
 /// # Cost
 /// The entries of J that are not zero and the envelope of the decomposition, at most m² / 2 numbers for m equations.
 struct DampedEquations<'w> {
     rows: SparseRows,
     inverse_weights: &'w [f64],
+    lengths: Vec<f64>,
     decomposed: Cholesky,
 }
 
@@ -1374,29 +1384,36 @@ impl<'w> DampedEquations<'w> {
                 weighted[k] = 0.0;
             }
         }
-        let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram[(a, a)]));
-        let damping = GN_DAMPING * largest;
+        let lengths: Vec<f64> = (0..m).map(|a| f64::max(gram[(a, a)].sqrt(), 1.0)).collect();
         for a in 0..m {
-            gram[(a, a)] += damping;
+            for b in 0..m {
+                gram[(a, b)] /= lengths[a] * lengths[b];
+            }
+        }
+        let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram[(a, a)]));
+        for a in 0..m {
+            gram[(a, a)] += GN_DAMPING * largest;
         }
         Ok(DampedEquations {
             rows,
             inverse_weights,
+            lengths,
             decomposed: gram.cholesky()?,
         })
     }
 
     /// The damped move of minimal weighted norm that changes the linearized residuals by `v`,
-    /// W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·v: with `v` = r the negated step of restoring.
+    /// W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·D²)⁻¹·v: with `v` = r the negated step of restoring.
     ///
     /// # Cost
     /// O(m²) for the decomposition within its envelope and O(m · z) for the products.
     fn correction(&self, v: &Vector) -> Vector {
-        let y = self.decomposed.solve(v);
+        let shortened = v.values().iter().zip(&self.lengths).map(|(v, length)| v / length);
+        let y = self.decomposed.solve(&Vector::from_values(shortened.collect()));
         let mut correction = Vector::zeros(self.inverse_weights.len());
         for a in 0..v.len() {
             for (k, value) in self.rows.row(a) {
-                correction[k] += value * y[a];
+                correction[k] += value * y[a] / self.lengths[a];
             }
         }
         for (c, w) in correction.values_mut().iter_mut().zip(self.inverse_weights) {
@@ -1418,12 +1435,12 @@ impl<'w> DampedEquations<'w> {
     /// off again and again until that is shorter than `target`.
     ///
     /// The damping keeps back the share λ / (σ + λ) of what the equations hold along a direction with the eigenvalue σ
-    /// of J·W⁻¹·Jᵀ. λ is relative to the largest eigenvalue, and an equation of heavy unknowns alone has one smaller by
-    /// their weight: at [`DRAG_WEIGHT`] the share is 10⁻⁶ and more, and of a move of millimetres more is kept back than
-    /// the solver aims at. Such a rest leads off the solutions, not along them, however short it is. Every pass takes
-    /// the share of what the last one left, so the third is usually the last. A direction the damping holds back by
-    /// more than half (an equation all but redundant) ends the passes: [`GN_SHRINK`] bounds how a pass has to shrink
-    /// from the last.
+    /// of the damped matrix. λ is relative to the largest eigenvalue, and an equation of heavy unknowns alone has one
+    /// smaller by their weight: at [`DRAG_WEIGHT`] the share is 10⁻⁶ and more, and of a move of millimetres more is
+    /// kept back than the solver aims at. Such a rest leads off the solutions, not along them, however short it is.
+    /// Every pass takes the share of what the last one left, so the third is usually the last. A direction the damping
+    /// holds back by more than half (an equation all but redundant) ends the passes: [`GN_SHRINK`] bounds how a pass
+    /// has to shrink from the last.
     ///
     /// # Preconditions
     /// `target` > 0.
@@ -2086,6 +2103,44 @@ mod tests {
         assert!((result.x[0] - target.0).abs() <= 1e-11 && (result.x[1] - target.1).abs() <= 1e-11);
     }
 
+    #[test]
+    fn an_equation_with_a_long_gradient_does_not_hold_back_what_others_say_nearly_alike() {
+        // 2400 · x = 2400 beside two equations in y and z whose gradients differ by an angle of about 0.005, and one
+        // that depends on nothing: linear, so solved in the first step but for what the damping keeps back.
+        let evaluations = std::cell::Cell::new(0);
+        let residuals = |v: &Vector| {
+            evaluations.set(evaluations.get() + 1);
+            let r = vec![2400.0 * (v[0] - 1.0), v[1] + v[2] - 1.0, v[1] + 1.01 * v[2] - 2.0, 0.0];
+            let j = vec![2400.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.01, 0.0, 0.0, 0.0];
+            (Vector::from_values(r), Matrix::from_rows(4, 3, j))
+        };
+        let (start, weights) = (Vector::zeros(3), Vector::from_values(vec![1.0; 3]));
+        let found = GaussNewton::solve(residuals, start.clone(), &start, &weights, 1e-9, 1e-7).expect("converges");
+        for (value, expected) in found.x.values().iter().zip([1.0, -99.0, 100.0]) {
+            assert!((value - expected).abs() < 1e-6, "{value} for {expected}");
+        }
+        // The start and three steps, each of which leaves about 10⁻⁵ of the last.
+        assert!(evaluations.get() <= 4, "{} evaluations", evaluations.get());
+    }
+
+    #[test]
+    fn an_equation_that_changes_nothing_at_first_order_moves_nothing() {
+        // x = 1 beside an equation at a maximum: it is as good as holds, and its gradient by y is rounding alone.
+        let residuals = |v: &Vector| {
+            (
+                Vector::from_values(vec![v[0] - 1.0, 5e-8]),
+                Matrix::from_rows(2, 2, vec![1.0, 0.0, 0.0, 2e-14]),
+            )
+        };
+        let (start, weights) = (Vector::zeros(2), Vector::from_values(vec![1.0; 2]));
+        let found = GaussNewton::solve(residuals, start.clone(), &start, &weights, 1e-9, 1e-7).expect("converges");
+        assert!(
+            (found.x[0] - 1.0).abs() < 1e-9 && found.x[1].abs() < 1e-9,
+            "{:?}",
+            found.x
+        );
+    }
+
     /// The equations of a chain of `bodies` bodies with six unknowns each, as mates relate them: per neighbouring pair
     /// `rows` equations, each in the twelve unknowns of the pair, some of whose entries are zero as well.
     fn chain(bodies: usize, rows: usize) -> Matrix {
@@ -2112,14 +2167,21 @@ mod tests {
                 gram[(a, b)] = (0..n).fold(0.0, |s, k| s + j[(a.max(b), k)] * inverse_weights[k] * j[(a.min(b), k)]);
             }
         }
+        let lengths: Vec<f64> = (0..m).map(|a| f64::max(gram[(a, a)].sqrt(), 1.0)).collect();
+        for a in 0..m {
+            for b in 0..m {
+                gram[(a, b)] /= lengths[a] * lengths[b];
+            }
+        }
         let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram[(a, a)]));
         for a in 0..m {
             gram[(a, a)] += GN_DAMPING * largest;
         }
-        let y = gram.cholesky()?.solve(v);
+        let shortened = (0..m).map(|a| v[a] / lengths[a]).collect();
+        let y = gram.cholesky()?.solve(&Vector::from_values(shortened));
         Ok(Vector::from_values(
             (0..n)
-                .map(|k| inverse_weights[k] * (0..m).fold(0.0, |s, a| s + j[(a, k)] * y[a]))
+                .map(|k| inverse_weights[k] * (0..m).fold(0.0, |s, a| s + j[(a, k)] * y[a] / lengths[a]))
                 .collect(),
         ))
     }
