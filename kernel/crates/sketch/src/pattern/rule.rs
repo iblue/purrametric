@@ -15,10 +15,12 @@
 //! **A step** is neither cut nor split: every instance would move. Deleting it deletes the pattern. At a corner it is
 //! no segment, so that the corner it starts at can be rounded.
 
+use std::collections::BTreeMap;
+
 use crate::constraint::{Constraint, GeometricConstraint};
 use crate::entity::{EntityGeometry, TurnCopy};
 use crate::error::SketchError;
-use crate::id::{EntityId, PatternId, SketchPointId};
+use crate::id::{EntityId, PatternId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
 
 use super::settle::Images;
@@ -27,7 +29,7 @@ use super::{InstanceOf, Steps};
 impl Sketch {
     /// The entity an edit of its extent changes: the entity itself, or in the place of one of an instance a new one of
     /// the user on the same points (module doc), with its relations; a circle keeps the radius of its seed by
-    /// `EqualRadius`.
+    /// `EqualRadius`. What later patterns repeat of the one it replaces repeats the new one, with its relations as well.
     ///
     /// # Errors
     /// [`SketchError::StepOfPattern`] with a step.
@@ -60,10 +62,31 @@ impl Sketch {
             self.insert_constraint(Constraint::Geometric(equal));
         }
         self.replace_seed(id, &[own]);
+        self.repeat_instead(id, own);
         self.remove_entity_only(id);
         let pattern = self.patterns_arena_mut().get_mut(instance.pattern);
         pattern.taken.insert((instance.of, instance.steps));
         Ok(own)
+    }
+
+    /// Makes the entities that repeat `old` repeat `new` and names them, and what repeats them in turn, after it. They
+    /// keep their IDs and the relations on them.
+    ///
+    /// # Preconditions
+    /// The patterns that repeated `old` have `new` as a seed in its place, and `new` is not repeated yet.
+    ///
+    /// # Cost
+    /// O(points + entities) per pattern that repeats an instance of another one.
+    fn repeat_instead(&mut self, old: EntityId, new: EntityId) {
+        let name = self.entity(new).name.clone();
+        let mut names = Vec::new();
+        for (copy, instance) in self.instances_of_entity(old) {
+            let pattern = &self.pattern(instance.pattern).name;
+            let named = Sketch::instance_name(pattern, &name, instance.steps.index());
+            names.push((SketchObject::Entity(copy), named));
+            self.set_entity_instance(copy, InstanceOf { of: new, ..instance });
+        }
+        self.rename(names);
     }
 
     /// Lets the end `end` of `entity`, a point of an instance, be moved for this entity alone: a new point in its
@@ -114,12 +137,15 @@ impl Sketch {
     }
 
     /// Makes `joint`, which an edit put between the entities `between`, a seed of every pattern that repeats both of
-    /// them. Where the user took over one of the two in an instance, the joint is taken over as well: it would join
-    /// nothing there.
+    /// them, and what repeats it in an instance a seed of every later pattern that repeats both of them there. Where
+    /// the user took over one of the two in an instance, the joint is taken over as well: it would join nothing there.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] for a joint that is degenerate.
     ///
     /// # Cost
-    /// O(patterns · seeds).
-    pub(crate) fn join_seeds(&mut self, between: [EntityId; 2], joint: EntityId) {
+    /// O(patterns · seeds); O(points + entities) more per instance that later patterns repeat.
+    pub(crate) fn join_seeds(&mut self, between: [EntityId; 2], joint: EntityId) -> Result<(), SketchError> {
         for id in self.patterns_with(&between) {
             let pattern = self.patterns_arena_mut().get_mut(id);
             pattern.seeds.push(joint);
@@ -130,10 +156,27 @@ impl Sketch {
                 .map(|&(_, steps)| steps)
                 .collect();
             pattern.taken.extend(taken.into_iter().map(|steps| (joint, steps)));
+            let [firsts, seconds]: [BTreeMap<Steps, EntityId>; 2] = between.map(|e| {
+                let instances = self.instances_of_entity(e).into_iter();
+                instances
+                    .filter(|(_, i)| i.pattern == id)
+                    .map(|(copy, i)| (i.steps, copy))
+                    .collect()
+            });
+            for (steps, first) in firsts {
+                let there = seconds.get(&steps).map(|&second| [first, second]);
+                let Some(there) = there.filter(|there| !self.patterns_with(there).is_empty()) else {
+                    continue;
+                };
+                if let Some(joint) = self.entity_in_instance(id, joint, steps)? {
+                    self.join_seeds(there, joint)?;
+                }
+            }
         }
+        Ok(())
     }
 
-    /// The patterns that repeat every one of `seeds`.
+    /// The patterns that repeat every one of `seeds`, in their order.
     fn patterns_with(&self, seeds: &[EntityId]) -> Vec<PatternId> {
         self.patterns()
             .filter(|(_, p)| seeds.iter().all(|seed| p.seeds.contains(seed)))

@@ -807,25 +807,33 @@ impl Sketch {
                 pieces: copied,
             });
         }
-        // The pieces of a seed are seeds in its place. Where a relation is on an instance of it, the entities of the
-        // pieces there take it by the same rules; the other instances follow when the patterns are settled.
+        // The pieces of a seed are seeds in its place. Where a relation is on an instance of it, or a later pattern
+        // repeats that, the entities of the pieces there take its place by the same rules, and so on through the
+        // patterns; the other instances follow when the patterns are settled.
         self.replace_seed(original, &ids);
-        for (copy, instance) in self.instances_of_entity(original) {
-            if self.constraints_on_entity(copy).is_empty() {
-                continue;
-            }
-            let mut repeated = Vec::with_capacity(ids.len());
-            for &id in &ids {
-                if let Some(piece) = self.entity_in_instance(instance.pattern, id, instance.steps)? {
-                    repeated.push((piece, self.entity(piece).geometry.clone()));
+        let mut cut = vec![(original, ids.clone())];
+        while let Some((seed, seed_pieces)) = cut.pop() {
+            for (copy, instance) in self.instances_of_entity(seed) {
+                if self.constraints_on_entity(copy).is_empty() && !self.is_seed(copy) {
+                    continue;
                 }
-            }
-            if repeated.len() == ids.len() {
+                let mut repeated = Vec::with_capacity(seed_pieces.len());
+                for &piece in &seed_pieces {
+                    repeated.extend(self.entity_in_instance(instance.pattern, piece, instance.steps)?);
+                }
+                if repeated.len() < seed_pieces.len() {
+                    continue;
+                }
+                self.replace_seed(copy, &repeated);
+                let pieces = repeated
+                    .iter()
+                    .map(|&piece| (piece, self.entity(piece).geometry.clone()));
                 views.push(TurnView {
                     entity: copy,
                     geometry: self.entity(copy).geometry.clone(),
-                    pieces: repeated,
+                    pieces: pieces.collect(),
                 });
+                cut.push((copy, repeated));
             }
         }
         let mut constraints: Vec<ConstraintId> = views

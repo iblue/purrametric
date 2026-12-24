@@ -186,7 +186,7 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 13 | a text as a seed | allowed: a rigid motion keeps it a text |
 | 14 | a fixed curve as a seed | refused (`NotRepeatable`): its curve would move with unknowns, and the relations on a fixed curve take it as constant |
 | 15 | an entity of a derivation as a seed | allowed: the instances follow the model. A pattern is a use of what it repeats, starts at and lies about, as a relation is, so the rules of [sketch-outside.md](sketch-outside.md#linked-to-the-model) hold: cases 27 to 30 |
-| 16 | a seed that is an instance of an earlier pattern | allowed; an instance of the same or a later one is refused |
+| 16 | a seed that is an instance of an earlier pattern | allowed; an instance of the same or a later one is refused. What an edit makes of the instance, the later pattern repeats in its place, with the relations on what it repeats: the pieces of the seed there, what joins two of them, the entity of the user (principle 5) |
 | 17 | a mirror image as a seed; an instance as a source of Mirror | allowed; the second brings the points of the instance into the system |
 | 18 | instances that lie on each other, on the seed or across it | allowed, each is made; the regions take curves on each other as one |
 | 19 | a chain that runs on (principle 4), closed in a full turn | one closed contour that shares its points. The point of the instance at which the seed ends stays also where that instance is skipped or its entity became one of the user; where what the point repeats is deleted, it becomes a point of the user at its place |

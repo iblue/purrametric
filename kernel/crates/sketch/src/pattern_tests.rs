@@ -1117,6 +1117,112 @@ fn what_hangs_on_the_corner_of_an_instance_of_an_instance_stays_and_goes_with_it
 }
 
 #[test]
+fn what_hangs_on_a_line_of_an_instance_of_an_instance_stays_when_that_becomes_the_users() {
+    let mut s = empty();
+    let [far, corner, up, beside] = [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0), (1.0, 60.0)].map(|(x, y)| point(&mut s, x, y));
+    let loose = point(&mut s, -20.0, 30.0);
+    let seeds = [line(&mut s, far, corner), line(&mut s, corner, up)];
+    let (s, _) = repeated(&s, &seeds, row(10.0, 3));
+    // The second instance again about a point, and of its third instance there one more row.
+    let second = seeds.map(|seed| instance(&s, seed, (2, 1)).expect("the second"));
+    let (s, _) = repeated(&s, &second, about(&s, beside, 4, None));
+    let there = instance(&s, second[0], (3, 1)).expect("the third of the second");
+    let (s, _) = repeated(&s, &[there], row(7.0, 2));
+    let last = instance(&s, there, (2, 1)).expect("the second of the third of the second");
+    // A point on each of the two lines.
+    let on = |line: EntityId| {
+        condition(G::PointOnCurve {
+            point: named(&s.point(loose).name),
+            curve: named(&s.entity(line).name),
+        })
+    };
+    for held in [there, last] {
+        let (s, names) = s.edit(&[on(held)]).expect("the point goes onto the line");
+        let corner = s.entity(second[0]).geometry.line().end;
+        for cut in [
+            SketchEdit::Fillet {
+                corner: named(&s.point(corner).name),
+                radius: 1.0,
+            },
+            SketchEdit::Split {
+                entity: named(&s.entity(second[0]).name),
+                at: SplitPlace::Nearest(s.point(corner).position - Vec3::new(2.0, 0.0, 0.0)),
+            },
+        ] {
+            let after = edited(&s, cut.clone());
+            assert!(after.constraint_id(&names[0][0]).is_ok(), "{cut:?}");
+            let line = after.point(loose).position;
+            assert!(
+                line.coincides(s.point(loose).position, CONSTRAINT_RESOLUTION),
+                "{cut:?}: {line:?}"
+            );
+            let opened = Sketch::from_content(sketch_name(), ground(), after.content()).expect("opens");
+            assert_eq!(opened.content(), after.content());
+        }
+    }
+}
+
+#[test]
+fn a_pattern_of_instances_repeats_the_pieces_of_what_a_seed_is_cut_into() {
+    let mut s = empty();
+    let (seed, _) = slanted(&mut s);
+    let (once, first) = repeated(&s, &[seed], row(10.0, 3));
+    let copy = instance(&once, seed, (2, 1)).expect("a line");
+    let (twice, second) = repeated(&once, &[copy], about(&once, once.origin(), 4, None));
+    let there = instance(&twice, copy, (3, 1)).expect("the copy of the copy");
+    let (thrice, third) = repeated(&twice, &[there], row(7.0, 2));
+    let line = thrice.entity(seed).geometry.line();
+    let split = SketchEdit::Split {
+        entity: named(&thrice.entity(seed).name),
+        at: SplitPlace::Nearest((thrice.point(line.start).position + thrice.point(line.end).position) * 0.5),
+    };
+    let after = edited(&thrice, split);
+    for (pattern, count) in [(first, 2), (second, 3), (third, 1)] {
+        assert_eq!(
+            after.pattern(pattern).seeds.len(),
+            2,
+            "both pieces are seeds of {pattern:?}"
+        );
+        let made = after
+            .entities()
+            .filter(|(_, e)| e.instance.is_some_and(|i| i.pattern == pattern));
+        assert_eq!(made.count(), 2 * count);
+    }
+}
+
+#[test]
+fn a_pattern_of_instances_repeats_what_joins_two_seeds_as_well() {
+    let mut s = empty();
+    let [far, corner, up] = [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0)].map(|(x, y)| point(&mut s, x, y));
+    let seeds = [line(&mut s, far, corner), line(&mut s, corner, up)];
+    let (s, first) = repeated(&s, &seeds, row(10.0, 3));
+    let copies = seeds.map(|seed| instance(&s, seed, (2, 1)).expect("the second"));
+    let (s, second) = repeated(&s, &copies, about(&s, s.origin(), 4, None));
+    let there = copies.map(|copy| instance(&s, copy, (3, 1)).expect("the third of the second"));
+    let (s, third) = repeated(&s, &there, row(7.0, 2));
+    let corner = named(&s.point(corner).name);
+    let chamfer = SketchEdit::Chamfer {
+        corner: corner.clone(),
+        first: named(&s.entity(seeds[0]).name),
+        size: ChamferSize::Equal { distance: 1.0 },
+    };
+    for cut in [SketchEdit::Fillet { corner, radius: 1.0 }, chamfer] {
+        let after = edited(&s, cut);
+        for (pattern, count) in [(first, 2), (second, 3), (third, 1)] {
+            assert_eq!(
+                after.pattern(pattern).seeds.len(),
+                3,
+                "the joint is a seed of {pattern:?}"
+            );
+            let made = after
+                .entities()
+                .filter(|(_, e)| e.instance.is_some_and(|i| i.pattern == pattern));
+            assert_eq!(made.count(), 3 * count);
+        }
+    }
+}
+
+#[test]
 fn a_refused_edit_of_an_instance_names_the_instance_and_no_piece_of_it() {
     let mut s = empty();
     let [far, corner, center, mid, end] =
