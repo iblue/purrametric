@@ -1,10 +1,7 @@
 {
-  "test": "bugs/thicken-the-top-and-a-side-of-a-rounded-plate-whose-side-faces-would-lean",
+  "test": "bugs/thicken-the-top-and-a-side-of-a-rounded-plate",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 3,
-    "name": "Thicken 1",
-    "error": "Operation.Thicken.SideLeans"
+    "type": "built"
   },
   "bodies": [
     {
@@ -47,23 +44,23 @@
     },
     {
       "name": "OffsetSurface 1 · Body()",
-      "solid": false,
+      "solid": true,
       "shells": 1,
-      "faces": 2,
-      "edges": 11,
-      "vertices": 10,
+      "faces": 14,
+      "edges": 34,
+      "vertices": 22,
       "genus": 0,
-      "volume": 0.0,
-      "area": 5448.039816339745,
+      "volume": 2221.8452746993,
+      "area": 10957.00396255921,
       "centroid": [
-        0.0,
-        0.0,
-        4.25
+        1.5904934480132645e-16,
+        -3.162131245255509,
+        0.6522976466079533
       ],
       "min": [
         -40.25,
         -30.25,
-        0.0
+        -2.5707963267948965e-12
       ],
       "max": [
         40.25,
@@ -72,7 +69,19 @@
       ],
       "faceNames": [
         "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))",
-        "OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))"
+        "OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))",
+        "Thicken 1 · Back(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1)))",
+        "Thicken 1 · Back(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)))",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))) ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))), Rank 1›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))) ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))), Rank 2›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))) ‹OffsetSurface 1: Twin›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))), Rank 1›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))), Rank 2›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Rank 1›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Rank 2›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Rank 3›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Rank 4›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Rank 5›)"
       ]
     }
   ],
@@ -104,16 +113,18 @@
     {
       "feature": "Thicken 1",
       "counters": {
-        "CurveEvaluations": 1070,
-        "Fits": 9,
-        "MatrixRounds": 36,
-        "NewtonSolves": 10,
-        "NewtonSteps": 8,
-        "NotConverged": 1,
-        "Projections": 141,
-        "RootSteps": 2,
-        "SurfaceEvaluations": 616,
-        "SurfaceIntersections": 1
+        "Classifications": 8,
+        "CurveEvaluations": 3356,
+        "CurveSurfaceIntersections": 82,
+        "FaceIntersections": 4,
+        "Fits": 8,
+        "LeafCopies": 10,
+        "MatrixRounds": 32,
+        "NewtonSolves": 16,
+        "NewtonSteps": 2,
+        "Projections": 745,
+        "SurfaceEvaluations": 1555,
+        "SurfaceIntersections": 5
       }
     }
   ]

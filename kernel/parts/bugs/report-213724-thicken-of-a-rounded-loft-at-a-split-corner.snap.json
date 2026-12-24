@@ -1,41 +1,51 @@
 {
   "test": "bugs/report-213724-thicken-of-a-rounded-loft-at-a-split-corner",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 9,
-    "name": "Thicken 1",
-    "error": "Operation.Thicken.SideLeans"
+    "type": "built"
   },
   "bodies": [
     {
       "name": "Loft 1 · Body()",
-      "solid": false,
+      "solid": true,
       "shells": 1,
-      "faces": 3,
-      "edges": 10,
-      "vertices": 8,
+      "faces": 16,
+      "edges": 34,
+      "vertices": 20,
       "genus": 0,
-      "volume": 0.0,
-      "area": 32496.843334458732,
+      "volume": 66026.84654622627,
+      "area": 67745.50477581294,
       "centroid": [
-        2.7320368189975852e-12,
-        -17.722354729795274,
-        53.000000000193516
+        -0.6191152010091643,
+        0.6369332488283543,
+        53.083229728562955
       ],
       "min": [
-        -49.59990148811675,
-        -85.04461094770136,
-        -2.205524651799351e-10
+        -51.59990148811675,
+        -87.0446109477035,
+        -2.0000000002205525
       ],
       "max": [
-        49.599901488122214,
-        49.59990148811081,
-        106.00000000060759
+        51.599901488122214,
+        51.59990148812095,
+        108.00000000060759
       ],
       "faceNames": [
         "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
         "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
-        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)"
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "Thicken 1 · Front(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))",
+        "Thicken 1 · Side(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)))",
+        "Thicken 1 · Side(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Thicken 1 · Side(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)))",
+        "Thicken 1 · Side(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))",
+        "Thicken 1 · Side(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Thicken 1 · Side(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))",
+        "Thicken 1 · Side(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))",
+        "Thicken 1 · Side(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))))",
+        "Thicken 1 · Side(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Thicken 1 · Side(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))"
       ]
     }
   ],
@@ -72,7 +82,7 @@
         "BandParts": 1,
         "BlendSections": 128,
         "Classifications": 16,
-        "CurveEvaluations": 21399,
+        "CurveEvaluations": 22087,
         "CurveSurfaceIntersections": 21,
         "Fits": 3,
         "IsolationParts": 90,
@@ -83,7 +93,7 @@
         "NewtonSteps": 1629,
         "Projections": 1391,
         "RootSteps": 722,
-        "SurfaceEvaluations": 12776,
+        "SurfaceEvaluations": 13120,
         "SurfaceIntersections": 2
       }
     },
@@ -91,14 +101,14 @@
       "feature": "DeleteFace 2",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 5806,
+        "CurveEvaluations": 5878,
         "CurveSurfaceIntersections": 4,
         "LeafCopies": 10,
         "NewtonSolves": 388,
         "NewtonSteps": 529,
         "Projections": 623,
         "RootSteps": 80,
-        "SurfaceEvaluations": 3463
+        "SurfaceEvaluations": 3499
       }
     },
     {
@@ -130,7 +140,7 @@
       "feature": "ExtendSurface 2",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 497853,
+        "CurveEvaluations": 498483,
         "Fits": 2,
         "LeafCopies": 28,
         "MatrixRounds": 695,
@@ -145,19 +155,22 @@
       "feature": "Thicken 1",
       "counters": {
         "BandParts": 23,
-        "CurveEvaluations": 43359,
-        "Fits": 2,
-        "IsolationParts": 1084,
-        "MarchingSteps": 119,
-        "MatrixRounds": 98,
-        "NewtonSolves": 2032,
-        "NewtonSteps": 3849,
+        "Classifications": 2,
+        "CurveEvaluations": 128104,
+        "CurveSurfaceIntersections": 14,
+        "Fits": 14,
+        "IsolationParts": 2924,
+        "LeafCopies": 13,
+        "MarchingSteps": 151,
+        "MatrixRounds": 404,
+        "NewtonSolves": 4118,
+        "NewtonSteps": 5731,
         "NotConverged": 2,
-        "Projections": 94,
-        "QuadratureIntervals": 259,
-        "RootSteps": 126,
-        "SurfaceEvaluations": 72176,
-        "SurfaceIntersections": 2
+        "Projections": 1208,
+        "QuadratureIntervals": 197,
+        "RootSteps": 292,
+        "SurfaceEvaluations": 142319,
+        "SurfaceIntersections": 6
       }
     }
   ]
