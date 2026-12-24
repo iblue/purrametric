@@ -299,9 +299,10 @@ export interface SketchTool<S> {
   /** What the pointer can snap to now; everything if not given. */
   snapScope?(state: S): SnapScope;
   /**
-   * Which objects of the sketch and of the model before it a click means now, those the tool can work on: of several
-   * curves in its reach, of a curve and an axis of the origin, and of several points at one place (see `hitTest`). The
-   * nearest, whatever it is, if not given or none is among them, so that a click on another one says why it is refused.
+   * Which objects of the sketch and of the model before it a click means now, those the tool can work on: they go before
+   * others in its reach, a curve also before a point and an axis of the origin (see `hitTest`). A tool that takes points
+   * as well names them too. The nearest, whatever it is, if not given or none is in reach, so that a click on another
+   * one says why it is refused.
    */
   prefers?(state: S, context: ToolContext): ((object: NameId) => boolean) | null;
   /** The positions placed already that a click on them means again (see `SnapOptions.placed`); none if not given. */
