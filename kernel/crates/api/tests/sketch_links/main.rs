@@ -23,6 +23,7 @@
 //! all of them run.
 
 mod bench;
+mod conic;
 mod copied;
 mod deleted;
 mod derived;

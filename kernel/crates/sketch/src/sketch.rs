@@ -83,7 +83,7 @@ impl FramePlane {
 /// change and, except `drag`, analyse.
 ///
 /// # Cost
-/// 864 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
+/// 872 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
 /// derivation, about 200 per pattern and an entry of the index per object, in nodes shared between versions.
 #[derive(Clone, Debug)]
 pub struct Sketch {
@@ -489,8 +489,9 @@ impl Sketch {
 
     /// The common point of two curves: the first point on `a` that is on `b` as well by the structure of the sketch
     /// ([`Sketch::points_on`]): a point both are built on, or one a constraint holds on a curve. The ends of `a` come
-    /// first, so a shared end point is the common point even if a constraint puts another point on both. The point
-    /// at which the solver formulates the tangency and the continuity of the two curves.
+    /// first, so a shared end point is the common point even if a constraint puts another point on both. Of a conic
+    /// only an end counts, as only there its points give its tangent. The point at which the solver formulates the
+    /// tangency and the continuity of the two curves.
     ///
     /// # Parameters
     /// - `a`: the first curve, whose points are tried in their order.
@@ -503,7 +504,12 @@ impl Sketch {
     /// O((p + h) · (q + constraints)) for the p points `a` is built on, the h points constraints hold on it and the q
     /// points `b` is built on, without allocation.
     pub(crate) fn common_point(&self, a: EntityId, b: EntityId) -> Option<SketchPointId> {
-        self.points_on(a).find(|&p| self.is_on_curve(p, b))
+        let is_told = |p: SketchPointId, e: EntityId| match &self.entity(e).geometry {
+            conic @ EntityGeometry::Conic(_) => conic.ends_at(&p),
+            _ => true,
+        };
+        self.points_on(a)
+            .find(|&p| is_told(p, a) && is_told(p, b) && self.is_on_curve(p, b))
     }
 
     /// True if the name denotes an entity of this sketch that is construction geometry, which bounds no region; false
@@ -1030,6 +1036,7 @@ impl Sketch {
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)

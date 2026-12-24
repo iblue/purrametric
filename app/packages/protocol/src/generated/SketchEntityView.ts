@@ -43,4 +43,8 @@ copy: TurnCopyView | null,
 /**
  * What it repeats in an instance of a pattern: it follows its seed.
  */
-instance: InstanceOfView | null, };
+instance: InstanceOfView | null, 
+/**
+ * How full a conic is ([`ConstraintSpec::Rho`]), whether a dimension holds it or not; absent for every other kind.
+ */
+fullness?: number, };

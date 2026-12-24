@@ -1,6 +1,6 @@
 //! Shapes: what one gesture of a drawing tool creates at once, from the points it was given and the positions of its
 //! last clicks: an arc through three points, an arc around a centre, an arc leaving along a tangent, a straight slot, a
-//! rectangle, a regular polygon, a circle, an ellipse, a text.
+//! rectangle, a regular polygon, a circle, an ellipse, a conic, a text.
 //!
 //! The construction belongs to the sketch and not to the tool: the sketch decides by its tolerances whether the clicks
 //! determine a shape ([`SketchError::NoShape`] if not), and the preview of a batch and the batch itself are one
@@ -18,7 +18,7 @@ use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, sin_cos};
 
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::edit::{SketchEdit, SketchRef};
-use crate::entity::{ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, LineEntity};
+use crate::entity::{ArcEntity, CircleEntity, ConicEntity, EllipseEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
@@ -55,7 +55,8 @@ pub const MAX_POLYGON_SIDES: u32 = 100;
 const TEXT_NAMES: usize = 2;
 
 /// What one gesture draws, on references `R` to points of the sketch and with the content `T` of a text. Positions are
-/// in the sketch's coordinates; their z is discarded. Every shape creates names in this order: its entities, then its new points, then its constraints.
+/// in the sketch's coordinates; their z is discarded. Every shape creates names in this order: its entities, then its
+/// new points, then its constraints, then the legs of a conic that were not there yet.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape<R, T = Arc<TextContent>> {
     /// The circular arc from `start` to `end` that runs through the position `through`, with a new centre and a new
@@ -162,15 +163,29 @@ pub enum Shape<R, T = Arc<TextContent>> {
         /// A position whose distance from the line of that semi-axis is the length of the other.
         width: Vec3,
     },
+    /// The conic from `start` to `end` whose tangents there meet in `apex`, with its shoulder at a new point: the foot
+    /// of the position `shoulder` on the way from the middle of the chord to the apex, which sets how full the conic
+    /// is. It gets a leg from each end to the apex, always as construction geometry, where no construction line joins
+    /// them yet.
+    Conic {
+        /// Start point.
+        start: R,
+        /// End point.
+        end: R,
+        /// Where the end tangents meet.
+        apex: R,
+        /// A position beside the shoulder.
+        shoulder: Vec3,
+    },
 }
 
 impl<R, T> Shape<R, T> {
-    /// How many names the shape creates.
+    /// How many names the shape creates; none for a conic, which takes the legs that are there.
     ///
     /// # Cost
     /// O(1).
-    pub fn created(&self) -> usize {
-        match self {
+    pub fn created(&self) -> Option<usize> {
+        Some(match self {
             Shape::ArcThrough { .. } | Shape::TangentArc { .. } => ARC_THROUGH_NAMES,
             Shape::CenterArc { end: Some(_), .. } => CENTER_ARC_NAMES,
             Shape::CenterArc { end: None, .. } => CENTER_ARC_NAMES + 1,
@@ -188,7 +203,8 @@ impl<R, T> Shape<R, T> {
             Shape::Text { .. } => TEXT_NAMES,
             Shape::Circle { .. } => 1,
             Shape::Ellipse { .. } => ELLIPSE_NAMES,
-        }
+            Shape::Conic { .. } => return None,
+        })
     }
 
     /// The same shape with every point reference translated by `f`, or the first error of `f`.
@@ -256,6 +272,17 @@ impl<R, T> Shape<R, T> {
                 major: f(major)?,
                 width: *width,
             },
+            Shape::Conic {
+                start,
+                end,
+                apex,
+                shoulder,
+            } => Shape::Conic {
+                start: f(start)?,
+                end: f(end)?,
+                apex: f(apex)?,
+                shoulder: *shoulder,
+            },
         })
     }
 }
@@ -298,6 +325,7 @@ struct ShapeBuilder<'a> {
     entities: Vec<Name>,
     points: Vec<Name>,
     constraints: Vec<Name>,
+    legs: Vec<Name>,
 }
 
 impl ShapeBuilder<'_> {
@@ -557,6 +585,37 @@ impl ShapeBuilder<'_> {
         let geometry = EntityGeometry::Ellipse(EllipseEntity { center, major, minor });
         self.entity(geometry, self.construction).map(drop)
     }
+
+    /// See [`Shape::Conic`].
+    fn conic(
+        &mut self,
+        start: SketchPointId,
+        end: SketchPointId,
+        apex: SketchPointId,
+        shoulder: Vec2,
+    ) -> Result<(), SketchError> {
+        beside_line(self.at(start), self.at(end), self.at(apex))?;
+        let at = |p: SketchPointId| self.at(p).with_z(0.0);
+        let aimed = ConicEntity {
+            start: at(start),
+            end: at(end),
+            apex: at(apex),
+            shoulder: shoulder.with_z(0.0),
+        };
+        if !aimed.has_shoulder_between() {
+            return Err(SketchError::NoShape);
+        }
+        let shoulder = self.point(aimed.at_fullness(aimed.fullness()).xy());
+        let geometry = EntityGeometry::Conic(ConicEntity {
+            start,
+            end,
+            apex,
+            shoulder,
+        });
+        let conic = self.entity(geometry, self.construction)?;
+        self.legs = self.sketch.add_legs(conic);
+        Ok(())
+    }
 }
 
 impl Sketch {
@@ -565,9 +624,10 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::NoShape`] if the clicks determine no shape: positions that must differ coincide, or a third
-    /// position lies on the line through two, within the linear resolution, or a text has no height above it. [`SketchError::PolygonSides`] for a polygon
-    /// of too few or too many sides. [`SketchError::Unknown`] or
-    /// [`SketchError::WrongEntityKind`] for a name that is no point; those of the solve.
+    /// position lies on the line through two, within the linear resolution, the shoulder of a conic does not lie
+    /// between its chord and its apex, or a text has no height above it. [`SketchError::PolygonSides`] for a polygon of
+    /// too few or too many sides. [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] for a name that is no
+    /// point; those of the solve.
     ///
     /// # Cost
     /// See [`Sketch::edit`].
@@ -592,6 +652,7 @@ impl Sketch {
             entities: Vec::new(),
             points: Vec::new(),
             constraints: Vec::new(),
+            legs: Vec::new(),
         };
         match shape.clone() {
             Shape::ArcThrough { start, end, through } => builder.arc_through(start, end, through.xy())?,
@@ -614,10 +675,17 @@ impl Sketch {
             } => builder.text(origin, height, content)?,
             Shape::Circle { center, on } => builder.circle(center, on.xy())?,
             Shape::Ellipse { center, major, width } => builder.ellipse(center, major, width.xy())?,
+            Shape::Conic {
+                start,
+                end,
+                apex,
+                shoulder,
+            } => builder.conic(start, end, apex, shoulder.xy())?,
         }
         let mut names = builder.entities;
         names.extend(builder.points);
         names.extend(builder.constraints);
+        names.extend(builder.legs);
         Ok(names)
     }
 }
@@ -1219,7 +1287,7 @@ mod tests {
             },
         ];
         for shape in shapes {
-            let expected = shape.created();
+            let expected = shape.created().expect("a shape of as many names as its kind says");
             let (_, names) = sketch.add_shape(shape, false).expect("a shape");
             assert_eq!(names.len(), expected);
         }

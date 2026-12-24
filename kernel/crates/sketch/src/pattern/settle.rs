@@ -14,9 +14,12 @@
 //!    later pattern, as it stays itself.
 //! 4. A point of an instance at which a seed ends, where a chain runs on from one instance to the next, stays as long
 //!    as what it repeats is there, also where its instance is skipped or lies beyond the number: the images of the seed
-//!    run on over it. Where what it repeats is gone, it becomes a point of the user before the instances are made.
-//! 5. What is left over goes with the relations on it. A point on which an entity of the user ends, or which something
-//!    else than a relation uses, becomes a point of the user where it is, with a new name.
+//!    run on over it. So does one that is the sharp corner of a fillet or a chamfer at the end of a seed
+//!    ([`Sketch::sharp_corners`]). Where what it repeats is gone, it becomes a point of the user before the instances
+//!    are made.
+//! 5. What is left over goes with the relations on it. A point on which an entity of the user ends, which is the sharp
+//!    corner of a fillet or a chamfer, or which something else than a relation uses, becomes a point of the user where
+//!    it is, with a new name.
 //!
 //! A pattern whose step, centre or seed would follow from its own instances is refused: it would be placed by itself.
 
@@ -137,7 +140,7 @@ impl Images {
 
 /// What uses the points and entities of a sketch, gathered once.
 struct Uses {
-    /// The points something else than a relation needs.
+    /// The points something else than a relation needs, and the sharp corners of fillets and chamfers.
     ends: BTreeSet<SketchPointId>,
     on_points: BTreeMap<SketchPointId, Vec<ConstraintId>>,
     on_entities: BTreeMap<EntityId, Vec<ConstraintId>>,
@@ -161,6 +164,8 @@ impl Uses {
                 uses.copies.entry(copy.of).or_default().push(id);
             }
         }
+        // A sharp corner that was cut ends nothing any more, but what cut it is held by the relations on it.
+        uses.ends.extend(sketch.sharp_corners().into_keys());
         // A copy on another turn, a centre of a pattern and an original of another one end nothing, but need the point.
         uses.ends
             .extend(sketch.points().filter_map(|(_, p)| p.copy.map(|copy| copy.of)));
@@ -288,9 +293,14 @@ impl Sketch {
                 .iter()
                 .flat_map(|&seed| self.points_on_seed(seed))
                 .collect();
-            let made: BTreeSet<Steps> = pattern.made().collect();
-            points.retain(|(of, steps), image| {
-                let stays = cut_off.contains(of) && made.contains(steps);
+            let images = Images::of(self, id);
+            let of_cut_off: BTreeSet<SketchPointId> = pattern
+                .made()
+                .flat_map(|steps| cut_off.iter().map(move |&point| (point, steps)))
+                .filter_map(|(point, steps)| images.existing(self, point, steps).ok())
+                .collect();
+            points.retain(|_, image| {
+                let stays = of_cut_off.contains(image);
                 if stays {
                     kept.push(*image);
                 }
@@ -305,22 +315,17 @@ impl Sketch {
     }
 
     /// The points that lie on the curve of a seed by the structure of the sketch ([`Sketch::points_on`]): of an entity
-    /// of an instance also the images of those on the curve of its original.
+    /// of an instance also the images of those on the curve of its original, whatever point stands for one
+    /// ([`Images::existing`]).
     ///
     /// # Cost
     /// O(points + constraints) per pattern the seed comes through.
-    fn points_on_seed(&self, seed: EntityId) -> BTreeSet<SketchPointId> {
+    pub(super) fn points_on_seed(&self, seed: EntityId) -> BTreeSet<SketchPointId> {
         let mut points: BTreeSet<SketchPointId> = self.points_on(seed).collect();
         if let Some(instance) = self.entity(seed).instance {
-            let of_original = self.points_on_seed(instance.of);
-            let is_image = |i: InstanceOf<SketchPointId>| {
-                i.pattern == instance.pattern && i.steps == instance.steps && of_original.contains(&i.of)
-            };
-            points.extend(
-                self.points()
-                    .filter(|(_, p)| p.instance.is_some_and(is_image))
-                    .map(|(id, _)| id),
-            );
+            let images = Images::of(self, instance.pattern);
+            let of_original = self.points_on_seed(instance.of).into_iter();
+            points.extend(of_original.filter_map(|p| images.existing(self, p, instance.steps).ok()));
         }
         points
     }
@@ -453,18 +458,23 @@ impl Sketch {
     /// O(points + entities + constraints), and O(log) per object that goes.
     fn remove_left_over(&mut self, left: &BTreeSet<EntityId>, points: Vec<SketchPointId>) {
         let uses = Uses::of(self);
-        let mut gone: BTreeSet<ConstraintId> = BTreeSet::new();
         let mut stood_on: BTreeSet<SketchPointId> = BTreeSet::new();
         for &entity in left {
             stood_on.extend(self.entity(entity).geometry.points());
             for &copy in uses.copies.get(&entity).into_iter().flatten() {
                 self.delete_entity(copy);
             }
-            gone.extend(uses.on_entities.get(&entity).into_iter().flatten());
+            for &relation in uses.on_entities.get(&entity).into_iter().flatten() {
+                // One on two of these entities went with the first.
+                if self.has_constraint(relation) {
+                    self.delete_constraint(relation);
+                }
+            }
             self.remove_entity_only(entity);
         }
         // The entities that are left say what the points still end.
         let uses = if left.is_empty() { uses } else { Uses::of(self) };
+        let mut gone: BTreeSet<ConstraintId> = BTreeSet::new();
         let mut freed = Vec::new();
         for point in points {
             if uses.ends.contains(&point) {
@@ -491,10 +501,17 @@ impl Sketch {
         self.replace_point(free, point);
     }
 
-    /// The points of instances of `pattern` that `seeds` stand on, ascending.
+    /// The points of instances of `pattern` that `seeds` stand on, or that are the sharp corner of a fillet or a
+    /// chamfer at the end of one, ascending.
+    ///
+    /// # Cost
+    /// O(points of the seeds + constraints).
     fn ends_on_instances(&self, seeds: &[EntityId], pattern: PatternId) -> BTreeSet<SketchPointId> {
         let points = seeds.iter().flat_map(|&seed| self.entity(seed).geometry.points());
+        let corners = self.sharp_corners().into_iter();
+        let of_seeds = corners.filter(|(_, segments)| segments.iter().any(|segment| seeds.contains(segment)));
         points
+            .chain(of_seeds.map(|(corner, _)| corner))
             .filter(|&p| self.point(p).instance.is_some_and(|i| i.pattern == pattern))
             .collect()
     }
