@@ -15,7 +15,9 @@ use pm_topology::{BodyId, BodyKind, CheckScope, Direction, FaceId, FaceRef, Faci
 
 use crate::boolean_tests::{block, name_all, tube};
 use crate::prelude::*;
-use crate::skin_tests::{area, bent_back_at, fold_with_rim, round_on_a_tilted_floor, strip};
+use crate::skin_tests::{
+    area, bent_back_at, fold_into_a_round, fold_with_a_divided_ground, fold_with_rim, round_on_a_tilted_floor, strip,
+};
 use crate::tests::{circle, faces_only, sheet, slot};
 use crate::{SkinError, SkinFace, ThickenCell, ThickenError};
 
@@ -686,6 +688,38 @@ fn a_face_that_goes_on_beyond_its_neighbour_is_cut_in_the_plane_across_their_edg
         Vec3::new(9.0, 10.0, -1.0),
     ] {
         assert!(has_vertex(&world, solid, corner), "{corner:?}");
+    }
+}
+
+#[test]
+fn a_wall_goes_on_beyond_a_smooth_edge_in_the_plane_across_the_fold() {
+    // The ground goes on beyond the plane y = 10 across an edge in that plane, as one face more in its own plane or in a
+    // quarter of a cylinder of radius 3 downwards: the wall is the same as over an undivided ground, and beside the
+    // round a quarter of a ring from 2 to 3 behind, from 3 to 4 in front. The fold in front takes a bar of 1 × 1 × 10
+    // more, the one behind holds one twice.
+    for (front, behind) in [(0.0, 1.0), (1.0, 0.0), (1.0, 1.0)] {
+        let bars = 10.0 * (front - behind);
+        let mut world = World::new();
+        let fold = fold_with_a_divided_ground(&mut world, 10.0);
+        let solid = thickened(&mut world, fold, front, behind);
+        let expected = 200.0 * (front + behind) + bars;
+        let v = volume(&world, solid);
+        assert!(
+            (v - expected).abs() < 1e-6,
+            "{front}, {behind}: {v} instead of {expected}"
+        );
+        for at_start in [false, true] {
+            let mut world = World::new();
+            let fold = fold_into_a_round(&mut world, at_start);
+            let solid = thickened(&mut world, fold, front, behind);
+            let ring = PI / 4.0 * 10.0 * (front * (16.0 - 9.0) + behind * (9.0 - 4.0));
+            let expected = 180.0 * (front + behind) + bars + ring;
+            let v = volume(&world, solid);
+            assert!(
+                (v - expected).abs() < 1e-6,
+                "{at_start}, {front}, {behind}: {v} instead of {expected}"
+            );
+        }
     }
 }
 
