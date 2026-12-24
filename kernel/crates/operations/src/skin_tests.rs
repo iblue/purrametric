@@ -1,7 +1,7 @@
 //! Tests of the skin of faces: what becomes of faces that meet sharply to either side, of faces tangent along their
 //! edge, of a corner of three faces and of a rim between a curved face and a flat one, and the failures.
 
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, SQRT_2};
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
@@ -854,22 +854,36 @@ fn triangles_around(world: &mut World, apex: Vec3, base: [Vec3; 4]) -> BodyId {
 #[test]
 fn four_faces_whose_offsets_share_a_point_keep_their_vertex() {
     // A pyramid over a square with its corners 10 from the axis: its sides are the planes ±x ± y + z = 10, and their
-    // offsets by 1 the planes ±x ± y + z = 10 + √3, which share the point (0, 0, 10 + √3). The boundary of every side
-    // moves with its plane, up by 1 / √3, and the skin is the same pyramid from that apex down to there: larger by
-    // the factor (10 + 2 / √3) / 10 in every length.
+    // offsets by 1 the planes ±x ± y + z = 10 + √3, which share the point (0, 0, 10 + √3), the one point over the apex.
+    // At the foot every edge ends in the plane across it: the one down to (10, 0, 0) in x − z = 10, between the tip
+    // (10 + √3 / 2, 0, √3 / 2) on both planes and the images (10 + 1 / √3, ±1 / √3, 1 / √3) of the vertex. So a side,
+    // an equilateral triangle of the edge 10 √2, keeps its area 50 √3 and gets over each of its two edges a strip of
+    // the width 1 / √2, 10 √2 long at the triangle and √6 / 2 longer at the new edge, which runs up to the new apex.
     let mut world = World::new();
     let body = pyramid(&mut world, [(10.0, 0.0), (0.0, 10.0), (-10.0, 0.0), (0.0, -10.0)]);
-    let before = area(&world, body);
-    let skin = skin_of(&mut world, body, 1.0);
+    name_all(&mut world);
+    let faces = faces_of(&world, body);
+    let skins = world
+        .offset_faces(&faces, 1.0, |_| name(Token::Body, 9))
+        .expect("the planes meet in a point");
+    let skin = skins[0].body;
+    // At each of the four vertices of the boundary two more edges and two more points.
+    assert_eq!(counts(&world, skin), (4, 8 + 2 * 4, 5 + 2 * 4));
     let root = sqrt(3.0);
-    let grown = (10.0 + 2.0 / root) / 10.0;
     assert!(has_vertex(&world, skin, Vec3::new(0.0, 0.0, 10.0 + root)));
-    assert!(has_vertex(&world, skin, Vec3::new(10.0 * grown, 0.0, 1.0 / root)));
-    assert!(
-        near(area(&world, skin), before * grown * grown),
-        "{}",
-        area(&world, skin)
-    );
+    assert!(has_vertex(&world, skin, Vec3::new(10.0 + root / 2.0, 0.0, root / 2.0)));
+    for side in [1.0, -1.0] {
+        assert!(has_vertex(
+            &world,
+            skin,
+            Vec3::new(10.0 + 1.0 / root, side / root, 1.0 / root)
+        ));
+    }
+    let strip = (10.0 * SQRT_2 + sqrt(6.0) / 4.0) / SQRT_2;
+    let expected = 4.0 * (50.0 * root + 2.0 * strip);
+    assert!(near(area(&world, skin), expected), "{}", area(&world, skin));
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(skin)), vec![], "the full check");
 }
 
 #[test]
@@ -954,9 +968,10 @@ fn faces_whose_offsets_meet_in_no_point_split_a_vertex() {
         for point in expected {
             assert!(has_vertex(&world, skin.body, point), "{point:?}");
         }
-        // A ridge and the two points of the apex; at each of the four corners of the boundary a free edge between two
-        // points.
-        assert_eq!(counts(&world, skin.body), (4, 8 + 1 + 4, 2 + 2 * 4));
+        // A ridge and the two points of the apex. At each of the four corners of the boundary outwards two free edges
+        // in the plane across the edge that ends there, inwards one between two points.
+        let (free, points) = if distance > 0.0 { (2, 3) } else { (1, 2) };
+        assert_eq!(counts(&world, skin.body), (4, 8 + 1 + 4 * free, 2 + 4 * points));
         // The boundary of every face moves with its plane; the free edges lie along the edges between two faces.
         for &(old, new) in &skin.edges {
             let (old, new) = (world.edge(old), world.edge(new));
