@@ -8,6 +8,7 @@ import type {
   SketchConstraintView,
   SketchDerivationView,
   SketchEntityView,
+  SketchPatternView,
   SketchPointView,
   SketchView,
   TurnView,
@@ -361,9 +362,18 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
 }
 
 /**
+ * The entities that are the steps of a pattern: a construction line per direction, or the construction arc of its turn.
+ */
+export function stepsOf({ layout }: Revived<SketchPatternView>): readonly NameId[] {
+  const steps = layout.type === 'linear' ? [layout.first.step, layout.second?.step] : [layout.turn];
+  return steps.flatMap((step) => (step ? [step.entity] : []));
+}
+
+/**
  * The two lines or arcs that meet at a point with an end of each, in the order of the sketch, where nothing else is built
- * on the point; none if they are none or others. Two separate ends that lie on each other are one such point as well,
- * where the kernel pairs them (`cornerPartner`).
+ * on the point; none if they are none or others. Construction geometry on the point counts only where it is one of the
+ * two (the diagonals of a rectangle about its centre end at its corners), the step of a pattern never. Two separate ends
+ * that lie on each other are one such point as well, where the kernel pairs them (`cornerPartner`).
  *
  * # Cost
  * O(entities with their points).
@@ -371,7 +381,12 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
 export function cornerCurves(point: NameId, lookup: SketchLookup): readonly [NameId, NameId] | null {
   const partner = lookup.point(point)?.cornerPartner;
   const ends = partner === undefined ? [point] : [point, partner];
-  const on = lookup.sketch.entities.filter(({ geometry }) => entityPoints(geometry).some((own) => ends.includes(own)));
+  const steps = new Set(lookup.sketch.patterns.flatMap(stepsOf));
+  const all = lookup.sketch.entities.filter(
+    ({ name, geometry }) => !steps.has(name) && entityPoints(geometry).some((own) => ends.includes(own)),
+  );
+  const drawn = all.filter(({ construction }) => !construction);
+  const on = drawn.length === 2 ? drawn : all;
   const [first, second] = on;
   const meet = on.every(
     ({ geometry }) =>

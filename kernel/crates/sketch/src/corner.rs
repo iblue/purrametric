@@ -4,8 +4,10 @@
 //! **What a corner is.** Two editable segments, Lines or Arcs, end at one point and nothing else is built on it, in a
 //! planar or a spatial sketch. Two separate ends that lie on each other form one as well, if each ends one such segment
 //! and nothing else ([`Sketch::corner_partners`]): they become one point first. A derived segment, a branch, a tangent
-//! or reversing join and two segments that lie in no common plane form none. The step of a pattern that starts there is
-//! no segment, and a segment of an instance becomes one of the user first ([`Sketch::own_entity`]).
+//! or reversing join and two segments that lie in no common plane form none. Construction geometry on the point is no
+//! branch where two other entities are there: the diagonals of a rectangle about its centre end at its corners and stay
+//! at the sharp ones. The step of a pattern that starts there is no segment, and a segment of an instance becomes one
+//! of the user first ([`Sketch::own_entity`]).
 //!
 //! **Cutting back.** Each segment ends at its new place, which lies strictly inside it. The sharp corner stays as a
 //! point on both supporting curves, with everything the user hung on it. A shortened Arc keeps its centre. Its middle
@@ -79,15 +81,10 @@ impl Sketch {
     /// # Cost
     /// O(n log n) time and O(n) space for n point references in the sketch.
     pub fn corner_partners(&self) -> BTreeMap<SketchPointId, SketchPointId> {
-        let mut uses = BTreeMap::new();
+        let mut uses: BTreeMap<SketchPointId, Vec<EntityId>> = BTreeMap::new();
         for (id, entity) in self.entities().filter(|&(id, _)| !self.is_step(id)) {
-            let geometry = &entity.geometry;
-            let editable = !entity.is_taken() && entity.copy.is_none();
-            for point in geometry.points() {
-                let single = editable && ends_a_segment(geometry, point) && !self.is_held(point);
-                uses.entry(point)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(single.then_some(id));
+            for point in entity.geometry.points() {
+                uses.entry(point).or_default().push(id);
             }
         }
         let points: Vec<_> = uses.keys().copied().collect();
@@ -97,11 +94,19 @@ impl Sketch {
         for (id, k) in points.into_iter().zip(joined.node_of) {
             groups[k].push(id);
         }
+        let ends = |entity: EntityId, point: SketchPointId| {
+            let e = self.entity(entity);
+            !e.is_taken() && e.copy.is_none() && ends_a_segment(&e.geometry, point) && !self.is_held(point)
+        };
         let mut pairs = BTreeMap::new();
         for group in groups {
-            if let [a, b] = group[..]
-                && let (Some(first), Some(second)) = (uses[&a], uses[&b])
+            let [a, b] = group[..] else {
+                continue;
+            };
+            let there = uses[&a].iter().chain(&uses[&b]).copied().collect();
+            if let [first, second] = self.segments_among(there)[..]
                 && first != second
+                && ((ends(first, a) && ends(second, b)) || (ends(first, b) && ends(second, a)))
             {
                 pairs.insert(a, b);
                 pairs.insert(b, a);
@@ -120,11 +125,9 @@ impl Sketch {
     /// curve.
     ///
     /// # Cost
-    /// O(point references) for a shared point, O(n log n) in them to find the partner of a separate end.
+    /// O(n log n) in the point references, to find the partner of a separate end.
     pub(crate) fn corner_at(&mut self, point: SketchPointId) -> Result<Corner, SketchError> {
-        if self.segments_at(point).len() == 1
-            && let Some(&other) = self.corner_partners().get(&point)
-        {
+        if let Some(&other) = self.corner_partners().get(&point) {
             self.merge(point, other)?;
         }
         let [a, b] = self.corner_curves(point)?;
@@ -293,12 +296,20 @@ impl Sketch {
         self.set_geometry(entity, geometry);
     }
 
-    /// The entities on the point that can be segments of a corner there, ascending by ID: all but the steps of
-    /// patterns, which start at a corner of their seeds and shape nothing.
-    fn segments_at(&self, point: SketchPointId) -> Vec<EntityId> {
-        let mut entities = self.entities_on_point(point);
+    /// Those of the entities on a point that can be segments of a corner there, in their order: the two that are no
+    /// construction geometry where there are just two of them, else all. The steps of patterns are none: they start at a
+    /// corner of their seeds and shape nothing.
+    ///
+    /// # Cost
+    /// O(entities · steps).
+    fn segments_among(&self, mut entities: Vec<EntityId>) -> Vec<EntityId> {
         entities.retain(|&e| !self.is_step(e));
-        entities
+        let drawn: Vec<EntityId> = entities
+            .iter()
+            .copied()
+            .filter(|&e| !self.entity(e).construction)
+            .collect();
+        if drawn.len() == 2 { drawn } else { entities }
     }
 
     /// Refuses a corner where a seed of a pattern runs on into its own next instance.
@@ -317,9 +328,10 @@ impl Sketch {
         Ok(())
     }
 
-    /// The two segments that end at the point, ascending by ID. Any further use excludes a corner.
+    /// The two segments that end at the point, ascending by ID. Any further use but that of construction geometry
+    /// ([`Sketch::segments_among`]) excludes a corner.
     fn corner_curves(&self, point: SketchPointId) -> Result<[EntityId; 2], SketchError> {
-        let entities = self.segments_at(point);
+        let entities = self.segments_among(self.entities_on_point(point));
         let ends_there = |id| ends_a_segment(&self.entity(id).geometry, point);
         if let Some(&other) = entities.iter().find(|&&e| !ends_there(e)) {
             return Err(SketchError::WrongEntityKind(self.entity(other).name.clone()));
@@ -360,14 +372,17 @@ mod tests {
         assert_eq!(s.corner_partners(), BTreeMap::from([(a, b), (b, a)]));
         let (gap, ..) = apart(2.0 * LINEAR_RESOLUTION);
         assert!(gap.corner_partners().is_empty());
-        // A third line at one of the ends, or a third end on them.
+        // A third line at one of the ends, or a third end on them; construction geometry at one of the ends is none.
         let (branch, [end, _], _) = apart(0.0);
         for shared in [true, false] {
             let mut branch = branch.clone();
             let from = if shared { end } else { point(&mut branch, 1.0, 1.0) };
             let to = point(&mut branch, 7.0, -3.0);
-            line(&mut branch, from, to);
+            let third = line(&mut branch, from, to);
             assert!(branch.corner_partners().is_empty());
+            branch.set_construction(third, true);
+            let pairs = if shared { 2 } else { 0 };
+            assert_eq!(branch.corner_partners().len(), pairs, "shared: {shared}");
         }
     }
 

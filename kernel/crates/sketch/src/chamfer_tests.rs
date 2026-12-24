@@ -546,3 +546,48 @@ fn a_point_in_the_middle_of_an_arc_stays_when_its_end_is_rounded_and_its_opening
     assert!(after.constraint_id(&names[0]).is_ok());
     assert!(after.constraint_id(&names[1]).is_err());
 }
+
+#[test]
+fn the_diagonals_of_a_rectangle_about_its_centre_stay_at_its_sharp_corners() {
+    let (s, names) = build(&[
+        SketchEdit::AddPoint {
+            position: Vec3::new(4.0, 3.0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(14.0, 9.0, 0.0),
+        },
+        SketchEdit::AddShape {
+            shape: Shape::CenterRectangle {
+                center: created(0, 0),
+                corner: created(1, 0),
+            },
+            construction: false,
+        },
+    ]);
+    let sides: Vec<Name> = names[2]
+        .iter()
+        .filter(|name| s.entity_id(name).is_ok_and(|e| !s.entity(e).construction))
+        .cloned()
+        .collect();
+    assert_eq!(sides.len(), 4);
+    for way in 0..2 {
+        let mut now = s.clone();
+        for side in &sides {
+            let start = s.entity(entity_id(&s, side)).geometry.line().start;
+            let [round, straight] = cut_unmoved(&now, &s.point(start).name, side);
+            now = if way == 0 { round } else { straight };
+        }
+        assert_eq!(now.analysis().degrees_of_freedom, s.analysis().degrees_of_freedom);
+        assert_eq!(now.regions().expect("regions").len(), 1);
+        // The rectangle still lies about its centre.
+        let dragged = now
+            .drag(&names[1][0], Vec3::new(17.0, 11.0, 0.0))
+            .expect("the corner follows");
+        let ends = |side: &Name| {
+            let l = s.entity(entity_id(&s, side)).geometry.line();
+            [l.start, l.end].map(|p| position(&dragged, &s.point(p).name))
+        };
+        let middle = (ends(&sides[0])[0] + ends(&sides[2])[0]) * 0.5;
+        assert!(middle.coincides(position(&dragged, &names[0][0]), CONSTRAINT_RESOLUTION));
+    }
+}

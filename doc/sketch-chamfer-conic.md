@@ -42,7 +42,7 @@ A click on the corner of two lines cuts it by an equal distance, by two distance
 | 1 | two lines at a shared end, or at two ends on each other that nothing else uses | the chamfer; the two ends are merged first, as for the fillet |
 | 2 | in a 3D sketch | the same, in the plane of the two lines |
 | 3 | both lines construction geometry | the chamfer is as well |
-| 4 | an arc or another curve at the corner, a third entity, an end alone | refused, naming it |
+| 4 | an arc or another curve at the corner, a third entity, an end alone | refused, naming it; construction geometry beside two drawn lines is no third entity: it stays at the sharp corner, as the diagonals of a rectangle about its centre do |
 | 5 | a line of a derivation | refused (`Derived`) |
 | 6 | a line straight on or back | refused: no corner |
 | 7 | a distance not shorter than its line | refused, naming the line that would vanish |

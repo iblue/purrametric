@@ -24,7 +24,7 @@ import {
 } from '../../features/pattern-instances';
 import type { InstanceMark } from './painter';
 import { centerAt, centerUnder, imageSources, lineUnder, type PickedCenter } from './picks';
-import type { Seen, SketchLookup } from './sketch-model';
+import { type Seen, type SketchLookup, stepsOf } from './sketch-model';
 import type { ToolInput } from './tools';
 
 /** The two kinds of patterns, each with a tool of its own: along one or two directions, or about a point. */
@@ -373,14 +373,6 @@ export function instanceMarks(
     skipped: draft.skipped.some((other) => sameInstance(other, index)),
     pointed: pointed !== null && sameInstance(pointed, index),
   }));
-}
-
-/**
- * The entities that are the steps of a pattern: a construction line per direction, or the construction arc of its turn.
- */
-function stepsOf({ layout }: Revived<SketchPatternView>): readonly NameId[] {
-  const steps = layout.type === 'linear' ? [layout.first.step, layout.second?.step] : [layout.turn];
-  return steps.flatMap((step) => (step ? [step.entity] : []));
 }
 
 /**
