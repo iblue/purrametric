@@ -19,25 +19,36 @@
 //! the centre, from which the contact points have their distances. A march therefore follows the contact points
 //! themselves ([`Build::moving_points`]): the edge can run straight on while a contact point turns.
 //!
-//! **Where a curve on a support meets the contact curve.** A point of the support lies in the plane across the edge of
-//! one cross section near it, and there its distance from the edge against that of the contact point tells on which
-//! side of the contact curve it lies ([`beyond_contact`]). That distance changes no faster than the point moves, so a
-//! walk along the curve finds the first place without the contact curve as a curve ([`first_on_contact`]), also beyond
-//! the ends of the edge, where no fit reaches yet.
+//! **Where a curve on a support meets the contact curve.** A point X of the support lies in the plane across the edge of
+//! one cross section near it, and there its miss tells on which side of the contact curve it lies
+//! ([`beyond_contact`]), below zero on the side of the edge:
+//!
+//! | The contact point of the support | The miss of X |
+//! |---|---|
+//! | of a given length ℓ | \|X − E\| − ℓ, the distance negative where the support does not run |
+//! | beside the angle in the other one, Q | −(X − Q) · W, the distance of X from the line of the chord |
+//!
+//! Neither asks for the cross section: the second needs Q, which its own support alone determines
+//! ([`Build::given_contact`]). So a walk along the curve finds the first place where the miss is zero without the
+//! contact curve as a curve ([`first_on_contact`]), also beyond the ends of the edge, where no fit reaches yet. The
+//! contact point beside an angle runs off to infinity where the supports turn by no more than the angle, and there
+//! the miss stays as regular as anywhere: the walk passes such a place without a step more.
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
-use pm_geometry::{Blended, Curve, CurveEval, EdgeChord, SectionSolution, SupportSide, SurfaceEval, Symmetry, unroll};
+use pm_geometry::{
+    BlendSurface, Blended, Curve, CurveEval, EdgeChord, SectionSolution, SupportSide, SurfaceEval, Symmetry, unroll,
+};
 use pm_numerics::{
     ANGULAR_RESOLUTION, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, LINEAR_RESOLUTION, NEWTON_MAX_STEPS, Newton,
-    SolveError, Vec2, Vec3, atan2, classify, compare_exact, cos, sin, solve_small,
+    SolveError, Transform, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, cos, sin, solve_small,
 };
 use pm_trace::{Counter, Trace};
 
+use super::Build;
 use super::support::{Orientation, SupportPoint};
-use super::system::{FIRST_SCALE, SectionPlane};
-use super::{Build, solution_at};
+use super::system::{FIRST_SCALE, MovingPoint, Refused, SectionPlane, aim_of, marched, refusal, way_of};
 use crate::meeting::{Walked, first_place};
 
 /// The system of a chord measured from its edge at one x ([`Build::edge_chord_in`]).
@@ -53,31 +64,110 @@ struct ChordEvaluation {
     partial: [f64; 4],
 }
 
-/// The quarter turn of a chord about the tangent and the sine and cosine of its angle, over the length it starts at:
-/// the linear map from the way back to the edge to the normal W of the chord (see the module).
+impl ChordEvaluation {
+    /// Sets the equation `row` to `equation` on the contact point on `side`.
+    fn set(&mut self, row: usize, side: SupportSide, equation: OwnEquation) {
+        let column = 2 * side.index();
+        self.value[row] = equation.value;
+        self.jacobian[row][column..column + 2].copy_from_slice(&equation.by_place);
+        self.partial[row] = equation.by_u;
+    }
+}
+
+/// An equation on a contact point that reads its own support alone, at one point of it.
+#[derive(Clone, Copy)]
+struct OwnEquation {
+    value: f64,
+    /// The derivatives by the parameters of the support.
+    by_place: [f64; 2],
+    /// The derivative by u at a fixed point of the support.
+    by_u: f64,
+}
+
+impl OwnEquation {
+    /// (P − E) · T = 0: `own` lies in the plane across the edge.
+    fn across_the_edge(own: &SupportPoint, plane: &SectionPlane) -> OwnEquation {
+        let from_edge = own.point - plane.point;
+        OwnEquation {
+            value: from_edge.dot(plane.tangent),
+            by_place: [own.su, own.sv].map(|by| by.dot(plane.tangent)),
+            by_u: from_edge.dot(plane.tangent_rate) - plane.rate.dot(plane.tangent),
+        }
+    }
+
+    /// (|P − O|² − ℓ²) / 2ℓ = 0: `own` lies at the length ℓ, `length`, from the point O, `origin`, which moves with the
+    /// point of the edge.
+    fn at_length(own: &SupportPoint, plane: &SectionPlane, origin: Vec3, length: f64) -> OwnEquation {
+        let way = (own.point - origin) * (1.0 / length);
+        OwnEquation {
+            value: (way.dot(way) - 1.0) * length / 2.0,
+            by_place: [own.su, own.sv].map(|by| way.dot(by)),
+            by_u: -way.dot(plane.rate),
+        }
+    }
+}
+
+/// The turn of a chord about the tangent: the side of the contact point it starts at and the sine and the cosine of its
+/// angle, over the length it starts at. The linear maps from the way back to the edge to the normal W of the chord (see
+/// the module) and to its direction.
+#[derive(Clone, Copy)]
 struct ChordTurn {
     given: SupportSide,
-    along: f64,
-    across: f64,
+    sin: f64,
+    cos: f64,
 }
 
 impl ChordTurn {
     fn new(given: SupportSide, length: f64, angle: f64) -> ChordTurn {
         ChordTurn {
             given,
-            along: sin(angle) / length,
-            across: cos(angle) / length,
+            sin: sin(angle) / length,
+            cos: cos(angle) / length,
         }
     }
 
-    /// The image of `v` with the tangent `tangent`.
+    /// The normal of the chord, towards the edge, with `v` the way back to the edge and `tangent` its tangent.
     fn normal(&self, v: Vec3, tangent: Vec3) -> Vec3 {
-        v * self.along - self.given.quarter_turn(v, tangent) * self.across
+        v * self.sin - self.given.quarter_turn(v, tangent) * self.cos
     }
 
-    /// The change of the image of `v` where the tangent alone changes, by `tangent_rate`.
+    /// The change of the normal where the tangent alone changes, by `tangent_rate`.
     fn by_tangent(&self, v: Vec3, tangent_rate: Vec3) -> Vec3 {
-        self.given.quarter_turn(v, tangent_rate) * -self.across
+        self.given.quarter_turn(v, tangent_rate) * -self.cos
+    }
+
+    /// The direction of the chord from the contact point it starts at to the other one, `v` and `tangent` as for
+    /// [`Self::normal`].
+    fn direction(&self, v: Vec3, tangent: Vec3) -> Vec3 {
+        v * self.cos + self.given.quarter_turn(v, tangent) * self.sin
+    }
+}
+
+/// The contact point of a given length at one place of the edge, which its own support alone determines (see the
+/// module).
+///
+/// Invariant: `point` is the point of the support at `place`; it lies in the plane across the edge at `u`, at its length
+/// from the point of the edge there, where the support leads away from the edge. `place_rate` and `rate` are the
+/// derivatives of both by u. Established by [`Build::given_contact`].
+#[derive(Clone, Copy)]
+struct GivenContact {
+    u: f64,
+    /// The point of the edge and its derivative by u.
+    edge: MovingPoint,
+    place: Vec2,
+    place_rate: Vec2,
+    point: Vec3,
+    rate: Vec3,
+}
+
+impl GivenContact {
+    /// The way of the point over the step to `next`, as a march reads it ([`way_of`]).
+    fn way_to(&self, next: &GivenContact) -> [[f64; 3]; 1] {
+        [way_of(
+            (self.point, self.rate),
+            (next.point, next.rate),
+            next.u - self.u,
+        )]
     }
 }
 
@@ -112,27 +202,11 @@ impl Build<'_> {
         };
         for side in [SupportSide::Left, SupportSide::Right] {
             let k = side.index();
-            let (own, columns) = (&points[k], [2 * k, 2 * k + 1]);
-            let from_edge = own.point - plane.point;
-            at.value[2 * k] = from_edge.dot(tangent);
-            at.partial[2 * k] = from_edge.dot(tangent_rate) - plane.rate.dot(tangent);
-            for (column, by) in columns.into_iter().zip([own.su, own.sv]) {
-                at.jacobian[2 * k][column] = by.dot(tangent);
-            }
+            let own = &points[k];
+            at.set(2 * k, side, OwnEquation::across_the_edge(own, plane));
             let row = 2 * k + 1;
-            let length = match chord {
-                EdgeChord::Lengths(lengths) => Some(lengths[k]),
-                EdgeChord::LengthAngle {
-                    side: given, length, ..
-                } => (given == side).then_some(length),
-            };
-            if let Some(length) = length {
-                let way = (own.point - origins[k]) * (1.0 / length);
-                at.value[row] = (way.dot(way) - 1.0) * length / 2.0;
-                at.partial[row] = -way.dot(plane.rate);
-                for (column, by) in columns.into_iter().zip([own.su, own.sv]) {
-                    at.jacobian[row][column] = way.dot(by);
-                }
+            if let Some(length) = chord.given_length(side) {
+                at.set(row, side, OwnEquation::at_length(own, plane, origins[k], length));
             } else if let EdgeChord::LengthAngle {
                 side: given,
                 length,
@@ -146,7 +220,7 @@ impl Build<'_> {
                 at.value[row] = between.dot(normal);
                 at.partial[row] =
                     between.dot(turn.normal(plane.rate, tangent) + turn.by_tangent(to_edge, tangent_rate));
-                for (column, by) in columns.into_iter().zip([own.su, own.sv]) {
+                for (column, by) in [2 * k, 2 * k + 1].into_iter().zip([own.su, own.sv]) {
                     at.jacobian[row][column] = by.dot(normal);
                 }
                 // The other contact point moves the start of the chord and with it the way back to the edge.
@@ -183,11 +257,22 @@ impl Build<'_> {
             |at| (at.value, at.jacobian),
             |at| Self::conditioned_target(&at.jacobian, &at.points[0], &at.points[1]),
         )?;
-        if ![SupportSide::Left, SupportSide::Right]
-            .into_iter()
-            .all(|side| self.leads_from_edge(side, &plane, &at.points, chord))
-        {
-            return Err(SolveError::NotConverged);
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let [own, other] = [side, side.other()].map(|side| &at.points[side.index()]);
+            // Beside an angle from the side of the edge onto the chord.
+            let outward = match chord {
+                EdgeChord::LengthAngle {
+                    side: given,
+                    length,
+                    angle,
+                } if given != side => {
+                    -ChordTurn::new(given, length, angle).normal(plane.point - other.point, plane.tangent)
+                }
+                EdgeChord::Lengths(_) | EdgeChord::LengthAngle { .. } => own.point - plane.point,
+            };
+            if !self.leads(side, own, plane.tangent, outward) {
+                return Err(SolveError::NotConverged);
+            }
         }
         let rate = solve_small(at.jacobian, at.partial.map(|p| -p)).ok_or(SolveError::Singular)?;
         let [a, b] = at.points;
@@ -205,9 +290,9 @@ impl Build<'_> {
         })
     }
 
-    /// Whether the support `side` leads from the edge at its contact point, one of the solutions `points` in `plane`:
-    /// at a given length away from the edge, so that a point farther along the support lies farther from the edge;
-    /// beside an angle from the side of the edge onto the chord.
+    /// Whether the support `side` leads outward at its contact point `own`, in the plane across the edge with the tangent
+    /// `tangent`: at a given length `outward` is the way from the edge, so that a point farther along the support lies
+    /// farther from the edge; beside an angle it points from the side of the edge onto the chord.
     ///
     /// The equation of a contact point has a second solution, at which the support leads the other way: at a length the
     /// point behind the edge, where the support does not run, or the one after the support has turned back towards the
@@ -216,61 +301,51 @@ impl Build<'_> {
     ///
     /// # Cost
     /// O(1).
-    fn leads_from_edge(
-        &self,
-        side: SupportSide,
-        plane: &SectionPlane,
-        points: &[SupportPoint; 2],
-        chord: EdgeChord,
-    ) -> bool {
-        let (own, other) = (&points[side.index()], &points[side.other().index()]);
+    fn leads(&self, side: SupportSide, own: &SupportPoint, tangent: Vec3, outward: Vec3) -> bool {
         // The direction in which the support runs from the edge, in the plane across it.
-        let runs = side.quarter_turn(own.normal * self.sigma(side.index()), plane.tangent);
-        let outward = match chord {
-            EdgeChord::LengthAngle {
-                side: given,
-                length,
-                angle,
-            } if given != side => {
-                -ChordTurn::new(given, length, angle).normal(plane.point - other.point, plane.tangent)
-            }
-            EdgeChord::Lengths(_) | EdgeChord::LengthAngle { .. } => own.point - plane.point,
-        };
+        let runs = side.quarter_turn(own.normal * self.sigma(side.index()), tangent);
         let (Some(runs), Some(outward)) = (runs.normalized(), outward.normalized()) else {
             return false;
         };
         classify(runs.dot(outward), ANGULAR_RESOLUTION) == Comparison::Greater
     }
 
-    /// The start of the solve at u from the solution `from` of a chord measured from its edge: each contact point is
-    /// carried along with the edge, its way from the point of the edge changed by the rate of that way over the step,
-    /// and from there onto the tangent plane of its support at `predicted`, the parameters the rates of `from` give.
-    ///
-    /// The point of the edge at u is known, so that only the way from it is predicted, and that is off by a small part
-    /// of itself where the edge turns by a small angle. The parameters alone are off by a part of the whole path of the
-    /// contact point, which along a bent edge exceeds a small length: from there Newton goes to the point at the same
-    /// length behind the edge ([`Self::leads_from_edge`]).
-    ///
-    /// A side keeps `predicted` where its support has no normal there.
+    /// The start of the solve at u from the solution `from` of a chord measured from its edge: each contact point carried
+    /// along with the edge ([`Self::carried`]), with `predicted` the parameters the rates of `from` give.
     ///
     /// # Cost
     /// A point of the edge and the first derivatives of both supports.
     pub(super) fn carried_with_the_edge(&self, from: &SectionSolution, u: f64, predicted: [f64; 4]) -> [f64; 4] {
         let edge = self.course().eval(u);
-        // Beyond the end of its data a support has no point.
-        let mut start = Self::held(predicted, self.bounds(&predicted));
-        for side in 0..2 {
+        let [left, right] = [0, 1].map(|side| {
             let way = from.contacts[side] - from.ball;
             let rate = from.contact_rates[side] - from.ball_rate;
-            let carried = edge + way + rate * (u - from.u);
-            let surface = self.definition.support_at(side).surface();
-            let at = surface.derivatives(start[2 * side], start[2 * side + 1], 1);
-            if let Some(step) = at.tangent_step_to(carried) {
-                start[2 * side] += step.x;
-                start[2 * side + 1] += step.y;
-            }
-        }
-        start
+            let predicted = Vec2::new(predicted[2 * side], predicted[2 * side + 1]);
+            self.carried(side, edge + way + rate * (u - from.u), predicted)
+        });
+        [left.x, left.y, right.x, right.y]
+    }
+
+    /// The parameters on the support `side` from which the solve of a contact point starts, `carried` the point its
+    /// neighbour gives once it has moved along with the edge, its way from the point of the edge changed by the rate of
+    /// that way over the step: from there onto the tangent plane of the support at `predicted`, the parameters its rates
+    /// give.
+    ///
+    /// The point of the edge at the new place is known, so that only the way from it is predicted, and that is off by a
+    /// small part of itself where the edge turns by a small angle. The parameters alone are off by a part of the whole
+    /// path of the contact point, which along a bent edge exceeds a small length: from there Newton goes to the point at
+    /// the same length behind the edge ([`Self::leads`]).
+    ///
+    /// `predicted` itself where the support has no normal there.
+    ///
+    /// # Cost
+    /// The first derivatives of the support.
+    fn carried(&self, side: usize, carried: Vec3, predicted: Vec2) -> Vec2 {
+        // Beyond the end of its data a support has no point.
+        let [x, y] = Self::held([predicted.x, predicted.y], self.bounds_on(side, predicted));
+        let at = self.definition.support_at(side).surface().derivatives(x, y, 1);
+        at.tangent_step_to(carried)
+            .map_or(Vec2::new(x, y), |step| Vec2::new(x, y) + step)
     }
 
     /// The cross section at `at` of the chord `chord` by continuation in its size: from a chord a thousandth of the
@@ -372,6 +447,88 @@ impl Build<'_> {
 }
 
 impl Build<'_> {
+    /// The contact point on the support `side` at the length `length` from the edge at u, solved from the parameters
+    /// `start` by the two equations of the module that read this support alone; its parameters on the sheet of the
+    /// start.
+    ///
+    /// # Errors
+    /// Those of Newton, also where the support does not reach the length; [`SolveError::Singular`] at a pole of the
+    /// support and where it turns back towards the edge; [`SolveError::NotConverged`] where the solution is the other
+    /// one of its equations ([`Self::leads`]).
+    ///
+    /// # Cost
+    /// A Newton solve of two unknowns.
+    fn given_contact(
+        &self,
+        (side, length): (SupportSide, f64),
+        u: f64,
+        start: Vec2,
+    ) -> Result<GivenContact, SolveError> {
+        let plane = self.section_plane(u);
+        let orientation = Orientation::default();
+        let k = side.index();
+        let at = |place: Vec2| {
+            let own = self.support_point_in(k, place.x, place.y, &orientation)?;
+            let equations = [
+                OwnEquation::across_the_edge(&own, &plane),
+                OwnEquation::at_length(&own, &plane, plane.point, length),
+            ];
+            Some((own, equations))
+        };
+        let ([x, y], [near_x, near_y]) = self.newton(
+            [start.x, start.y],
+            self.bounds_on(k, start),
+            |x: &[f64; 2]| {
+                let (_, equations) = at(Vec2::new(x[0], x[1]))?;
+                Some((equations.map(|e| e.value), equations.map(|e| e.by_place)))
+            },
+            CORRECTOR_TARGET,
+        )?;
+        let place = self.support_unrolled(k, Vec2::new(x, y), Vec2::new(near_x, near_y));
+        let (own, equations) = at(place).ok_or(SolveError::Singular)?;
+        if !self.leads(side, &own, plane.tangent, own.point - plane.point) {
+            return Err(SolveError::NotConverged);
+        }
+        let rate =
+            solve_small(equations.map(|e| e.by_place), equations.map(|e| -e.by_u)).ok_or(SolveError::Singular)?;
+        Ok(GivenContact {
+            u,
+            edge: (plane.point, plane.rate),
+            place,
+            place_rate: Vec2::new(rate[0], rate[1]),
+            point: own.point,
+            rate: own.su * rate[0] + own.sv * rate[1],
+        })
+    }
+
+    /// The contact point of [`Self::given_contact`] at u, marched from the known one `from` ([`marched`]): each step
+    /// starts its solve from the contact point before, carried along with the edge ([`Self::carried`]).
+    ///
+    /// # Errors
+    /// That of the march.
+    ///
+    /// # Cost
+    /// A solve of two unknowns per step of the march, one where the contact point hardly turns on the way.
+    fn given_contact_from(
+        &self,
+        given: (SupportSide, f64),
+        from: &GivenContact,
+        u: f64,
+    ) -> Result<GivenContact, SolveError> {
+        let step = |from: &GivenContact, u: f64| {
+            let (du, (edge, edge_rate)) = (u - from.u, from.edge);
+            let way = from.point - edge + (from.rate - edge_rate) * du;
+            let start = self.carried(
+                given.0.index(),
+                self.course().eval(u) + way,
+                from.place + from.place_rate * du,
+            );
+            let next = self.given_contact(given, u, start).map_err(Refused::Failed)?;
+            refusal(from.way_to(&next)).map_or(Ok(next), Err)
+        };
+        marched(*from, u, |at| at.u, step, |at, next| aim_of(at.way_to(next)), |_| ()).map_err(|stopped| stopped.error)
+    }
+
     /// The place u of the edge whose plane across it holds `p`, by Newton from `near`: the root of (p − E) · T.
     ///
     /// # Errors
@@ -414,73 +571,182 @@ pub struct ContactCrossing {
     pub edge_point: Vec3,
 }
 
-/// A point of a support against the cross section of a chamfer measured from its edge in whose plane it lies.
-struct Across {
-    /// The place of the cross section along the edge.
+/// Where a walk on a support stands along the edge ([`ContactGauge`]).
+#[derive(Clone, Copy)]
+struct GaugePlace {
+    /// The place of the edge whose plane across it holds the point of the walk.
     u: f64,
-    /// The plane of the cross section.
+    /// The contact point of the given length from which the next one is marched; empty where the symmetry of a folded
+    /// blend carries it.
+    known: Option<GivenContact>,
+}
+
+/// What measures how far a point of a support lies beyond its contact curve with a chamfer measured from its edge, by
+/// the miss of the module.
+///
+/// # Cost
+/// A borrow of the blend and the transform into the space of its definition.
+struct ContactGauge<'a> {
+    blend: &'a Blended,
+    /// The side and the length of the contact point the miss is read from: that of the support itself, or beside an
+    /// angle the one the chord starts at.
+    given: (SupportSide, f64),
+    /// The chord from there; empty where the length of the support itself is given.
+    turn: Option<ChordTurn>,
+    /// What solves the contact points of a blend that does not fold, with its surface and the motion into the space of
+    /// its definition.
+    solver: Option<(Build<'a>, &'a BlendSurface, Transform)>,
+}
+
+impl<'a> ContactGauge<'a> {
+    /// The gauge of the support `side` of `blend`.
+    ///
+    /// # Preconditions
+    /// The section of `blend` is measured from its edge.
+    ///
+    /// # Cost
+    /// That of [`Build::of_surface`].
+    fn of(blend: &'a Blended, side: SupportSide) -> ContactGauge<'a> {
+        let chord = blend
+            .edge_chord()
+            .expect("the contact curve is sought of a chamfer measured from its edge");
+        let (given, turn) = match chord {
+            EdgeChord::LengthAngle {
+                side: given,
+                length,
+                angle,
+            } if given != side => ((given, length), Some(ChordTurn::new(given, length, angle))),
+            EdgeChord::LengthAngle { length, .. } => ((side, length), None),
+            EdgeChord::Lengths(lengths) => ((side, lengths[side.index()]), None),
+        };
+        let solver = blend
+            .procedural()
+            .map(|surface| (Build::of_surface(surface), surface, surface.placement().inverse()));
+        ContactGauge {
+            blend,
+            given,
+            turn,
+            solver,
+        }
+    }
+
+    /// The place of a walk that starts near the place `near` of the edge: the contact point of the given length there,
+    /// or at the end of the data of the blend before it.
+    ///
+    /// # Errors
+    /// Those of [`Build::given_contact`].
+    ///
+    /// # Cost
+    /// An evaluation of the fit and a solve on one support; none folded.
+    fn start(&self, near: f64) -> Result<GaugePlace, SolveError> {
+        let known = match &self.solver {
+            None => None,
+            Some((build, surface, _)) => {
+                let (lo, hi) = surface.data_range();
+                let at = if surface.is_closed() {
+                    near
+                } else {
+                    clamp_exact(
+                        near,
+                        lo,
+                        hi,
+                        "the place a walk starts near, held to the data, whose ends are the bounds",
+                    )
+                };
+                let fitted = surface.fitted_point(at);
+                let place = match self.given.0 {
+                    SupportSide::Left => fitted.left,
+                    SupportSide::Right => fitted.right,
+                };
+                Some(build.given_contact(self.given, at, place)?)
+            }
+        };
+        Ok(GaugePlace { u: near, known })
+    }
+
+    /// The point `point` of the support, which a curve passes with `velocity`, against the contact curve in the cross
+    /// section near `place`, which moves there.
+    ///
+    /// # Errors
+    /// Those of the search for the place along the edge ([`Build::place_across`]) and of the march of the contact point
+    /// ([`Build::given_contact_from`]).
+    ///
+    /// # Cost
+    /// O(1) folded; otherwise both of these.
+    fn measured(&self, (point, velocity): (Vec3, Vec3), place: &mut GaugePlace) -> Result<Measured, SolveError> {
+        let (u, plane, contact, position) = match (&self.solver, self.blend.symmetry) {
+            (Some((build, surface, inwards)), _) => {
+                let known = place
+                    .known
+                    .as_ref()
+                    .expect("a walk starts at a contact point where a solver finds them");
+                let u = build.place_across(inwards.apply_point(point), place.u)?;
+                let next = build.given_contact_from(self.given, known, u)?;
+                place.known = Some(next);
+                let plane = build.section_plane(u);
+                (
+                    u,
+                    plane,
+                    (next.point, next.rate),
+                    surface.placement().apply_point(plane.point),
+                )
+            }
+            (None, Some(symmetry)) => {
+                let shifted = self.blend.t_ref + symmetry.shift(self.blend.reference_centre(), point);
+                let u = match symmetry {
+                    Symmetry::Translation(_) => shifted,
+                    Symmetry::Rotation(_) => unroll(shifted, place.u, TAU),
+                };
+                let on_edge = self.blend.folded_centre_at(u);
+                let contact = self.blend.folded_contact_at(self.given.0, u);
+                let rate = symmetry.velocity_at(on_edge);
+                let tangent = rate.normalized().ok_or(SolveError::Singular)?;
+                let plane = SectionPlane {
+                    point: on_edge,
+                    rate,
+                    tangent,
+                    tangent_rate: symmetry.velocity_at(on_edge + tangent) - rate,
+                };
+                (u, plane, (contact, symmetry.velocity_at(contact)), on_edge)
+            }
+            (None, None) => unreachable!("a blend folds by a symmetry or has a surface of its own to solve"),
+        };
+        place.u = u;
+        let (point, velocity) = match &self.solver {
+            Some((_, _, inwards)) => (inwards.apply_point(point), inwards.apply_vector(velocity)),
+            None => (point, velocity),
+        };
+        Ok(Measured {
+            plane,
+            way: point - plane.point,
+            velocity,
+            contact: contact.0 - plane.point,
+            contact_rate: contact.1,
+            turn: self.turn,
+            edge_point: position,
+        })
+    }
+}
+
+/// A point of a support in the plane across the edge that holds it, against the contact curve there
+/// ([`ContactGauge::measured`]).
+struct Measured {
     plane: SectionPlane,
     /// From the point of the edge to the point.
     way: Vec3,
-    /// From the point of the edge to the contact point of the side.
+    /// The velocity of the point along the curve that passes it.
+    velocity: Vec3,
+    /// From the point of the edge to the contact point of the given length.
     contact: Vec3,
-    /// The derivative of `contact` by u.
+    /// The derivative of that contact point by u.
     contact_rate: Vec3,
+    /// The chord that starts there; empty where it is the contact point of the support itself.
+    turn: Option<ChordTurn>,
+    /// The point of the edge, in the world.
+    edge_point: Vec3,
 }
 
-impl Across {
-    /// The point `p` near the place `near` of the edge against the contact point of `blend` with the support `side`.
-    ///
-    /// # Errors
-    /// As for [`beyond_contact`].
-    ///
-    /// # Cost
-    /// As for [`beyond_contact`].
-    fn of(blend: &Blended, side: SupportSide, p: Vec3, near: f64) -> Result<Across, SolveError> {
-        if let Some(surface) = blend.procedural() {
-            let build = Build::of_surface(surface);
-            let placement = surface.placement();
-            let u = build.place_across(placement.inverse().apply_point(p), near)?;
-            let s = solution_at(surface, &build, u).map_err(|_| SolveError::Unheld)?;
-            let k = side.index();
-            let plane = build.section_plane(u);
-            let plane = SectionPlane {
-                point: placement.apply_point(plane.point),
-                rate: placement.apply_vector(plane.rate),
-                tangent: placement.apply_direction(plane.tangent),
-                tangent_rate: placement.apply_vector(plane.tangent_rate),
-            };
-            return Ok(Across {
-                u,
-                plane,
-                way: p - plane.point,
-                contact: placement.apply_vector(s.contacts[k] - s.ball),
-                contact_rate: placement.apply_vector(s.contact_rates[k] - s.ball_rate),
-            });
-        }
-        let symmetry = blend.symmetry.ok_or(SolveError::Unheld)?;
-        let shifted = blend.t_ref + symmetry.shift(blend.reference_centre(), p);
-        let u = match symmetry {
-            Symmetry::Translation(_) => shifted,
-            Symmetry::Rotation(_) => unroll(shifted, near, TAU),
-        };
-        let (point, at) = (blend.folded_centre_at(u), blend.folded_contact_at(side, u));
-        let rate = symmetry.velocity_at(point);
-        let tangent = rate.normalized().ok_or(SolveError::Singular)?;
-        Ok(Across {
-            u,
-            plane: SectionPlane {
-                point,
-                rate,
-                tangent,
-                tangent_rate: symmetry.velocity_at(point + tangent) - rate,
-            },
-            way: p - point,
-            contact: at - point,
-            contact_rate: symmetry.velocity_at(at) - rate,
-        })
-    }
-
+impl Measured {
     /// Whether the point lies on the side of the edge on which the support runs, as a factor: 1 there, −1 on the other
     /// side. Within the linear resolution, at the edge itself or straight above it, 1.
     fn side(&self) -> f64 {
@@ -491,25 +757,40 @@ impl Across {
         }
     }
 
-    /// How far the point lies beyond the contact point ([`beyond_contact`]).
+    /// The miss of the point (see the module).
     fn miss(&self) -> f64 {
-        self.side() * self.way.length() - self.contact.length()
+        match &self.turn {
+            None => self.side() * self.way.length() - self.contact.length(),
+            Some(turn) => (self.contact - self.way).dot(turn.normal(-self.contact, self.plane.tangent)),
+        }
     }
 
-    /// The place of a walk along a curve that passes the point with the velocity `velocity` at its parameter `t`: with
-    /// w the unit vector of the way from the edge, signed by its side, the miss changes by velocity · w − ℓ′ · u′, ℓ′
-    /// the change of the length of the contact point by u and u′ = velocity · T / (E′ · T − way · T′) that of the place
-    /// along the edge.
+    /// Whether a point without a miss is a contact point: beside an angle it lies ahead on the chord by more than the
+    /// linear resolution. Where the supports turn by less than the angle, the line of the chord meets the support
+    /// behind the contact point it starts at.
+    fn is_ahead(&self) -> bool {
+        self.turn.is_none_or(|turn| {
+            let direction = turn.direction(-self.contact, self.plane.tangent);
+            classify((self.way - self.contact).dot(direction), LINEAR_RESOLUTION) == Comparison::Greater
+        })
+    }
+
+    /// The point as the place of a walk at the parameter `t` of its curve, with `foot` where the walk stands along the
+    /// edge.
+    ///
+    /// The place along the edge moves at u′ = v · T / (E′ · T − (X − E) · T′) while the point X moves at v. At a given
+    /// length the miss changes by the part of v along the way from the edge alone, since that length stays. Beside an
+    /// angle the line of the chord moves with u as well: −(X − Q) · W changes by −v · W + (Q′ · W − (X − Q) · W′) · u′.
     ///
     /// # Errors
     /// [`SolveError::Singular`] where the planes across the edge meet in front of the point, so that it has no place of
     /// its own along the edge.
-    fn walked(&self, t: f64, velocity: Vec3) -> Result<Walked<f64>, SolveError> {
+    fn walked(&self, t: f64, foot: GaugePlace) -> Result<Walked<GaugePlace>, SolveError> {
         let SectionPlane {
-            point,
             rate,
             tangent,
             tangent_rate,
+            ..
         } = self.plane;
         let advance = rate.dot(tangent) - self.way.dot(tangent_rate);
         let ahead = compare_exact(
@@ -521,34 +802,59 @@ impl Across {
         if !ahead {
             return Err(SolveError::Singular);
         }
-        let along_edge = velocity.dot(tangent) / advance;
-        // At the edge the way has no direction: the point leaves it by the part of its velocity across the edge.
-        let direction = match classify(self.way.length(), LINEAR_RESOLUTION) {
+        let along_edge = self.velocity.dot(tangent) / advance;
+        let (rate, speed) = match &self.turn {
+            None => (self.velocity.dot(self.outward()), self.velocity.length()),
+            Some(turn) => {
+                let back = -self.contact;
+                let normal = turn.normal(back, tangent);
+                let normal_rate = turn.normal(rate - self.contact_rate, tangent) + turn.by_tangent(back, tangent_rate);
+                let by_edge = [
+                    self.contact_rate.dot(normal) * along_edge,
+                    (self.contact - self.way).dot(normal_rate) * along_edge,
+                ];
+                (
+                    by_edge[0] + by_edge[1] - self.velocity.dot(normal),
+                    self.velocity.length() + by_edge[0].abs() + by_edge[1].abs(),
+                )
+            }
+        };
+        Ok(Walked {
+            t,
+            miss: self.miss(),
+            rate,
+            speed,
+            position: self.edge_point,
+            foot,
+        })
+    }
+
+    /// The direction in which the distance of the point from the edge grows, signed by its side. At the edge the way has
+    /// none: the point leaves it by the part of its velocity across the edge.
+    fn outward(&self) -> Vec3 {
+        match classify(self.way.length(), LINEAR_RESOLUTION) {
             Comparison::Greater => self.way * (self.side() / self.way.length()),
             Comparison::Less | Comparison::Within => {
-                let across = velocity.perpendicular_to(tangent).normalized().unwrap_or(Vec3::ZERO);
+                let across = self
+                    .velocity
+                    .perpendicular_to(self.plane.tangent)
+                    .normalized()
+                    .unwrap_or(Vec3::ZERO);
                 match classify(across.dot(self.contact), LINEAR_RESOLUTION) {
                     Comparison::Less => -across,
                     Comparison::Within | Comparison::Greater => across,
                 }
             }
-        };
-        let length_rate = self.contact.dot(self.contact_rate) / self.contact.length() * along_edge;
-        Ok(Walked {
-            t,
-            miss: self.miss(),
-            rate: velocity.dot(direction) - length_rate,
-            speed: velocity.length() + length_rate.abs(),
-            position: point,
-            foot: self.u,
-        })
+        }
     }
 }
 
 /// The body of [`GeometricAlgorithmsBlended::beyond_contact`](crate::GeometricAlgorithmsBlended::beyond_contact), which
 /// documents it.
 pub(super) fn beyond_contact(blend: &Blended, side: SupportSide, p: Vec3, near: f64) -> Result<f64, SolveError> {
-    Ok(Across::of(blend, side, p, near)?.miss())
+    let gauge = ContactGauge::of(blend, side);
+    let mut place = gauge.start(near)?;
+    Ok(gauge.measured((p, Vec3::ZERO), &mut place)?.miss())
 }
 
 /// The body of [`GeometricAlgorithmsBlended::first_on_contact`](crate::GeometricAlgorithmsBlended::first_on_contact),
@@ -561,15 +867,24 @@ pub(super) fn first_on_contact(
     near: f64,
     tol: f64,
 ) -> Result<Option<ContactCrossing>, SolveError> {
-    let at = |t: f64, u: &mut f64| -> Result<Walked<f64>, SolveError> {
+    let gauge = ContactGauge::of(blend, side);
+    let measured = |t: f64, place: &mut GaugePlace| {
         let on = curve.derivatives(t, 1);
-        let across = Across::of(blend, side, on.at(0), *u)?;
-        *u = across.u;
-        across.walked(t, on.at(1))
+        gauge.measured((on.at(0), on.at(1)), place)
     };
-    Ok(first_place(&at, range, near, tol)?.map(|found| ContactCrossing {
+    let at = |t: f64, place: &mut GaugePlace| {
+        let here = measured(t, place)?;
+        here.walked(t, *place)
+    };
+    let Some(mut found) = first_place(&at, range, gauge.start(near)?, tol)? else {
+        return Ok(None);
+    };
+    if !measured(found.t, &mut found.foot)?.is_ahead() {
+        return Err(SolveError::Unheld);
+    }
+    Ok(Some(ContactCrossing {
         t: found.t,
-        u: found.foot,
+        u: found.foot.u,
         edge_point: found.position,
     }))
 }

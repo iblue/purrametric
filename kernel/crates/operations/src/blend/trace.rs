@@ -79,11 +79,11 @@ use pm_geometry::{
     SurfaceEval, Symmetry, Touch, circle_across, covers_period, periods_between, representative_from, rest_of_period,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
-    Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters,
-    compare_with_tolerance, equal_exact, exceeds_local_tolerance, floored_tolerance, is_sliver, larger_exact,
-    larger_tolerance, largest_exact, parameter_step, part_bound, part_bounds, same_parameter, second_order_reach,
-    smaller_exact, smallest_exact, touch_zone,
+    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_CUT_SINE,
+    MIN_FEATURE_FACTOR, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, equal_exact, exceeds_local_tolerance, floored_tolerance, is_sliver,
+    larger_exact, larger_tolerance, largest_exact, parameter_step, part_bound, part_bounds, same_parameter,
+    second_order_reach, smaller_exact, smallest_exact, touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -3071,13 +3071,6 @@ fn uncapped_failure(failure: BlendError, edge: EdgeId, range: (f64, f64), k: usi
     }
 }
 
-/// The smallest sine of the angle at which the edge of a support at the end of a chain (or its continuation) may meet
-/// the contact curve beyond the end, below which that edge caps nothing there ([`CapReach::tangent`]). The face through
-/// that edge cuts the sheet at about that angle, and an error of the linear resolution in either surface moves the cut
-/// by it divided by the sine; a vertex there could hold at most [`MAX_LOCAL_TOL`]. So the sine must reach the linear
-/// resolution over the largest local tolerance, a hundredth: an angle of about 0.57°. Depends on both.
-pub const CAP_MIN_SINE: f64 = LINEAR_RESOLUTION / MAX_LOCAL_TOL;
-
 /// Distances beyond a chain end, in model units. The search along both contacts covers at least the
 /// required distance and at most the reach of the sheet. Set by [`trace_reaching`], zero at a joined end.
 #[derive(Clone, Copy, Default)]
@@ -3099,7 +3092,7 @@ struct CapReach {
     /// The reach of the sheet: one width beyond `need`, at least [`BLEND_EXTENSION_LIMIT`] widths.
     reach: f64,
     /// The edges x of the supports at the vertex whose line lies almost along the extension of the chain, the sine of
-    /// their angle to it below [`CAP_MIN_SINE`]: neither they nor their continuations cap the blend.
+    /// their angle to it below [`MIN_CUT_SINE`]: neither they nor their continuations cap the blend.
     tangent: Vec<EdgeId>,
 }
 
@@ -3130,7 +3123,7 @@ struct CapReach {
 /// (the arc of a D-shaped boss: the contact curve on its top, the arc moved inwards, turns away from the line), and
 /// then no face caps the blend, which the segments find ([`BlendError::NoCap`]).
 ///
-/// An edge x whose line lies almost along d (the sine of its angle to d below [`CAP_MIN_SINE`], whichever way x
+/// An edge x whose line lies almost along d (the sine of its angle to d below [`MIN_CUT_SINE`], whichever way x
 /// points) caps nothing through x: the estimate has no answer there, and the end is left to the segments, which see
 /// where the contact curve leaves its support before the end of the chain (an overflow, B2), where the other side is
 /// capped, or, failing both, the end at the cross section; only then `NoCap`. Neither x nor its continuation is asked
@@ -3185,11 +3178,11 @@ fn cap_reach<'w>(
         let (_, Some(tangent)) = x.edge().direction_at(v) else {
             continue;
         };
-        // The side of x against the contact curve, in three values: within the sine CAP_MIN_SINE of its angle to d
+        // The side of x against the contact curve, in three values: within the sine MIN_CUT_SINE of its angle to d
         // the line of x lies along d, x caps nothing and the segments decide the end; outside it the sign of x · c is
         // far from the noise and says whether x itself or its continuation points to the contact curve.
         let towards = tangent.dot(c);
-        let on_edge = match classify(towards, CAP_MIN_SINE * Vec2::new(tangent.dot(d), towards).length()) {
+        let on_edge = match classify(towards, MIN_CUT_SINE * Vec2::new(tangent.dot(d), towards).length()) {
             Comparison::Within => {
                 tangent_edges.push(x.edge().id());
                 if let Some(a) = tangent_edge_reach(world, x, forward, (blend.faces, origin, d), (c, w)) {
@@ -16948,7 +16941,7 @@ fn unjoined(world: &World, (piece, k): (&TracedPiece, usize), (other, l): (&Trac
     let u = [piece.range.0, piece.range.1][k];
     let t = [other.range.0, other.range.1][l];
     let unsupported = BlendError::Unsupported(BlendUnsupported::Support(piece.edge, other.edge));
-    if piece.blended.measured_from_edge() {
+    if piece.blended.edge_chord().is_some() {
         return unsupported;
     }
     let touches_twice = (0..2).any(|side| {

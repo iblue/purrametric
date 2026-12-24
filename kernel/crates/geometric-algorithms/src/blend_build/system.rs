@@ -44,8 +44,8 @@ pub const BLEND_MARCH_STEPS: usize = 1 << BLEND_MARCH_HALVINGS;
 /// halvings ([`BLEND_MARCH_HALVINGS`]).
 pub(super) const FIRST_SCALE: f64 = 1.0 / BLEND_MARCH_STEPS as f64;
 
-/// Why a step of the march ([`Build::march`]) was refused.
-enum Refused {
+/// Why a step of a march ([`marched`]) was refused.
+pub(super) enum Refused {
     /// Newton found a solution, but its ball turned, or Newton moved it from the predictor, further than a step may
     /// ([`Build::follows`]): the factor of the step at the aim of the march, below 1.
     TooLong(f64),
@@ -367,10 +367,10 @@ impl Build<'_> {
         Some((e.value, e.jacobian, e.partial, e.offsets.centres[0]))
     }
 
-    /// Newton on the four unknowns from `x0` to the residual `target`, for the equations `equations` (empty at a pole
-    /// of a support): the start clamped into `bounds`, the bounds about it ([`Self::bounds`]), within which Newton
-    /// stays. The solution as Newton leaves it, its parameters on a periodic support not yet unrolled
-    /// ([`Self::on_sheet`]), and the clamped start.
+    /// Newton on the unknowns from `x0` to the residual `target`, for the equations `equations` (empty at a pole of a
+    /// support): the start clamped into `bounds`, the bounds about it ([`Self::bounds`]), within which Newton stays.
+    /// The solution as Newton leaves it, its parameters on a periodic support not yet unrolled ([`Self::on_sheet`]),
+    /// and the clamped start.
     ///
     /// # Preconditions
     /// `bounds` are the lower and the upper bounds of the unknowns about `x0`, lower ≤ upper.
@@ -380,16 +380,16 @@ impl Build<'_> {
     ///
     /// # Cost
     /// One evaluation of `equations` per iteration of Newton.
-    pub(super) fn newton(
+    pub(super) fn newton<const N: usize>(
         &self,
-        x0: [f64; 4],
-        (lower, upper): ([f64; 4], [f64; 4]),
-        equations: impl Fn(&[f64; 4]) -> Option<([f64; 4], [[f64; 4]; 4])>,
+        x0: [f64; N],
+        (lower, upper): ([f64; N], [f64; N]),
+        equations: impl Fn(&[f64; N]) -> Option<([f64; N], [[f64; N]; N])>,
         target: f64,
-    ) -> Result<([f64; 4], [f64; 4]), SolveError> {
+    ) -> Result<([f64; N], [f64; N]), SolveError> {
         let start = Self::held(x0, (lower, upper));
         let x = Newton::solve(
-            |x: &[f64; 4]| equations(x).unwrap_or(([f64::NAN; 4], [[0.0; 4]; 4])),
+            |x: &[f64; N]| equations(x).unwrap_or(([f64::NAN; N], [[0.0; N]; N])),
             start,
             lower,
             upper,
@@ -403,7 +403,7 @@ impl Build<'_> {
     ///
     /// # Cost
     /// O(1).
-    pub(super) fn held(x0: [f64; 4], (lower, upper): ([f64; 4], [f64; 4])) -> [f64; 4] {
+    pub(super) fn held<const N: usize>(x0: [f64; N], (lower, upper): ([f64; N], [f64; N])) -> [f64; N] {
         std::array::from_fn(|i| {
             clamp_exact(
                 x0[i],
@@ -436,21 +436,24 @@ impl Build<'_> {
     /// A cross section is solved from a neighbouring one, so its contact points lie near the start, and an end of a
     /// support beyond the window binds no such Newton.
     pub(crate) fn bounds(&self, x: &[f64; 4]) -> ([f64; 4], [f64; 4]) {
-        let near = |side: usize| match self.definition.support_at(side) {
-            BlendSupport::Surface(s, _) => s.search_bounds(Vec2::new(x[2 * side], x[2 * side + 1])),
+        let [(a, b), (c, d)] = [0, 1].map(|side| self.bounds_on(side, Vec2::new(x[2 * side], x[2 * side + 1])));
+        ([a[0], a[1], c[0], c[1]], [b[0], b[1], d[0], d[1]])
+    }
+
+    /// The bounds of the parameters of the contact point on the support `side` for a Newton from `place`
+    /// ([`Self::bounds`]).
+    pub(super) fn bounds_on(&self, side: usize, place: Vec2) -> ([f64; 2], [f64; 2]) {
+        let near = match self.definition.support_at(side) {
+            BlendSupport::Surface(s, _) => s.search_bounds(place),
             BlendSupport::Curve(c) => {
-                let window = c.window(x[2 * side]);
+                let window = c.window(place.x);
                 Box2::new(
                     Vec2::new(window.lo(), f64::NEG_INFINITY),
                     Vec2::new(window.hi(), f64::INFINITY),
                 )
             }
         };
-        let (a, b) = (near(0), near(1));
-        (
-            [a.min.x, a.min.y, b.min.x, b.min.y],
-            [a.max.x, a.max.y, b.max.x, b.max.y],
-        )
+        ([near.min.x, near.min.y], [near.max.x, near.max.y])
     }
 
     /// The cross section at u solved from the start x0, with its derivatives. Its parameters on a periodic support are
@@ -823,7 +826,7 @@ impl Build<'_> {
     /// The cross section at u marched from the known one `from` in steps along the branch of its ball: each step solves
     /// Newton from the predictor of the solution before ([`Self::predicted`]) and keeps the solution where it follows
     /// ([`Self::follows`]). The first step tries the whole way. After a step kept, the next is the one over which the
-    /// ball would turn by [`MARCH_TARGET_ANGLE`] ([`Self::aim`]), at most the rest of the way, and right after a step
+    /// ball would turn by [`MARCH_TARGET_ANGLE`] ([`aim_of`]), at most the rest of the way, and right after a step
     /// refused at most as long as the one kept; a step refused as too long for its turn is shortened likewise, at most
     /// halved; a step refused because Newton found no solution that follows is halved. The march fails where a step
     /// halved because no solution follows falls below a thousandth of the way ([`BLEND_MARCH_HALVINGS`]), where a step
@@ -860,70 +863,18 @@ impl Build<'_> {
         mut trail: Option<&mut Vec<SectionSolution>>,
         mut predicted: Option<[f64; 4]>,
     ) -> Result<SectionSolution, Stopped> {
-        let mut at = *from;
-        let mut h = u - from.u;
-        let shortest = h.abs() / f64::from(1u32 << BLEND_MARCH_HALVINGS);
-        let mut first = None;
-        let mut refused = false;
-        for _ in 0..BLEND_MARCH_STEPS {
-            let rest = u - at.u;
-            let last = compare_exact(
-                rest.abs(),
-                h.abs(),
-                "the rest of the way against the step, both differences of the places of the march",
-            ) != Ordering::Greater;
-            let next = if last { u } else { at.u + h };
-            // A step within the parameter resolution reaches no other place: the solve there gives the solution before
-            // (beside a run-out its limit), and the march would stand still.
-            if !last && same_parameter(at.u, next) {
-                return Err(Stopped::new(first, (at.u, u), true));
-            }
-            match self.step(&at, next, predicted.take()) {
-                Ok(s) => {
-                    if let Some(kept) = trail.as_deref_mut() {
-                        kept.push(s);
-                    }
-                    if last {
-                        return Ok(s);
-                    }
-                    h = match (self.aim(&at, &s), refused) {
-                        (Some(factor), false) => h * factor,
-                        // No turn the resolution tells: nothing bounds the next step but the way.
-                        (None, false) => rest,
-                        // After a step refused, the next one grows no longer than the one kept: the turn grew along the
-                        // way faster than in proportion to the step.
-                        (Some(factor), true) => {
-                            h * smaller_exact(factor, 1.0, "the aim of a step against no growth; a tie is the step")
-                        }
-                        (None, true) => h,
-                    };
-                    at = s;
-                    refused = false;
+        marched(
+            *from,
+            u,
+            |s| s.u,
+            |at, next| self.step(at, next, predicted.take()),
+            |at, next| aim_of(self.ways(at, next)),
+            |kept| {
+                if let Some(trail) = trail.as_deref_mut() {
+                    trail.push(*kept);
                 }
-                Err(Refused::TooLong(factor)) => {
-                    refused = true;
-                    h *= larger_exact(
-                        factor,
-                        0.5,
-                        "the aim of a step refused, at most halved as a refused step is: a tie halves either way",
-                    );
-                }
-                Err(Refused::Failed(e)) => {
-                    refused = true;
-                    first.get_or_insert(((at.u, next), e));
-                    h /= 2.0;
-                    if compare_exact(
-                        h.abs(),
-                        shortest,
-                        "a step halved or aimed from the way against the way halved as often as allowed",
-                    ) == Ordering::Less
-                    {
-                        return Err(Stopped::new(first, (at.u, u), true));
-                    }
-                }
-            }
-        }
-        Err(Stopped::new(first, (at.u, u), false))
+            },
+        )
     }
 
     /// The cross section at u solved from the predictor of `from` (or from `predicted`, where the caller knows a
@@ -931,7 +882,7 @@ impl Build<'_> {
     /// where it has a cross section.
     ///
     /// # Errors
-    /// [`Refused::TooLong`] with the factor of the step at the aim ([`Self::aim`]) where the solution is no
+    /// [`Refused::TooLong`] with the factor of the step at the aim ([`aim_of`]) where the solution is no
     /// continuation of `from` only because the ball turned, or Newton moved it, further than the step allows;
     /// [`Refused::Failed`] with the error of Newton, or [`SolveError::NotConverged`] where the solution does not follow
     /// otherwise or has no cross section where it needs one.
@@ -946,22 +897,8 @@ impl Build<'_> {
         let on_a_curve = matches!(self.definition.left(), BlendSupport::Curve(_))
             || matches!(self.definition.right(), BlendSupport::Curve(_));
         let s = self.solve(u, predicted).map_err(Refused::Failed)?;
-        let turned = self.ways(from, &s).into_iter().filter(|&way| !Self::turns_within(way));
-        let least = turned
-            .map(|[moved, _, _]| moved)
-            .reduce(|a, b| smaller_exact(a, b, "the ways of two points over one step; a tie is either"));
-        if let Some(moved) = least {
-            // A step that moves the ball by no more than the resolution turns it by nothing the resolution tells, and
-            // a shorter one would not correct less: Newton found another place, which no step is too long for. Beside
-            // a run-out, where the system is badly conditioned, Newton moved the ball by 6 · 10⁻⁵ from steps of any
-            // length down to 10⁻⁹, and a march that took that for a turn shortened its step 1,000 times.
-            return Err(match classify(moved, LINEAR_RESOLUTION) {
-                Comparison::Greater => Refused::TooLong(
-                    self.aim(from, &s)
-                        .expect("a step refused for its turn turned beyond the linear resolution"),
-                ),
-                Comparison::Less | Comparison::Within => Refused::Failed(SolveError::NotConverged),
-            });
+        if let Some(refused) = refusal(self.ways(from, &s)) {
+            return Err(refused);
         }
         if self.follows(from, &s) && (!(runs_out || on_a_curve) || self.cross_section(&s).is_ok()) {
             Ok(s)
@@ -992,61 +929,10 @@ impl Build<'_> {
         }
     }
 
-    /// The ways of the moving points ([`Self::moving_points`]), here the ball B, over the step from `from` to `to`, as
-    /// lengths: how far its rate moves it, |B′ · Δu|, which is how far the predictor of a ball moved it; how far the
-    /// solution lies from there, as far as Newton moved a ball from the predictor; and how far the rate at `to` would
-    /// have moved it differently, |(B′(to) − B′(from)) · Δu|, its turn over the step.
+    /// The ways of the moving points ([`Self::moving_points`]) over the step from `from` to `to` ([`way_of`]).
     fn ways(&self, from: &SectionSolution, to: &SectionSolution) -> [[f64; 3]; 2] {
-        let du = to.u - from.u;
         let (before, after) = (self.moving_points(from), self.moving_points(to));
-        [0, 1].map(|k| {
-            let ((start, rate), (end, end_rate)) = (before[k], after[k]);
-            let step = rate * du;
-            [
-                step.length(),
-                (end - start - step).length(),
-                ((end_rate - rate) * du).length(),
-            ]
-        })
-    }
-
-    /// Whether over a step with the ways of one moving point ([`Self::ways`]) its rate turned, and Newton moved it from
-    /// the predictor, by at most [`MARCH_MAX_ANGLE`] of the way the predictor moved it, within the linear resolution:
-    /// the first condition of [`Self::follows`], for each of the points.
-    fn turns_within([moved, corrected, turned]: [f64; 3]) -> bool {
-        let within = |way: f64| match compare_with_tolerance(way, moved * MARCH_MAX_ANGLE, LINEAR_RESOLUTION) {
-            Comparison::Less | Comparison::Within => true,
-            Comparison::Greater => false,
-        };
-        within(turned) && within(corrected)
-    }
-
-    /// The factor of the step from `from` to `to` at which its ball would turn by [`MARCH_TARGET_ANGLE`]: the turn and
-    /// the correction of Newton ([`Self::ways`]), the larger of both, grow in proportion to the step, as both are
-    /// about 0.5 |B″| Δu² against the way |B′ Δu| the predictor moved the ball. Of a chord measured from its edge the
-    /// smaller of the factors of both contact points. Empty where neither exceeds the linear resolution, so that the
-    /// step tells no turn.
-    fn aim(&self, from: &SectionSolution, to: &SectionSolution) -> Option<f64> {
-        self.ways(from, to)
-            .into_iter()
-            .filter_map(|[moved, corrected, turned]| {
-                let way = larger_exact(
-                    turned,
-                    corrected,
-                    "two ways of one step, the larger of which bounds it; a tie is the same way",
-                );
-                match classify(way, LINEAR_RESOLUTION) {
-                    Comparison::Greater => Some(MARCH_TARGET_ANGLE * moved / way),
-                    Comparison::Less | Comparison::Within => None,
-                }
-            })
-            .reduce(|a, b| {
-                smaller_exact(
-                    a,
-                    b,
-                    "the factors of two points, the smaller of which serves both; a tie is it",
-                )
-            })
+        [0, 1].map(|k| way_of(before[k], after[k], to.u - from.u))
     }
 
     /// Whether `to` is the cross section the march from `from` leads to: over the step the rate of the ball changed by
@@ -1068,7 +954,7 @@ impl Build<'_> {
     /// # Cost
     /// O(1), and the representative of a parameter per periodic support.
     pub(crate) fn follows(&self, from: &SectionSolution, to: &SectionSolution) -> bool {
-        let on_branch = self.ways(from, to).into_iter().all(Self::turns_within);
+        let on_branch = self.ways(from, to).into_iter().all(turns_within);
         on_branch
             && (0..2).all(|side| self.same_foot(side, from, to))
             && (0..2).all(|side| {
@@ -1338,4 +1224,173 @@ impl Build<'_> {
         let ball_accel = (a.su + a.nu * sa) * accel[0] + (a.sv + a.nv * sa) * accel[1] + qa;
         Ok((accel, ball_accel))
     }
+}
+
+/// A point whose motion along the edge a march follows, with its derivative by u.
+pub(super) type MovingPoint = (Vec3, Vec3);
+
+/// The ways of a moving point, here the ball B of a cross section, over a step of the length `du` from `from` to `to`,
+/// as lengths: how far its rate moves it, |B′ · Δu|, which is how far the predictor of a ball moved it; how far the
+/// solution lies from there, as far as Newton moved a ball from the predictor; and how far the rate at `to` would have
+/// moved it differently, |(B′(to) − B′(from)) · Δu|, its turn over the step.
+pub(super) fn way_of((start, rate): MovingPoint, (end, end_rate): MovingPoint, du: f64) -> [f64; 3] {
+    let step = rate * du;
+    [
+        step.length(),
+        (end - start - step).length(),
+        ((end_rate - rate) * du).length(),
+    ]
+}
+
+/// Whether over a step with the ways of one moving point ([`way_of`]) its rate turned, and Newton moved it from the
+/// predictor, by at most [`MARCH_MAX_ANGLE`] of the way the predictor moved it, within the linear resolution: the first
+/// condition of [`Build::follows`], for each of the points.
+fn turns_within([moved, corrected, turned]: [f64; 3]) -> bool {
+    let within = |way: f64| match compare_with_tolerance(way, moved * MARCH_MAX_ANGLE, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    };
+    within(turned) && within(corrected)
+}
+
+/// The factor of a step at which its moving points would turn by [`MARCH_TARGET_ANGLE`], from their ways ([`way_of`]),
+/// the smaller one of two points: the turn and the correction of Newton, the larger of both, grow in proportion to the
+/// step, as both are about 0.5 |B″| Δu² against the way |B′ Δu| the predictor moved the ball. Empty where neither
+/// exceeds the linear resolution, so that the step tells no turn.
+///
+/// # Cost
+/// O(1).
+pub(super) fn aim_of<const N: usize>(ways: [[f64; 3]; N]) -> Option<f64> {
+    ways.into_iter()
+        .filter_map(|[moved, corrected, turned]| {
+            let way = larger_exact(
+                turned,
+                corrected,
+                "two ways of one step, the larger of which bounds it; a tie is the same way",
+            );
+            match classify(way, LINEAR_RESOLUTION) {
+                Comparison::Greater => Some(MARCH_TARGET_ANGLE * moved / way),
+                Comparison::Less | Comparison::Within => None,
+            }
+        })
+        .reduce(|a, b| {
+            smaller_exact(
+                a,
+                b,
+                "the factors of two points, the smaller of which serves both; a tie is it",
+            )
+        })
+}
+
+/// Why a step of a march is refused for the ways of its moving points ([`way_of`]), here one or two balls; empty where
+/// each turned, and was moved by Newton, no further than a step allows ([`turns_within`]).
+///
+/// A step that moves the ball by no more than the resolution turns it by nothing the resolution tells, and a shorter
+/// one would not correct less: Newton found another place, which no step is too long for. Beside a run-out, where the
+/// system is badly conditioned, Newton moved the ball by 6 · 10⁻⁵ from steps of any length down to 10⁻⁹, and a march
+/// that took that for a turn shortened its step 1,000 times.
+///
+/// # Cost
+/// O(1).
+pub(super) fn refusal<const N: usize>(ways: [[f64; 3]; N]) -> Option<Refused> {
+    let least = ways
+        .into_iter()
+        .filter(|&way| !turns_within(way))
+        .map(|[moved, _, _]| moved)
+        .reduce(|a, b| smaller_exact(a, b, "the ways of two points over one step; a tie is either"))?;
+    Some(match classify(least, LINEAR_RESOLUTION) {
+        Comparison::Greater => {
+            Refused::TooLong(aim_of(ways).expect("a step refused for its turn turned beyond the linear resolution"))
+        }
+        Comparison::Less | Comparison::Within => Refused::Failed(SolveError::NotConverged),
+    })
+}
+
+/// The solution at u marched from the known one `from` in steps along its branch: the control of the steps of
+/// [`Build::march`], which describes it, for whatever is solved at a place of the edge from a neighbouring solution, a
+/// cross section or a single contact point.
+///
+/// # Parameters
+/// - `place`: the place u of a solution.
+/// - `step`: the solution at a place solved from a known one, where it follows it.
+/// - `aim`: the factor of the step between two solutions at which what they carry would turn by
+///   [`MARCH_TARGET_ANGLE`] ([`aim_of`]); empty where the step tells no turn.
+/// - `keep`: receives every solution the march keeps, the one at u included, in their order.
+///
+/// # Errors
+/// Where the march ends before u: the first error of `step`, or [`SolveError::NotConverged`] where only the control of
+/// the steps failed, and whether every step was tried ([`Stopped`]).
+///
+/// # Cost
+/// One call of `step` per attempt, at most [`BLEND_MARCH_STEPS`].
+pub(super) fn marched<S: Copy>(
+    from: S,
+    u: f64,
+    place: impl Fn(&S) -> f64,
+    mut step: impl FnMut(&S, f64) -> Result<S, Refused>,
+    aim: impl Fn(&S, &S) -> Option<f64>,
+    mut keep: impl FnMut(&S),
+) -> Result<S, Stopped> {
+    let mut at = from;
+    let mut h = u - place(&from);
+    let shortest = h.abs() / f64::from(1u32 << BLEND_MARCH_HALVINGS);
+    let mut first = None;
+    let mut refused = false;
+    for _ in 0..BLEND_MARCH_STEPS {
+        let rest = u - place(&at);
+        let last = compare_exact(
+            rest.abs(),
+            h.abs(),
+            "the rest of the way against the step, both differences of the places of the march",
+        ) != Ordering::Greater;
+        let next = if last { u } else { place(&at) + h };
+        // A step within the parameter resolution reaches no other place: the solve there gives the solution before
+        // (beside a run-out its limit), and the march would stand still.
+        if !last && same_parameter(place(&at), next) {
+            return Err(Stopped::new(first, (place(&at), u), true));
+        }
+        match step(&at, next) {
+            Ok(s) => {
+                keep(&s);
+                if last {
+                    return Ok(s);
+                }
+                h = match (aim(&at, &s), refused) {
+                    (Some(factor), false) => h * factor,
+                    // No turn the resolution tells: nothing bounds the next step but the way.
+                    (None, false) => rest,
+                    // After a step refused, the next one grows no longer than the one kept: the turn grew along the
+                    // way faster than in proportion to the step.
+                    (Some(factor), true) => {
+                        h * smaller_exact(factor, 1.0, "the aim of a step against no growth; a tie is the step")
+                    }
+                    (None, true) => h,
+                };
+                at = s;
+                refused = false;
+            }
+            Err(Refused::TooLong(factor)) => {
+                refused = true;
+                h *= larger_exact(
+                    factor,
+                    0.5,
+                    "the aim of a step refused, at most halved as a refused step is: a tie halves either way",
+                );
+            }
+            Err(Refused::Failed(e)) => {
+                refused = true;
+                first.get_or_insert(((place(&at), next), e));
+                h /= 2.0;
+                if compare_exact(
+                    h.abs(),
+                    shortest,
+                    "a step halved or aimed from the way against the way halved as often as allowed",
+                ) == Ordering::Less
+                {
+                    return Err(Stopped::new(first, (place(&at), u), true));
+                }
+            }
+        }
+    }
+    Err(Stopped::new(first, (place(&at), u), false))
 }

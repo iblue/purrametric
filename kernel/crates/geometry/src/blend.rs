@@ -656,6 +656,30 @@ pub enum EdgeChord {
 }
 
 impl EdgeChord {
+    /// The length given for the contact point on `side`; empty beside an angle, where the chord from the other contact
+    /// point tells how far this one lies from the edge.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{EdgeChord, SupportSide};
+    ///
+    /// assert_eq!(EdgeChord::Lengths([1.0, 2.0]).given_length(SupportSide::Right), Some(2.0));
+    /// let chord = EdgeChord::LengthAngle { side: SupportSide::Left, length: 1.0, angle: 0.5 };
+    /// assert_eq!(chord.given_length(SupportSide::Left), Some(1.0));
+    /// assert_eq!(chord.given_length(SupportSide::Right), None);
+    /// ```
+    pub fn given_length(self, side: SupportSide) -> Option<f64> {
+        match self {
+            EdgeChord::Lengths(lengths) => Some(lengths[side.index()]),
+            EdgeChord::LengthAngle {
+                side: given, length, ..
+            } => (given == side).then_some(length),
+        }
+    }
+
     /// The lengths of both contact points where both supports are planes whose normals turn by `opening` across the
     /// edge, so that the angle of the wedge at the edge is π − `opening`.
     ///
@@ -2126,12 +2150,12 @@ impl Section2 {
 }
 
 /// What the contact points of a chord hang on in its cross section ([`ChordSection`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum ChordOrigin {
     /// They are the feet of the centre in which the offsets of the supports meet ([`BlendSection::Chamfer`]).
     Offsets,
     /// They are measured from the point of the edge ([`BlendSection::EdgeChord`]).
-    Edge,
+    Edge(EdgeChord),
 }
 
 /// The cross section of a chamfer at t0, as far as it does not depend on the motion along the edge: its contact points
@@ -2551,7 +2575,7 @@ impl FoldCut {
         Some(ChordSection {
             symmetry: self.symmetry,
             plane: &self.plane,
-            origin: ChordOrigin::Edge,
+            origin: ChordOrigin::Edge(chord),
             centre: edge_point,
             edge_point,
             feet,
@@ -3179,8 +3203,8 @@ impl Surface {
             ),
             // A support that bends round the edge crosses the other one before its length: the contact points have
             // passed each other, and nothing lies between the supports there.
-            ChordOrigin::Edge if !in_order => return no_section,
-            ChordOrigin::Edge => {}
+            ChordOrigin::Edge(_) if !in_order => return no_section,
+            ChordOrigin::Edge(_) => {}
         }
         let mut range = (
             -half * (1.0 + 2.0 * CHORD_RANGE_MARGIN),
@@ -3895,10 +3919,10 @@ impl Blended {
                 let offsets = [SupportSide::Left, SupportSide::Right]
                     .map(|side| (c.contacts[side.index()].position - c.ball).length());
                 let shape = CrossShape::Chord {
-                    origin: match surface.section().edge_chord() {
-                        Some(_) => ChordOrigin::Edge,
-                        None => ChordOrigin::Offsets,
-                    },
+                    origin: surface
+                        .section()
+                        .edge_chord()
+                        .map_or(ChordOrigin::Offsets, ChordOrigin::Edge),
                     offsets,
                     middle: c.centre,
                     along: c.x,
@@ -4079,7 +4103,7 @@ impl Blended {
     }
 
     /// The centre of the cross section at the reference; of a chamfer measured from its edge the point of the edge
-    /// ([`Blended::measured_from_edge`]).
+    /// ([`Blended::edge_chord`]).
     ///
     /// # Cost
     /// O(1).
@@ -4087,10 +4111,11 @@ impl Blended {
         self.centre
     }
 
-    /// Whether the contact points have their distances from the point of the edge at each place
-    /// ([`BlendSection::EdgeChord`]): that point is then what every question about the centre of a cross section gives.
-    /// It lies on the side of the chord on which a blend takes material away or adds it, where the centre of a ball, or
-    /// of the offsets of a chamfer, lies on the other side of the section.
+    /// The lengths, or the length and the angle, by which the contact points are measured from the point of the edge at
+    /// each place ([`BlendSection::EdgeChord`]), their sides those of the supports; empty for every other section. The
+    /// point of the edge is then what every question about the centre of a cross section gives. It lies on the side of
+    /// the chord on which a blend takes material away or adds it, where the centre of a ball, or of the offsets of a
+    /// chamfer, lies on the other side of the section.
     ///
     /// # Cost
     /// O(1).
@@ -4120,18 +4145,23 @@ impl Blended {
     ///     .expect("a line between two planes folds")
     ///     .expect("both chords fit between two perpendicular planes")
     /// };
-    /// let lengths = chamfer(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 2.0])));
-    /// assert!(lengths.measured_from_edge() && lengths.reference_centre() == Vec3::ZERO);
-    /// assert!(!chamfer(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0))).measured_from_edge());
+    /// let chord = EdgeChord::Lengths([1.0, 2.0]);
+    /// let lengths = chamfer(BlendSection::EdgeChord(chord));
+    /// assert_eq!(lengths.edge_chord(), Some(chord));
+    /// assert_eq!(lengths.reference_centre(), Vec3::ZERO);
+    /// assert_eq!(chamfer(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0))).edge_chord(), None);
     /// ```
-    pub fn measured_from_edge(&self) -> bool {
-        matches!(
-            self.shape,
+    pub fn edge_chord(&self) -> Option<EdgeChord> {
+        match self.shape {
             CrossShape::Chord {
-                origin: ChordOrigin::Edge,
+                origin: ChordOrigin::Edge(chord),
                 ..
-            }
-        )
+            } => Some(chord),
+            CrossShape::Chord { .. }
+            | CrossShape::Arc { .. }
+            | CrossShape::Conic { .. }
+            | CrossShape::Curvature { .. } => None,
+        }
     }
 
     /// The surface of the support `side`, as the caller of the blend gave it: that in whose parameters
@@ -6330,14 +6360,14 @@ mod tests {
         };
         let offsets = |a: f64, b: f64| BlendSection::Chamfer(Law::Constant(a), Law::Constant(b));
         let from_edge = of(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 2.0])));
-        assert!(from_edge.measured_from_edge());
+        assert_eq!(from_edge.edge_chord(), Some(EdgeChord::Lengths([1.0, 2.0])));
         for section in [
             offsets(1.0, 1.0),
             offsets(1.0, 1.5),
             BlendSection::circular(Law::Constant(1.0)),
         ] {
             let blend = of(section);
-            assert!(!blend.measured_from_edge());
+            assert_eq!(blend.edge_chord(), None);
             for (side, given) in [(SupportSide::Left, left), (SupportSide::Right, right)] {
                 assert_eq!(blend.support_surface(side), given.surface());
                 assert_eq!(from_edge.support_surface(side), given.surface());

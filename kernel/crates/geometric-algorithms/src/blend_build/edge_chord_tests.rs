@@ -10,10 +10,11 @@ use pm_geometry::test_support::blend_fixtures::{
 use pm_geometry::test_support::plane;
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Curve, CurveEval, Cylinder,
-    EdgeChord, Frame, Line, NormalSide, Sphere, SupportSide, Surface, SurfaceEval,
+    EdgeChord, Ellipse, Frame, Line, NormalSide, Sphere, SupportSide, Surface, SurfaceEval,
 };
 use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, Vec2, Vec3, asin, atan2, cos, sin, sqrt};
 
+use super::super::tests::counted;
 use super::*;
 use crate::prelude::*;
 
@@ -615,11 +616,14 @@ fn a_place_of_the_walk_has_the_rate_of_the_differences_of_its_neighbours() {
                 on_edge,
                 blend.contact_at(SupportSide::Right, 0.7).expect("a cross section"),
             );
+            let gauge = ContactGauge::of(&blend, SupportSide::Right);
             let at = |t: f64| {
                 let d = line.derivatives(t, 1);
-                Across::of(&blend, SupportSide::Right, d.at(0), 0.5)
-                    .and_then(|across| across.walked(t, d.at(1)))
-                    .expect("a cross section")
+                let mut place = gauge.start(0.5).expect("a contact point");
+                gauge
+                    .measured((d.at(0), d.at(1)), &mut place)
+                    .and_then(|measured| measured.walked(t, place))
+                    .expect("a contact point")
             };
             let h = 1e-6;
             for t in [0.2, 0.9, 1.6] {
@@ -639,6 +643,46 @@ fn a_place_of_the_walk_has_the_rate_of_the_differences_of_its_neighbours() {
                 "{chord:?} at the edge"
             );
         }
+    }
+}
+
+#[test]
+fn a_walk_passes_the_place_where_the_supports_turn_by_the_angle_like_any_other() {
+    // A rod of radius 5 cut at 0.6 rad: its mantle and the cut turn by 81.3° at u = 1.3, by 70° at u = 0.92 and by
+    // 55.6° at u = 0. The chord at 70° from a contact point on the cut meets the mantle 0.96 below the edge at u = 1.3,
+    // about 2.9 at 1.05 and 13 at 0.95; at 0.92 it runs along the mantle, and before that place away from it.
+    let (tilt, radius) = (0.6, 5.0);
+    let parts = inclined_cylinder(radius, 3.0, tilt);
+    let chord = at_angle(SupportSide::Right, 0.2, 70.0);
+    let blend = blended(&parts, chord, (1.3, 2.5), false);
+    let below_the_edge = |depth: f64| {
+        let normal = Vec3::new(sin(tilt), 0.0, cos(tilt));
+        let along = Vec3::new(cos(tilt), 0.0, -sin(tilt));
+        let frame = Frame::new(Vec3::Z * (3.0 - depth), normal, along).expect("a frame");
+        Curve::Ellipse(Ellipse::new(frame, radius / cos(tilt), radius))
+    };
+    let walk = |depth: f64, range: (f64, f64)| {
+        let curve = below_the_edge(depth);
+        let (found, counters) = counted(|| {
+            blend
+                .first_on_contact(SupportSide::Left, &curve, range, range.0, 1e-9)
+                .expect("a contact point on the cut everywhere")
+        });
+        let solves = counters.get(Counter::NewtonSolves);
+        assert!(solves < 100, "{solves} solves at the depth {depth} over {range:?}");
+        found.map(|found| (found, curve.eval(found.t)))
+    };
+    // Between the edge and the contact curve all the way, past the place where the contact curve runs off.
+    assert_eq!(walk(0.3, (1.3, 0.0)), None);
+    // Below the contact curve at the start, which comes down to it before it runs off; and from beyond that place.
+    let long = blended(&parts, chord, (1.0, 2.5), false);
+    for range in [(1.3, 0.0), (0.3, 1.3)] {
+        let (found, at) = walk(3.0, range).expect("the contact curve passes the depth 3");
+        let contact = long.contact_at(SupportSide::Left, found.u).expect("a cross section");
+        assert!(
+            contact.dist(at) < SECTION_MATCH,
+            "{range:?}: {found:?} at {at:?} against {contact:?}"
+        );
     }
 }
 
