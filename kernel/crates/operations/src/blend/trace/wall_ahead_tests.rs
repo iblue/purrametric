@@ -1,5 +1,5 @@
-//! Tests of the question whether Faces of the Body end a band around the Vertex at which its chain ends, on bodies whose
-//! walls are planes and cylinders, so that it is known by hand where both contacts come to.
+//! Tests of the question whether Faces of the Body end a band around the Vertex at which its chain ends, on bodies
+//! whose walls are planes and cylinders, so that it is known by hand where both contacts come to.
 
 use std::sync::Arc;
 
@@ -280,8 +280,8 @@ fn turned_front_below_a_parted_top(world: &mut World, lean: f64) -> (BodyId, Edg
 
 #[test]
 fn a_wall_beyond_a_face_that_continues_a_support_has_its_rim_on_both() {
-    // The line between both Faces of the top stands in the section through the Vertex, or the contact on the top crosses
-    // it 0.02 before: it goes on on the farther Face, on which the wall has its rim.
+    // The line between both Faces of the top stands in the section through the Vertex, or the contact on the top
+    // crosses it 0.02 before: it goes on on the farther Face, on which the wall has its rim.
     for lean in [0.0, 0.01] {
         let mut world = World::new();
         let (body, edge, wall) = turned_front_below_a_parted_top(&mut world, lean);
@@ -373,9 +373,9 @@ fn two_faces_end_a_blend_that_leaves_its_supports_over_both() {
     }
 }
 
-/// The block as far as `length` beyond [`END`], and there only what lies above the plane that falls back at 45° from the
-/// line of the Edge: the line goes on as the rim of an overhang over a ledge, which slopes back by 12° along the front
-/// and out by 12° across it. With the Edge up to [`END`].
+/// The block as far as `length` beyond [`END`], and there only what lies above the plane that falls back at 45° from
+/// the line of the Edge: the line goes on as the rim of an overhang over a ledge, which slopes back by 12° along the
+/// front and out by 12° across it. With the Edge up to [`END`].
 fn overhang(world: &mut World, length: f64) -> (BodyId, EdgeId) {
     let slope = tan(f64::to_radians(12.0));
     let full = block(world, 1, Vec3::ZERO, Vec3::new(END.x + length, BLOCK.y, BLOCK.z));
@@ -401,9 +401,10 @@ fn overhang(world: &mut World, length: f64) -> (BodyId, EdgeId) {
 
 #[test]
 fn a_face_that_runs_along_the_band_does_not_end_it() {
-    // The contact on the front leaves it at the ledge, the one on the top at the end of the block. Between them the Face
-    // below the overhang cuts every section in its middle, and what is left of the band goes on along it: over 10 beyond
-    // the Vertex, 3.5 times its width, that is a ridge of its own; over 2 the end of the block still ends the band.
+    // The contact on the front leaves it at the ledge, the one on the top at the end of the block. Between them the
+    // Face below the overhang cuts every section in its middle, and what is left of the band goes on along it: over 10
+    // beyond the Vertex, 3.5 times its width, that is a ridge of its own; over 2 the end of the block still ends the
+    // band.
     for (length, ends) in [(10.0, false), (2.0, true)] {
         let mut world = World::new();
         let (body, edge) = overhang(&mut world, length);
@@ -414,9 +415,9 @@ fn a_face_that_runs_along_the_band_does_not_end_it() {
     }
 }
 
-/// The block as far as `length` beyond [`END`], with a step on it from there on whose wall leans over the Edge: its rim on
-/// the top leaves the Vertex at 45° to the Edge, and below the top its plane goes away from the end. With the Edge up to
-/// [`END`].
+/// The block as far as `length` beyond [`END`], with a step on it from there on whose wall leans over the Edge: its rim
+/// on the top leaves the Vertex at 45° to the Edge, and below the top its plane goes away from the end. With the Edge
+/// up to [`END`].
 fn step_on_the_top(world: &mut World, length: f64) -> (BodyId, EdgeId) {
     const HIGH: f64 = 20.0;
     const LEAN: f64 = 0.3;
@@ -459,8 +460,8 @@ fn a_contact_that_goes_in_under_a_rising_face_leaves_the_band_open() {
     }
 }
 
-/// `body`, which lies in [`BLOCK`], as the hollow of a block around it: every Edge opens the other way there, between the
-/// same Faces.
+/// `body`, which lies in [`BLOCK`], as the hollow of a block around it: every Edge opens the other way there, between
+/// the same Faces.
 fn hollow_of(world: &mut World, body: BodyId) -> BodyId {
     const WALL: Vec3 = Vec3::new(20.0, 20.0, 20.0);
     let around = block(world, 9, -WALL, BLOCK + WALL);
@@ -492,8 +493,8 @@ fn a_concave_blend_ends_where_the_convex_one_between_the_same_faces_does() {
 
 #[test]
 fn a_wall_that_falls_off_along_the_edge_ends_the_blend_beyond_its_vertex() {
-    // Beyond the Vertex a round of radius 60 about an axis across the Edge falls off from its line, tangent to it and so
-    // without a width at the Vertex. It comes to both contacts 13 beyond, 4.6 widths of the band.
+    // Beyond the Vertex a round of radius 60 about an axis across the Edge falls off from its line, tangent to it and
+    // so without a width at the Vertex. It comes to both contacts 13 beyond, 4.6 widths of the band.
     const RADIUS: f64 = 60.0;
     const BEYOND: f64 = 80.0;
     let outwards = Vec3::new(0.0, -1.0, 1.0) * sqrt(0.5);

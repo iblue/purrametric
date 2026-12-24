@@ -1,5 +1,5 @@
-//! Whether Faces of the Body end a band around the Vertex at which its chain ends, so that a flat end Face would stand in
-//! front of them.
+//! Whether Faces of the Body end a band around the Vertex at which its chain ends, so that a flat end Face would stand
+//! in front of them.
 //!
 //! A flat end Face lies in the section through that Vertex. It closes a band that is open there: no Face of the Body
 //! reaches from the one contact to the other. Faces that do reach end the band by themselves, and a flat end Face in
@@ -7,33 +7,35 @@
 //!
 //! The question is asked of the ball and the Body alone, not of the sheet: from the end of the last Edge on the ball
 //! goes on ([`SectionWalk`]) on the Surfaces of both supports, over smooth Edges onto the next Face as anywhere along
-//! the chain. So a wall is seen as well where the search for a cap finds no way to build it: for want of a rim that goes
-//! on far enough, of a contact inside a Face, or of a cut.
+//! the chain. So a wall is seen as well where the search for a cap finds no way to build it: for want of a rim that
+//! goes on far enough, of a contact inside a Face, or of a cut.
 //!
 //! - **The chain goes on.** Where the next Edge between the supports leaves the Vertex along the chain, up to
-//!   [`WIDE_KINK`], the largest kink over which a chain goes on along the next Edge by any choice of the propagation, the
-//!   band ends there by the choice of its Edges, and no Face ends it ([`ChainEnd::goes_on`]).
+//!   [`WIDE_KINK`], the largest kink over which a chain goes on along the next Edge by any choice of the propagation,
+//!   the band ends there by the choice of its Edges, and no Face ends it ([`ChainEnd::goes_on`]).
 //! - **One wall.** A Face at the Vertex that has a rim there on the supports of both sides, or on what continues them,
 //!   ends the band where both contacts come to it or to the Faces it goes on into over smooth Edges
-//!   ([`ChainEnd::is_ended_by_wall`]). Beyond the Vertex a contact comes to such a Face itself, across its rim. Before the
-//!   Vertex the Surface of the Face at the Vertex counts beyond its rim as well, as far as the middle of the last Edge:
-//!   the blend works between its contacts up to the section through the Vertex, and before that section only as far as
-//!   the walls and what continues them allow.
+//!   ([`ChainEnd::is_ended_by_wall`]). Beyond the Vertex a contact comes to such a Face itself, across its rim. Before
+//!   the Vertex the Surface of the Face at the Vertex counts beyond its rim as well, as far as the middle of the last
+//!   Edge: the blend works between its contacts up to the section through the Vertex, and before that section only as
+//!   far as the walls and what continues them allow.
 //! - **Several walls.** Where both contacts have left their supports for good and nothing of a section lies in the
 //!   material any more, or outside of it for a concave blend, the Faces around it end the band together
 //!   ([`ChainEnd::is_ended_by_faces`]). They count as they are, without what continues them: a band that runs on in the
-//!   material below two of them is open. The boundary of the supports has to lead from the Vertex to both places without
-//!   coming to an Edge between them: beyond such an Edge these Faces end another stretch of the blended line.
-//! - **The band ends by itself.** Where a contact never leaves its supports, or no section stands beyond some place before
-//!   both have left them, the ball comes to no wall that both contacts reach.
+//!   material below two of them is open. So is a band with a contact that stands in the material itself once it has
+//!   left its supports, e.g. below a rib that rises beside the ridge. The boundary of the supports has to lead from the
+//!   Vertex to both places without coming to an Edge between them: beyond such an Edge these Faces end another stretch
+//!   of the blended line.
+//! - **The band ends by itself.** Where a contact never leaves its supports, or no section stands beyond some place
+//!   before both have left them, the ball comes to no wall that both contacts reach.
 //!
-//! **What runs along the band does not end it.** From the first place on where a contact comes to a wall, what is left of
-//! the sections tells how the wall crosses the band ([`ChainEnd::follow`]). One wall may come to the other contact as
-//! slowly as it likes, e.g. a bore a little beside a pin; it ends the band as long as it comes nearer. A contact that
-//! turns back from it for more than a width of the band has passed it by. Where several walls end the band together,
-//! each of them has to cross it: a Face that takes less from it than a wall at [`WIDE_KINK`], over more than a width of
-//! the band in all, leaves a narrower ridge beside itself, e.g. where a rib grows out of a support or where only one
-//! support goes on beyond a ledge, and what ends that ridge ends another Edge.
+//! **What runs along the band does not end it.** From the first place on where a contact comes to a wall, what is left
+//! of the sections tells how the wall crosses the band ([`ChainEnd::follow`]). One wall may come to the other contact
+//! as slowly as it likes, e.g. a bore a little beside a pin; it ends the band as long as it comes nearer. A contact
+//! that turns back from it for more than a width of the band has passed it by. Where several walls end the band
+//! together, each of them has to cross it: a Face that takes less from it than a wall at [`WIDE_KINK`], over more than
+//! a width of the band in all, leaves a narrower ridge beside itself, e.g. where a rib grows out of a support or where
+//! only one support goes on beyond a ledge, and what ends that ridge ends another Edge.
 //!
 //! Not asked here: the flat Face of a corner ([`FlatEnd`]), which stands where the ball rests between the Faces of the
 //! corner and is decided by them; the section that two blends share ([`FreeClosure`]), at which no Face is made; and an
@@ -49,9 +51,9 @@ use super::*;
 use pm_geometric_algorithms::{CurveSurfacePoint, SectionCurve, SectionStep, SectionWalk, WalkDirection};
 use pm_numerics::tan;
 
-/// At how many places over a length of its width a band is asked how much of it is left. A choice, not a tolerance: every
-/// place costs the cuts of one section with the Faces near it, and an opening between those Faces that is shorter than the
-/// way from one place to the next can be missed.
+/// At how many places over a length of its width a band is asked how much of it is left. A choice, not a tolerance:
+/// every place costs the cuts of one section with the Faces near it, and an opening between those Faces that is shorter
+/// than the way from one place to the next can be missed.
 const PLACES_PER_WIDTH: f64 = 8.0;
 
 /// The question stays open: a cut with the Body failed, or no cross section stands at the end of the chain.
@@ -74,8 +76,8 @@ struct Exit {
 
 /// Where a contact stands at the end of a chain.
 enum AtEnd {
-    /// On this Face or its boundary: its support on the last Edge, or the Face onto which it has gone on from there since,
-    /// over an Edge that is smooth for the ball.
+    /// On this Face or its boundary: its support on the last Edge, or the Face onto which it has gone on from there
+    /// since, over an Edge that is smooth for the ball.
     On(FaceId),
     /// Beside its supports, which it has left there.
     Beside(Exit),
@@ -135,9 +137,9 @@ struct Rolling {
 
 /// The end of a chain: what stands around its Vertex, and what the band does there.
 ///
-/// Invariant: `strips` hold the supports of every piece in `pieces` and of every part in `rolled`, which follow each other
-/// without a gap from the station `at` inwards and outwards; `far` is the greatest distance of the Vertex from a corner of
-/// the box of an Edge of the strips. Established by [`ChainEnd::of`], and kept by [`ChainEnd::roll`].
+/// Invariant: `strips` hold the supports of every piece in `pieces` and of every part in `rolled`, which follow each
+/// other without a gap from the station `at` inwards and outwards; `far` is the greatest distance of the Vertex from a
+/// corner of the box of an Edge of the strips. Established by [`ChainEnd::of`], and kept by [`ChainEnd::roll`].
 struct ChainEnd<'a> {
     edge: EdgeRef<'a>,
     v: VertexId,
@@ -294,9 +296,9 @@ impl BandSection {
         self.length * way / (self.curve.range.hi() - self.curve.range.lo())
     }
 
-    /// The length along the section from its contact of `side` to the nearest place where the Surface of `face` crosses it
-    /// over `region`, or where it begins to lie in that Surface; `within`: only where the Face itself holds the place.
-    /// None without such a place.
+    /// The length along the section from its contact of `side` to the nearest place where the Surface of `face` crosses
+    /// it over `region`, or where it begins to lie in that Surface; `within`: only where the Face itself holds the
+    /// place. None without such a place.
     ///
     /// # Errors
     /// Those of the intersection.
@@ -334,11 +336,11 @@ impl BandSection {
 
 impl Exit {
     /// Whether the way along the boundary of `strip`, its Faces taken together, from the Vertex `v` at the end of the
-    /// blended `lane` to an Edge of the exit passes no Edge between them and `others`, the Faces of the strip on the side
-    /// of the other contact, that of the exit included: at such an Edge the blended line goes on after an interruption,
-    /// and what ends a contact beyond it ends another stretch of that line. False as well where the way never comes to
-    /// the exit: the contact left across the rim of an opening inside its support, or across a rim that does not hang
-    /// together with the Vertex.
+    /// blended `lane` to an Edge of the exit passes no Edge between them and `others`, the Faces of the strip on the
+    /// side of the other contact, that of the exit included: at such an Edge the blended line goes on after an
+    /// interruption, and what ends a contact beyond it ends another stretch of that line. False as well where the way
+    /// never comes to the exit: the contact left across the rim of an opening inside its support, or across a rim that
+    /// does not hang together with the Vertex.
     ///
     /// # Preconditions
     /// `lane` is the Lane of the blended Edge on the side of the contact, and ends or starts at `v`.
@@ -466,8 +468,8 @@ impl<'a> ChainEnd<'a> {
         }
     }
 
-    /// Whether the chain goes on at its Vertex: an Edge leaves it along the chain between two Faces of the strips, or of
-    /// those they go on into there, with no kink and over no crease that opens by more than [`WIDE_KINK`].
+    /// Whether the chain goes on at its Vertex: an Edge leaves it along the chain between two Faces of the strips, or
+    /// of those they go on into there, with no kink and over no crease that opens by more than [`WIDE_KINK`].
     ///
     /// # Cost
     /// The directions and openings of the Edges at the Vertex.
@@ -566,8 +568,9 @@ impl<'a> ChainEnd<'a> {
         })
     }
 
-    /// Where the contact of `side` stands at the end of the chain. Beside its supports: since the last place on the near
-    /// half of the last Edge where it left them, or since the inner end of that half where it lies beside them all along.
+    /// Where the contact of `side` stands at the end of the chain. Beside its supports: since the last place on the
+    /// near half of the last Edge where it left them, or since the inner end of that half where it lies beside them all
+    /// along.
     ///
     /// # Errors
     /// Those of [`FaceAlgorithmsFaceRef::crossings`].
@@ -694,9 +697,9 @@ impl<'a> ChainEnd<'a> {
     }
 
     /// Rolls the `ball` on by one go of its walk, or to the next place where a contact that is still on its supports
-    /// leaves them for good, which is entered as the exit of that side. False where the band ends before: it has come the
-    /// whole way round the supports ([`Self::reach`]), no cross section stands any more, or the ball does not fit into a
-    /// round of a support, so that its contact would go back there to the Face it comes from.
+    /// leaves them for good, which is entered as the exit of that side. False where the band ends before: it has come
+    /// the whole way round the supports ([`Self::reach`]), no cross section stands any more, or the ball does not fit
+    /// into a round of a support, so that its contact would go back there to the Face it comes from.
     ///
     /// # Errors
     /// Those of [`FaceAlgorithmsFaceRef::crossings`].
@@ -801,8 +804,8 @@ impl<'a> ChainEnd<'a> {
     }
 
     /// The Face onto which the `contact` of `side` goes on across `hit`, where it leaves its support, with the place
-    /// there: across Edges that are smooth for the ball ([`smooth_for_ball`]). None where that is the support `other` of
-    /// the other side.
+    /// there: across Edges that are smooth for the ball ([`smooth_for_ball`]). None where that is the support `other`
+    /// of the other side.
     ///
     /// # Cost
     /// That of [`ContactOn::goes_on_to`].
@@ -815,7 +818,8 @@ impl<'a> ChainEnd<'a> {
 
     /// Where the contact of `side` crosses the Surface of `wall` over `region` on the near half of the last Edge, the
     /// nearest such place to the end of the chain, while it lies on its supports. A contact that only touches that
-    /// Surface, or runs along it, does not cross it: such a Face begins at the Vertex without a width, along the support.
+    /// Surface, or runs along it, does not cross it: such a Face begins at the Vertex without a width, along the
+    /// support.
     ///
     /// # Errors
     /// Those of the intersection.
@@ -975,8 +979,8 @@ impl<'a> ChainEnd<'a> {
     /// Those of the intersections.
     ///
     /// # Cost
-    /// The cuts of both contacts on the last Edge with its Surface, and that of [`Self::follow`] with a cut per section and
-    /// Face of the wall near it.
+    /// The cuts of both contacts on the last Edge with its Surface, and that of [`Self::follow`] with a cut per section
+    /// and Face of the wall near it.
     fn is_ended_by_wall(&self, wall: &Wall) -> Result<Option<bool>, IntersectionError> {
         let world = self.edge.world();
         let face = world.face(wall.face);
@@ -1022,8 +1026,8 @@ impl<'a> ChainEnd<'a> {
         Ok((!is_open).then_some(false))
     }
 
-    /// Whether the Faces of the Body end the band together: both contacts leave their supports where the boundary of these
-    /// leads from the Vertex ([`Exit::is_reached_from`]), and behind the first of both places the band runs out
+    /// Whether the Faces of the Body end the band together: both contacts leave their supports where the boundary of
+    /// these leads from the Vertex ([`Exit::is_reached_from`]), and behind the first of both places the band runs out
     /// ([`Self::follow`]). None where the ball has to roll on to tell.
     ///
     /// # Errors
@@ -1063,9 +1067,9 @@ impl<'a> ChainEnd<'a> {
         })
     }
 
-    /// The length along `section` over which the blend still works: in the material for a convex blend, outside of it for a
-    /// concave one. None where a contact beyond the place at which it left its supports stands in there itself, e.g. behind a
-    /// Face that rises from its support: no Face bounds the band on that side.
+    /// The length along `section` over which the blend still works: in the material for a convex blend, outside of it
+    /// for a concave one. None where a contact beyond the place at which it left its supports stands in there itself,
+    /// e.g. behind a Face that rises from its support: no Face bounds the band on that side.
     ///
     /// # Preconditions
     /// `section` stands where a contact has left its supports or beyond.
@@ -1219,8 +1223,9 @@ impl<'a> ChainEnd<'a> {
 }
 
 impl Builder<'_> {
-    /// Refuses the flat end Face in the section through the Vertex `v`, at the end `k` (0 at the start of its Edge, 1 at
-    /// the end) of the chain of the piece `i`, where Faces of the Body close the band around that end (see the module).
+    /// Refuses the flat end Face in the section through the Vertex `v`, at the end `k` (0 at the start of its Edge, 1
+    /// at the end) of the chain of the piece `i`, where Faces of the Body close the band around that end (see the
+    /// module).
     ///
     /// # Preconditions
     /// The piece `i` holds the end of its Edge at `v`.
@@ -1230,9 +1235,9 @@ impl Builder<'_> {
     /// told: a cut with the Body fails, or no cross section stands at `v`.
     ///
     /// # Cost
-    /// The way of the ball beyond `v` until a contact has left its supports, with the crossings of both contacts with the
-    /// boundary of their supports per step, and from there on as long as Faces take more and more from the band, with the
-    /// cuts of its sections with the Faces near them.
+    /// The way of the ball beyond `v` until a contact has left its supports, with the crossings of both contacts with
+    /// the boundary of their supports per step, and from there on as long as Faces take more and more from the band,
+    /// with the cuts of its sections with the Faces near them.
     pub(super) fn check_flat_end(
         &self,
         traced: &[TracedPiece],

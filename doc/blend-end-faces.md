@@ -27,12 +27,15 @@ The rows are asked from top to bottom. A contact leaves its supports for good wh
 | Another Edge between the supports leaves the Vertex along the chain, with a kink of at most 5 degrees, and its Faces meet those of the last Edge across creases of at most 5 degrees. | Nothing: the chain ends by the choice of its Edges. 5 degrees is the largest kink over which any choice of the propagation takes the next Edge. |
 | A Face at the Vertex has a rim there on both supports, or on what continues them, and both contacts come to it. | That Face, however slowly it crosses the band. |
 | Both contacts leave their supports, and behind the first of the two places less and less of the section lies in the material, until nothing is left (concave: less and less outside of it). | The Faces around that place together. |
+| The same, but a contact that has left its supports stands in the material itself (concave: outside of it), e.g. below a rib that rises beside the ridge. | Nothing: no Face bounds the band on that side. |
 | The same, but on the way along the boundary of the supports from the Vertex to one of these places comes an Edge between both supports. | Nothing: the blended line goes on there after an interruption, and what ends the contact ends another stretch of it. |
 | The same, but over more than one width of the band in all the Faces take less from it than a wall at 5 degrees would. | Nothing: the Faces run along the band and leave a narrower ridge of its own beside them. What ends that ridge ends another Edge. |
 | A Face stands at the Vertex beside one support, and another Face stands between it and the other support. | Nothing by this Face alone. The two Faces together are asked as in the rows above. |
 | A contact never leaves its supports, or no cross section stands any more before both have left them. | Nothing: the band ends by itself. |
 
 **One wall or several.** One Face that both contacts reach is a wall at any angle. A bore of radius 10 that lies 1.04 mm beside a pin of the same radius leaves the band of a round of 1 mm slowly: its Surface comes to the second contact 13 mm beyond the Vertex, and the round ends in the bore. Several Faces have to cross the band to end it. The rib that grows out of a support, and the ledge beyond which only one support goes on, cut every section too, but in its middle, and the rest runs on along them.
+
+Two ends that look alike are told apart by how much of the section is left. At both a Face begins at the Vertex without a width, between two Edges that go on along the chain, and takes most of the section away. At a chamfer of 2 mm in the inner corner beside a rounded boss 11 % are left where the first contact leaves its support, 4.6 mm beyond the Vertex, and nothing from 6.6 mm on: the wall ends the band. At a round of 1.8 mm beside a slope 5 % are left at the first contact, 4.2 mm beyond the Vertex, and 3.3 % stay all along the next 30 mm: the slope never comes to the second contact, and a narrow ridge goes on beside it.
 
 **Before and beyond the Vertex.** Beyond the Vertex a contact comes to a Face across its rim. Before it the Surface of a Face at the Vertex counts beyond its rim as well: the blend works between its contacts as far as the section through the Vertex, and before that section only as far as the walls and what continues them allow. A bore whose wall leans back over the blended Edge ends the band there.
 
@@ -42,11 +45,15 @@ The rows are asked from top to bottom. A contact leaves its supports for good wh
 
 | Limit | What it means |
 |---|---|
-| Before the Vertex a Face beyond its rim counts as far as the middle of the last Edge. | A wall that leans back and meets a contact farther inwards is not seen, and the flat end stands. |
+| Before the Vertex a Face beyond its rim counts as far as the middle of the last Edge. | A wall that leans back and meets a contact farther inwards, or on the Edge before a short last one, is not seen, and the flat end stands. |
+| Such a Face counts only as far as its Surface goes. | Where the Surface of a freeform Face ends before it comes to a contact, the wall is not seen, and the flat end stands. |
+| A wall counts where both contacts come to it. | Two walls that lean together and meet in front of a contact are not seen before the Vertex: beyond the size at which that begins, a flat end stands in front of the same walls. |
 | Several Faces count as they are, without what would continue them. | Where two Faces rise from the Vertex, one from each support, and only their continuations would meet above the band, the flat end stands. |
 | The section is asked at 8 places per width of the band. | An opening between several Faces that is shorter than an eighth of the width can be missed: the blend is refused although it is open there. |
 | Several Faces that cross the band at less than 5 degrees over more than a width count as running along it. | The flat end stands in front of them. |
-| Beyond the Face of a support the ball rolls on the Surface that continues it. For a freeform Surface that is a [convention of the kernel](nurbs-extension.md). | The blend is built on the same continuation, so the question and the result speak of the same shape. |
+| Beyond the Face of a support the ball rolls on the Surface that continues it. For a freeform Surface that is a [convention of the kernel](nurbs-extension.md), at about every fourth flat end. | The blend is built on the same continuation, so the question and the result speak of the same shape. |
+
+In none of these cases does the guard refuse a flat end that is right: what it does not see leaves an end as it was.
 
 Not asked are ends that something else decides: the flat Face of a corner, which stands where the ball rests between the Faces of that corner; the section in which two blends meet, at which no Face is made; and an end where the wall itself lies in the section or grows over the end.
 
