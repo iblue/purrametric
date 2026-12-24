@@ -1599,15 +1599,38 @@ impl<P: InnerProductSpace> Nurbs<P> {
         )
     }
 
-    /// The one polynomial that the curve is over `part`, in Bernstein form there (over a period beyond the knots with
-    /// the parameter range of its piece); none over a knot and of a rational curve.
+    /// The one polynomial that the curve is over `part` ([`Nurbs::single_piece`]); none also of a rational curve.
     ///
     /// # Preconditions
     /// `part` is finite and has a width.
     ///
     /// # Cost
-    /// One extraction of a knot interval and its cut, O(degree²), no allocation.
+    /// As [`Nurbs::single_piece`].
     pub(crate) fn single_polynomial(&self, part: Range) -> Option<Segment<P>> {
+        self.single_piece(part).filter(|segment| !segment.is_rational())
+    }
+
+    /// The one polynomial or rational piece that the curve is over `part`, in Bernstein form there (over a period
+    /// beyond the knots with the parameter range of its piece); none over a knot.
+    ///
+    /// # Preconditions
+    /// `part` is finite and has a width.
+    ///
+    /// # Cost
+    /// One extraction of a knot interval, kept by the curve, and its cut, O(degree²).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NurbsCurve;
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// // The second half of a parabola starts at its shoulder.
+    /// let parabola = NurbsCurve::conic(Vec3::ZERO, Vec3::new(1.0, 2.0, 0.0), Vec3::new(2.0, 0.0, 0.0), 1.0)
+    ///     .expect("regular");
+    /// let half = parabola.single_piece(Range::new(0.5, 1.0)).expect("no knot between");
+    /// assert_eq!(half.value(0.5), Vec3::new(1.0, 1.0, 0.0));
+    /// ```
+    pub fn single_piece(&self, part: Range) -> Option<Segment<P>> {
         let mut only = None;
         let mut count = 0;
         self.pieces(part.lo(), part.hi(), |segment, shift| {
@@ -1615,13 +1638,15 @@ impl<P: InnerProductSpace> Nurbs<P> {
             if compare_exact(a, b, "the ends of a piece as cut from the range") == Ordering::Less {
                 count += 1;
                 let mut piece = *segment;
-                for point in &mut piece.points[..=segment.degree] {
-                    *point = *point + shift;
+                let n = segment.degree;
+                // A homogeneous point is moved by its weight times the shift.
+                for (point, &w) in piece.points[..=n].iter_mut().zip(&segment.weights[..=n]) {
+                    *point = *point + shift * w;
                 }
                 only = Some(piece);
             }
         });
-        only.filter(|segment| count == 1 && !segment.is_rational())
+        only.filter(|_| count == 1)
     }
 
     /// Visits the pieces of the curve over [t0, t1] in Bernstein form (see [`Axis::pieces`]), each with the shift by

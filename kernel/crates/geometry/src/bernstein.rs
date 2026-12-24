@@ -14,7 +14,7 @@ use std::f64::consts::FRAC_PI_2;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Box3, Comparison, InnerProductSpace, JetScalar, LowerBound,
-    OrientedBox, Range, UpperBound, Vec2, Vec3, VectorSpace, bernstein_elevate, bernstein_pair_weight,
+    OrientedBox, Polynomial, Range, UpperBound, Vec2, Vec3, VectorSpace, bernstein_elevate, bernstein_pair_weight,
     bernstein_split_rows_left, bernstein_split_rows_right, bernstein_value_and_slope, binomial, compare_exact,
     compare_with_tolerance, cos, equal_exact, larger_exact, largest_exact, same_parameter, smaller_exact,
     smallest_exact, sqrt, with_places,
@@ -1338,6 +1338,36 @@ impl<P: VectorSpace> Segment<P> {
 }
 
 impl<P: InnerProductSpace> Segment<P> {
+    /// The parameters in [t0, t1] at which the distance of `q` from the piece turns, ascending: its feet and the
+    /// farthest places between them ([`Polynomial::distance_slope`]). Empty where every place is as far.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite; the degree is at least 1 and at most a third of [`BERNSTEIN_CAPACITY`].
+    ///
+    /// # Cost
+    /// The roots of a polynomial of the degree 3 degree − 1.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Segment;
+    /// use pm_numerics::Vec2;
+    ///
+    /// // y = x² over [−1, 1], seen from (0, 1).
+    /// let parabola = [Vec2::new(-1.0, 1.0), Vec2::new(0.0, -1.0), Vec2::new(1.0, 1.0)];
+    /// let turns = Segment::polynomial(-1.0, 1.0, &parabola).distance_turns(Vec2::new(0.0, 1.0));
+    /// assert_eq!(turns.len(), 3);
+    /// assert!((turns[2] - 0.5_f64.sqrt()).abs() < 1e-12);
+    /// ```
+    pub fn distance_turns(&self, q: P) -> Vec<f64> {
+        let n = self.degree;
+        let slope = Polynomial::distance_slope(&self.points[..=n], &self.weights[..=n], q);
+        if slope.is_zero() {
+            return Vec::new();
+        }
+        let width = self.t1 - self.t0;
+        slope.sign_changes().into_iter().map(|s| self.t0 + width * s).collect()
+    }
+
     /// Where the regularity of the piece (its derivative vanishes nowhere over [t0, t1]) stays unproven: none where the
     /// coefficients of the numerator of its derivative ([`Segment::derivative_coefficients`]) are all non-zero and lie
     /// in a cone below π/2, or both halves are regular, down to [`crate::REGULARITY_MAX_DEPTH`] halvings; otherwise the
