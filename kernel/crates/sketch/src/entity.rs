@@ -646,7 +646,7 @@ pub const OPEN_SPLINE_POINTS: usize = 2;
 /// the line between them and enclose nothing.
 pub const CLOSED_SPLINE_POINTS: usize = 3;
 
-/// A circle or an arc: the entities with a centre and a radius, e.g. what `EqualRadius` or `Concentric` refer to.
+/// A circle or an arc: the entities with one radius, e.g. what `EqualRadius` refers to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RoundEntity<'a, P> {
     /// A circle, with a radius of its own.
@@ -722,6 +722,35 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::FixedPlane(_) => {
                 panic!("the entity is a circle or an arc, as the kinds of a constraint are checked when it is added")
             }
+        }
+    }
+
+    /// The centre of a circle, an ellipse or an arc of either, which the entity is built on; none for another kind.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::{CircleEntity, EntityGeometry, LineEntity};
+    ///
+    /// let circle = EntityGeometry::Circle(CircleEntity { center: "c", radius: 2.0 });
+    /// assert_eq!(circle.center(), Some(&"c"));
+    /// assert_eq!(EntityGeometry::Line(LineEntity { start: "a", end: "b" }).center(), None);
+    /// ```
+    pub fn center(&self) -> Option<&P> {
+        match self {
+            EntityGeometry::Circle(c) => Some(&c.center),
+            EntityGeometry::Arc(a) => Some(&a.center),
+            EntityGeometry::Ellipse(e) => Some(&e.center),
+            EntityGeometry::EllipticalArc(a) => Some(&a.center),
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => None,
         }
     }
 

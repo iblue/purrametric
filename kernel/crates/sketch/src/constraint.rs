@@ -151,11 +151,11 @@ pub enum GeometricConstraint<P, E> {
         /// The second curve.
         curve_b: E,
     },
-    /// Circles or arcs with the same centre.
+    /// Circles, ellipses or arcs of them with the same centre ([`crate::EntityGeometry::center`]).
     Concentric {
-        /// The first circle or arc.
+        /// The first curve.
         a: E,
-        /// The second circle or arc.
+        /// The second curve.
         b: E,
     },
     /// Two lines of equal length.

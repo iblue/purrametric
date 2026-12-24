@@ -1391,6 +1391,12 @@ impl Builder<'_> {
         }
     }
 
+    /// The column of the centre of a curve that has one, as the kinds of a constraint are checked when it is added.
+    fn center(&self, e: EntityId) -> usize {
+        let center = self.geometry(e).center();
+        self.column(*center.expect("the entity of a relation of centres has a centre"))
+    }
+
     fn round(&self, e: EntityId) -> RoundColumns {
         match self.geometry(e).round() {
             RoundEntity::Circle(c) => RoundColumns::Circle {
@@ -1997,8 +2003,8 @@ impl Builder<'_> {
                 G::CurvatureContinuous { curve_a, curve_b } => return self.continuous(id, curve_a, curve_b, 2),
                 G::G3 { curve_a, curve_b } => return self.continuous(id, curve_a, curve_b, 3),
                 G::Concentric { a, b } => Equation::SameCenter {
-                    a: self.round(a).center_column(),
-                    b: self.round(b).center_column(),
+                    a: self.center(a),
+                    b: self.center(b),
                 },
                 G::EqualLength { line_a, line_b } => Equation::EqualLength {
                     a: self.line(line_a),

@@ -1360,6 +1360,10 @@ impl Sketch {
             EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => Ok(()),
             _ => wrong(e),
         };
+        let centered = |e: EntityId| match kind(e).center() {
+            Some(_) => Ok(()),
+            None => wrong(e),
+        };
         // Lines, circles and arcs: what tangency, which the solver formulates for these, takes.
         let curve = |e: EntityId| match kind(e) {
             EntityGeometry::Line(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => Ok(()),
@@ -1479,7 +1483,8 @@ impl Sketch {
                 G::CurvatureContinuous { curve_a, curve_b } | G::G3 { curve_a, curve_b } => {
                     continuous(curve_a, curve_b)
                 }
-                G::Concentric { a, b } | G::EqualRadius { a, b } => round(a).and(round(b)),
+                G::Concentric { a, b } => centered(a).and(centered(b)),
+                G::EqualRadius { a, b } => round(a).and(round(b)),
                 G::Midpoint { curve, .. } | G::PointOnCurve { curve, .. }
                     if matches!(kind(curve), EntityGeometry::Point(_)) =>
                 {
