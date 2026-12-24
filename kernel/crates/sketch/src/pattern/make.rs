@@ -309,6 +309,7 @@ impl Sketch {
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_) => Ok(()),

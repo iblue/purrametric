@@ -412,12 +412,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.ellipse': 'Eine Ellipse aus Mittelpunkt, Ende einer Halbachse und Länge der anderen zeichnen.',
   'tip.tool.arc': 'Einen Bogen aus Mittelpunkt, Anfang und Ende zeichnen.',
   'tip.tool.tangentArc': 'Eine Kurve mit einem Bogen fortsetzen, der entlang ihrer Tangente abgeht.',
+  'tip.tool.conic':
+    'Einen Ellipsen-, Parabel- oder Hyperbelbogen aus seinen Enden und dem Schnittpunkt seiner Tangenten zeichnen.',
   'tip.tool.spline': 'Eine glatte Kurve durch Punkte zeichnen.',
   'tip.tool.controlPointSpline': 'Eine glatte Kurve zeichnen, die Kontrollpunkte formen, in einem gewählten Grad.',
   'tip.tool.text': 'Einen Text in einer Schrift setzen.',
   'tip.tool.threePointArc': 'Einen Bogen aus Anfang und Ende durch einen dritten Punkt zeichnen.',
   'tip.tool.point': 'Einen Punkt setzen.',
-  'tip.tool.dimension': 'Einen Abstand, Radius, Durchmesser oder Winkel mit seinem Wert hinzufügen.',
+  'tip.tool.dimension': 'Einen Abstand, Radius, Durchmesser, Winkel oder Rho mit seinem Wert hinzufügen.',
   'tip.tool.trim': 'Das Stück eines Elements zwischen seinen Schnittpunkten entfernen.',
   'tip.tool.split': 'Eine Kurve mit zwei Enden in zwei Stücke teilen.',
   'tip.tool.insertSplinePoint':
@@ -441,7 +443,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Zwei Linien rechtwinklig zueinander machen, oder das Ende eines Splines rechtwinklig zu der Linie, auf der es liegt.',
   'tip.constraint.collinear': 'Linien auf eine gemeinsame Gerade legen.',
   'tip.constraint.tangent':
-    'Zwei Kurven tangential machen, einen Spline an dem Ende, an dem er die andere Kurve trifft.',
+    'Zwei Kurven tangential machen, einen Spline oder Kegelschnitt an dem Ende, an dem er die andere Kurve trifft.',
   'tip.constraint.curvatureContinuous':
     'Zwei Kurven dort krümmungsstetig machen, wo sie sich treffen; schließt Tangentialität ein.',
   'tip.constraint.g3': 'Die Krümmung zweier Kurven dort stetig ändern lassen, wo sie sich treffen; schließt G2 ein.',
@@ -471,6 +473,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.ellipse': 'Ellipse',
   'tool.arc': 'Bogen',
   'tool.tangentArc': 'Tangentialbogen',
+  'tool.conic': 'Kegelschnitt',
   'tool.spline': 'Spline',
   'tool.controlPointSpline': 'Spline über Kontrollpunkte',
   'tool.text': 'Text',
@@ -518,6 +521,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'constraint.arcAngle': 'Bogenwinkel',
   'constraint.distanceRatio': 'Abstandsverhältnis',
   'constraint.curveFraction': 'Stelle auf einer Kurve',
+  'constraint.rho': 'Rho',
 
   'view.front': 'Vorne',
   'view.back': 'Hinten',
@@ -1502,6 +1506,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.tangentArc':
     'Das Ende einer Linie oder eines Bogens oder eine beliebige Stelle einer Kurve anklicken, dann das Ende des Bogens.',
   'hint.tool.threePointArc': 'Anfang und Ende anklicken, dann einen Punkt, durch den der Bogen läuft.',
+  'hint.tool.conic':
+    'Anfang und Ende anklicken, dann die Spitze, in der sich die Tangenten beider Enden treffen, dann einen Punkt, der ' +
+    'bestimmt, wie voll die Kurve ist: Rho reicht von 0 an der geraden Linie bis 1 an der Spitze.',
   'hint.tool.text': 'Klicken, wo der Text beginnt, dann tippen. Der Punkt über dem Anfang dreht und skaliert den Text.',
   'hint.tool.spline':
     'Die Punkte anklicken, durch die die Kurve läuft; Doppelklick, Enter oder Esc beendet sie, ein Klick auf den ersten Punkt schließt sie.',
@@ -1509,10 +1516,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Kontrollpunkte anklicken; Doppelklick, Enter oder Esc beendet den Spline, ein Klick auf den ersten Punkt schließt ihn. Der Grad wird unten eingestellt; solange es wenige Punkte sind, ist er um eins kleiner als ihre Zahl.',
   'hint.tool.point': 'Klicken, um einen Punkt zu setzen.',
   'hint.tool.dimension':
-    'Kreis oder Bogen, zwei Punkte, Punkt und Linie oder zwei Linien anklicken; für die Länge einer Linie diese anklicken und dann daneben klicken.',
+    'Kreis, Bogen oder Kegelschnitt, zwei Punkte, Punkt und Linie oder zwei Linien anklicken; für die Länge einer Linie diese anklicken und dann daneben klicken.',
   'hint.tool.trim': 'Das Stück eines Elements anklicken, das entfernt werden soll.',
   'hint.tool.split':
-    'Eine Linie, einen Bogen oder einen offenen Spline an der Teilungsstelle anklicken, oder einen Punkt, um alles zu teilen, worauf er liegt.',
+    'Eine Linie, einen Bogen, einen Kegelschnitt oder einen offenen Spline an der Teilungsstelle anklicken, oder einen Punkt, um alles zu teilen, worauf er liegt.',
   'hint.tool.insertSplinePoint': 'Einen Spline an der Stelle anklicken, an der ein Punkt hinzukommen soll.',
   'hint.tool.fillet':
     'Eine Ecke anklicken, an der zwei Linien oder Bögen zusammentreffen. Die Ecke bleibt als Punkt auf beiden Kurven.',
@@ -1624,6 +1631,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'dimension.title.length': 'Länge (mm)',
   'dimension.title.angle': 'Winkel (°)',
   'dimension.title.factor': 'Verhältnis',
+  'dimension.title.rho': 'Rho (0 bis 1)',
   'dimension.title.offset': 'Abstand (mm)',
   'dimension.length': '{value}',
   'dimension.driven': 'Σ {dimension}',
@@ -1631,6 +1639,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'field.drivenMark': 'Σ',
   'expression.unknownName': '{name} ist keine Variable des Bauteils.',
   'dimension.ratio': '×{value}',
+  'dimension.rho': 'ρ {value}',
   'dimension.diameter': '⌀{value}',
   'dimension.radius': 'R{value}',
   'dimension.angle': '{value}°',
@@ -1817,6 +1826,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Arc': 'Bogen',
   'token.Ellipse': 'Ellipse',
   'token.EllipticalArc': 'Ellipsenbogen',
+  'token.Conic': 'Kegelschnitt',
   'token.InterpolatingSpline': 'Spline',
   'token.ControlPointSpline': 'Kontrollpunkt-Spline',
   'token.Convert': 'Übernommen',
@@ -2609,7 +2619,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.OutOfRange.HalfTurn': 'Der Winkel zwischen zwei Linien muss zwischen 0° und 180° liegen.',
   'error.Sketch.OutOfRange.BelowFullTurn': 'Der Öffnungswinkel eines Bogens muss zwischen 0° und 360° liegen.',
   'error.Sketch.OutOfRange.Fraction':
-    'Eine Stelle auf einer Kurve muss zwischen ihren Enden liegen, über 0 und unter 1.',
+    'Eine Stelle auf einer Kurve und das Rho eines Kegelschnitts liegen zwischen den Enden, über 0 und unter 1.',
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
   'error.Sketch.NoIntersection': '{o0} trifft dort auf nichts, woran getrimmt oder bis wohin verlängert werden könnte.',

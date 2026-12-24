@@ -430,6 +430,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
   toolCommand('arc', 'arc', 'tool.arc', 'tip.tool.arc', key('a')),
   toolCommand('threePointArc', 'threePointArc', 'tool.threePointArc', 'tip.tool.threePointArc'),
   toolCommand('tangentArc', 'tangentArc', 'tool.tangentArc', 'tip.tool.tangentArc'),
+  toolCommand('conic', 'conic', 'tool.conic', 'tip.tool.conic'),
   toolCommand('spline', 'spline', 'tool.spline', 'tip.tool.spline'),
   toolCommand('controlPointSpline', 'controlPointSpline', 'tool.controlPointSpline', 'tip.tool.controlPointSpline'),
   toolCommand('text', 'sketchText', 'tool.text', 'tip.tool.text'),
@@ -1216,7 +1217,7 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
       label: 'panel.draw',
       sections: [
         ['tool.line', 'tool.rect', 'tool.centerRect', 'tool.slot', 'tool.polygon'],
-        ['tool.circle', 'tool.ellipse', 'tool.arc', 'tool.threePointArc', 'tool.tangentArc'],
+        ['tool.circle', 'tool.ellipse', 'tool.arc', 'tool.threePointArc', 'tool.tangentArc', 'tool.conic'],
         ['tool.spline', 'tool.controlPointSpline', 'tool.text', 'tool.point'],
       ],
       promoted: ['tool.line', 'tool.rect', 'tool.circle'],

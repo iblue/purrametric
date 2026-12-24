@@ -289,6 +289,14 @@ arc: R,
 /**
  * The opening angle in radians.
  */
+value: number, } | { "type": "rho", 
+/**
+ * The conic.
+ */
+conic: R, 
+/**
+ * The fraction, above 0 and below 1.
+ */
 value: number, } | { "type": "distanceRatio", 
 /**
  * The start of the measured distance.

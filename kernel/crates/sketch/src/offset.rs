@@ -24,14 +24,16 @@
 //! corner, and so does the free end of a chain. Where one point becomes several, the ends of the pieces are keyed `End`
 //! and `Start` by their entities: where an arc joins two pieces, whose centre and middle are keyed `Center` and `Mid`
 //! by the corner, and where chains end because more than two entities meet, e.g. at a corner two converted faces share.
+//! Where two arcs join the same two entities (the corners of a D), or several pieces of one entity end so, these keys
+//! have the rank of the corner or of the piece they are taken from ([`JoinKeys`]).
 
 use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{ChainOffsetError, Join, MovedFrom, PlanarLoop, PlanarPiece};
+use pm_geometric_algorithms::{ChainOffsetError, Join, MovedFrom, MovedPiece, PlanarLoop, PlanarPiece};
 use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame, Plane};
-use pm_naming::{Name, Token};
+use pm_naming::{NO_RANK, Name, Token};
 use pm_numerics::{Box3, CONSTRAINT_TARGET, Comparison, Vec3, compare_exact};
 
 use crate::area_sense;
@@ -56,6 +58,40 @@ struct Chain {
     closed: bool,
     /// Whether other chains end where this one starts, and where it ends; never for a closed one.
     meets_others: [bool; 2],
+}
+
+/// A chain with its Curves moved to the side the module names.
+struct MovedChain {
+    chain: Chain,
+    /// The moved pieces and the arcs that join them, along the chain.
+    moved: Vec<MovedPiece>,
+    /// Per corner, by the piece it ends, whether an arc joins it.
+    rounded: Vec<bool>,
+}
+
+/// The keys of what the corners at which one point becomes several bring into a yield: the ends of the pieces there,
+/// and the arcs that join two of them with their points, each with the rank of what it is taken from.
+///
+/// Invariant: every key occurs once. Established by [`Derived::join_keys`]: the corners of a yield have different keys,
+/// and so have its pieces.
+struct JoinKeys(Vec<DerivedKey>);
+
+impl JoinKeys {
+    /// `key` as the yield has it: with its rank where several of these objects have its role and its sources, without
+    /// one for the only object.
+    ///
+    /// # Preconditions
+    /// `key` is one of these keys.
+    ///
+    /// # Cost
+    /// O(keys).
+    fn settled(&self, key: DerivedKey) -> DerivedKey {
+        let same = |other: &&DerivedKey| other.role == key.role && other.sources == key.sources;
+        match self.0.iter().filter(same).count() {
+            1 => DerivedKey { rank: NO_RANK, ..key },
+            _ => key,
+        }
+    }
 }
 
 impl Derived {
@@ -91,6 +127,7 @@ impl Derived {
                 e.geometry,
                 EntityGeometry::Ellipse(_)
                     | EntityGeometry::EllipticalArc(_)
+                    | EntityGeometry::Conic(_)
                     | EntityGeometry::InterpolatingSpline(_)
                     | EntityGeometry::ControlPointSpline(_)
                     | EntityGeometry::Text(_)
@@ -109,10 +146,62 @@ impl Derived {
                 out.entity(e.key.clone(), EntityGeometry::Circle(CircleEntity { center, radius }));
             }
         }
-        for chain in self.chains() {
-            self.offset_chain(&chain, distance, &mut out)?;
+        let chains = self
+            .chains()
+            .into_iter()
+            .map(|chain| self.moved_chain(chain, distance))
+            .collect::<Result<Vec<MovedChain>, SketchError>>()?;
+        let keys = self.join_keys(&chains);
+        for chain in &chains {
+            self.yield_chain(chain, &keys, &mut out);
         }
         Ok(out)
+    }
+
+    /// The key of the piece `i` of `chain`.
+    fn key_of(&self, chain: &Chain, i: usize) -> &DerivedKey {
+        &self.entities[chain.pieces[i].entity].key
+    }
+
+    /// The key of the corner at which the piece `k` of `chain` ends.
+    fn corner_key(&self, chain: &Chain, k: usize) -> &DerivedKey {
+        &self.points[self.travel(chain.pieces[k]).1].key
+    }
+
+    /// The key of the arc that joins the piece `k` of `chain` to the next one: `Corner` from both, with the rank of the
+    /// piece `k`, as a piece ends at one corner of its chain.
+    fn arc_key(&self, chain: &Chain, k: usize) -> DerivedKey {
+        let (ends, starts) = (self.key_of(chain, k), self.key_of(chain, (k + 1) % chain.pieces.len()));
+        let sources = ends.sources.iter().chain(&starts.sources).cloned().collect();
+        DerivedKey::of_rank(Token::Corner, sources, ends.rank)
+    }
+
+    /// The keys of everything the corners of `chains` bring into the yield at which one point becomes several: those
+    /// an arc closes, and the ends at which others meet.
+    ///
+    /// # Cost
+    /// O(corners).
+    fn join_keys(&self, chains: &[MovedChain]) -> JoinKeys {
+        let mut keys = Vec::new();
+        for MovedChain { chain, rounded, .. } in chains {
+            for k in (0..rounded.len()).filter(|&k| rounded[k]) {
+                let corner = self.corner_key(chain, k);
+                keys.extend([
+                    self.arc_key(chain, k),
+                    corner.in_role(Token::Center),
+                    corner.in_role(Token::Mid),
+                    self.key_of(chain, k).in_role(Token::End),
+                    self.key_of(chain, (k + 1) % rounded.len()).in_role(Token::Start),
+                ]);
+            }
+            if chain.meets_others[0] {
+                keys.push(self.key_of(chain, 0).in_role(Token::Start));
+            }
+            if chain.meets_others[1] {
+                keys.push(self.key_of(chain, rounded.len() - 1).in_role(Token::End));
+            }
+        }
+        JoinKeys(keys)
     }
 
     /// The endpoint indices of an entity that participates in a chain through shared points.
@@ -125,6 +214,7 @@ impl Derived {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
@@ -250,12 +340,14 @@ impl Derived {
         if piece.reversed { (end, start) } else { (start, end) }
     }
 
-    /// Offsets one chain into `out`: its Curves moved by `distance` with round joins
-    /// ([`GeometricAlgorithmsChain::offset_in`]), to the side the module names, keyed as it describes.
-    fn offset_chain(&self, chain: &Chain, distance: f64, out: &mut Derived) -> Result<(), SketchError> {
+    /// `chain` with its Curves moved by `distance` with round joins ([`GeometricAlgorithmsChain::offset_in`]), to the
+    /// side the module names.
+    ///
+    /// # Errors
+    /// [`SketchError::NotOffsettable`] as [`Derived::offset`].
+    fn moved_chain(&self, chain: Chain, distance: f64) -> Result<MovedChain, SketchError> {
         let n = chain.pieces.len();
-        let key_of = |i: usize| &self.entities[chain.pieces[i].entity].key;
-        let refused = |i: usize| SketchError::NotOffsettable(source_of(key_of(i)));
+        let refused = |i: usize| SketchError::NotOffsettable(source_of(self.key_of(&chain, i)));
         let pieces = chain
             .pieces
             .iter()
@@ -314,15 +406,21 @@ impl Derived {
                     refused((corner + 1) % n)
                 }
             })?;
-        // Per corner, by the piece it ends, whether an arc joins it.
         let mut rounded = vec![false; n];
         for m in &moved {
             if let MovedFrom::Corner(k) = m.from {
                 rounded[k] = true;
             }
         }
-        // The pieces first, then the arcs at the corners.
-        for m in &moved {
+        Ok(MovedChain { chain, moved, rounded })
+    }
+
+    /// Adds a moved chain to `out`, keyed as the module describes: the pieces first, then the arcs at the corners.
+    fn yield_chain(&self, moved: &MovedChain, keys: &JoinKeys, out: &mut Derived) {
+        let MovedChain { chain, moved, rounded } = moved;
+        let n = chain.pieces.len();
+        let key_of = |i: usize| self.key_of(chain, i);
+        for m in moved {
             let MovedFrom::Piece(i) = m.from else {
                 continue;
             };
@@ -346,17 +444,13 @@ impl Derived {
             } else {
                 Some(i - 1)
             };
-            let parts = [
-                before.map_or(chain.meets_others[0], |k| rounded[k]),
-                rounded[i] || (!chain.closed && i == n - 1 && chain.meets_others[1]),
-            ];
-            let start_key = if parts[0] {
-                role(Token::Start, key_of(i))
+            let start_key = if before.map_or(chain.meets_others[0], |k| rounded[k]) {
+                keys.settled(key_of(i).in_role(Token::Start))
             } else {
                 self.points[start].key.clone()
             };
-            let end_key = if parts[1] {
-                role(Token::End, key_of(i))
+            let end_key = if rounded[i] || (i == n - 1 && chain.meets_others[1]) {
+                keys.settled(key_of(i).in_role(Token::End))
             } else {
                 self.points[end].key.clone()
             };
@@ -389,23 +483,20 @@ impl Derived {
             };
             out.entity(key_of(i).clone(), geometry);
         }
-        for m in &moved {
+        for m in moved {
             let MovedFrom::Corner(k) = m.from else {
                 continue;
             };
-            let j = (k + 1) % n;
             let Curve::Circle(c) = &m.piece.curve else {
                 panic!("a round join is an arc about its corner")
             };
-            let corner_key = &self.points[self.travel(chain.pieces[k]).1].key;
-            let center = out.point(role(Token::Center, corner_key), c.frame().origin());
-            let mid = out.point(role(Token::Mid, corner_key), middle(&m.piece));
-            let start = out.point(role(Token::End, key_of(k)), m.start);
-            let end = out.point(role(Token::Start, key_of(j)), m.end);
-            let mut sources = key_of(k).sources.clone();
-            sources.extend(key_of(j).sources.iter().cloned());
+            let corner = self.corner_key(chain, k);
+            let center = out.point(keys.settled(corner.in_role(Token::Center)), c.frame().origin());
+            let mid = out.point(keys.settled(corner.in_role(Token::Mid)), middle(&m.piece));
+            let start = out.point(keys.settled(key_of(k).in_role(Token::End)), m.start);
+            let end = out.point(keys.settled(key_of((k + 1) % n).in_role(Token::Start)), m.end);
             out.entity(
-                DerivedKey::new(Token::Corner, sources),
+                keys.settled(self.arc_key(chain, k)),
                 EntityGeometry::Arc(ArcEntity {
                     center,
                     start,
@@ -414,7 +505,6 @@ impl Derived {
                 }),
             );
         }
-        Ok(())
     }
 
     /// The keys of the centre and the middle of an arc of this yield.
@@ -426,6 +516,7 @@ impl Derived {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
@@ -440,11 +531,6 @@ impl Derived {
 /// The point in the middle of the range of `piece`: for an arc the point that fixes its sense.
 fn middle(piece: &ChainPiece) -> Vec3 {
     piece.curve.eval((piece.t0 + piece.t1) / 2.0)
-}
-
-/// The key of a point in role `role` taken from the sources of `key`.
-fn role(role: Token, key: &DerivedKey) -> DerivedKey {
-    DerivedKey::new(role, key.sources.clone())
 }
 
 /// The source an entity of a yield is named after, for an error.
@@ -537,6 +623,109 @@ mod tests {
         ));
     }
 
+    /// The arcs of `offset` that join two pieces, each with its key, where its centre lies and where its other points
+    /// do.
+    fn joins(offset: &Derived) -> Vec<(DerivedKey, Vec3, [Vec3; 3])> {
+        offset
+            .entities
+            .iter()
+            .filter(|e| e.key.role == Token::Corner)
+            .map(|e| {
+                let G::Arc(a) = &e.geometry else { panic!("an arc") };
+                let others = [a.start, a.mid, a.end].map(|i| offset.at(i));
+                (e.key.clone(), offset.at(a.center), others)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_two_corners_of_a_d_get_an_arc_each() {
+        // A half disc of radius 5 above its chord: both its corners lie between the same two entities.
+        let corner = |rank| DerivedKey::ranked(Token::Corner, vec![model(101), model(102)], rank);
+        let mut d = Derived::default();
+        let center = d.point(key(1), Vec3::ZERO);
+        let right = d.point(corner(1), Vec3::new(5.0, 0.0, 0.0));
+        let top = d.point(key(2), Vec3::new(0.0, 5.0, 0.0));
+        let left = d.point(corner(2), Vec3::new(-5.0, 0.0, 0.0));
+        d.entity(
+            key(101),
+            G::Arc(ArcEntity {
+                center,
+                start: right,
+                mid: top,
+                end: left,
+            }),
+        );
+        d.entity(
+            key(102),
+            G::Line(LineEntity {
+                start: left,
+                end: right,
+            }),
+        );
+        let offset = d.offset(0.5).expect("offsets");
+        let joins = joins(&offset);
+        let [left, right] = &joins[..] else {
+            panic!("two arcs, got {joins:?}")
+        };
+        for ((_, center, others), at) in [(left, -5.0), (right, 5.0)] {
+            assert!(near(*center, Vec3::new(at, 0.0, 0.0)));
+            for p in others {
+                assert!((p.dist(*center) - 0.5).abs() <= 1e-12 && p.y <= 1e-12, "{p:?}");
+            }
+        }
+        // Their points are told apart by the ranks of the corners; the arcs run from one entity to the other and back.
+        for (rank, at) in [(1, 5.0), (2, -5.0)] {
+            assert!(near(
+                position(&offset, &corner(rank).in_role(Token::Center)),
+                Vec3::new(at, 0.0, 0.0)
+            ));
+        }
+        let between = |a, b| DerivedKey::new(Token::Corner, vec![model(a), model(b)]);
+        assert_eq!([&left.0, &right.0], [&between(101, 102), &between(102, 101)]);
+        // Moved inward both corners stay corners.
+        assert_eq!(d.offset(-0.5).expect("offsets").entities.len(), 2);
+    }
+
+    #[test]
+    fn a_line_in_two_pieces_ends_at_an_arc_with_each() {
+        // A box whose lower side has a notch, so that both of its pieces end at a corner on the outside.
+        let corners = [
+            (0.0, 0.0),
+            (2.0, 0.0),
+            (3.0, 1.0),
+            (4.0, 0.0),
+            (6.0, 0.0),
+            (6.0, 4.0),
+            (0.0, 4.0),
+        ];
+        let mut d = polyline(&corners, true);
+        let piece = |rank| DerivedKey::ranked(Token::Projected, vec![model(101)], rank);
+        d.entities[0].key = piece(1);
+        d.entities[3].key = piece(2);
+        let offset = d.offset(0.5).expect("offsets");
+        for (role, rank, x) in [
+            (Token::Start, 1, 0.0),
+            (Token::End, 1, 2.0),
+            (Token::Start, 2, 4.0),
+            (Token::End, 2, 6.0),
+        ] {
+            assert!(near(
+                position(&offset, &piece(rank).in_role(role)),
+                Vec3::new(x, -0.5, 0.0)
+            ));
+        }
+        // Six corners lie on the outside, the one in the notch is cut back; every arc stands about its own corner.
+        let joins = joins(&offset);
+        assert_eq!(joins.len(), 6);
+        for (key, center, others) in &joins {
+            assert!(corners.iter().any(|&(x, y)| near(*center, Vec3::new(x, y, 0.0))));
+            assert!(others.iter().all(|p| (p.dist(*center) - 0.5).abs() <= 1e-12), "{key:?}");
+        }
+        // The only object of its role and sources has no rank.
+        assert!(joins.iter().all(|(key, ..)| !key.is_ranked()));
+    }
+
     #[test]
     fn a_square_moved_inward_is_cut_back_at_its_corners() {
         let offset = polyline(&SQUARE, true).offset(-1.0).expect("offsets");
@@ -595,6 +784,37 @@ mod tests {
                     assert!((off - distance).abs() < 1e-9, "{:?} runs at {off} from its side", e.key);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_line_in_two_pieces_ends_with_each_where_more_than_two_lines_meet() {
+        // Each piece has two more lines at both of its ends, so that each is a chain of its own.
+        let mut d = Derived::default();
+        let piece = |rank| DerivedKey::ranked(Token::Projected, vec![model(101)], rank);
+        let mut numbers = 1..;
+        let mut next = || key(numbers.next().expect("a number"));
+        for (rank, [from, to]) in [(1, [0.0, 4.0]), (2, [6.0, 10.0])] {
+            let [start, end] = [from, to].map(|x| d.point(next(), Vec3::new(x, 0.0, 0.0)));
+            d.entity(piece(rank), G::Line(LineEntity { start, end }));
+            for (at, x) in [(start, from), (end, to)] {
+                for y in [-3.0, 3.0] {
+                    let end = d.point(next(), Vec3::new(x, y, 0.0));
+                    d.entity(next(), G::Line(LineEntity { start: at, end }));
+                }
+            }
+        }
+        let offset = d.offset(0.5).expect("offsets");
+        for (role, rank, x) in [
+            (Token::Start, 1, 0.0),
+            (Token::End, 1, 4.0),
+            (Token::Start, 2, 6.0),
+            (Token::End, 2, 10.0),
+        ] {
+            assert!(near(
+                position(&offset, &piece(rank).in_role(role)),
+                Vec3::new(x, 0.5, 0.0)
+            ));
         }
     }
 

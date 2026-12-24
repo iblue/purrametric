@@ -558,6 +558,14 @@ const BODIES = {
     `<circle cx="4" cy="17" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="20" cy="17" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="12" cy="8.5" r="1.9" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  conic:
+    `<path d="M3.5 19.5L15.5 3.5L20.5 19.5" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.4 1.4"/>` +
+    `<path d="M3.5 19.5Q15.5 3.5 20.5 19.5" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="3.5" cy="19.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="20.5" cy="19.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="15.5" cy="3.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="13.75" cy="11.5" r="1.9" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>`,
   spline:
     `<path d="M4 17C6 7 10 6 12 12S18 17 20 7" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="4" cy="17" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +

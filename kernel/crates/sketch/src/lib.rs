@@ -90,6 +90,7 @@ mod quantity;
 mod regions;
 mod runs_on;
 mod shape;
+mod shoulder;
 mod sketch;
 mod snap_points;
 mod solve;
@@ -120,6 +121,10 @@ mod wall_tests;
 
 #[cfg(test)]
 mod chamfer_tests;
+#[cfg(test)]
+mod conic_operations_tests;
+#[cfg(test)]
+mod conic_tests;
 #[cfg(test)]
 mod continuity_tests;
 #[cfg(test)]
@@ -153,6 +158,8 @@ mod spline_tests;
 #[cfg(test)]
 mod far_start_tests;
 #[cfg(test)]
+mod runs_on_conics_tests;
+#[cfg(test)]
 mod runs_on_images_tests;
 #[cfg(test)]
 mod runs_on_tests;
@@ -182,9 +189,10 @@ pub use detach::CopyLoss;
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
 pub use edit::{FIRST_YIELDED, SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
 pub use entity::{
-    ArcEntity, CLOSED_CONTROL_POINTS, CLOSED_SPLINE_POINTS, CircleEntity, ControlPointSplineEntity, EllipseEntity,
-    EllipticalArcEntity, Entity, EntityGeometry, FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity,
-    LineEntity, MIDDLE_SHARE, OPEN_SPLINE_POINTS, PointEntity, RoundEntity, SketchPoint, TurnCopy,
+    ArcEntity, CLOSED_CONTROL_POINTS, CLOSED_SPLINE_POINTS, CircleEntity, ConicEntity, ControlPointSplineEntity,
+    EllipseEntity, EllipticalArcEntity, Entity, EntityGeometry, FixedCurveEntity, FixedPlaneEntity,
+    InterpolatingSplineEntity, LineEntity, MIDDLE_SHARE, OPEN_SPLINE_POINTS, PointEntity, RoundEntity, SketchPoint,
+    TurnCopy,
 };
 pub use error::SketchError;
 pub use fillet::FILLET_CREATES;

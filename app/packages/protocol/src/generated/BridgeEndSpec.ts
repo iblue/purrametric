@@ -8,8 +8,8 @@ import type { SketchRef } from "./SketchRef";
  */
 export type BridgeEndSpec = { 
 /**
- * The curve the bridge continues: a line, an arc, a curve taken from the model or a spline by control points (of
- * G0 any curve with ends).
+ * The curve the bridge continues: a line, an arc, a conic, a curve taken from the model or a spline by control
+ * points (of G0 any curve with ends).
  */
 curve: SketchRef, 
 /**

@@ -15,13 +15,14 @@
 //!
 //! **Rows**, in this order: the implicit equations of the entities ascending by ID (an arc keeps start, mid and end
 //! equally far from its centre and mid equally far from start and end; an ellipse keeps its semi-axes perpendicular,
-//! an arc of one also its start, mid and end on the ellipse; a spline has none; a copy on another turn of a Surface
-//! Sketch or an entity of an instance of a pattern has none, it follows its original), every copy of a point at its
-//! original moved by Rᵗᵘʳⁿ ascending by ID (a copy of a circle shares the radius of its original), every point of an
-//! instance that something holds at its original moved to the instance ascending by ID, the held points (the origin at
-//! (0, 0), then every point of a derivation where it lies, ascending by ID) and the radii of the circles of
-//! derivations, then the constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are
-//! thereby found in the order they were added, so the newer of two contradicting constraints is the one reported.
+//! an arc of one also its start, mid and end on the ellipse; a conic keeps its shoulder on the way from the middle of
+//! its chord to its apex; a spline has none; a copy on another turn of a Surface Sketch or an entity of an instance of
+//! a pattern has none, it follows its original), every copy of a point at its original moved by Rᵗᵘʳⁿ ascending by ID
+//! (a copy of a circle shares the radius of its original), every point of an instance that something holds at its
+//! original moved to the instance ascending by ID, the held points (the origin at (0, 0), then every point of a
+//! derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the constraints
+//! ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the order they
+//! were added, so the newer of two contradicting constraints is the one reported.
 //!
 //! **Lengths** that the dimensions hold (a distance, a length, a radius, their ratios and equalities) are measured in
 //! the metric of the sketch, through [`Lengths`]: on the Faces of a Surface Sketch their own, elsewhere the flat's own,
@@ -31,7 +32,8 @@
 //! **Formulations** avoid gradients that vanish where they matter: tangency at a common point is "radius
 //! perpendicular to the line" (line and arc) or "centres and common point on a straight line" (two arcs) instead of a
 //! distance equal to a radius. A common point is any point that the structure of the sketch puts on both curves: a
-//! shared end, or a point that a constraint puts on one curve and that lies on the other. Every residual is a length,
+//! shared end, or a point that a constraint puts on one curve and that lies on the other. A conic has its tangent at an
+//! end along the leg from there to its apex and takes part in a tangency as that line. Every residual is a length,
 //! so that "solved" means the same for every constraint: at most the constraint resolution.
 //!
 //! **Signs** that a distance or an angle keeps (the side of a point, the sense of rotation) are taken when the system
@@ -57,9 +59,9 @@ use crate::lengths::Lengths;
 use crate::pattern::InstanceMotion;
 use crate::quantity::{
     Across, Axis, Grad, RowRef, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space,
-    arc_counterclockwise, binormal_curvature, binormal_curvature_along, binormal_curvature_change,
-    binormal_curvature_change_along, cross_over_length, distance_from_line, dot_over_length, on_ellipse, opening, sine,
-    sine_along,
+    apex_weight, arc_counterclockwise, binormal_curvature, binormal_curvature_along, binormal_curvature_change,
+    binormal_curvature_change_along, conic_derivatives, conic_derivatives_back, cross_over_length, distance_from_line,
+    dot_over_length, fraction_along, on_conic, on_ellipse, opening, sine, sine_along,
 };
 use crate::sketch::Sketch;
 
@@ -198,6 +200,45 @@ impl ArcColumns {
     }
 }
 
+/// The columns of a conic: its ends, its apex and its shoulder.
+#[derive(Clone, Copy, Debug)]
+struct ConicColumns {
+    start: usize,
+    end: usize,
+    apex: usize,
+    shoulder: usize,
+}
+
+impl ConicColumns {
+    /// Stage 1 of a conic: the ways from the middle of its chord to its shoulder and to its apex.
+    fn median(&self, at: At<'_>) -> (Spatial, Spatial) {
+        let middle = self.middle(at);
+        (
+            at.point(self.shoulder).minus(&middle),
+            at.point(self.apex).minus(&middle),
+        )
+    }
+
+    /// Stage 1 of a conic: the middle of its chord.
+    fn middle(&self, at: At<'_>) -> Spatial {
+        at.point(self.start).midpoint(&at.point(self.end))
+    }
+
+    /// Stage 1 of a conic: its chord, end − start.
+    fn chord(&self, at: At<'_>) -> Spatial {
+        at.point(self.end).minus(&at.point(self.start))
+    }
+
+    /// The conic from its end to its start.
+    fn reversed(&self) -> ConicColumns {
+        ConicColumns {
+            start: self.end,
+            end: self.start,
+            ..*self
+        }
+    }
+}
+
 /// The columns of a circle or an arc.
 #[derive(Clone, Copy, Debug)]
 enum RoundColumns {
@@ -271,6 +312,9 @@ enum Jet {
     /// An arc at its point in `point`, by its angle: C′ = `sense` · n × q, C″ = −q, C‴ = −C′ for q = point − centre
     /// and n the normal of its plane, about which it runs counterclockwise; `sense` 1 along it, −1 against it.
     Arc { arc: ArcColumns, point: usize, sense: f64 },
+    /// A conic at its start, by the parameter of its rational quadratic ([`conic_derivatives`]); at its end as the
+    /// conic that starts there.
+    Conic(ConicColumns),
     /// A fixed curve: its first three derivatives there, constant.
     Constant { derivatives: [Vec3; 3] },
 }
@@ -293,6 +337,12 @@ impl Jet {
                 let q = at.point(*point).value - at.point(arc.center).value;
                 let c1 = normal.value.cross(q) * *sense;
                 [c1, q * -1.0, c1 * -1.0]
+            }
+            Jet::Conic(conic) => {
+                let (shoulder, median) = conic.median(at);
+                let (w, _, _) = apex_weight(shoulder.value, median.value);
+                let start = at.point(conic.start).value;
+                conic_derivatives(at.point(conic.apex).value - start, conic.chord(at).value, w)
             }
             Jet::Constant { derivatives } => *derivatives,
         }
@@ -317,6 +367,16 @@ impl Jet {
                 let dn = q.value.cross(g13);
                 let (ga, gb) = normal.back(dn);
                 row.spatial(dq, &q).spatial(ga, &a).spatial(gb, &b);
+            }
+            Jet::Conic(conic) => {
+                let (shoulder, median) = conic.median(at);
+                let (w, by_shoulder, by_median) = apex_weight(shoulder.value, median.value);
+                let (leg, chord) = (at.point(conic.apex).minus(&at.point(conic.start)), conic.chord(at));
+                let (ga, ge, gw) = conic_derivatives_back(leg.value, chord.value, w, g);
+                row.spatial(ga, &leg)
+                    .spatial(ge, &chord)
+                    .spatial(by_shoulder * gw, &shoulder)
+                    .spatial(by_median * gw, &median);
             }
             Jet::Constant { .. } => {}
         }
@@ -452,6 +512,19 @@ enum Equation {
         major: usize,
         minor: usize,
     },
+    /// The shoulder of a conic on the straight line from the middle of its chord to its apex: cross(P − M, A − M) /
+    /// |A − M|, in the plane.
+    ShoulderOnMedian(ConicColumns),
+    /// `lever` · ((P − M) · (A − M) / |A − M|² − `value`): the shoulder of a conic at the fraction `value` of the way
+    /// from the middle of its chord to its apex. `lever` is the length of that way where signs are taken from, so that
+    /// the residual is a length that no shorter way makes smaller.
+    Fullness {
+        conic: ConicColumns,
+        value: f64,
+        lever: f64,
+    },
+    /// The point on the ellipse, parabola or hyperbola of a conic, by its distance ([`on_conic`]), in the plane.
+    OnConic { point: usize, conic: ConicColumns },
     /// The coordinates of point − at.
     Fix { point: usize, at: Vec3 },
     /// The coordinates of point − motion(original), in the plane: the copy of a point on another turn of a Surface
@@ -555,6 +628,9 @@ impl Equation {
             | Equation::OnRound { .. }
             | Equation::EllipseAxes { .. }
             | Equation::OnEllipse { .. }
+            | Equation::ShoulderOnMedian(_)
+            | Equation::Fullness { .. }
+            | Equation::OnConic { .. }
             | Equation::Distance { .. }
             | Equation::Angle { .. }
             | Equation::AngleInSpace { .. }
@@ -883,6 +959,32 @@ impl Equation {
                 let b = at.point(minor).minus(&c).length();
                 let (r, gp, gu, gb) = on_ellipse(p.value.xy(), u.value.xy(), b.value);
                 rows.row(r).planar(gp, &p).planar(gu, &u).scalar(gb, &b);
+            }
+            Equation::ShoulderOnMedian(conic) => {
+                let (p, a) = conic.median(at);
+                let (r, gp, ga) = cross_over_length(p.value, a.value, Axis::Z);
+                rows.row(r).spatial(gp, &p).spatial(ga, &a);
+            }
+            Equation::Fullness { conic, value, lever } => {
+                let (p, a) = conic.median(at);
+                let (r, gp, ga) = fraction_along(p.value, a.value);
+                rows.row(lever * (r - value))
+                    .spatial(gp * lever, &p)
+                    .spatial(ga * lever, &a);
+            }
+            Equation::OnConic { point, conic } => {
+                let q = at.point(point);
+                let corners = [conic.start, conic.apex, conic.end].map(|corner| at.point(corner));
+                let (shoulder, median) = conic.median(at);
+                let (w, by_shoulder, by_median) = apex_weight(shoulder.value, median.value);
+                let (r, by) = on_conic(q.value.xy(), corners.each_ref().map(|p| p.value.xy()), w);
+                let mut row = rows.row(r);
+                row.planar(by.point, &q);
+                for (by_corner, corner) in by.corners.into_iter().zip(&corners) {
+                    row.planar(by_corner, corner);
+                }
+                row.spatial(by_shoulder * by.weight, &shoulder)
+                    .spatial(by_median * by.weight, &median);
             }
             Equation::Fix { point, at: target } => {
                 let q = at.point(point).minus(&Spatial::constant(target));
@@ -1216,6 +1318,10 @@ impl System {
                         }
                     }
                 }
+                EntityGeometry::Conic(_) => {
+                    let conic = builder.conic(id);
+                    builder.push(None, Equation::ShoulderOnMedian(conic));
+                }
                 EntityGeometry::Point(_)
                 | EntityGeometry::Line(_)
                 | EntityGeometry::Circle(_)
@@ -1245,8 +1351,9 @@ impl System {
             }
         }
         // A point of an instance lies at its original moved to the instance, owned by no constraint either.
+        let of_steps = sketch.signs_since(before);
         for &id in points.keys() {
-            if let Some(motion) = sketch.motion_of_instance(id, before) {
+            if let Some(motion) = sketch.motion_of_instance(id, &of_steps) {
                 let of = sketch
                     .point(id)
                     .instance
@@ -1330,6 +1437,42 @@ impl System {
     /// The stored state of the sketch with initial positions for tangent handles.
     pub(crate) fn start(&self) -> Vector {
         Vector::from_values(self.start.clone())
+    }
+
+    /// The start with every point and radius that the model holds in `sketch`, the sketch of the system, where it is in
+    /// `was`, the one in which what hangs on them lay with them; and with a point that a conic has got in the place of
+    /// another one, as the two were merged, where that one is there. The start itself where `was` is that sketch.
+    ///
+    /// # Cost
+    /// O(points + entities).
+    pub(crate) fn start_as_it_lay(&self, sketch: &Sketch, was: &Sketch) -> Vector {
+        let mut start = self.start();
+        for (&id, &c) in self.points.iter().filter(|&(&id, _)| sketch.point(id).is_taken()) {
+            if let Some(p) = was.try_point(id) {
+                for k in 0..self.dimension {
+                    start[c + k] = p.position[k];
+                }
+            }
+        }
+        for (&id, &c) in self.radii.iter().filter(|&(&id, _)| sketch.entity(id).is_taken()) {
+            if let Some(EntityGeometry::Circle(circle)) = was.try_entity(id).map(|e| &e.geometry) {
+                start[c] = circle.radius;
+            }
+        }
+        for (id, entity) in sketch.entities() {
+            let there = was.try_entity(id).map(|e| &e.geometry);
+            let (EntityGeometry::Conic(now), Some(EntityGeometry::Conic(there))) = (&entity.geometry, there) else {
+                continue;
+            };
+            let replaced = now.to_array().into_iter().zip(there.to_array()).filter(|(a, b)| a != b);
+            for (point, old) in replaced.filter(|&(point, _)| self.has_unknowns(point)) {
+                let (c, place) = (self.point_column(point), was.point(old).position);
+                for k in 0..self.dimension {
+                    start[c + k] = place[k];
+                }
+            }
+        }
+        start
     }
 
     /// The constraint of a row; empty for an implicit equation of an entity.
@@ -1450,6 +1593,18 @@ impl Builder<'_> {
             start: self.column(a.start),
             mid: self.column(a.mid),
             end: self.column(a.end),
+        }
+    }
+
+    /// # Preconditions
+    /// The entity is a conic, as the kinds of a constraint are checked when it is added.
+    fn conic(&self, e: EntityId) -> ConicColumns {
+        let c = self.geometry(e).conic();
+        ConicColumns {
+            start: self.column(c.start),
+            end: self.column(c.end),
+            apex: self.column(c.apex),
+            shoulder: self.column(c.shoulder),
         }
     }
 
@@ -1833,9 +1988,8 @@ impl Builder<'_> {
         }
     }
 
-    /// Two parallel lines: the components of da × db / |db| across `b`.
-    /// Two straight directions parallel: of two lines, or of a line and the tangent of a fixed curve at their shared
-    /// end.
+    /// Two straight directions parallel, the components of da × db / |db| across `b`: of two lines, or of tangents at
+    /// the common point `common` ([`Builder::straight`]).
     fn parallel(&mut self, a: EntityId, b: EntityId, common: Option<SketchPointId>) -> Equation {
         let (sa, sb) = (self.straight(a, common), self.straight(b, common));
         let across = match sb {
@@ -1850,8 +2004,8 @@ impl Builder<'_> {
     /// opposite the other's tangent where signs are taken from, the branch the state decides.
     ///
     /// # Preconditions
-    /// Both are lines, arcs, fixed curves or splines by control points with a common point, an end of at least one of
-    /// them, as the kinds of a constraint are checked.
+    /// Both are lines, arcs, conics, fixed curves or splines by control points with a common point, an end of at least
+    /// one of them, as the kinds of a constraint are checked.
     fn jets_at(&self, a: EntityId, b: EntityId) -> (Jet, Jet) {
         let joint = self
             .common_point(a, b)
@@ -1881,8 +2035,8 @@ impl Builder<'_> {
 
     /// Where the curve `e` meets its point `joint`: at an end the parameter there and the sense into the curve (1 at
     /// its start, −1 at its end); inside it, held at a fraction of its range by a `CurveFraction`, the parameter there
-    /// and no sense. The parameter of a line and of a spline by control points runs over [0, 1], that of a fixed curve
-    /// over its range; an arc takes its point itself.
+    /// and no sense. The parameter of a line, a conic and a spline by control points runs over [0, 1], that of a fixed
+    /// curve over its range; an arc takes its point itself.
     fn sides(&self, e: EntityId, joint: SketchPointId) -> (f64, Option<f64>) {
         let geometry = self.geometry(e);
         let (lo, hi) = match geometry {
@@ -1945,31 +2099,39 @@ impl Builder<'_> {
                 point: self.column(joint),
                 sense,
             },
+            // The point is an end of it, and its parameter runs into it from there.
+            EntityGeometry::Conic(c) => {
+                let conic = self.conic(e);
+                Jet::Conic(if joint == c.start { conic } else { conic.reversed() })
+            }
             EntityGeometry::FixedCurve(f) => {
                 let d = f.curve.derivatives(t, JET_ORDERS - 1);
                 Jet::Constant {
                     derivatives: [d.at(1) * sense, d.at(2), d.at(3) * sense],
                 }
             }
-            _ => unreachable!("continuity takes lines, arcs, fixed curves and splines by control points"),
+            _ => unreachable!("continuity takes lines, arcs, conics, fixed curves and splines by control points"),
         }
     }
 
-    /// The length of the curve of `e` in the sketch the system is built from; 0 where it has none there.
+    /// The length of the curve of `e` in the sketch the system is built from; where its points give none there, as the
+    /// model moved some of them, that before the change; 0 where it has none in both.
     fn curve_length(&self, e: EntityId) -> f64 {
-        self.sketch
-            .entity_curve(e)
-            .ok()
-            .flatten()
-            .and_then(|c| c.curve.length(c.t0, c.t1).ok())
-            .unwrap_or(0.0)
+        let length_in = |sketch: &Sketch| {
+            sketch.try_entity(e)?;
+            let curve = sketch.entity_curve(e).ok().flatten()?;
+            curve.curve.length(curve.t0, curve.t1).ok()
+        };
+        length_in(self.sketch).or_else(|| length_in(self.before)).unwrap_or(0.0)
     }
 
-    /// The straight direction of `e` in a condition at the point `common`: of a line its own; of a fixed curve its
-    /// unit tangent at the foot of that point, which the sketch holds on it (an end of the curve among them).
+    /// The straight direction of `e` in a condition at the point `common`: of a line its own; of a conic the leg from
+    /// that end of it to its apex; of a fixed curve its unit tangent at the foot of that point, which the sketch holds
+    /// on it (an end of the curve among them).
     ///
     /// # Preconditions
-    /// `e` is a line, or a fixed curve with a point `common` on it, as the kinds of a constraint are checked.
+    /// `e` is a line, a conic that ends at `common`, or a fixed curve with that point on it, as the kinds of a
+    /// constraint are checked.
     fn straight(&mut self, e: EntityId, common: Option<SketchPointId>) -> Straight {
         match self.geometry(e) {
             EntityGeometry::FixedCurve(f) => {
@@ -1977,6 +2139,13 @@ impl Builder<'_> {
                 let point = common
                     .expect("a fixed curve is tangent at a point on it, as the kinds of a constraint are checked");
                 Straight::Tangent(self.foot_on(self.column(point), &f))
+            }
+            EntityGeometry::Conic(c) => {
+                let end = common.expect("a conic is tangent at an end of it, as the kinds of a constraint are checked");
+                Straight::Line(LineColumns {
+                    start: self.column(end),
+                    end: self.column(c.apex),
+                })
             }
             _ => Straight::Line(self.line(e)),
         }
@@ -2000,11 +2169,12 @@ impl Builder<'_> {
         Equation::ArcFraction { arc, point, value }
     }
 
-    /// Whether `e` takes part in tangency as a straight direction: a line, or a fixed curve at a point on it.
+    /// Whether `e` takes part in tangency as a straight direction ([`Builder::straight`]): a line, a conic at an end of
+    /// it, or a fixed curve at a point on it.
     fn is_straight(&self, e: EntityId) -> bool {
         matches!(
             self.geometry(e),
-            EntityGeometry::Line(_) | EntityGeometry::FixedCurve(_)
+            EntityGeometry::Line(_) | EntityGeometry::Conic(_) | EntityGeometry::FixedCurve(_)
         )
     }
 
@@ -2113,6 +2283,10 @@ impl Builder<'_> {
                     EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
                         self.on_ellipse(self.column(point), self.geometry(curve))
                     }
+                    EntityGeometry::Conic(_) => Equation::OnConic {
+                        point: self.column(point),
+                        conic: self.conic(curve),
+                    },
                     EntityGeometry::FixedCurve(f) => {
                         let f = f.clone();
                         self.on_fixed_curve(self.column(point), &f)
@@ -2288,6 +2462,19 @@ impl Builder<'_> {
                     factor: 2.0,
                     value,
                 },
+                V::Rho { conic, value } => {
+                    let conic = self.conic(conic);
+                    let (_, median) = conic.median(self.signs());
+                    Equation::Fullness {
+                        conic,
+                        value,
+                        lever: larger_exact(
+                            median.value.length(),
+                            LINEAR_RESOLUTION,
+                            "a length of the state against its floor, the scale of a row: at a tie either",
+                        ),
+                    }
+                }
                 V::ArcAngle { arc, value } if self.dimension == 3 => Equation::ArcAngleInSpace {
                     arc: self.arc(arc),
                     value,
