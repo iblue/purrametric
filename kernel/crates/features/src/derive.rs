@@ -2636,10 +2636,18 @@ mod tests {
 
     /// What `curve` over [−1, 1] yields on the plane z = 0 as a source with the points at its ends keyed by vertices.
     fn yield_of(curve: Curve) -> Derived {
+        yield_between(curve, [2, 3])
+    }
+
+    /// The same with the points at its ends keyed by the vertices of these numbers.
+    fn yield_between(curve: Curve, vertices: [u32; 2]) -> Derived {
         let ground = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
         let name = Name::numbered(None, Token::SideEdge, 1);
         let end = |n: u32| projected(&Name::numbered(None, Token::SideEdge, n));
-        let ends = [(end(2), curve.eval(-1.0)), (end(3), curve.eval(1.0))];
+        let ends = [
+            (end(vertices[0]), curve.eval(-1.0)),
+            (end(vertices[1]), curve.eval(1.0)),
+        ];
         let mut source = CurveSource::named(
             name.clone(),
             curve,
@@ -2741,6 +2749,36 @@ mod tests {
         assert!(start.dist(Vec3::new(cos(1.0), 0.1, 0.0)) < 1e-9, "{start:?}");
         assert!(end.dist(Vec3::X) < 1e-4, "{end:?}");
         assert_eq!(derived.points.len(), 3, "the two vertices and the fold");
+    }
+
+    #[test]
+    fn a_curve_on_a_surface_that_ends_where_it_starts_keeps_its_corner_there() {
+        // A drop with its tip at the angle 1.5 from the x axis, on the half of a cylinder about the y axis that the
+        // plane sees without a fold.
+        let around = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("a frame");
+        let knots = Arc::new(KnotVector::new(3, [[-1.0; 4], [1.0; 4]].concat(), false).expect("valid knots"));
+        let drop = [(1.5, 0.0), (0.5, 1.0), (2.5, 1.0), (1.5, 0.0)].map(|(u, v)| Vec2::new(u, v));
+        let on_it = NurbsCurve2::new(knots, drop.to_vec(), Vec::new()).expect("a regular curve");
+        let curve = Curve::Surface(Arc::new(SurfaceCurve::new(
+            Surface::Cylinder(Cylinder::new(around, 1.0)),
+            PCurve::Nurbs2(Arc::new(on_it)),
+        )));
+        let derived = yield_between(curve.clone(), [2, 2]);
+        let [entity] = &derived.entities[..] else {
+            panic!("one entity: {:?}", derived.entities)
+        };
+        let EntityGeometry::FixedCurve(image) = &entity.geometry else {
+            panic!("a fixed curve: {entity:?}");
+        };
+        assert_eq!(image.ends, Some([0, 0]), "the one vertex at both ends");
+        assert_eq!(derived.points.len(), 1);
+        for (t, at) in [(image.t0, -1.0), ((image.t0 + image.t1) / 2.0, 0.0), (image.t1, 1.0)] {
+            let exact = curve.derivative(at).xy().with_z(0.0).normalized().expect("regular");
+            let fitted = image.curve.derivative(t).normalized().expect("regular");
+            assert!(fitted.dist(exact) < 1e-3, "{fitted:?} against {exact:?} at {at}");
+            let place = curve.eval(at).xy().with_z(0.0);
+            assert!(image.curve.eval(t).dist(place) <= LINEAR_RESOLUTION, "at {at}");
+        }
     }
 
     #[test]
