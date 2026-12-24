@@ -10,7 +10,9 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
 use crate::derivation::{DerivationKind, Derived, DerivedKey, Wholes};
 use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef};
-use crate::entity::{CircleEntity, EllipseEntity, EntityGeometry, FixedCurveEntity, LineEntity, PointEntity};
+use crate::entity::{
+    ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, FixedCurveEntity, LineEntity, PointEntity,
+};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchObject};
 use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec};
@@ -511,6 +513,132 @@ fn a_curve_in_pieces_goes_on_as_the_whole_for_what_uses_it() {
         // Without a whole a constraint that needs it says so instead of moving to a piece.
         let lost = s.with_derived(&[slotted(false)], &Nowhere).err();
         assert_eq!(lost, Some(SketchError::Lost(vec![c[0][FIRST_YIELDED].clone()])));
+    }
+}
+
+#[test]
+fn a_curve_goes_on_as_the_whole_where_a_face_at_it_that_was_taken_as_well_has_only_a_piece_of_it() {
+    let (name, _, _, derived) = front();
+    let of_edge = convert(EntityKind::Edge, &name, false, derived.clone());
+    let of_face = convert(EntityKind::Face, &face(2), false, derived.clone());
+    // The slot parts the face, and the sketch follows the piece of it at the first piece of the edge.
+    let mut half = Derived::default();
+    let [start, end] = [(corner(1), 0.0), (corner(3), 15.0)].map(|(v, at)| half.point(projected(v), x(at)));
+    let piece_of_edge = projected(edge(piece(1, 1), face(2)));
+    half.entity(piece_of_edge, EntityGeometry::Line(LineEntity { start, end }));
+    let whole = [derived.clone(), derived];
+    for edge_first in [true, false] {
+        let (takes, slot) = match edge_first {
+            true => ([of_edge.clone(), of_face.clone()], [slotted(true), half.clone()]),
+            false => ([of_face.clone(), of_edge.clone()], [half.clone(), slotted(true)]),
+        };
+        let [first, second] = takes;
+        let (s, c) = build(&[
+            first,
+            second,
+            SketchEdit::AddPoint {
+                position: Vec3::new(18.0, 3.0, 0.0),
+            },
+            condition(G::Midpoint {
+                point: created(2, 0),
+                curve: created(0, FIRST_YIELDED),
+            }),
+        ]);
+        assert_eq!(s.entities().count(), 1, "the edge is taken once");
+        let now = s.with_derived(&slot, &Nowhere).expect("the pieces are there");
+        assert!(position(&now, &c[2][0]).coincides(x(20.0), SOLVED), "the middle stays");
+        now.entity_id(&c[0][FIRST_YIELDED]).expect("under its name");
+        assert_eq!(now.entities().count(), 3, "the edge and its two pieces");
+        let again = now.with_derived(&slot, &Nowhere).expect("nothing is lost");
+        assert_eq!(again.content(), now.content(), "nothing has changed");
+        let back = now.with_derived(&whole, &Nowhere).expect("solves");
+        assert_eq!(back.content().entities, s.content().entities);
+    }
+}
+
+/// The part of the unit circle from the angle `from` to `to`, the projection of an edge named `name` between the
+/// vertices with these numbers, with a centre and a middle of its own.
+fn projected_arc(derived: &mut Derived, name: &Name, vertices: [u32; 2], [from, to]: [f64; 2]) {
+    let circle = Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 1.0);
+    let key = projected(name.clone());
+    let [start, end] = [(vertices[0], from), (vertices[1], to)].map(|(v, t)| {
+        let key = projected(corner(v));
+        derived
+            .point_with(&key)
+            .unwrap_or_else(|| derived.point(key, circle.eval(t)))
+    });
+    let center = derived.point(key.in_role(Token::Center), Vec3::ZERO);
+    let mid = derived.point(key.in_role(Token::Mid), circle.eval((from + to) / 2.0));
+    derived.entity(
+        key,
+        EntityGeometry::Arc(ArcEntity {
+            center,
+            start,
+            mid,
+            end,
+        }),
+    );
+}
+
+#[test]
+fn the_middle_of_a_whole_arc_stays_where_a_face_at_it_that_was_taken_as_well_has_only_a_piece_of_it() {
+    let name = edge(face(1), face(2));
+    let pieces = [1, 2].map(|number| edge(piece(1, number), face(2)));
+    let arc = |of: &[(&Name, [u32; 2], [f64; 2])]| {
+        let mut derived = Derived::default();
+        for &(name, vertices, angles) in of {
+            projected_arc(&mut derived, name, vertices, angles);
+        }
+        derived
+    };
+    let whole = arc(&[(&name, [1, 2], [0.0, 2.0])]);
+    let half = arc(&[(&pieces[0], [1, 3], [0.0, 0.5])]);
+    let mut slotted = arc(&[(&pieces[0], [1, 3], [0.0, 0.5]), (&pieces[1], [4, 2], [1.0, 2.0])]);
+    slotted.wholes = Some(Box::new(Wholes {
+        derived: whole.clone(),
+        pieces: vec![pieces.map(projected).to_vec()],
+    }));
+    let takes = [(EntityKind::Edge, &name), (EntityKind::Face, &face(2))];
+    for order in [[0, 1], [1, 0]] {
+        let (s, _) = build(&order.map(|k| convert(takes[k].0, takes[k].1, false, whole.clone())));
+        let arcs = |s: &Sketch| {
+            s.entities()
+                .filter(|(_, e)| matches!(e.geometry, EntityGeometry::Arc(_)))
+                .count()
+        };
+        assert_eq!(arcs(&s), 1, "the edge is taken once");
+        let (_, taken) = s.entities().next().expect("the arc");
+        let EntityGeometry::Arc(taken) = &taken.geometry else {
+            panic!("an arc")
+        };
+        let middle = s.point(taken.mid).name.clone();
+        // A line of the user from the middle of the arc.
+        let from_middle = [
+            SketchEdit::AddPoint {
+                position: Vec3::new(3.0, 3.0, 0.0),
+            },
+            SketchEdit::AddEntity {
+                geometry: EntityGeometry::Line(LineEntity {
+                    start: named(&middle),
+                    end: created(0, 0),
+                }),
+                construction: false,
+            },
+        ];
+        let (s, _) = s.edit(&from_middle).expect("a line from the middle");
+        let slot = order.map(|k| [&slotted, &half][k].clone());
+        let now = s.with_derived(&slot, &Nowhere).expect("the pieces are there");
+        assert!(
+            position(&now, &middle).coincides(position(&s, &middle), SOLVED),
+            "it stays"
+        );
+        let again = now.with_derived(&slot, &Nowhere).expect("nothing is lost");
+        assert_eq!(again.content(), now.content(), "nothing has changed");
+        let back = now
+            .with_derived(&[whole.clone(), whole.clone()], &Nowhere)
+            .expect("solves");
+        assert!(position(&back, &middle).coincides(position(&s, &middle), SOLVED));
+        assert_eq!(points(&back), points(&s));
     }
 }
 
