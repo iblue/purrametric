@@ -864,9 +864,13 @@ fn whatever_is_cut_mirrored_and_repeated_the_sketch_stays_sound() {
 
 /// Plays the sequences from `SEQUENCES_FROM` up to `SEQUENCES_TO` and names every one that fails with its message.
 ///
-/// One in some thousands moves a point by more than [`STAYS`] where a condition is met by a touch, e.g. a place on a
-/// line at a distance from a point that is its distance from the line: a double root, whose place is open by up to
-/// [`STAYS_AT_A_TOUCH`]. That is no failure of the edit.
+/// One in some thousands fails without a failure of the edit:
+///
+/// - A condition is met by a touch, e.g. a place on a line at a distance from a point that is its distance from the
+///   line. That is a double root: its place is open by up to [`STAYS_AT_A_TOUCH`], and rounding decides whether the
+///   condition counts as one of its own in the degrees of freedom.
+/// - An arc is nearly straight, e.g. of a radius of 30 mm over a chord of 1 mm: its centre moves by more than
+///   [`STAYS`] where its points move by less than the linear resolution.
 #[test]
 #[ignore = "a long run after a change of the solver or of a tool, not one of every build"]
 fn many_sequences_are_told() {
