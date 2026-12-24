@@ -216,10 +216,9 @@ fn the_fullness_is_a_dimension_that_is_offered_edited_driven_saved_and_opened() 
             .expect("it stays");
         let view = shown.dimension.as_ref().expect("a dimension");
         assert_eq!(view.expression.is_some(), expression.contains("full"), "{expression}");
-        // Another fullness leaves the ends and the apex: they give way by about a thousandth of what the shoulder does,
-        // here some 8 mm.
+        // Another fullness leaves the ends and the apex, while the shoulder moves by some 8 mm.
         for (was, is) in points.iter().zip(conic_of(&edited).1).take(3) {
-            assert!(was.dist(is) < 1e-2, "{expression}: {was:?} {is:?}");
+            assert!(was.dist(is) < LINEAR_RESOLUTION, "{expression}: {was:?} {is:?}");
         }
     }
     // Neither end of the way gives a conic, and a length is no fullness.

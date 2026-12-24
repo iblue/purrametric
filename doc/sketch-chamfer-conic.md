@@ -89,7 +89,7 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 
 **7. The control triangle is shown** by two legs, construction lines from the ends to the apex, as the control polygon of a spline: a relation of direction or an angle at an end is one of the leg. They come and go with the conic.
 
-**8. The shoulder goes with its triangle.** The solve moves every point as little as it can, and the equation of a conic keeps the shoulder on the median, not at a fraction of it. Moved by themselves, the ends and the apex would therefore change the fullness with every edit, and an apex that comes near the chord would pass the shoulder. So what is kept small for a shoulder is its way from its place in the triangle (`shoulder.rs`): the solutions are the same, the closest one is that with the fullness the conic had. Where something asks for another fullness (its dimension, a point the curve has to pass), the shoulder gives way and the triangle stays: a move of the shoulder weighs a thousandth of one of a corner.
+**8. The shoulder goes with its triangle.** The solve moves every point as little as it can, and the equation of a conic keeps the shoulder on the median, not at a fraction of it. Moved by themselves, the ends and the apex would therefore change the fullness with every edit, and an apex that comes near the chord would pass the shoulder. So what is kept small for a shoulder is its way from its place in the triangle (`shoulder.rs`): the solutions are the same, the closest one is that with the fullness the conic had. Where something asks for another fullness (its dimension, a point the curve has to pass), the shoulder gives way and the triangle stays: a move of the shoulder weighs 10⁻⁵ of one of a corner, and once it has moved it is let go there and the solve goes on, so that the triangle gets back what it gave way by. Without the second part a conic of 100 mm moved its ends by up to 0.06 mm at a weight of a thousandth, and an end that lay on another point no longer did.
 
 **9. It stays a conic of the same side.** In a solution a conic vanishes where one of the sides of its triangle does, where its apex comes to lie on the chord or on its other side, or where its shoulder leaves the way between the two. Such a solution is not taken if there is another ([sketch-solver.md](sketch-solver.md)). Where every one leaves the shoulder outside, the change is refused with `Degenerate` and the name of the conic, a step of a drag as well: four points that give no curve would fail at the next regeneration.
 
@@ -128,7 +128,7 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 | the instances of a pattern | conics with legs of their own; a `Rho` on any of them holds all, and a second one of another value is refused (`Overconstrained`) |
 | a piece is trimmed off, and something held the apex or the shoulder that is cut off | a point that did not lie on the curve is not put on the piece: its relations go, unless another entity or the model holds the point. What held an end or a point of the curve stays as `PointOnCurve`, as for an arc, unless the piece is so short that its points do not say any more how the conic runs there: of one of 14 micrometres the start of the whole, 64 mm away, lay 8 mm beside the curve through its points |
 | its fullness is changed from one end of the range to the other | the triangle stays, and so does the side of the chord it lies on |
-| the last click takes a point of the sketch | the conic passes through it, by `PointOnCurve`, as an arc by three points and a circle do; the corners stay within a thousandth of the size |
+| the last click takes a point of the sketch | the conic passes through it, by `PointOnCurve`, as an arc by three points and a circle do; the corners stay |
 | places offered in the view | its four points, and its intersections with other curves; no middle and no centre, for which there is no relation |
 | the apex placed where two lines meet as they go on | `PointOnCurve` on each, by which the conic is tangent to both |
 
@@ -172,11 +172,11 @@ A row of 100 curves over 100 chords, each chord level and of a given length, eac
 
 | 100 of | a changed dimension | a step of a drag | the regions |
 |---|---|---|---|
-| conic | 1815, 126 ms | 83, 12 ms | 91, 9 ms |
-| arc by three points | 2453, 180 ms | 178, 14 ms | 12, 1 ms |
-| spline by control points of degree 2 | 41, 2 ms | 6, 0.4 ms | 70, 6 ms |
+| conic | 1794, 126 ms | 94, 12 ms | 103, 9 ms |
+| arc by three points | 2490, 180 ms | 223, 14 ms | 12, 1 ms |
+| spline by control points of degree 2 | 45, 2 ms | 7, 0.4 ms | 81, 6 ms |
 
-A sketch without a conic costs what it did before, within 1.5 %, but for the regions of splines of degree 2, which cost 11 % more: a projection onto a span of degree 2 finds every foot there now, where it could miss one of two that lie close together.
+A sketch without a conic costs what it did before, within 1.2 %.
 
 ### Data
 

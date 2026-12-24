@@ -10,7 +10,8 @@
 //! a drag that repeats many solves does not accumulate their errors.
 //!
 //! The geometry moves least with one exception: the shoulder of a conic goes with its triangle ([`Shoulders`]), so that
-//! a conic keeps its fullness where nothing else changes it.
+//! a conic keeps its fullness where nothing else changes it. Where something does, the solution is sought once more
+//! from there with the shoulders wanted where they came to lie, so that the triangles stay.
 //!
 //! The sketch shares [`CONSTRAINT_RESOLUTION`], [`CONSTRAINT_TARGET`] and [`DRAG_WEIGHT`] with the other systems
 //! of constraints. A solve with integrated lengths aims at [`SKETCH_METRIC_TARGET`], also within that resolution.
@@ -369,33 +370,36 @@ fn solve_with_signs(
         // evaluation with the smallest largest residual, the first of equal ones. Keeping that evaluation gives the
         // state at which a failure is diagnosed.
         let mut best: Option<(f64, Vector, Matrix)> = None;
-        let mut result = GaussNewton::solve(
-            |y| {
-                let (r, mut j) = match shoulders.is_empty() {
-                    true => system.evaluate(y),
-                    false => system.evaluate(&shoulders.carried(y)),
-                };
-                let norm = r.max_abs();
-                if best.as_ref().is_none_or(|(b, _, _)| {
-                    compare_exact(
-                        norm,
-                        *b,
-                        "the largest residuals of the evaluations, of which the solver keeps the smallest: a tie keeps \
-                         the first, as the solver does",
-                    ) == Ordering::Less
-                }) {
-                    best = Some((norm, r.clone(), j.clone()));
-                }
-                let rows = r.len();
-                shoulders.by_own(&mut j, rows);
-                (r, j)
-            },
-            start.clone(),
-            &anchor,
-            &weights,
-            target,
-            CONSTRAINT_RESOLUTION,
-        );
+        let mut evaluate = |y: &Vector| {
+            let (r, mut j) = match shoulders.is_empty() {
+                true => system.evaluate(y),
+                false => system.evaluate(&shoulders.carried(y)),
+            };
+            let norm = r.max_abs();
+            if best.as_ref().is_none_or(|(b, _, _)| {
+                compare_exact(
+                    norm,
+                    *b,
+                    "the largest residuals of the evaluations, of which the solver keeps the smallest: a tie keeps \
+                     the first, as the solver does",
+                ) == Ordering::Less
+            }) {
+                best = Some((norm, r.clone(), j.clone()));
+            }
+            let rows = r.len();
+            shoulders.by_own(&mut j, rows);
+            (r, j)
+        };
+        let mut closest = |start: Vector, anchor: &Vector| {
+            GaussNewton::solve(&mut evaluate, start, anchor, &weights, target, CONSTRAINT_RESOLUTION)
+        };
+        let mut result = closest(start.clone(), &anchor);
+        if let Ok(solution) = &result
+            && let Some(anchor) = shoulders.let_go(&anchor, &solution.x)
+            && let Ok(closer) = closest(solution.x.clone(), &anchor)
+        {
+            result = Ok(closer);
+        }
         if !shoulders.is_empty() {
             result = result.map(|solution| {
                 let x = shoulders.carried(&solution.x);

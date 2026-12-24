@@ -22,11 +22,14 @@ use pm_protocol::sketch::{
 use pm_protocol::sketch_pattern::{
     SketchAngularStepSpec, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternSpec, SketchSpacing, SketchTurnSpec,
 };
-use pm_sketch::{DerivationKind, EntityGeometry, EntityId, Sketch, SketchContent, SketchError, SketchPointId};
+use pm_sketch::{
+    Constraint, DerivationKind, EntityGeometry, EntityId, GeometricConstraint, Sketch, SketchContent, SketchError,
+    SketchPointId,
+};
 
 use crate::bench::{Bench, FOUND, TOP, circle, created, derive, line, pt, rectangle, said};
 use crate::is_same_within;
-use crate::relations::{has_collapsed, off};
+use crate::relations::{has_collapsed, off, osculate};
 use crate::scene::{Model, block};
 use crate::shape::{Image, Shape};
 
@@ -110,6 +113,22 @@ impl Play {
         let bench = &self.model.bench;
         let feature = &bench.part.features()[bench.at(&self.sketch)];
         feature.edited_sketch().is_some_and(has_collapsed)
+    }
+
+    /// Whether the sketch as its feature keeps it has no regions because two of its conics touch to second order.
+    fn has_osculating(&self, error: &FeatureError) -> bool {
+        let FeatureError::Sketch(SketchError::IntersectionFailed { a, b }) = error else {
+            return false;
+        };
+        let bench = &self.model.bench;
+        let Some(s) = bench.part.features()[bench.at(&self.sketch)].edited_sketch() else {
+            return false;
+        };
+        let conic = |name: &Name| match s.object(name) {
+            Ok(pm_sketch::SketchObject::Entity(id)) => Some(id),
+            _ => None,
+        };
+        conic(a).zip(conic(b)).is_some_and(|(a, b)| osculate(s, a, b))
     }
 
     /// The state before the sketch, if the features before it regenerate.
@@ -256,11 +275,11 @@ impl Hand {
         created(ops.len() as u32 - 1)
     }
 
-    /// Lines one after the other, a rectangle, an arc or a circle.
+    /// Lines one after the other, a rectangle, an arc, a circle or a conic, at times as full as a dimension says.
     fn draw(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Vec<SketchOp> {
         let mut ops = Vec::new();
         let first = self.end(play, s, input, &mut ops);
-        match self.below(4) {
+        match self.below(5) {
             0 => ops.push(circle(first, self.place())),
             1 => {
                 let opposite = self.end(play, s, input, &mut ops);
@@ -281,6 +300,27 @@ impl Hand {
                     construction: false,
                 });
             }
+            3 => {
+                let end = self.end(play, s, input, &mut ops);
+                let apex = self.end(play, s, input, &mut ops);
+                let shoulder = self.place();
+                let conic = created(ops.len() as u32);
+                ops.push(SketchOp::AddShape {
+                    shape: ShapeSpec::Conic {
+                        start: first,
+                        end,
+                        apex,
+                        shoulder: [shoulder.x, shoulder.y, 0.0],
+                    },
+                    construction: false,
+                });
+                if self.once_in(2) {
+                    let value = self.random.between(0.2, 0.8);
+                    ops.push(SketchOp::AddConstraint {
+                        constraint: C::Rho { conic, value },
+                    });
+                }
+            }
             _ => {
                 let mut start = first;
                 for _ in 0..1 + self.below(3) {
@@ -293,12 +333,48 @@ impl Hand {
         ops
     }
 
+    /// A tangency of a conic with a line, an arc or a circle that has one of its ends as its own or on it.
+    fn touch(&mut self, play: &mut Play, s: &Sketch) -> Option<C<R>> {
+        let name = self.entity(s, |g| matches!(g, EntityGeometry::Conic(_)))?;
+        let (_, conic) = s.own_entities().find(|(_, e)| e.name == name)?;
+        let (start, end) = conic.geometry.ends()?;
+        let is_on = |id: EntityId| {
+            s.constraints().any(|(_, c)| match c.constraint {
+                Constraint::Geometric(GeometricConstraint::PointOnCurve { point, curve }) => {
+                    curve == id && (point == start || point == end)
+                }
+                _ => false,
+            })
+        };
+        let others: Vec<Name> = s
+            .entities()
+            .filter(|(id, e)| match &e.geometry {
+                EntityGeometry::Line(_) | EntityGeometry::Arc(_) | EntityGeometry::Circle(_) => {
+                    let ends = e.geometry.ends();
+                    ends.is_some_and(|(a, b)| [a, b].iter().any(|p| *p == start || *p == end)) || is_on(*id)
+                }
+                _ => false,
+            })
+            .map(|(_, e)| e.name.clone())
+            .collect();
+        let other = self.of(&others)?;
+        Some(C::Tangent {
+            curve_a: play.bench().n(&name),
+            curve_b: play.bench().n(&other),
+        })
+    }
+
     /// A relation of the sketch, at times to the model.
     fn relate(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Option<SketchOp> {
         let round = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Circle(_) | EntityGeometry::Arc(_));
         let any = |_: &EntityGeometry<SketchPointId>| true;
+        let which = self.below(16);
+        if which >= 14 {
+            let constraint = self.touch(play, s)?;
+            return Some(SketchOp::AddConstraint { constraint });
+        }
         let mut n = |name: Name| play.bench().n(&name);
-        let constraint = match self.below(14) {
+        let constraint = match which {
             0 => C::HorizontalLine {
                 line: n(self.straight(s, input)?),
             },
@@ -981,9 +1057,11 @@ fn played(start: u64, acts: &[u64]) -> Story {
                 story
                     .told
                     .push(format!("  {} fails: {:?}", e.feature_name.to_text(), e.error));
-                // An edit that leaves nothing of a line is accepted, and its sketch says so.
-                let is_nothing =
-                    matches!(e.error, FeatureError::Sketch(SketchError::Degenerate(_))) || play.has_collapsed_stored();
+                // An edit that leaves nothing of a line is accepted, and its sketch says so; so is one after which two
+                // conics touch so closely that the regions are not told.
+                let is_nothing = matches!(e.error, FeatureError::Sketch(SketchError::Degenerate(_)))
+                    || play.has_collapsed_stored()
+                    || play.has_osculating(&e.error);
                 if done.is_edit && was_whole && !is_nothing {
                     return Some(format!("an edit is accepted and fails: {}", said(&e.error)));
                 }

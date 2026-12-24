@@ -473,7 +473,10 @@ fn a_shape_whose_shoulder_is_set_at_a_point_runs_through_it() {
                 (now, through),
             ]
             .map(|(p, was)| (p - was).length());
-            assert!(moved.iter().all(|&d| d < 1e-3 * size), "{i}, {j}: moved by {moved:?}");
+            assert!(
+                moved.iter().all(|&d| d < LINEAR_RESOLUTION),
+                "{i}, {j}: moved by {moved:?}"
+            );
         }
     }
 }
@@ -1306,7 +1309,7 @@ fn the_smart_dimension_of_a_conic_is_its_fullness() {
         assert!((fullness(&now, id) - value).abs() < 1e-7);
         for p in [points(&s, id).start, points(&s, id).end, points(&s, id).apex] {
             assert!(
-                now.point(p).position.dist(s.point(p).position) < 0.02,
+                now.point(p).position.dist(s.point(p).position) < LINEAR_RESOLUTION,
                 "the triangle about stays"
             );
         }
@@ -1314,6 +1317,23 @@ fn the_smart_dimension_of_a_conic_is_its_fullness() {
     // Two conics have no dimension between them, and a point none to a conic.
     let origin = s.point(s.origin()).name.clone();
     assert_eq!(s.dimension_candidates(&[origin, name]).expect("known"), Vec::new());
+}
+
+#[test]
+fn ends_that_only_lie_on_others_still_do_after_another_fullness() {
+    // The chord has ends of its own at the places of those of the conic, by no relation: it bounds a region with the
+    // conic as long as they lie there to the resolution.
+    for size in [1.0, 30.0, 1000.0] {
+        let mut s = empty();
+        let [start, end, apex] = [(1.0, 1.0), (-1.0, 0.1), (0.3, -1.5)].map(|(x, y)| Vec2::new(x, y) * size);
+        let id = conic(&mut s, start, end, apex, 0.4);
+        let [a, b] = [start, end].map(|p| point(&mut s, p.x, p.y));
+        line(&mut s, a, b);
+        constrain(&mut s, Constraint::Value(V::Rho { conic: id, value: 0.8 }));
+        let s = solved(&s);
+        assert!((fullness(&s, id) - 0.8).abs() < 1e-7);
+        assert_eq!(s.regions().expect("one region").len(), 1, "a conic of {size} mm");
+    }
 }
 
 #[test]

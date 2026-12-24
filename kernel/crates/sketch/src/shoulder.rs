@@ -20,7 +20,8 @@
 //! **Where something asks for another fullness, the shoulder gives way and not the triangle:** a move of a shoulder in
 //! its triangle weighs little against one of a corner ([`SHOULDER_WEIGHT`]). So a dimension of the fullness that is
 //! changed, or a point that the curve has to pass, changes how full the conic is and leaves its triangle, as far as the
-//! equations allow.
+//! equations allow. What little the triangle gives way by it gets back: the shoulder is let go where it has come to lie,
+//! and the solve goes on from there ([`Shoulders::let_go`]).
 //!
 //! A shoulder may be a corner of another conic. Each goes with its corners as these come to lie, so a conic is carried
 //! after those whose shoulders are its corners; around a ring of such conics the first takes the last as it was.
@@ -30,7 +31,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_numerics::{Matrix, Vec3, Vector, clamp_exact, larger_exact, smaller_exact};
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, Matrix, Vec3, Vector, clamp_exact, compare_with_tolerance, larger_exact,
+    smaller_exact,
+};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{ConicEntity, EntityGeometry};
@@ -45,13 +49,15 @@ use crate::system::System;
 const DRAGGED_FULLNESS: f64 = 0.01;
 
 /// The weight of moving a shoulder in its triangle, against 1 of moving a corner by as much. What the triangle gives
-/// way for another fullness is about this share of what the shoulder does: a thousandth, which nobody sees.
+/// way for another fullness is about this share of what the shoulder does, and this share of that again once the
+/// shoulder is let go ([`Shoulders::let_go`]): 10⁻¹⁰, less than the linear resolution up to a move of 100 m, so that an
+/// end which lay on something else still does.
 ///
 /// Downwards it is bounded by the damping of a solve ([`pm_numerics::GN_DAMPING`]). Two equations that both act on a
 /// shoulder, e.g. a dimension of the fullness and a point on the curve, are nearly the same for a light one: what tells
 /// them apart is what they ask of the triangle, whose share is about this weight. A step then leaves the damping over
-/// this weight of a residual: 10⁻⁷ here, but a hundredth where the weight is 10⁻⁸, and such a solve ends too early.
-const SHOULDER_WEIGHT: f64 = 1e-3;
+/// this weight of a residual: 10⁻⁵ here, but a hundredth where the weight is 10⁻⁸, and such a solve ends too early.
+const SHOULDER_WEIGHT: f64 = 1e-5;
 
 /// A shoulder that goes with its triangle, by the columns of the first coordinates of its points.
 #[derive(Clone, Copy, Debug)]
@@ -141,6 +147,31 @@ impl Shoulders {
                 weights[shoulder.points.shoulder + k] = SHOULDER_WEIGHT;
             }
         }
+    }
+
+    /// Lets the shoulders go that gave way in their triangles in a solution `y` of the solve towards `anchor`: a solve
+    /// from there towards what this returns gives the triangles back what the way of the shoulders took from them.
+    ///
+    /// # Returns
+    /// `anchor` with every shoulder where `y` has it; none if none lies further from its place than the linear
+    /// resolution.
+    pub(crate) fn let_go(&self, anchor: &Vector, y: &Vector) -> Option<Vector> {
+        let columns = |shoulder: &Shoulder| {
+            let first = shoulder.points.shoulder;
+            first..first + self.dimension
+        };
+        let gave_way = |c: usize| match compare_with_tolerance(y[c], anchor[c], LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Greater => true,
+            Comparison::Within => false,
+        };
+        if !self.shoulders.iter().flat_map(columns).any(gave_way) {
+            return None;
+        }
+        let mut there = anchor.clone();
+        for c in self.shoulders.iter().flat_map(columns) {
+            there[c] = y[c];
+        }
+        Some(there)
     }
 
     /// True if no shoulder goes with a triangle: the unknowns are those of the system.
