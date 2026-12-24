@@ -5728,7 +5728,11 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
             for ((image, plan), &range) in edge_plans.iter_mut().zip(&ranges) {
                 let surface_of = |lane: LaneId| &face_plans[index[&world.lane(lane).face().id()]].1.surface;
                 plan.tol = if plan.span.is_none() {
-                    run_on_tolerance(plan, range, surface_of)
+                    let along = Reaching {
+                        edge: world.edge(image.edge()),
+                        grown: grown.get(&image.edge()),
+                    };
+                    run_on_tolerance(&along, plan, range, surface_of)
                 } else {
                     plan.trimmed_tolerance(range, surface_of)
                         .ok_or_else(|| Stop::Fails(SkinError::EdgeLost(image.edge())))?
@@ -6530,27 +6534,46 @@ fn new_range(
     }
 }
 
-/// The tolerance of the new edge `plan`, an image, over its new range `range`: its own, raised to how far the curve of
-/// each lane, on the surface `surface_of` gives for the lane, lies from the new curve where the range reaches beyond
-/// the old ends of the edge (`at`). Over the old range the plan holds its curves within its tolerance already; beyond,
-/// a curve run on (a fitted curve of the parameter plane past its data) may part from the curve in space. Whether the
-/// world can store it is decided with every tolerance of the plan.
+/// The tolerance of the new edge `plan`, the image of the edge `along`, over its new range `range`: its own, raised
+/// where the range reaches beyond the old ends of the edge (`at`) to how far curves part there that lie on each other
+/// over the edge:
+///
+/// - the curve of each lane, on the surface `surface_of` gives for the lane, and the new curve;
+/// - the curve of each lane of the edge, on its own face, and the curve of the edge. The image stands on the curve in
+///   the parameter plane, and one fitted over the edge says nothing about the edge beyond its ends.
+///
+/// Whether the world can store it is decided with every tolerance of the plan.
 ///
 /// # Preconditions
 /// `plan` is an image, no branch: `at` is the old range of the edge, in the direction of the new curve.
 ///
 /// # Cost
-/// Nothing where the range stays within the old one; else per lane and end it reaches beyond one measure of the
+/// Nothing where the range stays within the old one; else per lane and end it reaches beyond two measures of the
 /// deviation ([`GeometricAlgorithmsCurve::deviation_on_surface`]).
-fn run_on_tolerance<'a>(plan: &EdgePlan, (lo, hi): (f64, f64), surface_of: impl Fn(LaneId) -> &'a Surface) -> f64 {
+fn run_on_tolerance<'a>(
+    along: &Reaching<'_, '_>,
+    plan: &EdgePlan,
+    (lo, hi): (f64, f64),
+    surface_of: impl Fn(LaneId) -> &'a Surface,
+) -> f64 {
     let [t0, t1] = plan.at;
     let beyond = [(lo, t0), (t1, hi)]
         .into_iter()
         .filter(|&(a, b)| compare_parameters(a, b) == Comparison::Less);
     let mut tol = plan.tol;
     for (a, b) in beyond {
-        for (lane, pcurve) in &plan.lanes {
-            tol = larger_tolerance(tol, plan.curve.deviation_on_surface(surface_of(*lane), pcurve, a, b));
+        for (id, pcurve) in &plan.lanes {
+            tol = larger_tolerance(tol, plan.curve.deviation_on_surface(surface_of(*id), pcurve, a, b));
+        }
+        for lane in along
+            .edge
+            .lanes()
+            .filter(|lane| plan.lanes.iter().any(|(id, _)| *id == lane.id()))
+        {
+            let own = along
+                .curve()
+                .deviation_on_surface(lane.face().surface(), along.pcurve(lane), a, b);
+            tol = larger_tolerance(tol, own);
         }
     }
     tol
@@ -7681,6 +7704,72 @@ mod tests {
             }
             Err(error) => assert_eq!(error, SkinError::EdgeLost(edge.id()), "no curve of the feet at {above}"),
         }
+    }
+
+    #[test]
+    fn an_image_that_runs_on_takes_how_far_a_curve_fitted_over_its_edge_leaves_that_edge() {
+        // An edge of the top of a block. Its curve on the top holds over the edge and bends away beyond its end, by 1 at 5
+        // from there, as one fitted over the edge may.
+        let mut world = World::new();
+        let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 10.0));
+        let (id, top, [t0, t1], line, beside) = {
+            let lane = world
+                .body(body)
+                .faces()
+                .find(|f| f.normal(f.inner_point()).coincides(Vec3::Z, 1e-9))
+                .and_then(|f| f.lanes().next())
+                .expect("a lane of the top");
+            let edge = lane.edge();
+            let surface = lane.face().surface().clone();
+            let d = surface.derivatives(0.0, 0.0, 1);
+            let beside = d
+                .parameters_of(lane.inward(edge.t1()))
+                .expect("a direction of the plane");
+            (
+                lane.id(),
+                surface,
+                [edge.t0(), edge.t1()],
+                lane.pcurve().clone(),
+                beside,
+            )
+        };
+        let far = t1 + 5.0;
+        // A cubic runs along a line where its control points lie on it at the means of three knots each.
+        let knots = [vec![t0; 4], vec![t1], vec![far; 4]].concat();
+        let knots = pm_geometry::KnotVector::new(3, knots, false).expect("two spans");
+        let points = vec![
+            line.eval(t0),
+            line.eval((t0 + t0 + t1) / 3.0),
+            line.eval((t0 + t1 + far) / 3.0),
+            line.eval((t1 + far + far) / 3.0),
+            line.eval(far) + beside,
+        ];
+        let bent = pm_geometry::NurbsCurve2::new(Arc::new(knots), points, Vec::new()).expect("a cubic");
+        let bent = PCurve::Nurbs2(Arc::new(bent));
+        world.lane_mut(id).set_pcurve(bent.clone());
+        // The top moved up, with its parameters: its image runs along the same curve.
+        let raised = top.transformed(&Transform::from_translation(Vec3::Z));
+        let plan = EdgePlan {
+            curve: Curve::Surface(Arc::new(SurfaceCurve::new(raised.clone(), bent.clone()))),
+            at: [t0, t1],
+            lanes: vec![(id, bent)],
+            reversed: false,
+            span: None,
+            around: None,
+            verify_trim: false,
+            tol: LINEAR_RESOLUTION,
+        };
+        let along = Reaching {
+            edge: world.lane(id).edge(),
+            grown: None,
+        };
+        let tol = |range| run_on_tolerance(&along, &plan, range, |_| &raised);
+        assert_eq!(tol((t0, t1)), LINEAR_RESOLUTION, "over the edge the curve holds");
+        assert!(
+            (tol((t0, far)) - 1.0).abs() < 1e-9,
+            "beyond, it lies 1 beside the edge at the far end"
+        );
+        assert!(!storable(tol((t0, far))));
     }
 
     /// The plan of an edge on the unit circle about z, a branch over one period from 0, followed from `around` where
