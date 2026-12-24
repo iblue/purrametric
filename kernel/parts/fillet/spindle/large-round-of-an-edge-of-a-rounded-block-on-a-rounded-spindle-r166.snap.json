@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 9,
     "name": "Fillet 20",
-    "error": "Operation.Blend.TooBig"
+    "error": "Operation.Blend.CannotExtend"
   },
   "bodies": [
     {
@@ -126,7 +126,7 @@
         "BandParts": 32,
         "CandidatePairs": 34,
         "Classifications": 55,
-        "CurveEvaluations": 27386,
+        "CurveEvaluations": 27542,
         "CurveSurfaceIntersections": 84,
         "FaceIntersections": 14,
         "Fits": 10,
@@ -139,7 +139,7 @@
         "Projections": 369,
         "RootSteps": 614,
         "SubdivisionPairs": 35,
-        "SurfaceEvaluations": 64480,
+        "SurfaceEvaluations": 64796,
         "SurfaceIntersections": 14
       }
     },
@@ -155,7 +155,7 @@
         "BandParts": 216,
         "BlendSections": 548,
         "Classifications": 243,
-        "CurveEvaluations": 68744,
+        "CurveEvaluations": 72005,
         "CurveSurfaceIntersections": 433,
         "FaceIntersections": 34,
         "Fits": 73,
@@ -167,9 +167,9 @@
         "NewtonSteps": 3309,
         "Projections": 7160,
         "QuadratureIntervals": 2,
-        "RootSteps": 12855,
+        "RootSteps": 12862,
         "SubdivisionPairs": 70,
-        "SurfaceEvaluations": 208910,
+        "SurfaceEvaluations": 213776,
         "SurfaceIntersections": 50
       }
     },
@@ -177,17 +177,20 @@
       "feature": "Fillet 20",
       "counters": {
         "BlendReruns": 1,
-        "BlendSections": 8071,
-        "Classifications": 100,
-        "CurveEvaluations": 82459,
-        "Fits": 75,
-        "MatrixRounds": 7327,
-        "NewtonSolves": 17023,
-        "NewtonSteps": 13186,
-        "NotConverged": 181,
-        "Projections": 2509,
-        "RootSteps": 278,
-        "SurfaceEvaluations": 88731
+        "BlendSections": 7950,
+        "Classifications": 135,
+        "CurveEvaluations": 85206,
+        "CurveSurfaceIntersections": 1,
+        "Fits": 72,
+        "IsolationParts": 184,
+        "MatrixRounds": 7251,
+        "NewtonSolves": 17085,
+        "NewtonSteps": 12853,
+        "NotConverged": 141,
+        "Projections": 3088,
+        "RootSteps": 853,
+        "SurfaceEvaluations": 83547,
+        "SurfaceIntersections": 1
       }
     }
   ]

@@ -1,1 +1,9 @@
-blend.failed | AngleMisses(EdgeId(24), 3.1415927323429185)
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=5 x plane: a closed form applies, 2 branches, 0 regions
+ssi.assemble | 3 branches, points [Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=5 x plane: a closed form applies, 2 branches, 0 regions
+ssi.assemble | 3 branches, points [Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+blend.failed | AngleMisses(EdgeId(24), 3.141592653589793)

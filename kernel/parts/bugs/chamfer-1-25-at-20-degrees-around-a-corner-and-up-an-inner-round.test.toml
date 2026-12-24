@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer of 1.25 at 20° around the corner of a floor, whose contact point runs over the floor onto the inner round r = 1.5 at its far side and rises on it. As from 1.2294 on the chord leaves the Body there, at 1.25 by 0.00015."
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 38
+edges = 91
+vertices = 55
+genus = 0
+volume = 38985.193224927236
+area = 9468.970295732279
+centroid = [12.090998929038932, -1.2270522986361785, 12.569752631793541]

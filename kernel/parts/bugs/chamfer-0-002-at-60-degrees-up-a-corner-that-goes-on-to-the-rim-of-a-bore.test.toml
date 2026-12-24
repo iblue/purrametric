@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer of 0.002 at 60° up the corner of a block. The Edge goes on tangentially along the end of a round r = 0.5 and then along the rim of a bore at 45° to the sides, where the Faces turn by 45° at the least and the chord at 60° meets no Face. Towards that rim the length beside the angle grows without bound, and the band folds beyond the end of the chain, where nothing asks for it."
+
+[fails]
+feature = "Chamfer 2"
+error = "Operation.Blend.AngleMisses"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 90660.05388173508
+area = 14166.105932911512
+centroid = [0.02302507597035055, 0.019060954565480258, 10.498372802326369]

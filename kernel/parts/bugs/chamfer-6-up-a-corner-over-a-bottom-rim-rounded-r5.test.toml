@@ -1,0 +1,12 @@
+description = "An equal chamfer of 6 up a corner of a block drafted by 1° whose bottom rim carries rounds r = 5. The corner goes on over the rounds to the bottom, where they become tangent to each other, so the chamfer cannot run out there: the rounds are taken out, the chamfer is built on the sharp corner, and the rounds again beside it. The Body is the same as with the chamfer before the rounds."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 24
+vertices = 15
+genus = 0
+volume = 148815.07587379022
+area = 19834.593515767316
+centroid = [-0.15470454592577024, 0.0636237436454571, 12.337192274976232]

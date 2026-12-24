@@ -218,6 +218,30 @@ A chamfer of two lengths, or of a length and an angle, has no ball: its measures
 
 In the [block whose top moves down](../kernel/parts/bugs/face-moved-down-until-the-side-below-is-lower-than-its-chamfer.test.toml) the side under the chamfer shrinks to a strip lower than the chamfer. Built again, the chamfer stands on the round below that strip, and the volume falls evenly with the depth.
 
+## Where a band is split at its changes of support
+
+A contact Curve can leave its Face over a smooth rim and come back onto it, beside the Edge as well as beyond its ends, where the band is extended to find its caps. One part of the band keeps its supports, and from the ends of that part the band is carried on over the next Faces, away from it.
+
+| Parts in which both contacts lie on their supports | The part that is kept |
+| --- | --- |
+| Beside the Edge, whatever lies beyond its ends | The lowest one there: the walk upwards meets the others |
+| Only beyond the ends of the Edge | The one nearest to the Edge |
+| None | The part below the lower of two places: the highest where a contact comes onto its support, and the lowest where one leaves it |
+
+Beyond the end of a chain only the search for its cap asks for the band. A walk away from the Edge may end there early; one that began at a far part and led towards the Edge would have to cross a range in which there need not be any cross section. In the chamfer [around the floor of a blind bore](../kernel/parts/bugs/chamfer-0-75-at-60-degrees-around-the-floor-of-a-blind-bore.test.toml) both contacts leave their Faces towards the end of the chain and come back onto them farther on, where there is no Edge.
+
+The walk carries the band on as far as it has cross sections and does not fold:
+
+| Where the band ends | A contact leaves its support before | No contact does |
+| --- | --- | --- |
+| Beside the Edge | The walk goes on from there | Refused: the size does not fit there |
+| Beyond the end of the chain, for want of a cross section | The walk goes on from there: without its support on one side the ball has nothing to touch | The sheet ends there. If the Faces at the Vertex have not ended the contacts before, the band cannot be extended |
+| Beyond the end of the chain, where it folds | The sheet ends there, and is split at the changes before | The sheet ends there, as above |
+
+Right behind a change there may be nothing to build at all, not even a short part of the band. If the change lies beyond the end of the chain, the sheet ends at it. On the Edge the band would stop short of the end of that Edge, so there it is refused; and where the table of overflows had sent the ball along a sharp Edge at that change, the blend notches over that Edge instead, as at the top of the round [between a drafted bar and its boss](../kernel/parts/bugs/round-r2-of-the-corners-between-a-drafted-bar-and-its-boss-under-a-falling-top.test.toml).
+
+A sheet that folds is not carried on to its full length over other Faces: that length is an estimate of what the search for the cap needs, and the longer sheet can run into the band itself, as in the round [whose contact Curve crosses an Edge that is smooth without the flag](../kernel/parts/bugs/report-164054-round-r3-whose-contact-curve-crosses-an-edge-that-is-smooth-without-the-flag.test.toml).
+
 ## A Face beside the Edge that no ball touches
 
 An Edge can border a Face that is both narrow and more tightly curved than the ball: an older round whose one rim is the Edge itself, as a round leaves it that rolled along that Edge. A ball larger than the older round touches it nowhere from inside, so the Edge has no cross section on its own two Faces, and there is no band whose contact could change its support.

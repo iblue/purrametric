@@ -1,0 +1,75 @@
+{
+  "test": "bugs/chamfer-0-2-at-29-degrees-of-an-edge-whose-faces-turn-by-30-degrees",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 18,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 16327.349123381078,
+      "area": 4938.415683108464,
+      "centroid": [
+        27.444684721096227,
+        15.621362688502126,
+        5.0
+      ],
+      "min": [
+        0.0,
+        -6.938893903907228e-18,
+        0.0
+      ],
+      "max": [
+        57.32050807568879,
+        30.0,
+        10.000000000000007
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))",
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 5)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 57,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 503,
+        "CurveSurfaceIntersections": 30,
+        "Projections": 32,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 18,
+        "CurveEvaluations": 963,
+        "CurveSurfaceIntersections": 50,
+        "LeafCopies": 23,
+        "Projections": 140,
+        "RootSteps": 4,
+        "SurfaceEvaluations": 486,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

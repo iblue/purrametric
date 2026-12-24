@@ -1,0 +1,95 @@
+{
+  "test": "bugs/chamfer-0-4-at-40-degrees-between-twisted-walls-that-turn-by-10-degrees-at-the-bottom",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 18,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 1111.7696096485463,
+      "area": 631.9294655470632,
+      "centroid": [
+        5.652707014938742,
+        5.071386936541207,
+        5.2491239583112765
+      ],
+      "min": [
+        -20.615597056519896,
+        -27.342209016215264,
+        -2.236978358541026
+      ],
+      "max": [
+        14.730143001249578,
+        10.000000000008564,
+        11.330213883603381
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 3)))",
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Left, Sketch 2 / Line 5 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 4)",
+        "Loft 1 · Side(Sketch 1 / Line 5, Sketch 2 / Line 5)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 59,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 59,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 751,
+        "CurveSurfaceIntersections": 22,
+        "Projections": 30,
+        "QuadratureIntervals": 10,
+        "SurfaceEvaluations": 332
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "BlendSections": 2129,
+        "Classifications": 68,
+        "CurveEvaluations": 585009,
+        "CurveSurfaceIntersections": 79,
+        "Fits": 8,
+        "IsolationParts": 1832,
+        "LeafCopies": 34,
+        "MarchingSteps": 3676,
+        "MatrixRounds": 18177,
+        "NewtonSolves": 14449,
+        "NewtonSteps": 24663,
+        "NotConverged": 972,
+        "Projections": 6357,
+        "RootSteps": 1758,
+        "SurfaceEvaluations": 363164,
+        "SurfaceIntersections": 11
+      }
+    }
+  ]
+}
