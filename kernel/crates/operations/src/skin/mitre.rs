@@ -76,7 +76,7 @@ use pm_topology::{Direction, EdgeId, FaceId, Facing, LaneRef, VertexId};
 use super::step::{StepEdge, StepPlan, section_between};
 use super::{
     Corner, CornerPlan, EDGE_PLACES, EdgeKind, EdgePlan, Ends, FacePlan, Gaps, Hang, Image, KnownEdges, Moving, Node,
-    PlacedEnds, SkinError, VertexPlan, corner_images, own_end, place,
+    PlacedEnds, SkinError, VertexPlan, corner_images, own_end, place, whole_domain,
 };
 use crate::ruled::on_side;
 
@@ -643,7 +643,8 @@ pub(super) fn mitred_plan(
             let tol = larger_tolerance(points[a].1, points[b].1);
             let offset = &faces[index[&corner.face]].1;
             let plane = Surface::Plane(*across);
-            let section = section_between(offset, &plane, points[a].0, points[b].0, tol).ok_or(splits)?;
+            let everywhere = whole_domain(&plane);
+            let section = section_between(offset, &plane, everywhere, points[a].0, points[b].0, tol).ok_or(splits)?;
             new.push(CornerPlan {
                 ends: if section.reversed { [b, a] } else { [a, b] },
                 curve: section.curve,

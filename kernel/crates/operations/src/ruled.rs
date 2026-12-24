@@ -107,7 +107,8 @@ impl<'c> SideImage<'c> {
     /// start of the edge and u = 1 at its end, and the curve of the image in the parameter plane of the loft where the
     /// section is that curve, for the image at v = `across`: the line along u. Where the curve has a parameter of its
     /// own and its points at equal shares are not the places of the points of the edge, the section is a fit of those
-    /// places, and that line is none. No section where that fit fails.
+    /// places, and that line is none. No section where that fit fails, as where the places stand still while the point
+    /// goes along the edge: the side has no tangent plane there.
     ///
     /// # Cost
     /// The curve cloned (cheap); for a parameter of its own [`SIDE_PLACES`] places per span of the edge, and where they
@@ -311,6 +312,12 @@ pub(crate) struct SideSurface {
 }
 
 impl SideSurface {
+    /// The places on the surface of the points of the two images at the parameters `at` of their curves, in the order
+    /// given.
+    pub(crate) fn feet(&self, at: [f64; 2]) -> [Vec2; 2] {
+        [0, 1].map(|k| self.images[k].eval(at[k]))
+    }
+
     /// The curve on the surface of the line `curve` over `range`, in its parameter, and how far the line lies from the
     /// surface, where it joins the ends of the two `images` of the side at one end of the edge: the straight way
     /// between those ends in the parameter plane, along which a ruling runs on every surface of a side. None for any
@@ -538,7 +545,7 @@ pub(crate) fn ruled_side(
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_PI_2, SQRT_2};
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_8, SQRT_2};
 
     use pm_geometry::{Circle, Ellipse, KnotVector, Line};
     use pm_naming::{Name, Token};
@@ -641,33 +648,42 @@ mod tests {
     #[test]
     fn an_image_of_another_parameter_is_met_at_the_places_of_the_points_of_the_edge() {
         // The end of a round of radius 10 about z, cut off askew: its points (10 cos t, 10 sin t, cos t / 10) go level
-        // to the axis, each to its own height cos t / 10. The portion of the axis from 1/10 down to 0 has its length as
-        // its parameter: joined by equal shares, the points of the edge would lean by up to 0.0155 from their ways. The
-        // section of the loft at the axis is a fit of the places instead, whichever way the portion runs.
+        // to the axis, each to its own height cos t / 10. The portion of the axis from the height at t = π/8 down to 0
+        // has its length as its parameter: joined by equal shares, the points of the edge would lean by up to 0.0096
+        // from their ways. The section of the loft at the axis is a fit of the places instead, whichever way the
+        // portion runs. From t = 0 on there is none: the places stand still there.
         let height = 0.1;
         let across = Vec3::new(10.0, 0.0, height);
         let frame = Frame::new(Vec3::ZERO, across.cross(Vec3::Y), across).expect("not parallel");
         let section = Curve::Ellipse(Ellipse::new(frame, across.length(), 10.0));
         assert!(section.eval(FRAC_PI_2).dist(Vec3::new(0.0, 10.0, 0.0)) < 1e-12);
         let at_axis = |t: f64| Vec3::new(0.0, 0.0, height * cos(t));
-        for (from, along, reversed) in [(height, -Vec3::Z, false), (0.0, Vec3::Z, true)] {
+        let first = FRAC_PI_8;
+        for (start, reversed) in [(first, false), (first, true), (0.0, false), (0.0, true)] {
+            let top = height * cos(start);
+            let (from, along) = if reversed { (0.0, Vec3::Z) } else { (top, -Vec3::Z) };
             let axis = Curve::Line(Line::new(Vec3::Z * from, along));
             let images = [
-                SideImage::keeping(&section, (0.0, FRAC_PI_2)),
+                SideImage::keeping(&section, (start, FRAC_PI_2)),
                 SideImage {
                     curve: &axis,
-                    range: (0.0, height),
+                    range: (0.0, top),
                     places: ImagePlaces::Own { reversed, at: &at_axis },
                 },
             ];
-            let (loft, on) = ruled_loft(&images, &section, (0.0, FRAC_PI_2)).expect("the places have a fit");
+            let found = ruled_loft(&images, &section, (start, FRAC_PI_2));
+            if start < first {
+                assert!(found.is_none(), "reversed: {reversed}");
+                continue;
+            }
+            let (loft, on) = found.expect("the places have a fit");
             assert!(
                 on[0].is_some() && on[1].is_none(),
                 "the axis is no curve of equal shares"
             );
             for i in 0..=8 {
                 let share = f64::from(i) / 8.0;
-                let t = share * FRAC_PI_2;
+                let t = start + share * (FRAC_PI_2 - start);
                 for v in [0.0, 0.25, 0.75, 1.0] {
                     let way = section.eval(t) + (at_axis(t) - section.eval(t)) * v;
                     assert!(

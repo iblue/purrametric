@@ -300,7 +300,8 @@ fn a_drop_whose_rim_starts_and_ends_at_its_corner_has_no_side_until_the_rim_is_s
     );
 
     // Split at the inner knot of the cubic, the rim is two edges with two vertices: each side is closed by the lines
-    // between the images of its vertices, and the drop thickens to its area times the thickness.
+    // between the images of its vertices, and the drop thickens to its area times the thickness. Both sides are pieces
+    // of the one extrusion of the rim, so they become one Face, which the line over the corner bounds at both ends.
     let rim = world.edge(edge);
     let at = (rim.t0() + rim.t1()) / 2.0;
     let vertex = world.add_vertex(pm_geometry::CurveEval::eval(rim.curve(), at), None, None);
@@ -312,7 +313,7 @@ fn a_drop_whose_rim_starts_and_ends_at_its_corner_has_no_side_until_the_rim_is_s
         volume(&world, solid),
         3.0 * area
     );
-    assert_eq!(counts(&world, solid), (4, 6, 4), "the caps and two sides");
+    assert_eq!(counts(&world, solid), (3, 3, 2), "the caps and one side");
 }
 
 /// The loop of one segment over the whole of `curve` from t = 0 to 1, a curve that ends where it starts, with its
@@ -805,11 +806,9 @@ fn a_side_in_the_plane_across_the_edge_takes_the_mitre_into_its_face() {
 }
 
 #[test]
-fn a_wall_whose_sides_lie_on_each_other_at_a_slot_across_a_bend_is_not_built() {
+fn a_wall_at_a_slot_across_a_bend_is_built_behind_it_and_not_in_front() {
     // A wall in x = 0 facing +x, from z = 0 to 20, whose rim turns back at (0, 0, 8): below z = 8 it ends at y = 0,
-    // above it runs on to y = -10. From y = 0 a second wall runs away from it behind, below z = 8, facing -y. Behind
-    // them the images of the rims at z = 8 meet at (-d, d, 8): the side along the first rim faces down, the side along
-    // the second up, and both cover the triangle between (0, 0), (-d, 0) and (-d, d) in z = 8.
+    // above it runs on to y = -10. From y = 0 a second wall runs away from it behind, below z = 8, facing -y.
     let sheet_of = |world: &mut World| {
         let bent = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel");
         let second = Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("not parallel");
@@ -832,21 +831,36 @@ fn a_wall_whose_sides_lie_on_each_other_at_a_slot_across_a_bend_is_not_built() {
             .expect("the faces share the bend")
             .body
     };
-    // In front the images meet at (d, -d, 8), and the sides cover the triangle on the other side of the bend.
-    for (front, behind) in [(0.0, 0.04), (0.0, 0.4), (0.0, 2.0), (0.4, 0.0)] {
+    // Behind by d the plates overlap in the bar of d × d × 8 along the bend. The second wall ends in z = 8, the first
+    // goes on above it: from the bar on, its side over the rim at z = 8 faces down for y < 0, and the side of the
+    // second wall faces up for x < -d. The two touch at (-d, 0, 8), where the rim of the second wall is divided. The
+    // sides at z = 0 are one face.
+    for d in [0.04, 0.4, 2.0] {
         let mut world = World::new();
         let folded = sheet_of(&mut world);
-        name_all(&mut world);
-        let failed = world.thicken(folded, front, behind, cell).err();
-        assert!(
-            matches!(
-                failed,
-                Some(ThickenError::Skin(SkinError::Crosses(SkinFace::Step(a), SkinFace::Step(b)))) if a != b
-            ),
-            "{front}, {behind}: {failed:?}"
-        );
-        assert_eq!(world.body(folded).kind(), BodyKind::Sheet, "the sheet stays as it was");
+        let solid = thickened(&mut world, folded, 0.0, d);
+        let expected = (320.0 + 80.0) * d - 8.0 * d * d;
+        let v = volume(&world, solid);
+        assert!((v - expected).abs() < 1e-6, "{d}: {v} instead of {expected}");
+        assert_eq!(world.body(solid).faces().count(), 4 + 5 + 3 - 1);
+        for (x, y) in [(0.0, 0.0), (-d, 0.0), (-d, d)] {
+            assert!(has_vertex(&world, solid, Vec3::new(x, y, 8.0)), "{d}: ({x}, {y})");
+        }
     }
+    // In front the square over the bend between (0, 0), (d, 0), (d, -d) and (0, -d) in z = 8 ends the wall over the
+    // bend, and the side of the first wall above it stands on it, facing the other way.
+    let mut world = World::new();
+    let folded = sheet_of(&mut world);
+    name_all(&mut world);
+    let failed = world.thicken(folded, 0.4, 0.0, cell).err();
+    assert!(
+        matches!(
+            failed,
+            Some(ThickenError::Skin(SkinError::Crosses(SkinFace::Step(a), SkinFace::Step(b)))) if a != b
+        ),
+        "{failed:?}"
+    );
+    assert_eq!(world.body(folded).kind(), BodyKind::Sheet, "the sheet stays as it was");
 }
 
 #[test]
