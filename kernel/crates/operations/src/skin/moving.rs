@@ -1,9 +1,9 @@
 //! A face of a skin before its image is a surface ([`Moving`]): what the points of its new edges and vertices are
 //! sought on, by its base surface and its distance alone.
 
-use pm_geometric_algorithms::AtDistance;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, PCurveEval, Surface, SurfaceCurve, SurfaceEval};
+use pm_geometric_algorithms::{AtDistance, LiftedCurve};
+use pm_geometry::{Carrier, Curve, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval};
 use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceId, FaceRef, Facing, LaneRef};
@@ -247,6 +247,18 @@ impl Moving {
     pub(super) fn image_of(&self, uv: Vec2) -> Vec3 {
         let at = self.carry.point(uv);
         self.surface.eval(at.x, at.y) + self.surface.normal(at.x, at.y) * self.signed
+    }
+
+    /// The image of the curve of the face over `pcurve`, a curve in the parameter plane of its surface: at every
+    /// parameter the image of the place there ([`Moving::image_of`]).
+    pub(super) fn lifted(&self, pcurve: &PCurve) -> LiftedCurve<'_> {
+        LiftedCurve {
+            carrier: Carrier {
+                surface: &self.surface,
+                pcurve: self.carry.pcurve(pcurve),
+            },
+            lift: self.signed,
+        }
     }
 
     /// How the image moves the point of the face at `uv`: from it to its image. For an offset on the surface of the

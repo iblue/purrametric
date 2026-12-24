@@ -73,8 +73,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_geometric_algorithms::LiftedCurve;
-use pm_geometry::{Carrier, Curve, CurveEval, Line, PCurveEval, Plane, Surface};
+use pm_geometry::{Curve, CurveEval, Line, PCurveEval, Plane, Surface};
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_parameters, floored_tolerance, larger_exact,
     larger_tolerance, part_bounds,
@@ -85,7 +84,7 @@ use pm_topology::{Direction, EdgeId, FaceId, Facing, LaneRef, VertexId};
 use super::beside::KnownEdges;
 use super::gap::{Gaps, Node};
 use super::kind::EdgeKind;
-use super::lanes::{Corner, own_end};
+use super::lanes::{Corner, end_of, own_end};
 use super::moving::Moving;
 use super::needed::whole_domain;
 use super::plan::{CornerPlan, EdgePlan, FacePlan, Hang, Image, VertexPlan};
@@ -520,7 +519,7 @@ impl Strip {
         let own = own_end(lane, entering);
         let ends = [edge.t0(), edge.t1()];
         let range = (ends[own], ends[1 - own]);
-        let image = image_along(lane, of);
+        let image = of.lifted(lane.pcurve());
         let on_edge = |t: f64| Some((edge.curve().eval(t), edge.curve().derivative(t)));
         let on_image = |t: f64| image.point(t);
         let curves: [&dyn Fn(f64) -> Option<(Vec3, Vec3)>; 2] = [&on_edge, &on_image];
@@ -594,7 +593,7 @@ pub(super) fn end_in_one_point(
         let Some(runs_on) = is_past_end(lane, entering, at[k]) else {
             return true;
         };
-        let image = image_along(lane, &moving[index[&lane.face().id()]]);
+        let image = moving[index[&lane.face().id()]].lifted(lane.pcurve());
         part_bounds(end_of(lane, entering), at[k], EDGE_PLACES)
             .take(EDGE_PLACES)
             .all(|t| {
@@ -680,12 +679,6 @@ pub(super) fn step_ends<'w>(
     })
 }
 
-/// The parameter of the edge of `lane` at the vertex the lane ends at (`entering`) or starts at.
-fn end_of(lane: LaneRef<'_>, entering: bool) -> f64 {
-    let edge = lane.edge();
-    [edge.t0(), edge.t1()][own_end(lane, entering)]
-}
-
 /// Whether the parameter `t` lies beyond the end of the edge of `lane` at the vertex the lane ends at (`entering`) or
 /// starts at, where a curve along the edge runs on; none where it is that end.
 fn is_past_end(lane: LaneRef<'_>, entering: bool, t: f64) -> Option<bool> {
@@ -693,17 +686,6 @@ fn is_past_end(lane: LaneRef<'_>, entering: bool, t: f64) -> Option<bool> {
         Comparison::Greater => Some(own_end(lane, entering) == 1),
         Comparison::Less => Some(own_end(lane, entering) == 0),
         Comparison::Within => None,
-    }
-}
-
-/// The image of the edge of `lane` on the offset of its face `of`.
-fn image_along<'a>(lane: LaneRef<'_>, of: &'a Moving) -> LiftedCurve<'a> {
-    LiftedCurve {
-        carrier: Carrier {
-            surface: &of.surface,
-            pcurve: of.carry.pcurve(lane.pcurve()),
-        },
-        lift: of.signed,
     }
 }
 
@@ -720,7 +702,7 @@ fn side_over(
     of: &Moving,
     point: Vec3,
 ) -> Option<(f64, Comparison)> {
-    let image = image_along(lane, of);
+    let image = of.lifted(lane.pcurve());
     let (t, foot) = image.foot_of(point, end_of(lane, entering)).ok()?;
     let (_, along) = image.point(t)?;
     let along = match lane.direction() {
@@ -761,7 +743,7 @@ fn lies_over(node: &Node<'_>, (lane, entering): (LaneRef<'_>, bool), of: &Moving
 /// [`EDGE_PLACES`] + 1 points of the edge and as many of its image.
 pub(super) fn side_lies_in(lane: LaneRef<'_>, of: &Moving, across: &Plane, tol: f64) -> bool {
     let edge = lane.edge();
-    let image = image_along(lane, of);
+    let image = of.lifted(lane.pcurve());
     part_bounds(edge.t0(), edge.t1(), EDGE_PLACES).all(|t| {
         across.holds(edge.curve().eval(t), tol) && image.point(t).is_some_and(|(point, _)| across.holds(point, tol))
     })
@@ -782,7 +764,7 @@ fn way_to(
     tip: Vec3,
 ) -> Option<Flat> {
     let tol = larger_tolerance(node.tolerance(), lane.edge().tolerance());
-    let image = image_along(lane, of);
+    let image = of.lifted(lane.pcurve());
     let from = end_of(lane, entering);
     let (at, foot) = image.foot_of(tip, from).ok()?;
     let in_plane = |t: f64| image.point(t).is_some_and(|(point, _)| across.holds(point, tol));

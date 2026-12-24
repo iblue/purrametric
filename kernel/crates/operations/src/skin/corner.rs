@@ -5,8 +5,8 @@ use crate::extend::grown_until;
 use crate::merge;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
-use pm_geometric_algorithms::{AtDistance, LiftedCurve, MeetingPoint};
-use pm_geometry::{Carrier, CurveContinuation, CurveEval, PCurveEval, Plane, Surface};
+use pm_geometric_algorithms::{AtDistance, MeetingPoint};
+use pm_geometry::{CurveContinuation, CurveEval, PCurveEval, Plane, Surface};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, classify};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, LaneRef};
@@ -116,13 +116,7 @@ pub(super) fn corner_point(
     let here = lanes[0].pcurve().eval(at_vertex(0));
     let of = |lane: LaneRef<'_>| &moving[index[&lane.face().id()]];
     // The image of the edge of `lane` on the image of its face, by the curves the edge has.
-    let image_of = |lane: LaneRef<'_>| LiftedCurve {
-        carrier: Carrier {
-            surface: &of(lane).surface,
-            pcurve: of(lane).carry.pcurve(lane.pcurve()),
-        },
-        lift: of(lane).signed,
-    };
+    let image_of = |lane: LaneRef<'_>| of(lane).lifted(lane.pcurve());
     // The place where the image of the edge of `lane` on the image of its face reaches the distance `side`, from its
     // end `end`; with its foot on the base surface of the face of the lane, and the curves of the edge where they had
     // to grow across the end of their data to reach it. With `walks`, where the solve from that end fails, the place is
@@ -133,13 +127,7 @@ pub(super) fn corner_point(
             edge,
             grown: grown.get(&edge.id()),
         };
-        let image_along = |along: &Reaching<'_, '_>| LiftedCurve {
-            carrier: Carrier {
-                surface: &of(lane).surface,
-                pcurve: of(lane).carry.pcurve(along.pcurve(lane)),
-            },
-            lift: of(lane).signed,
-        };
+        let image_along = |along: &Reaching<'_, '_>| of(lane).lifted(along.pcurve(lane));
         let [from, to] = [[edge.t0(), edge.t1()], [edge.t1(), edge.t0()]][end];
         let image = image_along(&own);
         let direct = image.reaching(side, from).ok().or_else(|| {

@@ -146,8 +146,8 @@ impl OffsetSurfaceFeature {
 }
 
 /// The names of the objects a failed skin names ([`SkinError`]): the face whose surface has no offset, the edge that
-/// collapses, is lost, steps or has a side that leans, the vertex that splits, the two faces whose images cut each
-/// other (a step face by its step edge); those without a name yet are left out.
+/// collapses, is lost or steps, the vertex that splits or beside which the offsets overlap at the boundary, the two
+/// faces whose images cut each other (a step face by its step edge); those without a name yet are left out.
 pub(crate) fn skin_objects(world: &World, error: SkinError) -> Vec<Name> {
     let named = match error {
         SkinError::SurfaceEnds(face) | SkinError::LoopsPass(face) | SkinError::Unclosed(face) => {

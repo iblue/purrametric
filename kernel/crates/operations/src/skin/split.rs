@@ -40,9 +40,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{
-    AtDistance, BranchEnds, BranchGuess, Contact, LiftedCurve, MeetingPoint, PROJECTION_TARGET,
-};
+use pm_geometric_algorithms::{AtDistance, BranchEnds, BranchGuess, Contact, MeetingPoint, PROJECTION_TARGET};
 use pm_geometry::{Carrier, Curve, CurveEval, Line2, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_exact,
@@ -55,7 +53,7 @@ use super::corner::CornerPoint;
 use super::drawn::drawn_region;
 use super::gap::{Gaps, Node};
 use super::kind::EdgeKind;
-use super::lanes::{Corner, Inner, corners_at, inner_loops_at, lane_end, lanes_of_new_edge, own_end};
+use super::lanes::{Corner, Inner, corners_at, end_of, inner_loops_at, lane_end, lanes_of_new_edge, place_of};
 use super::moving::Moving;
 use super::needed::search_region;
 use super::plan::{CornerPlan, EdgePlan, FacePlan, Hang, Image, VertexPlan, at_point};
@@ -407,12 +405,7 @@ impl<'a, 'w> Layout<'a, 'w> {
     /// # Cost
     /// Per end an evaluation of the curve of its lane and of the surface.
     fn near(&self, i: usize, moving: &Moving, position: Vec3) -> Vec2 {
-        let end = |lane: LaneRef<'_>, entering: bool| {
-            let edge = lane.edge();
-            moving
-                .carry
-                .point(lane.pcurve().eval([edge.t0(), edge.t1()][own_end(lane, entering)]))
-        };
+        let end = |lane: LaneRef<'_>, entering: bool| moving.carry.point(place_of(lane, entering));
         let ends: Vec<Vec2> = match (self.faces[i].corner, self.faces[i].inner) {
             (Some(corner), _) => vec![end(corner.into, true), end(corner.out, false)],
             (None, Some(inner)) => inner.lanes.iter().map(|&lane| end(lane, true)).collect(),
@@ -722,9 +715,7 @@ fn edge_meets(
     let (before, after) = layout.sides[side];
     let lane = layout.faces[before].corner?.out;
     let of = |i: usize| &moving[index[&layout.faces[i].face]];
-    let edge = lane.edge();
-    let end = own_end(lane, false);
-    let t = [edge.t0(), edge.t1()][end];
+    let t = end_of(lane, false);
     let none = BTreeSet::new();
     let (image, at_end) = lane_end(lane, false, &none, gaps);
     let here = of(before).image_of(lane.pcurve().eval(t));
@@ -732,14 +723,8 @@ fn edge_meets(
         // A sliding contact needs a single shared end on the moving Face.
         EdgeKind::Slide(_) => None,
         EdgeKind::Image => {
-            let lifted = LiftedCurve {
-                carrier: Carrier {
-                    surface: &of(before).surface,
-                    pcurve: of(before).carry.pcurve(lane.pcurve()),
-                },
-                lift: of(before).signed,
-            };
-            let found = lifted.reaching(of(apex).side(near(apex, here)), t).ok()?;
+            let image = of(before).lifted(lane.pcurve());
+            let found = image.reaching(of(apex).side(near(apex, here)), t).ok()?;
             let foot = of(before).carry.point(lane.pcurve().eval(found.t));
             Some((
                 found.position,
@@ -857,16 +842,8 @@ pub(super) fn placed_on_images(
             {
                 continue;
             }
-            let edge = lane.edge();
-            let image = LiftedCurve {
-                carrier: Carrier {
-                    surface: &of(first).surface,
-                    pcurve: of(first).carry.pcurve(lane.pcurve()),
-                },
-                lift: of(first).signed,
-            };
-            let from = [edge.t0(), edge.t1()][own_end(lane, false)];
-            if let Ok((t, foot)) = image.foot_of(triple.position, from)
+            let image = of(first).lifted(lane.pcurve());
+            if let Ok((t, foot)) = image.foot_of(triple.position, end_of(lane, false))
                 && foot.coincides(triple.position, vertex.tolerance())
             {
                 triple.at.push((pair, t));

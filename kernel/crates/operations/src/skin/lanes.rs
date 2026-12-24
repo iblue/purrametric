@@ -94,10 +94,7 @@ pub(super) struct Corner<'w> {
 impl Corner<'_> {
     /// The parameters of the vertex on the face, at the end of the lane that arrives.
     pub(super) fn place(&self) -> Vec2 {
-        let edge = self.into.edge();
-        self.into
-            .pcurve()
-            .eval([edge.t0(), edge.t1()][own_end(self.into, true)])
+        place_of(self.into, true)
     }
 
     /// The image ends joined by the corner, in the order the lanes run through it.
@@ -176,6 +173,18 @@ pub(super) fn own_end(lane: LaneRef<'_>, entering: bool) -> usize {
         (Direction::Along, true) | (Direction::Against, false) => 1,
         (Direction::Along, false) | (Direction::Against, true) => 0,
     }
+}
+
+/// The parameter of the edge of `lane` at the vertex the lane ends at (`entering`) or starts at.
+pub(super) fn end_of(lane: LaneRef<'_>, entering: bool) -> f64 {
+    let edge = lane.edge();
+    [edge.t0(), edge.t1()][own_end(lane, entering)]
+}
+
+/// The parameters of the vertex `lane` ends at (`entering`) or starts at on the face of the lane, by the curve of the
+/// lane in its parameter plane.
+pub(super) fn place_of(lane: LaneRef<'_>, entering: bool) -> Vec2 {
+    lane.pcurve().eval(end_of(lane, entering))
 }
 
 /// The end of the new edge of `lane` on the face of the lane at the vertex the lane ends at (`entering`) or starts at:

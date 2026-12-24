@@ -2,7 +2,7 @@
 //! ([`vertex_points`]), then its place on the new edges ([`vertex_plan`]).
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{CurveEval, Surface, SurfaceEval};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, Range, Vec2, Vec3, compare_exact, larger_tolerance};
 use pm_topology::{EdgeId, FaceId, LaneRef, VertexId, VertexRef, World};
 use std::cmp::Ordering;
@@ -14,7 +14,7 @@ use super::drawn::reach_around;
 use super::edge::lever;
 use super::gap::{Gaps, Node};
 use super::kind::{EdgeKind, FACES_OF_A_JOIN, free_crease_end};
-use super::lanes::{Corner, corners_at, lanes_in, own_end};
+use super::lanes::{Corner, corners_at, lanes_in, place_of};
 use super::mitre::{FanEnds, end_in_one_point, mitred_plan, rim_ends, step_ends};
 use super::moving::Moving;
 use super::plan::{EdgePlan, FacePlan, Image, VertexPlan, at_point, passes};
@@ -304,11 +304,7 @@ pub(super) fn vertex_points<'w>(
                 let face = &moving[index[&corner.face]];
                 // The two ends of the corner on the face: where its lane that arrives ends and where the one that
                 // leaves starts, at the two sides of the gap.
-                let end = |lane: LaneRef<'_>, entering: bool| {
-                    let edge = lane.edge();
-                    lane.pcurve().eval([edge.t0(), edge.t1()][own_end(lane, entering)])
-                };
-                let ends = [end(corner.into, true), end(corner.out, false)].map(|uv| face.carry.point(uv));
+                let ends = [corner.place(), place_of(corner.out, false)].map(|uv| face.carry.point(uv));
                 // The foot of a vertex of the gap is sought from the end of the corner nearer to it.
                 let feet = node.vertices().iter().map(|vertex| {
                     let off = |uv: Vec2| face.surface.eval(uv.x, uv.y).dist(vertex.point());
