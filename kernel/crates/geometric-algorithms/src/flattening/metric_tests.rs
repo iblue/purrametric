@@ -1,7 +1,7 @@
 //! Tests of the metric of the sketch on a flattening: the flat's own on a patch that unrolls, the metric of the Face on
 //! a strained one, continuous across the boundary, its derivatives, and its turns.
 
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use pm_geometry::{Frame, MetricForm, MetricLength, PlaneMetric, Surface, SurfaceEval, SymmetricForm2};
