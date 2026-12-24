@@ -86,8 +86,8 @@ use pm_geometry::{
     Development, Line2, PCurve, PCurveEval, ParameterAxis, Surface, SurfaceEval, SymmetricForm2, unroll,
 };
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, Motion2, Vec2, asin, atan2, compare_exact, larger_exact, largest_exact,
-    same_parameter, sin_cos, smaller_exact, smallest_exact,
+    Box2, Comparison, LINEAR_RESOLUTION, Motion2, Vec2, asin, atan2, classify, compare_exact, larger_exact,
+    largest_exact, same_parameter, sin_cos, smaller_exact, smallest_exact,
 };
 
 use crate::{GeometricAlgorithmsPCurve, IntersectionError};
@@ -621,6 +621,37 @@ impl Turns {
             return None;
         };
         Some((center, cut_direction(middle)))
+    }
+
+    /// Whether the point `p` of the flat lies on the cut ([`Turns::cut`]) within `tol`. The flat ends there on both
+    /// sides, so that such a point lies at one place of the Faces for what comes to it from one side of the cut and at
+    /// another for what comes from the other. False without a rotation.
+    ///
+    /// # Parameters
+    /// - `p`: the point.
+    /// - `tol`: how far it may lie from the cut, or from its start, the centre.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::Turns;
+    /// use pm_numerics::{LINEAR_RESOLUTION, Motion2, Vec2};
+    ///
+    /// // Turns about (0, 5) with the origin straight below: the cut runs straight up from there.
+    /// let turns = Turns::about(Motion2::rotation_about(Vec2::new(0.0, 5.0), 1.0), 1.0).expect("a rotation");
+    /// let on_cut = |x: f64, y: f64| turns.is_on_cut(Vec2::new(x, y), LINEAR_RESOLUTION);
+    /// assert!(on_cut(0.0, 9.0) && on_cut(0.0, 5.0));
+    /// assert!(!on_cut(0.0, 1.0) && !on_cut(0.1, 9.0));
+    /// ```
+    pub fn is_on_cut(&self, p: Vec2, tol: f64) -> bool {
+        let Some((center, direction)) = self.cut() else {
+            return false;
+        };
+        let out = p - center;
+        classify(direction.cross(out), tol) == Comparison::Within
+            && classify(direction.dot(out), tol) != Comparison::Less
     }
 
     /// Where the label of turn k is drawn: the middle of the copy k turns on of the main turn, whose box is `extent`,

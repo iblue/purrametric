@@ -433,6 +433,72 @@ fn a_ring_around_a_frustum_turns_about_the_apex_and_cuts_it_in_two() {
 }
 
 #[test]
+fn a_node_on_the_cut_is_a_point_of_the_faces_on_either_side_of_it() {
+    // Three lines from a point on the cut, two to its left that bound a triangle with a third, one to its right: one
+    // node of the flat, where the lines end at two places of the mantle, as the turn goes no whole number of times into
+    // a revolution.
+    let (mut part, at, mantle) = frustum();
+    let origin = middle_of(&part, at, &mantle, 0);
+    let laid = placement(&part, at, std::slice::from_ref(&mantle), &origin);
+    let (center, out) = laid.flattening().turns().cut().expect("a cone turns about its apex");
+    // As far from the centre as the origin lies: in the middle of the mantle, wherever around it.
+    let node = center + out * center.length();
+    let left = out.perpendicular();
+    let (first, second, right) = (node + left, node + left + out, node - left);
+    let point = |p: Vec2| SketchEdit::AddPoint {
+        position: p.with_z(0.0),
+    };
+    let line = |start: usize, end: usize| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(start),
+            end: created(end),
+        }),
+        construction: false,
+    };
+    let edits = [
+        point(node),
+        point(first),
+        point(second),
+        point(right),
+        line(0, 1),
+        line(1, 2),
+        line(2, 0),
+        line(0, 3),
+    ];
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("the lines lie on the mantle");
+    assert_eq!(
+        regions(&part, sketch).regions().len(),
+        2,
+        "the triangle and the rest: the line to the right bounds nothing"
+    );
+    // The images of the node from either side lie apart.
+    let [a, b] = [first, right].map(|p| laid.point(node + (p - node) * 1e-6).expect("on the mantle").0);
+    assert!(a.dist(b) > 1.0, "{a:?} and {b:?}");
+}
+
+#[test]
+fn a_closed_curve_across_the_cut_ends_at_two_places_of_the_faces() {
+    // A circle about a point on the cut and one that touches the cut: the halves of the first lie at two places of the
+    // mantle and bound nothing, the second bounds its disc.
+    let (part, at, mantle) = frustum();
+    let origin = middle_of(&part, at, &mantle, 0);
+    let laid = placement(&part, at, std::slice::from_ref(&mantle), &origin);
+    let (center, out) = laid.flattening().turns().cut().expect("a cone turns about its apex");
+    let (node, left) = (center + out * center.length(), out.perpendicular());
+    for (middle, expected) in [(node, 1), (node + left, 2)] {
+        let mut part = part.clone();
+        let edits = circle_edits_after(0, &[(middle, 1.0)]);
+        let (sketch, _) = surface_sketch(&mut part, vec![mantle.clone()], origin, &edits)
+            .unwrap_or_else(|error| panic!("the circle about {middle:?}: {error:?}"));
+        assert_eq!(
+            regions(&part, sketch).regions().len(),
+            expected,
+            "the circle about {middle:?}"
+        );
+    }
+}
+
+#[test]
 fn on_a_frustum_wider_than_half_a_turn_the_boundary_lies_within_the_reach_from_every_origin() {
     // A frustum of half angle 45°, as the chamfer of a round edge, whose turn is 2π · sin 45° ≈ 1.41π: laid at their
     // middles, its rims would run on beyond the cut for most origins. From origins all around the mantle, the
