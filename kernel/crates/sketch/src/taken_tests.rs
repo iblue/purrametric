@@ -495,6 +495,10 @@ fn a_curve_in_pieces_goes_on_as_the_whole_for_what_uses_it() {
         let pieces = now.entities().filter(|&(id, _)| id != line);
         assert_eq!(pieces.filter(|(_, e)| e.construction == construction).count(), 2);
         assert_eq!(points(&now), 5, "four vertices and the point of the user");
+        let again = now
+            .with_derived(&[slotted(true)], &Nowhere)
+            .expect("the whole goes on next to its pieces");
+        assert_eq!(again.content(), now.content(), "nothing has changed");
         // The slot goes again: the edge is what it was, also after an edit in between.
         let edited = now.edit(&[]).expect("solves").0;
         for stored in [&s, &now, &edited] {

@@ -37,7 +37,9 @@ use pm_naming::{FIRST_NUMBER, Locator, NO_RANK, Name, NameBody, Reference, Relat
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
 use crate::analysis::analyze;
-use crate::derivation::{Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint, ranked_name};
+use crate::derivation::{
+    Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint, Wholes, ranked_name,
+};
 use crate::entity::{Entity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::{DerivationId, EntityId, SketchObject, SketchPointId};
@@ -627,15 +629,19 @@ impl Sketch {
             whole_of: Vec::new(),
             whole_points: Vec::new(),
         };
-        let had: Vec<Option<Image>> = plan.had_entities.iter().map(|&e| self.entity_image(id, e)).collect();
+        let mut had: Vec<Option<Image>> = plan.had_entities.iter().map(|&e| self.entity_image(id, e)).collect();
+        if let Some(wholes) = derived.wholes.as_deref() {
+            plan.whole_of = self.entities_of_wholes(&plan, wholes, &had);
+            for (entity, image) in plan.had_entities.iter().zip(&mut had) {
+                if plan.whole_of.iter().any(|(e, _)| e == entity) {
+                    *image = None;
+                }
+            }
+        }
         let now = self.entity_images(id, derived);
         for (&entity, went) in plan.had_entities.iter().zip(tracked(&had, &now, relate)) {
             match went {
                 Tracked::At { at, one_of_pieces } => {
-                    if let Some(whole) = self.whole_for(entity, derived, at) {
-                        plan.whole_of.push((entity, whole));
-                        continue;
-                    }
                     plan.entity_of[at] = Some(entity);
                     let runs_on = !matches!(derived.entities[at].geometry, EntityGeometry::FixedCurve(_));
                     let needs_whole = |c| self.constraint(c).constraint.needs_whole(&entity, runs_on);
@@ -723,18 +729,37 @@ impl Sketch {
         })
     }
 
-    /// The whole in which the entity goes on that would go on in the entity yielded at `at`, one of its pieces: where
-    /// something uses it and it is what the sketch knows of the source of the whole, not one of several pieces of that
-    /// name it knows already. Its position in the wholes of `derived`.
-    fn whole_for(&self, entity: EntityId, derived: &Derived, at: usize) -> Option<usize> {
-        let wholes = derived.wholes.as_deref()?;
-        let had = TakenName::of(&self.entity(entity).name)?;
-        let piece = &derived.entities[at].key;
-        if !self.is_entity_used(entity) || (had.rank != NO_RANK && piece.is_of(had.role, &had.sources)) {
-            return None;
-        }
-        (0..wholes.pieces.len())
-            .find(|&w| wholes.derived.entities[w].key.is_of(had.role, &had.sources) && wholes.pieces[w].contains(piece))
+    /// The entities of the derivation that go on in one of its `wholes`: those something uses that are what the sketch
+    /// knows of the source of the whole, not one of several pieces of that name it knows already. Each with the
+    /// position of its whole, no whole twice; where a source has several, on curves of their own, the places decide
+    /// ([`tracked`]).
+    ///
+    /// # Parameters
+    /// - `had`: what the entities of the derivation before the update are found by.
+    fn entities_of_wholes(&self, plan: &Plan<'_>, wholes: &Wholes, had: &[Option<Image>]) -> Vec<(EntityId, usize)> {
+        let asks = |entity: EntityId| {
+            let had = TakenName::of(&self.entity(entity).name);
+            self.is_entity_used(entity)
+                && had.is_some_and(|had| {
+                    let is_of = |key: &DerivedKey| key.is_of(had.role, &had.sources);
+                    had.rank == NO_RANK || !wholes.pieces.iter().flatten().any(is_of)
+                })
+        };
+        let asking: Vec<Option<Image>> = plan
+            .had_entities
+            .iter()
+            .zip(had)
+            .map(|(&entity, image)| image.clone().filter(|_| asks(entity)))
+            .collect();
+        let images = self.entity_images(plan.id, &wholes.derived);
+        plan.had_entities
+            .iter()
+            .zip(tracked(&asking, &images, &unrelated))
+            .filter_map(|(&entity, went)| match went {
+                Tracked::At { at, .. } => Some((entity, at)),
+                Tracked::With(_) | Tracked::Gone => None,
+            })
+            .collect()
     }
 
     /// The points only the `wholes` have, e.g. the middle of an arc, that the sketch asks for: those of the wholes in
