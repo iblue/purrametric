@@ -16,8 +16,8 @@ use crate::entity::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplin
 use crate::error::SketchError;
 use crate::id::{EntityId, PatternId, SketchPointId};
 use crate::pattern::{
-    AngularStep, LinearStep, MAX_PATTERN_INSTANCES, PatternAngle, PatternDirection, PatternSpec, Spacing, StepSpec,
-    Steps,
+    AngularStep, LinearStep, MAX_PATTERN_INSTANCES, PatternAngle, PatternDirection, PatternLayout, PatternSpec,
+    SketchPattern, Spacing, StepSpec, Steps,
 };
 use crate::sketch::Sketch;
 use crate::system::System;
@@ -2080,6 +2080,103 @@ fn on_faces_that_go_around_an_instance_has_its_copies_and_its_dimension_on_the_f
     let fewer = edited(&related, change(&related, kept_row(1), &[]));
     assert!(fewer.own_entities().count() == fewer.entities().count());
     assert_eq!(fewer.constraints().count(), after.constraints().count());
+}
+
+/// The arc of the step of a pattern about a centre.
+fn arc_of_step(pattern: &SketchPattern) -> EntityId {
+    let PatternLayout::Circular { turn: Some(turn), .. } = &pattern.layout else {
+        panic!("a pattern about a centre by an angle");
+    };
+    turn.step
+}
+
+/// Five instances of `seed` over an angle of 55 degrees about the origin, with a line of a held length on the centre of
+/// the third, and the pattern.
+fn hung_on_a_turn(s: &Sketch, seed: EntityId) -> (Sketch, PatternId) {
+    let layout = PatternSpec::Circular {
+        center: named(&s.point(s.origin()).name),
+        count: 5,
+        turn: Some(PatternAngle {
+            step: StepSpec::New(AngularStep {
+                reverse: false,
+                angle: 55_f64.to_radians(),
+            }),
+            spacing: Spacing::Whole,
+        }),
+    };
+    let (mut s, id) = repeated(s, &[seed], layout);
+    let third = instance(&s, seed, (3, 1)).expect("the third");
+    let center = s.entity(third).geometry.points()[0];
+    let far = point(&mut s, 60.0, 60.0);
+    line(&mut s, center, far);
+    let held = V::PointPointDistance {
+        a: center,
+        b: far,
+        value: 40.0,
+    };
+    constrain(&mut s, Constraint::Value(held));
+    (s.edit(&[]).expect("the line is free").0, id)
+}
+
+/// Panics unless the instances of `seed` lie on the arc of the step, from its start in even parts over all of it.
+fn assert_on_the_arc(s: &Sketch, id: PatternId, seed: EntityId, case: &str) {
+    let curve = s.entity_curve(arc_of_step(s.pattern(id))).expect("no degenerate");
+    let curve = curve.expect("a curve");
+    for index in 2..=5 {
+        let copy = instance(s, seed, (index, 1)).expect("an instance");
+        let place = curve.curve.eval(curve.parameter_at(f64::from(index - 1) / 4.0)).xy();
+        let center = at(s, s.entity(copy).geometry.points()[0]);
+        assert!(
+            center.coincides(place, SOLVED),
+            "{case}: instance {index} at {center:?}, not {place:?}"
+        );
+    }
+}
+
+#[test]
+fn the_instances_about_a_centre_keep_their_sense_where_another_step_moves_the_start_of_theirs() {
+    // The end of the step of a row, which goes ahead of the arc that starts there: the arc is bent the other way then.
+    let mut s = empty();
+    let origin = s.origin();
+    let small = circle(&mut s, origin, 1.0);
+    let (mut s, _) = repeated(&s, &[small], row(30.0, 2));
+    let (_, along) = s.patterns().next().expect("the row");
+    let step = *along.layout.steps().next().expect("its step");
+    let end = s.entity(step).geometry.line().end;
+    let length = s
+        .constraints()
+        .find(|(_, c)| matches!(c.constraint, Constraint::Value(V::PointPointDistance { .. })));
+    let length = length.expect("its length").1.name.clone();
+    let seed = circle(&mut s, end, 2.0);
+    let (s, id) = hung_on_a_turn(&s, seed);
+    assert_on_the_arc(&s, id, seed, "as made");
+    for to in [31.0, 45.0, 80.0, 10.0] {
+        let after = s.set_value(&length, to).expect("solves");
+        assert!(at(&after, end).coincides(Vec2::new(to, 0.0), SOLVED));
+        assert_on_the_arc(&after, id, seed, &format!("{to} long"));
+    }
+}
+
+#[test]
+fn the_instances_about_a_centre_go_along_with_an_arc_whose_middle_is_dragged_to_the_other_part_of_the_circle() {
+    let mut s = empty();
+    let center = point(&mut s, 30.0, 0.0);
+    let seed = circle(&mut s, center, 2.0);
+    let (s, id) = hung_on_a_turn(&s, seed);
+    let step = arc_of_step(s.pattern(id));
+    let opening = s
+        .constraints()
+        .find(|(_, c)| matches!(c.constraint, Constraint::Value(V::ArcAngle { arc, .. }) if arc == step));
+    let constraint = named(&opening.expect("the angle of the step").1.name);
+    let free = edited(&s, SketchEdit::RemoveConstraint { constraint });
+    let middle = free.point(free.entity(step).geometry.arc().mid).name.clone();
+    for degrees in (4..36).map(|k| 10.0 * f64::from(k)) {
+        let (y, x) = sin_cos(degrees.to_radians());
+        let dragged = free
+            .drag(&middle, Vec3::new(30.0 * x, 30.0 * y, 0.0))
+            .expect("it is free");
+        assert_on_the_arc(&dragged, id, seed, &format!("dragged to {degrees}°"));
+    }
 }
 
 #[test]

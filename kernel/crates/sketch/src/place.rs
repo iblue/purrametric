@@ -224,7 +224,7 @@ impl Sketch {
             .filter(|(_, p)| p.instance.is_some())
             .map(|(id, _)| id)
             .collect();
-        sketch.place_images(repeated);
+        sketch.place_images(repeated, self);
         sketch.set_faces_memory(FacesMemory::Laid(faces));
         sketch
     }

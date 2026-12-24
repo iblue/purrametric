@@ -17,8 +17,9 @@ use std::f64::consts::TAU;
 
 use pm_naming::Name;
 use pm_numerics::{
-    CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, DRAG_WEIGHT, GaussNewton, GaussNewtonResult, LINEAR_RESOLUTION, Matrix,
-    SKETCH_METRIC_TARGET, Vec3, Vector, compare_exact, equal_exact,
+    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, DRAG_WEIGHT, GaussNewton,
+    GaussNewtonResult, LINEAR_RESOLUTION, Matrix, SKETCH_METRIC_TARGET, Vec3, Vector, classify, compare_exact,
+    equal_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -29,6 +30,7 @@ use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::followed;
 use crate::id::{EntityId, SketchPointId};
+use crate::pattern::PatternLayout;
 use crate::quantity::turn_through;
 use crate::runs_on::{Among, Hinge, Turning};
 use crate::sketch::{Sketch, SketchSpace};
@@ -215,16 +217,20 @@ impl Again {
 /// Solves `sketch` from its stored state as [`solve`] says, without a second start for what was turned over.
 ///
 /// The opening angle of an arc in the plane is measured in the sense in which the arc runs as signs are taken
-/// ([`System::new`]). Where the solution has it run the other way, as the middle came to lie on the other part of the
-/// circle, the angle is that of the rest of the circle ([`Sketch::opening_not_held`]). Then the sketch is solved with
-/// the signs of that solution: from the stored state and, if the angle does not hold there either, from the solution.
+/// ([`System::new`]), and the instances of a pattern about a centre lie in the sense of the arc of its step. The
+/// solution may have the arc run the other way, as its middle came to lie on the other part of the circle. Then the
+/// sketch is solved with the signs of that solution:
+/// - An opening angle is that of the rest of the circle there ([`Sketch::opening_not_held`]), so the solution does not
+///   hold it: from the stored state, else from the solution.
+/// - Of a step the arc lies well, and only the instances do not lie on it ([`Sketch::step_run_back`]): from the
+///   solution, else from the stored state.
 ///
 /// # Errors
-/// Those of [`solve`]; [`SketchError::NotConverged`] with the opening angle of an arc that holds in none of these.
+/// Those of [`solve`]; [`SketchError::NotConverged`] with the opening angle or the step where the arc runs against the
+/// signs in all of these.
 ///
 /// # Cost
-/// That of [`solve`], without its second start; where an opening angle is that of the rest of the circle up to twice
-/// more.
+/// That of [`solve`], without its second start; where an arc runs against the signs up to twice more.
 fn solve_from(
     sketch: &Sketch,
     before: &Sketch,
@@ -232,14 +238,19 @@ fn solve_from(
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
     let first = solve_with_signs(sketch, before, drag, diagnosis)?;
-    let Some(opening) = first.sketch.opening_not_held() else {
+    let (against, starts) = if let Some(opening) = first.sketch.opening_not_held() {
+        (opening, [sketch, &first.sketch])
+    } else if let Some(step) = first.sketch.step_run_back(before) {
+        (step, [&first.sketch, sketch])
+    } else {
         return Ok(first);
     };
-    let holding = [sketch, &first.sketch].into_iter().find_map(|start| {
+    let holding = starts.into_iter().find_map(|start| {
         let second = solve_with_signs(start, &first.sketch, drag, Diagnosis::Worst).ok()?;
-        second.sketch.opening_not_held().is_none().then_some(second)
+        let holds = second.sketch.opening_not_held().is_none() && second.sketch.step_run_back(&first.sketch).is_none();
+        holds.then_some(second)
     });
-    holding.ok_or_else(|| SketchError::NotConverged(Some(opening.clone())))
+    holding.ok_or_else(|| SketchError::NotConverged(Some(against.clone())))
 }
 
 /// Solves `sketch` from its stored state with the signs of `before`, whether or not the opening angles hold on the arcs
@@ -291,7 +302,7 @@ fn solve_with_signs(
         if system.rows() == 0 {
             let (_, jacobian) = system.evaluate(&anchor);
             return Ok(Solved {
-                sketch: written(sketch, &system, &anchor),
+                sketch: written(sketch, before, &system, &anchor),
                 system,
                 jacobian,
             });
@@ -334,7 +345,7 @@ fn solve_with_signs(
             }
         }
         match result {
-            Ok(solution) => solved(sketch, system, solution, &pulled),
+            Ok(solution) => solved(sketch, before, system, solution, &pulled),
             Err(_) => {
                 let (_, residuals, jacobian) = best.expect("the solver evaluates the start before it can fail");
                 if diagnosis == Diagnosis::Conflicts {
@@ -365,11 +376,12 @@ fn solve_with_signs(
 /// O(what changed); with a radius below 0 the system is built and evaluated once more.
 fn solved(
     sketch: &Sketch,
+    before: &Sketch,
     system: System,
     solution: GaussNewtonResult,
     pulled: &[SketchPointId],
 ) -> Result<Solved, SketchError> {
-    let out = written(sketch, &system, &solution.x);
+    let out = written(sketch, before, &system, &solution.x);
     let below = system.radius_columns().find(|&(_, c)| {
         compare_exact(
             solution.x[c],
@@ -401,9 +413,9 @@ fn solved(
 }
 
 /// `sketch` with the solved positions and the sizes of the solved radii of `x`, and the points of instances that have
-/// no unknown where these put them; only what changed is written, so that unchanged leaves stay shared with the
-/// previous version.
-fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
+/// no unknown where these put them, by the signs of `before` as the system has them; only what changed is written, so
+/// that unchanged leaves stay shared with the previous version.
+fn written(sketch: &Sketch, before: &Sketch, system: &System, x: &Vector) -> Sketch {
     let mut out = sketch.clone();
     for (id, c) in system.point_columns() {
         let z = match system.dimension() {
@@ -432,11 +444,20 @@ fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
             out.set_radius(id, radius);
         }
     }
-    out.place_images(system.followers());
+    out.place_images(system.followers(), before);
     out
 }
 
 impl Sketch {
+    /// The angle by which an arc in the plane turns from its start through its middle to its end, with the sense it
+    /// runs in ([`turn_through`]), its points where `positions` has them, one it does not have as it stands here.
+    fn turn_of(&self, arc: EntityId, positions: &Sketch) -> f64 {
+        let arc = self.entity(arc).geometry.arc();
+        let at = |p: SketchPointId| positions.try_point(p).unwrap_or(self.point(p)).position.xy();
+        let [start, middle, end] = [arc.start, arc.mid, arc.end].map(|p| at(p) - at(arc.center));
+        turn_through(start, middle, end)
+    }
+
     /// The first opening angle of an arc in the plane that is the one of the rest of the circle: the arc through its
     /// middle opens by a full turn less the value of the dimension.
     ///
@@ -450,10 +471,7 @@ impl Sketch {
             let Constraint::Value(ValueConstraint::ArcAngle { arc, value }) = held.constraint else {
                 return None;
             };
-            let arc = self.entity(arc).geometry.arc();
-            let at = |point: SketchPointId| self.point(point).position.xy();
-            let [start, middle, end] = [arc.start, arc.mid, arc.end].map(|point| at(point) - at(arc.center));
-            let opening = turn_through(start, middle, end);
+            let opening = self.turn_of(arc, self).abs();
             let is_the_rest = compare_exact(
                 (opening - value).abs(),
                 (opening - (TAU - value)).abs(),
@@ -462,6 +480,27 @@ impl Sketch {
             ) == Ordering::Greater;
             is_the_rest.then_some(&held.name)
         })
+    }
+
+    /// The first step of a pattern about a centre whose arc runs the other way than in `signs`, from where the sense of
+    /// its instances was taken ([`Sketch::instance_motion`]).
+    ///
+    /// # Cost
+    /// O(patterns).
+    fn step_run_back(&self, signs: &Sketch) -> Option<&Name> {
+        let steps = self.patterns().filter_map(|(_, pattern)| match &pattern.layout {
+            PatternLayout::Circular { turn, .. } => turn.as_ref().map(|turn| turn.step),
+            PatternLayout::Linear { .. } => None,
+        });
+        let mut run_back = steps.filter(|&step| {
+            match [self, signs].map(|positions| classify(self.turn_of(step, positions), ANGULAR_RESOLUTION)) {
+                [Comparison::Less, Comparison::Greater] | [Comparison::Greater, Comparison::Less] => true,
+                [Comparison::Less, Comparison::Less] | [Comparison::Greater, Comparison::Greater] => false,
+                // An arc that opens by nothing runs in neither sense.
+                [Comparison::Within, _] | [_, Comparison::Within] => false,
+            }
+        });
+        run_back.next().map(|step| &self.entity(step).name)
     }
 
     /// This sketch with what `drag` pulls at its target, and nothing else moved.
@@ -602,7 +641,7 @@ mod tests {
             let mut x = system.start();
             x[system.radius_column(ring).expect("a circle has a radius")] = radius;
             let jacobian = system.evaluate(&x).1;
-            solved(&s, system, GaussNewtonResult { x, jacobian }, &[])
+            solved(&s, &s, system, GaussNewtonResult { x, jacobian }, &[])
         };
         assert_eq!(
             at(-7.0).err(),

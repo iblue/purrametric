@@ -751,10 +751,10 @@ pub(crate) fn opening(angle: f64) -> f64 {
 }
 
 /// The angle by which a direction turns from `a` through `b` to `c`, from each to the next the shorter way, in
-/// [0, 2π] and without a sense: the opening angle of an arc with these directions from its centre to its start, its
-/// middle and its end, whichever way it runs.
+/// [−2π, 2π] and counterclockwise above 0: of an arc with these directions from its centre to its start, its middle and
+/// its end the opening angle with the sense it runs in.
 pub(crate) fn turn_through(a: Vec2, b: Vec2, c: Vec2) -> f64 {
-    (a.angle(b) + b.angle(c)).abs()
+    a.angle(b) + b.angle(c)
 }
 
 /// Whether an arc from `start` through `mid` to `end` runs counterclockwise: the triangle of the three points
@@ -792,9 +792,9 @@ mod tests {
         let turn = |a, b, c| turn_through(at(a), at(b) * 3.0, at(c) * 0.5).to_degrees();
         for (start, middle, end, turned) in [
             (0.0, 45.0, 90.0, 90.0),
-            // The rest of the circle, and the same arcs run the other way.
-            (0.0, 225.0, 90.0, 270.0),
-            (90.0, 45.0, 0.0, 90.0),
+            // The rest of the circle, which runs the other way, and both the other way round.
+            (0.0, 225.0, 90.0, -270.0),
+            (90.0, 45.0, 0.0, -90.0),
             (90.0, 225.0, 0.0, 270.0),
             // The middle anywhere on the arc, less than half a turn from each end.
             (10.0, 170.0, 300.0, 290.0),
