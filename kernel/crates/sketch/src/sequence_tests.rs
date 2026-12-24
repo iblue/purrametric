@@ -895,8 +895,12 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
 }
 
 /// Checks that a refusal names only what the user sees: objects of the sketch before the act, or what the act was to
-/// add as such.
+/// add as such. Not the constraint that a solve without a solution came least close to: it accuses no constraint, and
+/// may be one the act made.
 fn assert_told(before: &Sketch, act: &Act, refusal: &SketchError, case: &str) {
+    if matches!(refusal, SketchError::NotConverged(_)) {
+        return;
+    }
     if let Act::Edit(edits) = act
         && edits.iter().any(|edit| {
             matches!(
