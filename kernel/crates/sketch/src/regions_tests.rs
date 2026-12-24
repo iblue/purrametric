@@ -684,6 +684,37 @@ fn circles_that_meet_at_a_flat_angle_bound_the_same_regions_wherever_they_leave_
 }
 
 #[test]
+fn arcs_that_touch_near_one_point_bound_the_same_regions_whatever_the_noise() {
+    // An arc of radius 52.38 that ends at the origin, its mirror image, and the images of both beyond the origin: each
+    // pair leaves the other within 1e-4, the last arc touches the ones above it and crosses the one below.
+    let (radius, beside) = (52.380518932583, 0.0016147675);
+    let arcs = [
+        (Vec2::new(beside, radius), 205.1, 57.5),
+        (Vec2::new(-beside, radius), -25.1, 122.5),
+        (Vec2::new(beside, -radius), 154.9, -57.5),
+        (Vec2::new(-beside, -radius), -90.0, 0.0),
+    ];
+    for noise in [0.0, 1e-10, 1e-9, 1e-8, 1e-7, 1e-6] {
+        for seed in 0..100 {
+            let mut random = SplitMix64::new(seed);
+            let mut s = empty();
+            for (center, start, mid) in arcs {
+                let on =
+                    |degrees: f64| center + Vec2::new(cos(degrees.to_radians()), sin(degrees.to_radians())) * radius;
+                let [c, a, m, b] = [center, on(start), on(mid), Vec2::ZERO].map(|p| {
+                    let [dx, dy] = [(); 2].map(|()| noise * random.between(-1.0, 1.0));
+                    point(&mut s, p.x + dx, p.y + dy)
+                });
+                arc(&mut s, c, a, m, b);
+            }
+            let regions = s.regions().map(|r| r.len());
+            // A crescent above the origin and one below.
+            assert_eq!(regions, Ok(2), "noise {noise}, seed {seed}");
+        }
+    }
+}
+
+#[test]
 fn circles_as_far_apart_as_the_resolution_bound_regions_or_fail_with_their_names() {
     // They lie on each other in places and beside each other in others, and a node of two may lie as far off a third
     // as the resolution. What they bound is a matter of the noise; it is told, and nothing aborts.
