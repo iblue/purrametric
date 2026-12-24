@@ -195,7 +195,7 @@ fn an_arc_from_a_corner_of_the_faces_tangent_to_their_boundary_lies_on_it_there(
                 }),
                 construction: false,
             });
-            let sketch = surface_sketch(&mut part, vec![face.clone()], origin.clone(), &edits);
+            let sketch = surface_sketch(&mut part, vec![face.clone()], origin, &edits);
             let (sketch, _) = sketch.unwrap_or_else(|e| panic!("{off} off the corner: {e:?}"));
             let found = regions(&part, sketch);
             assert_eq!(

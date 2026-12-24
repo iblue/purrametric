@@ -549,7 +549,7 @@ impl Hand {
         let offered = match play.bench().candidates(&sketch, &picks) {
             Ok(offered) => offered,
             // An object of the model that lies beside the Faces of the sketch.
-            Err(Refusal::Sketch(SketchError::NotOnFaces(_))) => return None,
+            Err(e) if matches!(*e, Refusal::Sketch(SketchError::NotOnFaces(_))) => return None,
             Err(e) => panic!("no candidates: {e:?}"),
         };
         let constraint = self.of(&offered)?;

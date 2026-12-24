@@ -241,7 +241,7 @@ impl Bench {
 
     /// The dimensions a selection allows, as the UI asks for them: each pick with the turn it is picked on. Refused for
     /// a pick the sketch cannot take, as an object of the model beside its Faces.
-    pub fn candidates(&mut self, feature: &Name, picks: &[(NameId, i32)]) -> Result<Vec<C<R>>, Refusal> {
+    pub fn candidates(&mut self, feature: &Name, picks: &[(NameId, i32)]) -> Result<Vec<C<R>>, Refused> {
         let (input, (current, faces)) = (self.input(feature).clone(), self.open_sketch(feature));
         let mut names = self.names.clone();
         let picks: Vec<DimensionPick> = picks.iter().map(|&(name, turn)| DimensionPick { name, turn }).collect();
