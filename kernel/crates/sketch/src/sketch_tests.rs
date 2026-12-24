@@ -9,7 +9,7 @@ use pm_numerics::{Vec3, Vector};
 
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
-use crate::entity::{EllipseEntity, EllipticalArcEntity, EntityGeometry};
+use crate::entity::{EllipseEntity, EllipticalArcEntity, EntityGeometry, PointEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
@@ -736,6 +736,50 @@ fn removing_an_entity_removes_its_constraints_and_unused_points() {
     assert!(removed.object(&c[4][0]).is_ok());
     let constraint = s.remove_constraint(&c[3][0]).expect("removes");
     assert_eq!(constraint.constraints().count(), 0);
+}
+
+#[test]
+fn a_deleted_line_takes_the_symmetric_of_its_ends_with_it() {
+    // A line beside the axis, its image tied to it by `Symmetric` at both ends, and a point entity tied to a third.
+    let mut s = empty();
+    let (a, b) = (point(&mut s, 0.0, -10.0), point(&mut s, 0.0, 20.0));
+    let axis = line(&mut s, a, b);
+    let mut side = |x: f64| {
+        let ends = [point(&mut s, x, 0.0), point(&mut s, 2.0 * x, 8.0)];
+        (ends, line(&mut s, ends[0], ends[1]))
+    };
+    let ((left, _), (right, image)) = (side(-5.0), side(5.0));
+    let symmetric = |a, b| Constraint::Geometric(G::Symmetric { a, b, line: axis });
+    for (p, q) in left.into_iter().zip(right) {
+        constrain(&mut s, symmetric(p, q));
+    }
+    let alone = point(&mut s, 7.0, 15.0);
+    entity(&mut s, EntityGeometry::Point(PointEntity { point: alone }));
+    constrain(&mut s, symmetric(left[1], alone));
+    let delete = |s: &Sketch, e: EntityId| s.remove_entity(&s.entity(e).name).expect("deletes");
+    let gone = delete(&s, image);
+    assert!(
+        !gone.has_point(right[0]) && !gone.has_point(right[1]),
+        "nothing of the image stays"
+    );
+    // The relation of the point entity stays: its point is an entity of its own, and the end of the source a line's.
+    assert_eq!(gone.constraints().count(), 1);
+    assert!(gone.has_point(alone) && gone.has_point(left[1]));
+    // An end that another relation or another entity uses stays, with every relation on it.
+    let mut held = s.clone();
+    constrain(
+        &mut held,
+        Constraint::Geometric(G::HorizontalPoints { a: right[0], b: a }),
+    );
+    let far = point(&mut held, 30.0, 30.0);
+    line(&mut held, right[1], far);
+    let left_over = delete(&held, image);
+    assert!(left_over.has_point(right[0]) && left_over.has_point(right[1]));
+    assert_eq!(left_over.constraints().count(), held.constraints().count());
+    // Without its axis nothing is symmetric about it, and both lines stay whole.
+    let bare = delete(&s, axis);
+    assert_eq!(bare.constraints().count(), 0);
+    assert!(left.into_iter().chain(right).all(|p| bare.has_point(p)));
 }
 
 #[test]

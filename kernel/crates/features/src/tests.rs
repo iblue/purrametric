@@ -1426,7 +1426,7 @@ fn a_region_of_another_sketch_is_projected_as_the_pieces_of_its_loops() {
     // The region of the projection is the rectangle again.
     let regions = sketch.regions().expect("regions");
     assert_eq!(regions.len(), 1);
-    assert!((regions[0].loops[0].signed_area() - 200.0).abs() < 1e-9);
+    assert!((regions[0].loops[0].signed_area().expect("converges") - 200.0).abs() < 1e-9);
 }
 
 #[test]

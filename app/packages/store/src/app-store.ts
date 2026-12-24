@@ -105,7 +105,7 @@ import type { PartLibrary, StoredPart, StoreResult } from './part-library';
 import { shownAnswer } from './selectors';
 import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
 import { dragQuality, fineQuality } from './mesh-quality';
-import { isTopologyOf, sketchProfile } from './views';
+import { isTopologyOf, sketchProfile, viewObjects } from './views';
 import { keptFlat, type OpenFlat } from './surface-sketch';
 import {
   ALL_KINDS,
@@ -236,6 +236,11 @@ export interface AppState {
   readonly mode: Mode;
   /** The open sketch, while the mode is `sketch`. */
   readonly sketch: Revived<SketchView> | null;
+  /**
+   * How many changes of the history of the open sketch (an edit, the end of a drag, an undo, a redo) or of its being open
+   * wait for their answer: while there are any, `sketch` is not yet what the user will see.
+   */
+  readonly sketchChanges: number;
   /** The open cage with its surface and the state of its mode, while the mode is `subd`. */
   readonly subd: SubdState | null;
   /**
@@ -739,8 +744,12 @@ export interface AppActions {
    * a line moves with the pointer, a circle or an arc takes the radius out to it.
    */
   dragEntity(entity: NameId, grab: SketchPosition, target: SketchPosition): Promise<SketchOpResult>;
-  /** Ends a drag: the dragged sketch becomes one step of the history. */
-  endDrag(): Promise<SketchOpResult>;
+  /**
+   * Ends a drag: the sketch as dragged, with a batch of operations applied to it, becomes one step of the history. The
+   * operations are what letting go means, e.g. the relation with what a point was dropped on. If the kernel refuses them,
+   * the user is told why and the drag alone becomes the step.
+   */
+  endDrag(ops: readonly Op[]): Promise<SketchOpResult>;
   undoSketch(): Promise<void>;
   redoSketch(): Promise<void>;
   /** Closes the open sketch; its feature takes the edited sketch, and the sketch's profile as a whole is selected. */
@@ -880,6 +889,7 @@ const INITIAL_STATE: AppState = {
   hoverReference: false,
   mode: MODEL_MODE,
   sketch: null,
+  sketchChanges: 0,
   subd: null,
   flat: null,
   notices: [],
@@ -1259,6 +1269,24 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
+  /** The notice of a request the kernel refused. */
+  const refusalNotice = (error: Revived<RequestError>): NoticeMessage => {
+    const { sketch, names } = store.getState();
+    const isUnmade = (name: NameId) => {
+      const node = names.get(name);
+      return (
+        node?.type === 'numbered' &&
+        node.kind === 'Constraint' &&
+        sketch?.constraints.every((constraint) => constraint.name !== name) === true
+      );
+    };
+    return {
+      kind: 'requestFailed',
+      error,
+      unmade: error.type === 'sketch' ? error.error.objects.filter(isUnmade) : [],
+    };
+  };
+
   /**
    * Sends a request and applies the views of its reply, whatever the caller does with it: the kernel's next view is
    * a change against this one. Reports an unanswered request to the user, a refused one unless `reportRefusal` is
@@ -1276,7 +1304,7 @@ export function createApp(dependencies: AppDependencies): App {
       followInspection(body.type, outcome.body);
       reportTranslation(outcome.body);
     } else if (outcome.kind === 'failed' && reportRefusal) {
-      notify('error', { kind: 'requestFailed', error: outcome.error });
+      notify('error', refusalNotice(outcome.error));
     } else if (outcome.kind === 'unavailable') {
       notify('error', { kind: 'unavailable' });
     }
@@ -1307,8 +1335,24 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
+  /**
+   * Takes the open sketch as the kernel sent it. Where its history changed, what the sketch and the model before it no
+   * longer hold, e.g. a deleted relation, is neither selected nor hovered any more.
+   */
   const setSketch = (sketch: Revived<SketchView>) => {
-    store.setState({ sketch });
+    store.setState(({ sketch: before, selection, hover, views }) => {
+      if (before === null || before.revision === sketch.revision || (selection.length === 0 && hover === null)) {
+        return { sketch };
+      }
+      const objects = [sketch.points, sketch.entities, sketch.constraints, sketch.derivations].flat();
+      const names = new Set(objects.map(({ name }) => name));
+      const held = (name: NameId) => names.has(name) || viewObjects(views.Base).has(name);
+      return {
+        sketch,
+        selection: selection.every(held) ? selection : selection.filter(held),
+        hover: hover !== null && held(hover) ? hover : null,
+      };
+    });
   };
 
   /** Sends a request on the open sketch and takes the sketch of its reply. */
@@ -1329,6 +1373,24 @@ export function createApp(dependencies: AppDependencies): App {
     }
     setSketch(outcome.body.sketch);
     return { kind: 'ok', sketch: outcome.body.sketch };
+  };
+
+  /** Counts `by` more changes of the open sketch that wait for their answer. */
+  const countSketchChanges = (by: number) => {
+    store.setState(({ sketchChanges }) => ({ sketchChanges: sketchChanges + by }));
+  };
+
+  /**
+   * Does `change`, whose requests change the history of the open sketch or close it, counted as one change until it is
+   * done.
+   */
+  const sketchChange = async <T>(change: () => Promise<T>): Promise<T> => {
+    countSketchChanges(1);
+    try {
+      return await change();
+    } finally {
+      countSketchChanges(-1);
+    }
   };
 
   /** Returns to the model: no sketch, no page, nothing selected or hovered. */
@@ -1469,7 +1531,7 @@ export function createApp(dependencies: AppDependencies): App {
         const { error } = outcome.error;
         changeCage(() => ({ refusal: error }));
       } else {
-        notify('error', { kind: 'requestFailed', error: outcome.error });
+        notify('error', refusalNotice(outcome.error));
       }
       return { kind: 'refused', error: outcome.error };
     }
@@ -2218,7 +2280,7 @@ export function createApp(dependencies: AppDependencies): App {
     openSketch,
 
     editSketch(ops) {
-      return sketchRequest({ type: 'editSketch', ops });
+      return sketchChange(() => sketchRequest({ type: 'editSketch', ops }));
     },
 
     async createSubd() {
@@ -2428,23 +2490,25 @@ export function createApp(dependencies: AppDependencies): App {
       );
     },
 
-    endDrag() {
-      return sketchRequest({ type: 'endDrag' });
+    endDrag(ops) {
+      return sketchChange(async () => {
+        const ended = await sketchRequest({ type: 'endDrag', ops });
+        // The operations were refused, which leaves the drag in progress.
+        return ended.kind === 'refused' && ops.length > 0 ? sketchRequest({ type: 'endDrag', ops: [] }) : ended;
+      });
     },
 
     async undoSketch() {
-      await sketchRequest({ type: 'undoSketch' });
+      await sketchChange(() => sketchRequest({ type: 'undoSketch' }));
     },
 
     async redoSketch() {
-      await sketchRequest({ type: 'redoSketch' });
+      await sketchChange(() => sketchRequest({ type: 'redoSketch' }));
     },
 
-    finishSketch,
+    finishSketch: () => sketchChange(finishSketch),
 
-    cancelSketch() {
-      return closeSketch({ type: 'cancelSketch' });
-    },
+    cancelSketch: () => sketchChange(() => closeSketch({ type: 'cancelSketch' })),
 
     notify,
 

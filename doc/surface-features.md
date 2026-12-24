@@ -546,6 +546,7 @@ What a tool does with a solid follows from the rule and the boolean:
 |---|---|
 | divides it: crosses it from boundary to boundary, or closes inside it | the part on the chosen side, closed by the pieces of the tool; if it falls apart, one solid of the same name per piece, told apart at the end of the feature |
 | ends in the solid: its rim lies inside the material, or a chain of cut edges ends in a face | error `NotDividing`, from the boolean: the solid has no side there; unlike a sheet (Trim Surface), it has material on both sides of the rim, which no face of the tool closes |
+| lies on faces of the solid up to an edge beyond which the solid goes on to the other side of it (a copy of the floor of a pocket, whose walls rise from it) | error `NotDividing`: no piece of the tool runs into the material there, so nothing closes the part on either side |
 | does not meet the solid, or only touches it, so that its faces stay as they were or nothing remains | error `NothingTrimmed` with those solids: the solid would stay whole or go whole |
 | a body to cut is a sheet | error `NotSolid`: sheets are trimmed with Trim Surface |
 | a body is solid to cut and tool | error `BodyInBothRoles` |

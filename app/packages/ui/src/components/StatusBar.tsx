@@ -26,7 +26,14 @@ export function StatusBar() {
   return (
     <footer className="statusbar">
       <span className="st-hint">{t(hint)}</span>
-      <span className="st-coords">{cursor && t('status.coordinates', { x: cursor[0], y: cursor[1] })}</span>
+      <span className="st-coords">
+        {cursor &&
+          t(sketch?.space === 'spatial' ? 'status.coordinatesInSpace' : 'status.coordinates', {
+            x: cursor[0],
+            y: cursor[1],
+            z: cursor[2],
+          })}
+      </span>
       <span className={`st-sketch${status ? ` status-${status}` : ''}`}>{status && t(`sketch.status.${status}`)}</span>
       {surface && <span className="st-flat">{flatStatus(locale, surface)}</span>}
       {componentState !== null && <span className="st-component">{componentState}</span>}

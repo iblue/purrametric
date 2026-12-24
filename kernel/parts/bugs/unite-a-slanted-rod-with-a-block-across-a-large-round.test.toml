@@ -1,0 +1,12 @@
+description = "The rod leaves the block across a round of 19 mm. The cut of the two Faces is found up to the rims of both."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 27
+edges = 62
+vertices = 38
+genus = 0
+volume = 1212209349.7339783
+area = 7564259.394596934
+centroid = [7.965340558641771, 19.559366907729213, 372.11992030080705]

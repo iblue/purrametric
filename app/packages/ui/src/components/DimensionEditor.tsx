@@ -1,12 +1,21 @@
 // The editors of a value of the sketch (a new dimension, the value of an existing one, which keeps its name, or the
 // distance of an offset, new or existing): it takes a plain number or an expression, which the kernel evaluates as it
-// is typed; a dimension follows an expression that names variables. A value placed or picked in the 3D view, a
-// dimension, which has no side, is typed at that point: Enter, the button, or leaving the field applies a valid value,
-// Escape drops it. The distance of an offset has no point there and is typed on a page of the feature settings (see
-// `FeatureSettings`), which previews the sketch with every valid value as it is typed; both share `useValueEntry`.
+// is typed; a dimension follows an expression that names variables. The value it opens with is selected, so that what
+// is typed replaces it. A value placed or picked in the 3D view, a dimension, which has no side, is typed at that
+// point: Enter, the button, or leaving the editor applies a valid value, Escape and Cancel drop it. The distance of an
+// offset has no point there and is typed on a page of the feature settings (see `FeatureSettings`), which previews the
+// sketch with every valid value as it is typed; both share `useValueEntry`.
 import type { RequestError, Revived } from '@purrametric/protocol';
 import type { Op } from '@purrametric/store';
-import { type InputHTMLAttributes, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type InputHTMLAttributes,
+  type FocusEvent as ReactFocusEvent,
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { type Evaluation, useEvaluation } from '../features/evaluation';
@@ -23,6 +32,7 @@ import { errorMessage } from '../i18n/errors';
 import { formatNumber, messageText } from '../i18n/i18n';
 import { Icon } from '../icons';
 import { type DimensionDraft, dimensionExpressionOps, dimensionOps, isSigned } from '../modes/sketch/dimensions';
+import { editInTurn } from '../modes/sketch/edit-in-turn';
 import type { DimensionEditing } from '../ui-store';
 
 /**
@@ -45,11 +55,12 @@ export interface ValueEntry {
   /** What the value is, with its unit. */
   readonly title: string;
   /**
-   * The properties of the `<input>` that takes the value: its text, its change, and Enter to commit and Escape to close.
+   * The properties of the `<input>` that takes the value: its text, selected as a whole where the field gets the focus,
+   * its change, and Enter to commit and Escape to close.
    */
   readonly input: Pick<
     InputHTMLAttributes<HTMLInputElement>,
-    'autoFocus' | 'inputMode' | 'value' | 'onChange' | 'onKeyDown' | 'title' | 'aria-invalid' | 'aria-busy'
+    'autoFocus' | 'inputMode' | 'value' | 'onFocus' | 'onChange' | 'onKeyDown' | 'title' | 'aria-invalid' | 'aria-busy'
   >;
   /** The class of the input: marked while the entry is invalid, or pending until the kernel's answer. */
   readonly className: string;
@@ -149,7 +160,7 @@ export function useValueEntry(editing: DimensionEditing, previewed: boolean): Va
   const commit = () => {
     if (batch) {
       applied.current = true;
-      void app.actions.editSketch(batch);
+      editInTurn(app, ui, batch);
       close();
     }
   };
@@ -162,6 +173,7 @@ export function useValueEntry(editing: DimensionEditing, previewed: boolean): Va
       autoFocus: true,
       inputMode: 'decimal',
       value: text,
+      onFocus: (event) => event.currentTarget.select(),
       onChange: (event) => setText(event.target.value),
       onKeyDown: (event) => {
         if (event.key === 'Enter') {
@@ -185,17 +197,35 @@ export function useValueEntry(editing: DimensionEditing, previewed: boolean): Va
   };
 }
 
+/** Keeps the focus where it is on a press of the mouse, which else gives it to what is pressed. */
+function keepFocus(event: ReactMouseEvent): void {
+  event.preventDefault();
+}
+
 function Editor({ editing, x, y }: { readonly editing: DimensionEditing; readonly x: number; readonly y: number }) {
   const t = useTranslate();
   const entry = useValueEntry(editing, false);
+  // Leaving the editor applies the value; going to one of its buttons does not leave it, and a press on one keeps the
+  // focus in the field, also in a browser that gives a pressed button no focus.
+  const left = (event: ReactFocusEvent<HTMLElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) {
+      entry.commit();
+    }
+  };
   return (
-    <div className="dim-editor" style={{ left: x, top: y }} role="dialog">
+    <div className="dim-editor" style={{ left: x, top: y }} role="dialog" onBlur={left}>
       <div className="dim-editor-title">{entry.title}</div>
-      <input {...entry.input} aria-label={entry.title} className={entry.className} onBlur={entry.commit} />
-      <button title={t('common.ok')} aria-label={t('common.ok')} disabled={!entry.batch} onClick={entry.commit}>
+      <input {...entry.input} aria-label={entry.title} className={entry.className} />
+      <button
+        title={t('common.ok')}
+        aria-label={t('common.ok')}
+        disabled={!entry.batch}
+        onMouseDown={keepFocus}
+        onClick={entry.commit}
+      >
         <Icon name="ok" />
       </button>
-      <button title={t('common.cancel')} aria-label={t('common.cancel')} onClick={entry.close}>
+      <button title={t('common.cancel')} aria-label={t('common.cancel')} onMouseDown={keepFocus} onClick={entry.close}>
         <Icon name="cancel" />
       </button>
     </div>

@@ -4,20 +4,41 @@
 // (`npm run dev:native`), on ports of their own, with the app built for the tests (`--built`): optimized as for
 // production, React included, with the app on the window for the tests to read.
 //
+// Every worktree of the repository has ports of its own, and a run starts its servers itself, always: it tests the code
+// of the worktree it runs in and nothing else, whatever runs in another one at the same time. A server that is left on
+// its ports ends the run with a message that names the port.
+//
 // Every test has a page of its own and shares nothing with another one. Several pages run at a time, each with its own
 // kernel: a WebAssembly instance in its worker, or a session of the debug server, which handles the requests of
 // different sessions side by side.
+import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 
 import { defineConfig, devices } from '@playwright/test';
 
 import type { TestOptions } from './e2e/fixtures';
 
-/** The port of the kernel's debug server in the tests: away from its default (7001), so that tests run beside it. */
-const KERNEL_PORT = 7101;
+/**
+ * The first of the ports of the tests: away from those of a developer's servers (7001 and 5173), and below the ports the
+ * system gives to outgoing connections (from 32768 on Linux).
+ */
+const FIRST_PORT = 20_000;
 
-/** The port of the web app in the tests: away from Vite's default (5173), for the same reason. */
-const WEB_PORT = 5273;
+/** How many pairs of ports the worktrees share out among them: enough that two of them hardly get the same. */
+const PORT_PAIRS = 5000;
+
+/** The pair of ports of this worktree, by its path, so that it is the same in every process of a run and in every run. */
+const PORT_PAIR =
+  createHash('sha256')
+    .update(import.meta.dirname)
+    .digest()
+    .readUInt32BE() % PORT_PAIRS;
+
+/** The port of the kernel's debug server in the tests. */
+const KERNEL_PORT = FIRST_PORT + 2 * PORT_PAIR;
+
+/** The port of the web app in the tests. */
+const WEB_PORT = KERNEL_PORT + 1;
 
 /**
  * How long a test may take, in ms: drawing, extruding, previewing, saving and opening in a browser whose WebGL runs on
@@ -95,7 +116,8 @@ export default defineConfig<TestOptions>({
   webServer: {
     command: `node scripts/dev-native.mjs --built --kernel-port ${KERNEL_PORT} --web-port ${WEB_PORT}`,
     url: `http://localhost:${WEB_PORT}`,
-    reuseExistingServer: !process.env['CI'],
+    // A server that runs already may serve the code of another worktree, or this one's from before.
+    reuseExistingServer: false,
     timeout: SERVER_TIMEOUT,
     stdout: 'ignore',
     stderr: 'pipe',

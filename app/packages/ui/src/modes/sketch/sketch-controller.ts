@@ -12,10 +12,19 @@ import type {
   UnwrapStageView,
 } from '@purrametric/protocol';
 import { type Op, type SketchPosition, viewObjects, viewPolylines } from '@purrametric/store';
-import { type OverlayContext, type PickKind, type ScreenPoint, vec3 } from '@purrametric/viewer/api';
+import {
+  type CurvePlace,
+  type OverlayContext,
+  type PickKind,
+  SAME_PLACE_PX,
+  screenDistance,
+  type ScreenPoint,
+  staysClick,
+  vec3,
+} from '@purrametric/viewer/api';
 
 import { translate } from '../../i18n/i18n';
-import { shadowsShown } from '../../ui-store';
+import { shadowsShown, type UiState } from '../../ui-store';
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
 import { PRIMARY_BUTTON } from '../controller';
 import type { PlaneBounds } from './grid';
@@ -28,9 +37,13 @@ import { type SketchDrawing, wrappedProjection } from './projection';
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
 import { framePlaneOf, lookupSketch, outsideKind, type Seen, type SketchLookup } from './sketch-model';
 import {
+  heldBy,
+  hitName,
   hitTest,
   type ModelPick,
   type ModelTarget,
+  objectOf,
+  offeredCurves,
   type Snap,
   snap,
   snapInSpace,
@@ -55,9 +68,16 @@ import {
   worldToSketchVector,
 } from './space';
 import { EMPTY_MEMORY, remember, type SnapMemory, type Touched } from './snap-memory';
-import { onPlane, sub, unit, X_DIRECTION } from './planar';
+import { norm, onPlane, sub, unit, X_DIRECTION } from './planar';
 import { createTool } from './tool-registry';
-import type { ToolContext, ToolEffect, ToolEvent, ToolInput, ToolInstance } from './tools';
+import {
+  samePosition,
+  type ToolContext,
+  type ToolEffect,
+  type ToolEvent,
+  type ToolInput,
+  type ToolInstance,
+} from './tools';
 import { unwrapMotion } from './unwrap-motion';
 import { Wrapping } from './wrap';
 
@@ -84,22 +104,57 @@ export const SKETCH_TARGETS: ReadonlyMap<PickKind, ModelTarget['kind']> = new Ma
  */
 export const SKETCH_PICKABLE: readonly PickKind[] = [...SKETCH_TARGETS.keys(), 'basePlane'];
 
+/** What the pointer did, as it came, with the settings of the tools as they were then. */
+interface PointerArrival {
+  readonly kind: 'pointer';
+  readonly type: 'down' | 'move' | 'up' | 'doubleClick';
+  readonly at: PointerInput;
+  /**
+   * Where it was in the sketch, for one that waits, as the view may move meanwhile; none for one taken at once, and where
+   * the view has no place of the sketch.
+   */
+  readonly on: SketchPosition | null;
+  readonly settings: UiState;
+}
+
 /**
- * The sketch controller.
+ * What the user did, as it came: with the pointer, with a key of the tools, by choosing a tool, which takes what comes
+ * after it, or anything else that reads or changes the sketch or its selection, e.g. a command (see
+ * `UiState.sketchTurn`).
+ */
+type Arrival =
+  | PointerArrival
+  | { readonly kind: 'key'; readonly type: 'escape' | 'enter'; readonly settings: UiState }
+  | { readonly kind: 'tool'; readonly chosen: ToolInstance; readonly settings: UiState }
+  | { readonly kind: 'act'; readonly act: () => void };
+
+/**
+ * The sketch controller. What the user does, with the pointer, the keys and the commands, is taken one after the other,
+ * each in the sketch that the one before it left: while the kernel changes the sketch it waits as it came, so that a click
+ * finds the sketch as the user sees it once the answer is drawn, however fast one follows the other.
  *
  * # Preconditions
  * The mode is `sketch` and the store holds the open sketch.
  */
 export function sketchController(dependencies: ControllerDependencies): ModeController {
   const { app, ui, viewer, environment } = dependencies;
+  /** The tool chosen last, which the view shows. */
   let tool: ToolInstance = createTool(ui.getState().sketchTool);
+  /** The tool that takes what waits next: `tool`, or the one before it until its choice is taken in its turn. */
+  let taker: ToolInstance = tool;
   let index: ScreenIndex = EMPTY_INDEX;
   let cursor: Snap | null = null;
   let lookup: SketchLookup | null = null;
-  /** Whether the tool's last batch is still on its way; the tool waits for its answer before the next events. */
-  let inFlight = false;
-  /** The events (but pointer moves) that arrived while a batch was on its way, in order. */
-  const waiting: ToolEvent[] = [];
+  /** The sketch as the last frame drew it, which `index` tells about; none before the first frame. */
+  let drawnSketch: Revived<SketchView> | null = null;
+  /** Whether a tool waits for the answer to its last batch or measurement before it takes the next events. */
+  let answerAwaited = false;
+  /** What the user did that is not taken yet, in order (see `ready`). */
+  const waiting: Arrival[] = [];
+  /** Where the click taken last pressed, on the screen; none once something else than the pointer was taken. */
+  let lastPress: ScreenPoint | null = null;
+  /** Whether something the user did is being taken now: what follows from it belongs to it and does not wait behind it. */
+  let taking = false;
   /** The operations the kernel was last asked to preview, as text, or none if it shows no preview of the tool. */
   let previewed: string | null = null;
   /** What the pointer touched while the tool is active. */
@@ -113,8 +168,15 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
    * origin before that. Wrapped, the pointer goes to the turn nearest it (see `toSketchOf`).
    */
   let place: SketchPosition = [0, 0, 0];
-  /** The pointer as it last moved over the view; none after it left. */
+  /** The size of a pixel of the view in millimetres, as the last frame was drawn. */
+  let pixel = 1;
+  /** The pointer as it was last over the view; none after it left. */
   let lastPointer: PointerInput | null = null;
+  /**
+   * The revision of the sketch the pointer was last looked up in by the active tool; none where it would find something
+   * else now, with another tool or other points to snap to.
+   */
+  let lookedUpIn: number | null = null;
   /** The Faces of the open Surface Sketch read for drawing it wrapped, with the laid Faces they were read from. */
   let wrapping: { readonly laid: Revived<LaidFacesView>; readonly faces: Wrapping } | null = null;
   /** The Faces at the stage of Unwrap or Wrap drawn last, with the stage they were read at. */
@@ -124,12 +186,23 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
 
   const unsubscribe = ui.subscribe((state, previous) => {
     if (state.sketchTool !== previous.sketchTool) {
+      // What waits was done with the tool before, which still takes it.
       tool = createTool(state.sketchTool);
-      waiting.length = 0;
+      const chosen: Arrival = { kind: 'tool', chosen: tool, settings: state };
       cursor = null;
       memory = EMPTY_MEMORY;
+      lookedUpIn = null;
       syncPreview();
       syncSnapPoints();
+      if (taking) {
+        take(chosen);
+      } else {
+        arrived(chosen);
+      }
+      viewer.requestPaint();
+    }
+    if (state.mirrorPicks !== previous.mirrorPicks) {
+      syncPreview();
       viewer.requestPaint();
     }
     if (state.gridShown !== previous.gridShown) {
@@ -143,7 +216,13 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   });
   const unsubscribeSketch = app.store.subscribe((state, previous) => {
     if (state.sketch !== previous.sketch) {
+      if (state.sketch && previous.sketch && state.sketch.revision !== previous.sketch.revision && !answerAwaited) {
+        revise(state.sketch);
+      }
       syncSnapPoints();
+    }
+    if (state.sketchChanges === 0 && previous.sketchChanges > 0) {
+      takeWaiting();
     }
     if (state.sketch !== previous.sketch || state.selection !== previous.selection || state.hover !== previous.hover) {
       viewer.requestPaint();
@@ -174,8 +253,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   /**
    * Where the work plane of a 3D sketch passes through: the anchor of the tool, else what it holds, else the origin.
    */
-  const throughOf = (open: Revived<SketchView>): SketchPosition =>
-    tool.anchor() ?? tool.held(lookupOf(open)) ?? [0, 0, 0];
+  const throughOf = (open: Revived<SketchView>, of: ToolInstance): SketchPosition =>
+    of.anchor() ?? of.held(lookupOf(open)) ?? [0, 0, 0];
 
   /** The direction towards the viewer in the coordinates of the open sketch: +z in a planar one, which faces it. */
   const facingOf = (open: Revived<SketchView>): SketchPosition =>
@@ -185,9 +264,11 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
    * The plane a free position of a 3D sketch goes on: that of the dimension whose label the tool places (see
    * `dimensionPlane`), else the work plane through the anchor (see `throughOf`).
    */
-  const planeOf = (open: Revived<SketchView>): SketchPlane => {
-    const placing = tool.labelOf(lookupOf(open));
-    return placing === null ? workPlaneAt(workPlaneOf(open), throughOf(open)) : dimensionPlane(placing, facingOf(open));
+  const planeOf = (open: Revived<SketchView>, of: ToolInstance): SketchPlane => {
+    const placing = of.labelOf(lookupOf(open));
+    return placing === null
+      ? workPlaneAt(workPlaneOf(open), throughOf(open, of))
+      : dimensionPlane(placing, facingOf(open));
   };
 
   /**
@@ -256,7 +337,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
    * there, on the turn shown nearest the pointer's place (see `nearestTurn`), or none off the Faces; none while the
    * Faces move.
    */
-  const toSketchOf = (open: Revived<SketchView>): ToSketch => {
+  const toSketchOf = (open: Revived<SketchView>, of: ToolInstance = tool): ToSketch => {
     if (moving()) {
       return () => null;
     }
@@ -276,7 +357,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     if (open.space === 'planar') {
       return (at: ScreenPoint) => viewer.pointInFrame(at, open.frame);
     }
-    const plane = planeOf(open);
+    const plane = planeOf(open, of);
     const frame = planeFrame(open.frame, plane);
     return (at: ScreenPoint) => {
       const local = viewer.pointInFrame(at, frame);
@@ -295,10 +376,25 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       );
       return world && worldToSketch(open.frame, world);
     },
+    pixel,
   });
 
   /**
-   * The objects of the model under a screen position, where they are seen in the sketch's plane; a base plane as the
+   * Where the open sketch has a point of the model, given in world coordinates: its image in the plane, along the normal
+   * of the plane, as the kernel takes objects of the model into the sketch, however the view looks at the plane; in a 3D
+   * sketch the point itself. A Surface Sketch drawn on its Faces has it where the Faces are seen under it, or not at all.
+   */
+  const imageOf = (open: Revived<SketchView>, point: SketchPosition): SketchPosition | null => {
+    if (wrappedOf(open) !== null) {
+      const screen = viewer.project(point);
+      return screen && toSketchOf(open)(screen);
+    }
+    const [x, y, z] = worldToSketch(open.frame, point);
+    return [x, y, open.space === 'spatial' ? z : 0];
+  };
+
+  /**
+   * The objects of the model under a screen position, with where the sketch has them (see `imageOf`); a base plane as the
    * plane of the frame of a 3D sketch it is.
    */
   const modelPickOf =
@@ -310,53 +406,58 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       if (hit === null || hit.kind === 'origin' || hit.kind === 'debug' || hit.kind === 'placement') {
         return null;
       }
-      if (hit.kind === 'basePlane') {
-        const name = framePlaneOf(open, hit.plane);
-        return name === null ? null : { kind: 'plane', name, position: worldToSketch(open.frame, hit.point) };
-      }
-      const kind = SKETCH_TARGETS.get(hit.kind);
-      if (kind === undefined) {
+      const kind = hit.kind === 'basePlane' ? 'plane' : SKETCH_TARGETS.get(hit.kind);
+      const name = hit.kind === 'basePlane' ? framePlaneOf(open, hit.plane) : hit.name;
+      const seen = viewer.project(hit.point);
+      const position = imageOf(open, hit.point);
+      if (kind === undefined || name === null || !seen || !position) {
         return null;
       }
-      // In a 3D sketch an object of the model lies where it is; in a plane where it is seen in it, and wrapped where
-      // the Faces are seen under it.
-      const screen = viewer.project(hit.point);
-      const position =
-        open.space === 'spatial' ? worldToSketch(open.frame, hit.point) : screen && toSketchOf(open)(screen);
-      if (!position) {
-        return null;
-      }
-      return kind === 'curve'
-        ? { kind, name: hit.name, position, screen: polylineOnScreen(hit.name) }
-        : { kind, name: hit.name, position };
+      // Drawn on its Faces, a Surface Sketch lies nowhere beside them.
+      const source = wrappedOf(open) === null ? worldToSketch(open.frame, hit.point) : position;
+      const target: ModelTarget = { kind, name, seen, source, position };
+      return kind === 'curve' ? { ...target, screen: imageOnScreen(name, open) } : target;
     };
 
   /**
-   * The polylines of an object of the model before the sketch on the screen, one after the other with a break (none)
-   * between them; empty if the view has none.
+   * The points of the polylines of an object of the model before the sketch in world coordinates, one polyline after the
+   * other with a break (none) between them; a vertex and a point of an earlier sketch have one point; empty if the view
+   * has none.
    */
-  const polylineOnScreen = (name: NameId): readonly (ScreenPoint | null)[] => {
-    const polylines = viewPolylines(app.store.getState().views.Base, name) ?? [];
-    const screen: (ScreenPoint | null)[] = [];
-    for (const polyline of polylines) {
-      if (screen.length > 0) {
-        screen.push(null);
+  const modelPoints = (name: NameId): readonly (SketchPosition | null)[] => {
+    const points: (SketchPosition | null)[] = [];
+    for (const polyline of viewPolylines(app.store.getState().views.Base, name) ?? []) {
+      if (points.length > 0) {
+        points.push(null);
       }
       for (let i = 0; i + 2 < polyline.length; i += 3) {
-        screen.push(viewer.project([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]));
+        points.push([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]);
       }
     }
-    return screen;
+    return points;
+  };
+
+  /**
+   * The image of an object of the model on the screen (see `imageOf`), as `modelPoints` lists its points, none where one
+   * lies behind the camera: of a Surface Sketch drawn on its Faces, where the object itself is seen.
+   */
+  const imageOnScreen = (name: NameId, open: Revived<SketchView>): readonly (ScreenPoint | null)[] => {
+    const wrapped = wrappedOf(open) !== null;
+    return modelPoints(name).map((point) => {
+      const image = point && (wrapped ? point : imageOf(open, point));
+      return image && viewer.project(wrapped ? image : sketchToWorld(open.frame, image));
+    });
   };
 
   /**
    * What the pointer is over, as something to remember on the turn it is found on: a point, or a line of the sketch or
    * of the model.
    */
-  const touched = (hit: SketchHit | null, open: Revived<SketchView>, toSketch: ToSketch): Touched | null => {
+  const touched = (hit: SketchHit | null, open: Revived<SketchView>): Touched | null => {
     const known = lookupOf(open);
     if (hit?.kind === 'point') {
-      const position = known.seenPosition(hit) ?? modelPickPosition(hit.name, toSketch, open);
+      const [outside] = modelPoints(hit.name);
+      const position = known.seenPosition(hit) ?? (outside ? imageOf(open, outside) : null);
       return position && { kind: 'point', name: hit.name, turn: hit.turn, position };
     }
     if (hit?.kind !== 'curve') {
@@ -366,57 +467,77 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       // The direction of a line of the sketch is read again when it is used.
       return { kind: 'line', name: hit.name, turn: hit.turn, direction: X_DIRECTION };
     }
-    const direction = outsideDirection(hit.name, known, toSketch);
+    const direction = outsideDirection(hit.name, known, open);
     return direction && { kind: 'line', name: hit.name, turn: hit.turn, direction };
   };
 
-  /** The unit direction of a line outside the sketch in its plane, or none for another object. */
-  const outsideDirection = (name: NameId, known: SketchLookup, toSketch: ToSketch) => {
+  /**
+   * The unit direction of the image of a line outside the sketch, or none for another object and for a line whose image is
+   * a point, which the view shows no longer than one place.
+   */
+  const outsideDirection = (name: NameId, known: SketchLookup, open: Revived<SketchView>) => {
     const outside = known.outside(name);
-    if (outside === null || outsideKind(outside) !== 'line') {
+    if (outside === null || outsideKind(outside, open.space) !== 'line') {
       return null;
     }
-    const screen = polylineOnScreen(name);
-    const [first, last] = [screen[0], screen[screen.length - 1]];
-    const start = first && toSketch(first);
-    const end = last && toSketch(last);
-    return start && end ? unit(sub(onPlane(end), onPlane(start)), X_DIRECTION) : null;
+    const points = modelPoints(name);
+    const [first, last] = [points[0], points.at(-1)];
+    const start = first && imageOf(open, first);
+    const end = last && imageOf(open, last);
+    if (!start || !end) {
+      return null;
+    }
+    const run = sub(onPlane(end), onPlane(start));
+    return norm(run) > SAME_PLACE_PX * pixel ? unit(run, X_DIRECTION) : null;
   };
 
   /** What the sketch does not hold of the curves outside it: their centres from the kernel, their directions as drawn. */
-  const outsideCurves = (known: SketchLookup, toSketch: ToSketch): OutsideCurves => ({
+  const outsideCurves = (known: SketchLookup, open: Revived<SketchView>): OutsideCurves => ({
     center: (name) => snapPoints.find(({ kind }) => kind.type === 'center' && kind.curve === name)?.position ?? null,
-    direction: (name) => outsideDirection(name, known, toSketch),
+    direction: (name) => outsideDirection(name, known, open),
   });
 
   /**
-   * Where a vertex of the model or a point of an earlier sketch is seen in the plane of the sketch; in a 3D sketch where
-   * it lies.
+   * How deep the view shows the curves a point the kernel offers lies on (see `SnapOptions.depthOf`): of the model each
+   * curve at the place whose image the point is, the centre of a circle wherever the circle is seen; the sketch draws
+   * its own curves in front of everything. None if a curve is not seen there, or is no longer in the sketch.
    */
-  const modelPickPosition = (name: NameId, toSketch: ToSketch, open: Revived<SketchView>) => {
-    if (open.space === 'spatial') {
-      const [polyline] = viewPolylines(app.store.getState().views.Base, name) ?? [];
-      const [x, y, z] = [polyline?.[0], polyline?.[1], polyline?.[2]];
-      return x === undefined || y === undefined || z === undefined ? null : worldToSketch(open.frame, [x, y, z]);
-    }
-    const [screen] = polylineOnScreen(name);
-    return screen ? toSketch(screen) : null;
-  };
+  const depthOf =
+    (open: Revived<SketchView>): SnapOptions['depthOf'] =>
+    ({ offered, turn, position }) => {
+      const known = lookupOf(open);
+      const at: CurvePlace =
+        offered.type === 'center'
+          ? 'anywhere'
+          : { point: sketchToWorld(open.frame, position), direction: open.frame.z };
+      const depths = offeredCurves(offered, turn).map(({ name }) =>
+        known.entity(name) ? -Infinity : known.outside(name) ? viewer.curveDepth(name, at) : null,
+      );
+      return depths.reduce(
+        (deepest, depth) => (deepest === null || depth === null ? null : Math.max(deepest, depth)),
+        -Infinity,
+      );
+    };
 
-  /** What the pointer snaps to besides what is drawn, for a pointer event. */
-  const snapOptions = (pointer: PointerInput, open: Revived<SketchView>): SnapOptions => {
+  /** What the pointer snaps to besides what is drawn, for a pointer event the tool `of` takes with `settings`. */
+  const snapOptions = (
+    pointer: PointerInput,
+    open: Revived<SketchView>,
+    of: ToolInstance,
+    { originShown, angleRaster, gridSnap }: UiState,
+  ): SnapOptions => {
     const known = lookupOf(open);
-    const { originShown, angleRaster, gridSnap } = ui.getState();
-    const lineFrom = tool.lineFrom();
-    const anchor = tool.anchor();
-    const outside = outsideCurves(known, toSketchOf(open));
+    const lineFrom = of.lineFrom();
+    const anchor = of.anchor();
+    const outside = outsideCurves(known, open);
     const remembered = memory.points.flatMap((point) => {
       const now = known.seenPosition(point) ?? (known.outside(point.name) ? point.position : null);
       return now ? [{ name: point.name, turn: point.turn, position: now }] : [];
     });
     return {
       suppressed: pointer.suppressSnap,
-      excluded: tool.excluded(known),
+      excluded: of.excluded(known),
+      placed: of.placed(),
       alignWith: originShown ? [{ name: known.origin, turn: 0, position: [0, 0, 0] }, ...remembered] : remembered,
       directions:
         lineFrom && anchor
@@ -428,47 +549,63 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
             ]
           : [],
       paths: pathsOf(known),
-      scope: tool.snapScope(),
+      scope: of.snapScope(),
       toScreen: toScreenOf(open),
+      depthOf: depthOf(open),
       angleRaster,
       // The grid lies in the plane of the sketch, where it is drawn: not on the Faces of a sketch drawn on them.
       grid: gridSnap && drawnOn(open) === null,
     };
   };
 
-  const input = (pointer: PointerInput, open: Revived<SketchView>): ToolInput => {
-    const toSketch = toSketchOf(open);
+  /** The pointer as the tool `of` sees it in the sketch as drawn, with the settings `settings`. */
+  const input = (
+    pointer: PointerInput,
+    open: Revived<SketchView>,
+    of: ToolInstance,
+    settings: UiState = ui.getState(),
+  ): ToolInput => {
+    const toSketch = toSketchOf(open, of);
     const model = modelPickOf(open);
-    const options = snapOptions(pointer, open);
+    const options = snapOptions(pointer, open, of, settings);
     return {
       snap:
         open.space === 'spatial'
-          ? snapInSpace(pointer.screen, index, toSketch, tool.anchor(), model, options, spaceOptionsOf(open))
-          : snap(pointer.screen, index, toSketch, tool.anchor(), model, options),
+          ? snapInSpace(pointer.screen, index, toSketch, of.anchor(), model, options, spaceOptionsOf(open))
+          : snap(pointer.screen, index, toSketch, of.anchor(), model, options),
       position: toSketch(pointer.screen),
-      hit: hitTest(pointer.screen, index, toSketch, model),
+      hit: hitTest(pointer.screen, index, toSketch, model, of.prefers(lookupOf(open))),
       screen: pointer.screen,
       toggle: pointer.toggle,
     };
   };
 
-  const context = (open: Revived<SketchView>): ToolContext => ({
-    construction: ui.getState().construction,
-    text: { ...ui.getState().textDraft, text: translate(ui.getState().locale, 'sketch.newText') },
+  const context = (open: Revived<SketchView>, settings: UiState = ui.getState()): ToolContext => ({
+    construction: settings.construction,
+    text: { ...settings.textDraft, text: translate(settings.locale, 'sketch.newText') },
     selection: app.store.getState().selection,
-    polygonSides: ui.getState().polygonSides,
-    splineDegree: ui.getState().splineDegree,
-    filletRadius: ui.getState().filletRadius,
-    bridgeEnds: ui.getState().bridgeEnds,
+    polygonSides: settings.polygonSides,
+    splineDegree: settings.splineDegree,
+    filletRadius: settings.filletRadius,
+    chamfer: settings.chamfer,
+    bridgeEnds: settings.bridgeEnds,
+    // No setting a click carries, but what the clicks and keys before it, and the page, left the tool at.
+    mirrorPicks: ui.getState().mirrorPicks,
     lookup: lookupOf(open),
-    outside: outsideCurves(lookupOf(open), toSketchOf(open)),
+    outside: outsideCurves(lookupOf(open), open),
+    sameClick: (a, b) => {
+      const toScreen = toScreenOf(open);
+      const [p, q] = [toScreen(a), toScreen(b)];
+      return p && q ? staysClick(p, q) : samePosition(a, b);
+    },
   });
 
-  const apply = (effects: readonly ToolEffect[]) => {
+  /** Carries out the effects of the tool `of`. */
+  const apply = (effects: readonly ToolEffect[], of: ToolInstance) => {
     for (const effect of effects) {
       switch (effect.type) {
         case 'batch':
-          sendBatch(effect.ops);
+          sendBatch(effect.ops, of);
           break;
         case 'drag':
           void app.actions.dragPoint(effect.point, effect.target);
@@ -477,7 +614,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           void app.actions.dragEntity(effect.entity, effect.grab, effect.target);
           break;
         case 'endDrag':
-          void app.actions.endDrag();
+          void app.actions.endDrag(effect.ops);
           break;
         case 'select':
           select(effect.names, effect.toggle);
@@ -486,18 +623,40 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           ui.setState({ dimension: { draft: effect.draft, place: effect.place } });
           break;
         case 'measure':
-          measure(effect.picks);
+          measure(effect.picks, of);
           break;
         case 'editText':
           app.actions.select([effect.text]);
           ui.setState({ editedText: effect.text });
           break;
+        case 'mirrorPicks':
+          ui.setState({ mirrorPicks: effect.picks });
+          break;
         case 'exitTool':
-          ui.setState({ sketchTool: 'select' });
+          dropRepeated();
+          if (of === tool) {
+            ui.setState({ sketchTool: 'select' });
+          } else {
+            // The user chose another tool meanwhile, which stays; what comes before its choice selects.
+            taker = createTool('select');
+          }
           break;
       }
     }
     viewer.requestPaint();
+  };
+
+  /**
+   * Drops what waits and only repeats the click taken last, e.g. the second click of a double click: it was meant for
+   * the tool that this click left, and would pick with the next one.
+   */
+  const dropRepeated = () => {
+    const click = lastPress;
+    if (click === null) {
+      return;
+    }
+    const other = waiting.findIndex((next) => next.kind !== 'pointer' || !staysClick(click, next.at.screen));
+    waiting.splice(0, other < 0 ? waiting.length : other);
   };
 
   const select = (names: readonly NameId[], toggle: boolean) => {
@@ -510,24 +669,26 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     }
   };
 
-  /** Asks the kernel for the dimensions a pick allows and tells the tool that asked, if it is still the active one. */
-  const measure = (picks: readonly Seen[]) => {
-    const asker = tool;
+  /** Asks the kernel for the dimensions a pick allows and tells the tool that asked, before the events after the pick. */
+  const measure = (picks: readonly Seen[], asker: ToolInstance) => {
+    answerAwaited = true;
     void app.actions.dimensionCandidates(picks).then((candidates) => {
-      if (tool === asker) {
-        deliver({ type: 'candidates', picks, candidates: candidates ?? [] });
+      answerAwaited = false;
+      if (asker === taker) {
+        deliver({ type: 'candidates', picks, candidates: candidates ?? [] }, asker);
       }
+      takeWaiting();
     });
   };
 
   /**
-   * Has the kernel preview what a click at the pointer would create, or end the preview if nothing. Not while a batch
-   * is on its way: it would be previewed on top of itself, and its answer settles the preview. A preview the kernel
+   * Has the kernel preview what a click at the pointer would create, or end the preview if nothing. Not while an answer
+   * is awaited: a batch would be previewed on top of itself, and its answer settles the preview. A preview the kernel
    * refuses ends too, or the one before it would stay at a position the pointer has left.
    */
   const syncPreview = () => {
     const open = sketch();
-    if (inFlight || !open) {
+    if (answerAwaited || !open) {
       return;
     }
     const ops = cursor && tool.draft(cursor, context(open));
@@ -565,79 +726,193 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     void app.actions.snapPoints(anchor).then((points) => {
       if (points && question === askedSnapPoints) {
         snapPoints = points;
+        lookedUpIn = null;
         viewer.requestPaint();
       }
     });
   };
 
-  /** Hands an event to the tool now. */
-  const deliver = (event: ToolEvent) => {
+  /**
+   * Has the active tool take over a change of the sketch's history that no batch of a tool made (an undo, a redo, a
+   * command), which also ended the preview in the kernel: what the tool and the pointer hold of the sketch may be gone.
+   */
+  const revise = (open: Revived<SketchView>) => {
+    const known = lookupOf(open);
+    for (const of of new Set([tool, taker])) {
+      of.revise(known);
+    }
+    cursor = cursor && heldBy(known, cursor);
+    previewed = null;
+    syncPreview();
+  };
+
+  /** Does `act` as something the user did, taken now (see `taking`). */
+  const asTaken = (act: () => void) => {
+    const before = taking;
+    taking = true;
+    try {
+      act();
+    } finally {
+      taking = before;
+    }
+  };
+
+  /**
+   * Carries out what a tool does now in the open sketch with `settings`, if there is one, and what follows from its new
+   * state.
+   */
+  const step = (
+    of: ToolInstance,
+    does: (known: ToolContext) => readonly ToolEffect[],
+    settings: UiState = ui.getState(),
+  ) => {
     const open = sketch();
     if (open) {
-      apply(tool.handle(event, context(open)));
+      asTaken(() => apply(does(context(open, settings)), of));
       syncPreview();
       syncSnapPoints();
     }
   };
 
-  /** Hands an event to the tool, or keeps it until the batch on its way is answered (moves only update the view). */
-  const dispatch = (event: ToolEvent) => {
-    if (inFlight && event.type !== 'move') {
-      waiting.push(event);
-      return;
-    }
-    deliver(event);
-  };
+  /** Hands an event to a tool now. */
+  const deliver = (event: ToolEvent, of: ToolInstance, settings?: UiState) =>
+    step(of, (known) => of.handle(event, known), settings);
 
-  /** Sends the tool's batch and tells the tool how it went, before the events that waited for it. */
-  const sendBatch = (ops: readonly Op[]) => {
-    inFlight = true;
-    const sender = tool;
+  /** Sends the batch of a tool and tells the tool how it went, before the events that waited for it. */
+  const sendBatch = (ops: readonly Op[], sender: ToolInstance) => {
+    answerAwaited = true;
     void app.actions.editSketch(ops).then((result) => {
-      inFlight = false;
+      answerAwaited = false;
       if (result.kind === 'ok') {
         // The edit replaces the preview in the kernel.
         previewed = null;
       }
-      if (tool === sender) {
-        deliver(result.kind === 'ok' ? { type: 'applied', created: result.sketch.created } : { type: 'refused' });
+      if (sender === taker) {
+        deliver(
+          result.kind === 'ok' ? { type: 'applied', created: result.sketch.created } : { type: 'refused' },
+          sender,
+        );
       } else {
         syncPreview();
       }
-      flush();
+      takeWaiting();
     });
   };
 
-  /** Delivers the events that waited, until one of them sends a batch again. */
-  const flush = () => {
-    if (inFlight) {
-      return;
-    }
-    const next = waiting.shift();
-    if (next) {
-      deliver(next);
-      flush();
+  /**
+   * Whether what the user did can be taken as they meant it: a tool has every answer it waits for, no change of the sketch
+   * is on its way, and for the pointer the view shows the sketch as it is, so that it finds what the user will see there.
+   */
+  const ready = ({ kind }: Arrival): boolean =>
+    !answerAwaited &&
+    app.store.getState().sketchChanges === 0 &&
+    (kind !== 'pointer' || (drawnSketch !== null && drawnSketch === sketch()));
+
+  /** Takes what waited, in order, as far as it can be taken now. */
+  const takeWaiting = () => {
+    for (let next = waiting[0]; next !== undefined && ready(next); next = waiting[0]) {
+      waiting.shift();
+      take(next);
     }
   };
 
-  const pointer = (type: 'down' | 'move' | 'up' | 'doubleClick', at: PointerInput) => {
+  /**
+   * Takes what arrived now, in the sketch as drawn. A pointer that waited is where it pointed to in the sketch when it
+   * arrived, also after the view moved meanwhile. What is no act of a tool is done also after the sketch closed, e.g. the
+   * command to save the part that follows its end.
+   */
+  const take = (arrival: Arrival) => {
+    if (arrival.kind !== 'pointer') {
+      lastPress = null;
+    } else if (arrival.type === 'down') {
+      lastPress = arrival.at.screen;
+    }
+    if (arrival.kind === 'act') {
+      asTaken(arrival.act);
+      return;
+    }
     const open = sketch();
     if (!open) {
       return;
     }
-    const toolInput = input(at, open);
-    lastPointer = at;
+    const { settings } = arrival;
+    if (arrival.kind === 'tool') {
+      const { chosen } = arrival;
+      taker = chosen;
+      step(chosen, (known) => chosen.begin(known), settings);
+      return;
+    }
+    const of = taker;
+    if (arrival.kind === 'key') {
+      deliver({ type: arrival.type }, of, settings);
+      return;
+    }
+    const { type, at, on } = arrival;
+    const there = on && toScreenOf(open)(on);
+    const screen = there && screenDistance(there, at.screen) > SAME_PLACE_PX ? there : at.screen;
+    const toolInput = input({ ...at, screen }, open, of, settings);
     if (toolInput.position) {
       place = toolInput.position;
     }
-    if (type === 'move') {
+    if (type === 'move' && of === tool) {
+      lookedUpIn = open.revision;
       cursor = toolInput.snap;
-      ui.setState({ cursor: toolInput.position });
-      const hit = toolInput.hit;
-      app.actions.setHover(hit === null ? null : hit.kind === 'label' ? hit.constraint : hit.name);
-      memory = remember(memory, touched(hit, open, toSketchOf(open)));
+      memory = remember(memory, touched(toolInput.hit, open));
     }
-    dispatch({ type, input: toolInput });
+    deliver({ type, input: toolInput }, of, settings);
+    if (type === 'move' && of === tool) {
+      showTaken(toolInput);
+    }
+  };
+
+  /**
+   * Takes what the user did, at once or after what waits. A move of the pointer does not wait for the kernel, only for its
+   * turn, so that a drag and the view follow the pointer; the view follows a move that waits as well.
+   */
+  const arrived = (arrival: Arrival) => {
+    const move = arrival.kind === 'pointer' && arrival.type === 'move';
+    if (waiting.length === 0 && (move || ready(arrival))) {
+      take(arrival);
+      return;
+    }
+    const open = sketch();
+    waiting.push(
+      arrival.kind === 'pointer' && open ? { ...arrival, on: toSketchOf(open)(arrival.at.screen) } : arrival,
+    );
+    if (move && open) {
+      const toolInput = input(arrival.at, open, tool);
+      cursor = toolInput.snap;
+      showTaken(toolInput);
+      viewer.requestPaint();
+    }
+  };
+
+  const pointer = (type: PointerArrival['type'], at: PointerInput) => {
+    if (sketch()) {
+      lastPointer = at;
+      arrived({ kind: 'pointer', type, at, on: null, settings: ui.getState() });
+    }
+  };
+
+  const key = (type: 'escape' | 'enter') => arrived({ kind: 'key', type, settings: ui.getState() });
+
+  /** See `UiState.sketchTurn`. */
+  const inItsTurn = (act: () => void) => {
+    if (taking) {
+      act();
+    } else {
+      arrived({ kind: 'act', act });
+    }
+  };
+
+  /**
+   * Shows what a click at the pointer would take, the object as hovered and the position in the status line: what the
+   * position snaps to where the tool places something there, else what lies under the pointer.
+   */
+  const showTaken = ({ snap: snapped, position, hit }: ToolInput) => {
+    const placed = tool.marksSnap() ? snapped : null;
+    ui.setState({ cursor: placed?.position ?? position });
+    app.actions.setHover(tool.marksSnap() ? snapped && objectOf(snapped) : hit && hitName(hit));
   };
 
   /** The part of the sketch's plane the corners of the view show, or none where one looks along the plane. */
@@ -663,6 +938,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   };
 
   syncSnapPoints();
+  ui.setState({ sketchTurn: inItsTurn });
 
   return {
     pickable: () => SKETCH_PICKABLE,
@@ -687,43 +963,51 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       viewer.requestPaint();
     },
     wheel: () => false,
-    keyDown(key: KeyInput) {
-      if (key.key === 'Escape') {
-        dispatch({ type: 'escape' });
+    keyDown({ key: pressed }: KeyInput) {
+      if (pressed === 'Escape') {
+        key('escape');
         return true;
       }
-      if (key.key === 'Enter') {
-        dispatch({ type: 'enter' });
+      if (pressed === 'Enter') {
+        key('enter');
         return true;
       }
-      const open = sketch();
-      if (key.key === 'Tab' && open?.space === 'spatial') {
-        // The plane after the one positions go on now, which may stand in for one seen edge-on.
-        ui.setState({ workPlane: nextWorkPlane(workPlaneOf(open)) });
-        viewer.requestPaint();
+      if (pressed === 'Tab' && sketch()?.space === 'spatial') {
+        inItsTurn(() => {
+          const open = sketch();
+          if (open) {
+            // The plane after the one positions go on now, which may stand in for one seen edge-on.
+            ui.setState({ workPlane: nextWorkPlane(workPlaneOf(open)) });
+            viewer.requestPaint();
+          }
+        });
         return true;
       }
       return false;
     },
     paint(overlay: OverlayContext) {
+      pixel = overlay.pixel;
       const open = sketch();
       if (!open) {
         index = EMPTY_INDEX;
+        drawnSketch = null;
         return;
       }
       const state = app.store.getState();
       const drawn = drawnOn(open);
-      // Wrapped, the Faces move under a pointer that rests while the camera moves: it is taken again where it is, on
-      // the turn nearest where it was, as if it had moved there, once this frame is drawn.
+      // The camera moves under a pointer that rests, and an answer of the kernel changes the sketch under it: the pointer
+      // is taken again where it is, as if it had moved there, once this frame is drawn; wrapped on its Faces, on the turn
+      // nearest where it was.
       const resting = lastPointer;
-      const now = wrappedOf(open) && resting && toSketchOf(open)(resting.screen);
-      if (resting && now && (now[0] !== place[0] || now[1] !== place[1])) {
-        queueMicrotask(() => {
-          if (lastPointer === resting) {
-            pointer('move', resting);
-          }
-        });
-      }
+      const now = resting && toSketchOf(open)(resting.screen);
+      const elsewhere = now !== null && now.some((coordinate, axis) => coordinate !== place[axis]);
+      const again = resting !== null && (elsewhere || lookedUpIn !== open.revision);
+      queueMicrotask(() => {
+        takeWaiting();
+        if (again && lastPointer === resting && waiting.length === 0) {
+          pointer('move', resting);
+        }
+      });
       index = paintSketch(overlay, {
         sketch: open,
         frame: open.frame,
@@ -745,13 +1029,22 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
             ? { plane: workPlaneOf(open), at: cursor.position }
             : null,
       });
+      drawnSketch = open;
     },
     dispose() {
+      // The clicks that wait go with the sketch; what is no act of a tool is still done, once it is closed.
+      const acts = waiting.splice(0).flatMap((arrival) => (arrival.kind === 'act' ? [arrival.act] : []));
+      queueMicrotask(() => {
+        for (const act of acts) {
+          act();
+        }
+      });
+      lastPointer = null;
       motion.dispose();
       unsubscribe();
       unsubscribeSketch();
       // A value being typed belongs to the sketch, and so does the flat it is drawn in.
-      ui.setState({ cursor: null, dimension: null, unwrapped: null });
+      ui.setState({ cursor: null, dimension: null, unwrapped: null, sketchTurn: null });
     },
   };
 }

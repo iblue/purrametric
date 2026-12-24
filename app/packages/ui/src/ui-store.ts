@@ -32,7 +32,9 @@ import {
 import type { Placing } from './assembly/shown';
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
+import { type ChamferOptions, DEFAULT_CHAMFER } from './modes/sketch/chamfer-tool';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
+import type { MirrorPicks } from './modes/sketch/mirror-tool';
 import type { WorkPlane } from './modes/sketch/space';
 import {
   type BridgeEndOptions,
@@ -225,6 +227,12 @@ export interface UiState {
   readonly featureTab: FeatureTab;
   /** The sketcher's tool. */
   readonly sketchTool: SketchToolId;
+  /**
+   * Has an act done in its turn after everything the user did in the open sketch before it: at once, or, while clicks and
+   * keys wait for the kernel, after them. An act within an act belongs to it and is done at once. None outside a sketch;
+   * an act that waits when the sketch closes is done then. See `inTurn`.
+   */
+  readonly sketchTurn: ((act: () => void) => void) | null;
   /** Whether the drawing tools create construction geometry. */
   readonly construction: boolean;
   /** The font and the height of the text the text tool places. */
@@ -237,8 +245,15 @@ export interface UiState {
   readonly splineDegree: number;
   /** The radius of the fillet tool, in mm. */
   readonly filletRadius: number;
+  /** How the chamfer tool of the sketcher measures. */
+  readonly chamfer: ChamferOptions;
   /** The options of the first and the second end of the bridge tool. */
   readonly bridgeEnds: readonly [BridgeEndOptions, BridgeEndOptions];
+  /**
+   * What the clicks of the mirror tool pick: as the tool begins, by what is selected then, and as the user or its page
+   * chose since (see `mirrorPicks` of the tool).
+   */
+  readonly mirrorPicks: MirrorPicks;
   /** The work plane new positions of a 3D sketch go on, unless it is seen edge-on; Tab steps through them. */
   readonly workPlane: WorkPlane;
   /**
@@ -325,7 +340,10 @@ export interface UiState {
    * none otherwise or while the pointer is off the view.
    */
   readonly pointerAt: ScreenPoint | null;
-  /** The pointer in the open sketch's coordinates, for the status bar. */
+  /**
+   * The position in the open sketch's coordinates that a click at the pointer takes, for the status bar: the one it snaps
+   * to where the active tool places something, else that of the pointer.
+   */
   readonly cursor: readonly [number, number, number] | null;
   readonly menu: ContextMenu | null;
   /** Whether the search of commands is open: its field takes the focus. */
@@ -635,13 +653,16 @@ export function createUiStore(
     commandTab: recalled?.commandTab ?? 'features',
     featureTab: recalled?.featureTab ?? 'features',
     sketchTool: 'select',
+    sketchTurn: null,
     construction: false,
     textDraft: { font: DEFAULT_TEXT_FONT, height: DEFAULT_TEXT_HEIGHT },
     editedText: null,
     polygonSides: DEFAULT_POLYGON_SIDES,
     splineDegree: DEFAULT_SPLINE_DEGREE,
     filletRadius: DEFAULT_FILLET_RADIUS,
+    chamfer: DEFAULT_CHAMFER,
     bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
+    mirrorPicks: 'sources',
     workPlane: 'xy',
     unwrapped: null,
     gridShown: false,

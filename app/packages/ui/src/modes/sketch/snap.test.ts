@@ -7,16 +7,30 @@ import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from './constrai
 import { type Candidate, chooseCandidate, placementOps } from './dimensions';
 import { MAIN_TURN } from './flat';
 import { gridStep } from './grid';
-import { EMPTY_INDEX, type ScreenCurve, type ScreenIndex } from './screen-index';
-import { FRAME_PLANES, LINE_1, MODEL, MODEL_LOOKUP, SPATIAL_LOOKUP, TEST_LOOKUP } from './sketch.fixture';
+import { EMPTY_INDEX, type ScreenCurve, type ScreenIndex, type ScreenSnapPoint } from './screen-index';
+import { lookupSketch } from './sketch-model';
 import {
+  FRAME_PLANES,
+  LINE_1,
+  MODEL,
+  MODEL_LOOKUP,
+  SPATIAL_LOOKUP,
+  TEST_LOOKUP,
+  TEST_OUTSIDE,
+  TEST_SKETCH,
+} from './sketch.fixture';
+import {
+  heldBy,
   hitTest,
   INFERENCE_PX,
   type ModelPick,
+  type ModelTarget,
   NO_MODEL,
   NO_OPTIONS,
+  objectOf,
   PATH_REACH_PX,
   relativeTo,
+  SAME_AIM_PX,
   type Snap,
   snap,
   type ToSketch,
@@ -111,16 +125,21 @@ describe('snap', () => {
   });
 });
 
+/** An object of the model in the plane of the sketch, picked at the position (x, y) of it. */
+function inPlane(kind: ModelTarget['kind'], name: NameId, [x, y]: readonly [number, number]): ModelTarget {
+  return { kind, name, seen: { x, y: -y }, source: [x, y, 0], position: [x, y, 0] };
+}
+
 /** A model with the vertex 200 at the screen point (100, 2) and the edge 201 along the screen row y = 40. */
 const model: ModelPick = (at) =>
   Math.hypot(at.x - 100, at.y - 2) <= POINT_PICK_RADIUS
-    ? { kind: 'point', name: MODEL.vertex, position: [100, -2, 0] }
+    ? inPlane('point', MODEL.vertex, [100, -2])
     : Math.abs(at.y - 40) <= CURVE_PICK_RADIUS
-      ? { kind: 'curve', name: MODEL.line, turn: 0, position: [at.x, -40, 0] }
-      : { kind: 'face', name: MODEL.face, position: [at.x, -at.y, 0] };
+      ? inPlane('curve', MODEL.line, [at.x, -40])
+      : inPlane('face', MODEL.face, [at.x, -at.y]);
 
 /** A model with nothing but the construction plane 208 under every screen point. */
-const planeModel: ModelPick = (at) => ({ kind: 'plane', name: MODEL.plane, position: [at.x, -at.y, 0] });
+const planeModel: ModelPick = (at) => inPlane('plane', MODEL.plane, [at.x, -at.y]);
 
 /** A horizontal curve 200 at the screen row y = 40 from x = -100 to 300, with the sketch's coordinates of that view. */
 const ROW: ScreenCurve = {
@@ -133,12 +152,7 @@ const ROW: ScreenCurve = {
 };
 
 /** An edge of the model along the same row, wherever the pointer is. */
-const edge: ModelPick = (at) => ({
-  kind: 'curve',
-  name: MODEL.line,
-  position: [at.x, -40, 0],
-  screen: ROW.screen,
-});
+const edge: ModelPick = (at) => ({ ...inPlane('curve', MODEL.line, [at.x, -40]), screen: ROW.screen });
 
 describe('snap with guides', () => {
   it('ends a line from an anchor vertically on a curve, where the vertical crosses the curve', () => {
@@ -374,11 +388,21 @@ describe('snap on the circle of an arc', () => {
   });
 });
 
+/** The middle of an edge as the kernel offers it. */
+function middleOf(curve: NameId) {
+  return { type: 'midpoint', curve } as const;
+}
+
+/** A point the kernel offers in the plane, at the position (x, 0). */
+function offeredAt(offered: ScreenSnapPoint['offered'], x: number): ScreenSnapPoint {
+  return { offered, turn: 0, screen: { x, y: 0 }, seen: [x, 0, 0], position: [x, 0, 0] };
+}
+
 describe('snap to what the kernel offers', () => {
   const offered = { type: 'intersection', curveA: LINE_1, curveB: 2, turn: 0 } as const;
   const index: ScreenIndex = {
     ...INDEX,
-    snapPoints: [{ offered, turn: 0, screen: { x: 30, y: 0 }, position: [30, 0, 0] }],
+    snapPoints: [offeredAt(offered, 30)],
   };
 
   it('takes an offered point before a curve', () => {
@@ -395,9 +419,216 @@ describe('snap to what the kernel offers', () => {
   it('takes a point of the sketch before an offered point', () => {
     const atPoint = {
       ...index,
-      snapPoints: [{ offered, turn: 0, screen: { x: 100, y: 0 }, position: [100, 0, 0] as const }],
+      snapPoints: [offeredAt(offered, 100)],
     };
     expect(snap({ x: 100, y: 1 }, atPoint, toSketch, null)?.target).toEqual({ kind: 'point', point: 2, turn: 0 });
+  });
+
+  it('takes of the points at one place that in front, and none whose curve the view does not show there', () => {
+    // The middles of three edges one behind the other, listed from the back, and one a hidden body has beside them.
+    const depths = new Map([
+      [21, 40],
+      [22, 20],
+      [23, 30],
+      [24, null],
+    ]);
+    const stack = { ...EMPTY_INDEX, snapPoints: [21, 22, 23].map((curve) => offeredAt(middleOf(curve), 30)) };
+    const options = {
+      ...NO_OPTIONS,
+      depthOf: ({ offered: { type, ...of } }: ScreenSnapPoint) =>
+        type === 'midpoint' && 'curve' in of ? (depths.get(of.curve) ?? null) : null,
+    };
+    const taken = (drawn: ScreenIndex) => snap({ x: 31, y: 1 }, drawn, toSketch, null, NO_MODEL, options)?.target;
+    expect(taken(stack)).toEqual({ kind: 'offered', offered: middleOf(22), turn: 0 });
+    expect(taken({ ...EMPTY_INDEX, snapPoints: [offeredAt(middleOf(24), 30)] })).toEqual({ kind: 'free' });
+    const nearer = [offeredAt(middleOf(24), 31), ...stack.snapPoints];
+    expect(taken({ ...EMPTY_INDEX, snapPoints: nearer })).toEqual({ kind: 'offered', offered: middleOf(22), turn: 0 });
+  });
+});
+
+/** A model with the vertex 200 at the position (x, 0), picked wherever the pointer is. */
+function vertexAt(x: number): ModelPick {
+  return () => inPlane('point', MODEL.vertex, [x, 0]);
+}
+
+/** A model whose edge 201 runs under the pointer, wherever it is. */
+const edgeUnder: ModelPick = (at) => inPlane('curve', MODEL.line, [at.x, -at.y]);
+
+describe('snap to one of several objects near the pointer', () => {
+  it('takes the nearest point whatever its kind, and of those it cannot aim apart one of the sketch', () => {
+    const at = { x: 100 - SAME_AIM_PX - 1, y: 0 };
+    expect(snap(at, INDEX, toSketch, null, vertexAt(at.x))?.target).toEqual({
+      kind: 'point',
+      point: MODEL.vertex,
+      turn: 0,
+    });
+    expect(hitTest(at, INDEX, toSketch, vertexAt(at.x))).toEqual({ kind: 'point', name: MODEL.vertex, turn: 0 });
+    expect(snap({ x: 100 - SAME_AIM_PX, y: 0 }, INDEX, toSketch, null, vertexAt(98))?.target).toEqual({
+      kind: 'point',
+      point: 2,
+      turn: 0,
+    });
+  });
+
+  it('takes the middle of a line drawn so short that its ends are within reach as well', () => {
+    const short: ScreenIndex = {
+      ...EMPTY_INDEX,
+      points: [
+        { name: 1, turn: 0, screen: { x: 0, y: 0 }, position: [0, 0, 0] },
+        { name: 2, turn: 0, screen: { x: 12, y: 0 }, position: [12, 0, 0] },
+      ],
+      midpoints: [{ line: LINE_1, turn: 0, screen: { x: 6, y: 0 }, position: [6, 0, 0] }],
+    };
+    expect(snap({ x: 6, y: 1 }, short, toSketch, null)?.target.kind).toBe('midpoint');
+    expect(snap({ x: 1, y: 1 }, short, toSketch, null)?.target).toEqual({ kind: 'point', point: 1, turn: 0 });
+  });
+
+  it('takes an edge of the model under the pointer before a curve of the sketch beside it', () => {
+    const beside = { ...INDEX, points: [], midpoints: [] };
+    const at = { x: 30, y: CURVE_PICK_RADIUS };
+    expect(snap(at, beside, toSketch, null, edgeUnder)?.target).toEqual({ kind: 'curve', curve: MODEL.line, turn: 0 });
+    expect(hitTest(at, beside, toSketch, edgeUnder)).toMatchObject({ kind: 'curve', name: MODEL.line });
+    expect(hitTest({ x: 30, y: 1 }, beside, toSketch, edgeUnder)).toMatchObject({ kind: 'curve', name: LINE_1 });
+  });
+});
+
+/** A view from the side, which shows a place at the height z above the plane 2z pixels right of its image in the plane. */
+function seenAside([x, y, z]: SketchPosition): ScreenPoint {
+  return { x: x + 2 * z, y: -y };
+}
+
+/** An object of the model picked at a place in space, in the view from the side. */
+function pickedAside(kind: ModelTarget['kind'], name: NameId, source: SketchPosition): ModelTarget {
+  return { kind, name, seen: seenAside(source), source, position: [source[0], source[1], 0] };
+}
+
+/** The edge 201 along y = −40 at the height 20, picked at x in the view from the side; its image runs along `ROW`. */
+function raisedEdge(x: number): ModelTarget {
+  return { ...pickedAside('curve', MODEL.line, [x, -40, 20]), screen: ROW.screen };
+}
+
+describe('snap to an object of the model beside the plane, in a view that looks at it from the side', () => {
+  const options = { ...NO_OPTIONS, toScreen: seenAside };
+
+  it('finds a vertex where it is seen, and puts the position on its image with the line from there', () => {
+    const vertex = pickedAside('point', MODEL.vertex, [30, -10, 20]);
+    expect(snap({ x: 71, y: 10 }, EMPTY_INDEX, toSketch, null, () => vertex, options)).toEqual({
+      position: [30, -10, 0],
+      target: { kind: 'point', point: MODEL.vertex, turn: 0 },
+      inference: null,
+      alignments: [],
+      paths: [],
+      guideOrigins: [[30, -10, 20]],
+    });
+  });
+
+  it('puts a position on the image of an edge at the place picked, and where a guide crosses the image', () => {
+    // The anchor's vertical at x = 50 crosses the image of the edge there, and the edge as seen elsewhere.
+    const beside = snap({ x: 130, y: 40 }, EMPTY_INDEX, toSketch, [50, 0, 0], () => raisedEdge(90), options);
+    expect(beside).toMatchObject({ position: [90, -40, 0], inference: null, guideOrigins: [[90, -40, 20]] });
+    const crossing = snap({ x: 93, y: 40 }, EMPTY_INDEX, toSketch, [50, 0, 0], () => raisedEdge(53), options);
+    expect(crossing).toMatchObject({ target: { curve: MODEL.line }, inference: { kind: 'vertical' } });
+    expect(crossing?.position[0]).toBeCloseTo(50);
+  });
+
+  it('finds the centre the kernel offers of a circle beside the plane where the circle has it', () => {
+    const offered = { type: 'center', curve: MODEL.circle } as const;
+    const seen: SketchPosition = [30, -10, 20];
+    const centre: ScreenSnapPoint = { offered, turn: 0, screen: seenAside(seen), seen, position: [30, -10, 0] };
+    const index = { ...EMPTY_INDEX, snapPoints: [centre] };
+    expect(snap({ x: 70, y: 10 }, index, toSketch, null, NO_MODEL, options)).toMatchObject({
+      position: [30, -10, 0],
+      target: { kind: 'offered', offered },
+      guideOrigins: [seen],
+    });
+    expect(snap({ x: 30, y: 10 }, index, toSketch, null, NO_MODEL, options)?.target).toEqual({ kind: 'free' });
+  });
+});
+
+describe('heldBy', () => {
+  const snapped: Snap = {
+    position: [1, 2, 0],
+    target: { kind: 'point', point: 2, turn: 0 },
+    inference: { kind: 'parallel', curve: LINE_1, turn: 0 },
+    alignments: [{ axis: 'horizontal', point: 3, turn: 0 }],
+    paths: [{ curve: 4, turn: 0, straight: true }],
+    guideOrigins: [],
+  };
+
+  it('leaves a snap as it is where the sketch and the model hold everything it names', () => {
+    expect(heldBy(TEST_LOOKUP, snapped)).toEqual(snapped);
+    const onVertex: Snap = { ...snapped, target: { kind: 'point', point: MODEL.vertex, turn: 0 } };
+    expect(heldBy(MODEL_LOOKUP, onVertex)).toEqual(onVertex);
+  });
+
+  it('drops what is gone and keeps the position', () => {
+    const gone: Snap = {
+      ...snapped,
+      target: { kind: 'offered', offered: { type: 'intersection', curveA: LINE_1, curveB: 99, turn: 0 }, turn: 0 },
+      inference: { kind: 'tangent', curve: 99, turn: 0 },
+      alignments: [...snapped.alignments, { axis: 'vertical', point: 99, turn: 0 }],
+      paths: [{ curve: 99, turn: 0, straight: true }],
+    };
+    expect(heldBy(TEST_LOOKUP, gone)).toEqual({
+      ...snapped,
+      target: { kind: 'free' },
+      inference: null,
+      paths: [],
+    });
+    expect(heldBy(TEST_LOOKUP, { ...gone, inference: { kind: 'vertical' } }).inference).toEqual({ kind: 'vertical' });
+  });
+});
+
+describe('snap to what the tool placed already', () => {
+  it('takes the position itself, before a point of the sketch at the same place', () => {
+    const options = {
+      ...NO_OPTIONS,
+      placed: [[99, 1, 0]] as const,
+      toScreen: ([x, y]: SketchPosition): ScreenPoint => ({ x, y: -y }),
+    };
+    expect(snap({ x: 94, y: 2 }, EMPTY_INDEX, toSketch, null, NO_MODEL, options)).toMatchObject({
+      position: [99, 1, 0],
+      target: { kind: 'placed' },
+    });
+    expect(snap({ x: 100, y: 0 }, INDEX, toSketch, null, NO_MODEL, options)?.target).toEqual({ kind: 'placed' });
+    expect(snap({ x: 80, y: 30 }, INDEX, toSketch, null, NO_MODEL, options)?.target).toEqual({ kind: 'free' });
+  });
+});
+
+describe('objectOf', () => {
+  const free: Snap = {
+    position: [0, 0, 0],
+    target: { kind: 'free' },
+    inference: null,
+    alignments: [],
+    paths: [],
+    guideOrigins: [],
+  };
+
+  it('is what a snap takes, and on a free position the curve it runs along or whose path it follows', () => {
+    const crossing = { type: 'intersection', curveA: 5, curveB: 6, turn: 0 } as const;
+    expect(objectOf({ ...free, target: { kind: 'point', point: 2, turn: 0 } })).toBe(2);
+    expect(objectOf({ ...free, target: { kind: 'midpoint', line: 3, turn: 0 } })).toBe(3);
+    expect(objectOf({ ...free, target: { kind: 'curve', curve: 4, turn: 1 } })).toBe(4);
+    expect(objectOf({ ...free, target: { kind: 'offered', offered: crossing, turn: 0 } })).toBe(5);
+    expect(objectOf({ ...free, inference: { kind: 'parallel', curve: 7, turn: 0 } })).toBe(7);
+    expect(objectOf({ ...free, paths: [{ curve: 8, turn: 0, straight: true }] })).toBe(8);
+    expect(objectOf({ ...free, inference: { kind: 'horizontal' } })).toBeNull();
+    expect(objectOf(free)).toBeNull();
+  });
+});
+
+describe('snap over a text', () => {
+  it('passes over its strokes, which are no curve, and takes a curve beside them; a click finds the text', () => {
+    const text: ScreenIndex = { ...EMPTY_INDEX, curves: [{ ...ROW, name: 70, stroke: true }] };
+    expect(snap({ x: 30, y: 41 }, text, toSketch, null)?.target).toEqual({ kind: 'free' });
+    const line = { ...ROW, screen: ROW.screen.map((at) => at && { x: at.x, y: at.y + 4 }) };
+    expect(snap({ x: 30, y: 41 }, { ...text, curves: [...text.curves, line] }, toSketch, null)?.target).toEqual({
+      kind: 'curve',
+      curve: ROW.name,
+      turn: 0,
+    });
+    expect(hitTest({ x: 30, y: 41 }, text, toSketch)).toMatchObject({ kind: 'curve', name: 70 });
   });
 });
 
@@ -436,7 +667,7 @@ describe('snap with what it must not snap to', () => {
     const offered = { type: 'tangent', curve: LINE_1 } as const;
     const index = {
       ...EMPTY_INDEX,
-      snapPoints: [{ offered, turn: 0, screen: { x: 30, y: 0 }, position: [30, 0, 0] as const }],
+      snapPoints: [offeredAt(offered, 30)],
     };
     expect(snap({ x: 30, y: 0 }, index, toSketch, null, NO_MODEL, options)?.target).toEqual({ kind: 'free' });
   });
@@ -444,7 +675,7 @@ describe('snap with what it must not snap to', () => {
   it('passes over a crossing offered on another turn whose second curve is excluded where it runs', () => {
     // Offered on turn 1, with the line 1000 one turn back from the curve 5: on the main turn, where it is excluded.
     const crossing = { type: 'intersection', curveA: 5, curveB: LINE_1, turn: -1 } as const;
-    const point = { offered: crossing, screen: { x: 30, y: 0 }, position: [30, 0, 0] as const };
+    const point = offeredAt(crossing, 30);
     const excludedThere = { ...EMPTY_INDEX, snapPoints: [{ ...point, turn: 1 }] };
     expect(snap({ x: 30, y: 0 }, excludedThere, toSketch, null, NO_MODEL, options)?.target).toEqual({ kind: 'free' });
     // Offered on turn 2, the line runs on turn 1, where it is a target.
@@ -558,6 +789,11 @@ describe('snap with the model before the sketch', () => {
   });
 });
 
+/** A drawn point of the sketch on the x axis. */
+function pointAt(name: number, x: number): ScreenIndex['points'][number] {
+  return { name, turn: 0, position: [x, 0, 0], screen: { x, y: 0 } };
+}
+
 describe('hitTest', () => {
   it('finds vertices, edges and faces of the model after the sketch', () => {
     expect(hitTest({ x: 1, y: 1 }, INDEX, toSketch, model)).toEqual({ kind: 'point', name: 1, turn: 0 });
@@ -573,6 +809,30 @@ describe('hitTest', () => {
   it('finds a plane of the model where nothing of the sketch lies, as a face', () => {
     expect(hitTest({ x: 30, y: 80 }, INDEX, toSketch, planeModel)).toEqual({ kind: 'plane', name: MODEL.plane });
     expect(hitTest({ x: 1, y: 1 }, INDEX, toSketch, planeModel)).toEqual({ kind: 'point', name: 1, turn: 0 });
+  });
+
+  it('takes a curve the click prefers before a nearer one, and the nearest where none of those is in reach', () => {
+    const [own, taken] = [
+      { ...ROW, name: 71 },
+      { ...ROW, name: 70, screen: ROW.screen.map((p) => p && { x: p.x, y: p.y + 2 }) },
+    ];
+    const both: ScreenIndex = { ...EMPTY_INDEX, curves: [own, taken] };
+    const at = { x: 30, y: 42 };
+    const hitOf = (index: ScreenIndex) => hitTest(at, index, toSketch, undefined, (name) => name === 71);
+    expect(hitTest(at, both, toSketch)).toMatchObject({ kind: 'curve', name: 70 });
+    expect(hitOf(both)).toMatchObject({ kind: 'curve', name: 71 });
+    expect(hitOf({ ...both, curves: [taken] })).toMatchObject({ kind: 'curve', name: 70 });
+  });
+
+  it('takes a point the click prefers of those at one place, but not before one that is aimed at', () => {
+    const hitOf = (index: ScreenIndex) => hitTest({ x: 0, y: 0 }, index, toSketch, undefined, (name) => name === 81);
+    const together: ScreenIndex = { ...EMPTY_INDEX, points: [pointAt(80, 0), pointAt(81, 0)] };
+    expect(hitTest({ x: 0, y: 0 }, together, toSketch)).toMatchObject({ kind: 'point', name: 80 });
+    expect(hitOf(together)).toMatchObject({ kind: 'point', name: 81 });
+    expect(hitOf({ ...EMPTY_INDEX, points: [pointAt(80, 0), pointAt(81, 5)] })).toMatchObject({
+      kind: 'point',
+      name: 80,
+    });
   });
 
   it('finds labels before points and points before curves', () => {
@@ -679,15 +939,26 @@ describe('constraintOps', () => {
     expect(constraints('fix', [50, 2])).toEqual([]);
   });
 
-  it('offers horizontal on lines and on two points', () => {
-    expect(constraints('horizontal', [LINE_1, 4])).toEqual([
-      { type: 'horizontalLine', line: { type: 'name', name: LINE_1 } },
-      { type: 'horizontalLine', line: { type: 'name', name: 4 } },
+  it('offers horizontal and vertical on lines and on two points', () => {
+    expect(constraints('vertical', [LINE_1, 4])).toEqual([
+      { type: 'verticalLine', line: { type: 'name', name: LINE_1 } },
+      { type: 'verticalLine', line: { type: 'name', name: 4 } },
     ]);
     expect(constraints('vertical', [1, 3])).toEqual([
       { type: 'verticalPoints', a: { type: 'name', name: 1 }, b: { type: 'name', name: 3 } },
     ]);
     expect(constraints('horizontal', [1, LINE_1])).toEqual([]);
+  });
+
+  it('leaves out what the sketch has already, and offers nothing where it has everything', () => {
+    // The line 1000 is horizontal in the test sketch.
+    expect(constraints('horizontal', [LINE_1])).toEqual([]);
+    expect(constraints('horizontal', [LINE_1, 4])).toEqual([{ type: 'horizontalLine', line: ref(4) }]);
+  });
+
+  it('aligns only lines and points, and passes over nothing it was given', () => {
+    expect(constraints('vertical', [LINE_1, 6])).toEqual([]);
+    expect(constraints('vertical', [1, 3, 6])).toEqual([]);
   });
 
   it('offers relations of two lines only for two lines', () => {
@@ -796,6 +1067,11 @@ function withModel(kind: ConstraintKind, selection: readonly number[]) {
   return constraintOps(kind, selection, MODEL_LOOKUP).map((op) => (op.type === 'addConstraint' ? op.constraint : op));
 }
 
+/** The derivation of an object of the test sketch whose point 3 and line 1000 were taken from the model. */
+function derived({ name }: { readonly name: NameId }) {
+  return name === 3 || name === LINE_1 ? { derivation: 90 } : {};
+}
+
 describe('constraintOps with the model before the sketch', () => {
   it('relates the sketch to vertices and edges by what they become in it', () => {
     expect(withModel('tangent', [LINE_1, MODEL.circle])).toEqual([
@@ -883,6 +1159,46 @@ describe('constraintOps with the model before the sketch', () => {
     }
   });
 
+  it('makes a point coincident with the centre of a circular edge, which stays, whatever is chosen first', () => {
+    const joined = [
+      { type: 'mergePoints', keep: { type: 'pointOf', curve: MODEL.circle, role: 'center' }, remove: ref(3) },
+    ];
+    expect(withModel('coincident', [3, MODEL.circle])).toEqual(joined);
+    expect(withModel('coincident', [MODEL.circle, 3])).toEqual(joined);
+    expect(withModel('coincident', [3, 5, MODEL.circle])).toEqual([]);
+    expect(withModel('coincident', [MODEL.vertex, MODEL.circle])).toEqual([]);
+    expect(withModel('coincident', [3, MODEL.line])).toEqual([]);
+  });
+
+  it('constrains nothing that cannot move alone: the model, what the sketch took from it and the origin', () => {
+    const taken = lookupSketch(
+      {
+        ...TEST_SKETCH,
+        points: TEST_SKETCH.points.map((held) => ({ ...held, ...derived(held) })),
+        entities: TEST_SKETCH.entities.map((held) => ({ ...held, ...derived(held) })),
+      },
+      TEST_OUTSIDE,
+    );
+    const [origin, point, line] = [TEST_SKETCH.origin, 3, LINE_1];
+    for (const selection of [
+      [origin, MODEL.line],
+      [origin, MODEL.circle],
+      [origin, MODEL.spline],
+      [origin, point],
+      [point, line],
+      [point, MODEL.line],
+      [line],
+      [point],
+    ]) {
+      expect(CONSTRAINT_KINDS.filter((kind) => constraintOps(kind, selection, taken).length > 0)).toEqual([]);
+    }
+    // A point that can move takes them all as fixed.
+    expect(constraintOps('pointOnCurve', [5, line], taken)).toHaveLength(1);
+    expect(constraintOps('coincident', [5, point], taken)).toEqual([
+      { type: 'mergePoints', keep: ref(point), remove: ref(5) },
+    ]);
+  });
+
   it('constrains nothing outside the sketch alone, which is fixed', () => {
     expect(withModel('parallel', [MODEL.line, MODEL.line])).toEqual([]);
     expect(withModel('horizontal', [MODEL.line])).toEqual([]);
@@ -903,6 +1219,17 @@ describe('constraintOps with the model before the sketch', () => {
 function inSpace(kind: ConstraintKind, selection: readonly number[]) {
   return constraintOps(kind, selection, SPATIAL_LOOKUP).map((op) => (op.type === 'addConstraint' ? op.constraint : op));
 }
+
+describe('constraintOps with a circle of the model in space, which a 3D sketch takes as it is', () => {
+  it('puts a point on it, and offers neither its centre nor a relation of a round curve', () => {
+    expect(CONSTRAINT_KINDS.filter((kind) => inSpace(kind, [3, MODEL.circle]).length > 0)).toEqual([
+      'pointOnCurve',
+      'pierce',
+    ]);
+    expect(CONSTRAINT_KINDS.filter((kind) => inSpace(kind, [LINE_1, MODEL.circle]).length > 0)).toEqual([]);
+    expect(CONSTRAINT_KINDS.filter((kind) => inSpace(kind, [LINE_1, MODEL.arc]).length > 0)).toEqual(['tangent']);
+  });
+});
 
 describe('constraintOps on a plane', () => {
   it('puts points and lines on a plane of the frame, a construction plane or a planar face', () => {

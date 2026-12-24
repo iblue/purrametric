@@ -371,10 +371,9 @@ describe('constraintOps of a point in the middle of a curve', () => {
       LINE_1,
       SMOOTH.arc,
       SMOOTH.fixedA,
-      // Outside the sketch: what it takes as a line, an arc or a fixed curve. Whether a round edge is a full circle
-      // only the kernel knows, which refuses it.
+      // Outside the sketch: what it takes as a line, an arc or a fixed curve.
       MODEL.line,
-      MODEL.circle,
+      MODEL.arc,
       MODEL.spline,
       MODEL.helix,
     ]) {
@@ -390,6 +389,10 @@ describe('constraintOps of a point in the middle of a curve', () => {
     expect(middle([305, MODEL.ellipse], spatial)).toEqual([
       { type: 'midpoint', point: ref(305), curve: ref(MODEL.ellipse) },
     ]);
+  });
+
+  it('takes no full circle of the model, which has no ends', () => {
+    expect(middle([305, MODEL.circle])).toEqual([]);
   });
 
   it('takes no curve without ends, no spline, and nothing but one point and one curve', () => {

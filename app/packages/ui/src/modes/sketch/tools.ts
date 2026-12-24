@@ -7,9 +7,11 @@ import type { ContinuityLevel, NameId, Revived, SketchView } from '@purrametric/
 import { named, type Op, type Ref, type SketchBatch, type SketchPosition, turned } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
+import type { ChamferOptions } from './chamfer-tool';
 import type { DimensionGeometry } from './dimension-geometry';
 import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
 import type { OutsideCurves } from './guides';
+import type { MirrorPicks } from './mirror-tool';
 import { type OpConstraint, type Seen, type SketchLookup, SPANNING_DEGREE } from './sketch-model';
 import {
   type Excluded,
@@ -44,7 +46,9 @@ export type SketchToolId =
   | 'insertSplinePoint'
   | 'extend'
   | 'fillet'
-  | 'bridge';
+  | 'chamfer'
+  | 'bridge'
+  | 'mirror';
 
 /**
  * What a line being drawn starts on: an existing point, if it starts at one, and the curves its start lies on, each as
@@ -99,8 +103,11 @@ export type ToolEffect =
       readonly grab: SketchPosition;
       readonly target: SketchPosition;
     }
-  /** End the drag: the sketch as dragged becomes a step of the history. */
-  | { readonly type: 'endDrag' }
+  /**
+   * End the drag: the sketch as dragged becomes a step of the history, with the operations that letting go means, e.g. the
+   * relation with what the point was dropped on.
+   */
+  | { readonly type: 'endDrag'; readonly ops: readonly Op[] }
   /** Select objects, or toggle them in the selection. */
   | { readonly type: 'select'; readonly names: readonly NameId[]; readonly toggle: boolean }
   /** Let the user type a value: of a dimension, or the distance of an offset. */
@@ -109,6 +116,8 @@ export type ToolEffect =
   | { readonly type: 'measure'; readonly picks: readonly Seen[] }
   /** Let the user type the string of a text, which becomes the selection. */
   | { readonly type: 'editText'; readonly text: NameId }
+  /** Let the clicks of the mirror tool pick the entities to mirror, or the line. */
+  | { readonly type: 'mirrorPicks'; readonly picks: MirrorPicks }
   /** Leave the tool for the selection. */
   | { readonly type: 'exitTool' };
 
@@ -179,13 +188,25 @@ export interface ToolContext {
   readonly splineDegree: number;
   /** The radius of the arc the fillet tool rounds a corner with, in mm. */
   readonly filletRadius: number;
+  /** How the chamfer tool measures the chamfer it cuts a corner by. */
+  readonly chamfer: ChamferOptions;
   /** The options of the first and the second end of the bridge the bridge tool makes. */
   readonly bridgeEnds: readonly [BridgeEndOptions, BridgeEndOptions];
+  /**
+   * What a click of the mirror tool was chosen to pick (see `mirrorPicks`), by the tool, its keys and its page before
+   * the event: no setting that a click carries from when it was made.
+   */
+  readonly mirrorPicks: MirrorPicks;
   /** The selected objects. */
   readonly selection: readonly NameId[];
   readonly lookup: SketchLookup;
   /** What the lookup does not hold of the curves outside the sketch. */
   readonly outside: OutsideCurves;
+  /**
+   * Whether two positions lie so close on the screen that the second click repeats the first, as the two of a double
+   * click by a hand that shakes do (see `staysClick`): nothing is drawn between them.
+   */
+  readonly sameClick: (a: SketchPosition, b: SketchPosition) => boolean;
 }
 
 /** A tool's new state and its effects. */
@@ -220,6 +241,8 @@ export interface SketchTool<S> {
   readonly id: SketchToolId;
   /** The state when the tool is chosen. */
   initial(): S;
+  /** The step the tool begins with: what it takes over from what was selected when it was chosen; none if not given. */
+  begin?(context: ToolContext): ToolStep<S>;
   /** The next state after an event. */
   handle(state: S, event: ToolEvent, context: ToolContext): ToolStep<S>;
   /** The batch a click at `cursor` would send, for the kernel to preview; none if the click would send none. */
@@ -249,11 +272,26 @@ export interface SketchTool<S> {
   marksSnap?(state: S): boolean;
   /** What the pointer can snap to now; everything if not given. */
   snapScope?(state: S): SnapScope;
+  /**
+   * Which objects of the sketch a click means now, those the tool can work on: of several curves in its reach, and of
+   * several points at one place (see `hitTest`). The nearest, whatever it is, if not given or none is among them, so
+   * that a click on another one says why it is refused.
+   */
+  prefers?(state: S, lookup: SketchLookup): ((object: NameId) => boolean) | null;
+  /** The positions placed already that a click on them means again (see `SnapOptions.placed`); none if not given. */
+  placed?(state: S): readonly SketchPosition[];
+  /**
+   * The state after the history of the sketch changed otherwise than by a batch of the tool, by an undo, a redo or a
+   * command: without what the sketch no longer holds, so that no later batch names it. The state itself if not given.
+   */
+  revised?(state: S, lookup: SketchLookup): S;
 }
 
 /** A tool together with its current state, so that tools of different state types can be held alike. */
 export interface ToolInstance {
   readonly id: SketchToolId;
+  /** See `SketchTool.begin`; to be called once, before the first event. */
+  begin(context: ToolContext): readonly ToolEffect[];
   handle(event: ToolEvent, context: ToolContext): readonly ToolEffect[];
   /** The operations a click at `cursor` would send, or none. */
   draft(cursor: Snap, context: ToolContext): readonly Op[] | null;
@@ -269,6 +307,12 @@ export interface ToolInstance {
   marksSnap(): boolean;
   /** See `SketchTool.snapScope`. */
   snapScope(): SnapScope;
+  /** See `SketchTool.prefers`. */
+  prefers(lookup: SketchLookup): ((object: NameId) => boolean) | null;
+  /** See `SketchTool.placed`. */
+  placed(): readonly SketchPosition[];
+  /** Takes over a change of the history of the sketch that no batch of the tool made (see `SketchTool.revised`). */
+  revise(lookup: SketchLookup): void;
 }
 
 /**
@@ -281,6 +325,11 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
   let state = tool.initial();
   return {
     id: tool.id,
+    begin(context) {
+      const step = tool.begin?.(context);
+      state = step?.state ?? state;
+      return step?.effects ?? [];
+    },
     handle(event, context) {
       const step = tool.handle(state, event, context);
       state = step.state;
@@ -295,6 +344,11 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     excluded: (lookup) => tool.excluded?.(state, lookup) ?? NOTHING_EXCLUDED,
     marksSnap: () => tool.marksSnap?.(state) ?? true,
     snapScope: () => tool.snapScope?.(state) ?? WHOLE_SCOPE,
+    prefers: (lookup) => tool.prefers?.(state, lookup) ?? null,
+    placed: () => tool.placed?.(state) ?? [],
+    revise(lookup) {
+      state = tool.revised?.(state, lookup) ?? state;
+    },
   };
 }
 
@@ -422,6 +476,14 @@ export function snapPoint(point: NameId, snapped: Snap, batch: SketchBatch): voi
   } else {
     relate(named(point), snapped, batch);
   }
+}
+
+/** The point of the sketch under the pointer, as found on its turn: the one it hits, else the one it snapped to. */
+export function pointUnder({ hit, snap }: ToolInput): Seen | null {
+  if (hit?.kind === 'point') {
+    return { name: hit.name, turn: hit.turn };
+  }
+  return snap?.target.kind === 'point' ? { name: snap.target.point, turn: snap.target.turn } : null;
 }
 
 /** The effect that sends a batch. */

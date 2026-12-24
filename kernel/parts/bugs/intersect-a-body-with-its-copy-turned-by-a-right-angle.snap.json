@@ -1,0 +1,255 @@
+{
+  "test": "bugs/intersect-a-body-with-its-copy-turned-by-a-right-angle",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 54,
+      "edges": 145,
+      "vertices": 93,
+      "genus": 0,
+      "volume": 1.396525113937873,
+      "area": 11.773748627889091,
+      "centroid": [
+        -0.0008997094362658272,
+        -0.4086995794334075,
+        0.4081042456944798
+      ],
+      "min": [
+        -1.0917246652660693,
+        -1.1220450000000002,
+        -0.0725296571519343
+      ],
+      "max": [
+        1.0917246652660693,
+        8.326672684688674e-17,
+        1.1220450000000002
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›) ‹Boolean 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 2 · Side(Sketch 2 / Circle 1), Extrude 3 · Side(Sketch 3 / Line 2), Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›), Transform 2 · Copy(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)), Transform 2 · Copy(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)), Transform 2 · Copy(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))), Extrude 3 · Side(Sketch 3 / Line 1) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Extrude 3 · Side(Sketch 3 / Line 2), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))›)›",
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›) ‹Boolean 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 3 · Side(Sketch 3 / Line 4), Transform 2 · Copy(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)), Transform 2 · Copy(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)), Transform 2 · Copy(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))), Extrude 3 · Side(Sketch 3 / Line 1) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 4), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›, Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›)›",
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›) ‹Boolean 2: Piece, Around(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›), Transform 2 · Copy(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›)›",
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›) ‹Boolean 2: Piece, Around(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4))), Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›), Transform 2 · Copy(Merged(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))), Transform 2 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›), Transform 2 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›))›",
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›) ‹Boolean 2: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Transform 2 · Copy(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›)), Transform 2 · Copy(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›)), Transform 2 · Copy(Merged(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›)›",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)",
+        "Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)",
+        "Extrude 3 · Side(Sketch 3 / Line 1) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Extrude 3 · Side(Sketch 3 / Line 2), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))›",
+        "Extrude 3 · Side(Sketch 3 / Line 1) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 4), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›",
+        "Extrude 3 · Side(Sketch 3 / Line 2)",
+        "Extrude 3 · Side(Sketch 3 / Line 4)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Merged(Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Mirror 1 · Copy(Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)))",
+        "Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Mirror 1 · Copy(Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))",
+        "Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))",
+        "Mirror 1 · Copy(Extrude 2 · Side(Sketch 2 / Circle 1))",
+        "Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›)",
+        "Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›) ‹Boolean 2: Twin, Around(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4))), Transform 2 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›))›",
+        "Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›)",
+        "Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)))",
+        "Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›",
+        "Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))› ‹Boolean 2: Twin, Around(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›), Transform 2 · Copy(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Mirror 1 · Copy(Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›",
+        "Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›",
+        "Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4))",
+        "Transform 2 · Copy(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)) ‹Boolean 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›), Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›), Transform 2 · Copy(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›)), Transform 2 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2))), Transform 2 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Mirror 1 · Copy(Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›",
+        "Transform 2 · Copy(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)) ‹Boolean 2: Piece, Around(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Transform 2 · Copy(Extrude 1 · Side(Sketch 1 / Line 2)), Transform 2 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 2 · Copy(Extrude 3 · Side(Sketch 3 / Line 3) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 2), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))›), Transform 2 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›))›",
+        "Transform 2 · Copy(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)) ‹Boolean 2: Piece, Around(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Transform 2 · Copy(Extrude 1 · Side(Sketch 1 / Line 4)), Transform 2 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Transform 2 · Copy(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›)), Transform 2 · Copy(Extrude 3 · Side(Sketch 3 / Line 3) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 4), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›))›",
+        "Transform 2 · Copy(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)) ‹Boolean 2: Piece, Around(Transform 2 · Copy(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)))), Transform 2 · Copy(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Mirror 1 · Copy(Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›, Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›)›",
+        "Transform 2 · Copy(Extrude 1 · Side(Sketch 1 / Line 2))",
+        "Transform 2 · Copy(Extrude 1 · Side(Sketch 1 / Line 4))",
+        "Transform 2 · Copy(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))",
+        "Transform 2 · Copy(Extrude 2 · Side(Sketch 2 / Circle 1))",
+        "Transform 2 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))",
+        "Transform 2 · Copy(Extrude 3 · Side(Sketch 3 / Line 2))",
+        "Transform 2 · Copy(Extrude 3 · Side(Sketch 3 / Line 3) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 2), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))›)",
+        "Transform 2 · Copy(Extrude 3 · Side(Sketch 3 / Line 3) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 4), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›)",
+        "Transform 2 · Copy(Extrude 3 · Side(Sketch 3 / Line 4))",
+        "Transform 2 · Copy(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))",
+        "Transform 2 · Copy(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))",
+        "Transform 2 · Copy(Merged(Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Mirror 1 · Copy(Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))))",
+        "Transform 2 · Copy(Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))",
+        "Transform 2 · Copy(Merged(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))",
+        "Transform 2 · Copy(Mirror 1 · Copy(Extrude 2 · Side(Sketch 2 / Circle 1)))",
+        "Transform 2 · Copy(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›))",
+        "Transform 2 · Copy(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2))))",
+        "Transform 2 · Copy(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›)) ‹Boolean 2: Piece, Around(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Transform 2 · Copy(Merged(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))), Transform 2 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›))›",
+        "Transform 2 · Copy(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›)) ‹Boolean 2: Piece, Around(Transform 2 · Copy(Mirror 1 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)))), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›)›",
+        "Transform 2 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›)",
+        "Transform 2 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)))",
+        "Transform 2 · Copy(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 396,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 23,
+        "CurveEvaluations": 376,
+        "CurveSurfaceIntersections": 13,
+        "FaceIntersections": 1,
+        "IsolationParts": 18,
+        "LeafCopies": 4,
+        "Projections": 75,
+        "SurfaceEvaluations": 202,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 396,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Transform 1",
+      "counters": {
+        "CurveEvaluations": 332,
+        "CurveSurfaceIntersections": 28,
+        "FaceIntersections": 1,
+        "Projections": 24,
+        "SurfaceEvaluations": 264,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "CandidatePairs": 197,
+        "Classifications": 372,
+        "CurveEvaluations": 3621,
+        "CurveSurfaceIntersections": 217,
+        "FaceIntersections": 48,
+        "IsolationParts": 668,
+        "LeafCopies": 64,
+        "Projections": 1459,
+        "RootSteps": 30,
+        "SurfaceEvaluations": 2347,
+        "SurfaceIntersections": 48
+      }
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "CandidatePairs": 1023,
+        "Classifications": 730,
+        "CurveEvaluations": 17625,
+        "CurveSurfaceIntersections": 574,
+        "FaceIntersections": 125,
+        "IsolationParts": 2398,
+        "LeafCopies": 85,
+        "Projections": 8926,
+        "RootSteps": 72,
+        "SurfaceEvaluations": 4629,
+        "SurfaceIntersections": 125
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 96,
+        "CurveEvaluations": 3877,
+        "CurveSurfaceIntersections": 186,
+        "IsolationParts": 4025,
+        "LeafCopies": 32,
+        "Projections": 778,
+        "RootSteps": 562,
+        "SurfaceEvaluations": 1762,
+        "SurfaceIntersections": 12
+      }
+    },
+    {
+      "feature": "Draft 1",
+      "counters": {
+        "Classifications": 127,
+        "CurveEvaluations": 13112,
+        "CurveSurfaceIntersections": 278,
+        "FaceIntersections": 16,
+        "IsolationParts": 14788,
+        "LeafCopies": 261,
+        "NewtonSolves": 2160,
+        "NewtonSteps": 918,
+        "Projections": 3036,
+        "QuadratureIntervals": 81,
+        "RootSteps": 2582,
+        "SurfaceEvaluations": 43819,
+        "SurfaceIntersections": 304
+      }
+    },
+    {
+      "feature": "Transform 2",
+      "counters": {
+        "Classifications": 4,
+        "CurveEvaluations": 3394,
+        "CurveSurfaceIntersections": 222,
+        "FaceIntersections": 8,
+        "Projections": 298,
+        "RootSteps": 242,
+        "SurfaceEvaluations": 2284,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Boolean 2",
+      "counters": {
+        "CandidatePairs": 208,
+        "Classifications": 485,
+        "CurveEvaluations": 13184,
+        "CurveSurfaceIntersections": 536,
+        "FaceIntersections": 107,
+        "Fits": 6,
+        "IsolationParts": 6344,
+        "LeafCopies": 233,
+        "MatrixRounds": 24,
+        "NewtonSolves": 6,
+        "NewtonSteps": 6,
+        "Projections": 3110,
+        "RootSteps": 1973,
+        "SurfaceEvaluations": 5921,
+        "SurfaceIntersections": 107
+      }
+    }
+  ]
+}

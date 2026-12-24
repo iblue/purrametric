@@ -29,12 +29,12 @@ use pm_protocol::part::{
     StlAccuracyView, StlDeviationView, StlFormatView,
 };
 use pm_protocol::sketch::{
-    ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchOp, SketchPointView,
-    SketchRef, SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
+    ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchChamferSpec, SketchOp,
+    SketchPointView, SketchRef, SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
 };
 use pm_protocol::variables::{DriverView, NumberKindView};
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
-use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
+use pm_sketch::{CHAMFER_CREATES, FILLET_CREATES, SPLIT_PIECES};
 use pm_trace::{Counter, Span, Trace, TraceItem};
 
 mod assembly;
@@ -42,6 +42,7 @@ mod evaluate;
 mod extrude_curves;
 mod import_codes;
 mod shared_stretches;
+mod sketch_tools;
 mod subd;
 mod subd_codes;
 mod subd_frames;
@@ -2148,7 +2149,7 @@ fn a_sketch_error_leaves_the_sketch_as_it_was() {
             code: "SketchCanUndo".to_string()
         }
     );
-    let (opened, _) = sketch(ui.send(RequestBody::EndDrag));
+    let (opened, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
     // The corners and the origin, which comes first.
     assert_eq!(opened.points.len(), 5);
     assert_eq!(opened.points[0].name, opened.origin);
@@ -2163,7 +2164,7 @@ fn a_sketch_error_leaves_the_sketch_as_it_was() {
         (dragged.points[1].position[0] + 1.0).abs() < 1e-3,
         "the dragged point follows the pointer"
     );
-    let (ended, _) = sketch(ui.send(RequestBody::EndDrag));
+    let (ended, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
     assert_eq!(ended.regions.len(), 1);
     let error = ui.refused(RequestBody::EditSketch {
         ops: [5.0, 7.0]
@@ -2269,7 +2270,7 @@ fn a_value_outside_the_range_of_its_dimension_is_a_sketch_error_and_changes_noth
         },
     };
     assert_eq!(wrong(&mut ui, radius), "Sketch.OutOfRange.NonNegative");
-    let (still, _) = sketch(ui.send(RequestBody::EndDrag));
+    let (still, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
     assert_eq!(still.constraints, drawn.constraints);
     // The bound itself is a valid angle.
     let (straight, _) = sketch(ui.send(RequestBody::EditSketch {
@@ -2338,7 +2339,7 @@ fn a_bug_in_a_request_is_internal_and_changes_nothing() {
         panic!("an internal error, got {error:?}")
     };
     assert!(error.code.starts_with("Internal."), "{}", error.code);
-    let (still, _) = sketch(ui.send(RequestBody::EndDrag));
+    let (still, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
     assert_eq!(still.entities.len(), 4);
 }
 
@@ -2546,11 +2547,109 @@ fn an_entity_is_dragged_from_where_it_was_grabbed_and_the_end_is_one_step() {
             target,
         }));
     }
-    let (ended, _) = sketch(ui.send(RequestBody::EndDrag));
+    let (ended, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
     for corner in &ended.points[1..3] {
         assert!((corner.position[1] + 3.0).abs() < 1e-6, "{:?}", corner.position);
     }
     assert!(ended.can_undo);
+}
+
+/// Opens the rectangle of [`rectangle_on_top`]: the sketch and its corner at the origin.
+fn opened_rectangle(ui: &mut Ui) -> (SketchView, NameId) {
+    let (_, drawn) = rectangle_on_top(ui);
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: drawn.feature,
+        quality: None,
+    }));
+    (opened, drawn.created[0][0])
+}
+
+/// Opens the rectangle of [`rectangle_on_top`] with a free point at (30, 5) beside it and drags its first corner from
+/// (0, 0) towards (29, 4), without ending the drag: the corner, the free point and the sketch as dragged.
+fn corner_dragged_to_a_free_point(ui: &mut Ui) -> (NameId, NameId, SketchView) {
+    let (_, corner) = opened_rectangle(ui);
+    let (added, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [30.0, 5.0, 0.0],
+        }],
+    }));
+    let free = added.created[0][0];
+    let (dragged, _) = sketch(ui.send(RequestBody::DragSketch {
+        point: corner,
+        target: [29.0, 4.0, 0.0],
+    }));
+    (corner, free, dragged)
+}
+
+/// Where a point of a sketch lies; none if the sketch does not have it.
+fn place_of(view: &SketchView, name: NameId) -> Option<[f64; 3]> {
+    view.points.iter().find(|p| p.name == name).map(|p| p.position)
+}
+
+#[test]
+fn the_operations_of_letting_a_point_go_are_one_step_with_its_drag() {
+    let mut ui = Ui::new();
+    let (corner, free, _) = corner_dragged_to_a_free_point(&mut ui);
+    let (joined, _) = sketch(ui.send(RequestBody::EndDrag {
+        ops: vec![SketchOp::MergePoints {
+            keep: SketchRef::Name { name: free },
+            remove: SketchRef::Name { name: corner },
+        }],
+    }));
+    assert_eq!(joined.created.len(), 1, "one list per operation");
+    assert_eq!(place_of(&joined, corner), None, "the corner became the free point");
+    assert_eq!(joined.regions.len(), 1, "the step is analysed as any other");
+    // One undo takes back what the user did in one gesture.
+    let (back, _) = sketch(ui.send(RequestBody::UndoSketch));
+    assert_eq!(place_of(&back, corner), Some([0.0, 0.0, 0.0]));
+    assert_eq!(place_of(&back, free), Some([30.0, 5.0, 0.0]));
+}
+
+#[test]
+fn refused_operations_leave_the_drag_in_progress_for_its_end_without_them() {
+    use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+
+    let mut ui = Ui::new();
+    let (corner, free, dragged) = corner_dragged_to_a_free_point(&mut ui);
+    let distance = |value| SketchOp::AddConstraint {
+        constraint: ConstraintSpec::PointPointDistance {
+            a: SketchRef::Name { name: corner },
+            b: SketchRef::Name { name: free },
+            value,
+        },
+    };
+    let error = ui.refused(RequestBody::EndDrag {
+        ops: vec![distance(5.0), distance(7.0)],
+    });
+    let RequestError::Sketch { error } = error else {
+        panic!("a sketch error")
+    };
+    assert_eq!(error.code, "Sketch.Overconstrained");
+    let (ended, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
+    let [shown, kept] = [&dragged, &ended].map(|view| Vec3::from(place_of(view, corner).expect("the corner")));
+    assert!(shown.x > 28.0, "the drag moved it: {shown:?}");
+    assert!(
+        kept.dist(shown) < LINEAR_RESOLUTION,
+        "it stays where the drag showed it: {kept:?}, {shown:?}"
+    );
+    let (back, _) = sketch(ui.send(RequestBody::UndoSketch));
+    assert_eq!(place_of(&back, corner), Some([0.0, 0.0, 0.0]));
+}
+
+#[test]
+fn the_end_of_a_drag_the_solver_followed_nowhere_applies_its_operations_to_the_sketch_as_it_is() {
+    let mut ui = Ui::new();
+    let (opened, corner) = opened_rectangle(&mut ui);
+    let (fixed, _) = sketch(ui.send(RequestBody::EndDrag {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: ConstraintSpec::Fix {
+                point: SketchRef::Name { name: corner },
+            },
+        }],
+    }));
+    assert_eq!(fixed.constraints.len(), opened.constraints.len() + 1);
+    let (back, _) = sketch(ui.send(RequestBody::UndoSketch));
+    assert_eq!(back.constraints.len(), opened.constraints.len());
 }
 
 #[test]
@@ -5161,7 +5260,7 @@ fn a_spline_of_a_3d_sketch_that_ends_on_an_edge_of_the_model_is_made_tangent_to_
         point: start,
         target: [-4.0, 3.0, 10.0],
     });
-    let (dragged, _) = sketch(ui.send(RequestBody::EndDrag));
+    let (dragged, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
     let after = along_the_circle(&dragged);
     assert!(before.dist(after) > 5.0, "the start went along the edge to {after:?}");
 }
@@ -5356,7 +5455,7 @@ fn a_point_of_a_3d_sketch_sits_in_the_middle_of_a_nurbs_edge_where_the_edge_halv
         point,
         target: quarter.into(),
     });
-    let (moved, _) = sketch(ui.send(RequestBody::EndDrag));
+    let (moved, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
     let (before_moved, after_moved) = halves(position(&moved, point));
     assert!(after_moved - before_moved > 20.0, "the point went along the edge");
     let (again, _) = sketch(ui.send(RequestBody::EditSketch {
@@ -5733,7 +5832,7 @@ fn round_all_four_line_arc_corners_with_constrained_midpoints_in_either_order() 
             .flatten()
             .collect();
         assert_eq!(corners.len(), 4);
-        assert_eq!(opened.points.iter().filter(|p| p.fillet_partner.is_some()).count(), 2);
+        assert_eq!(opened.points.iter().filter(|p| p.corner_partner.is_some()).count(), 2);
         assert_eq!(opened.regions.len(), 1);
         if reverse {
             corners.reverse();
@@ -5752,7 +5851,7 @@ fn round_all_four_line_arc_corners_with_constrained_midpoints_in_either_order() 
             assert_eq!(result.regions.len(), 1);
             for before in &opened.points {
                 let Some(after) = result.points.iter().find(|p| p.name == before.name) else {
-                    assert!(before.fillet_partner.is_some_and(|id| corners[..=i].contains(&id)));
+                    assert!(before.corner_partner.is_some_and(|id| corners[..=i].contains(&id)));
                     continue;
                 };
                 assert!(Vec3::from(before.position).coincides(Vec3::from(after.position), LINEAR_RESOLUTION));
@@ -9738,7 +9837,7 @@ fn a_concentric_circle_dragged_smaller_than_the_arc_becomes_a_hole_of_the_profil
             target: [x + radius, y, 0.0],
         }));
     }
-    let (ended, _) = sketch(ui.send(RequestBody::EndDrag));
+    let (ended, _) = sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
     assert_eq!(ended.regions.len(), 2, "the profile with a hole and the disc");
 }
 
@@ -14221,7 +14320,7 @@ fn a_spline_end_held_on_a_converted_edge_seen_edge_on_follows_the_pointer_along_
         let (dragged, _) = sketch(ui.send(RequestBody::DragSketch { point: start, target }));
         assert!(across(&dragged) < 1e-6, "on the line at {reach}: {}", across(&dragged));
     }
-    sketch(ui.send(RequestBody::EndDrag));
+    sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));
 }
 
 #[test]

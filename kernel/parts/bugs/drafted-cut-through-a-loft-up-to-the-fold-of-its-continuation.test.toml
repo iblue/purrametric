@@ -1,0 +1,23 @@
+description = "A drafted cut through a Loft. The branches of the section leave the Loft across its ends, close before the place where its continuation folds. The volume of the target is that of the rest and the shared part, 71040.4303 and 46035.7602."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 71039.98342059217
+area = 13974.893334496264
+centroid = [6.0769771489185045, -3.950223050351925, 32.778636070950256]
+
+[[bodies]]
+name = "Loft 1 · Body() ‹Extrude 4: Twin, Around(Extrude 4 · Side(Sketch 7 / Circle 1) ‹Extrude 4: Twin›, Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Ellipse 1) ‹Extrude 4: Twin, Around(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))›, Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›) ‹Extrude 4: Twin, Around(Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Ellipse 1))›)›"
+shells = 1
+faces = 3
+edges = 3
+vertices = 2
+genus = 0
+volume = 0.4468712740563887
+area = 7.596516429032064
+centroid = [-27.771021483271095, 17.48705886421812, 0.38460630317159566]

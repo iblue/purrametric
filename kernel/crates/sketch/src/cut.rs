@@ -15,6 +15,11 @@
 //!   has nothing left to hold and goes with it. A common point inside the original that no cut falls on stays on
 //!   the carrier, and the condition goes to the first piece, as the constraint that holds the point does.
 //! - **A point on the curve that becomes an end of a piece** holds by construction; the constraint goes.
+//! - **An end that is cut off and stays holds the carrier:** where a constraint is on it, or it is held where it is (the
+//!   origin, a point of the model), it stays on the carrier of the piece that is left (`PointOnCurve`, where the piece
+//!   takes one), as the sharp corner of a round does. What held the straight line or the circle of the original through
+//!   that end holds the piece through it, and the piece has the freedom the original had. An end that only another
+//!   entity ends on is let go.
 //! - **Constraints on the extent of the original** (`EqualLength`, `Midpoint`, `ArcAngle`) refer to a length no
 //!   piece has; they go.
 //! - **On every turn:** a constraint on the copy of the original on another turn of a Surface Sketch goes to the copy
@@ -826,6 +831,8 @@ impl Sketch {
                 None => self.delete_constraint(c),
             }
         }
+        let held = self.hold_cut_off_ends(&e.geometry, &pieces, ids[0]);
+        created.constraints.extend(held);
         for view in &views[1..] {
             self.delete_entity(view.entity);
         }
@@ -836,6 +843,25 @@ impl Sketch {
         names.extend(legs);
         names.extend(created.constraints);
         Ok(names)
+    }
+
+    /// Keeps the ends of the entity `original` that end none of its `pieces` on the carrier of `piece`, the first of
+    /// them, where something holds them (module doc). Returns the names of the new constraints.
+    ///
+    /// # Cost
+    /// O(constraints).
+    fn hold_cut_off_ends(
+        &mut self,
+        original: &EntityGeometry<SketchPointId>,
+        pieces: &[EntityGeometry<SketchPointId>],
+        piece: EntityId,
+    ) -> Vec<Name> {
+        let ends_a_piece = |p: SketchPointId| pieces.iter().filter_map(|g| g.ends()).any(|(a, b)| a == p || b == p);
+        let ends = original.ends().into_iter().flat_map(|(start, end)| [start, end]);
+        let cut_off: Vec<SketchPointId> = ends
+            .filter(|&p| !ends_a_piece(p) && (self.is_held(p) || !self.constraints_on_point(p).is_empty()))
+            .collect();
+        cut_off.into_iter().filter_map(|p| self.hold_on(p, piece)).collect()
     }
 
     /// The piece of `view` that a constraint on the entity of `view` goes to when the entity is split (module doc),

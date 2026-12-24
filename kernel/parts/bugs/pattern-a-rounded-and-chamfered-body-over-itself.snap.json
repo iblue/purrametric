@@ -1,0 +1,221 @@
+{
+  "test": "bugs/pattern-a-rounded-and-chamfered-body-over-itself",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 40,
+      "edges": 107,
+      "vertices": 69,
+      "genus": 2,
+      "volume": 100217.38713152413,
+      "area": 22097.31165199381,
+      "centroid": [
+        -8.625000000005492,
+        9.513093409918694,
+        18.9649729852853
+      ],
+      "min": [
+        -51.75,
+        -29.0,
+        0.0
+      ],
+      "max": [
+        34.5,
+        39.50000000051024,
+        66.5
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›), Extrude 4 · Side(Sketch 4 / Circle 1)))",
+        "Chamfer 1 · Blend(Edge(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Extrude 4 · Side(Sketch 4 / Circle 1)))",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Arc 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 2 · Side(Sketch 2 / Line 2)",
+        "Extrude 2 · Side(Sketch 2 / Line 3)",
+        "Extrude 3 · Side(Sketch 3 / Circle 1) ‹LinearPattern 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Line 2), Fillet 3 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 2), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›))), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 3 · Side(Sketch 3 / Circle 1)), Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))))›",
+        "Extrude 3 · Side(Sketch 3 / Circle 1) ‹LinearPattern 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Line 3), Fillet 3 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›))), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 4 · Side(Sketch 4 / Circle 1)), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Chamfer 1 · Blend(Edge(Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›), Extrude 4 · Side(Sketch 4 / Circle 1)))), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Chamfer 1 · Blend(Edge(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Extrude 4 · Side(Sketch 4 / Circle 1)))), Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))›",
+        "Extrude 4 · Side(Sketch 4 / Circle 1)",
+        "Fillet 3 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))",
+        "Fillet 3 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›))) ‹LinearPattern 1: Twin, Around(Fillet 3 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›))), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Chamfer 1 · Blend(Edge(Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›), Extrude 4 · Side(Sketch 4 / Circle 1)))))›",
+        "Fillet 3 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Circle 1), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›))) ‹LinearPattern 1: Piece, Around(LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Chamfer 1 · Blend(Edge(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Extrude 4 · Side(Sketch 4 / Circle 1)))))›",
+        "Fillet 3 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Circle 1), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›))) ‹LinearPattern 1: Piece, Around(LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 3 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Circle 1), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)))))›",
+        "Fillet 3 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 2), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))",
+        "Fillet 3 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Chamfer 1 · Blend(Edge(Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›), Extrude 4 · Side(Sketch 4 / Circle 1))))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Chamfer 1 · Blend(Edge(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Extrude 4 · Side(Sketch 4 / Circle 1))))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Arc 3))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Arc 4))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 4))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 2 · Side(Sketch 2 / Line 2))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 2 · Side(Sketch 2 / Line 3))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 3 · Side(Sketch 3 / Circle 1)) ‹LinearPattern 1: Twin, Around(Extrude 3 · Side(Sketch 3 / Circle 1), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 2 · Side(Sketch 2 / Line 3)), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 3 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))), Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))))›",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 3 · Side(Sketch 3 / Circle 1)) ‹LinearPattern 1: Twin, Around(Extrude 4 · Side(Sketch 4 / Circle 1), Chamfer 1 · Blend(Edge(Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›), Extrude 4 · Side(Sketch 4 / Circle 1))), Chamfer 1 · Blend(Edge(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Extrude 4 · Side(Sketch 4 / Circle 1))), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 2 · Side(Sketch 2 / Line 2)), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 3 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 2), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›))))›",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 4 · Side(Sketch 4 / Circle 1))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 3 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))) ‹LinearPattern 1: Twin, Around(Chamfer 1 · Blend(Edge(Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›), Extrude 4 · Side(Sketch 4 / Circle 1))), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 3 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 2), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))))›",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 3 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))) ‹LinearPattern 1: Twin, Around(Fillet 3 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›))), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 3 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))))›",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 3 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Circle 1), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)))) ‹LinearPattern 1: Twin, Around(Chamfer 1 · Blend(Edge(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Extrude 4 · Side(Sketch 4 / Circle 1))))›",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 3 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Circle 1), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)))) ‹LinearPattern 1: Twin, Around(Fillet 3 · Blend(Edge(Extrude 3 · Side(Sketch 3 / Circle 1), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›))))›",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 3 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 2), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›))))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 3 · End(Edge(Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)), Vertex(Extrude 2 · Side(Sketch 2 / Line 3), Extrude 2 · Side(Sketch 2 / Arc 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›))))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))",
+        "Merged(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 1), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Line 1)))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Merged(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›))))",
+        "Merged(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)))",
+        "Merged(Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Left)›)))",
+        "Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 88
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 792,
+        "CurveSurfaceIntersections": 48,
+        "Projections": 32,
+        "SurfaceEvaluations": 528
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 24,
+        "Classifications": 70,
+        "CurveEvaluations": 1109,
+        "CurveSurfaceIntersections": 72,
+        "FaceIntersections": 7,
+        "LeafCopies": 13,
+        "Projections": 305,
+        "RootSteps": 14,
+        "SurfaceEvaluations": 680,
+        "SurfaceIntersections": 7
+      }
+    },
+    {
+      "feature": "Plane 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 39,
+        "Classifications": 52,
+        "CurveEvaluations": 2454,
+        "CurveSurfaceIntersections": 71,
+        "FaceIntersections": 5,
+        "IsolationParts": 2025,
+        "LeafCopies": 29,
+        "Projections": 766,
+        "RootSteps": 789,
+        "SurfaceEvaluations": 503,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 4",
+      "counters": {
+        "CandidatePairs": 7,
+        "Classifications": 11,
+        "CurveEvaluations": 286,
+        "CurveSurfaceIntersections": 20,
+        "FaceIntersections": 6,
+        "IsolationParts": 376,
+        "LeafCopies": 8,
+        "Projections": 40,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 180,
+        "SurfaceIntersections": 6
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "Classifications": 55,
+        "CurveEvaluations": 4106,
+        "CurveSurfaceIntersections": 100,
+        "FaceIntersections": 10,
+        "IsolationParts": 696,
+        "LeafCopies": 32,
+        "MarchingSteps": 48,
+        "NewtonSolves": 148,
+        "NewtonSteps": 198,
+        "Projections": 1071,
+        "RootSteps": 2184,
+        "SubdivisionPairs": 76,
+        "SurfaceEvaluations": 2433,
+        "SurfaceIntersections": 14
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 24,
+        "CurveEvaluations": 1212,
+        "CurveSurfaceIntersections": 41,
+        "FaceIntersections": 12,
+        "IsolationParts": 340,
+        "LeafCopies": 20,
+        "Projections": 317,
+        "RootSteps": 41,
+        "SurfaceEvaluations": 443,
+        "SurfaceIntersections": 12
+      }
+    },
+    {
+      "feature": "LinearPattern 1",
+      "counters": {
+        "BandParts": 157,
+        "CandidatePairs": 450,
+        "Classifications": 685,
+        "CurveEvaluations": 33449,
+        "CurveSurfaceIntersections": 660,
+        "FaceIntersections": 131,
+        "IsolationParts": 16345,
+        "LeafCopies": 86,
+        "MarchingSteps": 565,
+        "NewtonSolves": 1870,
+        "NewtonSteps": 1727,
+        "Projections": 9882,
+        "RootSteps": 13732,
+        "SubdivisionPairs": 232,
+        "SurfaceEvaluations": 28935,
+        "SurfaceIntersections": 131
+      }
+    }
+  ]
+}

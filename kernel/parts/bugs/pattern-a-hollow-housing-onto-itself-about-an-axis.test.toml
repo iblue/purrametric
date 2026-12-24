@@ -1,0 +1,12 @@
+description = "The copies unite with a housing with rounds and pins. They meet it at the rims of its rounds."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 32
+faces = 1076
+edges = 2813
+vertices = 1753
+genus = 48
+volume = 206925.22288797874
+area = 148280.3690537009
+centroid = [-0.0000000020425704636695708, -0.0000000015829800177967965, -0.000000003421811817031958]

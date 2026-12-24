@@ -1223,6 +1223,67 @@ pub trait FaceAlgorithmsEdgeRef {
         face: &mut EnclosedFace<'_>,
     ) -> Result<EdgeFaceIntersection, IntersectionError>;
 
+    /// The stretch [t0, t1] of the edge as a section on `face`, where it lies on the surface within the tolerances over
+    /// all of it and inside the face.
+    ///
+    /// [`FaceAlgorithmsEdgeRef::intersect_face`] tells of the whole edge how it meets the face: an edge that touches a
+    /// round, or crosses it at a flat angle, has a point there, although it stays within the tolerance of the round on
+    /// a stretch about it. Whoever knows two places at which the edge meets the face asks here whether it lies on the
+    /// face between them.
+    ///
+    /// # Returns
+    /// The section over exactly [t0, t1], in the interior of the face (`along` empty). Empty where the stretch leaves
+    /// the tolerance of the surface or the face, where it only passes through the surface within the tolerance (its
+    /// ends and its middle have one foot there), and where it runs along the boundary of the face, which the question
+    /// of the edge against the edges of the face answers.
+    ///
+    /// # Preconditions
+    /// t0 < t1, in the domain of the curve; the edge meets no edge and no vertex of the face between them: the sides of
+    /// the boundary are asked at single places of the stretch.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] where the curve on the surface cannot be fitted.
+    ///
+    /// # Cost
+    /// A projection onto the surface and a classification; for a stretch that lies on the face at its middle two more
+    /// projections, the fit of its curve on the surface and the measure of its distance
+    /// ([`pm_geometric_algorithms`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame, Line, Plane, Surface};
+    /// # use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// // A disc of radius 2 in the plane z = 0, and a line in that plane that runs through it from x = −5 to 5.
+    /// let mut world = World::new();
+    /// # let name = Name::numbered(None, Token::Extrude, 1);
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let plane = Plane::new(frame);
+    /// # let body = world.add_body(BodyKind::Sheet, name.clone());
+    /// # let shell = world.add_shell(body);
+    /// # let rim = Curve::Circle(Circle::new(frame, 2.0));
+    /// # let edge = world.add_edge(rim, 0.0, TAU, None, None, None, None);
+    /// # let (pcurve, _) = world.edge(edge).curve().on_plane(&plane, 0.0, TAU);
+    /// # let lanes = vec![LaneSpec { edge, direction: Direction::Along, pcurve }];
+    /// let disc = world.add_face(shell, Surface::Plane(plane), Facing::Outward, name, None, vec![LoopSpec { lanes }]);
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let ends = [-5.0, 5.0].map(|x| Some(world.add_vertex(Vec3::new(x, 0.0, 0.0), None, None)));
+    /// let edge = world.add_edge(line, -5.0, 5.0, ends[0], ends[1], None, None);
+    ///
+    /// // Between two places in the disc the line lies on it, beyond its rim it does not.
+    /// let section = world.edge(edge).section_over(world.face(disc), -1.0, 1.5)?.expect("it lies on the disc");
+    /// assert_eq!((section.t0, section.t1), (-1.0, 1.5));
+    /// assert!(world.edge(edge).section_over(world.face(disc), 3.0, 4.0)?.is_none());
+    /// # Ok::<(), pm_geometric_algorithms::IntersectionError>(())
+    /// ```
+    fn section_over(self, face: FaceRef<'_>, t0: f64, t1: f64) -> Result<Option<EdgeFaceSection>, IntersectionError>;
+
     /// The intersection of the curve of the edge over [t0, t1] with `surface` over `uv`, untrimmed, knowing that the
     /// faces of the edge carry it with the curves of its lanes
     /// ([`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface_knowing`]): where `surface` is the
@@ -1455,11 +1516,50 @@ pub trait FaceAlgorithmsShellRef {
     /// The shell is closed and has faces.
     ///
     /// # Errors
-    /// None; if every segment is degenerate it is a bug ([`pm_errors::BugKind::Inconsistent`]).
+    /// None; if every segment is degenerate it is a bug ([`pm_errors::BugKind::Inconsistent`]). Whoever cannot rule out
+    /// a shell without a thickness asks [`FaceAlgorithmsShellRef::try_points_outward`].
     ///
     /// # Cost
     /// As [`FaceAlgorithmsBodyRef::classify`] over the faces of the shell, usually one segment.
     fn points_outward(self, index: Option<&FaceIndex>) -> bool;
+
+    /// As [`FaceAlgorithmsShellRef::points_outward`], but empty where no segment decides: a shell that encloses nothing
+    /// thicker than its tolerances, such as two pieces of faces that lie on each other, has no orientation. An
+    /// operation can leave one of operands that meet within their tolerances.
+    ///
+    /// # Preconditions
+    /// The shell is closed and has faces.
+    ///
+    /// # Cost
+    /// As for [`FaceAlgorithmsShellRef::points_outward`]; a segment per face where none decides.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame, Plane, Surface};
+    /// # use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// // Two discs on each other along one rim: a closed shell that encloses nothing.
+    /// let mut world = World::new();
+    /// # let name = Name::numbered(None, Token::Extrude, 1);
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let plane = Plane::new(frame);
+    /// let body = world.add_body(BodyKind::Solid, name.clone());
+    /// let shell = world.add_shell(body);
+    /// let rim = world.add_edge(Curve::Circle(Circle::new(frame, 2.0)), 0.0, TAU, None, None, None, None);
+    /// for (facing, direction) in [(Facing::Outward, Direction::Along), (Facing::Inward, Direction::Against)] {
+    ///     let (pcurve, _) = world.edge(rim).curve().on_plane(&plane, 0.0, TAU);
+    ///     let lanes = vec![LaneSpec { edge: rim, direction, pcurve }];
+    ///     world.add_face(shell, Surface::Plane(plane), facing, name.clone(), None, vec![LoopSpec { lanes }]);
+    /// }
+    /// assert_eq!(world.shell(shell).try_points_outward(None), None);
+    /// ```
+    fn try_points_outward(self, index: Option<&FaceIndex>) -> Option<bool>;
 
     /// Whether `p` lies in the region the shell encloses, as [`FaceAlgorithmsBodyRef::classify`] does for a solid:
     /// e.g. in which outer shell a cavity lies.
@@ -1480,6 +1580,13 @@ impl FaceAlgorithmsShellRef for ShellRef<'_> {
         match index {
             Some(index) => body::points_outward(self, index),
             None => body::points_outward(self, &FaceIndex::of_shell(self)),
+        }
+    }
+
+    fn try_points_outward(self, index: Option<&FaceIndex>) -> Option<bool> {
+        match index {
+            Some(index) => body::try_points_outward(self, index),
+            None => body::try_points_outward(self, &FaceIndex::of_shell(self)),
         }
     }
 
@@ -1687,6 +1794,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
         face: &mut EnclosedFace<'_>,
     ) -> Result<EdgeFaceIntersection, IntersectionError> {
         lower::intersect_face_beyond_shared_vertices(self, face)
+    }
+
+    fn section_over(self, face: FaceRef<'_>, t0: f64, t1: f64) -> Result<Option<EdgeFaceSection>, IntersectionError> {
+        lower::section_over(self, face, (t0, t1))
     }
 
     fn intersect_surface(

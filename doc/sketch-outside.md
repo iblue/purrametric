@@ -26,9 +26,28 @@ A point of the sketch lies where a curve outside the sketch starts or ends, e.g.
 
 A pointer finds the midpoint of a projected line at the midpoint of its source line, even with the sketch plane tilted in the view. When a curved source projects to a segment, its midpoint belongs to the segment between projected extrema. Offer it at that location in the sketch plane. Halfway around a circle seen edge-on can project onto the rim, where drawing should snap to the Curve itself.
 
-The points of the shown earlier sketches can be selected, including those of construction geometry, just as in every feature that takes a point of a sketch; for this they appear as points in the view. A point of the sketch itself takes precedence, then come the points of the model, then the curves.
+The points of the shown earlier sketches can be selected, including those of construction geometry, just as in every feature that takes a point of a sketch; for this they appear as points in the view.
 
 If an end lies in the plane of the sketch (the plane is perpendicular to the curve at the end), its image is the place where the curve pierces the plane; a test checks this against the derivation `Intersection`. If it lies beside it, it is the projection.
+
+### What the pointer finds
+
+**What the view shows is what a click takes, and what a click takes is what the relation then names.** The rule holds for every view of the plane: straight, from the side and from behind.
+
+- **An object is found where it is seen, and stands for its image.** The pointer finds a vertex, an edge or the middle of an edge where the model has it. The position it gives is the image in the plane of the sketch, along the normal of the plane and not along the line of sight, as the kernel makes it: a point put on an edge lies on the image of the place clicked, a line started on a vertex starts at its image. Where object and image are seen apart, a dashed line joins them. A guide crosses a curve on its image.
+- **Only what is seen is found.** An edge or a vertex that a face hides, an object of a hidden body and what the section cuts away are no targets, neither themselves nor the points the kernel offers on them (`Viewer.curveDepth`); a crossing, a quadrant or a foot on an edge counts where the edge is seen at the place whose image the point is, the centre of a circle where any of the circle is seen. In a wireframe, which draws no faces, nothing hides anything.
+- **Of several objects at the same place of the screen the one in front is found.** Looking down on a block, the bottom edges lie exactly behind the top edges; the sketch is linked to the top ones.
+- **The nearest object is meant.** Points come before curves, and curves before faces. Of several points the nearest to the pointer is taken, whatever it is; only of those that lie within `SAME_AIM_PX` of the nearest, which a hand cannot aim apart, the kind decides: a point of the sketch, the middle of a line, a point of the model, a point the kernel offers. The same holds for a curve of the sketch and one of the model, so that a converted edge is found as the curve of the sketch.
+- **The hovered object is the one taken.** With a tool that places something, the view emphasizes what the position snaps to, or the line it runs parallel, perpendicular or tangent to; the status line shows the position taken. Selecting and picking emphasize what lies under the pointer.
+- **In a 3D sketch** an object of the model is its own image. A position that follows an axis through the last point keeps the axis alone where the curve under the pointer lies in front of it or behind it, and both where the axis meets the curve there.
+
+### What the user does with a link
+
+- **What cannot move is not dragged.** An object of the model, what the sketch took from it and the origin are selected by pressing them, but the drag moves nothing and leaves no step in the history. A selection of such objects alone offers no relation, as it holds or not whatever the solver does.
+- **A drag and what it is dropped on are one step.** The end of a drag takes the operations that letting go means (`EndDrag { ops }`), so that one undo takes both back. If the kernel refuses them, the drag stays, the point where it was let go, and the message says why there is no relation.
+- **A relation is there once.** What a drop on a target means and what a selection offers leave out a relation of the same kind on the same objects that the sketch has already, also where it names an object of the model that the sketch took in before. So a point slides along its edge any number of times with one relation, and removing it frees the point.
+- **A badge stands where its relation holds:** at every point the relation names; for one that names curves alone, at the end two of them share where it says how they meet there (tangent, perpendicular, collinear, G2, G3), else in the middle of each curve. What cannot move bears no badge beside what can. Badges make way for dimensions and for each other. Each badge selects its relation, and Delete removes it.
+- **A selection offers what the kernel can take.** What an object outside becomes in the sketch decides (`outsideKind`): e.g. a point joins the centre of a circular edge, but a full circle has no middle, and a 3D sketch takes it as a fixed curve, without a centre.
 
 ### Images that fold
 
@@ -187,4 +206,5 @@ Which pierce point is meant is decided by one rule: **the place that is now near
 
 ## History
 
+- 12-23: A sketch in a plane beside the model, seen from the side, took a click on an edge along the line of sight, so that the point landed elsewhere on the image; the points the kernel offers were taken from hidden edges and hidden bodies, in the order of the kernel, so that in a view from above a middle was linked to the bottom of a block. The section "What the pointer finds" is the rule since.
 - 11-24: Bug report 2026-11-24-192942. The kernel already took the points of earlier sketches as reference geometry, the view of the sketch did not offer them (`SKETCH_PICKABLE` without `sketchPoint`, `viewObjects` without points). The selection of the report, point and spline, is covered by the relation Pierce; draft signed off the same day.

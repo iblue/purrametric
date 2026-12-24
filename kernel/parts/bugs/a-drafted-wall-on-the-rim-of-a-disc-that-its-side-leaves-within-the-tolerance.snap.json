@@ -1,0 +1,81 @@
+{
+  "test": "bugs/a-drafted-wall-on-the-rim-of-a-disc-that-its-side-leaves-within-the-tolerance",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 3,
+    "name": "Extrude 3",
+    "error": "Operation.Boolean.Unresolved"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 42312.05904872034,
+      "area": 29468.265382696936,
+      "centroid": [
+        -9.092340416235293e-15,
+        3.926237907010695e-15,
+        1.50015
+      ],
+      "min": [
+        -67.0,
+        -67.0,
+        0.0
+      ],
+      "max": [
+        67.0,
+        67.0,
+        3.0003
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 79,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 33,
+        "Classifications": 80,
+        "CurveEvaluations": 735,
+        "CurveSurfaceIntersections": 16,
+        "FaceIntersections": 10,
+        "Fits": 2,
+        "IsolationParts": 2438,
+        "LeafCopies": 4,
+        "MatrixRounds": 8,
+        "Projections": 226,
+        "RootSteps": 84,
+        "SurfaceEvaluations": 272,
+        "SurfaceIntersections": 10
+      }
+    }
+  ]
+}

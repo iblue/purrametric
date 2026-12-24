@@ -1,4 +1,5 @@
 // The sketcher's tools by id.
+import { CHAMFER_TOOL } from './chamfer-tool';
 import {
   ARC_TOOL,
   CENTER_RECTANGLE_TOOL,
@@ -25,6 +26,7 @@ import {
   SPLIT_TOOL,
   TRIM_TOOL,
 } from './editing-tools';
+import { MIRROR_TOOL } from './mirror-tool';
 import { instantiate, type SketchToolId, type ToolInstance } from './tools';
 
 /** The tools that create geometry, whose entities can be construction geometry. */
@@ -47,8 +49,8 @@ export const DRAWING_TOOLS: ReadonlySet<SketchToolId> = new Set([
 
 /**
  * The tools a 3D sketch has: those that make what a sketch holds in space (lines, splines of both kinds, points, the
- * fillet of two lines, the bridge of two ends), inserting a point into a spline, and selecting, dragging and
- * dimensioning. The others make or cut shapes of a plane.
+ * fillet and the chamfer of two lines, the bridge of two ends), inserting a point into a spline, and selecting,
+ * dragging and dimensioning. The others make or cut shapes of a plane.
  */
 export const SPATIAL_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'select',
@@ -59,6 +61,7 @@ export const SPATIAL_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'point',
   'dimension',
   'fillet',
+  'chamfer',
   'bridge',
 ]);
 
@@ -112,6 +115,10 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(EXTEND_TOOL);
     case 'fillet':
       return instantiate(FILLET_TOOL);
+    case 'chamfer':
+      return instantiate(CHAMFER_TOOL);
+    case 'mirror':
+      return instantiate(MIRROR_TOOL);
     case 'bridge':
       return instantiate(BRIDGE_TOOL);
   }

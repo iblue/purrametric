@@ -165,6 +165,18 @@ pub enum GeometricConstraint<P, E> {
         /// The second line.
         line_b: E,
     },
+    /// Two pairs of points of the same distance: `b` as far from `a` as `d` from `c`, e.g. the ends of a chamfer from
+    /// the sharp corner. The pairs may share a point.
+    EqualDistance {
+        /// The start of the first distance.
+        a: P,
+        /// The end of the first distance.
+        b: P,
+        /// The start of the second distance.
+        c: P,
+        /// The end of the second distance.
+        d: P,
+    },
     /// Circles or arcs of equal radius.
     EqualRadius {
         /// The first circle or arc.
@@ -362,6 +374,7 @@ impl<P, E: PartialEq> Constraint<P, E> {
                 | G::Perpendicular { .. }
                 | G::Collinear { .. }
                 | G::Concentric { .. }
+                | G::EqualDistance { .. }
                 | G::EqualRadius { .. }
                 | G::Symmetric { .. }
                 | G::Fix { .. },
@@ -447,6 +460,12 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                 G::EqualLength { line_a, line_b } => G::EqualLength {
                     line_a: entity(line_a)?,
                     line_b: entity(line_b)?,
+                },
+                G::EqualDistance { a, b, c, d } => G::EqualDistance {
+                    a: point(a)?,
+                    b: point(b)?,
+                    c: point(c)?,
+                    d: point(d)?,
                 },
                 G::EqualRadius { a, b } => G::EqualRadius {
                     a: entity(a)?,

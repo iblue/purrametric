@@ -1,0 +1,386 @@
+//! Mirror images of entities at a line.
+//!
+//! An entity is its points (and the radius of a circle), and its image is the entity of the same kind on the images of
+//! its points, with the same construction flag, knots, nodes, degree and handles: an ordinary entity of the sketch. It
+//! follows its source by relations that exist, `Symmetric` about the line per point and `EqualRadius` for a circle, and
+//! its source follows it.
+//!
+//! **The image of a point** about a line is one point ([`Sketch::mirror`] finds it in this order):
+//!
+//! | The point | Its image | The relation added |
+//! |---|---|---|
+//! | on the line within the linear resolution | itself | `PointOnCurve`, unless the sketch holds it there |
+//! | has a `Symmetric` about the line | its partner | none |
+//! | its mirrored place is that of a point of a source within the linear resolution | that point | `Symmetric` of the two |
+//! | any other | a new point there | `Symmetric` of the two |
+//!
+//! So sources that share points have images that share theirs, and half a contour with both ends on the line closes.
+//! The middle of a circular arc among the sources follows from the other points of its arc: its image is the middle of
+//! the image of the arc, without a relation, and nothing else is.
+//!
+//! **What exists is not made again:** an entity whose image is itself (a line across the axis, a circle around a point
+//! of it), and an image that is there already, of the same kind on the same points (the leg of a spline, which comes
+//! with the image of its spline, or the images of an earlier mirror).
+//!
+//! **Fixed on both sides.** A point and a line from outside the sketch get their relation as well: neither moves in a
+//! solve, but both follow the model, and a change that takes the point off the line then contradicts the relation. The
+//! relation holds to the constraint resolution, not the linear one, so a fixed point farther than that from a fixed
+//! line it lies on otherwise cannot be held there and is refused; two such points are no image of each other.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use pm_naming::Name;
+use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify};
+
+use crate::constraint::{Constraint, GeometricConstraint};
+use crate::curve::{Degenerate, EntityCurve, placed_curve};
+use crate::entity::{ArcEntity, EntityGeometry};
+use crate::error::SketchError;
+use crate::id::{EntityId, SketchPointId};
+use crate::loops::SketchSegment;
+use crate::sketch::Sketch;
+
+/// The line images are mirrored at.
+///
+/// Invariant: `direction` is a unit vector in the plane of the sketch; `reflection` is the reflection of the plane at
+/// the straight line through `line`. Established by [`Sketch::mirror_axis`].
+struct Axis {
+    line: EntityId,
+    origin: Vec3,
+    direction: Vec3,
+    reflection: Transform,
+    /// Whether no solve moves the line ([`Sketch::is_fixed`] for both of its ends).
+    fixed: bool,
+}
+
+impl Axis {
+    /// How far the point at `p` lies from the straight line.
+    fn distance(&self, p: Vec3) -> f64 {
+        p.dist(p.nearest_on_line(self.origin, self.direction))
+    }
+}
+
+/// The images found or made so far, and what they need.
+struct Images {
+    /// The image of every point that has one so far: the point itself on the line.
+    of: BTreeMap<SketchPointId, SketchPointId>,
+    /// The relations to add, in their order.
+    relations: Vec<Constraint<SketchPointId, EntityId>>,
+    /// The middles of the circular arcs among the sources, which follow from the other points of their arcs.
+    middles: BTreeSet<SketchPointId>,
+}
+
+impl Images {
+    /// Notes that `image` is the image of `point` about `line`, with the relation that holds it there.
+    fn relate(&mut self, point: SketchPointId, image: SketchPointId, line: EntityId) {
+        self.of.insert(point, image);
+        if !self.middles.contains(&point) {
+            self.relations
+                .push(Constraint::Geometric(GeometricConstraint::Symmetric {
+                    a: point,
+                    b: image,
+                    line,
+                }));
+        }
+    }
+}
+
+impl Sketch {
+    /// Mirrors the entities `sources` at the line `line` (see the module), in the order of their IDs whatever the order
+    /// they are given in. The sources stay as they are.
+    ///
+    /// # Returns
+    /// The names created: per source with a new image its image, followed by the legs of an image that has some
+    /// ([`EntityGeometry::leg_pairs`]), then the new points, then the relations.
+    ///
+    /// # Preconditions
+    /// The sketch is planar; there is at least one source.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] with `line` if it is no line; [`SketchError::Degenerate`] with it if it is not
+    /// longer than the linear resolution, or with an entity without a curve where it was solved;
+    /// [`SketchError::NoImage`] with a source that its points do not define: a text or a fixed curve;
+    /// [`SketchError::NotOnEntity`] with a fixed point that lies on the fixed line within the linear resolution, but
+    /// farther from it than a relation holds.
+    ///
+    /// # Cost
+    /// O(points of the sources · (constraints + points of the sources) + sources · entities on a point), and per source
+    /// that lies about the line a comparison of two curves.
+    pub(crate) fn mirror(&mut self, sources: &[EntityId], line: EntityId) -> Result<Vec<Name>, SketchError> {
+        assert!(!sources.is_empty(), "something is mirrored");
+        let axis = self.mirror_axis(line)?;
+        let sources: BTreeSet<EntityId> = sources.iter().copied().collect();
+        for &source in &sources {
+            let entity = self.entity(source);
+            match &entity.geometry {
+                EntityGeometry::Text(_) | EntityGeometry::FixedCurve(_) | EntityGeometry::FixedPlane(_) => {
+                    return Err(SketchError::NoImage(entity.name.clone()));
+                }
+                EntityGeometry::Point(_)
+                | EntityGeometry::Line(_)
+                | EntityGeometry::Circle(_)
+                | EntityGeometry::Arc(_)
+                | EntityGeometry::Ellipse(_)
+                | EntityGeometry::EllipticalArc(_)
+                | EntityGeometry::InterpolatingSpline(_)
+                | EntityGeometry::ControlPointSpline(_) => {}
+            }
+        }
+        let mut images = self.images_present(&sources, &axis)?;
+        self.find_middles(&sources, &axis, &mut images)?;
+        let (mut made, mut points) = (Vec::new(), Vec::new());
+        for &source in &sources {
+            if self.image_present(source, &axis, &images)?.is_some() {
+                continue;
+            }
+            let entity = self.entity(source).clone();
+            for point in entity.geometry.points() {
+                if !images.of.contains_key(&point) {
+                    let place = axis.reflection.apply_point(self.point(point).position);
+                    let (image, name) = self.insert_point(place);
+                    images.relate(point, image, line);
+                    points.push(name);
+                }
+            }
+            // A copy on another turn is always construction; its image is geometry as the original is.
+            let construction = match entity.copy {
+                Some(copy) => self.entity(copy.of).construction,
+                None => entity.construction,
+            };
+            let names = self.add_checked_entity(entity.geometry.map(|p| images.of[p]), construction)?;
+            if let EntityGeometry::Circle(_) = entity.geometry {
+                let image = self.entity_id(&names[0])?;
+                let equal = GeometricConstraint::EqualRadius { a: source, b: image };
+                images.relations.push(Constraint::Geometric(equal));
+            }
+            made.extend(names);
+        }
+        made.extend(points);
+        for relation in images.relations {
+            self.check_constraint(&relation)?;
+            made.push(self.insert_constraint(relation).1);
+        }
+        Ok(made)
+    }
+
+    /// The axis along the line `line`.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] if it is no line, [`SketchError::Degenerate`] if it is not longer than the
+    /// linear resolution.
+    fn mirror_axis(&self, line: EntityId) -> Result<Axis, SketchError> {
+        let ends = self.line(line)?;
+        let (origin, end) = (self.point(ends.start).position, self.point(ends.end).position);
+        if origin.coincides(end, LINEAR_RESOLUTION) {
+            return Err(SketchError::Degenerate(self.entity(line).name.clone()));
+        }
+        let direction = (end - origin) * (1.0 / end.dist(origin));
+        Ok(Axis {
+            line,
+            origin,
+            direction,
+            reflection: Transform::from_reflection(origin, Vec3::Z.cross(direction)),
+            fixed: self.is_fixed(ends.start) && self.is_fixed(ends.end),
+        })
+    }
+
+    /// The images the points of `sources` have already, but for the middles of arcs: the points on the axis, the
+    /// partners of a `Symmetric` about it, and points of the sources on each other's images, with the relations these
+    /// need.
+    ///
+    /// # Errors
+    /// [`SketchError::NotOnEntity`] for a fixed point that cannot be held on the fixed axis it lies on (see the module).
+    fn images_present(&self, sources: &BTreeSet<EntityId>, axis: &Axis) -> Result<Images, SketchError> {
+        let middles: BTreeSet<SketchPointId> = sources
+            .iter()
+            .filter_map(|&source| middle_of_arc(&self.entity(source).geometry))
+            .collect();
+        let points: BTreeSet<SketchPointId> = sources
+            .iter()
+            .flat_map(|&source| self.entity(source).geometry.points())
+            .filter(|point| !middles.contains(point))
+            .collect();
+        let mut images = Images {
+            of: BTreeMap::new(),
+            relations: Vec::new(),
+            middles,
+        };
+        let mut partners = BTreeMap::new();
+        for (_, c) in self.constraints() {
+            if let Constraint::Geometric(GeometricConstraint::Symmetric { a, b, line }) = c.constraint
+                && line == axis.line
+            {
+                partners.insert(a, b);
+                partners.insert(b, a);
+            }
+        }
+        for &point in &points {
+            let distance = axis.distance(self.point(point).position);
+            if !beyond(distance, LINEAR_RESOLUTION) {
+                images.of.insert(point, point);
+                if self.is_on_curve(point, axis.line) {
+                    continue;
+                }
+                if axis.fixed && self.is_fixed(point) && beyond(distance, CONSTRAINT_RESOLUTION) {
+                    return Err(SketchError::NotOnEntity {
+                        point: self.point(point).name.clone(),
+                        entity: self.entity(axis.line).name.clone(),
+                    });
+                }
+                images
+                    .relations
+                    .push(Constraint::Geometric(GeometricConstraint::PointOnCurve {
+                        point,
+                        curve: axis.line,
+                    }));
+            } else if let Some(&partner) = partners.get(&point) {
+                images.of.insert(point, partner);
+            } else if !images.of.contains_key(&point)
+                && let Some(partner) = self.mirrored_among(point, &points, axis)
+            {
+                images.relate(point, partner, axis.line);
+                images.of.entry(partner).or_insert(point);
+            }
+        }
+        Ok(images)
+    }
+
+    /// The first of `points` that lies where the axis mirrors `point`: within the linear resolution, or, where no solve
+    /// moves the two and the axis, within the resolution a relation of them holds.
+    ///
+    /// # Cost
+    /// O(points).
+    fn mirrored_among(
+        &self,
+        point: SketchPointId,
+        points: &BTreeSet<SketchPointId>,
+        axis: &Axis,
+    ) -> Option<SketchPointId> {
+        let place = axis.reflection.apply_point(self.point(point).position);
+        points.iter().copied().find(|&other| {
+            let fixed = axis.fixed && self.is_fixed(point) && self.is_fixed(other);
+            let tolerance = if fixed {
+                CONSTRAINT_RESOLUTION
+            } else {
+                LINEAR_RESOLUTION
+            };
+            self.point(other).position.coincides(place, tolerance)
+        })
+    }
+
+    /// Notes the images of the middles of the arcs among `sources` whose image is there already. An arc may be built on
+    /// the middle of another, whose image is then found first, so they are gone through until none is found any more.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::image_present`].
+    ///
+    /// # Cost
+    /// That of [`Sketch::image_present`] per arc and round; one round more than arcs are built on each other's middles.
+    fn find_middles(&self, sources: &BTreeSet<EntityId>, axis: &Axis, images: &mut Images) -> Result<(), SketchError> {
+        loop {
+            let known = images.of.len();
+            for &source in sources {
+                let Some(middle) = middle_of_arc(&self.entity(source).geometry) else {
+                    continue;
+                };
+                if images.of.contains_key(&middle) {
+                    continue;
+                }
+                if let Some(image) = self.image_present(source, axis, images)? {
+                    let image = middle_of_arc(&self.entity(image).geometry).expect("the image of an arc is an arc");
+                    images.of.insert(middle, image);
+                }
+            }
+            if images.of.len() == known {
+                return Ok(());
+            }
+        }
+    }
+
+    /// The image of the entity that the sketch has already: the entity itself where its mirrored curve lies on it, which
+    /// a curve of the same length does only as a whole; otherwise one of the same kind on the images of its points and
+    /// along its mirrored curve. None if there is none, or an image of its points is not known.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] with an entity that has no curve where it was solved.
+    ///
+    /// # Cost
+    /// A comparison of two curves, O(entities) to find those on an image point, and per one of the same kind there
+    /// another comparison.
+    fn image_present(&self, source: EntityId, axis: &Axis, images: &Images) -> Result<Option<EntityId>, SketchError> {
+        let geometry = &self.entity(source).geometry;
+        let has_curve = !matches!(geometry, EntityGeometry::Point(_));
+        if has_curve && self.mirrored_lies_on(source, source, axis)? {
+            return Ok(Some(source));
+        }
+        let defining = |g: &EntityGeometry<SketchPointId>| {
+            let middle = middle_of_arc(g);
+            let points: BTreeSet<SketchPointId> = g.points().into_iter().filter(|&p| Some(p) != middle).collect();
+            points
+        };
+        let wanted: Option<BTreeSet<SketchPointId>> =
+            defining(geometry).iter().map(|p| images.of.get(p).copied()).collect();
+        let Some(wanted) = wanted else {
+            return Ok(None);
+        };
+        let first = *wanted.first().expect("an entity its points define has points");
+        for candidate in self.entities_on_point(first) {
+            let other = &self.entity(candidate).geometry;
+            if other.token() == geometry.token()
+                && defining(other) == wanted
+                && (!has_curve || self.mirrored_lies_on(source, candidate, axis)?)
+            {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether the curve of the entity `source`, mirrored at the axis, lies on the curve of the entity `target` within
+    /// the linear resolution ([`SketchSegment::lies_on`]).
+    ///
+    /// # Preconditions
+    /// Both entities have a curve of their own.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] with the entity that has none where it was solved.
+    fn mirrored_lies_on(&self, source: EntityId, target: EntityId, axis: &Axis) -> Result<bool, SketchError> {
+        let entity = self.entity(source);
+        let mirrored = entity
+            .geometry
+            .map(|&p| axis.reflection.apply_point(self.point(p).position));
+        let mirrored = placed_curve(&mirrored)
+            .map_err(|Degenerate| SketchError::Degenerate(entity.name.clone()))?
+            .expect("an entity its points define, other than a point, has a curve");
+        let segment = SketchSegment::of(entity.name.clone(), mirrored.curve, mirrored.t0, mirrored.t1, false);
+        let curve: EntityCurve = self
+            .entity_curve(target)?
+            .expect("an entity of the same kind has a curve");
+        Ok(segment.lies_on(&curve))
+    }
+}
+
+/// Whether a distance lies beyond `resolution`.
+fn beyond(distance: f64, resolution: f64) -> bool {
+    match classify(distance, resolution) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    }
+}
+
+/// The point in the middle of a circular arc, which its other points define; none of any other entity.
+fn middle_of_arc<P: Copy>(geometry: &EntityGeometry<P>) -> Option<P> {
+    match geometry {
+        EntityGeometry::Arc(ArcEntity { mid, .. }) => Some(*mid),
+        EntityGeometry::Point(_)
+        | EntityGeometry::Line(_)
+        | EntityGeometry::Circle(_)
+        | EntityGeometry::Ellipse(_)
+        | EntityGeometry::EllipticalArc(_)
+        | EntityGeometry::InterpolatingSpline(_)
+        | EntityGeometry::ControlPointSpline(_)
+        | EntityGeometry::Text(_)
+        | EntityGeometry::FixedCurve(_)
+        | EntityGeometry::FixedPlane(_) => None,
+    }
+}

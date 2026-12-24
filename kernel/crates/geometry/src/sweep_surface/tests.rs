@@ -1823,3 +1823,36 @@ fn short_derivative_rows_match_the_full_motion() {
         }
     }
 }
+
+/// A line through (17.5, 0, 0) that leans by `lean` from the axis of an ellipse of the half axes 17.5 and 10.5,
+/// swept around it with `twist`.
+fn wall_around_an_ellipse(lean: f64, twist: Twist) -> SweepSurface {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let (sine, cosine) = sin_cos(lean);
+    let line = Line::new(Vec3::new(17.5, 0.0, 0.0), Vec3::new(-sine, 0.0, cosine));
+    let ellipse = Curve::Ellipse(Ellipse::new(frame, 17.5, 10.5));
+    SweepSurface::new(Curve::Line(line), ellipse, Vec3::Z, 0.0, twist)
+}
+
+#[test]
+fn the_higher_bounds_of_a_wall_go_by_its_distance_from_the_axis_the_frame_turns_about() {
+    let around = |low: f64, high: f64| Box2::new(Vec2::new(low, 0.2), Vec2::new(high, 0.5));
+    // A wall along the axis lies on it: no point of the profile moves with the turn of the frame, at any height.
+    let upright = wall_around_an_ellipse(0.0, Twist::Rate(0.0));
+    let bounds = |s: &SweepSurface, region: Box2| s.higher_derivative_bounds(region).expect("bounds").third;
+    assert_eq!(bounds(&upright, around(0.0, 1.0)), bounds(&upright, around(0.0, 1e4)));
+    // One that leans leaves the axis by the sine of the lean over its height, and the part of the bound that the turn
+    // adds to that of the spine grows with that distance.
+    let leaning = wall_around_an_ellipse(0.1, Twist::Rate(0.0));
+    let of_the_spine = bounds(&upright, around(0.0, 1.0))[0].value();
+    let [low, high] = [1.0, 100.0].map(|height| bounds(&leaning, around(0.0, height))[0].value() - of_the_spine);
+    assert!(low > 0.0 && (high / low - 100.0).abs() < 1e-6, "{low} and {high}");
+    // A twist turns the frame about the tangent too, and every distance counts.
+    let twisted = wall_around_an_ellipse(0.0, Twist::Rate(0.05));
+    assert!(bounds(&twisted, around(0.0, 100.0))[0].value() > bounds(&twisted, around(0.0, 1.0))[0].value());
+    for s in [&upright, &leaning, &twisted] {
+        for region in [around(0.0, 1.0), around(20.0, 60.0)] {
+            check_higher_derivative_bounds(s, region);
+        }
+    }
+}

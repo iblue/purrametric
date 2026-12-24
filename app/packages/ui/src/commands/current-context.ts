@@ -1,55 +1,31 @@
-// The context of the commands outside of rendering, e.g. for keyboard shortcuts, read from the stores at the moment
-// of the call.
-import type { App, BugReporter, Debugger, PartTests } from '@purrametric/store';
-import type { StoreApi } from 'zustand/vanilla';
-
-import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
-import type { UiState } from '../ui-store';
-import { type CommandContext, type KeyPress, matches, type UiEnvironment } from './command';
+// The keyboard shortcuts of the commands.
+import { type CommandContext, inTurnOf, type KeyPress, matches } from './command';
 import { COMMANDS } from './registry';
 
 /**
- * The commands' context as the stores are now.
- *
- * # Preconditions
- * None.
- */
-export function currentCommandContext(
-  app: App,
-  ui: StoreApi<UiState>,
-  environment: UiEnvironment,
-  debug: Debugger | null,
-  partTests: PartTests | null,
-  bugReporter: BugReporter | null,
-): CommandContext {
-  const uiState = ui.getState();
-  return {
-    app,
-    ui,
-    state: app.store.getState(),
-    uiState,
-    viewer: uiState.viewer,
-    environment,
-    t: (key: MessageKey, params?: MessageParams) => translate(uiState.locale, key, params),
-    debug: debug === null ? null : { debugger: debug, state: debug.store.getState() },
-    partTests: partTests === null ? null : { partTests, state: partTests.store.getState() },
-    bugReporter,
-  };
-}
-
-/**
- * Runs the first enabled command whose shortcut a key press is.
+ * Runs the first enabled command whose shortcut a key press is. While clicks in the open sketch wait for the kernel, which
+ * command that is shows once they are taken: a selection that waits may enable another one. A command that is independent
+ * of the sketch runs at once.
  *
  * # Errors
- * Returns false if no enabled command has the shortcut.
+ * Returns false if no enabled command has the shortcut; true for a press that waits, which is the sketch's.
  */
 export function runShortcut(press: KeyPress, context: CommandContext): boolean {
-  const command = COMMANDS.find(
-    (candidate) => candidate.shortcut && matches(candidate.shortcut, press) && candidate.enabled(context),
-  );
-  if (!command) {
+  const pressed = COMMANDS.filter(({ shortcut }) => shortcut !== null && matches(shortcut, press));
+  if (pressed.length === 0) {
     return false;
   }
-  command.run(context);
-  return true;
+  const independent = pressed.find((candidate) => candidate.independent && candidate.enabled(context));
+  if (independent) {
+    independent.run(context);
+    return true;
+  }
+  const answers: boolean[] = [];
+  inTurnOf(context, (now) => {
+    const command = pressed.find((candidate) => candidate.enabled(now));
+    command?.run(now);
+    answers.push(command !== undefined);
+  });
+  // No answer yet: the press waits.
+  return answers[0] ?? true;
 }

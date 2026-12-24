@@ -206,10 +206,17 @@ impl OpenSketch {
     /// What the UI sees of the sketch: the previewed state during a preview, the dragged state during a drag, the
     /// current state of the history otherwise.
     fn shown(&self) -> &Sketch {
-        self.previewed
-            .as_ref()
-            .or(self.dragged.as_ref())
-            .unwrap_or_else(|| self.history.current())
+        self.previewed.as_ref().unwrap_or_else(|| self.as_dragged())
+    }
+
+    /// The dragged state during a drag, the current state of the history otherwise.
+    fn as_dragged(&self) -> &Sketch {
+        self.dragged.as_ref().unwrap_or_else(|| self.settled())
+    }
+
+    /// The current state of the history.
+    fn settled(&self) -> &Sketch {
+        self.history.current()
     }
 }
 
@@ -575,15 +582,11 @@ impl SessionState {
             RequestBody::FinishSubd { quality } => self.finish_subd(*quality, writer),
             RequestBody::CancelSubd { quality } => self.cancel_subd(*quality, writer),
             RequestBody::EditSketch { ops } => {
-                let (sketch, created) = self.edited_sketch(ops)?;
-                let open = self.open()?;
-                Arc::make_mut(&mut open.history).push(sketch);
-                open.dragged = None;
-                open.previewed = None;
-                Ok(self.sketch_body(&created, true, false, Vec::new(), writer))
+                let (sketch, created) = self.edited_sketch(ops, OpenSketch::settled)?;
+                Ok(self.push_sketch(sketch, &created, writer))
             }
             RequestBody::PreviewSketch { ops } => {
-                let (sketch, created) = self.edited_sketch(ops)?;
+                let (sketch, created) = self.edited_sketch(ops, OpenSketch::settled)?;
                 let open = self.open()?;
                 open.dragged = None;
                 open.previewed = Some(sketch);
@@ -619,13 +622,12 @@ impl SessionState {
                 open.dragged = Some(dragged);
                 Ok(self.sketch_body(&[], false, false, Vec::new(), writer))
             }
-            RequestBody::EndDrag => {
-                let open = self.open()?;
-                if let Some(dragged) = open.dragged.take() {
-                    let (sketch, _) = dragged.edit(&[]).map_err(Refusal::Sketch)?;
-                    Arc::make_mut(&mut open.history).push(sketch);
+            RequestBody::EndDrag { ops } => {
+                if self.open()?.dragged.is_none() && ops.is_empty() {
+                    return Ok(self.sketch_body(&[], true, false, Vec::new(), writer));
                 }
-                Ok(self.sketch_body(&[], true, false, Vec::new(), writer))
+                let (sketch, created) = self.edited_sketch(ops, OpenSketch::as_dragged)?;
+                Ok(self.push_sketch(sketch, &created, writer))
             }
             RequestBody::UndoSketch => {
                 let open = self.open()?;
@@ -1297,15 +1299,31 @@ impl SessionState {
         }
     }
 
-    /// The current state of the open sketch's history with a batch of operations applied, and the names each
-    /// operation created.
+    /// Makes an edited state of the open sketch one step of its history, which ends a drag in progress and a preview, and
+    /// replies with it; `created` are the names each operation of the request created.
+    ///
+    /// # Preconditions
+    /// A sketch is open.
+    fn push_sketch(&mut self, sketch: Sketch, created: &[Vec<Name>], writer: &mut EnvelopeWriter) -> ReplyBody {
+        let open = self.sketch.as_mut().expect("the edited sketch is the open one");
+        Arc::make_mut(&mut open.history).push(sketch);
+        open.dragged = None;
+        open.previewed = None;
+        self.sketch_body(created, true, false, Vec::new(), writer)
+    }
+
+    /// The state `from` of the open sketch with a batch of operations applied, and the names each operation created.
     ///
     /// # Errors
     /// [`Refusal::WrongState`] without an open sketch; those of the translation of the batch ([`sketch_edits`]) and
     /// of the edit ([`Refusal::Sketch`]).
-    fn edited_sketch(&self, ops: &[SketchOp]) -> Result<(Sketch, Vec<Vec<Name>>), Refusal> {
+    fn edited_sketch(
+        &self,
+        ops: &[SketchOp],
+        from: fn(&OpenSketch) -> &Sketch,
+    ) -> Result<(Sketch, Vec<Vec<Name>>), Refusal> {
         let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
-        let current = open.history.current();
+        let current = from(open);
         let applied = self.step();
         let scope = SketchScope {
             sketch: current,

@@ -3,8 +3,7 @@ import type { MateDraft } from '@purrametric/store';
 import { describe, expect, it, vi } from 'vitest';
 
 import { COMMAND_TAB_PANELS, commandById } from '../commands/registry';
-import { SEPARATOR } from '../commands/command';
-import { currentCommandContext } from '../commands/current-context';
+import { currentCommandContext, SEPARATOR } from '../commands/command';
 import { documentTabs } from '../components/CommandToolbar';
 import { EnvironmentDouble } from '../components/shell.fixture';
 import { formatNumber, translate, type Translate } from '../i18n/i18n';

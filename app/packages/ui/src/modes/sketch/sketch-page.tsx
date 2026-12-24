@@ -2,7 +2,7 @@
 // the relations it allows, the derivations and constraints of the selection, and the commands that close the sketch;
 // or the page of a value a command of the sketch asks for (e.g. the distance of Offset Entities).
 import type { NameId } from '@purrametric/protocol';
-import { named, sketchStatus } from '@purrametric/store';
+import { named, sketchStatus, viewObjects } from '@purrametric/store';
 
 import { commandById } from '../../commands/registry';
 import { useValueEntry } from '../../components/DimensionEditor';
@@ -18,7 +18,10 @@ import type { DimensionEditing } from '../../ui-store';
 import type { ModeConfirmation, ModePageProps } from '../mode';
 import { CONSTRAINT_KINDS } from './constraints';
 import { existingOffsetDraft, OFFSET_PAGE } from './dimensions';
-import { constraintKindKey } from './labels';
+import { ChamferFields } from './chamfer-fields';
+import { editInTurn } from './edit-in-turn';
+import { constraintLabel } from './labels';
+import { MirrorFields } from './mirror-fields';
 import { constrainedNames, lookupSketch, selectedText } from './sketch-model';
 import { SelectedTextFields, TextDraftFields } from './text-section';
 import { DRAWING_TOOLS } from './tool-registry';
@@ -91,7 +94,8 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
   const status = sketchStatus(sketch);
   const tool = uiState.sketchTool;
   const selected = new Set(state.selection);
-  const text = selectedText(state.selection, lookupSketch(sketch));
+  const lookup = lookupSketch(sketch, viewObjects(state.views.Base));
+  const text = selectedText(state.selection, lookup);
   const derivationsOfSelection = sketch.derivations.filter(
     (derivation) =>
       selected.has(derivation.name) ||
@@ -106,9 +110,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
   const constraints = new Map(sketch.constraints.map((constraint) => [constraint.name, constraint.constraint]));
   const label = (name: NameId) => {
     const constraint = constraints.get(name);
-    return constraint === undefined
-      ? nameLabel(name)
-      : t('sketch.constraintNamed', { kind: t(constraintKindKey(constraint)), name: ownNameLabel(name) });
+    return constraint === undefined ? nameLabel(name) : constraintLabel(locale, constraint, ownNameLabel(name));
   };
   const applicable = CONSTRAINT_KINDS.map((kind) => commandById(`constraint.${kind}`)).filter((command) =>
     command.enabled(context),
@@ -153,6 +155,8 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
             change={(filletRadius) => ui.setState({ filletRadius })}
           />
         )}
+        {tool === 'chamfer' && <ChamferFields />}
+        {tool === 'mirror' && <MirrorFields lookup={lookup} selection={state.selection} />}
         {tool === 'bridge' && (
           <>
             <BridgeEndFields
@@ -265,7 +269,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
                   onClick={() => {
                     // The row under the pointer goes, and with it the hover it set.
                     app.actions.setHover(null);
-                    void app.actions.editSketch([{ type: 'removeConstraint', constraint: named(constraint.name) }]);
+                    editInTurn(app, ui, [{ type: 'removeConstraint', constraint: named(constraint.name) }]);
                   }}
                 >
                   {t('pm.removeSymbol')}

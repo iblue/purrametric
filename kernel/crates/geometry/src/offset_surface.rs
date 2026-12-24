@@ -35,7 +35,6 @@ use std::sync::Arc;
 use pm_cache::KeyedCache;
 use pm_numerics::{
     Box2, Box3, Jet, Jet3, LowerBound, Range, Transform, UpperBound, Vec2, Vec3, binomial, compare_exact, equal_exact,
-    is_sliver,
 };
 
 use crate::approximation::{
@@ -55,12 +54,14 @@ use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 pub(crate) use regularity::{FormBounds, Variation};
 
-/// The most quarterings of a region over which the bounds of the derivatives of an offset surface are loose
+/// The most halvings of a region over which the bounds of the derivatives of an offset surface are loose
 /// ([`SurfaceEval::derivative_bounds`], [`SurfaceEval::higher_derivative_bounds`], [`OFFSET_LENGTH_SPREAD`]): over a
 /// region on which S_u × S_v turns far, the lower bound of its length, which the normal divides by, falls to 0 though
-/// the base is regular. 3 quarterings, 64 pieces, as many as the halvings of a sweep
-/// surface leave of a span of its spine, over which its frame turns by a right angle at most. Depends on nothing else.
-const OFFSET_BOUND_QUARTERINGS: usize = 3;
+/// the base is regular. 6 halvings, 64 pieces, as many as the halvings of a sweep surface leave of a span of its spine,
+/// over which its frame turns by a right angle at most. More would prove finite bounds nearer to a fold too, but such
+/// bounds are as large as the inverse of the length there and decide nothing, at up to 64 times the cost. Depends on
+/// nothing else.
+const OFFSET_BOUND_HALVINGS: usize = 6;
 
 /// How often the bounds of the derivatives of an offset surface are tightened from the middle of the region
 /// ([`OffsetSurface::length_bounds`]): 2. A pass takes the second derivatives from the middle by the third ones and
@@ -73,7 +74,7 @@ const OFFSET_BOUND_PASSES: usize = 2;
 /// of the offset over it stand: the unit normal divides by that length, and each of its derivatives once more, so the
 /// bounds are as loose as a power of that ratio. With a factor of 2 between them the quotients keep their order of
 /// magnitude; a larger one bounds nothing useful (at a lower bound near 0 the quotient is as large as its rounding),
-/// and the piece is quartered. The bounds tighten further with the region. Depends on nothing else.
+/// and the piece is halved. The bounds tighten further with the region. Depends on nothing else.
 const OFFSET_LENGTH_SPREAD: f64 = 2.0;
 
 /// The most halvings of a span of the base over which [`OffsetSurface::is_regular_over`] tries to prove the offset
@@ -88,13 +89,13 @@ const OFFSET_REGULARITY_HALVINGS: usize = 12;
 /// the sum of the distances); it has fourth derivatives at every point and bounds of them over the regions of its
 /// spans, and no pole ([`Surface::carries_offset`]). Established by [`OffsetSurface::on`]. The surface
 /// is regular where it is used, which its creator establishes ([`OffsetSurface::is_regular_over`]). Each entry of
-/// `bounds` is the result of [`OffsetSurface::bounds_over_quarters`] over the rectangle of its key.
+/// `bounds` is the result of [`OffsetSurface::bounds_over_halves`] over the rectangle of its key.
 ///
 /// # Cost
 /// The base, distance and a shared map of derivative bounds, behind the `Arc` of [`Surface::Offset`]. Parameter
 /// lines clone the surface in O(1) and share this map. Each distinct
 /// rectangle requested stores a 32-byte key and six bounds (48 bytes), plus map overhead, for the lifetime of the
-/// surface. Intermediate quarters cost stack space only. An evaluation costs one of the base
+/// surface. Intermediate halves cost stack space only. An evaluation costs one of the base
 /// one order higher and O(1) arithmetic: about 15 products of jets, of 4, 36 and 100 multiplications each for the
 /// derivatives up to the first, the second and the third order.
 #[derive(Clone, Debug)]
@@ -114,7 +115,7 @@ impl PartialEq for OffsetSurface {
 
 /// Upper bounds of the lengths of the partial derivatives of the first, second and third order of the offset and of
 /// those of the second and third order of the unit normal n of the base on one rectangle, established by
-/// [`OffsetSurface::bounds_over_quarters`]. Each component is the largest of that component on the accepted quarters.
+/// [`OffsetSurface::bounds_over_halves`]. Each component is the largest of that component on the accepted halves.
 /// Entry i of an order k bounds ∂uⁱ ∂vᵏ⁻ⁱ.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RegionalBounds {
@@ -138,14 +139,21 @@ impl RegionalBounds {
         }
     }
 
-    /// No derivative: every bound 0, the start of [`RegionalBounds::larger`] over pieces.
-    const ZERO: RegionalBounds = RegionalBounds {
-        first: [UpperBound::ZERO; 2],
-        second: [UpperBound::ZERO; 3],
-        third: [UpperBound::ZERO; MAX_DERIVATIVE_ORDER + 1],
-        normal_second: [UpperBound::ZERO; 3],
-        normal_third: [UpperBound::ZERO; MAX_DERIVATIVE_ORDER + 1],
-    };
+    /// Every bound `bound`.
+    fn uniform(bound: UpperBound) -> RegionalBounds {
+        RegionalBounds {
+            first: [bound; 2],
+            second: [bound; 3],
+            third: [bound; MAX_DERIVATIVE_ORDER + 1],
+            normal_second: [bound; 3],
+            normal_third: [bound; MAX_DERIVATIVE_ORDER + 1],
+        }
+    }
+
+    /// Whether the first derivatives have finite bounds, i.e. |S_u × S_v| is bounded away from 0 on every piece.
+    fn is_bounded(&self) -> bool {
+        self.first.into_iter().all(UpperBound::is_finite)
+    }
 
     /// Component by component the larger of the two: the bounds over the union of the pieces of both.
     fn larger(self, other: RegionalBounds) -> RegionalBounds {
@@ -177,6 +185,8 @@ struct PieceBounds {
     least: LowerBound,
     /// |S_u × S_v| of the base from above.
     most: UpperBound,
+    /// What u and v contribute to the change of |S_u × S_v| over the piece, which parts `least` from `most`.
+    variation: Variation,
 }
 
 impl PieceBounds {
@@ -306,17 +316,6 @@ fn normal_derivatives<const N: usize>(base: &SurfaceDerivatives) -> SurfaceDeriv
 /// i, j < N.
 fn partial_of<const N: usize>(vector: &Jet3<Jet<f64, N>, N>, i: usize, j: usize) -> [f64; 3] {
     std::array::from_fn(|c| vector.coordinate(c).derivative(i).derivative(j))
-}
-
-/// The one or two halves of [lo, hi] and how many: one, the range itself, where it is a sliver ([`is_sliver`]), which
-/// is not divided further.
-fn halves(lo: f64, hi: f64) -> ([(f64, f64); 2], usize) {
-    if is_sliver(lo, hi) {
-        ([(lo, hi); 2], 1)
-    } else {
-        let middle = (lo + hi) / 2.0;
-        ([(lo, middle), (middle, hi)], 2)
-    }
 }
 
 impl OffsetSurface {
@@ -459,34 +458,38 @@ impl OffsetSurface {
     /// surface ask for the same rectangles, including the spans of the base. Both orders use the same subdivision.
     ///
     /// # Cost
-    /// A lookup in O(log n) for n rectangles kept, and [`Self::bounds_over_quarters`] on a miss.
+    /// A lookup in O(log n) for n rectangles kept, and [`Self::bounds_over_halves`] on a miss.
     fn regional_bounds(&self, region: Box2) -> Option<RegionalBounds> {
-        self.bounds.get_or_build(region.total_order_key(), || {
-            self.bounds_over_quarters(region, OFFSET_BOUND_QUARTERINGS)
-        })
+        self.bounds
+            .get_or_build(region.total_order_key(), || self.bounds_over_halves(region, 0))
     }
 
-    /// The bounds over `region`, subdivided where the bounds of the length of the normal are loose. Empty if the
-    /// base gives no bounds on a required piece. At most `quarterings` subdivisions on a path.
+    /// The bounds over `region`, which `halvings` halvings left of the region asked, subdivided where the bounds of
+    /// the length of the normal are loose, each piece along the direction that contributes more to its change
+    /// ([`Variation::halves`]), [`OFFSET_BOUND_HALVINGS`] times at most. A wall swept along a curve changes only along
+    /// the curve and is halved only there, however tall it is. Every bound ∞ where a piece stays unbounded; the pieces
+    /// after it are not visited. Empty if the base gives no bounds on a visited piece.
     ///
     /// # Preconditions
     /// `region` is bounded and not empty.
     ///
     /// # Cost
-    /// One call of [`Self::length_bounds`] on each visited rectangle, no allocation for subdivision.
-    fn bounds_over_quarters(&self, region: Box2, quarterings: usize) -> Option<RegionalBounds> {
+    /// One call of [`Self::length_bounds`] on each visited rectangle, at most 2⁷ − 1; no allocation.
+    fn bounds_over_halves(&self, region: Box2, halvings: usize) -> Option<RegionalBounds> {
         let bounds = self.length_bounds(region)?;
-        let (us, in_u) = halves(region.min.x, region.max.x);
-        let (vs, in_v) = halves(region.min.y, region.max.y);
-        if bounds.is_tight() || quarterings == 0 || in_u * in_v == 1 {
+        if bounds.is_tight() || halvings >= OFFSET_BOUND_HALVINGS {
             return Some(RegionalBounds::of(&bounds));
         }
-        let mut largest = RegionalBounds::ZERO;
-        for &(u0, u1) in &us[..in_u] {
-            for &(v0, v1) in &vs[..in_v] {
-                let piece = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
-                largest = largest.larger(self.bounds_over_quarters(piece, quarterings - 1)?);
+        let Some(parts) = bounds.variation.halves(region) else {
+            return Some(RegionalBounds::of(&bounds));
+        };
+        let mut largest = RegionalBounds::uniform(UpperBound::ZERO);
+        for part in parts {
+            let over = self.bounds_over_halves(part, halvings + 1)?;
+            if !over.is_bounded() {
+                return Some(RegionalBounds::uniform(UpperBound::new(f64::INFINITY)));
             }
+            largest = largest.larger(over);
         }
         Some(largest)
     }
@@ -555,7 +558,8 @@ impl OffsetSurface {
             let least = LowerBound::length_over(length).minus(change);
             (least, UpperBound::length_over(length) + change)
         };
-        let (least, most) = sides(cross[1][0] * reach_u + cross[0][1] * reach_v);
+        let mut variation = Variation::new([cross[1][0] * reach_u, cross[0][1] * reach_v]);
+        let (least, most) = sides(variation.total());
         // Of g, of n and of the part of its derivatives along n.
         let mut g: LengthBounds = cross;
         let mut n: LengthBounds = [[UpperBound::ZERO; MAX_DERIVATIVE_ORDER + 1]; MAX_DERIVATIVE_ORDER + 1];
@@ -601,7 +605,8 @@ impl OffsetSurface {
                 g[p][q] = g[p][q].smaller(from_middle(length, &g));
                 n[p][q] = n[p][q].smaller(from_middle(UpperBound::length(Vec3::new(x, y, z)), &n));
             }
-            (least, most) = sides(g[1][0] * reach_u + g[0][1] * reach_v);
+            variation = Variation::new([g[1][0] * reach_u, g[0][1] * reach_v]);
+            (least, most) = sides(variation.total());
             g[0][0] = most;
             for (p, q) in DERIVATIVES_TO_THIRD.into_iter().skip(1) {
                 let kept = (g[p][q], n[p][q]);
@@ -627,6 +632,7 @@ impl OffsetSurface {
             normal: n,
             least,
             most,
+            variation,
         })
     }
 
@@ -820,8 +826,8 @@ impl SurfaceEval for OffsetSurface {
 
     /// Those of the first derivatives ([`OffsetSurface::length_bounds`]): span by span of the base in the region, since
     /// the first derivatives of the offset may jump across the lines between them and are bounded on either side, the
-    /// largest of which bounds them over the region; within a span over its quarters where they are loose
-    /// ([`OFFSET_BOUND_QUARTERINGS`]). Empty where the base has no bounds over a span.
+    /// largest of which bounds them over the region; within a span over its halves where they are loose
+    /// ([`OffsetSurface::bounds_over_halves`]). Empty where the base has no bounds over a span.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
         let mut largest = [UpperBound::ZERO; 2];
         for span in self.base.span_regions(region) {
@@ -832,8 +838,8 @@ impl SurfaceEval for OffsetSurface {
     }
 
     /// The third ones from the lengths of the derivatives of the base up to the fourth order
-    /// ([`OffsetSurface::length_bounds`]); over the quarters of the region where they are loose
-    /// ([`OFFSET_BOUND_QUARTERINGS`]). The fourth ones are ∞: they would take the fifth derivatives of the base. Empty
+    /// ([`OffsetSurface::length_bounds`]); over the halves of the region where they are loose
+    /// ([`OffsetSurface::bounds_over_halves`]). The fourth ones are ∞: they would take the fifth derivatives of the base. Empty
     /// where the base has no bounds over the region.
     ///
     /// # Cost

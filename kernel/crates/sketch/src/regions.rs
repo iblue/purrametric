@@ -12,7 +12,7 @@
 //! 7. **Cycles:** every edge has two sides. From every side not yet visited, in the order of the edges, a cycle is
 //!    traced: at the end node it goes on with the edge that follows the reverse of the arriving one clockwise, the
 //!    one that turns most to the left. An edge without nodes is a cycle of its own with each side.
-//! 8. **Orientation:** the signed area of every cycle in closed form. Positive: the outer contour of a bounded area.
+//! 8. **Orientation:** the signed area of every cycle, in closed form but for curves with weights. Positive: the outer contour of a bounded area.
 //!    Negative: the outer boundary of a connected component of the graph, seen from outside. Within the sketch
 //!    resolution times the diagonal of its box (`area_sense`), the cycle bounds no area: two of its curves lie
 //!    on each other unrecognised, `IntersectionFailed`.
@@ -634,7 +634,7 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
         };
         // A cycle whose area is no wider than the constraint resolution bounds no area: two of its curves lie on each
         // other within the resolution without the intersection having found them lying on each other.
-        let area = lane.signed_area();
+        let area = lane.signed_area()?;
         let positive = match area_sense(area, bounding_box.diagonal()) {
             Comparison::Greater => true,
             Comparison::Less => false,

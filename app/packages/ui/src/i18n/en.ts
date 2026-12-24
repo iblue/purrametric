@@ -211,7 +211,7 @@ export const en = {
   'command.xray': 'X-Ray',
   'command.finishSketch': 'Exit sketch',
   'command.cancelSketch': 'Discard sketch changes',
-  'command.construction': 'Construction geometry',
+  'command.construction': 'Construction',
   'command.convertEntities': 'Convert entities',
   'command.intersectionPoints': 'Intersection points',
   'command.offsetEntities': 'Offset entities',
@@ -301,6 +301,7 @@ export const en = {
   'tip.mirror': 'Mirror bodies in a plane, as bodies of their own or united with their originals.',
   'tip.linearPattern': 'Copy bodies along one or two directions, each copy a body of its own.',
   'tip.circularPattern': 'Copy bodies about an axis, each copy a body of its own.',
+  'search.construction': 'Construction geometry',
   'search.transform': 'Transform (Move and Copy)',
   'tip.transform': 'Move, turn or copy bodies; a copy is a body of its own.',
   'tip.deleteFace':
@@ -405,8 +406,10 @@ export const en = {
     'Add a point to a spline where it is clicked: a fit point, or one control point more. The spline keeps its shape.',
   'tip.tool.extend': 'Extend a line or an arc at one end up to another curve.',
   'tip.tool.fillet': 'Round a corner between lines or arcs with a tangent arc.',
+  'tip.tool.chamfer': 'Cut a corner between two lines straight. The distances stay as dimensions.',
   'tip.tool.bridge':
     'Join the ends of two curves by a spline that continues both with a chosen continuity and tension.',
+  'tip.tool.mirror': 'Mirror the selected entities at a line. The images follow their originals.',
   'tip.constraint.horizontal': 'Make lines horizontal, or points level.',
   'tip.constraint.vertical': 'Make lines vertical, or points one above the other.',
   'tip.constraint.depth': 'Make lines run along z, or points one behind the other along z (3D sketch).',
@@ -454,7 +457,9 @@ export const en = {
   'tool.insertSplinePoint': 'Insert spline point',
   'tool.extend': 'Extend',
   'tool.fillet': 'Sketch Fillet',
+  'tool.chamfer': 'Sketch Chamfer',
   'tool.bridge': 'Bridge',
+  'tool.mirror': 'Mirror entities',
 
   'constraint.horizontal': 'Horizontal',
   'constraint.vertical': 'Vertical',
@@ -465,6 +470,7 @@ export const en = {
   'constraint.curvatureContinuous': 'Curvature continuous (G2)',
   'constraint.g3': 'Continuous in the change of curvature (G3)',
   'constraint.equalLength': 'Equal length',
+  'constraint.equalDistance': 'Equal distance',
   'constraint.equalRadius': 'Equal radius',
   'constraint.pointOnCurve': 'Point on curve',
   'constraint.pierce': 'Pierce',
@@ -584,7 +590,7 @@ export const en = {
   'strain.largest.angle': '{value}°',
   'command.angleRaster': 'Angle raster',
   'tip.grid': 'Show a grid in the sketch and snap free positions to it.',
-  'tip.angleRaster': 'Snap lines to steps of 15° from their start. Makes no relation.',
+  'tip.angleRaster': 'Snap lines to steps of 15° from their start. Makes no constraint.',
   'command.sketchComb': 'Curvature comb',
   'tip.sketchComb': 'Show the curvature along the splines of the sketch as a comb, as they change.',
   'command.showHandles': 'Show handles',
@@ -608,6 +614,10 @@ export const en = {
   'sketch.bridgeFlip2': 'Leave the curve at end 2 away from end 1',
   'sketch.bridgeContinuity2': 'Continuity at end 2',
   'sketch.bridgeTension2': 'Tension at end 2',
+  'sketch.mirrorPicks.sources': 'Click the entities to mirror; a second click takes one out.',
+  'sketch.mirrorPicks.line': 'Click the line to mirror at.',
+  'sketch.mirrorPick.line': 'Pick the mirror line',
+  'sketch.mirrorPick.sources': 'Change the entities',
   'sketch.textString': 'Text',
   'sketch.textFont': 'Font',
   'sketch.textHeight': 'Height',
@@ -615,7 +625,7 @@ export const en = {
   'sketch.loadFont': 'Load font…',
   'sketch.gridSnap': 'Snap to the grid',
   'sketch.angleRaster': 'Snap to steps of 15°',
-  'sketch.snapHint': 'Hold Ctrl to place freely: no snapping, no relations.',
+  'sketch.snapHint': 'Hold Ctrl to place freely: no snapping, no constraints.',
   'sketch.snapSection': 'Snapping',
   'sketch.status': 'Status',
   'sketch.status.under': 'Under defined',
@@ -632,6 +642,7 @@ export const en = {
   'sketch.editOffset': 'Change the distance',
   'sketch.constraints': 'Constraints of the selection',
   'sketch.constraintNamed': '{kind} {name}',
+  'sketch.newConstraint': 'the new constraint',
   'sketch.removeConstraint': 'Delete constraint',
 
   'toolBody.regionsSection': 'Profile',
@@ -1434,11 +1445,16 @@ export const en = {
   'hint.tool.insertSplinePoint': 'Click a spline where to add a point.',
   'hint.tool.fillet':
     'Click a corner where two lines or arcs meet. The original corner stays as a point on both curves.',
+  'hint.tool.chamfer':
+    'Click a corner where two lines meet. The first distance lies on the line nearer to the pointer. The original corner stays as a point on both lines.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
   'hint.tool.bridge':
-    'Click a curve near the end to bridge from, then a curve near the end to bridge to. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
+    'Click where the bridge leaves a curve, at its end or along it, then where it meets another curve. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
+  'hint.tool.mirror':
+    'Select entities, press Enter, then click a line of the sketch or of the model. Images and originals follow each other.',
 
   'status.coordinates': 'X {x}   Y {y}',
+  'status.coordinatesInSpace': 'X {x}   Y {y}   Z {z}',
   'busy.working': 'Working… {seconds} s',
   'busy.locating': 'The earlier kernel reads the file… {seconds} s',
 
@@ -2256,7 +2272,8 @@ export const en = {
   'error.Operation.Boolean.NotManifold':
     'The result would not be a manifold: an edge with more than two faces, or a wall of no thickness at a point.',
   'error.Operation.Boolean.SheetOperands': '{o0} is a sheet, which this combination cannot take.',
-  'error.Operation.Boolean.NotDividing': 'The sheet {o0} does not divide the body: its rim lies inside it.',
+  'error.Operation.Boolean.NotDividing':
+    'The sheet {o0} does not divide the body: its rim lies inside it, or it only lies on its faces.',
   'error.Operation.Boolean.Unresolved': 'The cuts do not decide what remains of {o0}: the bodies touch too closely.',
   'error.Operation.Boolean.SeamedRing': 'The closed edge {o0} has a seam in its curve, across which it cannot be cut.',
   'error.Operation.Boolean.Touching': '{o0} and {o1} touch without a common edge.',
@@ -2419,7 +2436,8 @@ export const en = {
     'The axis of a hole touches {o0}; their intersection is not supported yet.',
   'error.Operation.LineCrossings.IntersectionFailed.Unsupported':
     'The axis of a hole cannot be intersected with {o0} yet.',
-  'error.Sketch.Overconstrained': 'The sketch is over constrained: {objects} contradict each other.',
+  'error.Sketch.Overconstrained.one': 'The sketch is over constrained: {o0} contradicts what already holds.',
+  'error.Sketch.Overconstrained.other': 'The sketch is over constrained: {objects} contradict each other.',
   'error.Sketch.ArcDiameterTooSmall':
     'The fixed endpoints of {o0} are farther apart than its diameter. Increase the radius or release an endpoint.',
   'error.Sketch.NotConverged': 'The sketch could not be solved.',
@@ -2486,6 +2504,10 @@ export const en = {
   'error.Sketch.LeavesFaces': '{o0} leaves the faces of its sketch. Keep it on the faces.',
   'error.Sketch.Held':
     '{o0} keeps the geometry it was copied with and follows nothing; remove it to take geometry from the model anew.',
+  'error.Sketch.NoImage':
+    '{o0} has no mirror image: a text would run backwards, and a fixed curve is not defined by points of the sketch. Take it out of the selection.',
+  'error.Sketch.SourceOutside':
+    '{o0} does not belong to the sketch. Take it into the sketch with Convert entities first, then mirror it.',
   'error.Sketch.NotOnFaces': '{o0} does not lie on the faces of the sketch. Convert only what lies on them.',
   'error.Sketch.OverlapsItself':
     '{o0} lies over itself on the faces: it runs around them and on along its own start. Make it shorter than once around.',
@@ -2493,7 +2515,7 @@ export const en = {
     '{o0} has no other turn: only a sketch on faces that go around repeats. Use it on the turn where it is.',
   'error.Sketch.NotCubic':
     'Only a cubic spline by control points becomes a spline through points without changing its shape. {o0} is not cubic.',
-  'error.Sketch.SpatialOnly': '{o0} applies only in a spatial sketch.',
+  'error.Sketch.SpatialOnly': '{o0} exists only in a 3D sketch.',
   'error.Sketch.InvalidSpline': 'The spline is invalid.',
   'error.Internal.InvalidId': 'Internal error of the kernel (invalid ID). The part is unchanged.',
   'error.Internal.LocalInvariant': 'Internal error of the kernel (broken topology). The part is unchanged.',
@@ -3605,9 +3627,7 @@ export const en = {
   'tip.editInContext': 'Edit the part of the selected component in the context of the assembly.',
   'command.exitInContext': 'Exit Part',
   'tip.exitInContext': 'End the edit of the part and return to the assembly.',
-  'command.componentLinearPattern': 'Linear Component Pattern',
   'tip.componentLinearPattern': 'Copy components along one or two directions.',
-  'command.componentCircularPattern': 'Circular Component Pattern',
   'tip.componentCircularPattern': 'Copy components around an axis.',
   'command.mirrorComponents': 'Mirror Components',
   'tip.mirrorComponents': 'Place the mirror images of components across a plane.',

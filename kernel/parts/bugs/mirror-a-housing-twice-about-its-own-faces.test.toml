@@ -1,0 +1,12 @@
+description = "The Edges of a mirrored body stand on Faces of the body and pass through them within the tolerances of their ends. Each has one place there, no stretch along the Face."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 10
+faces = 144
+edges = 360
+vertices = 240
+genus = 0
+volume = 323031.70634780155
+area = 217148.8055982883
+centroid = [0.000000000000000012649095432693697, -0.0000000000000290791204819962, 38.29999999999999]

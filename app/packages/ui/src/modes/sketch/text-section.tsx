@@ -2,11 +2,14 @@
 import type { NameId } from '@purrametric/protocol';
 import { type App, named, type Op } from '@purrametric/store';
 import { useEffect, useRef, useState } from 'react';
+import type { StoreApi } from 'zustand/vanilla';
 
 import { fontOfFile } from '../../browser-fonts';
 import { useCommandContext } from '../../components/use-commands';
 import { useTranslate, useUi, useUiContext } from '../../context';
 import { ChoiceField, MeasureField, TextField } from '../../features/fields';
+import type { UiState } from '../../ui-store';
+import { editInTurn } from './edit-in-turn';
 import type { TextView } from './sketch-model';
 
 /** The fonts to choose from, and a button that loads another one, which is chosen then. */
@@ -80,14 +83,14 @@ interface Typing {
 }
 
 /** Applies what was typed into a text as one step of the history; a string typed back to what it was ends the preview. */
-function applyTyped(app: App, name: NameId, taken: Typing | null): void {
+function applyTyped(app: App, ui: StoreApi<UiState>, name: NameId, taken: Typing | null): void {
   if (taken === null) {
     return;
   }
   if (taken.typed === taken.before) {
     void app.actions.endSketchPreview();
   } else {
-    void app.actions.editSketch([textOp(name, taken.typed, taken.font)]);
+    editInTurn(app, ui, [textOp(name, taken.typed, taken.font)]);
   }
 }
 
@@ -127,7 +130,7 @@ export function SelectedTextFields({ text }: { readonly text: TextView }) {
     ui.setState({ editedText: null });
   };
   const finish = () => {
-    applyTyped(app, text.name, take());
+    applyTyped(app, ui, text.name, take());
     ui.setState({ editedText: null });
   };
 
@@ -137,10 +140,10 @@ export function SelectedTextFields({ text }: { readonly text: TextView }) {
       const taken = pending.current;
       pending.current = null;
       if (app.store.getState().sketch !== null) {
-        applyTyped(app, text.name, taken);
+        applyTyped(app, ui, text.name, taken);
       }
     },
-    [app, text.name],
+    [app, ui, text.name],
   );
 
   return (
@@ -156,7 +159,7 @@ export function SelectedTextFields({ text }: { readonly text: TextView }) {
       />
       <FontField
         value={font}
-        change={(chosen) => void app.actions.editSketch([textOp(text.name, take()?.typed ?? string, chosen)])}
+        change={(chosen) => editInTurn(app, ui, [textOp(text.name, take()?.typed ?? string, chosen)])}
       />
     </>
   );
