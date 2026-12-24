@@ -748,8 +748,8 @@ mod tests {
 
     #[test]
     fn a_conic_and_its_image_cross_on_the_axis_where_it_runs_nearly_at_a_right_angle_to_that() {
-        // The conic runs over the axis at 0.55° to the right angle, so that it crosses its image twice more close by. Of
-        // these three crossings two lie between two start values of either curve, not the same two.
+        // The conic runs over the axis at 0.55° to the right angle, so that it crosses its image twice more close by.
+        // Of these three crossings two lie between two start values of either curve, not the same two.
         const RHO: f64 = 0.484_429_474_880_966_55;
         let axis = -1.257_612_017_187_323_6;
         let points = [
