@@ -2083,6 +2083,45 @@ fn on_faces_that_go_around_an_instance_has_its_copies_and_its_dimension_on_the_f
 }
 
 #[test]
+fn two_lines_from_the_centre_of_an_instance_stay_as_they_were_drawn_when_it_goes() {
+    // At a right angle, and folded back on one another: held where they meet, in a point that becomes one of the user.
+    for (to, is_across) in [([30.0, 12.0], true), ([45.0, 0.0], false)] {
+        let mut s = empty();
+        let center = point(&mut s, 0.0, 0.0);
+        let seed = circle(&mut s, center, 3.0);
+        // The centre of the second one is the end of the step, that of the third one is an image.
+        let (mut s, _) = repeated(&s, &[seed], row(15.0, 3));
+        let hole = instance(&s, seed, (3, 1)).expect("the instance");
+        let from = s.entity(hole).geometry.points()[0];
+        let ends = [[50.0, 0.0], to].map(|[x, y]| point(&mut s, x, y));
+        let lines = ends.map(|end| line(&mut s, from, end));
+        let [line_a, line_b] = lines.map(|l| named(&s.entity(l).name));
+        let held = match is_across {
+            true => G::Perpendicular { line_a, line_b },
+            false => G::Collinear { line_a, line_b },
+        };
+        let drawn = edited(&s, condition(held));
+        let places = ends.map(|end| at(&drawn, end));
+        let left = edited(
+            &drawn,
+            SketchEdit::RemoveEntity {
+                entity: named(&drawn.entity(hole).name),
+            },
+        );
+        assert_eq!(left.constraints().count(), drawn.constraints().count());
+        for (line, place) in lines.into_iter().zip(places) {
+            let geometry = &left.entity(line).geometry;
+            let EntityGeometry::Line(l) = geometry else {
+                panic!("a line");
+            };
+            assert!(l.start != from, "the point is one of the user now");
+            assert!(at(&left, l.start).coincides(at(&drawn, from), SOLVED), "{geometry:?}");
+            assert!(at(&left, l.end).coincides(place, SOLVED), "{geometry:?}");
+        }
+    }
+}
+
+#[test]
 fn a_spatial_sketch_has_no_pattern() {
     let s = Sketch::new_spatial(sketch_name(), ground());
     let (s, a) = s.add_point(Vec3::new(1.0, 2.0, 3.0)).expect("a point");
