@@ -944,6 +944,7 @@ A cut-off end is told by the sharp Edge between the two Faces: at a concave one 
 | the distance reaches a center of curvature of the surface: a cylinder of radius 20 by 25 inward, the focal distance of a free-form surface | `SurfaceEnds` with the face |
 | a face or edge would keep no extent or would reverse: the middle of three walls, 20 wide, shortened by 12 from both sides | `Collapses` with the edge |
 | the new edges of a vertex do not meet in one point: an edge or face would have to arise there | `VertexSplits` with the vertex |
+| at the rim of the Faces the offsets of two that cut into each other end apart, beside a side that leans out of the plane across their Edge, or a wall meets the mitre beside it again ([edge-ends.md](edge-ends.md#limits)) | `OverlapsAtRim` with the vertex. The skin exists there; its end is not built yet |
 | the offsets of two faces that cut into each other end apart at the boundary, beside a side that leans out of the plane across their edge | `OverlapsAtRim` with the vertex ([edge-ends.md](edge-ends.md#limits)) |
 | two offset surfaces of a sharp edge do not intersect near the edge, or their intersection curve cannot be determined | `EdgeLost` with the edge |
 

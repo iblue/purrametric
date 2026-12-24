@@ -49,16 +49,17 @@ With more than two Faces at V each Edge between two of them has its own row. A F
 
 Each offset lies above its own Face only. Beside E both are cut in the new Edge, which ends where the first of the two offsets ends. The other one goes on from there, up to the side over the boundary Edge of the Face that has ended.
 
-A Face **stops** in the plane across E where its boundary Edge is flat and the image of that ends at the tip before its own end. It **goes on** beyond the plane where the line in the plane from its image of V to the tip lies above it.
+A Face **stops** in the plane across E where its boundary Edge is flat and the image of that ends at the tip before its own end. It **goes on** beyond the plane where the line in the plane from its image of V to the tip lies above it. It **hands on** to the Face X across its other Edge at V where the two have one normal at V, that line runs along the image of their Edge, and X goes on beyond the plane.
 
 | T and W | Their ends |
 |---|---|
 | both stop | both offsets and the new Edge end at the tip; the two sides lie in the plane and meet in the line from V to the tip |
 | W stops, T goes on | the new Edge and the offset of W end at the tip; the offset of T has a new Edge in the plane from the tip to P_T and goes on beyond it. The side over the boundary Edge of W ends at that new Edge. The usual case: the top of a plate and one of its sides beside a rounded corner |
+| W stops, T hands on to X | the new Edge, the offset of W, that of T and the image of the Edge between T and X end at the tip; the offset of X has the new Edge in the plane from the tip to its image of V and goes on beyond it. The usual case: a side that goes on in a round tangent to it, the Edge between the two at a right angle to E |
 | both go on, and the images of both boundary Edges meet the new Edge in one point | that point. Checked by places: every piece of an image between that point and its own end lies above the other Face, and in the side over the other boundary Edge where the image runs on |
 | anything else | not covered: `OverlapsAtRim` with V |
 
-In the last row one Face ends beside a side that leans out of the plane across E, and the boundary there is the section of the offset of the other with that side: a Curve between Faces that are no neighbours in the sheet. Where both boundary Edges run back into the sheet, each wall stands out beyond the rim of the other in a wedge of its own. Such sections come with the arrangement of all offsets and sides (below, "Limits").
+The last row holds two cases. The Edge between T and X leaves V before the plane: the new Edge crosses its image and goes on between W and X. Or one Face ends beside a side that leans out of the plane across E, and the boundary there is the section of the offset of the other with that side: a Curve between Faces that are no neighbours in the sheet. Where both boundary Edges run back into the sheet, each wall stands out beyond the rim of the other in a wedge of its own. Such sections come with the arrangement of all offsets and sides (below, "Limits").
 
 ### The wall between the offsets
 
