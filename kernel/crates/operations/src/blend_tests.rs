@@ -5336,6 +5336,115 @@ pub(crate) fn chamfer(
     blend_sections(world, body, &[(edges, section)], BlendOptions::default())
 }
 
+/// What two chamfers take away at the top of a prism where its outline has an inner corner of the opening `opens`, or
+/// give at the foot of a boss at an outer one, each along a wall of the length `along` up to a face across it: `on_top`
+/// and `on_wall` are the lengths of each. At the depth t a chamfer has moved its wall by d = on_top · (1 − t / on_wall)
+/// inwards, and between the two moved lines and the corner lies the area (d₁ d₂ + (d₁² + d₂²) cos(opens) / 2) /
+/// sin(opens) besides the strips along the walls. Below the shallower chamfer the deeper one ends at the plane of the
+/// other wall.
+fn between_two_chamfers(opens: f64, along: f64, chamfers: [(f64, f64); 2]) -> f64 {
+    let [(a1, b1), (a2, b2)] = chamfers;
+    let common = b1.min(b2);
+    let mixed = common * (1.0 - common * ((1.0 / b1 + 1.0 / b2) / 2.0 - common / (3.0 * b1 * b2)));
+    let squares = (a1 * a1 * b1 + a2 * a2 * b2) / 3.0;
+    along * (a1 * b1 + a2 * b2) / 2.0 + (a1 * a2 * mixed + squares * cos(opens) / 2.0) / sin(opens)
+}
+
+#[test]
+fn chamfers_of_any_two_lengths_meet_at_a_corner_of_every_opening_in_the_material_and_in_the_air() {
+    // At an inner corner of the outline of a prism the third edge is concave, and two chamfers of its top that differ
+    // in their lengths on the top and on the walls meet in a mitre that passes the third edge inside the material: from
+    // an opening of about 120° on it runs past the end of both contact curves of one of them there. The foot of a boss
+    // with an outer corner of that angle is the same with material and air exchanged.
+    const ALONG: f64 = 8.0;
+    let (long, short) = (1.0, 0.7);
+    for degrees in (60..=170).step_by(10) {
+        let opens = f64::from(degrees).to_radians();
+        let (sin, cos) = sin_cos(opens);
+        // The second wall runs from the origin at this angle from the first, which runs along +y; `out` points from it
+        // into the opening. The next sides stand square to both, so that they end the chamfers in their planes; of the
+        // boss they meet each other up to a right angle.
+        let (end, out) = ((ALONG * sin, ALONG * cos), (-cos, sin));
+        let far = (end.0 - ALONG * out.0, end.1 - ALONG * out.1);
+        let around = [
+            (0.0, 0.0),
+            (0.0, ALONG),
+            (-3.0 * ALONG, ALONG),
+            (-3.0 * ALONG, far.1.min(-ALONG)),
+            far,
+            end,
+        ];
+        let side = ALONG * (sin / (1.0 + cos)).min(1.0);
+        let mut within = vec![(0.0, 0.0), end, (end.0 + side * out.0, end.1 + side * out.1)];
+        if degrees > 90 {
+            within.push((side, ALONG));
+        }
+        within.push((0.0, ALONG));
+        for outer in [false, true] {
+            let blended = |sections: [BlendSection; 2]| {
+                let mut world = World::new();
+                let body = if outer {
+                    let plate = block(&mut world, 1, Vec3::new(-40.0, -40.0, -5.0), Vec3::new(40.0, 40.0, 0.0));
+                    let boss = prism_at(&mut world, 2, &within, 0.0, 10.0);
+                    world.boolean(plate, &[boss], BoolOp::Unite).expect("a boss on a plate");
+                    plate
+                } else {
+                    prism_at(&mut world, 1, &around, -10.0, 10.0)
+                };
+                name_all(&mut world);
+                let volume = |world: &World| {
+                    let measured = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
+                    measured.volume
+                };
+                let before = volume(&world);
+                let ends = [Vec3::new(0.0, ALONG, 0.0), Vec3::new(end.0, end.1, 0.0)];
+                let edges = ends.map(|end| edge_between(&world, body, Vec3::ZERO, end));
+                let chains: Vec<_> = edges
+                    .into_iter()
+                    .zip(sections.clone())
+                    .map(|(edge, section)| (vec![edge], Arc::new(section)))
+                    .collect();
+                blend_sections(&mut world, body, &chains, BlendOptions::default())
+                    .unwrap_or_else(|failure| panic!("{degrees}°, outer {outer}, {sections:?}: {failure:?}"));
+                name_all(&mut world);
+                assert_eq!(
+                    world.deep_check(Some(body)),
+                    vec![],
+                    "{degrees}°, outer {outer}: {sections:?}"
+                );
+                (volume(&world) - before) * if outer { 1.0 } else { -1.0 }
+            };
+            let expected = |chamfers| between_two_chamfers(opens, ALONG, chamfers);
+            let close = |got: f64, want: f64| {
+                assert!(
+                    (got - want).abs() < 1e-6,
+                    "{degrees}°, outer {outer}: {got} against {want}"
+                );
+            };
+            // Of the four ways to lay the lengths on the sides of both edges, two give both walls the same length.
+            let ways = [[long, short], [short, long]];
+            let mut got: Vec<f64> = ways
+                .iter()
+                .flat_map(|&first| ways.iter().map(move |&second| [first, second]))
+                .map(|lengths| blended(lengths.map(|both| BlendSection::EdgeChord(EdgeChord::Lengths(both)))))
+                .collect();
+            let (top, wall) = ((long, short), (short, long));
+            let mut want = [[top, top], [wall, wall], [top, wall], [wall, top]].map(expected);
+            got.sort_by(f64::total_cmp);
+            want.sort_by(f64::total_cmp);
+            got.into_iter().zip(want).for_each(|(got, want)| close(got, want));
+            // Equal chamfers, of one width and of two.
+            let equal = |width: f64| BlendSection::Chamfer(Law::Constant(width), Law::Constant(width));
+            for (first, second) in [(long, long), (long, short), (short, long)] {
+                close(
+                    blended([equal(first), equal(second)]),
+                    expected([(first, first), (second, second)]),
+                );
+            }
+        }
+    }
+}
+
 /// The block 40 × 40 × 20 with a through hole of radius 5 about the vertical axis through (20, 20), whose rim at the
 /// top is chamfered by `width` × `width`: the body and the chamfer, a band between the ring on the top and the ring on
 /// the wall of the hole.

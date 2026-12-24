@@ -72,6 +72,26 @@ The simultaneous construction has priority. Where both supporting Faces turn at 
 
 The retry uses the same two rounds and Edge lineage as a corner of mixed convexity. It makes at most two further attempts, each with a fresh World and two rounds. Successful simultaneous joints incur no search for alternative orders.
 
+## A mitre beyond the contact lines
+
+Two chamfers that take different lengths of the two walls at an inner corner of an outline (the Edge between the walls is concave) meet in a line that leads from the meeting point of their contact lines on the shared Face down through the material: the shallower one ends at its contact line on its wall, the deeper one goes on below it up to the plane of the other wall. That line can leave the bands between the contact lines of both. For 1 on the shared Face and 0.7 on the wall against 0.7 and 1 it does so where the walls open by about 120° or more; the same happens with material and air exchanged, at an outer corner of a boss, along whose foot both chamfers run.
+
+A cut of the Surfaces of two blends beyond the contact Curves of one of them is no part of the result as a rule: there a blend is only its own continuation. It is a mitre where both blends take material away on both sides of it, or both fill:
+
+| The two Edges | The middle of the cut lies | The cut |
+|---|---|---|
+| share a Vertex, both convex | in the material of the Body as it was | a mitre: both take away there, and what they leave is bounded by the Surfaces of both |
+| share a Vertex, both concave | in the air | a mitre: both fill there |
+| share a Vertex | on the other side of the boundary of the Body, or on it | none: nothing is taken away or filled |
+| share a Vertex, one convex and one concave | anywhere | none: the two convexities are cut in two rounds |
+| have no Vertex in common | anywhere | none: the continuation of a blend beyond its mitre meets a third blend |
+
+The two Surfaces cut each other in one Curve, which the points where it crosses the Body divide into several cuts. One of them in the first or second row makes the whole Curve the mitre: its other cuts, along the boundary of the Body and past it, split both blends where nothing of either stays. Without them the split would end inside a blend. At the corner of a bore the mitre of two rounds begins tangentially to the Edge between the two walls and runs within the tolerance of it at first (over 1.7·10⁻³ at r = 10), and it goes on beyond the far side of a thin wall.
+
+The rule holds for rounds as well. A wall thinner than the radius of the round of its rim has no contact line on its far side, and the mitres of the rounds cross it; the rounds of two Edges opposite each other at a Vertex of four, which roll on two bands of a chamfer, meet over the mitre of that chamfer.
+
+Tests (`blend_tests.rs`): two chamfers of 1 by 0.7 with every order of their lengths, and equal chamfers, at inner and outer corners of 60° to 170°, against the volume in closed form.
+
 ## What the reference and the earlier application build
 
 - **CADFS** builds the triangle: in the part `00857889` of the library ([library-goal.md](library-goal.md)), a block chamfered on every edge, each of its eight corners is a triangle in the plane through the points at the chamfer distance on each two faces of the corner.
