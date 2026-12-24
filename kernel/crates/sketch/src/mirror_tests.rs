@@ -531,6 +531,47 @@ fn a_trimmed_image_keeps_following_its_source() {
 }
 
 #[test]
+fn an_image_goes_along_when_the_end_of_its_source_is_extended_and_the_axis_stays() {
+    let mut s = empty();
+    // An axis at x = 0 that nothing holds, a line and an arc with their images.
+    let ends = [point(&mut s, 0.0, -30.0), point(&mut s, 0.0, 30.0)];
+    let mirrored_at = line(&mut s, ends[0], ends[1]);
+    let [a, b, c, start, mid, end] = [
+        (5.0, 0.0),
+        (15.0, 4.0),
+        (10.0, 20.0),
+        (18.0, 20.0),
+        (10.0 + 4.0 * sqrt(2.0), 20.0 + 4.0 * sqrt(2.0)),
+        (10.0, 28.0),
+    ]
+    .map(|(x, y)| point(&mut s, x, y));
+    let source = line(&mut s, a, b);
+    let round = arc(&mut s, c, start, mid, end);
+    let ends = [point(&mut s, 26.0, -10.0), point(&mut s, 12.0, 14.0)];
+    let target = line(&mut s, ends[0], ends[1]);
+    let (_, both, names) = mirrored(&s, &[source, round], mirrored_at);
+    let images = entities(&both, &names);
+    // The start of the arc runs clockwise into the target, or the end of the line runs on into it.
+    for (entity, image, moved) in [(source, images[0], b), (round, images[1], start)] {
+        let extended = both
+            .extend(
+                &both.entity(entity).name,
+                &both.point(moved).name,
+                &both.entity(target).name,
+            )
+            .expect("extends");
+        let far = both.point(moved).position.dist(extended.point(moved).position);
+        assert!(far > 1.0, "the end moves: {far}");
+        assert_mirrored(&extended, entity, image, 1e-6);
+        let went = [entity, image].map(|e| both.entity(e).geometry.points()).concat();
+        for (id, p) in both.points().filter(|(id, _)| !went.contains(id)) {
+            let now = extended.point(id).position;
+            assert!(p.position.dist(now) < 1e-6, "{:?} went to {now:?}", p.name);
+        }
+    }
+}
+
+#[test]
 fn a_deleted_image_leaves_nothing_behind() {
     let mut s = empty();
     let line = upright(&mut s);

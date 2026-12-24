@@ -251,7 +251,8 @@ impl Sketch {
     /// Extends a line or an arc at `end` to its nearest intersection with `target` beyond that end and keeps the end
     /// there with `PointOnCurve` if the target takes it ([`Sketch::hold_on`]). An arc keeps its centre and grows around
     /// it, short of closing on its other end; its mid point moves to the middle. Other entities that share the end
-    /// point move with it. Returns the name of the new constraint, if there is one.
+    /// point move with it, and so do the images of the end about lines ([`Sketch::carry_images`]). Returns the name of
+    /// the new constraint, if there is one.
     ///
     /// # Preconditions
     /// The end is not held ([`Sketch::refuse_held`]).
@@ -363,6 +364,7 @@ impl Sketch {
             let (from, to) = if at_end { (curve.t0, t) } else { (t, curve.t1) };
             self.set_position(a.mid, curve.curve.eval((from + to) / 2.0));
         }
+        self.carry_images(end);
         Ok(self.hold_on(end, target).into_iter().collect())
     }
 

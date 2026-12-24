@@ -6,9 +6,9 @@
 //! corner, and the segment runs through it. A solve takes the closest solution, and where the corner or the far end of
 //! a segment goes past the other, the closest one may be such.
 //!
-//! So a solution is compared with the sketch before the change. Where a segment left its side, the sketch is solved once
-//! more from a start in which the corner is cut anew where the solution has it, by as much as the solution cuts off:
-//! towards the far ends where the change found them or, if that does not help, where the solution has them.
+//! So a solution is compared with the sketch before the change. Where a segment left its side, the sketch is solved
+//! once more from a start in which the corner is cut anew where the solution has it, by as much as the solution cuts
+//! off: towards the far ends where the change found them or, if that does not help, where the solution has them.
 
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
