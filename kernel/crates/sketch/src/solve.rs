@@ -13,6 +13,7 @@
 //! of constraints. A solve with integrated lengths aims at [`SKETCH_METRIC_TARGET`], also within that resolution.
 
 use std::cmp::Ordering;
+use std::f64::consts::TAU;
 
 use pm_naming::Name;
 use pm_numerics::{
@@ -22,13 +23,15 @@ use pm_numerics::{
 use pm_trace::{Module, Span, Trace};
 
 use crate::analysis::{conflicts, worst};
+use crate::constraint::{Constraint, ValueConstraint};
 use crate::cut_corner::CutCorner;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::followed;
 use crate::id::{EntityId, SketchPointId};
+use crate::quantity::turn_through;
 use crate::runs_on::{Among, Hinge, Turning};
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 use crate::system::System;
 
 /// A solved sketch with its system and the Jacobian at the solution, for the analysis.
@@ -211,12 +214,43 @@ impl Again {
 
 /// Solves `sketch` from its stored state as [`solve`] says, without a second start for what was turned over.
 ///
+/// The opening angle of an arc in the plane is measured in the sense in which the arc runs as signs are taken
+/// ([`System::new`]). Where the solution has it run the other way, as the middle came to lie on the other part of the
+/// circle, the angle is that of the rest of the circle ([`Sketch::opening_not_held`]). Then the sketch is solved with
+/// the signs of that solution: from the stored state and, if the angle does not hold there either, from the solution.
+///
+/// # Errors
+/// Those of [`solve`]; [`SketchError::NotConverged`] with the opening angle of an arc that holds in none of these.
+///
+/// # Cost
+/// That of [`solve`], without its second start; where an opening angle is that of the rest of the circle up to twice
+/// more.
+fn solve_from(
+    sketch: &Sketch,
+    before: &Sketch,
+    drag: &[DragPull],
+    diagnosis: Diagnosis,
+) -> Result<Solved, SketchError> {
+    let first = solve_with_signs(sketch, before, drag, diagnosis)?;
+    let Some(opening) = first.sketch.opening_not_held() else {
+        return Ok(first);
+    };
+    let holding = [sketch, &first.sketch].into_iter().find_map(|start| {
+        let second = solve_with_signs(start, &first.sketch, drag, Diagnosis::Worst).ok()?;
+        second.sketch.opening_not_held().is_none().then_some(second)
+    });
+    holding.ok_or_else(|| SketchError::NotConverged(Some(opening.clone())))
+}
+
+/// Solves `sketch` from its stored state with the signs of `before`, whether or not the opening angles hold on the arcs
+/// as they come to lie ([`solve_from`]).
+///
 /// # Errors
 /// Those of [`solve`].
 ///
 /// # Cost
 /// That of [`solve`], without its second start.
-fn solve_from(
+fn solve_with_signs(
     sketch: &Sketch,
     before: &Sketch,
     drag: &[DragPull],
@@ -403,6 +437,33 @@ fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
 }
 
 impl Sketch {
+    /// The first opening angle of an arc in the plane that is the one of the rest of the circle: the arc through its
+    /// middle opens by a full turn less the value of the dimension.
+    ///
+    /// # Cost
+    /// O(constraints).
+    fn opening_not_held(&self) -> Option<&Name> {
+        if self.space() == SketchSpace::Spatial {
+            return None;
+        }
+        self.constraints().find_map(|(_, held)| {
+            let Constraint::Value(ValueConstraint::ArcAngle { arc, value }) = held.constraint else {
+                return None;
+            };
+            let arc = self.entity(arc).geometry.arc();
+            let at = |point: SketchPointId| self.point(point).position.xy();
+            let [start, middle, end] = [arc.start, arc.mid, arc.end].map(|point| at(point) - at(arc.center));
+            let opening = turn_through(start, middle, end);
+            let is_the_rest = compare_exact(
+                (opening - value).abs(),
+                (opening - (TAU - value)).abs(),
+                "which of the two arcs with these ends the solved one is: they differ by far more than the solve \
+                 leaves open but at half a turn, where the dimension holds on both",
+            ) == Ordering::Greater;
+            is_the_rest.then_some(&held.name)
+        })
+    }
+
     /// This sketch with what `drag` pulls at its target, and nothing else moved.
     fn pulled(&self, drag: &[DragPull]) -> Sketch {
         let mut pulled = self.clone();

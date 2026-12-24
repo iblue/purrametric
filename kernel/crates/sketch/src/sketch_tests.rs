@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 use pm_expression::{Expression, Quantity, Value};
 use pm_geometry::CurveEval;
 use pm_naming::Name;
-use pm_numerics::{Vec3, Vector};
+use pm_numerics::{Vec3, Vector, cos, sin};
 
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
@@ -17,7 +17,7 @@ use crate::solve::DragPull;
 use crate::system::System;
 use crate::test_support::{
     SOLVED, arc, build, circle, circle_edits, condition, constrain, created, dimension, dimensioned_rectangle, empty,
-    entity, entity_id, ground, halved_rectangle, line, line_edits, named, point, position, rectangle, sketch_name,
+    entity, entity_id, fix, ground, halved_rectangle, line, line_edits, named, point, position, rectangle, sketch_name,
 };
 
 #[test]
@@ -1537,4 +1537,83 @@ fn a_curve_does_not_run_through_its_own_centre() {
     let refused = Some(SketchError::Degenerate(s.entity(ring).name.clone()));
     assert_eq!(s.merge_points(&name(c), &name(rim)).err(), refused);
     assert_eq!(s.merge_points(&name(rim), &name(c)).err(), refused);
+}
+
+/// An arc of radius 10 about a point in the origin that opens by `degrees` from the x axis on, held to it.
+fn opened_arc(degrees: f64) -> (Sketch, EntityId, Name) {
+    let mut s = empty();
+    let at = |s: &mut Sketch, angle: f64| point(s, 10.0 * cos(angle.to_radians()), 10.0 * sin(angle.to_radians()));
+    let center = point(&mut s, 0.0, 0.0);
+    let [start, middle, end] = [0.0, degrees / 2.0, degrees].map(|angle| at(&mut s, angle));
+    let arc = arc(&mut s, center, start, middle, end);
+    let value = degrees.to_radians();
+    let opening = constrain(&mut s, Constraint::Value(V::ArcAngle { arc, value }));
+    let name = s.constraint(opening).name.clone();
+    (s, arc, name)
+}
+
+/// Panics unless the arc from its start through its middle to its end opens by `degrees`.
+fn assert_opens(s: &Sketch, arc: EntityId, degrees: f64, case: &str) {
+    let curve = s.entity_curve(arc).expect("no degenerate").expect("a curve");
+    let opening = (curve.t1 - curve.t0).to_degrees();
+    assert!(
+        (opening - degrees).abs() < 1e-5,
+        "{case}: opens by {opening}°, not {degrees}°"
+    );
+}
+
+#[test]
+fn an_opening_angle_holds_on_the_arc_through_its_middle_wherever_that_is_joined() {
+    // On the side of the chord on which the centre is, beyond it, and on the other side of the circle.
+    for (x, y) in [
+        (3.0, 3.0),
+        (5.0, 5.0),
+        (4.0, 5.0),
+        (5.2, 5.0),
+        (-7.0, -7.0),
+        (2.0, -9.0),
+        (9.0, -2.0),
+    ] {
+        for degrees in [90.0, 250.0] {
+            for is_held in [false, true] {
+                let (mut s, arc, _) = opened_arc(degrees);
+                let to = point(&mut s, x, y);
+                if is_held {
+                    fix(&mut s, to);
+                }
+                let middle = s.entity(arc).geometry.arc().mid;
+                let case = format!("{degrees}° at ({x}, {y}), held: {is_held}");
+                let joined = s
+                    .merge_points(&s.point(to).name, &s.point(middle).name)
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                assert_opens(&joined, arc, degrees, &case);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_opening_angle_holds_on_the_arc_through_its_middle_when_it_changes_or_is_dragged() {
+    // An arc whose start and centre are held and whose middle was drawn near its end.
+    let (mut s, arc, opening) = opened_arc(300.0);
+    let points = s.entity(arc).geometry.arc().clone();
+    fix(&mut s, points.start);
+    fix(&mut s, points.center);
+    let near_the_end = 280.0_f64.to_radians();
+    s.set_position(
+        points.mid,
+        Vec3::new(10.0 * cos(near_the_end), 10.0 * sin(near_the_end), 0.0),
+    );
+    let (s, _) = s.edit(&[]).expect("the middle goes to the middle");
+    for degrees in [1.0_f64, 10.0, 60.0, 180.0, 350.0] {
+        let changed = s.set_value(&opening, degrees.to_radians()).expect("solves");
+        assert_opens(&changed, arc, degrees, "a new value");
+    }
+    let (s, arc, _) = opened_arc(90.0);
+    let middle = s.point(s.entity(arc).geometry.arc().mid).name.clone();
+    for (k, x) in (-3..=3).flat_map(|k| [-20.0, -7.0, 1.0, 4.0, 12.0].map(|x| (k, x))) {
+        let target = Vec3::new(x, 6.0 * f64::from(k) + 1.0, 0.0);
+        let dragged = s.drag(&middle, target).expect("the arc is free");
+        assert_opens(&dragged, arc, 90.0, &format!("dragged to {target:?}"));
+    }
 }

@@ -87,6 +87,7 @@ Where a corner is turned over, it is cut anew where the solution has it, by as m
 | finds a solution, or none | curves leave others to another side than before, or cut corners are turned over | of it and the solutions from the starts of 7 and 8 the one that turns the fewest over; from every start the cases above apply again |
 | of a drag | – | what the direct solve gives: a step of the pointer is short, and the next one goes on from it |
 | finds a solution, of a drag as well | a circle, whose radius is below 0 | the circle of that size, touched from the other side, if it fulfils the constraints so; else the circle would degenerate |
+| finds a solution, of a drag as well | the opening angle of an arc is that of the rest of the circle: its middle lies on the other part | the solution from the same start with the arc run the other way, else from the solution itself; if the angle does not hold on the arc as drawn there either, `NotConverged` with the angle |
 | finds one of a drag | cut corners are turned over | the same, with the starts of 8 alone |
 
 ## At the bound
@@ -122,6 +123,7 @@ All of these are the closest solution. The bound as a share of the length alone,
 - **Where enough is left of every size:** the sizes of the entities are compared before and after, O(entities). The result is that of the direct solve to the bit.
 - **Where little is left of one, or the direct solve fails:** one decomposition of the rows to tell what could be longer or is in conflict. The common failure, a second dimension on what has one, ends there.
 - **Where the solution is followed:** up to twice the steps of a followed solution, with four further unknowns per group of points (seven in space). The motion of a group enters every row of its points, so the system is dense.
+- **Per opening angle of an arc:** the angle of the arc as it came to lie, O(1). Where it is that of the rest of the circle, up to two solves more.
 - **Where a corner was cut:** which corners were is told from the constraints and the entities, O(constraints + entities · log entities), at every solve. Where one is not on its side, the solve is done again, up to six times, in a drag up to twice.
 - **Per relation of 7 at a point on both curves:** the point and the directions of the curves there, in the solution and before the change. Only where one changed its side, or no solution was found, is the solve done again, up to four times. An unchanged sketch and one whose curves keep their sides cost the same as without the rule; 50 instances of 20 lines on an edge that turns by 170° take 1.5 instead of 0.5 ms, with a line on from every instance 10.6 instead of 3.5 ms (2026-12-24).
 
