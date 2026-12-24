@@ -24,7 +24,11 @@
 //! place of the numbers of a session ([`crate::form`]). `content` is what the UI edits by other requests and the
 //! parameters do not hold: the sketch of a sketch feature or of a copy, the cage of a Subd feature. The variants and
 //! fields of the types of this module and of the wire are stored by their names, so a name that changes needs a new
-//! version. A file of version 1 is brought to the current version before it is read ([`version_1`]).
+//! version. A field or a variant that is added needs none: a file from before lacks the field, which then stands for
+//! what held before it, and a kernel from before refuses a file that has one it does not know. E.g. an offset without
+//! `awayFromAreas` moves its open chains to the left of their order, and a Surface Sketch with `turnMotion` in place of
+//! `turns` counts its turns the shorter way round. A file of version 1 is brought to the current version before it is
+//! read ([`version_1`]).
 //!
 //! The file of an assembly document, which embeds part files, is read and written by the submodule [`assembly`].
 //!
@@ -54,8 +58,8 @@ use pm_protocol::sketch::ConstraintSpec;
 use pm_sketch::{
     ArcEntity, CircleEntity, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces, ContentPoint,
     ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity,
-    FixedPlaneEntity, InterpolatingSplineEntity, KeptTurns, LineEntity, PointEntity, PointPlace, Sketch, SketchContent,
-    SketchSpace, SurfacePlace, TextEntity, TurnCopy,
+    FixedPlaneEntity, InterpolatingSplineEntity, KeptTurns, LineEntity, OffsetSides, PointEntity, PointPlace, Sketch,
+    SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy,
 };
 use pm_subd::{
     Cage, CageContent, EdgeContent, FaceContent, MatchContinuity, Sharpness, Symmetry, SymmetryKind, VertexContent,
@@ -768,6 +772,10 @@ enum DerivationKindFile {
     Convert,
     Offset {
         distance: f64,
+        /// Whether an open chain moves away from the faces and regions taken ([`OffsetSides::AwayFromAreas`]). Missing
+        /// for an offset that moves it to the left of its order, as every offset of a file from before this field does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        away_from_areas: bool,
     },
     Intersection,
     Silhouette,
@@ -1749,7 +1757,10 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                 name: table.name(&d.name),
                 kind: match d.kind {
                     DerivationKind::Convert => DerivationKindFile::Convert,
-                    DerivationKind::Offset { distance } => DerivationKindFile::Offset { distance },
+                    DerivationKind::Offset { distance, sides } => DerivationKindFile::Offset {
+                        distance,
+                        away_from_areas: sides == OffsetSides::AwayFromAreas,
+                    },
                     DerivationKind::Intersection => DerivationKindFile::Intersection,
                     DerivationKind::Silhouette => DerivationKindFile::Silhouette,
                     DerivationKind::Plane => DerivationKindFile::Plane,
@@ -2706,8 +2717,17 @@ impl<'f> NameReader<'f> {
                 }
                 let kind = match d.kind {
                     DerivationKindFile::Convert => DerivationKind::Convert,
-                    DerivationKindFile::Offset { distance } => DerivationKind::offset(distance)
-                        .ok_or_else(|| Refusal::BadRequest(format!("an offset by {distance}")))?,
+                    DerivationKindFile::Offset {
+                        distance,
+                        away_from_areas,
+                    } => {
+                        let sides = match away_from_areas {
+                            true => OffsetSides::AwayFromAreas,
+                            false => OffsetSides::LeftOfOrder,
+                        };
+                        DerivationKind::offset(distance, sides)
+                            .ok_or_else(|| Refusal::BadRequest(format!("an offset by {distance}")))?
+                    }
                     DerivationKindFile::Intersection => DerivationKind::Intersection,
                     DerivationKindFile::Silhouette => DerivationKind::Silhouette,
                     DerivationKindFile::Plane => DerivationKind::Plane,

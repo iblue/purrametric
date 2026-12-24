@@ -363,7 +363,8 @@ pub enum SketchEdit {
     SetDerivationKind {
         /// The derivation.
         derivation: SketchRef,
-        /// What it does now, of the same token as before (see [`DerivationKind::token`]).
+        /// What it does now, of the same token as before (see [`DerivationKind::token`]), an offset with the same rule
+        /// for its sides ([`DerivationKind::in_place_of`]).
         kind: DerivationKind,
         /// What it yields then, with the invariants of [`Derived`].
         derived: Derived,

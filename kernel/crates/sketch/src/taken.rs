@@ -481,7 +481,8 @@ impl Sketch {
     /// what it yields then. What it still yields keeps its name, its ID and the constraints on it.
     ///
     /// # Preconditions
-    /// The derivation exists; `kind` has the token of its kind; `derived` has the invariants of [`Derived`].
+    /// The derivation exists; `kind` has the token of its kind and, for an offset, its rule for the sides
+    /// ([`DerivationKind::in_place_of`]); `derived` has the invariants of [`Derived`].
     ///
     /// # Errors
     /// [`SketchError::Lost`] with the objects it no longer yields although constraints or entities of the user still
@@ -501,6 +502,11 @@ impl Sketch {
             derivation.kind.token(),
             kind.token(),
             "a derivation keeps its kind, which names it"
+        );
+        assert_eq!(
+            kind,
+            kind.in_place_of(derivation.kind),
+            "an offset keeps the rule for its sides"
         );
         derivation.kind = kind;
         self.bring_up_to_date(&[(id, derived)], &unrelated)?;

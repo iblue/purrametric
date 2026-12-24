@@ -177,7 +177,7 @@ pub use contours::SketchContour;
 pub use curve::{EntityCurve, NamedCurve};
 pub use curve_on_faces::CurveOnFaces;
 pub use derivation::{
-    Derivation, DerivationKind, Derived, DerivedAlias, DerivedEntity, DerivedKey, DerivedPoint, Wholes,
+    Derivation, DerivationKind, Derived, DerivedAlias, DerivedEntity, DerivedKey, DerivedPoint, OffsetSides, Wholes,
 };
 pub use detach::CopyLoss;
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
@@ -193,6 +193,7 @@ pub use graph::{Arrangement, ArrangementEdge, EntityIntersection, OtherCurve};
 pub use history::SketchHistory;
 pub use id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, SketchPointId};
 pub use loops::{EntityPiece, SketchLoop, SketchSegment};
+pub use offset::AreaBeside;
 pub use path::SketchPath;
 pub use pattern::{
     AngularDirection, AngularStep, InstanceOf, LinearDirection, LinearStep, MAX_PATTERN_INSTANCES, PatternAngle,

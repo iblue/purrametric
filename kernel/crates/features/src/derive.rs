@@ -53,6 +53,10 @@
 //! offset is the offset of what Convert yields, in the flat, and keeps nothing. Intersection and Silhouette need a
 //! plane in space and are refused with `PlanarOnly`.
 //!
+//! **Offset**: the offset of what `Convert` yields ([`Derived::offset`]). It moves an open chain away from the faces and
+//! regions it was taken by, so the yield comes with the direction into each of them along its curves
+//! ([`State::areas_beside`]).
+//!
 //! **Pieces.** A curve that comes as several pieces (the image of a curve of a Surface Sketch across the Edges of its
 //! Faces, in space or in another flat) is one source per piece ([`chain_sources`]): keyed `Projected` by the curve and
 //! ranked along it, the point where two pieces meet keyed `Corner` by the curve and ranked by the piece that ends
@@ -89,12 +93,12 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
-    ArcEntity, CircleEntity, CurveOnFaces, DerivationId, DerivationKind, Derived, DerivedAlias, DerivedKey,
+    ArcEntity, AreaBeside, CircleEntity, CurveOnFaces, DerivationId, DerivationKind, Derived, DerivedAlias, DerivedKey,
     EllipseEntity, EllipticalArcEntity, EntityGeometry, EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity,
-    PointEntity, Region, Sketch, SketchError, SketchPointId, SketchSegment, SketchSpace, SnapCurve, SnapKind,
-    SnapPoint, SourceInUse, Wholes,
+    OffsetSides, PointEntity, Region, Sketch, SketchError, SketchPointId, SketchSegment, SketchSpace, SnapCurve,
+    SnapKind, SnapPoint, SourceInUse, Wholes,
 };
-use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId, VertexRef};
+use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId, VertexRef};
 
 use crate::error::{FeatureError, ParameterError};
 use crate::plane_choice::ChosenPlane;
@@ -925,6 +929,14 @@ enum Source {
     Point(DerivedKey, Vec3),
 }
 
+/// The curves among `sources`, in their order.
+fn curves_among(sources: &[Source]) -> impl Iterator<Item = &CurveSource> {
+    sources.iter().filter_map(|source| match source {
+        Source::Curve(curve) => Some(&**curve),
+        Source::Point(..) => None,
+    })
+}
+
 /// Where a derivation lays the objects it takes: into space (and from there into the plane of its sketch), or into the
 /// flat of a Surface Sketch (see the module).
 #[derive(Clone, Copy)]
@@ -1114,6 +1126,14 @@ impl State {
             Ok(sources)
         };
         let sources = || sources_with(false);
+        // The offset of what `Convert` yields, with the areas beside its curves where they decide its sides.
+        let offset = |yielded: Derived, distance: f64, sides: OffsetSides| -> Result<Derived, FeatureError> {
+            let beside = match sides {
+                OffsetSides::AwayFromAreas => self.areas_beside(hits, frame, target)?,
+                OffsetSides::LeftOfOrder => Vec::new(),
+            };
+            yielded.offset(distance, &beside).map_err(FeatureError::Sketch)
+        };
         if matches!(target, Target::Flat(_)) {
             let laid = || -> Result<Derived, FeatureError> {
                 let mut sources = sources()?;
@@ -1122,7 +1142,7 @@ impl State {
             };
             return match kind {
                 DerivationKind::Convert => laid(),
-                DerivationKind::Offset { distance } => laid()?.offset(distance).map_err(FeatureError::Sketch),
+                DerivationKind::Offset { distance, sides } => offset(laid()?, distance, sides),
                 DerivationKind::Intersection | DerivationKind::Silhouette => {
                     Err(FeatureError::Sketch(SketchError::PlanarOnly(None)))
                 }
@@ -1149,10 +1169,10 @@ impl State {
         }
         match kind {
             DerivationKind::Convert => with_wholes(sources_with(true)?, projection),
-            DerivationKind::Offset { distance } => projection(sources_with(true)?, frame)
-                .map_err(FeatureError::Parameter)?
-                .offset(distance)
-                .map_err(FeatureError::Sketch),
+            DerivationKind::Offset { distance, sides } => {
+                let yielded = projection(sources_with(true)?, frame).map_err(FeatureError::Parameter)?;
+                offset(yielded, distance, sides)
+            }
             DerivationKind::Intersection => crossings(&sources()?, frame).map_err(FeatureError::Parameter),
             DerivationKind::Silhouette => with_wholes(
                 self.silhouettes(hits, frame).map_err(FeatureError::Parameter)?,
@@ -1161,6 +1181,80 @@ impl State {
             DerivationKind::Plane => Err(FeatureError::Sketch(SketchError::SpatialOnly(self.name_of(hits[0])))),
             DerivationKind::Boundary => panic!("the boundary is yielded by the Faces of a Surface Sketch"),
         }
+    }
+
+    /// The faces and regions among `hits` along the curves that `Convert` takes from them for a sketch in `frame`, in
+    /// the plane of the sketch, numbered by their places in `hits` ([`Derived::offset`]): per curve of a region, and per
+    /// lane of a face along an Edge (two where the face lies on both sides of it, as at a seam), the middle of the
+    /// curve and the direction into the area there. An Edge, an entity and a construction curve among `hits` bound no
+    /// area.
+    ///
+    /// # Errors
+    /// Those of [`State::sources_of`].
+    ///
+    /// # Cost
+    /// That of [`State::sources_of`], and per lane a normal and a lookup of its Edge by its name.
+    fn areas_beside(
+        &self,
+        hits: &[Located],
+        frame: &Frame,
+        target: Target<'_>,
+    ) -> Result<Vec<AreaBeside>, FeatureError> {
+        let mut beside = Vec::new();
+        let middle = |curve: &CurveSource| (curve.t0 + curve.t1) / 2.0;
+        // The direction to the left of a curve at its middle, seen against `normal`.
+        let left = |curve: &CurveSource, normal: Vec3| {
+            let along = curve.curve.derivative(middle(curve)).normalized();
+            along.map_or(Vec3::ZERO, |along| normal.cross(along))
+        };
+        let mut push = |area: usize, curve: &CurveSource, into: Vec3| {
+            let at = curve.curve.eval(middle(curve));
+            let (at, into) = match target {
+                Target::Space => (frame.local(at), frame.local_vector(into)),
+                Target::Flat(_) => (at, into),
+            };
+            beside.push(AreaBeside {
+                area,
+                key: curve.key.clone(),
+                at: at.xy().with_z(0.0),
+                into: into.xy().with_z(0.0),
+            });
+        };
+        for (area, &hit) in hits.iter().enumerate() {
+            match hit {
+                Located::Face(face) => {
+                    let face = self.world().face(face);
+                    let mut lanes: BTreeMap<Name, Vec<LaneRef<'_>>> = BTreeMap::new();
+                    for lane in face.loops().flat_map(|lp| lp.lanes()) {
+                        let edge = self.name_of(Located::Edge(lane.edge().id()));
+                        lanes.entry(edge).or_default().push(lane);
+                    }
+                    for curve in curves_among(&self.sources_of(hit, target)?) {
+                        for lane in lanes.get(&curve.name).into_iter().flatten() {
+                            // The flat looks at a Face against its normal, where the Face lies left of its lanes.
+                            let into = match (target, lane.direction()) {
+                                (Target::Space, _) => lane.inward(middle(curve)),
+                                (Target::Flat(_), Direction::Along) => left(curve, Vec3::Z),
+                                (Target::Flat(_), Direction::Against) => -left(curve, Vec3::Z),
+                            };
+                            push(area, curve, into);
+                        }
+                    }
+                }
+                Located::Region(s, r) => {
+                    // A region lies left of its loops.
+                    let entry = self.sketch_at(s);
+                    let (normal, sources) = (entry.sketch.frame().z(), self.sources_of(hit, target)?);
+                    let pieces = region_pieces(&entry.regions[r as usize]);
+                    for (curve, piece) in curves_among(&sources).zip(pieces) {
+                        let left = left(curve, normal);
+                        push(area, curve, if piece.segment.reversed { -left } else { left });
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(beside)
     }
 
     /// The planes of construction planes and planar faces among `hits` as fixed planes of a spatial sketch in `frame`

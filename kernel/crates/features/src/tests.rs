@@ -9,8 +9,8 @@ use pm_expression::VariableTable;
 use pm_naming::{EntityKind, LinkKind, Name, NameBody, NameCounters, Reference, Relation, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_sketch::{
-    CircleEntity, Constraint, DerivationKind, Derived, EntityGeometry, GeometricConstraint, LineEntity, Sketch,
-    SketchEdit, SketchRef, SketchSpace, SplitPlace, ValueConstraint,
+    CircleEntity, Constraint, DerivationKind, Derived, EntityGeometry, GeometricConstraint, LineEntity, OffsetSides,
+    Sketch, SketchEdit, SketchRef, SketchSpace, SplitPlace, ValueConstraint,
 };
 use pm_topology::BodyKind;
 use pm_trace::{TraceLevel, TraceRecord, TraceSink, monotonic_clock};
@@ -1522,7 +1522,7 @@ fn the_top_face_offset_outward_has_round_corners_and_bounds_a_region() {
         &mut block.part,
         PlaneChoice::On(top_face.clone()),
         &[SketchEdit::AddDerivation {
-            kind: DerivationKind::Offset { distance: 2.0 },
+            kind: DerivationKind::offset(2.0, OffsetSides::AwayFromAreas).expect("a distance"),
             sources: vec![top_face],
             construction: false,
             derived: Derived::default(),
@@ -1550,7 +1550,7 @@ fn the_region_under_the_block_offset_outward_is_the_offset_of_its_cap() {
         &mut block.part,
         PlaneChoice::Base(BasePlane::Top),
         &[SketchEdit::AddDerivation {
-            kind: DerivationKind::Offset { distance: 2.0 },
+            kind: DerivationKind::offset(2.0, OffsetSides::AwayFromAreas).expect("a distance"),
             sources: vec![region],
             construction: false,
             derived: Derived::default(),
@@ -1564,6 +1564,83 @@ fn the_region_under_the_block_offset_outward_is_the_offset_of_its_cap() {
     assert_eq!((sketch.entities().count(), arcs), (8, 4));
     point_at(&sketch, 0.0, -2.0);
     point_at(&sketch, 20.0, -2.0);
+}
+
+/// The middles of the lines a sketch at `placement` has of the offset of `sources` by 1, away from them.
+fn middles_of_offset(part: &mut Part, placement: PlaneChoice, sources: Vec<Reference>) -> Vec<Vec3> {
+    let edit = SketchEdit::AddDerivation {
+        kind: DerivationKind::offset(1.0, OffsetSides::AwayFromAreas).expect("a distance"),
+        sources,
+        construction: false,
+        derived: Derived::default(),
+    };
+    let at = sketch_on(part, placement, &[edit]);
+    let sketch = solved_sketch(part, at);
+    let lines = sketch.entities().filter_map(|(_, e)| match &e.geometry {
+        EntityGeometry::Line(l) => Some((sketch.point(l.start).position + sketch.point(l.end).position) * 0.5),
+        _ => None,
+    });
+    let middles = lines.collect();
+    part.remove(at);
+    middles
+}
+
+/// True if one of `middles` is (x, y).
+fn has_middle(middles: &[Vec3], x: f64, y: f64) -> bool {
+    middles
+        .iter()
+        .any(|m| m.dist(Vec3::new(x, y, 0.0)) <= LINEAR_RESOLUTION)
+}
+
+#[test]
+fn a_face_seen_edge_on_does_not_decide_the_side_of_an_offset() {
+    // The side of the block along x, which Top sees edge-on, and its lid, in either order: their common edge goes away
+    // from the lid.
+    let mut block = block();
+    let lid = face_reference(&block.part, 1, Token::End);
+    let state = block.part.state_after(1).expect("computed");
+    let side = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .find(|name| {
+            let Some(Located::Face(face)) = state.locate(name) else {
+                panic!("a face")
+            };
+            state
+                .world()
+                .face(face)
+                .lanes()
+                .all(|lane| lane.start_vertex().is_some_and(|v| near(v.point().y, 0.0)))
+        });
+    let side = Reference::new(state, side.expect("the side along x")).expect("a face");
+    for sources in [vec![side.clone(), lid.clone()], vec![lid, side]] {
+        let middles = middles_of_offset(&mut block.part, PlaneChoice::Base(BasePlane::Top), sources);
+        for (x, y) in [(10.0, -1.0), (10.0, 11.0), (-1.0, 5.0), (21.0, 5.0)] {
+            assert!(has_middle(&middles, x, y), "({x}, {y}): {middles:?}");
+        }
+    }
+}
+
+#[test]
+fn the_rims_of_a_mantle_seen_from_its_side_go_away_from_it() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 3.0));
+    let extent = ExtrudeExtent::OneSide(EndCondition::Blind(4.0));
+    let at = extrude_with(&mut part, sketch, extent, false).expect("extrudes");
+    let mantle = face_reference(&part, at, Token::Side);
+    // On Front, x is the x of the world and y its z. The mantle lies on both sides of its seam, which it leaves to one.
+    let middles = middles_of_offset(&mut part, PlaneChoice::Base(BasePlane::Front), vec![mantle]);
+    assert!(
+        has_middle(&middles, 0.0, 5.0) && has_middle(&middles, 0.0, -1.0),
+        "{middles:?}"
+    );
+    let seam: Vec<&Vec3> = middles.iter().filter(|m| near(m.y, 2.0)).collect();
+    assert!(
+        seam.iter().all(|m| near(m.x.abs(), 2.0) || near(m.x.abs(), 4.0)),
+        "{middles:?}"
+    );
 }
 
 #[test]

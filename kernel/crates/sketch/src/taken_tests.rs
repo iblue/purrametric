@@ -8,7 +8,7 @@ use pm_naming::{EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
 use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
-use crate::derivation::{DerivationKind, Derived, DerivedKey, Wholes};
+use crate::derivation::{DerivationKind, Derived, DerivedKey, OffsetSides, Wholes};
 use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef};
 use crate::entity::{
     ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, FixedCurveEntity, LineEntity, PointEntity,
@@ -161,7 +161,7 @@ fn an_edge_taken_alone_and_with_its_face_is_one_line_which_bounds_regions_as_lon
 fn an_offset_and_what_lies_elsewhere_are_objects_of_their_own() {
     let (name, _, b, derived) = front();
     let offset = SketchEdit::AddDerivation {
-        kind: DerivationKind::Offset { distance: 1.0 },
+        kind: DerivationKind::offset(1.0, OffsetSides::AwayFromAreas).expect("a distance"),
         sources: vec![Reference::restore(EntityKind::Edge, name.clone())],
         construction: true,
         derived: derived.clone(),

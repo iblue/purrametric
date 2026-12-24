@@ -34,6 +34,19 @@ use crate::entity::EntityGeometry;
 use crate::id::{DerivationId, EntityId, SketchPointId};
 use crate::sketch::{Sketch, SketchSpace};
 
+/// To which side an offset by a positive distance moves an open chain ([`Derived::offset`]); a negative distance moves
+/// it to the other. A closed chain moves outward under both rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OffsetSides {
+    /// Away from the first of the faces and regions the derivation takes that lies on one side of the chain; where none
+    /// does, as [`OffsetSides::LeftOfOrder`]. The rule of every new offset.
+    AwayFromAreas,
+    /// To the left of its direction, which is that of its first entity in the order of the yield. That order follows
+    /// the names of the edges, so a feature before the sketch can turn the side over. The rule of an offset in a file
+    /// that does not name one.
+    LeftOfOrder,
+}
+
 /// What a derivation does with its sources. Only the kinds that exist are present.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DerivationKind {
@@ -41,13 +54,15 @@ pub enum DerivationKind {
     /// geometry a constraint or a dimension on an object outside the sketch takes).
     Convert,
     /// The projection moved sideways by a distance (Offset Entities, see [`Derived::offset`]): positive outward of a
-    /// closed chain and to the left of an open one.
+    /// closed chain and to the side `sides` says of an open one.
     ///
     /// Invariant: `distance` is finite and not zero. Established by whoever builds the variant; a distance from
     /// outside (a request, a file) goes through [`DerivationKind::offset`], which checks it.
     Offset {
         /// The distance with the side as its sign, finite and not zero.
         distance: f64,
+        /// Where an open chain goes. A derivation keeps the rule it was made with ([`DerivationKind::in_place_of`]).
+        sides: OffsetSides,
     },
     /// The points where the curves of the sources cross the plane of the sketch, e.g. where the path of a sweep
     /// pierces the plane of its profile.
@@ -66,12 +81,32 @@ pub enum DerivationKind {
 }
 
 impl DerivationKind {
-    /// The offset by `distance`, the side as its sign.
+    /// The offset by `distance`, the side as its sign, with the rule `sides` for where an open chain goes: a new one
+    /// moves it away from the areas taken ([`OffsetSides::AwayFromAreas`]).
+    ///
+    /// # Parameters
+    /// - `distance`: how far, positive outward of a closed chain and to the side `sides` says of an open one.
+    /// - `sides`: the rule for open chains.
+    ///
+    /// # Returns
+    /// The kind; none if the distance is no distance of an offset.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::{DerivationKind, OffsetSides};
+    ///
+    /// let sides = OffsetSides::AwayFromAreas;
+    /// assert_eq!(DerivationKind::offset(2.0, sides), Some(DerivationKind::Offset { distance: 2.0, sides }));
+    /// assert_eq!(DerivationKind::offset(0.0, sides), None);
+    /// ```
     ///
     /// # Errors
     /// None if `distance` is zero or not finite: an offset by zero is the projection, and an infinite distance has no
     /// curve.
-    pub fn offset(distance: f64) -> Option<DerivationKind> {
+    pub fn offset(distance: f64, sides: OffsetSides) -> Option<DerivationKind> {
         (distance.is_finite()
             && compare_exact(
                 distance,
@@ -79,7 +114,37 @@ impl DerivationKind {
                 "a distance as the user gives it, checked against the rule of the parameter: an offset by 0 is the \
                  projection",
             ) != Ordering::Equal)
-            .then_some(DerivationKind::Offset { distance })
+            .then_some(DerivationKind::Offset { distance, sides })
+    }
+
+    /// This kind as it takes the place of `had` in a derivation: an offset with the rule for its sides `had` has, so
+    /// that a new distance never turns a chain over; every other kind as it is.
+    ///
+    /// # Parameters
+    /// - `had`: what the derivation did so far.
+    ///
+    /// # Returns
+    /// What it does from now on.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::{DerivationKind, OffsetSides};
+    ///
+    /// let had = DerivationKind::Offset { distance: 2.0, sides: OffsetSides::LeftOfOrder };
+    /// let wider = DerivationKind::offset(3.0, OffsetSides::AwayFromAreas).expect("a distance").in_place_of(had);
+    /// assert_eq!(wider, DerivationKind::Offset { distance: 3.0, sides: OffsetSides::LeftOfOrder });
+    /// assert_eq!(DerivationKind::Convert.in_place_of(DerivationKind::Convert), DerivationKind::Convert);
+    /// ```
+    pub fn in_place_of(self, had: DerivationKind) -> DerivationKind {
+        match (self, had) {
+            (DerivationKind::Offset { distance, .. }, DerivationKind::Offset { sides, .. }) => {
+                DerivationKind::Offset { distance, sides }
+            }
+            _ => self,
+        }
     }
 
     /// The token of the kind, which names a derivation (Sketch 2 / Convert 1).
@@ -599,15 +664,22 @@ mod tests {
     #[test]
     fn an_offset_is_made_only_by_a_finite_distance_other_than_zero() {
         assert_eq!(
-            DerivationKind::offset(-2.5),
-            Some(DerivationKind::Offset { distance: -2.5 })
+            DerivationKind::offset(-2.5, OffsetSides::AwayFromAreas),
+            Some(DerivationKind::Offset {
+                distance: -2.5,
+                sides: OffsetSides::AwayFromAreas
+            })
         );
         assert_eq!(
-            DerivationKind::offset(2.5),
-            Some(DerivationKind::Offset { distance: 2.5 })
+            DerivationKind::offset(2.5, OffsetSides::AwayFromAreas),
+            Some(DerivationKind::offset(2.5, OffsetSides::AwayFromAreas).expect("a distance"))
         );
         for distance in [0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
-            assert_eq!(DerivationKind::offset(distance), None, "{distance}");
+            assert_eq!(
+                DerivationKind::offset(distance, OffsetSides::AwayFromAreas),
+                None,
+                "{distance}"
+            );
         }
     }
 
@@ -666,7 +738,7 @@ mod tests {
     /// The edit that offsets edge 3 by `distance`, yielding `derived`.
     fn offset(distance: f64, derived: Derived) -> SketchEdit {
         SketchEdit::AddDerivation {
-            kind: DerivationKind::Offset { distance },
+            kind: DerivationKind::offset(distance, OffsetSides::AwayFromAreas).expect("a distance"),
             sources: vec![Reference::restore(EntityKind::Edge, model(3))],
             construction: false,
             derived,
@@ -705,7 +777,7 @@ mod tests {
         let (changed, _) = s
             .edit(&[SketchEdit::SetDerivationKind {
                 derivation: named(&c[0][0]),
-                kind: DerivationKind::Offset { distance: 5.0 },
+                kind: DerivationKind::offset(5.0, OffsetSides::AwayFromAreas).expect("a distance"),
                 derived: offset_diagonal(5.0),
             }])
             .expect("solves");
@@ -714,7 +786,10 @@ mod tests {
         assert_eq!(changed.constraints().count(), 1);
         let (_, derivation) = changed.derivations().next().expect("the offset");
         assert_eq!(derivation.name, c[0][0]);
-        assert_eq!(derivation.kind, DerivationKind::Offset { distance: 5.0 });
+        assert_eq!(
+            derivation.kind,
+            DerivationKind::offset(5.0, OffsetSides::AwayFromAreas).expect("a distance")
+        );
         // The same as offsetting by 5 at once: the line at x = 5, the point 4 from it on its side.
         let mut fresh_edits = dimensioned_offset();
         fresh_edits[0] = offset(5.0, offset_diagonal(5.0));
@@ -735,7 +810,7 @@ mod tests {
         let error = s
             .edit(&[SketchEdit::SetDerivationKind {
                 derivation: named(&c[0][0]),
-                kind: DerivationKind::Offset { distance: 5.0 },
+                kind: DerivationKind::offset(5.0, OffsetSides::AwayFromAreas).expect("a distance"),
                 derived: without_line,
             }])
             .expect_err("the dimension uses the line");
@@ -748,7 +823,7 @@ mod tests {
         let (s, c) = build(&[convert(diagonal())]);
         let _ = s.edit(&[SketchEdit::SetDerivationKind {
             derivation: named(&c[0][0]),
-            kind: DerivationKind::Offset { distance: 1.0 },
+            kind: DerivationKind::offset(1.0, OffsetSides::AwayFromAreas).expect("a distance"),
             derived: diagonal(),
         }]);
     }
@@ -1132,7 +1207,7 @@ mod tests {
         assert!(!DerivationKind::Convert.accepts(EntityKind::Sketch));
         // A region stands for its edges as a face does.
         assert!(DerivationKind::Convert.accepts(EntityKind::Region));
-        let offset = DerivationKind::Offset { distance: 2.0 };
+        let offset = DerivationKind::offset(2.0, OffsetSides::AwayFromAreas).expect("a distance");
         assert!(offset.accepts(EntityKind::Edge) && !offset.accepts(EntityKind::Vertex));
         assert!(offset.accepts(EntityKind::Region));
         assert!(DerivationKind::Intersection.accepts(EntityKind::Face));

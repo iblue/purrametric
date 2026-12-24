@@ -39,9 +39,9 @@ use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, ChamferSize, CircleEntity, Constraint, ControlPointSplineEntity, CopyLoss,
     CurveOnFaces, Derivation, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry, EllipseEntity,
     EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
-    InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
-    SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
-    ValueConstraint as V, snap_points,
+    InterpolatingSplineEntity, LineEntity, MeasuredDimension, OffsetSides, PointEntity, Region, Shape, Sketch,
+    SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent,
+    TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -565,8 +565,8 @@ impl<'a> Translation<'a> {
                         name.to_text()
                     )));
                 };
-                let kind = kernel_kind(*kind)?;
                 let old = self.scope.sketch.derivation(id);
+                let kind = kernel_kind(*kind)?.in_place_of(old.kind);
                 if kind.token() != old.kind.token() {
                     return Err(Refusal::BadRequest(format!(
                         "{} cannot become a derivation of another kind",
@@ -876,9 +876,8 @@ fn yielded(
 fn kernel_kind(kind: DerivationKindSpec) -> Result<DerivationKind, Refusal> {
     Ok(match kind {
         DerivationKindSpec::Convert => DerivationKind::Convert,
-        DerivationKindSpec::Offset { distance } => {
-            DerivationKind::offset(distance).ok_or_else(|| Refusal::BadRequest(format!("an offset by {distance}")))?
-        }
+        DerivationKindSpec::Offset { distance } => DerivationKind::offset(distance, OffsetSides::AwayFromAreas)
+            .ok_or_else(|| Refusal::BadRequest(format!("an offset by {distance}")))?,
         DerivationKindSpec::Intersection => DerivationKind::Intersection,
         DerivationKindSpec::Silhouette => DerivationKind::Silhouette,
         DerivationKindSpec::Plane => DerivationKind::Plane,
@@ -925,7 +924,7 @@ pub(crate) fn copy_loss_view(loss: &CopyLoss, names: &mut NameTable) -> CopyLoss
 fn kind_spec(kind: DerivationKind) -> DerivationKindSpec {
     match kind {
         DerivationKind::Convert => DerivationKindSpec::Convert,
-        DerivationKind::Offset { distance } => DerivationKindSpec::Offset { distance },
+        DerivationKind::Offset { distance, .. } => DerivationKindSpec::Offset { distance },
         DerivationKind::Intersection => DerivationKindSpec::Intersection,
         DerivationKind::Silhouette => DerivationKindSpec::Silhouette,
         DerivationKind::Plane => DerivationKindSpec::Plane,

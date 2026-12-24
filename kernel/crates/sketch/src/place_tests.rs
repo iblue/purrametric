@@ -9,7 +9,7 @@ use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Motion2, Vec2, Vec3};
 
 use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
-use crate::derivation::{DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint};
+use crate::derivation::{DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint, OffsetSides};
 use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef};
 use crate::entity::{EntityGeometry, FixedCurveEntity};
 use crate::id::SketchPointId;
@@ -516,7 +516,7 @@ fn what_a_sketch_has_taken_lies_on_the_turn_nearest_to_where_the_sketch_has_it()
     assert_eq!(sketch.turned_sources(None, &twice, &narrower, &Nowhere), vec![]);
     // An offset goes on where it is, which may be on another turn than the image, and a first one goes with the image.
     let offset = |x: f64| SketchEdit::AddDerivation {
-        kind: DerivationKind::offset(1.0).expect("an offset"),
+        kind: DerivationKind::offset(1.0, OffsetSides::AwayFromAreas).expect("an offset"),
         sources: vec![Reference::restore(EntityKind::Edge, model(1))],
         construction: true,
         derived: projected_upright(&edge, x),

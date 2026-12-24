@@ -109,6 +109,45 @@ A face that the plane of the sketch passes through, e.g. the side of a tube cut 
 
 One intersection of the surface of the face with the plane over the range of the face, split at the places where an edge of the face pierces the plane (one intersection of an edge with the plane per edge of the face), a classification per branch, a fit per branch that is no conic. A face the plane does not reach costs a box.
 
+### The side of an offset
+
+**Status:** built (2026-12-24), to be signed off.
+
+#### Goal
+
+The outline of one or several faces moved outward stays outward, whatever a feature before the sketch does to the model, and however the edges are called or ordered then.
+
+#### Principle
+
+**An offset by a positive distance moves away from what was taken.** The curves an offset takes form chains. A closed chain moves away from the area it encloses. An open one, as the outlines of two faces with an edge in common are (the two outlines without that edge, and the edge), moves away from the first of the faces and regions taken that lies on one side of it. A negative distance moves either the other way.
+
+On which side an area lies follows from the model: from the direction into the face or the region in the middle of each of its curves, seen along the normal of the sketch. What is seen of a strip of the width 1 of the area along the chain is counted, positive on the left and negative on the right; the sign of the sum is the side, and a sum within the angular resolution of the length of the chain is no side.
+
+| The chain | Its side for a positive distance |
+|---|---|
+| closed, also of one circle | outward; the areas do not count |
+| open, of edges of one of the faces taken | away from that face |
+| the edge two of the faces taken share | away from the face taken first |
+| of edges of three or more faces | the chain ends where three edges meet, so each of its pieces has the same faces beside it: the rows above |
+| of edges of a face that is seen edge-on | that face has no side; away from the next one taken, or as the last row |
+| an edge the same face lies on both sides of (a seam, a slit) | the two sides cancel each other: away from the next one taken, or as the last row |
+| the line between two pieces of a face that a feature before the sketch split | away from the piece that comes first in the model |
+| an edge taken with its face and once more on its own | away from the face: an edge on its own bounds nothing |
+| of edges a face lies on different sides of, as they are seen (the rim of a cylinder seen at a slant) | the side with more of the face along it |
+| the cut of a face with the plane, open | as the last row: the face lies on both sides of its cut |
+| of regions of an earlier sketch | as faces: away from the first region |
+| of edges and curves taken on their own | to the left of the direction of its first curve, in the order in which they were taken |
+
+In a Surface Sketch the same holds in its flat, where every Face lies on the left of its lanes.
+
+#### Files from before
+
+The side of an open chain used to be the left of its first curve in every case, in the order of the names of the edges, and turned over with it. A derivation says which of the two rules it follows and keeps it for good, also when its distance is changed: `awayFromAreas` in the file is the rule above, and an offset without it, which is every one from before, has the last row for every open chain. So no part changes when it is opened. The field is additive: an older kernel refuses a file that has it, as every field it does not know, so the version of the format stays.
+
+#### Cost
+
+A normal per lane of the faces taken, and per curve of an open chain a projection of its middle and its length.
+
 ### Pierce points
 
 The place where a curve pierces the plane anywhere along its length is given by the derivation `Intersection` (command Intersection Points) for every kind of curve: it puts one fixed point per piercing into the sketch, which then becomes coincident like any point. In one step, for one point, the relation Pierce does it.

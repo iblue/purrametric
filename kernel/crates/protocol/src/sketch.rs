@@ -304,8 +304,8 @@ pub enum SketchChamferSpec {
 pub enum DerivationKindSpec {
     /// The orthogonal projection into the plane of the sketch (Convert Entities).
     Convert,
-    /// The projection moved sideways (Offset Entities): outward of a closed chain and to the left of an open one for
-    /// a positive distance.
+    /// The projection moved sideways (Offset Entities): for a positive distance outward of a closed chain, and an open
+    /// one away from the first of the faces and regions among the sources that lies on one side of it.
     Offset {
         /// The distance in millimetres with the side as its sign, not zero.
         distance: f64,
