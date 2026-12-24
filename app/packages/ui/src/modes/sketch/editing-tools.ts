@@ -27,6 +27,7 @@ import {
   isExtendable,
   isFixed,
   isLeg,
+  linesOnLegs,
   isSpline,
   outsideKind,
   piecesThrough,
@@ -117,8 +118,9 @@ function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): readonl
 
 /**
  * What a dragged point, as found on its turn, must not snap to: itself and the entities on it, which move with it on
- * every turn, and on its own turn the other points of those, which it would collapse them onto. Their copies on other
- * turns lie elsewhere and stay targets: a point let go on the copy of the other end of its line closes a ring.
+ * every turn, and on its own turn the other points of those, which it would collapse them onto, and the lines on the
+ * legs of a conic among them: with its shoulder on one, or an end on the leg of the other, it is no conic. Their copies
+ * on other turns lie elsewhere and stay targets: a point let go on the copy of the other end of its line closes a ring.
  */
 function hangingOn({ name: point, turn: on }: Seen, lookup: SketchLookup): Excluded {
   const moving = new Set<NameId>([point]);
@@ -129,6 +131,11 @@ function hangingOn({ name: point, turn: on }: Seen, lookup: SketchLookup): Exclu
       moving.add(name);
       for (const other of points) {
         collapsing.add(other);
+      }
+      if (geometry.type === 'conic') {
+        for (const leg of linesOnLegs(geometry, lookup.sketch)) {
+          collapsing.add(leg);
+        }
       }
     }
   }
