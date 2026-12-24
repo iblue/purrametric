@@ -474,6 +474,37 @@ fn an_unchanged_sketch_with_a_fold_keeps_it() {
 }
 
 #[test]
+fn curves_that_meet_in_a_point_new_to_the_sketch_had_no_sides_before() {
+    // Two lines held on one straight line, apart from each other; then a point that is drawn on both.
+    let edits = vec![
+        at(5.0, 5.0),
+        at(15.0, 5.0),
+        line(created(1, 0), created(2, 0)),
+        at(25.0, 8.0),
+        at(35.0, 9.0),
+        line(created(4, 0), created(5, 0)),
+        condition(G::Collinear {
+            line_a: created(3, 0),
+            line_b: created(6, 0),
+        }),
+    ];
+    for space in [SketchSpace::Planar, SketchSpace::Spatial] {
+        let (before, c) = drawn(space, Edge::Line, edits.clone());
+        let line_of = |edit: usize| SketchRef::Name(c[edit][0].clone());
+        let on = |edit: usize| {
+            condition(G::PointOnCurve {
+                point: created(0, 0),
+                curve: line_of(edit),
+            })
+        };
+        let (after, new) = before.edit(&[at(20.0, 7.0), on(3), on(6)]).expect("solves");
+        assert!(after.hinges(&before, Among::All).is_empty());
+        let [p, a, b] = [&new[0][0], &c[1][0], &c[5][0]].map(|name| position(&after, name));
+        assert!((p - a).cross(b - a).length() / (b - a).length() < ALIKE);
+    }
+}
+
+#[test]
 fn an_edge_that_is_new_to_the_sketch_has_not_moved() {
     let edits = vec![
         at(15.0, 0.0),

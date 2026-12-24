@@ -161,6 +161,14 @@ impl Sketch {
         Leaving::of(&curve, t, at, None)
     }
 
+    /// Whether this sketch has the point of `joint` on both of its curves, which exist in it.
+    ///
+    /// # Cost
+    /// That of [`Sketch::is_on_curve`] for both curves.
+    fn has_joint(&self, joint: Joint) -> bool {
+        self.try_point(joint.point).is_some() && joint.curves.iter().all(|&curve| self.is_on_curve(joint.point, curve))
+    }
+
     /// How the curves of `joint` leave its point in this sketch; none where neither ends there, or where one of them
     /// has no curve or no direction there.
     fn leavings(&self, joint: Joint) -> Option<[Leaving; 2]> {
@@ -190,8 +198,8 @@ impl Sketch {
         })
     }
 
-    /// The joints of this sketch where a curve left the other to a side in `before`, held there by the same constraint,
-    /// in the order of the constraints. Two curves that end there and are held in one direction have a side only where
+    /// The joints of this sketch where a curve left the other to a side in `before`, held there by the same constraint
+    /// at the same point, in the order of the constraints. Two curves that end there and are held in one direction have a side only where
     /// they run on in one another, not folded back.
     ///
     /// # Parameters
@@ -207,6 +215,9 @@ impl Sketch {
                 return None;
             }
             let joint = self.joint(constraint)?;
+            if !before.has_joint(joint) {
+                return None;
+            }
             let (now, was) = (self.leavings(joint), before.leavings(joint)?);
             let side_of = |leavings: [Leaving; 2]| joint.side(leavings.map(|leaving| leaving.along));
             let was_side = side_of(was);
