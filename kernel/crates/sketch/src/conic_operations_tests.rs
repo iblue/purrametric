@@ -4,7 +4,7 @@
 use pm_geometric_algorithms::Turns;
 use pm_geometry::CurveEval;
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec2, Vec3, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, sqrt};
 
 use crate::conic_tests::{
     Implicit, again, by_name, conic, curve_of, fullness, geometric, placed, points, slanted, solved, triangles,
@@ -881,4 +881,35 @@ fn a_tangency_of_a_cut_conic_with_a_curve_between_its_ends_stays_at_the_end_it_i
             }
         }
     }
+}
+
+#[test]
+fn a_point_on_a_conic_stays_on_a_piece_that_tells_where_the_conic_runs_at_it() {
+    // The first piece is a fifth of a millimetre of a conic of more than a hundred: 60 mm away its points, rounded, put
+    // the conic some micrometres beside.
+    let mut s = empty();
+    let [start, end, apex] = [(0.0, 0.0), (-71.5, -117.2), (0.0, -137.9)].map(|(x, y)| Vec2::new(x, y));
+    let id = conic(&mut s, start, end, apex, 0.6);
+    let curve = curve_of(&s, id);
+    let [at, near] = [0.4, 0.001].map(|t| curve.eval(t));
+    let held = point(&mut s, at.x, at.y);
+    let on = by_name(&s, Constraint::Geometric(G::PointOnCurve { point: held, curve: id }));
+    let before = s.edit(&[on]).expect("it lies there").0;
+    let split = SketchEdit::Split {
+        entity: named(&before.entity(id).name),
+        at: SplitPlace::Nearest(near),
+    };
+    let after = before.edit(&[split]).expect("both pieces are conics").0;
+    for (_, p) in before.points() {
+        if let Ok(SketchObject::Point(now)) = after.object(&p.name) {
+            let moved = after.point(now).position.dist(p.position);
+            assert!(moved < LINEAR_RESOLUTION, "{} moved by {moved}", p.name.to_text());
+        }
+    }
+    let (_, curve) = after
+        .constraints()
+        .find_map(|(_, c)| c.constraint.held_on_curve())
+        .expect("the point stays on the conic");
+    let long = placed(&after, curve);
+    assert!(long.start.dist(long.end) > 100.0, "on the short piece {long:?}");
 }

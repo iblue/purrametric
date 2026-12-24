@@ -10,7 +10,9 @@
 //!   share the centre point, and if they share no end point they get `EqualRadius`. Two pieces of a conic have a
 //!   triangle each and stay `Tangent` where they meet.
 //! - **Constraints on the carrier** (direction, radius, centre, distances to the straight line or circle, tangency
-//!   anywhere, a point on the curve) go to the first piece; on the same carrier they mean the same for every piece.
+//!   anywhere, a point on the curve) go to the first piece; on the same carrier they mean the same for every piece. A
+//!   piece of a conic can be so short that its points do not say any more where the conic runs at a point on it
+//!   ([`Sketch::tells_carrier_at`]): the point goes to the first piece that does, and its constraint if none does.
 //! - **Constraints at a common point** (tangency and continuity at the point the two curves have in common, see
 //!   [`Sketch::common_point`]) go to the piece that ends at the point; if that piece was trimmed away, the condition
 //!   has nothing left to hold and goes with it. A common point inside the original that no cut falls on stays on
@@ -976,7 +978,9 @@ impl Sketch {
                     .iter()
                     .filter_map(|(_, g)| g.ends())
                     .any(|(a, b)| a == *point || b == *point);
-                (!at_end).then_some(first)
+                let mut telling = view.pieces.iter().map(|&(piece, _)| piece);
+                let telling = telling.find(|&piece| self.tells_carrier_at(piece, *point));
+                telling.filter(|_| !at_end)
             }
             Constraint::Geometric(
                 GeometricConstraint::Tangent { curve_a, curve_b }
