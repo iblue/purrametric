@@ -2115,10 +2115,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.ControlsCoincide': 'Zwei Steuerpunkte eines Satzes der Verrundung liegen an derselben Stelle.',
   'error.Parameter.LengthNegative': 'Der Radius an einem Steuerpunkt darf nicht unter 0 liegen (er ist {n0} mm).',
   'error.Reference.Ambiguous': 'Das gewählte Objekt lässt sich nicht verlässlich wiederfinden. Ein anderes wählen.',
-  'error.Parameter.ChamferOpeningVaries':
-    'Der Winkel zwischen den Flächen ändert sich entlang {o0}, ein Winkel ergibt dort keine gleichmäßige Fase. Zwei Abstände oder gleiche Abstände wählen.',
-  'error.Parameter.ChamferAngleMissesSupport':
-    'Bei der Öffnung von {o0} verläuft eine Sehne dieses Winkels nicht zwischen den Flächen. Einen anderen Winkel wählen.',
   'error.Parameter.ChamferAngleOutOfRange': 'Der Winkel der Fase muss zwischen 0° und 90° liegen.',
   'error.Parameter.HoleMeasureNotPositive.Diameter':
     'Der Durchmesser der Bohrung muss größer als 0 sein (er ist {n0} mm).',
@@ -2351,6 +2347,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Länge von {o0} lässt sich nicht messen, daher kann sich der Radius an ihr entlang nicht ändern.',
   'error.Operation.Blend.CannotRunOut':
     'Die Fase kann entlang {o0} nicht auslaufen: Die Flächen werden dort tangential, und sie hätte keine Tiefe.',
+  'error.Operation.Blend.AngleMisses':
+    'Die Flächen an {o0} knicken höchstens um den Winkel der Fase ab, ihr Schnitt träfe nur eine davon. Einen kleineren Winkel wählen.',
   'error.Operation.Blend.TooSmall': 'Die Verrundung oder Fase entlang {o0} wird kleiner als die Mindestgröße.',
   'error.Operation.Blend.ChainConflict': 'Zwei Ketten treffen bei {o0} mit verschiedenen Querschnitten aufeinander.',
   'error.Operation.Blend.Consumed':
@@ -2429,6 +2427,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Thicken.EdgeLost': 'Die versetzten Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
   'error.Operation.Thicken.Steps':
     'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden weit versetzt: Ihre Offsets treffen sich nicht mehr.',
+  'error.Operation.Thicken.SideLeans':
+    'Die Seitenfläche entlang {o0} ist gekrümmt und müsste schräg enden, weil daneben eine scharfe Kante der Fläche endet. Das kann der Kernel noch nicht genau bauen.',
   'error.Operation.Thicken.LayersCross':
     'Die beiden Schichten von {o0} schneiden sich. Verringere die Dicke oder wechsle die Seite.',
   'error.Operation.Thicken.Crosses':
@@ -2542,6 +2542,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.EdgeLost': 'Die verschobenen Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
   'error.Operation.Offset.Steps':
     'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden verschoben: Verschoben treffen sie sich nicht mehr.',
+  'error.Operation.Offset.SideLeans':
+    'Die Stufenfläche entlang {o0} ist gekrümmt und müsste schräg enden, weil daneben eine scharfe Kante endet. Das kann der Kernel noch nicht genau bauen.',
   'error.Operation.Offset.Crosses':
     'Die verschobenen Flächen bei {o0} und {o1} schneiden sich: Das Ergebnis würde sich selbst durchdringen.',
   'error.Operation.Offset.LoopsPass':

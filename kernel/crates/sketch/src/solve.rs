@@ -22,10 +22,12 @@ use pm_numerics::{
 use pm_trace::{Module, Span, Trace};
 
 use crate::analysis::{conflicts, worst};
+use crate::cut_corner::CutCorner;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::followed;
 use crate::id::{EntityId, SketchPointId};
+use crate::runs_on::{Among, Hinge, Turning};
 use crate::sketch::Sketch;
 use crate::system::System;
 
@@ -67,10 +69,13 @@ pub enum DragPull {
 /// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). The
 /// solution is the one closest to the stored state with what `drag` pulls at its target, weighted with
 /// [`DRAG_WEIGHT`]. Without a drag, where the solver finds no such solution or one in which an entity of the user
-/// vanishes, the solution is followed from the stored state instead ([`followed`]). And where a segment of a corner
-/// that was cut lies in it on the other side of the sharp corner than in `before`, it is sought once more with these
-/// corners cut anew ([`Sketch::cut_anew`]), from the stored state and then from the solution, and taken from there if
-/// fewer do.
+/// vanishes, the solution is followed from the stored state instead ([`followed`]).
+///
+/// A solution may turn something over against `before`: a curve leaves another one to another side ([`Sketch::hinges`],
+/// not asked in a drag), or a segment of a corner that was cut lies on the other side of the sharp corner, or its cut
+/// is gone ([`Sketch::overturned_corners`]). Then, and without a drag also where nothing was found, the solve starts
+/// again from one start after the other ([`Again::ALL`]) until nothing is turned over. The solution that turns the
+/// fewest over is taken, of equal ones the first.
 ///
 /// Done as soon as every residual is below the constraint target; a solve that ends above it but within the sketch
 /// resolution is still solved.
@@ -87,43 +92,130 @@ pub enum DragPull {
 ///
 /// # Cost
 /// Per step of Gauss-Newton one evaluation of the system per shrinking and O(m²·n + m³); where the solution has to be
-/// followed, the cost of [`followed`] more; for a failure with
-/// [`Diagnosis::Conflicts`] one QR decomposition more. For the corners that were cut that of
-/// [`Sketch::overturned_corners`], and where a segment changed its side all of it up to twice more.
+/// followed, the cost of [`followed`] more; for a failure with [`Diagnosis::Conflicts`] one QR decomposition more.
+/// That of [`Sketch::overturned_corners`] and, without a drag, of [`Sketch::hinges`]; where something was turned over
+/// all of it once more per start.
 pub(crate) fn solve(
     sketch: &Sketch,
     before: &Sketch,
     drag: &[DragPull],
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
-    let first = solve_from(sketch, before, drag, diagnosis)?;
-    let overturned = first.sketch.overturned_corners(before);
-    if overturned.is_empty() {
-        return Ok(first);
-    }
-    let mut pulled = sketch.clone();
-    for pull in drag {
-        match *pull {
-            DragPull::Point { point, target } => pulled.set_position(point, target),
-            DragPull::Radius { circle, target } => pulled.set_radius(circle, target),
+    let turned_over_in = |sketch: &Sketch| TurnedOver {
+        moved: match drag {
+            [] => sketch.hinges(before, Among::Moved),
+            _ => Vec::new(),
+        },
+        corners: sketch.overturned_corners(before),
+    };
+    let first = match solve_from(sketch, before, drag, diagnosis) {
+        Ok(solved) => {
+            let turned_over = turned_over_in(&solved.sketch);
+            if turned_over.count() == 0 {
+                return Ok(solved);
+            }
+            Ok((solved, turned_over))
+        }
+        Err(error) if drag.is_empty() && !sketch.hinges(before, Among::Moved).is_empty() => Err(error),
+        Err(error) => return Err(error),
+    };
+    let hinges = match drag {
+        [] => {
+            let found = first.as_ref().map_or(sketch, |(solved, _)| &solved.sketch);
+            found.hinges(before, Among::All)
+        }
+        _ => Vec::new(),
+    };
+    // The best solution with what it turned over, and the start it was found from.
+    let mut best = first;
+    let mut best_start = sketch.pulled(drag);
+    for again in Again::ALL {
+        let start = match (again, &best) {
+            (Again::Turned(_), _) if hinges.is_empty() => None,
+            (Again::Turned(turning), _) => sketch.turned(before, &hinges, turning),
+            (_, Err(_)) => None,
+            (_, Ok((_, turned_over))) if turned_over.corners.is_empty() => None,
+            (Again::CutFromItsStart, Ok((solved, turned_over))) => {
+                Some(best_start.cut_anew(before, &solved.sketch, &turned_over.corners))
+            }
+            (Again::CutFromTheSolution, Ok((solved, turned_over))) => {
+                Some(solved.sketch.cut_anew(before, &solved.sketch, &turned_over.corners))
+            }
+        };
+        let Some(start) = start else {
+            continue;
+        };
+        let Ok(solved) = solve_from(&start, before, drag, Diagnosis::Worst) else {
+            continue;
+        };
+        let turned_over = turned_over_in(&solved.sketch);
+        let count = turned_over.count();
+        // No solution is worse than one with whatever it turned over.
+        if best.as_ref().map_or(true, |(_, fewest)| count < fewest.count()) {
+            (best, best_start) = (Ok((solved, turned_over)), start);
+        }
+        if count == 0 {
+            break;
         }
     }
-    let from = |start: &Sketch| {
-        let anew = start.cut_anew(before, &first.sketch, &overturned);
-        let second = solve_from(&anew, before, drag, Diagnosis::Worst).ok()?;
-        (second.sketch.overturned_corners(before).len() < overturned.len()).then_some(second)
-    };
-    let second = from(&pulled).or_else(|| from(&first.sketch));
-    Ok(second.unwrap_or(first))
+    best.map(|(solved, _)| solved)
 }
 
-/// Solves `sketch` from its stored state as [`solve`] says, without a second start for the corners that were cut.
+/// What a solution turned over against the sketch before the change.
+struct TurnedOver {
+    /// The hinges at which a curve moved.
+    moved: Vec<Hinge>,
+    /// The corners that were cut and are not on the side they were.
+    corners: Vec<CutCorner>,
+}
+
+impl TurnedOver {
+    /// The hinges at which a curve leaves the other one to another side.
+    fn flips(&self) -> usize {
+        self.moved.iter().filter(|hinge| hinge.has_flipped).count()
+    }
+
+    /// How much is turned over: a corner counts as a curve on another side does.
+    fn count(&self) -> usize {
+        self.flips() + self.corners.len()
+    }
+}
+
+/// From where a solve starts again where its solution turned something over, or there is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Again {
+    /// From the stored state with what hangs on a curve that changed its side turned along ([`Sketch::turned`]).
+    Turned(Turning),
+    /// From where the best solution so far was found from, with the corners it turned over cut anew
+    /// ([`Sketch::cut_anew`]): the far ends of their segments are where the change found them.
+    CutFromItsStart,
+    /// From the best solution so far, with the corners it turned over cut anew.
+    CutFromTheSolution,
+}
+
+impl Again {
+    /// Every one, in the order they are tried. The corners come last: what hangs on a curve turns along with the corners
+    /// in it, and a corner still turned over after that is cut anew where the turned solution has it.
+    const ALL: [Again; 6] = {
+        let [on_the_model, along, gave_way, turned_more] = Turning::ALL;
+        [
+            Again::Turned(on_the_model),
+            Again::Turned(along),
+            Again::Turned(gave_way),
+            Again::Turned(turned_more),
+            Again::CutFromItsStart,
+            Again::CutFromTheSolution,
+        ]
+    };
+}
+
+/// Solves `sketch` from its stored state as [`solve`] says, without a second start for what was turned over.
 ///
 /// # Errors
 /// Those of [`solve`].
 ///
 /// # Cost
-/// That of [`solve`] without its second start.
+/// That of [`solve`], without its second start.
 fn solve_from(
     sketch: &Sketch,
     before: &Sketch,
@@ -306,11 +398,23 @@ fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
             out.set_radius(id, radius);
         }
     }
-    out.place_instances(system.followers());
+    out.place_images(system.followers());
     out
 }
 
 impl Sketch {
+    /// This sketch with what `drag` pulls at its target, and nothing else moved.
+    fn pulled(&self, drag: &[DragPull]) -> Sketch {
+        let mut pulled = self.clone();
+        for pull in drag {
+            match *pull {
+                DragPull::Point { point, target } => pulled.set_position(point, target),
+                DragPull::Radius { circle, target } => pulled.set_radius(circle, target),
+            }
+        }
+        pulled
+    }
+
     /// Solves every constraint from the stored state as the start and returns the sketch with the solved coordinates
     /// and radii. The analysis stays that of the last structural change. The sketch feature solves at every
     /// regeneration through [`Sketch::with_derived`], which is this solve for a sketch without derivations: because the

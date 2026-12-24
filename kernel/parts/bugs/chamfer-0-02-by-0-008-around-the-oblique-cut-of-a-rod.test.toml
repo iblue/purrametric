@@ -1,0 +1,13 @@
+description = "A chamfer of 0.02 and 0.008 around the oblique cut of a rod r = 1: the Faces turn by 45° up to 135°. Where they turn by much, one length is far shorter than the other times the cosine of the turn, so that no ball between the Faces has these contacts."
+# Both lengths were measured on the mesh at 24 places along the rim: off by 0.003 % at most.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 62.83131805320774
+area = 133.19609510273094
+centroid = [0.012500105162610334, -0.00000000000003453958286210764, 10.006164830013041]

@@ -2,15 +2,22 @@
 //! both read from the normals of its faces. Decided here and not in the oriented geometry, because they need a
 //! tolerance.
 
+use std::cmp::Ordering;
+
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, NORMAL_ROUNDING, Vec3, classify, compare_with_tolerance, floored_tolerance,
-    larger_exact, part_bounds,
+    ANGULAR_RESOLUTION, Comparison, Extremum, NORMAL_ROUNDING, Vec3, classify, compare_exact, compare_with_tolerance,
+    floored_tolerance, larger_exact, part_bounds,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, LaneRef, VertexId};
 
 use crate::{Convexity, Cusp};
+
+/// The share of the stretch between two places of an edge within which the place where its faces turn least is found
+/// ([`least_turn`]). Around a least value the angle rises with the square of the distance, so that it is found to about
+/// the square of this share of what it rises over the stretch, below the angular resolution.
+const LEAST_TURN_SHARE: f64 = 1e-6;
 
 /// See [`crate::FaceAlgorithmsEdgeRef::joins_smoothly_at`].
 pub(crate) fn joins_smoothly_at(edge: EdgeRef<'_>, t: f64) -> bool {
@@ -97,6 +104,53 @@ pub(crate) fn convexity(edge: EdgeRef<'_>, t: f64) -> Convexity {
         },
         Comparison::Greater => Convexity::Concave(angle),
     }
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::least_turn`].
+pub(crate) fn least_turn(edge: EdgeRef<'_>, samples: usize) -> (f64, f64) {
+    assert!(
+        samples >= 2,
+        "the places along an edge include its two ends, got {samples}"
+    );
+    let turn = |t: f64| convexity(edge, t).signed_angle().abs();
+    let less = |a: f64, b: f64| {
+        compare_exact(
+            a,
+            b,
+            "angles between the normals of one edge, the least of which is sought; a tie keeps the first",
+        ) == Ordering::Less
+    };
+    let places: Vec<(f64, f64)> = part_bounds(edge.t0(), edge.t1(), samples - 1)
+        .map(|t| (t, turn(t)))
+        .collect();
+    let last = places.len() - 1;
+    let least = places
+        .iter()
+        .copied()
+        .reduce(|best, place| if less(place.1, best.1) { place } else { best })
+        .expect("an edge has places");
+    // Faces that turn alike at every place turn so along the whole edge, as along every edge of a box and every rim.
+    if places
+        .iter()
+        .all(|&(_, angle)| classify(angle - least.1, ANGULAR_RESOLUTION) == Comparison::Within)
+    {
+        return least;
+    }
+    // The last place of a ring is its first one: beside it lie the second and the last but one.
+    let ring = edge.is_ring();
+    let beside = |k: usize| {
+        let before = if k > 0 { Some(k - 1) } else { ring.then(|| last - 1) };
+        let after = if k < last { Some(k + 1) } else { ring.then_some(1) };
+        [before, after]
+    };
+    (0..=last)
+        .filter(|&k| beside(k).into_iter().flatten().all(|n| !less(places[n].1, places[k].1)))
+        .map(|k| {
+            let (a, b) = (places[k.saturating_sub(1)].0, places[(k + 1).min(last)].0);
+            let (t, value) = Extremum::maximize(|t| -turn(t), a, b, LEAST_TURN_SHARE * (b - a));
+            (t, -value)
+        })
+        .fold(least, |best, place| if less(place.1, best.1) { place } else { best })
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::cusp_at`].

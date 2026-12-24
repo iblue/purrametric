@@ -625,8 +625,187 @@ impl BallCurve {
     }
 }
 
+/// What fixes the two contact points of a chamfer that is measured from its edge ([`BlendSection::EdgeChord`]), in the
+/// plane across the edge at each of its points.
+///
+/// A length is the straight distance of a contact point from the point of the edge there: on a plane the length along
+/// it. A contact point of a given length depends on its own support alone, so it exists wherever that support reaches
+/// so far from the edge, however the edge opens.
+///
+/// Invariant: every length is positive, and the angle lies between 0 and π. Established by the caller (a feature checks
+/// its measures).
+///
+/// # Cost
+/// 24 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EdgeChord {
+    /// The lengths of both contact points, [left, right].
+    Lengths([f64; 2]),
+    /// The length of one contact point and the angle in it between the chord and the line to the point of the edge.
+    /// The other contact point is the first point in which the chord at this angle meets the other support, on the way
+    /// over it from the edge. The supports turn by more than the angle at every place of the edge: only there do both
+    /// contact points come to the edge as the length gets shorter.
+    LengthAngle {
+        /// The support with the contact point of the given length.
+        side: SupportSide,
+        /// The length of that contact point.
+        length: f64,
+        /// The angle of the triangle of the edge point and both contact points in that contact point.
+        angle: f64,
+    },
+}
+
+impl EdgeChord {
+    /// The lengths of both contact points where both supports are planes whose normals turn by `opening` across the
+    /// edge, so that the angle of the wedge at the edge is π − `opening`.
+    ///
+    /// The other length of a length ℓ with the angle α follows from the triangle of the edge point and both contact
+    /// points, whose angles are π − `opening`, α and `opening` − α: ℓ · sin α / sin(`opening` − α).
+    ///
+    /// # Returns
+    /// The lengths [left, right]; empty where the chord at the angle runs along the other plane or away from it, since
+    /// the angle is that of the opening or a larger one within the angular resolution.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+    ///
+    /// use pm_geometry::{EdgeChord, SupportSide};
+    ///
+    /// let chord = EdgeChord::LengthAngle { side: SupportSide::Right, length: 2.0, angle: FRAC_PI_4 };
+    /// // At a right angle a chord at 45° makes both lengths equal; it never meets a plane that opens by 45°.
+    /// let [left, right] = chord.lengths_at(FRAC_PI_2).expect("the chord meets the left plane");
+    /// assert!((left - 2.0).abs() < 1e-12 && right == 2.0);
+    /// assert_eq!(chord.lengths_at(FRAC_PI_4), None);
+    /// ```
+    pub fn lengths_at(self, opening: f64) -> Option<[f64; 2]> {
+        match self {
+            EdgeChord::Lengths(lengths) => Some(lengths),
+            EdgeChord::LengthAngle { side, length, angle } => {
+                match compare_with_tolerance(opening, angle, ANGULAR_RESOLUTION) {
+                    Comparison::Greater => {}
+                    Comparison::Less | Comparison::Within => return None,
+                }
+                let other = length * sin(angle) / sin(opening - angle);
+                Some(match side {
+                    SupportSide::Left => [length, other],
+                    SupportSide::Right => [other, length],
+                })
+            }
+        }
+    }
+
+    /// The width of the chord, the distance of its two contact points, where both supports are planes whose normals
+    /// turn by `opening` across the edge ([`EdgeChord::lengths_at`]).
+    ///
+    /// # Returns
+    /// The width; empty where the chord at an angle does not meet the other plane.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use pm_geometry::EdgeChord;
+    ///
+    /// let width = EdgeChord::Lengths([3.0, 4.0]).width_at(FRAC_PI_2).expect("two lengths have a chord");
+    /// assert!((width - 5.0).abs() < 1e-12);
+    /// ```
+    pub fn width_at(self, opening: f64) -> Option<f64> {
+        let [left, right] = self.lengths_at(opening)?;
+        // The way from the one contact point to the other, along the first support and across it.
+        Some(Vec2::new(left + right * cos(opening), right * sin(opening)).length())
+    }
+
+    /// The largest given length, the lever of the cross section: the larger of two lengths, or the one beside an angle,
+    /// where the other depends on how the edge opens ([`EdgeChord::lengths_at`]).
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::EdgeChord;
+    ///
+    /// assert_eq!(EdgeChord::Lengths([1.0, 2.5]).lever(), 2.5);
+    /// ```
+    pub fn lever(self) -> f64 {
+        match self {
+            EdgeChord::Lengths([left, right]) => larger_exact(
+                left,
+                right,
+                "given lengths, the larger of which is the lever; a tie changes nothing",
+            ),
+            EdgeChord::LengthAngle { length, .. } => length,
+        }
+    }
+
+    /// A lower bound of both lengths, however the edge opens: the smaller of two lengths; beside an angle α the given
+    /// length ℓ times sin α, because the other length ℓ · sin α / sin(opening − α) is at least that.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_6;
+    ///
+    /// use pm_geometry::{EdgeChord, SupportSide};
+    ///
+    /// let chord = EdgeChord::LengthAngle { side: SupportSide::Left, length: 2.0, angle: FRAC_PI_6 };
+    /// assert!((chord.least_length() - 1.0).abs() < 1e-12);
+    /// ```
+    pub fn least_length(self) -> f64 {
+        match self {
+            EdgeChord::Lengths([left, right]) => smaller_exact(
+                left,
+                right,
+                "given lengths, of which the smaller bounds both; a tie changes nothing",
+            ),
+            EdgeChord::LengthAngle { length, angle, .. } => length * sin(angle),
+        }
+    }
+
+    /// The same chord with every length multiplied by `factor` and with `mirrored` its sides exchanged: that of the
+    /// image of the edge and its supports under a similarity.
+    ///
+    /// # Preconditions
+    /// `factor` > 0.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::EdgeChord;
+    ///
+    /// assert_eq!(EdgeChord::Lengths([1.0, 2.0]).similar(3.0, true), EdgeChord::Lengths([6.0, 3.0]));
+    /// ```
+    pub fn similar(self, factor: f64, mirrored: bool) -> EdgeChord {
+        match self {
+            EdgeChord::Lengths([left, right]) => {
+                let (left, right) = (left * factor, right * factor);
+                EdgeChord::Lengths(if mirrored { [right, left] } else { [left, right] })
+            }
+            EdgeChord::LengthAngle { side, length, angle } => EdgeChord::LengthAngle {
+                side: if mirrored { side.other() } else { side },
+                length: length * factor,
+                angle,
+            },
+        }
+    }
+}
+
 /// The cross section of a blend: a ball between the supports and a curve between its contact points, or the chord of
 /// a chamfer, with the courses of their parameters along the edge.
+///
+/// A chamfer comes in two kinds, by what its size is measured from: the offsets of its supports
+/// ([`BlendSection::Chamfer`]) or the point of the edge ([`BlendSection::EdgeChord`]).
 ///
 /// A section of a ball is two independent choices ([`BallSize`], [`BallCurve`]): what fixes the ball at a place, and
 /// what curve joins its contact points. What the operation asks of a section follows from these two
@@ -656,6 +835,15 @@ pub enum BlendSection {
     /// section there. Only the fold knows a centre beyond a support: between supports without a
     /// symmetry the procedural surface finds no first cross section and the blend reports that.
     Chamfer(Law, Law),
+    /// Chamfer: a straight chord across the edge whose contact points are measured from the point of the edge, in the
+    /// plane across the edge there ([`EdgeChord`]). No ball fixes it: the point of the edge takes the place of the
+    /// centre, from which the contact points have their distances, and a support that bends towards the edge or away
+    /// from it changes nothing of the given lengths.
+    ///
+    /// The chord has no cross section where a support does not reach the length, where the chord at a given angle does
+    /// not meet the other support, or where the edge no longer opens the way it did. Its size is constant along the
+    /// edge; where the edge opens differently from place to place, so do its angles with the supports.
+    EdgeChord(EdgeChord),
 }
 
 impl BlendSection {
@@ -716,7 +904,7 @@ impl BlendSection {
                 size: BallSize::Radius(Law::Constant(radius)),
                 curve: curve.clone(),
             },
-            BlendSection::Chamfer(..) => self.clone(),
+            BlendSection::Chamfer(..) | BlendSection::EdgeChord(_) => self.clone(),
         }
     }
 
@@ -736,7 +924,8 @@ impl BlendSection {
         Arc::new(section.mapped(|law| law.restricted(f0, f1), |law| law.restricted(f0, f1)))
     }
 
-    /// The courses of the section: the size of a ball and the rho of a conic, or the two offsets of a chamfer.
+    /// The courses of the section: the size of a ball and the rho of a conic, or the two offsets of a chamfer; none of
+    /// a chamfer measured from its edge, whose size is constant.
     ///
     /// # Cost
     /// O(1).
@@ -750,6 +939,7 @@ impl BlendSection {
                 },
             ],
             BlendSection::Chamfer(left, right) => [Some(left), Some(right)],
+            BlendSection::EdgeChord(_) => [None, None],
         }
     }
 
@@ -817,6 +1007,7 @@ impl BlendSection {
                 curve: curve.mapped(shape),
             },
             BlendSection::Chamfer(left, right) => BlendSection::Chamfer(length(left), length(right)),
+            BlendSection::EdgeChord(_) => self.clone(),
         }
     }
 
@@ -857,12 +1048,14 @@ impl BlendSection {
         match self {
             BlendSection::Ball { size, curve } => size.law().is_constant() && curve.is_constant(),
             BlendSection::Chamfer(left, right) => left.is_constant() && right.is_constant(),
+            BlendSection::EdgeChord(_) => true,
         }
     }
 
     /// A lower bound of the size of the cross section along the edge: the smallest size of the ball, the smallest
     /// offset of both courses of a chamfer whose centre lies inside the wedge, and the largest offset where it lies
-    /// beyond a support: the other then says nothing about the chord, which it can leave wide at an offset of nearly 0.
+    /// beyond a support: the other then says nothing about the chord, which it can leave wide at an offset of nearly 0;
+    /// the least length of a chamfer measured from its edge ([`EdgeChord::least_length`]).
     ///
     /// What the operation compares with the minimum size, one question instead of a match on every kind.
     ///
@@ -890,6 +1083,27 @@ impl BlendSection {
                     Comparison::Less | Comparison::Within => larger,
                 }
             }
+            BlendSection::EdgeChord(chord) => chord.least_length(),
+        }
+    }
+
+    /// What fixes the contact points of a chamfer measured from its edge; empty for every other section.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSection, EdgeChord, Law};
+    ///
+    /// let chord = EdgeChord::Lengths([1.0, 2.0]);
+    /// assert_eq!(BlendSection::EdgeChord(chord).edge_chord(), Some(chord));
+    /// assert_eq!(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)).edge_chord(), None);
+    /// ```
+    pub fn edge_chord(&self) -> Option<EdgeChord> {
+        match self {
+            BlendSection::EdgeChord(chord) => Some(*chord),
+            BlendSection::Ball { .. } | BlendSection::Chamfer(..) => None,
         }
     }
 
@@ -900,7 +1114,7 @@ impl BlendSection {
     pub fn ball_size(&self) -> Option<&BallSize> {
         match self {
             BlendSection::Ball { size, .. } => Some(size),
-            BlendSection::Chamfer(..) => None,
+            BlendSection::Chamfer(..) | BlendSection::EdgeChord(_) => None,
         }
     }
 
@@ -920,7 +1134,7 @@ impl BlendSection {
     pub fn ball_curve(&self) -> Option<&BallCurve> {
         match self {
             BlendSection::Ball { curve, .. } => Some(curve),
-            BlendSection::Chamfer(..) => None,
+            BlendSection::Chamfer(..) | BlendSection::EdgeChord(_) => None,
         }
     }
 
@@ -942,7 +1156,8 @@ impl BlendSection {
                 size: BallSize::Width(_),
                 ..
             }
-            | BlendSection::Chamfer(..) => None,
+            | BlendSection::Chamfer(..)
+            | BlendSection::EdgeChord(_) => None,
         }
     }
 
@@ -1019,7 +1234,8 @@ impl BlendSection {
     /// Where the centre of a blend lies; whether it folds asks [`BlendSection::is_constant`] as well.
     ///
     /// # Returns
-    /// The distances [left, right]; empty where a course varies.
+    /// The distances [left, right]; empty where a course varies, and for a chamfer measured from its edge, whose
+    /// contact points are no feet of a centre.
     ///
     /// # Cost
     /// O(1).
@@ -1038,6 +1254,7 @@ impl BlendSection {
             BlendSection::Chamfer(left, right) => {
                 (left.is_constant() && right.is_constant()).then(|| [left.at(0.0), right.at(0.0)])
             }
+            BlendSection::EdgeChord(_) => None,
         }
     }
 
@@ -1045,7 +1262,8 @@ impl BlendSection {
     /// supports. Such a section stands on whatever Faces its ball touches. Two different offsets describe a chord at a
     /// fixed angle between two given supports, and on a Face at another angle the same offsets are another chord.
     ///
-    /// Two constant offsets are the same within the linear resolution, varying ones where their courses are equal.
+    /// Two constant offsets are the same within the linear resolution, varying ones where their courses are equal. The
+    /// contact points of a chamfer measured from its edge are those of no ball, whatever its lengths.
     ///
     /// # Cost
     /// O(1); a comparison of two courses for a varying chamfer.
@@ -1066,11 +1284,12 @@ impl BlendSection {
                 compare_with_tolerance(left, right, LINEAR_RESOLUTION) == Comparison::Within
             }
             (BlendSection::Chamfer(left, right), None) => left == right,
+            (BlendSection::EdgeChord(_), _) => false,
         }
     }
 
     /// The same cross section with its two sides exchanged, for the supports in the other order: a ball and its curve
-    /// are symmetric and stay as they are, the offsets of a chamfer change places.
+    /// are symmetric and stay as they are, the offsets or the lengths of a chamfer change places.
     ///
     /// The one conversion from the side of a chain, seen from outside, to the side of the edge of a blend.
     ///
@@ -1114,7 +1333,7 @@ impl BlendSection {
         let unit = compare_exact(factor, 1.0, "a length factor, exactly 1 for a rigid motion") == Ordering::Equal;
         match section.as_ref() {
             BlendSection::Ball { .. } if unit => section.clone(),
-            BlendSection::Chamfer(..) if unit && !mirrored => section.clone(),
+            BlendSection::Chamfer(..) | BlendSection::EdgeChord(_) if unit && !mirrored => section.clone(),
             BlendSection::Ball { .. } => Arc::new(section.mapped(|law| law.scaled(factor), Law::clone)),
             BlendSection::Chamfer(left, right) => {
                 let (left, right) = (left.scaled(factor), right.scaled(factor));
@@ -1124,6 +1343,7 @@ impl BlendSection {
                     BlendSection::Chamfer(left, right)
                 })
             }
+            BlendSection::EdgeChord(chord) => Arc::new(BlendSection::EdgeChord(chord.similar(factor, mirrored))),
         }
     }
 
@@ -1207,7 +1427,7 @@ impl BlendSection {
     /// assert!(!BlendSection::conic(Law::Constant(1.0), Law::Constant(0.5)).is_chord());
     /// ```
     pub fn is_chord(&self) -> bool {
-        matches!(self, BlendSection::Chamfer(..))
+        matches!(self, BlendSection::Chamfer(..) | BlendSection::EdgeChord(_))
     }
 
     /// Whether the cross section meets both supports tangentially at its contact points: every curve between the
@@ -1233,7 +1453,8 @@ impl BlendSection {
     }
 
     /// An upper bound of the size of the cross section along the edge: the largest size of the ball, or the largest
-    /// offset of both courses of a chamfer.
+    /// offset of both courses of a chamfer; of a chamfer measured from its edge the lever of its lengths
+    /// ([`EdgeChord::lever`]), beside an angle the given one alone.
     ///
     /// What bounds the width of the strip of a blend, the measure of its extension.
     ///
@@ -1247,6 +1468,7 @@ impl BlendSection {
                 right.max(),
                 "bounds of two courses, of which the larger bounds both; a tie changes nothing",
             ),
+            BlendSection::EdgeChord(chord) => chord.lever(),
         }
     }
 }
@@ -1288,6 +1510,46 @@ impl SupportSide {
         match self {
             SupportSide::Left => 0,
             SupportSide::Right => 1,
+        }
+    }
+
+    /// The other side.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SupportSide;
+    ///
+    /// assert_eq!(SupportSide::Left.other(), SupportSide::Right);
+    /// ```
+    pub fn other(self) -> SupportSide {
+        match self {
+            SupportSide::Left => SupportSide::Right,
+            SupportSide::Right => SupportSide::Left,
+        }
+    }
+
+    /// `v` turned by a right angle about the unit tangent `tangent` of the edge, in the sense of this side: from the
+    /// normal of its support, towards the side of the centre, to the direction in which the support runs from the edge,
+    /// `v` × `tangent` on the left and `tangent` × `v` on the right, however the supports open. The way from a contact
+    /// point back to the edge turns by it into that normal. As long as `v` is, where `v` is perpendicular to the
+    /// tangent.
+    ///
+    /// # Cost
+    /// O(1), one cross product.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SupportSide;
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The upper front edge of a box along x, its centre inside: the front runs down, the top runs back.
+    /// assert_eq!(SupportSide::Left.quarter_turn(Vec3::Y, Vec3::X), -Vec3::Z);
+    /// assert_eq!(SupportSide::Right.quarter_turn(-Vec3::Z, Vec3::X), Vec3::Y);
+    /// ```
+    pub fn quarter_turn(self, v: Vec3, tangent: Vec3) -> Vec3 {
+        match self {
+            SupportSide::Left => v.cross(tangent),
+            SupportSide::Right => tangent.cross(v),
         }
     }
 }
@@ -1544,6 +1806,30 @@ impl Symmetry {
         }
     }
 
+    /// The velocity of the point `p` under the motion, its change per unit of dt: the direction of a translation, and
+    /// z × (p − o) for a rotation about the axis z through o, as long as `p` is far from the axis. At the point of the
+    /// edge at t it is the derivative of the edge there.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, CurveEval, Frame, Symmetry};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let rim = Curve::Circle(Circle::new(frame, 2.0));
+    /// let turn = Symmetry::of(&rim).expect("a circle turns into itself");
+    /// assert_eq!(turn.velocity_at(rim.eval(0.0)), rim.derivative(0.0));
+    /// ```
+    pub fn velocity_at(&self, p: Vec3) -> Vec3 {
+        match self {
+            Symmetry::Translation(d) => *d,
+            Symmetry::Rotation(frame) => frame.z().cross(p - frame.origin()),
+        }
+    }
+
     /// The dt whose motion carries the cross section through `from` into the one through `to`: the distance along
     /// the direction for a translation, the angle about the axis for a rotation, in (−π, π].
     ///
@@ -1693,7 +1979,10 @@ enum CrossShape {
     },
     /// The line through both contact points; v is the distance from `middle` towards the right contact point.
     Chord {
-        /// The distances of the centre from the left and the right support.
+        /// What the contact points hang on, and with them the centre and the offsets.
+        origin: ChordOrigin,
+        /// The distances of the contact points from the centre: the offsets of both supports from it, or the lengths
+        /// from the point of the edge.
         offsets: [f64; 2],
         /// The middle of the contact points, at v = 0.
         middle: Vec3,
@@ -1818,6 +2107,15 @@ impl Section2 {
         }
     }
 
+    /// The unit normal of the support at its point nearest to `q`, that of its surface; empty at the centre of a
+    /// circle.
+    fn normal_at(self, q: Vec2) -> Option<Vec2> {
+        match self {
+            Section2::Line { n, .. } => Some(n),
+            Section2::Circle { centre, outward, .. } => (q - centre).normalized().map(|d| d * outward),
+        }
+    }
+
     /// The point of the support nearest to `q`; empty at the centre of a circle, where every point is.
     fn foot(self, q: Vec2) -> Option<Vec2> {
         match self {
@@ -1827,18 +2125,31 @@ impl Section2 {
     }
 }
 
-/// The cross section of a chamfer at t0, as far as it does not depend on the kind: where the offsets of its supports
-/// meet and the feet of that point, in the coordinates of the plane of the cross section.
+/// What the contact points of a chord hang on in its cross section ([`ChordSection`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChordOrigin {
+    /// They are the feet of the centre in which the offsets of the supports meet ([`BlendSection::Chamfer`]).
+    Offsets,
+    /// They are measured from the point of the edge ([`BlendSection::EdgeChord`]).
+    Edge,
+}
+
+/// The cross section of a chamfer at t0, as far as it does not depend on the motion along the edge: its contact points
+/// and what they hang on, in the coordinates of the plane of the cross section.
 struct ChordSection<'a> {
     symmetry: Symmetry,
     plane: &'a CrossPlane,
-    /// The centre C.
+    origin: ChordOrigin,
+    /// The point the contact points have their distances from: the centre C in which the offsets of the supports meet,
+    /// or the point of the edge itself.
     centre: Vec2,
     /// The point of the edge.
     edge_point: Vec2,
-    /// The feet of C on the left and the right support.
+    /// The contact points on the left and the right support.
     feet: [Vec2; 2],
-    /// The distances of C from the left and the right support.
+    /// Along the normal of each support at its contact point, towards the side of the centre, of any length.
+    normals: [Vec2; 2],
+    /// The distances of the contact points from `centre`, those of a centre signed along `normals`.
     offsets: [f64; 2],
     /// The unit tangent of the edge at t0.
     tangent: Vec3,
@@ -1846,26 +2157,17 @@ struct ChordSection<'a> {
 
 impl ChordSection<'_> {
     /// How far each foot lies from the edge on its support, along the support at the foot, against the linear
-    /// resolution: `Greater` on the side of the edge where the support lies, `Within` at the edge, `Less` beyond it.
-    ///
-    /// With the normal n of a support on the side of its positive offset, the left support runs from the edge along
-    /// n × T and the right one along T × n, however the supports open.
+    /// resolution: `Greater` on the side of the edge where the support lies ([`SupportSide::quarter_turn`]), `Within`
+    /// at the edge, `Less` beyond it.
     ///
     /// # Cost
     /// O(1), two cross products.
     fn feet_beside_the_edge(&self) -> [Comparison; 2] {
-        let along = [SupportSide::Left, SupportSide::Right].map(|side| {
+        [SupportSide::Left, SupportSide::Right].map(|side| {
             let k = side.index();
-            // The offset is the signed length of this vector along the normal, so their product points along it.
-            let normal = self.plane.vector((self.centre - self.feet[k]) * self.offsets[k]);
-            match side {
-                SupportSide::Left => normal.cross(self.tangent),
-                SupportSide::Right => self.tangent.cross(normal),
-            }
-        });
-        [0, 1].map(|k| {
+            let along = side.quarter_turn(self.plane.vector(self.normals[k]), self.tangent);
             let from_edge = self.plane.vector(self.feet[k] - self.edge_point);
-            match along[k].normalized() {
+            match along.normalized() {
                 Some(direction) => classify(from_edge.dot(direction), LINEAR_RESOLUTION),
                 None => Comparison::Within,
             }
@@ -2166,6 +2468,102 @@ impl FoldCut {
         (offsets, met, nearest)
     }
 
+    /// The cross section of a chamfer measured from the edge ([`EdgeChord`]), whose unit tangent at t0 is `tangent`.
+    /// The contact point of a given length is the point of its support at that length from the point of the edge, on
+    /// the side to which the support runs from it; the contact point beside an angle is the first point in which the
+    /// chord from the other one at that angle meets its support.
+    ///
+    /// # Returns
+    /// Empty where a support does not reach its length, where the chord does not meet the other support, or where it
+    /// meets it so flat that turning it by the angular resolution would move the contact point by more than the linear
+    /// resolution.
+    ///
+    /// # Cost
+    /// O(1).
+    fn edge_chord(&self, chord: EdgeChord, tangent: Vec3) -> Option<ChordSection<'_>> {
+        let edge_point = self.plane.coordinates(self.e_point);
+        let normal = |side: SupportSide, q: Vec2| {
+            let (support, sign) = self.supports[side.index()];
+            support.normal_at(q).map(|n| n * sign)
+        };
+        let at_length = |side: SupportSide, length: f64| {
+            let along = side.quarter_turn(self.plane.vector(normal(side, edge_point)?), tangent);
+            let along = self.plane.direction(along);
+            let around = Section2::Circle {
+                centre: edge_point,
+                radius: length,
+                outward: 1.0,
+            };
+            let (support, _) = self.supports[side.index()];
+            support.meet(around).into_iter().max_by(|p, q| {
+                compare_exact(
+                    (*p - edge_point).dot(along),
+                    (*q - edge_point).dot(along),
+                    "the two points of a support at one length from the edge, on opposite sides of it; on a tie, where \
+                     the support ends its reach, either is it",
+                )
+            })
+        };
+        let feet = match chord {
+            EdgeChord::Lengths([left, right]) => [
+                at_length(SupportSide::Left, left)?,
+                at_length(SupportSide::Right, right)?,
+            ],
+            EdgeChord::LengthAngle { side, length, angle } => {
+                let given = at_length(side, length)?;
+                let to_edge = (edge_point - given).normalized()?;
+                // Across the line to the edge, to the side on which the other support runs: that line is the reverse of
+                // the way of the given support from the edge.
+                let across = self
+                    .plane
+                    .direction(side.quarter_turn(self.plane.vector(to_edge), tangent));
+                let along = to_edge * cos(angle) + across * sin(angle);
+                let normal_of_chord = along.perpendicular();
+                let line = Section2::Line {
+                    n: normal_of_chord,
+                    c: normal_of_chord.dot(given),
+                };
+                let (support, _) = self.supports[side.other().index()];
+                let ahead = |p: Vec2| (p - given).dot(along);
+                let other = support
+                    .meet(line)
+                    .into_iter()
+                    .filter(|&p| classify(ahead(p), LINEAR_RESOLUTION) == Comparison::Greater)
+                    .min_by(|p, q| {
+                        compare_exact(
+                            ahead(*p),
+                            ahead(*q),
+                            "the points in which a chord meets a support, the first of which is its contact point; on \
+                             a tie, where it touches the support, either is it",
+                        )
+                    })?;
+                let steepness = support.normal_at(other)?.dot(along).abs();
+                match classify(ahead(other) * ANGULAR_RESOLUTION, LINEAR_RESOLUTION * steepness) {
+                    Comparison::Greater => return None,
+                    Comparison::Less | Comparison::Within => {}
+                }
+                match side {
+                    SupportSide::Left => [given, other],
+                    SupportSide::Right => [other, given],
+                }
+            }
+        };
+        Some(ChordSection {
+            symmetry: self.symmetry,
+            plane: &self.plane,
+            origin: ChordOrigin::Edge,
+            centre: edge_point,
+            edge_point,
+            feet,
+            normals: [
+                normal(SupportSide::Left, feet[0])?,
+                normal(SupportSide::Right, feet[1])?,
+            ],
+            offsets: feet.map(|foot| (foot - edge_point).length()),
+            tangent,
+        })
+    }
+
     /// The distance of the two contact points of the ball of radius `radius`: the feet of its centre ([`FoldCut::centre`])
     /// on both supports; empty where the ball has no centre or a foot.
     ///
@@ -2392,32 +2790,57 @@ impl Surface {
                 resolved = Arc::new(section.with_ball_radius(radius));
                 &resolved
             }
-            BlendSection::Ball { .. } | BlendSection::Chamfer(..) => section,
+            BlendSection::Ball { .. } | BlendSection::Chamfer(..) | BlendSection::EdgeChord(_) => section,
         };
-        let distances = section
-            .constant_offsets()
-            .expect("the courses of the section are constant and its ball has a radius");
-        // A circle has one radius: both distances are it.
+        // A circle has one radius: both distances from the centre are it.
         let ball = section.constant_size();
         if ball.is_none() && near.is_some() {
             return Err(NotFolded::ChordOnACurve);
         }
-        let size = larger_exact(
-            distances[0],
-            distances[1],
-            "stored sizes of the cross section, the larger of which is its lever; a tie changes nothing",
-        );
         let symmetry = cut.symmetry;
         Trace::step(Module::Geometry, "fold.symmetry", || {
-            let shape = match ball {
-                Some(radius) => format!("r = {radius}"),
-                None => format!("offsets {}, {}", distances[0], distances[1]),
+            let shape = match (ball, section.constant_offsets()) {
+                (Some(radius), _) => format!("r = {radius}"),
+                (None, Some([left, right])) => format!("offsets {left}, {right}"),
+                (None, None) => format!("{section:?}"),
             };
             (
                 format!("{symmetry:?}, both supports keep their shape: {left_surface}, {right_surface}; {shape}"),
                 vec![drawn_curve("blended-edge", edge, t0, t1)],
             )
         });
+        if let Some(chord) = section.edge_chord() {
+            let tangent = edge.derivative(t0).normalized().ok_or(NotFolded::EdgeWithoutTangent)?;
+            let cross = cut.edge_chord(chord, tangent);
+            Trace::step(Module::Geometry, "fold.chord", || {
+                let (plane, near_edge) = (&cut.plane, cut.plane.coordinates(cut.e_point));
+                let supports = cut.supports.map(|(support, _)| support);
+                let mut values = plane.drawn(supports, [None, None], &[], None, chord.lever(), None, near_edge);
+                if let Some(cross) = &cross {
+                    let feet: Vec<Vec3> = cross.feet.iter().map(|&q| plane.point(q)).collect();
+                    values.push(Tagged::value("contact.point", TracedPoints::new(feet.clone())));
+                    values.push(Tagged::value("chord", TracedPolyline::new(feet)));
+                }
+                let text = match &cross {
+                    Some(_) => "a contact point on each support, measured from the edge",
+                    None => "a support without its contact point",
+                };
+                (text.to_string(), values)
+            });
+            let Some(cross) = cross else {
+                return no_section;
+            };
+            let supports = [left_surface, right_surface];
+            return Ok(Surface::fold_chord(&cross, supports, cut.e_point, t0, t1));
+        }
+        let distances = section
+            .constant_offsets()
+            .expect("the courses of the section are constant and its ball has a radius");
+        let size = larger_exact(
+            distances[0],
+            distances[1],
+            "stored sizes of the cross section, the larger of which is its lever; a tie changes nothing",
+        );
         let (e_point, plane) = (cut.e_point, &cut.plane);
         let [(sl, _), (sr, _)] = cut.supports;
         let e2 = plane.coordinates(e_point);
@@ -2455,7 +2878,8 @@ impl Surface {
             BlendSection::Ball {
                 curve: BallCurve::Arc, ..
             }
-            | BlendSection::Chamfer(..) => None,
+            | BlendSection::Chamfer(..)
+            | BlendSection::EdgeChord(_) => None,
         };
         if let Some(curve) = profile {
             let cross = ProfileSection {
@@ -2473,9 +2897,13 @@ impl Surface {
             let cross = ChordSection {
                 symmetry,
                 plane,
+                origin: ChordOrigin::Offsets,
                 centre: m2,
                 edge_point: e2,
                 feet: [cl, cr],
+                // An offset is the signed length of the way from the foot to the centre along the normal, so their
+                // product points along the normal.
+                normals: [(m2 - cl) * distances[0], (m2 - cr) * distances[1]],
                 offsets: distances,
                 tangent: edge.derivative(t0).normalized().ok_or(NotFolded::EdgeWithoutTangent)?,
             };
@@ -2632,7 +3060,8 @@ impl Surface {
     /// The folded chord of a chamfer, from its cross section at t0 ([`ChordSection`]), between the surfaces of its
     /// supports. M is the middle of the contact points and X the unit direction from the left to the right one, so that
     /// the cross section is S = M + v · X with v_left = −ℓ/2 and v_right = ℓ/2 for the distance ℓ of the contact
-    /// points; e is the unit normal of the chord away from the centre, which is not M − C for different offsets.
+    /// points; e is the unit normal of the chord away from the centre, which is not M − C for different offsets, and
+    /// towards the edge where the contact points are measured from it.
     ///
     /// | Symmetry | Chord | Surface | (u, v) on the surface |
     /// |---|---|---|---|
@@ -2651,11 +3080,12 @@ impl Surface {
     /// a contact point beyond the axis has no section, since a chord does not fold over the axis as a lemon does.
     ///
     /// # Errors
-    /// [`BlendSurfaceError::NoSection`] at t0 where the centre is not decided: moving a direction of a support by the
-    /// angular resolution would move the centre by more than the linear resolution (a blade of material, where the
-    /// offsets run almost parallel and meet far off), the chord runs through the centre, a contact point lies beyond
-    /// the edge, off its support, or beyond the axis. [`BlendSurfaceError::TooNarrow`] where the contact points lie
-    /// closer than [`MIN_CHORD_WIDTH`], also exactly on each other.
+    /// [`BlendSurfaceError::NoSection`] at t0 where the centre of two offsets is not decided: moving a direction of a
+    /// support by the angular resolution would move the centre by more than the linear resolution (a blade of material,
+    /// where the offsets run almost parallel and meet far off), the chord runs through the centre or, measured from the
+    /// edge, through the edge, a contact point lies beyond the edge, off its support, or beyond the axis.
+    /// [`BlendSurfaceError::TooNarrow`] where the contact points lie closer than [`MIN_CHORD_WIDTH`], also exactly on
+    /// each other.
     ///
     /// # Cost
     /// O(1), a few dozen floating-point operations and the surface, no fit.
@@ -2683,16 +3113,19 @@ impl Surface {
             Comparison::Greater => {}
             Comparison::Less | Comparison::Within => return Err(BlendSurfaceError::TooNarrow(t0)),
         }
-        // The centre moves by reach · δ / sin θ when a direction turns by δ, with θ the angle between the supports at
-        // the feet. A centre that moves by more than the linear resolution under the angular resolution is noise.
-        let (Some(to_left), Some(to_right)) = ((cross.centre - cl).normalized(), (cross.centre - cr).normalized())
-        else {
-            return no_section;
-        };
-        let reach = (cross.centre - cross.edge_point).length();
-        let leverage = reach * ANGULAR_RESOLUTION;
-        if classify(leverage, LINEAR_RESOLUTION * to_left.cross(to_right).abs()) == Comparison::Greater {
-            return no_section;
+        if cross.origin == ChordOrigin::Offsets {
+            // The centre moves by reach · δ / sin θ when a direction turns by δ, with θ the angle between the supports
+            // at the feet. A centre that moves by more than the linear resolution under the angular resolution is
+            // noise.
+            let (Some(to_left), Some(to_right)) = ((cross.centre - cl).normalized(), (cross.centre - cr).normalized())
+            else {
+                return no_section;
+            };
+            let reach = (cross.centre - cross.edge_point).length();
+            let leverage = reach * ANGULAR_RESOLUTION;
+            if classify(leverage, LINEAR_RESOLUTION * to_left.cross(to_right).abs()) == Comparison::Greater {
+                return no_section;
+            }
         }
         // A foot beyond the edge lies off its support, and no chord joins the supports. Both feet lie beyond it only
         // for supports given in the wrong order.
@@ -2712,12 +3145,14 @@ impl Surface {
         // The side of the chord away from the centre; with the centre on the chord there is none. Beyond a support the
         // centre crosses the chord (edge, feet and centre lie on a circle with the diameter from the edge to the
         // centre, and the centre passes a foot on it), so there the side towards the edge says the same: the feet then
-        // lie on their supports ([`BlendSection::Chamfer`]).
+        // lie on their supports ([`BlendSection::Chamfer`]). Contact points measured from the edge have that side
+        // alone.
         let normal = x.perpendicular();
-        let inside = cross
-            .offsets
-            .iter()
-            .all(|&offset| classify(offset, LINEAR_RESOLUTION) == Comparison::Greater);
+        let inside = cross.origin == ChordOrigin::Offsets
+            && cross
+                .offsets
+                .iter()
+                .all(|&offset| classify(offset, LINEAR_RESOLUTION) == Comparison::Greater);
         let side = if inside {
             middle - cross.centre
         } else {
@@ -2731,15 +3166,22 @@ impl Surface {
         let half = width / 2.0;
         let (mut along, mut shoulder) = (plane.vector(x), plane.vector(away));
         let (mid, centre) = (plane.point(middle), plane.point(cross.centre));
-        assert!(
-            compare_exact(
-                along.dot(shoulder.cross(cross.tangent)),
-                0.0,
-                "the direction of the chord is parallel to e × T: the product is ±1, far from zero",
-            ) == Ordering::Greater,
-            "the feet lie on their supports, so the chord runs from the left one to the right one: from {cl:?} to \
-             {cr:?} in the plane of the cross section"
-        );
+        let in_order = compare_exact(
+            along.dot(shoulder.cross(cross.tangent)),
+            0.0,
+            "the direction of the chord is parallel to e × T: the product is ±1, far from zero",
+        ) == Ordering::Greater;
+        match cross.origin {
+            ChordOrigin::Offsets => assert!(
+                in_order,
+                "the feet lie on their supports, so the chord runs from the left one to the right one: from {cl:?} to \
+                 {cr:?} in the plane of the cross section"
+            ),
+            // A support that bends round the edge crosses the other one before its length: the contact points have
+            // passed each other, and nothing lies between the supports there.
+            ChordOrigin::Edge if !in_order => return no_section,
+            ChordOrigin::Edge => {}
+        }
         let mut range = (
             -half * (1.0 + 2.0 * CHORD_RANGE_MARGIN),
             half * (1.0 + 2.0 * CHORD_RANGE_MARGIN),
@@ -2825,6 +3267,7 @@ impl Surface {
             centre,
             shoulder,
             shape: CrossShape::Chord {
+                origin: cross.origin,
                 offsets: cross.offsets,
                 middle: mid,
                 along,
@@ -3257,9 +3700,14 @@ impl Blended {
                 CrossShape::Chord { middle, .. } => *middle,
             };
             let normal = self.surface.normal(s.x, s.y);
+            let outward = if self.measured_from_edge() {
+                "towards the edge"
+            } else {
+                "away from the centre"
+            };
             (
                 format!(
-                    "normal {normal:?}, away from the centre {:?}: reversed {}",
+                    "normal {normal:?}, {outward} {:?}: reversed {}",
                     self.shoulder, self.normal_reversed
                 ),
                 vec![
@@ -3447,6 +3895,10 @@ impl Blended {
                 let offsets = [SupportSide::Left, SupportSide::Right]
                     .map(|side| (c.contacts[side.index()].position - c.ball).length());
                 let shape = CrossShape::Chord {
+                    origin: match surface.section().edge_chord() {
+                        Some(_) => ChordOrigin::Edge,
+                        None => ChordOrigin::Offsets,
+                    },
                     offsets,
                     middle: c.centre,
                     along: c.x,
@@ -3626,12 +4078,69 @@ impl Blended {
         Some(blended.facing_decided(t0, t1))
     }
 
-    /// The centre of the cross section at the reference.
+    /// The centre of the cross section at the reference; of a chamfer measured from its edge the point of the edge
+    /// ([`Blended::measured_from_edge`]).
     ///
     /// # Cost
     /// O(1).
     pub fn reference_centre(&self) -> Vec3 {
         self.centre
+    }
+
+    /// Whether the contact points have their distances from the point of the edge at each place
+    /// ([`BlendSection::EdgeChord`]): that point is then what every question about the centre of a cross section gives.
+    /// It lies on the side of the chord on which a blend takes material away or adds it, where the centre of a ball, or
+    /// of the offsets of a chamfer, lies on the other side of the section.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{
+    ///     BlendSection, BlendStart, BlendSupport, Curve, EdgeChord, Frame, Law, Line, NormalSide, Plane, Surface,
+    /// };
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let plane = |normal| Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, normal, Vec3::X).expect("a frame")));
+    /// let (front, top) = (plane(-Vec3::Y), plane(Vec3::Z));
+    /// let chamfer = |section: BlendSection| {
+    ///     Surface::folded_blend(
+    ///         &BlendSupport::Surface(front.clone(), NormalSide::Negative),
+    ///         &BlendSupport::Surface(top.clone(), NormalSide::Negative),
+    ///         &Arc::new(section),
+    ///         &Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+    ///         (0.0, 5.0),
+    ///         true,
+    ///         BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    ///         None,
+    ///     )
+    ///     .expect("a line between two planes folds")
+    ///     .expect("both chords fit between two perpendicular planes")
+    /// };
+    /// let lengths = chamfer(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 2.0])));
+    /// assert!(lengths.measured_from_edge() && lengths.reference_centre() == Vec3::ZERO);
+    /// assert!(!chamfer(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0))).measured_from_edge());
+    /// ```
+    pub fn measured_from_edge(&self) -> bool {
+        matches!(
+            self.shape,
+            CrossShape::Chord {
+                origin: ChordOrigin::Edge,
+                ..
+            }
+        )
+    }
+
+    /// The surface of the support `side`, as the caller of the blend gave it: that in whose parameters
+    /// [`Blended::folded_start_places`] and the contact curves give their places.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn support_surface(&self, side: SupportSide) -> &Surface {
+        &self.supports[side.index()]
     }
 
     /// The first u from u0 on at which the band of a folded blend folds over itself, in closed form: u0 where it folds
@@ -5106,7 +5615,7 @@ mod tests {
 
     use super::*;
 
-    use crate::test_support::blend_fixtures::{R, chamfer, rim_of_a_bore, rim_of_a_bore_over, section, support};
+    use crate::test_support::blend_fixtures::{R, chamfer, rim_of_a_bore, rim_of_a_bore_over, rod, section, support};
     use crate::test_support::plane;
 
     fn contact_with_deviation(deviation: f64) -> ContactCurve {
@@ -5285,6 +5794,25 @@ mod tests {
         assert_eq!(t.shift(Vec3::X, Vec3::new(5.0, 3.0, 1.0)), 3.0);
         assert!((r.shift(Vec3::X, Vec3::new(0.0, -2.0, 7.0)) + FRAC_PI_2).abs() < 1e-15);
         assert!((r.shift(Vec3::new(-1.0, 1e-9, 0.0), Vec3::new(-1.0, -1e-9, 0.0)) - 2e-9).abs() < 1e-15);
+    }
+
+    #[test]
+    fn the_velocity_under_a_symmetry_is_the_derivative_of_its_motion() {
+        let axis = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(1.0, 2.0, 2.0), Vec3::X).expect("frame");
+        let half = 1e-4;
+        for symmetry in [
+            Symmetry::Translation(Vec3::new(0.6, 0.0, 0.8)),
+            Symmetry::Rotation(axis),
+        ] {
+            for p in [Vec3::ZERO, Vec3::new(3.0, 1.0, -4.0), Vec3::new(-20.0, 7.0, 2.0)] {
+                let [before, after] = [-half, half].map(|dt| symmetry.motion(dt).apply_point(p));
+                let difference = (after - before) * (0.5 / half);
+                assert!(symmetry.velocity_at(p).dist(difference) < 1e-6, "{symmetry:?} at {p:?}");
+            }
+        }
+        // A point of the axis rests.
+        let on_the_axis = axis.origin() + axis.z() * 3.0;
+        assert!(Symmetry::Rotation(axis).velocity_at(on_the_axis).length() < 1e-12);
     }
     // ---- The chord of a chamfer ----
 
@@ -5675,6 +6203,324 @@ mod tests {
         );
         // The circle of the opening at the edge is only a measure of it on curved supports.
         assert!((radius - BallSize::radius_of_width(width, pm_numerics::acos(0.6))).abs() > 1e-3);
+    }
+
+    /// The two planes through the x axis whose normals turn by `opening`, with the centre in the material between them,
+    /// and the edge along x: the front with the normal −y on the left, the right one turned from it towards z.
+    fn wedge(opening: f64) -> ([BlendSupport; 2], Curve) {
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let other = plane(Vec3::ZERO, Vec3::new(0.0, -cos(opening), sin(opening)));
+        let supports = [front, other].map(|surface| support(&surface, NormalSide::Negative));
+        (supports, Curve::Line(Line::new(Vec3::ZERO, Vec3::X)))
+    }
+
+    fn fold_from_edge(
+        [left, right]: &[BlendSupport; 2],
+        edge: &Curve,
+        chord: EdgeChord,
+    ) -> Result<Blended, BlendSurfaceError> {
+        let section = Arc::new(BlendSection::EdgeChord(chord));
+        Surface::fold(left, right, &section, edge, 0.0, 1.0, None, None).expect("the edge and its supports fold")
+    }
+
+    /// What a chamfer measured from its edge promises, asked of the contact points at places along the edge: each lies
+    /// on its support and in the plane across the edge. Returns their distances from the point of the edge and the
+    /// angles of the triangle of the three points in them, those of the last place; every place gives the same.
+    fn measured_from_edge(chord: &Blended, supports: &[BlendSupport; 2], edge: &Curve) -> ([f64; 2], [f64; 2]) {
+        let mut found: Option<([f64; 2], [f64; 2])> = None;
+        for u in [0.0, 0.3, 1.0] {
+            let (at, tangent) = (
+                edge.eval(u),
+                edge.derivative(u).normalized().expect("an edge with a direction"),
+            );
+            let contacts = [SupportSide::Left, SupportSide::Right].map(|side| chord.folded_contact_at(side, u));
+            for (k, contact) in contacts.into_iter().enumerate() {
+                let surface = supports[k].surface();
+                let uv = surface
+                    .uv_of(contact, Vec2::ZERO)
+                    .expect("a place on an analytic surface");
+                assert!(
+                    surface.eval(uv.x, uv.y).dist(contact) < 1e-9,
+                    "the contact point {k} off its support"
+                );
+                assert!(
+                    (contact - at).dot(tangent).abs() < 1e-9,
+                    "off the plane across the edge"
+                );
+            }
+            let angle = |k: usize| {
+                let (to_edge, to_other) = (at - contacts[k], contacts[1 - k] - contacts[k]);
+                pm_numerics::atan2(to_edge.cross(to_other).length(), to_edge.dot(to_other))
+            };
+            let here = (contacts.map(|c| c.dist(at)), [angle(0), angle(1)]);
+            if let Some(before) = found {
+                assert!((before.0[0] - here.0[0]).abs() < 1e-9 && (before.0[1] - here.0[1]).abs() < 1e-9);
+            }
+            found = Some(here);
+        }
+        found.expect("measured at three places")
+    }
+
+    #[test]
+    fn a_chord_from_the_edge_keeps_its_lengths_however_two_planes_open() {
+        for degrees in [5.0, 35.0, 64.0, 90.0, 142.0, 165.0, 179.0f64] {
+            let (supports, edge) = wedge(degrees.to_radians());
+            // Also lengths so unlike that the feet of a centre would lie beyond the edge.
+            for lengths in [[0.1, 0.07], [0.04, 0.1], [3.0, 2.1], [0.05, 5.0]] {
+                let chord = fold_from_edge(&supports, &edge, EdgeChord::Lengths(lengths)).expect("both planes reach");
+                assert!(matches!(chord.surface, Surface::Plane(_)));
+                let (found, _) = measured_from_edge(&chord, &supports, &edge);
+                assert!(
+                    (found[0] - lengths[0]).abs() < 1e-9 && (found[1] - lengths[1]).abs() < 1e-9,
+                    "{lengths:?} at {degrees}: {found:?}"
+                );
+                assert!((chord.size() - EdgeChord::Lengths(lengths).lever()).abs() < 1e-9);
+                assert!(
+                    chord.folded_centre_at(0.3).dist(edge.eval(0.3)) < 1e-12,
+                    "measured from the edge"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_width_of_a_chord_between_two_planes_is_the_distance_of_its_contact_points() {
+        let angle = 0.35;
+        let chords = [
+            EdgeChord::Lengths([0.7, 0.7]),
+            EdgeChord::Lengths([0.1, 2.0]),
+            EdgeChord::LengthAngle {
+                side: SupportSide::Left,
+                length: 1.5,
+                angle,
+            },
+            EdgeChord::LengthAngle {
+                side: SupportSide::Right,
+                length: 0.2,
+                angle,
+            },
+        ];
+        for chord in chords {
+            for degrees in [25.0, 90.0, 155.0f64] {
+                let opening = degrees.to_radians();
+                let (supports, edge) = wedge(opening);
+                let folded = fold_from_edge(&supports, &edge, chord).expect("both contact points exist");
+                let [left, right] =
+                    [SupportSide::Left, SupportSide::Right].map(|side| folded.folded_contact_at(side, 0.5));
+                let width = chord.width_at(opening).expect("both contact points exist");
+                assert!(
+                    (width - left.dist(right)).abs() < 1e-9,
+                    "{chord:?} at {degrees}: {width}"
+                );
+            }
+        }
+        // Where the chord meets the other plane nowhere, it has no width.
+        assert_eq!(chords[2].width_at(angle), None);
+        assert_eq!(chords[3].width_at(0.5 * angle), None);
+    }
+
+    #[test]
+    fn a_blend_knows_whether_it_is_measured_from_its_edge_and_its_supports_as_given() {
+        let (supports, edge) = wedge(PI / 3.0);
+        let [left, right] = &supports;
+        let of = |section: BlendSection| {
+            Surface::fold(left, right, &Arc::new(section), &edge, 0.0, 1.0, None, None)
+                .expect("a line between two planes folds")
+                .expect("every section fits between two planes")
+        };
+        let offsets = |a: f64, b: f64| BlendSection::Chamfer(Law::Constant(a), Law::Constant(b));
+        let from_edge = of(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 2.0])));
+        assert!(from_edge.measured_from_edge());
+        for section in [
+            offsets(1.0, 1.0),
+            offsets(1.0, 1.5),
+            BlendSection::circular(Law::Constant(1.0)),
+        ] {
+            let blend = of(section);
+            assert!(!blend.measured_from_edge());
+            for (side, given) in [(SupportSide::Left, left), (SupportSide::Right, right)] {
+                assert_eq!(blend.support_surface(side), given.surface());
+                assert_eq!(from_edge.support_surface(side), given.surface());
+            }
+        }
+    }
+
+    #[test]
+    fn a_chord_from_the_edge_is_the_chamfer_of_the_offsets_that_its_lengths_give_at_one_opening() {
+        for degrees in [40.0, 90.0, 120.0f64] {
+            let opening = degrees.to_radians();
+            let ([left, right], edge) = wedge(opening);
+            let (lengths, turned) = ([1.0, 1.4], cos(opening));
+            // The centre over two contact points at the lengths a and b of two planes: (b + a · cos θ) / sin θ above
+            // the first of them.
+            let offsets =
+                [lengths[1] + lengths[0] * turned, lengths[0] + lengths[1] * turned].map(|x| x / sin(opening));
+            let by_offsets = Surface::fold(
+                &left,
+                &right,
+                &chamfer(offsets[0], offsets[1]),
+                &edge,
+                0.0,
+                1.0,
+                None,
+                None,
+            )
+            .expect("a line between two planes folds")
+            .expect("both offsets are positive");
+            let from_edge = fold_from_edge(&[left, right], &edge, EdgeChord::Lengths(lengths)).expect("it folds");
+            for (a, b) in from_edge.contact_ref.iter().zip(&by_offsets.contact_ref) {
+                assert!(a.position.dist(b.position) < 1e-9 && (a.v - b.v).abs() < 1e-9);
+            }
+            // The outer side of both is the same, away from a centre and towards the edge.
+            assert_eq!(from_edge.normal_reversed, by_offsets.normal_reversed);
+            assert!(from_edge.beyond_section(Vec3::ZERO, 0.0, from_edge.folded_centre_at(0.0), Vec3::ZERO) > 0.0);
+        }
+    }
+
+    #[test]
+    fn a_length_and_an_angle_keep_both_however_two_planes_open_until_the_chord_misses_the_other() {
+        let angle = 20.0f64.to_radians();
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let chord = EdgeChord::LengthAngle {
+                side,
+                length: 0.3,
+                angle,
+            };
+            for degrees in [25.0, 60.0, 90.0, 130.0, 170.0f64] {
+                let (supports, edge) = wedge(degrees.to_radians());
+                let folded = fold_from_edge(&supports, &edge, chord).expect("the chord meets the other plane");
+                let (lengths, angles) = measured_from_edge(&folded, &supports, &edge);
+                let k = side.index();
+                assert!(
+                    (lengths[k] - 0.3).abs() < 1e-9 && (angles[k] - angle).abs() < 1e-9,
+                    "{degrees}"
+                );
+                let expected = chord.lengths_at(degrees.to_radians()).expect("as the fold");
+                assert!(
+                    (lengths[1 - k] - expected[1 - k]).abs() < 1e-9,
+                    "{degrees}: {lengths:?}"
+                );
+            }
+            // At an opening of the angle the chord runs along the other plane, below it away from it.
+            for degrees in [20.0, 12.0f64] {
+                let (supports, edge) = wedge(degrees.to_radians());
+                assert!(chord.lengths_at(degrees.to_radians()).is_none());
+                assert_eq!(
+                    fold_from_edge(&supports, &edge, chord),
+                    Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0)))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_chord_from_the_edge_reaches_its_lengths_on_curved_supports_as_far_as_they_go() {
+        // A cylinder of radius 10 about the x axis cut by the plane z = 6, the material below it and inside: the edge
+        // runs along x through (0, 8, 6).
+        let cylinder = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"),
+            10.0,
+        ));
+        let top = plane(Vec3::new(0.0, 0.0, 6.0), Vec3::Z);
+        let supports = [top, cylinder].map(|surface| support(&surface, NormalSide::Negative));
+        let edge = Curve::Line(Line::new(Vec3::new(0.0, 8.0, 6.0), Vec3::X));
+        for lengths in [[0.2, 0.5], [3.0, 6.0], [1.0, 19.0]] {
+            let chord = fold_from_edge(&supports, &edge, EdgeChord::Lengths(lengths)).expect("both supports reach");
+            let (found, _) = measured_from_edge(&chord, &supports, &edge);
+            assert!((found[0] - lengths[0]).abs() < 1e-9 && (found[1] - lengths[1]).abs() < 1e-9);
+        }
+        let angle = 0.4;
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let chord = EdgeChord::LengthAngle {
+                side,
+                length: 2.5,
+                angle,
+            };
+            let folded = fold_from_edge(&supports, &edge, chord).expect("the chord meets the other support");
+            let (lengths, angles) = measured_from_edge(&folded, &supports, &edge);
+            let k = side.index();
+            assert!(
+                (lengths[k] - 2.5).abs() < 1e-9 && (angles[k] - angle).abs() < 1e-9,
+                "{side:?}"
+            );
+        }
+        // No point of the cylinder lies farther from the edge than its diameter.
+        assert_eq!(
+            fold_from_edge(&supports, &edge, EdgeChord::Lengths([1.0, 20.5])),
+            Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0)))
+        );
+    }
+
+    #[test]
+    fn a_support_that_bends_across_the_other_before_its_length_leaves_no_chord() {
+        // A rod of radius 1 about the x axis with the edge on its top, and a wall that enters it there at 60° to the
+        // rod: it leaves the rod again 2 · sin 60° = 1.73 from the edge.
+        let rod = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame"),
+            1.0,
+        ));
+        let inner = PI / 3.0;
+        let wall = plane(Vec3::Z, -Vec3::new(0.0, sin(inner), cos(inner)));
+        let supports = [wall, rod].map(|surface| support(&surface, NormalSide::Negative));
+        let edge = Curve::Line(Line::new(Vec3::Z, Vec3::X));
+        let of = |on_rod| fold_from_edge(&supports, &edge, EdgeChord::Lengths([0.5, on_rod]));
+        assert!(of(1.5).is_ok());
+        assert_eq!(of(1.9), Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0))));
+    }
+
+    #[test]
+    fn a_chord_from_the_rim_of_a_rod_is_the_cone_through_both_lengths() {
+        let (mantle, top, rim) = rod(5.0);
+        // Along the circle the mantle, below the rim, lies on the left and the top on the right.
+        let supports = [mantle, top].map(|surface| support(&surface, NormalSide::Negative));
+        let chord = fold_from_edge(&supports, &rim, EdgeChord::Lengths([1.0, 2.0])).expect("a rim folds");
+        assert!(matches!(chord.surface, Surface::Cone(_)));
+        let (found, _) = measured_from_edge(&chord, &supports, &rim);
+        assert!((found[0] - 1.0).abs() < 1e-9 && (found[1] - 2.0).abs() < 1e-9);
+        // The top reaches as far as the axis and no farther.
+        let to_axis = fold_from_edge(&supports, &rim, EdgeChord::Lengths([1.0, 5.0])).expect("the pole of a cone");
+        assert_eq!(
+            to_axis.touch(SupportSide::Right),
+            Some(Touch::Point(Vec3::new(0.0, 0.0, 3.0)))
+        );
+        assert!(fold_from_edge(&supports, &rim, EdgeChord::Lengths([1.0, 5.5])).is_err());
+    }
+
+    #[test]
+    fn a_section_measured_from_the_edge_is_a_constant_chord_without_a_ball() {
+        let lengths = BlendSection::EdgeChord(EdgeChord::Lengths([2.0, 0.5]));
+        let angle = BlendSection::EdgeChord(EdgeChord::LengthAngle {
+            side: SupportSide::Right,
+            length: 2.0,
+            angle: PI / 6.0,
+        });
+        for section in [&lengths, &angle] {
+            assert!(section.is_chord() && section.is_constant() && !section.contacts_tangential());
+            assert!(!section.is_ball_arc() && !section.shrinks_where_tangent() && !section.has_contacts_of_a_ball());
+            assert_eq!(section.laws(), [None, None]);
+            assert!(section.ball_size().is_none() && section.ball_curve().is_none() && section.ball_radius().is_none());
+            assert_eq!((section.constant_offsets(), section.constant_size()), (None, None));
+            assert_eq!((&section.at(0.3), section.max_size()), (section, 2.0));
+            assert_eq!(&section.with_ball_radius(1.0), section);
+        }
+        assert_eq!(lengths.min_size(), 0.5);
+        assert!((angle.min_size() - 1.0).abs() < 1e-12);
+        let shared = Arc::new(angle);
+        assert!(Arc::ptr_eq(&BlendSection::similar(&shared, 1.0, false), &shared));
+        assert!(Arc::ptr_eq(&BlendSection::restricted(&shared, 0.2, 0.7), &shared));
+        let mirrored = BlendSection::similar(&shared, 3.0, true);
+        assert_eq!(
+            mirrored.edge_chord(),
+            Some(EdgeChord::LengthAngle {
+                side: SupportSide::Left,
+                length: 6.0,
+                angle: PI / 6.0,
+            })
+        );
+        assert_eq!(
+            BlendSection::swapped(&Arc::new(lengths)).edge_chord(),
+            Some(EdgeChord::Lengths([0.5, 2.0]))
+        );
     }
 
     /// The course of a run 1 at the start, 4 at the middle and 2 at the end, smooth.

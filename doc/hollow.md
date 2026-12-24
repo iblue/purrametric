@@ -252,6 +252,20 @@ Every edge between the positions is then a straight line that both surfaces next
 
 **Built on 2026-11-27** in `ruled_side` (`crate::ruled`), for Thicken and the steps of the skin: the reference surface against which each candidate is measured, and the fit, are the surface of the lines between the two images by equal fraction of their regions, counted in the direction of the edge (`SideImage`). 213724 builds (16 faces, 66,026.8 mm³), 223028 builds with 36 faces and 72 edges and 2,785.46 mm³. The unit test that expected `SidesDoNotClose` at the arcs of two folded faces now builds a valid solid (`sides_whose_images_end_off_the_normal_lean_and_close_with_the_straight_edge`). For 222920 at r = t see [Faces that vanish](#faces-that-vanish).
 
+**A bound for the lean, decided on 2026-12-24.** The price of rule (b) was named and approved at about 2·10⁻³ mm, but it has no limit of its own. Where the image of a boundary edge ends at another share of the edge than the edge does, its lines lean against the normals, and on a side that is curved across its lines they run beside the surface along the normals as a chord runs beside its arc: for an arc of radius r whose image runs on or ends short by a, by about a²/(8r). Where the boundary edge runs tangent into the sharp edge at whose end the vertex splits, a grows like √(2rt) with the thickness t, so the lean is about t/4, whatever the radius. In the bug 49e034b3a3bd (r = 5 mm, t = 0.41 mm, a = 2.04 mm) the side lay 0.104 mm beside the surface that the edge sweeps along its normals: a valid solid of a wrong shape.
+
+So `ruled_side` measures the lean of a side that is no analytic surface, over the whole side (`lean` in `crate::ruled`): the largest distance of the ruled surface between the images from the lines along which the points of the edge go from the one image to the other. A side that leans by more than `LARGEST_LEAN_ALONG_NORMALS` = 2.1·10⁻³ mm is not built, and the operation is refused with `SkinError::SideLeans`. The bound is the approval, not a tolerance of the geometry: 223028, the case whose number the user was told when they approved rule (b), leans by 2.06·10⁻³ mm, and "not building is better than wrong geometry" (the user) forbids to go further without asking again.
+
+| Part | Lean | With the bound |
+|---|---|---|
+| 49e034b3a3bd, the top of a plate with round corners and one of its sides, thickened by 0.41 | 0.104 mm | refused; before a wrong solid |
+| report 213724 | 6.4·10⁻³ mm | refused; before a solid whose three sides on the curved boundary edges lie that far beside the normals |
+| the step of the moved end face of a loft (a7d549b334ed) | 6.3·10⁻³ mm | refused; before built |
+| report 223028 | 2.06·10⁻³ mm | builds |
+| the ends of a band through whose centres a sheet is thickened: the images have different parameters, no image runs on | 1.8·10⁻³ mm | builds |
+
+The refusal is no statement that the shape does not exist: it exists, with a side on the surface along the normals and a corner face that takes what the ruled side cut off or added. Until that is built, 213724 and a7d549b334ed stay open; afterwards the bound goes away.
+
 Part of this is the rebuild that report 222920 demands ("should use the same algo altogether"): a boundary edge is a step between the two positions of the same face (tangent, different distances). `side_plan` and `cone_plans` in `thicken` and `step_plan` and `step_vertex_plan` in the skin solve the same task over the same `ruled_side`; as one implementation, the rule of vertices and that of gaps also apply in Thicken, and the row "gap at the boundary of a sheet, or at a step" of the table of gaps follows from it. At r = t (222920 itself) the round then vanishes as in the hollow, because less than the minimum feature size remains of its radius.
 
 ## Faces that vanish

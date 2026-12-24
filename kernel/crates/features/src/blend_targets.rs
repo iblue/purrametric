@@ -292,7 +292,7 @@ pub(crate) fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => {
             (vec![world.vertex_name(*v)], None)
         }
-        BlendError::NoSection(e, _) | BlendError::CannotRunOut(e, _) => {
+        BlendError::NoSection(e, _) | BlendError::CannotRunOut(e, _) | BlendError::AngleMisses(e, _) => {
             (vec![world.edge_name(*e)], error.place_on_edge(world))
         }
         BlendError::IntersectionFailed(c, partner, why) => (vec![cell(*c), participant(*partner)], Some(why.near())),

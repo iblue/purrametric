@@ -51,7 +51,7 @@ fn records(world: &World, body: BodyId) -> BTreeMap<FaceId, Record> {
             };
             let (left, right) = (across(BlendSide::Left)?, across(BlendSide::Right)?);
             let (round, sizes) = match section.as_ref() {
-                BlendSection::Chamfer(..) => {
+                BlendSection::Chamfer(..) | BlendSection::EdgeChord(_) => {
                     let [l, r] = section.constant_offsets()?;
                     (false, [(left, l), (right, r)])
                 }

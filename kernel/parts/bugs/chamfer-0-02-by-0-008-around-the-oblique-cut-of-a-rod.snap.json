@@ -1,0 +1,98 @@
+{
+  "test": "bugs/chamfer-0-02-by-0-008-around-the-oblique-cut-of-a-rod",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 3,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 62.83131805320774,
+      "area": 133.19609510273094,
+      "centroid": [
+        0.012500105162610334,
+        -3.453958286210764e-14,
+        10.006164830013041
+      ],
+      "min": [
+        -1.0000000967835727,
+        -1.0004554955884433,
+        0.0
+      ],
+      "max": [
+        1.0000000967835632,
+        1.0004554955880103,
+        20.994343145545663
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 2 · Side(Sketch 2 / Line 1)))",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Line 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 79,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 46,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 5,
+        "Classifications": 4,
+        "CurveEvaluations": 274,
+        "CurveSurfaceIntersections": 2,
+        "FaceIntersections": 3,
+        "IsolationParts": 24,
+        "LeafCopies": 7,
+        "Projections": 44,
+        "RootSteps": 46,
+        "SurfaceEvaluations": 68,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "BlendSections": 322,
+        "Classifications": 24,
+        "CurveEvaluations": 9460,
+        "CurveSurfaceIntersections": 2,
+        "FaceIntersections": 2,
+        "Fits": 1,
+        "IsolationParts": 1760,
+        "LeafCopies": 12,
+        "MatrixRounds": 48,
+        "NewtonSolves": 1660,
+        "NewtonSteps": 1459,
+        "Projections": 2263,
+        "RootSteps": 3613,
+        "SurfaceEvaluations": 14768,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

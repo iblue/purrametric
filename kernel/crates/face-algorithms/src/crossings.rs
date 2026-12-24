@@ -6,12 +6,12 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval};
 use std::cmp::Ordering;
 
-use pm_numerics::{Comparison, compare_exact, compare_parameters, larger_exact};
+use pm_numerics::{Comparison, compare_exact, compare_parameters, larger_exact, larger_tolerance};
 use pm_trace::{Module, Span, Trace};
 
-use crate::classify::classify;
+use crate::classify::{attempt_in, classify};
 use crate::source::FaceSource;
-use crate::{Containment, Crossing, LaneSpan, Transition};
+use crate::{Containment, Crossing, LaneSpan, Stretch, Transition};
 
 /// A hit of the curve over [t0, t1] (a point if they are equal) on one lane.
 #[derive(Clone, Copy, Debug)]
@@ -85,6 +85,49 @@ pub(crate) fn crossings<'w, S: FaceSource<'w>>(
         }
         Ok(joined)
     })
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::stretches`].
+pub(crate) fn stretches<'w, S: FaceSource<'w>>(
+    source: S,
+    curve: &Curve,
+    pcurve: &PCurve,
+    t0: f64,
+    t1: f64,
+    tol: f64,
+) -> Result<Vec<Stretch>, IntersectionError> {
+    let is_inside = |a: f64, b: f64| {
+        compare_parameters(a, b) == Comparison::Less
+            && matches!(
+                attempt_in(source, pcurve.eval((a + b) / 2.0), None),
+                Some(Containment::Inside)
+            )
+    };
+    let mut found = Vec::new();
+    let inside = |a: f64, b: f64| {
+        is_inside(a, b).then_some(Stretch {
+            t0: a,
+            t1: b,
+            is_along_boundary: false,
+        })
+    };
+    let mut from = t0;
+    for crossing in crossings(source, curve, pcurve, t0, t1, tol)? {
+        found.extend(inside(from, crossing.t0));
+        let joint = crossing.lanes.iter().fold(tol, |joint, span| {
+            larger_tolerance(joint, tol + source.lane_edge(span.lane).largest_vertex_tolerance())
+        });
+        if !curve.eval(crossing.t0).coincides(curve.eval(crossing.t1), joint) {
+            found.push(Stretch {
+                t0: crossing.t0,
+                t1: crossing.t1,
+                is_along_boundary: true,
+            });
+        }
+        from = crossing.t1;
+    }
+    found.extend(inside(from, t1));
+    Ok(found)
 }
 
 /// The sides of the stretches of the curve before, between and after the places `joined` (one more than places),

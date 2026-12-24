@@ -42,7 +42,7 @@ export const DEFAULT_CHAMFER_ANGLE = Math.PI / 4;
 /** The codes of the errors the angle of a measure is why a chamfer failed: its field is marked. */
 const ANGLE_FAILURES: ReadonlySet<string> = new Set([
   'Parameter.ChamferAngleOutOfRange',
-  'Parameter.ChamferAngleMissesSupport',
+  'Operation.Blend.AngleMisses',
 ]);
 
 const KIND_OPTIONS: readonly ChoiceOption<MeasureKind>[] = [

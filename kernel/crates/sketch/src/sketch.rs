@@ -395,6 +395,11 @@ impl Sketch {
         self.constraints.get(id)
     }
 
+    /// The constraint with this ID, if it exists in this sketch (e.g. a version from before a change).
+    pub(crate) fn try_constraint(&self, id: ConstraintId) -> Option<&SketchConstraint> {
+        self.constraints.try_get(id)
+    }
+
     /// What the name denotes in this sketch.
     ///
     /// # Errors

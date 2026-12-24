@@ -25,7 +25,7 @@ Without its blends this is exactly the offset O of Hollow with other distances (
 | a round chosen with its supports | the supports move, the round is built again with its radius: its own offset is not applied | rule 2 |
 | only rounds or chamfers chosen (on a solid) | `Parameter.OnlyBlends` with the Faces: their size is changed in their feature | rule 2 |
 | rounds that meet a round taken out in a mitre | taken out and built again with it | rule 3 |
-| a chamfer beside a moved Face | the same as a round: taken out and built again on the Edge between its supports, each offset at the support it was at; a Face that only caps it is no support, and the chamfer stays and grows up to it | rule 1, what the Body records |
+| a chamfer beside a moved Face | the same as a round: taken out and built again on the Edge between its supports, each offset or length at the support it was at; a Face that only caps it is no support, and the chamfer stays and grows up to it | rule 1, what the Body records |
 | a ring round (around the rim or the foot of a boss) beside a moved Face | taken out as a closed sharp Edge and built again around the new one | rule 1 |
 | rounds that meet in a corner Face (a corner of a part rounded all around), or a round that ends in an end Face | taken out with the corner or end Face and built again: the corner and the end Face keep their names | rule 3, step 4 |
 | a round with a course around a closed run (the rim of a boss) beside a moved Face | taken out as a ring with a Vertex on its sharp Edge where the run closes, and built again from the image of that Vertex by its control places at the same shares; each Face keeps its name | A course on a closed run ([local-face-operations.md](local-face-operations.md#rounds-and-chamfers)) |

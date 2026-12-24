@@ -6,10 +6,11 @@ use std::sync::Arc;
 use pm_geometry::{
     BallCurve, BlendBuild, BlendDefinition, BlendGuide, BlendRunOuts, BlendSection, BlendStart, BlendSupport,
     BlendSurface, BlendSurfaceError, Blended, ContactCurve, Continuation, Curve, CurveEval, RunOutStart, SectionStop,
-    SupportSide, Surface, SurfaceCurve, Touch,
+    SupportSide, Surface, SurfaceCurve, SurfaceEval, Touch,
 };
-use pm_numerics::{Vec2, Vec3, same_parameter};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, SolveError, Vec2, Vec3, classify, same_parameter};
 
+use super::edge_chord::{self, ContactCrossing};
 use crate::{
     GeometricAlgorithmsBlendBuild, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurvatureStrip,
     GeometricAlgorithmsSurface,
@@ -200,14 +201,50 @@ pub trait GeometricAlgorithmsBlended {
 
     /// The centre of the cross section at u.
     ///
-    /// Where the ball is, e.g. for the centre of a sphere at a corner where three blends meet. A chord has it
-    /// too: the point at the offsets from both supports, not on the surface.
+    /// Where the ball is, e.g. for the centre of a sphere at a corner where three blends meet. A chord has it too: the
+    /// point at the offsets from both supports, not on the surface, or the point of the edge where the chord is
+    /// measured from it ([`Blended::measured_from_edge`]).
     fn centre_at(&self, u: f64) -> Vec3;
 
     /// The parameters of both contact points of a blend at u on the surfaces of its supports as their callers gave them
     /// ([`pm_geometry::BlendDefinition::given_place`]), from which another blend can start ([`BlendStart::Section`]).
     /// Empty where there is no cross section, or on a folded blend whose support holds no such parameters.
     fn start_places(&self, u: f64) -> Option<[Vec2; 2]>;
+
+    /// The unit normals of both supports at their contact points at u, each on the side of its support to which the
+    /// cross section leaves it, the side of the centre of a ball: the other contact point lies there.
+    ///
+    /// Where the centre says it, as for a ball, that side is the way to the centre. A chamfer measured from its edge
+    /// has no such centre ([`Blended::measured_from_edge`]).
+    ///
+    /// # Returns
+    /// The normals; empty where there is no cross section, where a support has no place or no normal there, or where a
+    /// support runs along the line of both contact points within the angular resolution.
+    ///
+    /// # Cost
+    /// That of [`GeometricAlgorithmsBlended::start_places`] and [`GeometricAlgorithmsBlended::contact_at`].
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// use pm_geometric_algorithms::prelude::*;
+    /// # use pm_geometry::{BlendSection, BlendStart, BlendSupport, Curve, EdgeChord, Frame, Line, NormalSide};
+    /// # use pm_geometry::{Plane, Surface};
+    /// # use pm_numerics::{Vec2, Vec3};
+    /// # let wall = |n| {
+    /// #     let frame = Frame::new(Vec3::ZERO, n, Vec3::X).expect("perpendicular axes");
+    /// #     BlendSupport::Surface(Surface::Plane(Plane::new(frame)), NormalSide::Negative)
+    /// # };
+    /// # let chamfer = Surface::blend(
+    /// #     &wall(-Vec3::Y), &wall(Vec3::Z),
+    /// #     &Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 2.0]))),
+    /// #     &Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 5.0, true,
+    /// #     BlendStart::Edge([Vec2::ZERO; 2]),
+    /// # ).expect("perpendicular supports");
+    /// // The chamfer of the upper front edge of a box: the normals point into the box.
+    /// assert_eq!(chamfer.contact_normals(3.0), Some([Vec3::Y, -Vec3::Z]));
+    /// ```
+    fn contact_normals(&self, u: f64) -> Option<[Vec3; 2]>;
 
     /// Contact point with the support `side` at u. A curvature strip
     /// supplies its fitted point on the corresponding spring. Other
@@ -244,6 +281,105 @@ pub trait GeometricAlgorithmsBlended {
     /// [`BlendSurfaceError::NoSection`] where a blend surface has no cross section in [u0, u1], or where the spring of
     /// a curvature strip is not proven there.
     fn contact(&self, side: SupportSide, u0: f64, u1: f64) -> Result<ContactCurve, BlendSurfaceError>;
+
+    /// How far the point `p` of the support `side` lies beyond the contact point of this chamfer measured from its edge
+    /// ([`pm_geometry::BlendSection::EdgeChord`]), in the cross section in whose plane across the edge it lies: its
+    /// distance from the point of the edge less that of the contact point. Below zero between the edge and the contact
+    /// curve; on the other side of the edge, where the support does not run, the distance counts negative.
+    ///
+    /// # Parameters
+    /// - `near`: a place along the edge near that cross section, from which it is sought.
+    ///
+    /// # Preconditions
+    /// The section of the blend is one measured from its edge; `p` and `near` are finite.
+    ///
+    /// # Errors
+    /// Those of the search for the place along the edge; [`SolveError::Unheld`] where the blend has no cross section
+    /// there, or the edge does not reach so far.
+    ///
+    /// # Cost
+    /// O(1) folded; otherwise a search along the edge and an exact cross section
+    /// ([`GeometricAlgorithmsBlendSurface::section_at`]), beyond the end of the data a march to it.
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// use pm_geometric_algorithms::prelude::*;
+    /// # use pm_geometry::{BlendSection, BlendStart, BlendSupport, Curve, EdgeChord, Frame, Line, NormalSide};
+    /// # use pm_geometry::{Plane, SupportSide, Surface};
+    /// # use pm_numerics::{Vec2, Vec3};
+    /// # let wall = |n| {
+    /// #     let frame = Frame::new(Vec3::ZERO, n, Vec3::X).expect("perpendicular axes");
+    /// #     BlendSupport::Surface(Surface::Plane(Plane::new(frame)), NormalSide::Negative)
+    /// # };
+    /// # let chamfer = Surface::blend(
+    /// #     &wall(-Vec3::Y), &wall(Vec3::Z),
+    /// #     &Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 2.0]))),
+    /// #     &Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 5.0, true,
+    /// #     BlendStart::Edge([Vec2::ZERO; 2]),
+    /// # ).expect("perpendicular supports");
+    /// // The edge runs along x; the top z = 0 is the right support, with the contact curve at y = 2.
+    /// let beyond = |y: f64| chamfer.beyond_contact(SupportSide::Right, Vec3::new(3.0, y, 0.0), 0.0);
+    /// assert!((beyond(2.5).expect("a cross section everywhere") - 0.5).abs() < 1e-12);
+    /// assert!((beyond(0.5).expect("a cross section everywhere") + 1.5).abs() < 1e-12);
+    /// assert!((beyond(-1.0).expect("a cross section everywhere") + 3.0).abs() < 1e-12);
+    /// ```
+    fn beyond_contact(&self, side: SupportSide, p: Vec3, near: f64) -> Result<f64, SolveError>;
+
+    /// The first place along `curve`, a curve on the support `side`, from the first parameter of `range` towards the
+    /// second, at which it meets the contact curve of this chamfer measured from its edge within `tol`; empty where it
+    /// stays on one side of the contact curve. Found by a walk along `curve` on [`Self::beyond_contact`], like
+    /// [`LiftedCurve::first_reaching`](crate::LiftedCurve::first_reaching) for the centre of a ball: neither the
+    /// contact curve nor the extension of the blend up to that place is asked for.
+    ///
+    /// # Parameters
+    /// - `range`: the parameters of `curve` between which the walk goes, in its direction.
+    /// - `near`: a place along the edge near the cross section through the start of the walk.
+    /// - `tol`: the distance from the contact curve that counts as meeting it, in mm.
+    ///
+    /// # Preconditions
+    /// Those of [`Self::beyond_contact`] at every place of the walk; `range` is finite, `tol` > 0.
+    ///
+    /// # Errors
+    /// Those of [`Self::beyond_contact`]; [`SolveError::Singular`] where the curve stands still, or passes the line in
+    /// which the planes across a bent edge meet.
+    ///
+    /// # Cost
+    /// One [`Self::beyond_contact`] per step, few where the curve runs across the contact curve.
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// use pm_geometric_algorithms::prelude::*;
+    /// # use pm_geometry::{BlendSection, BlendStart, BlendSupport, Curve, EdgeChord, Frame, Line, NormalSide};
+    /// # use pm_geometry::{Plane, SupportSide, Surface};
+    /// # use pm_numerics::{Vec2, Vec3};
+    /// # let wall = |n| {
+    /// #     let frame = Frame::new(Vec3::ZERO, n, Vec3::X).expect("perpendicular axes");
+    /// #     BlendSupport::Surface(Surface::Plane(Plane::new(frame)), NormalSide::Negative)
+    /// # };
+    /// # let chamfer = Surface::blend(
+    /// #     &wall(-Vec3::Y), &wall(Vec3::Z),
+    /// #     &Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 2.0]))),
+    /// #     &Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 5.0, true,
+    /// #     BlendStart::Edge([Vec2::ZERO; 2]),
+    /// # ).expect("perpendicular supports");
+    /// // The top ends in a slanted edge at the end x = 5: it meets the contact curve y = 2 of the top at x = 6.5.
+    /// let slanted = Curve::Line(Line::new(Vec3::new(5.0, 0.0, 0.0), Vec3::new(0.6, 0.8, 0.0)));
+    /// let found = chamfer
+    ///     .first_on_contact(SupportSide::Right, &slanted, (0.0, 10.0), 5.0, 1e-9)
+    ///     .expect("a cross section everywhere")
+    ///     .expect("it crosses the contact curve");
+    /// assert!(found.edge_point.coincides(Vec3::new(6.5, 0.0, 0.0), 1e-9) && (found.u - 6.5).abs() < 1e-9);
+    /// ```
+    fn first_on_contact(
+        &self,
+        side: SupportSide,
+        curve: &Curve,
+        range: (f64, f64),
+        near: f64,
+        tol: f64,
+    ) -> Result<Option<ContactCrossing>, SolveError>;
 }
 
 impl GeometricAlgorithmsBlended for Blended {
@@ -326,7 +462,6 @@ impl GeometricAlgorithmsBlended for Blended {
 
     fn ball_and_contacts(&self, u: f64) -> Result<(Vec3, [Vec3; 2]), BlendSurfaceError> {
         if let Some((_, strip, _)) = self.curvature() {
-            use pm_geometry::SurfaceEval;
             strip.check_station(u)?;
             let contacts = [-1.0, 1.0].map(|v| strip.net.eval(u, v));
             return Ok((strip.centre(u), contacts));
@@ -371,6 +506,26 @@ impl GeometricAlgorithmsBlended for Blended {
         }
     }
 
+    fn contact_normals(&self, u: f64) -> Option<[Vec3; 2]> {
+        let places = self.start_places(u)?;
+        let left = self.contact_at(SupportSide::Left, u).ok()?;
+        let right = self.contact_at(SupportSide::Right, u).ok()?;
+        let across = (right - left).normalized()?;
+        let towards = |side: SupportSide, across: Vec3| {
+            let place = places[side.index()];
+            let normal = self.support_surface(side).derivatives(place.x, place.y, 1).normal()?;
+            match classify(normal.dot(across), ANGULAR_RESOLUTION) {
+                Comparison::Greater => Some(normal),
+                Comparison::Less => Some(-normal),
+                Comparison::Within => None,
+            }
+        };
+        Some([
+            towards(SupportSide::Left, across)?,
+            towards(SupportSide::Right, -across)?,
+        ])
+    }
+
     fn contact_at(&self, side: SupportSide, u: f64) -> Result<Vec3, BlendSurfaceError> {
         if self.symmetry.is_some() {
             return Ok(self.folded_contact_at(side, u));
@@ -396,5 +551,20 @@ impl GeometricAlgorithmsBlended for Blended {
             });
         }
         self.folded_contact(side, u0)
+    }
+
+    fn beyond_contact(&self, side: SupportSide, p: Vec3, near: f64) -> Result<f64, SolveError> {
+        edge_chord::beyond_contact(self, side, p, near)
+    }
+
+    fn first_on_contact(
+        &self,
+        side: SupportSide,
+        curve: &Curve,
+        range: (f64, f64),
+        near: f64,
+        tol: f64,
+    ) -> Result<Option<ContactCrossing>, SolveError> {
+        edge_chord::first_on_contact(self, side, curve, range, near, tol)
     }
 }

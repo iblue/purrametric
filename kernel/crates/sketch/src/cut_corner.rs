@@ -42,6 +42,13 @@ pub(crate) struct CutCorner {
     by: EntityId,
 }
 
+impl CutCorner {
+    /// The sharp corner with each of the two segments it lies on the curves of.
+    pub(crate) fn on_segments(&self) -> [(SketchPointId, EntityId); 2] {
+        self.sides.map(|side| (self.corner, side.segment))
+    }
+}
+
 /// The way along the curve of a side from its corner towards its far end.
 struct Way {
     curve: Curve,
@@ -68,7 +75,7 @@ impl Sketch {
     ///
     /// # Cost
     /// O(constraints), and where a point lies on two curves or more O(entities · log entities).
-    fn cut_corners(&self) -> Vec<CutCorner> {
+    pub(crate) fn cut_corners(&self) -> Vec<CutCorner> {
         let mut on: BTreeMap<SketchPointId, Vec<EntityId>> = BTreeMap::new();
         for (_, c) in self.constraints() {
             if let Constraint::Geometric(GeometricConstraint::PointOnCurve { point, curve }) = c.constraint

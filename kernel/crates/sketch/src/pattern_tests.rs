@@ -2,7 +2,7 @@
 //! what an edit of a seed or of an instance does, and what is refused.
 
 use std::collections::BTreeSet;
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, TAU};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, PI, TAU};
 
 use pm_geometric_algorithms::GeometricAlgorithmsCurve;
 use pm_geometry::{CubicEnds, CurveEval};
@@ -337,6 +337,39 @@ fn a_new_spacing_moves_the_seed_where_the_step_is_held_at_its_end() {
     let changed = made.set_value(&spacing_of(&made, id), 14.0).expect("solves");
     assert!(at(&changed, end).coincides(Vec2::new(32.0, 5.0), SOLVED));
     assert!(at(&changed, c).coincides(Vec2::new(18.0, 5.0), SOLVED));
+}
+
+#[test]
+fn the_steps_are_laid_out_where_their_start_or_their_dimension_changed() {
+    let mut s = empty();
+    let c = point(&mut s, 12.0, 5.0);
+    let seed = circle(&mut s, c, 2.0);
+    let center = point(&mut s, 3.0, 5.0);
+    let quarter = about(&s, center, 3, Some(FRAC_PI_2));
+    for (layout, wider, ends) in [
+        (row(20.0, 3), 14.0, vec![Vec2::new(26.0, 5.0)]),
+        // The end of the arc and its middle.
+        (quarter, PI, vec![Vec2::new(-6.0, 5.0), Vec2::new(3.0, 14.0)]),
+    ] {
+        let (mut made, id) = repeated(&s, &[seed], layout);
+        assert!(made.steps_laid_out(&made).is_empty(), "nothing changed");
+        let step = *made.pattern(id).layout.steps().next().expect("the step");
+        let (_, end) = made.entity(step).geometry.ends().expect("open");
+        fix(&mut made, end);
+        let driven = made
+            .with_values(&[(spacing_of(&made, id), wider)])
+            .expect("a dimension");
+        let laid = driven.steps_laid_out(&made);
+        assert_eq!(laid[0].0, end, "also where it is held");
+        assert_eq!(laid.len(), ends.len());
+        for ((_, place), expected) in laid.iter().zip(&ends) {
+            assert!(place.xy().coincides(*expected, 1e-9), "{place:?}");
+        }
+        // Along with the start, by its way.
+        let mut along = made.clone();
+        along.set_position(c, Vec3::new(14.0, 5.0, 0.0));
+        assert_eq!(along.steps_laid_out(&made).len(), ends.len());
+    }
 }
 
 #[test]

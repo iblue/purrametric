@@ -571,7 +571,8 @@ pub enum ParameterError {
         /// Where the search failed.
         near: Vec3,
     },
-    /// Sketch: the curves in which a face meets the plane of the sketch cannot be found.
+    /// Sketch: the curves in which a face meets the plane of the sketch, or the places where its outline seen from
+    /// there ends, cannot be found.
     SectionFailed {
         /// The face.
         face: Name,
@@ -616,18 +617,6 @@ pub enum ParameterError {
     ChamferAngleOutOfRange {
         /// The angle, in rad.
         angle: f64,
-    },
-    /// Chamfer with an angle: at the opening of this edge the chord does not run between the supports.
-    ChamferAngleMissesSupport {
-        /// The edge.
-        edge: Name,
-        /// The angle between the normals of its faces, in rad.
-        opening: f64,
-    },
-    /// Chamfer with an angle: the opening changes along this edge, so one angle gives no chord of one shape.
-    ChamferOpeningVaries {
-        /// The edge.
-        edge: Name,
     },
     /// Hole: a measure not above 0 (or not a number).
     HoleMeasureNotPositive {

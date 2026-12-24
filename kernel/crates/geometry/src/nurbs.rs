@@ -49,6 +49,7 @@ use crate::nurbs_axis::{Axis, End, Kind, Piece, Place};
 use crate::pcurve::PCurve;
 use crate::periodic::{covers_period, periods_between};
 use crate::pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, hermite_points};
+use crate::squared_distance::SquaredDistance;
 
 /// The length ℓ of the transition of the extension, in widths of the last knot interval. The transition fades the
 /// curvature over the same stretch over which the geometry fixes its shape at the end. Shorter would mean fast
@@ -708,10 +709,8 @@ impl<P: InnerProductSpace> Nurbs<P> {
         Ok(joined)
     }
 
-    /// The same curve run the other way: C′(t) = C(−t) over the mirrored range, its ends swapped.
-    ///
-    /// # Preconditions
-    /// The curve is open.
+    /// The same curve run the other way: C′(t) = C(−t) over the mirrored range. An open curve has its ends swapped; a
+    /// periodic one winds by the opposite vector.
     ///
     /// # Cost
     /// A copy of the knots and the points.
@@ -726,16 +725,21 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// assert_eq!(PCurveEval::eval(&curve.reversed(), -1.0), Vec2::new(1.0, 2.0));
     /// ```
     pub fn reversed(&self) -> Nurbs<P> {
-        assert!(!self.knots.is_periodic(), "only an open curve is run the other way");
-        let knots = self.knots.knots().iter().rev().map(|&k| 0.0 - k).collect();
-        let knots = KnotVector::new(self.knots.degree(), knots, false)
+        let degree = self.knots.degree();
+        let knots: Vec<f64> = self.knots.knots().iter().rev().map(|&k| 0.0 - k).collect();
+        // The basis function i lies over the knots i to i + p + 1 of 0 to N, its mirror image over the mirrored knots
+        // N − i − p − 1 to N − i: it is the function N − p − 1 − i of the mirrored knots. Of an open curve that is the
+        // last one for i = 0; of a periodic one the index runs on before 0, into the period before.
+        let last = knots.len() as isize - 1 - (degree as isize + 1);
+        let mirrored = |j: usize| last - j as isize;
+        let knots = KnotVector::new(degree, knots, self.knots.is_periodic())
             .expect("the mirrored knots have the order and the multiplicities of the knots")
             .with_parts_per_interval(self.knots.parts_per_interval());
         Nurbs {
             knots: Arc::new(knots),
-            points: self.points.iter().rev().copied().collect(),
-            weights: self.weights.iter().rev().copied().collect(),
-            winding: self.winding,
+            points: (0..self.points.len()).map(|j| self.point(mirrored(j))).collect(),
+            weights: (0..self.weights.len()).map(|j| self.weight(mirrored(j))).collect(),
+            winding: P::ZERO - self.winding,
             ends: [self.ends[1], self.ends[0]],
             extractions: Arc::default(),
             boxes: Arc::default(),
@@ -1574,8 +1578,20 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// `part` is finite and has a width.
     ///
     /// # Cost
-    /// One extraction of a knot interval and its cut, O(degree²), no allocation.
+    /// As [`Nurbs::single_piece`].
     pub(crate) fn single_polynomial(&self, part: Range) -> Option<Segment<P>> {
+        self.single_piece(part).filter(|segment| !segment.is_rational())
+    }
+
+    /// The one polynomial or rational piece that the curve is over `part`, in Bernstein form there, homogeneous where
+    /// it is rational (over a period beyond the knots with the parameter range of its piece); none over a knot.
+    ///
+    /// # Preconditions
+    /// `part` is finite and has a width.
+    ///
+    /// # Cost
+    /// One extraction of a knot interval and its cut, O(degree²), no allocation.
+    pub(crate) fn single_piece(&self, part: Range) -> Option<Segment<P>> {
         let mut only = None;
         let mut count = 0;
         self.pieces(part.lo(), part.hi(), |segment, shift| {
@@ -1583,13 +1599,14 @@ impl<P: InnerProductSpace> Nurbs<P> {
             if compare_exact(a, b, "the ends of a piece as cut from the range") == Ordering::Less {
                 count += 1;
                 let mut piece = *segment;
-                for point in &mut piece.points[..=segment.degree] {
-                    *point = *point + shift;
+                let coefficients = piece.points.iter_mut().zip(&segment.weights);
+                for (point, &weight) in coefficients.take(segment.degree + 1) {
+                    *point = *point + shift * weight;
                 }
                 only = Some(piece);
             }
         });
-        only.filter(|segment| count == 1 && !segment.is_rational())
+        only.filter(|_| count == 1)
     }
 
     /// Visits the pieces of the curve over [t0, t1] in Bernstein form (see [`Axis::pieces`]), each with the shift by
@@ -2203,6 +2220,34 @@ impl NurbsCurve2 {
 }
 
 impl NurbsCurve {
+    /// The squared distance from the curve over `part` as a polynomial of its parameter ([`SquaredDistance`]), the
+    /// fraction s of which is the parameter lo + (hi − lo) · s; none where `part` crosses a knot, over which it is no
+    /// single polynomial.
+    ///
+    /// # Parameters
+    /// - `part`: a part of the range of the curve, usually one of its spans ([`Nurbs::spans`]).
+    ///
+    /// # Preconditions
+    /// `part` is finite and has a width.
+    ///
+    /// # Cost
+    /// One extraction of a knot interval and its cut, then O(degree²); one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NurbsCurve;
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// let line = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X * 4.0]).expect("regular");
+    /// let onto = line.squared_distance_over(Range::new(0.0, 0.5)).expect("one piece");
+    /// // The point (3, 1, 0) lies √2 from the end of the half and 1 from the line beyond it.
+    /// assert_eq!(onto.nearer_than(Vec3::new(3.0, 1.0, 0.0), 1.4, None), None);
+    /// assert!(onto.nearer_than(Vec3::new(3.0, 1.0, 0.0), 1.5, None).is_some());
+    /// ```
+    pub fn squared_distance_over(&self, part: Range) -> Option<SquaredDistance> {
+        self.single_piece(part).map(|piece| SquaredDistance::of(&piece))
+    }
+
     /// The derivatives at t as [`CurveDerivatives`].
     fn curve_derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
         let values = self.derivatives_at(t, order);
@@ -3549,6 +3594,52 @@ mod tests {
         for t in [lo - 0.3, lo + 0.4, hi + 0.2] {
             assert!(
                 Nurbs::eval(&open, t).coincides(Nurbs::eval(&turned, -t), 1e-12),
+                "at {t}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reversed_periodic_curve_goes_around_the_other_way() {
+        // A closed cubic, the same with weights, and quintics that wind by a turn per period.
+        let cubic = closed();
+        let weighted = NurbsCurve::new(
+            cubic.knots().clone(),
+            cubic.points().to_vec(),
+            vec![1.0, 1.2, 0.9, 1.1, 1.0],
+        )
+        .expect("a regular loop");
+        for c in [cubic, weighted] {
+            let r = c.reversed();
+            assert_eq!(CurveEval::repeat(&r), CurveEval::repeat(&c));
+            assert_eq!(r.knots().range(), (-5.0, 0.0));
+            for k in -10..=30 {
+                let t = 0.25 * f64::from(k);
+                let (a, b) = (c.derivatives_at(t, 2), r.derivatives_at(-t, 2));
+                assert!(a[0].coincides(b[0], 1e-13), "at {t}: {:?} {:?}", a[0], b[0]);
+                assert!(
+                    a[1].coincides(b[1] * -1.0, 1e-12) && a[2].coincides(b[2], 1e-11),
+                    "at {t}"
+                );
+            }
+            assert_eq!(r.reversed(), c);
+        }
+        let winding = Vec2::new(TAU, 0.0);
+        let wave = |t: f64| (Vec2::new(t, 1.0 + sin(t) / 2.0), Vec2::new(1.0, cos(t) / 2.0));
+        let ts = [0.0, 1.5, 2.5, 4.0, 5.0, TAU];
+        let p = quintic_pieces(SplineEnds::Periodic(winding), &ts, wave);
+        let c = NurbsCurve2::from_c2_quintics(&ts, &bezier_pieces(&p), Some(winding)).expect("regular");
+        let r = c.reversed();
+        assert_eq!(r.repeat_shift(), Some(-winding));
+        assert_eq!(r.c2_quintic_layout(), Ok(()));
+        for k in -16..=80 {
+            let t = TAU * f64::from(k) / 64.0;
+            assert!(
+                (PCurveEval::eval(&c, t) - PCurveEval::eval(&r, -t)).length() < 1e-12,
+                "at {t}"
+            );
+            assert!(
+                (PCurveEval::derivative(&c, t) + PCurveEval::derivative(&r, -t)).length() < 1e-11,
                 "at {t}"
             );
         }

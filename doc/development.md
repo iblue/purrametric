@@ -27,7 +27,7 @@ doc/ui                  documentation of the UI (English), e.g. the Command Tool
 tools/walkthroughs      builds the documentation of the kernel from code, catalogs and recordings
 tools/float_comparisons.py counts the messages of the lint float_comparison per crate
 tools/kernel_tests.sh   runs the kernel's tests and the examples of its doc comments side by side
-tools/heavy.sh          runs a heavy command (a large build, all tests) once no other one runs on the machine
+tools/heavy.sh          runs a heavy command (a large build, all tests) once it is its turn on the machine; its tests: cd tools && python3 -m unittest test_heavy
 tools/gate.sh           the gate: every check a change passes before it goes to main
 tools/land.sh           lands the commits of all worktrees that are ready, with one run of the gate
 tools/package.sh        builds the packages of the desktop app for every target of the machine
@@ -141,13 +141,21 @@ First it compiles, one step after the other so that one build at a time holds me
 
 ### One heavy job at a time
 
-Builds of several worktrees at once take the memory of the machine and make each other slower. `tools/heavy.sh <command>` therefore runs one heavy job at a time on the machine: it waits for its turn and for 20 GiB of free memory, then runs the command with at most 8 GiB and five compilers. The gate and `tools/kernel_tests.sh` are heavy jobs on their own; call it for any other large build:
+Builds of several worktrees at once take the memory of the machine and make each other slower. `tools/heavy.sh <command>` therefore runs one heavy job at a time on the machine: it waits for its turn, in the order in which the jobs came, and for 20 GiB of free memory, then runs the command with at most 8 GiB and five compilers. The gate and `tools/kernel_tests.sh` are heavy jobs on their own; call it for any other large build:
 
 ```sh
 tools/heavy.sh cargo nextest run -p pm-operations
 ```
 
 The turn is the lock of the file `/tmp/purrametric-build.lock`; `flock /tmp/purrametric-build.lock <command>` takes the same turn.
+
+A machine with room for more says so itself, in a file that is not part of the repository. Each job needs 8 GiB besides the 12 that stay free, and should have five processors:
+
+```sh
+mkdir -p ~/.config/purrametric && echo 3 > ~/.config/purrametric/heavy-jobs   # up to three heavy jobs at a time on this machine
+```
+
+The gate runs alone on every machine (`--alone`): the end-to-end tests wait for the pages they drive and get slower beside other jobs.
 
 ### Landing changes on main
 
@@ -278,6 +286,8 @@ The tests compare nothing digit by digit. Counts, names and the outcome of a tes
 | Counters of a feature | ±60% of the snapshot, at least 20 counts |
 | two runs of the same part (trace off, on, full) | every vertex within the distance of two equal shapes (twice the largest local tolerance) |
 | result of an SSI test | every point and every sample point within the same distance |
+
+Three things hold for every part, whatever its test expects, and the run checks them behind every feature: every Body is valid, the trace changes nothing, and no feature turns around an Edge it keeps ([names.md](names.md#the-direction-of-an-edge); the check is [directions.rs](../kernel/crates/testing/src/directions.rs)). The check asks the geometry where the naming asks the topology: an Edge that keeps its name and lies on a Face that keeps its own is turned where its Lane on that Face runs the other way and its Curve does so too. A rim, whose name is that of its one Face, is compared only where it still passes through its place: a trim leaves another rim under the same name.
 
 What lies within the tolerance is unchanged and needs no approval. A counter outside its tolerance, upward as well as downward, makes the test fail. If the different work is intended (e.g. a cheap step more often instead of an expensive one), `approve` with the names of the tests approves it; every other failure stays one.
 

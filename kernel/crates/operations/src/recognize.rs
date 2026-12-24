@@ -749,7 +749,7 @@ impl Measured {
     fn middle(&self, section: &BlendSection) -> Option<Vec3> {
         let [first, second] = self.places.map(|place| place.point);
         match section {
-            BlendSection::Chamfer(..) => Some((first + second) * 0.5),
+            BlendSection::Chamfer(..) | BlendSection::EdgeChord(_) => Some((first + second) * 0.5),
             BlendSection::Ball { .. } => {
                 let [left, right] = self.offsets();
                 let towards = ((first - self.centre) + (second - self.centre)).normalized()?;
@@ -940,7 +940,9 @@ impl<'a> Candidate<'a> {
                     })
                 })
                 .collect(),
-            BlendSection::Chamfer(..) => sections.iter().map(|at| [at.through, at.centre]).collect(),
+            BlendSection::Chamfer(..) | BlendSection::EdgeChord(_) => {
+                sections.iter().map(|at| [at.through, at.centre]).collect()
+            }
         }
     }
 

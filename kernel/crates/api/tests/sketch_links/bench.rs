@@ -13,7 +13,7 @@ use pm_features::prelude::*;
 use pm_features::{
     BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureFailure, FeatureParameter,
     FilletFeature, FilletSet, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ProfileResult, SketchFeature, State,
-    ToolOperation,
+    SurfacePlacement, ToolOperation,
 };
 use pm_font::NoFonts;
 use pm_geometric_algorithms::prelude::*;
@@ -122,6 +122,14 @@ impl Bench {
         name
     }
 
+    /// An empty sketch in a plane, or in space for none.
+    pub fn sketch_at(&mut self, place: Option<PlaneChoice>) -> Name {
+        match place {
+            Some(choice) => self.sketch_on(choice),
+            None => self.sketch_in_space(),
+        }
+    }
+
     /// The solved sketch of a feature.
     pub fn solved(&self, feature: &Name) -> &Sketch {
         let state = self.part.state_after(self.at(feature)).expect("computed");
@@ -144,7 +152,11 @@ impl Bench {
                 placed.expect("the plane is there").0
             }
         };
-        let batch = sketch_edits(ops, &self.names, self.scope(&current, &input))?;
+        let faces = self
+            .part
+            .state_after(at)
+            .and_then(|s| s.sketch(feature)?.faces_shared());
+        let batch = sketch_edits(ops, &self.names, self.scope(&current, &input, faces.as_deref()))?;
         let (sketch, mut created) = current.edit(&batch.edits).map_err(Refusal::Sketch)?;
         created.drain(..batch.implicit);
         let mut changed = self.part.features()[at].clone();
@@ -160,12 +172,17 @@ impl Bench {
         created
     }
 
-    /// What the operations on the sketch `current` refer to.
-    fn scope<'a>(&'a self, current: &'a Sketch, input: &'a State) -> SketchScope<'a> {
+    /// What the operations on the sketch `current` refer to, a Surface Sketch on the Faces laid flat `faces`.
+    fn scope<'a>(
+        &'a self,
+        current: &'a Sketch,
+        input: &'a State,
+        faces: Option<&'a SurfacePlacement>,
+    ) -> SketchScope<'a> {
         SketchScope {
             sketch: current,
             input,
-            faces: None,
+            faces,
             fonts: &NoFonts,
             values: self.part.variable_values(),
         }
@@ -176,7 +193,7 @@ impl Bench {
         let (input, current) = (self.input(feature).clone(), self.solved(feature).clone());
         let mut names = self.names.clone();
         let picks: Vec<DimensionPick> = picks.iter().map(|&name| DimensionPick { name, turn: 0 }).collect();
-        let found = dimension_candidates(self.scope(&current, &input), &picks, &mut names)
+        let found = dimension_candidates(self.scope(&current, &input, None), &picks, &mut names)
             .unwrap_or_else(|e| panic!("no candidates: {e:?}"));
         self.names = names;
         found.into_iter().map(|c| c.constraint).collect()
@@ -211,16 +228,16 @@ impl Bench {
     }
 
     /// A solid from every region of a sketch.
-    pub fn extrude(&mut self, sketch: &Name, extent: EndCondition, operation: ToolOperation) -> Name {
-        self.extrude_some(sketch, |_| true, extent, operation)
+    pub fn extrude(&mut self, sketch: &Name, end: EndCondition, operation: ToolOperation) -> Name {
+        self.extrude_some(sketch, |_| true, ExtrudeExtent::OneSide(end), operation)
     }
 
-    /// A solid from the regions of a sketch that `picked` takes.
+    /// A solid from the regions of a sketch that `picked` takes, over an extent to one side or to both.
     pub fn extrude_some(
         &mut self,
         sketch: &Name,
         picked: impl Fn(&Region) -> bool,
-        extent: EndCondition,
+        extent: ExtrudeExtent,
         operation: ToolOperation,
     ) -> Name {
         let state = self.part.state_after(self.at(sketch)).expect("computed");
@@ -234,7 +251,7 @@ impl Bench {
         self.insert(Feature::Extrude(ExtrudeFeature::new(
             name,
             regions,
-            ExtrudeExtent::OneSide(extent),
+            extent,
             false,
             ProfileResult::Solid(operation),
         )))

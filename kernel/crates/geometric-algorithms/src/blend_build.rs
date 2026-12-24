@@ -11,7 +11,8 @@
 //! and the centre lies in the plane perpendicular to the edge at u. The signs pick one of the four solutions. Newton
 //! of the numerics solves the system, started from a neighbouring cross section with the predictor of the implicit
 //! function theorem (dx/du = −F_x⁻¹ · F_u), which also gives the motion of the centre M′ that tilts the plane of the
-//! circle for a variable radius. A chamfer has the same system with one offset per side.
+//! circle for a variable radius. A chamfer has the same system with one offset per side; one measured from its edge has
+//! its own, without a ball ([`edge_chord`]).
 //!
 //! **Fit.** The spline C3 of the curves M, X, Y and of the contact points on both supports through the exact cross
 //! sections at its nodes and their derivatives by u in closed form, refined where the middle of a span deviates; the
@@ -49,6 +50,7 @@ mod chunks;
 mod contact;
 mod curvature;
 mod curvature_fit;
+mod edge_chord;
 mod frames;
 mod guide;
 mod longitudinal;
@@ -64,6 +66,7 @@ pub(crate) use blended::blend_opening;
 pub use contact::ContactContinuation;
 pub use curvature::{CurvatureBounds, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild};
 pub use curvature_fit::{GeometricAlgorithmsCurvatureStrip, SupportSearch};
+pub use edge_chord::ContactCrossing;
 pub use opening::ExposedSection;
 pub use ridge::BlendRidge;
 pub use run_out::run_out_opening;
@@ -740,6 +743,54 @@ fn grown_section<T>(
         .map_err(unsolved(u))
 }
 
+/// The exact solution of the system of the cross section of `surface` at u, with `build` the build of the surface: as
+/// [`GeometricAlgorithmsBlendSurface::section_at`] finds it, which says where there is none.
+///
+/// # Errors
+/// [`BlendSurfaceError::NoSection`] if there is none at u.
+///
+/// # Cost
+/// That of [`GeometricAlgorithmsBlendSurface::section_at`].
+fn solution_at(surface: &BlendSurface, build: &Build<'_>, u: f64) -> Result<SectionSolution, BlendSurfaceError> {
+    if build.course().domain(u, u).range.is_none() {
+        return Err(BlendSurfaceError::NoSection(SectionStop::limit(u)));
+    }
+    let (lo, hi) = surface.data_range();
+    let at = if surface.is_closed() {
+        Placement::Within
+    } else {
+        Range::new(lo, hi).holds(u)
+    };
+    match at {
+        Placement::Within => {
+            let fitted = surface.fitted_point(u);
+            build
+                .solve(u, [fitted.left.x, fitted.left.y, fitted.right.x, fitted.right.y])
+                .map_err(unsolved(u))
+        }
+        Placement::Before | Placement::Beyond => {
+            let ahead = at == Placement::Beyond;
+            if surface.data().ends()[usize::from(ahead)] != Some(DomainLimit::EndOfData) {
+                return Err(BlendSurfaceError::NoSection(SectionStop::limit(u)));
+            }
+            let end = if ahead { hi } else { lo };
+            let fitted = surface.fitted_point(end);
+            let start = build
+                .solve(end, [fitted.left.x, fitted.left.y, fitted.right.x, fitted.right.y])
+                .map_err(unsolved(end))?;
+            let breaks = if ahead {
+                build.course().spans(end, u)
+            } else {
+                build.course().spans(u, end)
+            };
+            match build.march_breaks(&breaks, start) {
+                (marched, None) => Ok(marched[marched.len() - 1]),
+                (_, Some((_, stop))) => Err(BlendSurfaceError::NoSection(SectionStop::unresolved(u, stop.rejection))),
+            }
+        }
+    }
+}
+
 /// The contact point of `surface` with the support `side` at u, of its exact cross section
 /// ([`GeometricAlgorithmsBlendSurface::section_at`]): in space with the placement, on the support in the parameters of
 /// the solver, and on the blend.
@@ -907,44 +958,8 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
 
     fn section_at(&self, u: f64) -> Result<CrossSection, BlendSurfaceError> {
         let build = Build::of_surface(self);
-        if build.course().domain(u, u).range.is_none() {
-            return Err(BlendSurfaceError::NoSection(SectionStop::limit(u)));
-        }
-        let (lo, hi) = self.data_range();
-        let at = if self.is_closed() {
-            Placement::Within
-        } else {
-            Range::new(lo, hi).holds(u)
-        };
-        let solved = match at {
-            Placement::Within => {
-                let fitted = self.fitted_point(u);
-                build.solve(u, [fitted.left.x, fitted.left.y, fitted.right.x, fitted.right.y])
-            }
-            Placement::Before | Placement::Beyond => {
-                let ahead = at == Placement::Beyond;
-                if self.data().ends()[usize::from(ahead)] != Some(DomainLimit::EndOfData) {
-                    return Err(BlendSurfaceError::NoSection(SectionStop::limit(u)));
-                }
-                let end = if ahead { hi } else { lo };
-                let fitted = self.fitted_point(end);
-                let start = build
-                    .solve(end, [fitted.left.x, fitted.left.y, fitted.right.x, fitted.right.y])
-                    .map_err(unsolved(end))?;
-                let breaks = if ahead {
-                    build.course().spans(end, u)
-                } else {
-                    build.course().spans(u, end)
-                };
-                match build.march_breaks(&breaks, start) {
-                    (marched, None) => Ok(marched[marched.len() - 1]),
-                    (_, Some((_, stop))) => {
-                        return Err(BlendSurfaceError::NoSection(SectionStop::unresolved(u, stop.rejection)));
-                    }
-                }
-            }
-        };
-        solved.and_then(|s| build.cross_section(&s)).map_err(unsolved(u))
+        let solved = solution_at(self, &build, u)?;
+        build.cross_section(&solved).map_err(unsolved(u))
     }
 
     fn exact(&self, u: f64, v: f64) -> Result<Vec3, BlendSurfaceError> {

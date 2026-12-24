@@ -1,0 +1,241 @@
+//! The side a curve leaves another one to: the start of a solve that keeps what runs on from folding back, and what
+//! stands on a curve from changing over to its other side.
+//!
+//! A tangency, a continuity and parallel or collinear lines ask for one direction and not for its sense, perpendicular
+//! lines for a right angle and not for which: their rows hold as well where one curve is turned half around at the
+//! point they share. Where one of the two turns by more than a right angle, e.g. with the edge of the model it is, the
+//! closest solution turns the other one against it by what is left to half a turn: what ran on smoothly lies folded
+//! back over the edge, what stood on it stands on its other side. So a solution is asked whether every curve still
+//! leaves the other to the side it did before the change ([`Sketch::hinges`]), and where one does not, the solve starts
+//! once more with what hangs there turned along ([`Sketch::turned`]).
+
+mod start;
+
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::CurveEval;
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec3, classify, compare_with_tolerance, equal_exact};
+
+use crate::constraint::{Constraint, GeometricConstraint as G};
+use crate::curve::EntityCurve;
+use crate::id::{EntityId, SketchPointId};
+use crate::sketch::{Sketch, SketchSpace};
+
+pub(crate) use start::Turning;
+
+/// Two curves with a point on both at which one of them ends, and a constraint on their directions there.
+#[derive(Clone, Copy, Debug)]
+struct Joint {
+    point: SketchPointId,
+    curves: [EntityId; 2],
+    /// Whether the constraint holds them at a right angle, else in one direction.
+    across: bool,
+}
+
+/// How a curve leaves a point on it.
+#[derive(Clone, Copy, Debug)]
+struct Leaving {
+    /// The place of the point.
+    at: Vec3,
+    /// The direction there, a unit vector: into the curve where it ends at the point, else along it.
+    along: Vec3,
+    /// Whether the curve ends there.
+    is_end: bool,
+    /// The fraction of the range of the curve at which the point lies ([`EntityCurve::fraction_at`]).
+    fraction: f64,
+}
+
+/// A joint one of whose curves left the other to a side before a change, with how they leave it before and after.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Hinge {
+    joint: Joint,
+    /// The side before; never `Within`.
+    side: Comparison,
+    was: [Leaving; 2],
+    /// None where a curve has no direction there any more, as one that vanished.
+    now: Option<[Leaving; 2]>,
+    /// The one of the curves that turned less, the first where neither did.
+    turned_less: usize,
+    /// Whether one curve leaves the other to another side than it did, or has no direction there any more.
+    pub(crate) has_flipped: bool,
+}
+
+/// Which hinges of a sketch are asked for ([`Sketch::hinges`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Among {
+    /// Those one of whose curves moved.
+    Moved,
+    /// All.
+    All,
+}
+
+impl Joint {
+    /// The side to which the second curve leaves the first: the sign of the cosine or of the sine of the angle from the
+    /// first to the second, whichever the constraint does not take to 0; `Within` where it leaves it to neither.
+    fn side(&self, [a, b]: [Vec3; 2]) -> Comparison {
+        let measure = if self.across { a.cross(b).z } else { a.dot(b) };
+        classify(measure, ANGULAR_RESOLUTION)
+    }
+
+    /// The direction of curve `k` in which the second curve leaves the first to `side` where the other curve has the
+    /// direction `other`.
+    ///
+    /// # Preconditions
+    /// `side` is not `Within`.
+    fn direction_of(&self, k: usize, other: Vec3, side: Comparison) -> Vec3 {
+        let to_the_greater = match (self.across, k) {
+            (false, _) => other,
+            (true, 0) => other.cross(Vec3::Z),
+            (true, _) => Vec3::Z.cross(other),
+        };
+        match side {
+            Comparison::Greater => to_the_greater,
+            Comparison::Less => -to_the_greater,
+            Comparison::Within => panic!("a curve that leaves another one to neither side has no direction of a side"),
+        }
+    }
+}
+
+impl Leaving {
+    /// How `curve` leaves the point at the parameter `t`, which lies `at`; none where it has no direction there.
+    ///
+    /// # Parameters
+    /// - `end`: 1 if the curve starts there, −1 if it ends there; none for a place inside.
+    fn of(curve: &EntityCurve, t: f64, at: Vec3, end: Option<f64>) -> Option<Leaving> {
+        Some(Leaving {
+            at,
+            along: (curve.curve.derivative(t) * end.unwrap_or(1.0)).normalized()?,
+            is_end: end.is_some(),
+            fraction: curve.fraction_at(t),
+        })
+    }
+}
+
+impl Sketch {
+    /// The joint of a constraint, if it holds the directions of two curves at a point on both. Perpendicular curves
+    /// have sides in a plane alone.
+    fn joint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Option<Joint> {
+        let (curves, across) = self.held_in_direction(constraint)?;
+        let point = self.common_point(curves[0], curves[1])?;
+        Some(Joint { point, curves, across })
+    }
+
+    /// The two curves whose directions the constraint holds where they meet, with whether at a right angle; none for a
+    /// constraint of another kind.
+    fn held_in_direction(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Option<([EntityId; 2], bool)> {
+        match *constraint {
+            Constraint::Geometric(
+                G::Tangent { curve_a, curve_b }
+                | G::CurvatureContinuous { curve_a, curve_b }
+                | G::G3 { curve_a, curve_b }
+                | G::Parallel {
+                    line_a: curve_a,
+                    line_b: curve_b,
+                }
+                | G::Collinear {
+                    line_a: curve_a,
+                    line_b: curve_b,
+                },
+            ) => Some(([curve_a, curve_b], false)),
+            Constraint::Geometric(G::Perpendicular { line_a, line_b }) if self.space() == SketchSpace::Planar => {
+                Some(([line_a, line_b], true))
+            }
+            _ => None,
+        }
+    }
+
+    /// How the curve of `entity` leaves the point, which lies on it: at the fraction a dimension holds it at, else at
+    /// its foot on the curve; none for an entity without a curve or a direction there.
+    fn leaving(&self, entity: EntityId, point: SketchPointId) -> Option<Leaving> {
+        let curve = self.entity_curve(entity).ok().flatten()?;
+        let at = self.point(point).position;
+        if curve.start == Some(point) {
+            return Leaving::of(&curve, curve.t0, at, Some(1.0));
+        }
+        if curve.end == Some(point) {
+            return Leaving::of(&curve, curve.t1, at, Some(-1.0));
+        }
+        let t = match self.fraction_of(point, entity) {
+            Some(fraction) => curve.parameter_at(fraction),
+            None => curve.curve.project(at, curve.t0, curve.t1).0,
+        };
+        Leaving::of(&curve, t, at, None)
+    }
+
+    /// How the curves of `joint` leave its point in this sketch; none where neither ends there, or where one of them
+    /// has no curve or no direction there.
+    fn leavings(&self, joint: Joint) -> Option<[Leaving; 2]> {
+        let [a, b] = joint.curves;
+        let both = [self.leaving(a, joint.point)?, self.leaving(b, joint.point)?];
+        both.iter().any(|leaving| leaving.is_end).then_some(both)
+    }
+
+    /// Whether the entity is in `before` as it is here, with its points at the same places.
+    fn is_where_it_was(&self, entity: EntityId, before: &Sketch) -> bool {
+        let geometry = &self.entity(entity).geometry;
+        before.try_entity(entity).is_some_and(|was| was.geometry == *geometry)
+            && geometry
+                .points()
+                .iter()
+                .all(|&point| self.point_is_where_it_was(point, before))
+    }
+
+    /// Whether the point is in `before` at the same place as here.
+    fn point_is_where_it_was(&self, point: SketchPointId, before: &Sketch) -> bool {
+        before.try_point(point).is_some_and(|was| {
+            equal_exact(
+                &was.position,
+                &self.point(point).position,
+                "a place against its copy from before the solve: moved or not",
+            )
+        })
+    }
+
+    /// The joints of this sketch where a curve left the other to a side in `before`, held there by the same constraint,
+    /// in the order of the constraints. Two curves that end there and are held in one direction have a side only where
+    /// they run on in one another, not folded back.
+    ///
+    /// # Parameters
+    /// - `among`: all of them, or those where one of the two curves moved.
+    ///
+    /// # Cost
+    /// O(constraints), and per relation of the kinds of the module on curves `among` asks for their point
+    /// ([`Sketch::common_point`]) and their directions there, both here and in `before`.
+    pub(crate) fn hinges(&self, before: &Sketch, among: Among) -> Vec<Hinge> {
+        let hinge = |constraint: &Constraint<SketchPointId, EntityId>| {
+            let (curves, _) = self.held_in_direction(constraint)?;
+            if among == Among::Moved && curves.iter().all(|&curve| self.is_where_it_was(curve, before)) {
+                return None;
+            }
+            let joint = self.joint(constraint)?;
+            let (now, was) = (self.leavings(joint), before.leavings(joint)?);
+            let side_of = |leavings: [Leaving; 2]| joint.side(leavings.map(|leaving| leaving.along));
+            let was_side = side_of(was);
+            let had_side = match was_side {
+                Comparison::Less => true,
+                Comparison::Within => false,
+                Comparison::Greater => joint.across || !was.iter().all(|leaving| leaving.is_end),
+            };
+            had_side.then_some(Hinge {
+                joint,
+                side: was_side,
+                was,
+                now,
+                turned_less: now.map_or(0, |now| {
+                    let [kept_a, kept_b] = [0, 1].map(|k| was[k].along.dot(now[k].along));
+                    match compare_with_tolerance(kept_a, kept_b, ANGULAR_RESOLUTION) {
+                        Comparison::Greater | Comparison::Within => 0,
+                        Comparison::Less => 1,
+                    }
+                }),
+                has_flipped: now
+                    .map(side_of)
+                    .is_none_or(|side| side != Comparison::Within && side != was_side),
+            })
+        };
+        let held_before = self.constraints().filter(|(id, held)| {
+            let was = before.try_constraint(*id);
+            was.is_some_and(|was| was.constraint == held.constraint)
+        });
+        held_before.filter_map(|(_, held)| hinge(&held.constraint)).collect()
+    }
+}

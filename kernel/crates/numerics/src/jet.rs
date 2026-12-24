@@ -51,12 +51,15 @@ pub trait JetScalar: Copy {
     }
 }
 
-/// An arithmetic of enclosures: [`JetScalar`] with the least value a scalar stands for (the number itself, the lower
-/// end of a range), for the choices that must hold for every value of a range, and the constants a formula needs in
-/// the same arithmetic, so that over ranges they hold the exact values.
+/// An arithmetic of enclosures: [`JetScalar`] with the least and the greatest value a scalar stands for (the number
+/// itself, the ends of a range), for the choices that must hold for every value of a range, and the constants a formula
+/// needs in the same arithmetic, so that over ranges they hold the exact values.
 pub trait Bounded: JetScalar {
     /// The least value the scalar stands for.
     fn least(self) -> f64;
+
+    /// The greatest value the scalar stands for.
+    fn greatest(self) -> f64;
 
     /// The sine and the cosine of `angle`: over numbers as [`crate::sin_cos`] computes them, over ranges ranges that
     /// hold the exact values ([`Range::sine_cosine`]).
@@ -67,6 +70,12 @@ impl Bounded for f64 {
     /// The number itself.
     #[inline]
     fn least(self) -> f64 {
+        self
+    }
+
+    /// The number itself.
+    #[inline]
+    fn greatest(self) -> f64 {
         self
     }
 
@@ -81,6 +90,12 @@ impl Bounded for Range {
     #[inline]
     fn least(self) -> f64 {
         self.lo()
+    }
+
+    /// The upper end.
+    #[inline]
+    fn greatest(self) -> f64 {
+        self.hi()
     }
 
     #[inline]
@@ -553,12 +568,18 @@ impl<T: JetScalar, const N: usize> JetScalar for Jet<T, N> {
     }
 }
 
-/// The least value of a jet is that of its value, the function itself: the choices a formula takes on it (a radius
-/// that must be positive) concern the function, not its derivatives. Its constants are jets of constants.
+/// The least and the greatest value of a jet are those of its value, the function itself: the choices a formula takes
+/// on it (a radius that must be positive) concern the function, not its derivatives. Its constants are jets of
+/// constants.
 impl<T: Bounded, const N: usize> Bounded for Jet<T, N> {
     #[inline]
     fn least(self) -> f64 {
         self.value().least()
+    }
+
+    #[inline]
+    fn greatest(self) -> f64 {
+        self.value().greatest()
     }
 
     #[inline]

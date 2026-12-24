@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
-    EndCondition, Feature, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, PlaneChoice,
+    EndCondition, ExtrudeExtent, Feature, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, PlaneChoice,
     STANDARD_DRILL_POINT_ANGLE, State, ToolOperation,
 };
 use pm_geometry::Surface;
@@ -191,8 +191,10 @@ fn a_boss_on_an_instance_of_a_converted_outline_stands_as_long_as_the_outline_is
     model.bench.update().expect("three instances more");
     let within = frame.local(IN_THE_THIRD);
     let is_third = |r: &Region| r.contains_point(within) == Some(true);
-    let (end, operation) = (EndCondition::Blind(HEIGHT), ToolOperation::NewBody);
-    model.bench.extrude_some(&sketch, is_third, end, operation);
+    let extent = ExtrudeExtent::OneSide(EndCondition::Blind(HEIGHT));
+    model
+        .bench
+        .extrude_some(&sketch, is_third, extent, ToolOperation::NewBody);
     model.bench.update().expect("a boss");
     let (mut renamed, mut wrong) = (0, BTreeMap::new());
     for event in EVENTS {

@@ -1,0 +1,120 @@
+{
+  "test": "bugs/thicken-the-top-and-a-side-of-a-rounded-plate-whose-side-faces-would-lean",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 3,
+    "name": "Thicken 1",
+    "error": "Operation.Thicken.SideLeans"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 41214.71343888782,
+      "area": 12021.615008234623,
+      "centroid": [
+        0.0,
+        -4.801549815463534e-16,
+        4.25
+      ],
+      "min": [
+        -40.25,
+        -30.25,
+        0.0
+      ],
+      "max": [
+        40.25,
+        30.25,
+        8.5
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Arc 2)",
+        "Extrude 1 · Side(Sketch 1 / Arc 3)",
+        "Extrude 1 · Side(Sketch 1 / Arc 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)"
+      ]
+    },
+    {
+      "name": "OffsetSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 2,
+      "edges": 11,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 5448.039816339745,
+      "centroid": [
+        0.0,
+        0.0,
+        4.25
+      ],
+      "min": [
+        -40.25,
+        -30.25,
+        0.0
+      ],
+      "max": [
+        40.25,
+        30.25,
+        8.5
+      ],
+      "faceNames": [
+        "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))",
+        "OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 88
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 792,
+        "CurveSurfaceIntersections": 48,
+        "Projections": 32,
+        "SurfaceEvaluations": 528
+      }
+    },
+    {
+      "feature": "OffsetSurface 1",
+      "counters": {
+        "CurveEvaluations": 213,
+        "CurveSurfaceIntersections": 4,
+        "Projections": 4,
+        "SurfaceEvaluations": 196
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "CurveEvaluations": 1070,
+        "Fits": 9,
+        "MatrixRounds": 36,
+        "NewtonSolves": 10,
+        "NewtonSteps": 8,
+        "NotConverged": 1,
+        "Projections": 141,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 616,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

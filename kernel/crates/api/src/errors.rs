@@ -604,14 +604,6 @@ impl Coded for ParameterError {
             ParameterError::ChamferAngleOutOfRange { angle } => {
                 data.segment("ChamferAngleOutOfRange").number(*angle);
             }
-            ParameterError::ChamferAngleMissesSupport { edge, opening } => {
-                data.segment("ChamferAngleMissesSupport")
-                    .objects([edge])
-                    .number(*opening);
-            }
-            ParameterError::ChamferOpeningVaries { edge } => {
-                data.segment("ChamferOpeningVaries").objects([edge]);
-            }
             ParameterError::NotPierced { curve } => {
                 data.segment("NotPierced").objects([curve]);
             }
@@ -907,7 +899,7 @@ impl Coded for OperationFailure {
                     PatchError::Skin(SkinError::Collapses(_)) => "Collapses",
                     PatchError::Skin(SkinError::VertexSplits(_) | SkinError::Unclosed(_)) => "DoesNotClose",
                     PatchError::Skin(SkinError::EdgeLost(_)) => "EdgeEnds",
-                    PatchError::Skin(SkinError::Steps(_)) => "Steps",
+                    PatchError::Skin(SkinError::Steps(_) | SkinError::SideLeans(_)) => "Steps",
                     PatchError::Skin(SkinError::Crosses(..)) => "Crosses",
                     PatchError::Skin(SkinError::LoopsPass(_)) => "LoopsPass",
                 });
@@ -919,6 +911,7 @@ impl Coded for OperationFailure {
                     SkinError::VertexSplits(_) => "VertexSplits",
                     SkinError::EdgeLost(_) => "EdgeLost",
                     SkinError::Steps(_) => "Steps",
+                    SkinError::SideLeans(_) => "SideLeans",
                     SkinError::Crosses(..) => "Crosses",
                     SkinError::LoopsPass(_) => "LoopsPass",
                     SkinError::Unclosed(_) => "Unclosed",
@@ -950,6 +943,7 @@ impl Coded for OperationFailure {
                     ThickenError::Skin(SkinError::VertexSplits(_)) => "VertexSplits",
                     ThickenError::Skin(SkinError::EdgeLost(_)) => "EdgeLost",
                     ThickenError::Skin(SkinError::Steps(_)) => "Steps",
+                    ThickenError::Skin(SkinError::SideLeans(_)) => "SideLeans",
                     ThickenError::Skin(SkinError::Crosses(a, b)) if a == b => "LayersCross",
                     ThickenError::Skin(SkinError::Crosses(..)) => "Crosses",
                     ThickenError::Skin(SkinError::LoopsPass(_)) => "LoopsPass",
@@ -1312,6 +1306,9 @@ impl Coded for BlendError {
             }
             BlendError::CannotRunOut(..) => {
                 data.segment("CannotRunOut");
+            }
+            BlendError::AngleMisses(..) => {
+                data.segment("AngleMisses");
             }
             BlendError::NoSection(_, stop) => {
                 data.segment(if stop.rejection.is_some() {

@@ -100,6 +100,8 @@ BallSize::Radius(Law) | Width(Law) | Touching(BlendSupport)
 BallCurve::Arc | Conic { rho: Law } | Curvature { shape: f64, g3: bool }
 ```
 
+A chamfer of two lengths, or of a length and an angle, is a third kind beside these two, `BlendSection::EdgeChord` ([chamfer-lengths.md](chamfer-lengths.md)): it has neither a ball nor offsets, and its answers in the table above are those of a chamfer.
+
 This refactor comes before any of the three is built. It changes every `match` on `BlendSection` in pm-geometry, pm-geometric-algorithms and pm-operations (`definition.rs`, `trace.rs`, `cap.rs`, `reblend.rs`). No result changes, and every part test keeps its counters.
 
 ## How the signed-off rules take the profiles

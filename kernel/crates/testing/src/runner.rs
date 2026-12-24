@@ -1,5 +1,6 @@
-//! The runner: builds the part of a test, checks what always holds (validity, and that the trace changes nothing) and
-//! what the test expects, forms the snapshot, compares it with the approved one and approves changes.
+//! The runner: builds the part of a test, checks what always holds (validity, that a feature turns around none of the
+//! edges it keeps, and that the trace changes nothing) and what the test expects, forms the snapshot, compares it with
+//! the approved one and approves changes.
 //!
 //! A test runs its part three times: with the trace at `Spans` (its counters are the result's), at `Off` (its times
 //! are the result's, measured per feature) and at `Full` with the check of the index of names ([`Part::set_index_check`]:
@@ -63,6 +64,7 @@ use serde::de::DeserializeOwned;
 use crate::budget::{Budget, RELEASE, Timing, median_times};
 use crate::calls::IntersectionCall;
 use crate::certify::Certification;
+use crate::directions::turned_edges;
 use crate::intersection::IntersectionTest;
 use crate::parallel::in_parallel;
 use crate::phases::Phases;
@@ -366,6 +368,7 @@ impl TestRunner {
         }
         let (bodies, invalid) = checked_bodies(state);
         failures.extend(invalid);
+        failures.extend(turned(&main.part));
         failures.extend(expectations(&test.expectations, &outcome, &bodies));
         let snapshot = Snapshot {
             test: test.name.clone(),
@@ -874,6 +877,35 @@ fn features_alike(a: &serde_json::Value, b: &serde_json::Value) -> usize {
         }
         _ => 0,
     }
+}
+
+/// A failure per computed feature of `part` that turned Edges around which it keeps ([`turned_edges`]), with their
+/// number and the first of them.
+///
+/// # Cost
+/// That of [`turned_edges`] per feature that changed the bodies.
+fn turned(part: &Part) -> Vec<TestFailure> {
+    let computed = part.first_uncomputed().unwrap_or(part.rollback());
+    (0..computed)
+        .filter_map(|at| {
+            let (before, after) = (part.state_before(at)?, part.state_before(at + 1)?);
+            if before.world().same_version(after.world()) {
+                return None;
+            }
+            let [old, new] = [before, after].map(|state| {
+                let bodies = state.bodies().iter().map(|&b| state.world().body(b));
+                bodies.flat_map(BodyRef::edges)
+            });
+            let found = turned_edges(old, new);
+            let first = found.first()?;
+            Some(failure(format!(
+                "{} turns around {} of the Edges it keeps, first {}",
+                part.features()[at].name().to_text(),
+                found.len(),
+                first.to_text()
+            )))
+        })
+        .collect()
 }
 
 /// One result of a sweep (see [`TestRunner::sweep_fillet`] and [`TestRunner::sweep_file`]).

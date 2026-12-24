@@ -26,14 +26,13 @@
 //! it is sought once more with the first part starting beside it, which tells the side on which it leaves, while what
 //! would vanish keeps its shape.
 
-use std::collections::BTreeMap;
-
 use pm_numerics::{
     ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, Comparison, DRAG_WEIGHT, GaussNewton, GaussNewtonResult,
     LINEAR_RESOLUTION, Matrix, SolveError, Vec3, Vector, classify, compare_with_tolerance, cos, larger_exact, sin,
 };
 
 use crate::entity::EntityGeometry;
+use crate::hanging::Hanging;
 use crate::id::{EntityId, SketchPointId};
 use crate::quantity::{self, Axis};
 use crate::sketch::Sketch;
@@ -398,7 +397,7 @@ impl<'a> Carried<'a> {
         let dimension = system.dimension();
         let mut unknowns = system.unknowns();
         let mut groups = Vec::new();
-        for ids in hanging_together(sketch) {
+        for ids in Hanging::of(sketch).groups() {
             // What follows an instance has no unknowns and moves with its original.
             let ids = ids.into_iter().filter(|&p| system.has_unknowns(p));
             let columns: Vec<usize> = ids.map(|p| system.point_column(p)).collect();
@@ -613,36 +612,6 @@ impl Turned {
     }
 }
 
-/// The groups of points of the sketch that hang together by the entities on them, those of two points and more, each
-/// ascending, in the order of their first points. The step of a pattern joins none: it keeps its direction where the
-/// seed it starts at turns.
-///
-/// # Cost
-/// O(entities · patterns), and O(entities · log points) lookups per step to the first point of a group, of which there
-/// are few as every group keeps its first point.
-fn hanging_together(sketch: &Sketch) -> Vec<Vec<SketchPointId>> {
-    fn first_of(first: &BTreeMap<SketchPointId, SketchPointId>, mut point: SketchPointId) -> SketchPointId {
-        while first[&point] != point {
-            point = first[&point];
-        }
-        point
-    }
-    let mut first: BTreeMap<SketchPointId, SketchPointId> = sketch.points().map(|(id, _)| (id, id)).collect();
-    for (_, entity) in sketch.entities().filter(|&(id, _)| !sketch.is_step(id)) {
-        let points = entity.geometry.points();
-        let mut firsts: Vec<SketchPointId> = points.iter().map(|&p| first_of(&first, p)).collect();
-        firsts.sort();
-        for &other in firsts.iter().skip(1) {
-            first.insert(other, firsts[0]);
-        }
-    }
-    let mut groups: BTreeMap<SketchPointId, Vec<SketchPointId>> = BTreeMap::new();
-    for (id, _) in sketch.points() {
-        groups.entry(first_of(&first, id)).or_default().push(id);
-    }
-    groups.into_values().filter(|group| group.len() > 1).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -771,23 +740,6 @@ mod tests {
             "the line runs through the far point, upright"
         );
         assert!(at(a).dist(Vec3::X * 5.0) < 1e-12, "what nothing asks to move stays");
-    }
-
-    #[test]
-    fn points_hang_together_by_their_entities() {
-        let mut s = empty();
-        let points: Vec<SketchPointId> = (0..7).map(|i| point(&mut s, f64::from(i), 0.0)).collect();
-        line(&mut s, points[4], points[1]);
-        line(&mut s, points[2], points[5]);
-        line(&mut s, points[5], points[4]);
-        line(&mut s, points[0], points[6]);
-        assert_eq!(
-            hanging_together(&s),
-            [
-                vec![points[0], points[6]],
-                vec![points[1], points[2], points[4], points[5]]
-            ]
-        );
     }
 
     /// A free line 10 long along x and a held line along x, with the angle between them dimensioned to `angle`.

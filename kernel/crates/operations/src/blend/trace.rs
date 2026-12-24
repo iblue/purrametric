@@ -93,8 +93,8 @@ use pm_topology::{
 use pm_trace::{Module, Span, Trace};
 
 use super::cap::{
-    CapAgainst, CapCut, CapEnd, CapPoint, CapPointOn, CapSeam, CapSegment, EdgeCrossing, MitreEnd, PieceCap, SideWay,
-    UnitedFaces, cap_points, side_way,
+    BlendAtEnd, CapAgainst, CapCut, CapEnd, CapPoint, CapPointOn, CapSeam, CapSegment, EdgeCrossing, MitreEnd,
+    PieceCap, SideWay, UnitedFaces, cap_points, side_way, walks_to_contacts,
 };
 use super::definition::{Chain, End, RunOut, ends_in_a_crease, smooth_for_ball};
 use super::sheet::{
@@ -632,7 +632,7 @@ pub(super) fn contact_offsets_at(
     )
 }
 
-/// The contact points of the ball of radius `radius` of the blend of `edge` of the convexity `convex` at t, left and
+/// The contact points of the cross section `section` of the blend of `edge` of the convexity `convex` at t, left and
 /// right ([`GeometricAlgorithmsBlendSurface::contact_points`]), with the supports of its blend ([`edge_blend`]).
 ///
 /// # Preconditions
@@ -646,14 +646,14 @@ pub(super) fn contact_offsets_at(
 pub(super) fn contact_points_at(
     e: EdgeRef<'_>,
     t: f64,
-    radius: f64,
+    section: Arc<BlendSection>,
     convex: bool,
 ) -> Result<[Vec3; 2], BlendSurfaceError> {
     let [left, right] = support_lanes(e, convex);
     BlendSurface::contact_points(
         edge_support(left, convex),
         edge_support(right, convex),
-        Arc::new(BlendSection::circular(Law::Constant(radius))),
+        section,
         e.curve().clone(),
         (e.t0(), e.t1()),
         t,
@@ -1060,7 +1060,10 @@ impl TracedPiece {
         other: &Self,
         common: usize,
     ) -> Option<MitreSide> {
-        let offsets = chain.section_along(self.edge).constant_offsets()?;
+        let section = chain.section_along(self.edge);
+        if !walks_to_contacts(&section) {
+            return None;
+        }
         let lane = |face| {
             world
                 .edge(self.edge)
@@ -1071,8 +1074,14 @@ impl TracedPiece {
         let [Some(a), Some(b)] = self.supports.map(lane) else {
             return None;
         };
-        let ball = ((self.supports, [a, b]), offsets, chain.convex);
-        let outer = side_way(world, self.edge, k, ball, along, 1 - common)?;
+        let at_end = BlendAtEnd {
+            supports: self.supports,
+            lanes: [a, b],
+            blended: &self.blended,
+            section: &section,
+            convex: chain.convex,
+        };
+        let outer = side_way(world, self.edge, k, at_end, along, 1 - common)?;
         let opposite = outer.faces.first()?;
         (*opposite != self.supports[common] && other.supports.contains(opposite)).then_some(MitreSide { common, outer })
     }
@@ -5349,8 +5358,8 @@ fn trace_guided(
                     .edges()
                     .flat_map(|x| x.faces())
                     .all(|f| blends[i].faces.contains(&f.id()) || blends[j].faces.contains(&f.id()))
-                && section.constant_offsets().is_some()
-                && chains[edges[j].0].section_along(other).constant_offsets().is_some()
+                && walks_to_contacts(&section)
+                && walks_to_contacts(&chains[edges[j].0].section_along(other))
             {
                 mitre_ends.insert((edge, v), other);
             }
@@ -8612,15 +8621,16 @@ fn goes_over_smooth_edge(
 }
 
 /// Whether the section of `edge` stands on the face `beyond` a smooth edge of the face `from` where its contact lies
-/// there. The ball of a section stands on any face ([`BlendSection::has_contacts_of_a_ball`]). Two different offsets of
-/// a chamfer describe its chord for the angle between its two supports: a new one stands only on a face that continues
-/// the surface of `from`, and keeps its chord otherwise. One that is built again ([`BlendOptions::rebuilds`]) keeps its
-/// offsets on whatever face its contact has moved to. Where the comparison of the surfaces fails, it does not stand
-/// there.
+/// there. The ball of a section stands on any face ([`BlendSection::has_contacts_of_a_ball`]). The chord of a chamfer
+/// with two sizes belongs to the two sides of its chain: it goes on from a support of the chain to the next one on the
+/// same side ([`Chain::on_one_side`]), on which the blend of the edge beyond the joint stands with the same section,
+/// and to a face that continues the surface of `from`. On any other face a new one stands nowhere and keeps its chord,
+/// one that is built again ([`BlendOptions::rebuilds`]) keeps its sizes on whatever face its contact has moved to.
+/// Where the comparison of the surfaces fails, it does not stand there.
 ///
 /// # Cost
-/// O(1) for the contacts of a ball and for a blend built again; otherwise the extents of both faces and one comparison
-/// of their surfaces.
+/// O(1) for the contacts of a ball and for a blend built again; otherwise O(edges) of the chain, the extents of both
+/// faces and one comparison of their surfaces.
 fn stands_beyond(
     world: &World,
     options: &BlendOptions,
@@ -8628,7 +8638,7 @@ fn stands_beyond(
     edge: EdgeId,
     (from, beyond): (FaceId, FaceId),
 ) -> bool {
-    options.rebuilds || chain.sections[&edge].has_contacts_of_a_ball() || {
+    options.rebuilds || chain.sections[&edge].has_contacts_of_a_ball() || chain.on_one_side(world, [from, beyond]) || {
         let [a, b] = [from, beyond].map(|f| world.face(f));
         matches!(
             a.shares_surface_with(b, [&FaceExtent::new(a), &FaceExtent::new(b)]),
@@ -16927,8 +16937,9 @@ fn support_change(
 /// Why the pieces `piece` at its end `k` and `other` at its end `l` (0 the start, 1 the end), joined there, share no
 /// cross curve. [`BlendError::NoSection`] with the end of `piece` as the place where the ball does not fit, if the ball
 /// of one of them holds the point at which the other touches the same side of the chain: both points lie on the body,
-/// farther apart than a joint carries, so that the ball touches that side twice or cuts it. That is a hollow of the side
-/// more tightly curved than the ball, which no single band of the round follows. Otherwise
+/// farther apart than a joint carries, so that the ball touches that side twice or cuts it. That is a hollow of the
+/// side more tightly curved than the ball, which no single band of the round follows. A chamfer measured from its edge
+/// has no ball, and nothing of that kind follows from its contact points. Otherwise
 /// [`BlendUnsupported::Support`]: a change of support at the joint that the sheet does not resolve.
 ///
 /// # Cost
@@ -16936,6 +16947,10 @@ fn support_change(
 fn unjoined(world: &World, (piece, k): (&TracedPiece, usize), (other, l): (&TracedPiece, usize)) -> BlendError {
     let u = [piece.range.0, piece.range.1][k];
     let t = [other.range.0, other.range.1][l];
+    let unsupported = BlendError::Unsupported(BlendUnsupported::Support(piece.edge, other.edge));
+    if piece.blended.measured_from_edge() {
+        return unsupported;
+    }
     let touches_twice = (0..2).any(|side| {
         let theirs = if k == l { 1 - side } else { side };
         let on_a_face = |p: &TracedPiece, side: usize, end: usize| {
@@ -16961,7 +16976,7 @@ fn unjoined(world: &World, (piece, k): (&TracedPiece, usize), (other, l): (&Trac
     if touches_twice {
         BlendError::NoSection(piece.edge, SectionStop::limit(u))
     } else {
-        BlendError::Unsupported(BlendUnsupported::Support(piece.edge, other.edge))
+        unsupported
     }
 }
 
