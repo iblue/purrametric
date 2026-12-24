@@ -35,7 +35,7 @@ import { directionsAt, directionsOf, directionsOn, nearestLines, type OutsideCur
 import { sketchLabels } from './labels';
 import { paintSketch } from './painter';
 import { instanceMarks, patternPicks, revisedPattern } from './pattern-draft';
-import { isPatternTool, openingPattern, patternOnPage } from './pattern-tool';
+import { isPatternTool, openingPattern, patternOnPage, seedsThere } from './pattern-tool';
 import { type SketchDrawing, wrappedProjection } from './projection';
 import { EMPTY_INDEX, nearest, type ScreenIndex } from './screen-index';
 import { framePlaneOf, lookupSketch, outsideKind, type Seen, type SketchLookup } from './sketch-model';
@@ -655,6 +655,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         }
         case 'exitTool':
           dropRepeated();
+          ui.setState({ sketchPattern: null, activeField: null });
           if (of === tool) {
             ui.setState({ sketchTool: 'select' });
           } else {
@@ -870,9 +871,13 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     const { settings } = arrival;
     if (arrival.kind === 'tool') {
       const { chosen } = arrival;
+      const { sketchPattern } = ui.getState();
       taker = chosen;
-      // What the tool before it held goes with it.
-      ui.setState({ sketchPattern: null, activeField: null });
+      if (sketchPattern) {
+        // Chosen while the page of the pattern was open: the pattern goes, and the tool begins with what it repeats.
+        ui.setState({ sketchPattern: null, activeField: null });
+        select(seedsThere(sketchPattern, lookupOf(open)), false);
+      }
       step(chosen, (known) => chosen.begin(known), settings);
       return;
     }

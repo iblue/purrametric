@@ -362,6 +362,32 @@ describe('The page of a pattern on a kernel slower than the user', () => {
     expect(screen.queryByText(translate('en', 'pattern.seedSection'))).toBeNull();
   });
 
+  it('gives what it repeats to the other pattern chosen instead', async () => {
+    const { transport } = await repeating();
+    fireEvent.click(barCommand(translate('en', 'token.CircularPattern')));
+    await waitFor(() =>
+      expect(transport.requestsOf('previewSketch').at(-1)?.ops).toMatchObject([
+        { type: 'addPattern', seeds: [named(71)], layout: { type: 'circular' } },
+      ]),
+    );
+  });
+
+  it('leaves the selection to the click between its OK and the next tool', async () => {
+    const { click, pressOn, release, transport, batches } = await repeating();
+    occupy();
+    pressOn('.pm-ok');
+    click(30, 120);
+    fireEvent.click(barCommand(translate('en', 'token.CircularPattern')));
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(1));
+    await release();
+    await waitFor(() =>
+      expect(transport.requestsOf('previewSketch').at(-1)?.ops).toMatchObject([
+        { type: 'addPattern', seeds: [named(75)], layout: { type: 'circular' } },
+      ]),
+    );
+  });
+
   it('drops the pattern by Cancel, and the click that repeats nothing selects', async () => {
     const { app, click, pressOn, release, batches } = await repeating();
     occupy();

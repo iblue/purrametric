@@ -17,6 +17,7 @@ import {
   patternOps,
 } from './pattern-draft';
 import { imageSources } from './picks';
+import type { SketchLookup } from './sketch-model';
 import {
   NO_PREVIEW,
   type SketchTool,
@@ -61,10 +62,17 @@ export function patternOnPage({
   return sketchPattern !== null && TOOLS[sketchPattern.layout.kind] === sketchTool ? sketchPattern : null;
 }
 
-/** Leaves the page; what it repeats is selected again, as it was when the page opened. */
-function left({ seeds }: PatternDraft, { lookup }: ToolContext): readonly ToolEffect[] {
-  const there = seeds.filter((name) => lookup.entity(name) !== null);
-  return [{ type: 'select', names: there, toggle: false }, { type: 'exitTool' }];
+/**
+ * What a pattern repeats that the sketch still has: it is selected again once the page closes, as it was when the page
+ * opened, so that a tool chosen instead begins with it.
+ */
+export function seedsThere({ seeds }: PatternDraft, lookup: SketchLookup): readonly NameId[] {
+  return seeds.filter((name) => lookup.entity(name) !== null);
+}
+
+/** Leaves the page. */
+function left(draft: PatternDraft, { lookup }: ToolContext): readonly ToolEffect[] {
+  return [{ type: 'select', names: seedsThere(draft, lookup), toggle: false }, { type: 'exitTool' }];
 }
 
 /** The step of a tool that keeps nothing itself: what its page holds is the state of the page. */

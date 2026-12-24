@@ -272,8 +272,8 @@ export interface UiState {
   /** The pattern of the sketch the tool of the patterns is chosen for, to change it (see `openingPattern`); none for a new one. */
   readonly editedPattern: NameId | null;
   /**
-   * The pattern the tool of the patterns holds, from when it begins until the next tool begins: clicks and keys that wait
-   * for the kernel still reach it after another tool was chosen. Its page shows as long as `patternOnPage` finds it. None
+   * The pattern the tool of the patterns holds, from when it begins until it is left or the next tool begins: clicks and
+   * keys that wait for the kernel still reach it after another tool was chosen. Its page shows as long as `patternOnPage` finds it. None
    * with any other tool.
    */
   readonly sketchPattern: PatternDraft | null;
