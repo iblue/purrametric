@@ -6753,27 +6753,32 @@ fn rounds_between(
 /// first: the first piece rolls on the supports every change of the group gives its side, and none is built between
 /// them. The same holds for the group that a later change begins in the walk.
 ///
-/// Where a blend has no cross section before the end of the range, its contact curve has to leave its support before
-/// over another smooth edge, back onto the face it came from or on to a third one: the contact curve of a round along
-/// the rim of a hole that cuts deep into an earlier round runs over the smooth edge onto the side face beyond it and
-/// back. Beyond that edge the ball on the continuation of the support has nothing to touch, and its blend may well
-/// end there, where the supports part and the ball no longer fits between them. The piece then ends at the nearest
-/// such crossing, and the walk goes on from there as from the first change, until a blend reaches the end of the range.
+/// Where a blend has no cross section before the end of the range, or its band folds before it, its contact curve has
+/// to leave its support before over another smooth edge, back onto the face it came from or on to a third one: the
+/// contact curve of a round along the rim of a hole that cuts deep into an earlier round runs over the smooth edge onto
+/// the side face beyond it and back. Beyond that edge the ball on the continuation of the support has nothing to touch,
+/// and its blend may well end there, where the supports part and the ball no longer fits between them. The piece then
+/// ends at the nearest such crossing, and the walk goes on from there as from the first change, until a blend reaches
+/// the end of the range.
 ///
 /// # Preconditions
 /// `group` is not empty; its first change is the change the piece is split at, the others follow it in the order of the
 /// walk, each within the minimum size of the one before, and plain ([`Change::is_plain`]) where there are others.
 ///
 /// # Errors
-/// [`BlendError::NoSection`] where a blend has no cross section on the edge and its contact curve does not leave its
-/// support before, or its band folds on the edge; [`BlendError::CannotExtend`] where a blend ends on the edge
-/// beyond the change or no part of it can be fitted; [`BlendError::IntersectionFailed`] where the crossings of a
-/// contact curve fail.
+/// [`BlendError::NoSection`] where a blend has no cross section on the edge, or its band folds there, and its contact
+/// curve does not leave its support before; [`BlendError::CannotExtend`] where a blend ends on the edge beyond the
+/// change or no part of it can be fitted; [`BlendError::IntersectionFailed`] where the crossings of a contact curve
+/// fail.
 ///
-/// Where a blend ends or folds in the extension beyond the end of the chain before the end of the range, the walk ends
-/// there too, its end kept in `bounded`: the sheet need not reach farther than where its contact curves are ended,
-/// which the segments decide ([`Builder::bounded`]); only a contact curve not ended there fails, with
-/// [`BlendError::CannotExtend`].
+/// Where the band of a blend folds or its data end in the extension beyond the end of the chain, before the end of the
+/// range, the walk ends there too, and so it does where its cross sections end without a change of support before.
+/// Where no part of that blend can be built behind a change beyond the end of the chain, it ends at the change; behind
+/// one on the edge that fails, and a ball the table of overflows sent along a sharp edge there gets the notch over it
+/// ([`change_supports`]). The end is kept in `bounded`: the sheet need not reach farther than where its contact curves
+/// are ended, which the segments decide ([`Builder::bounded`]); only a contact curve not ended there fails, with
+/// [`BlendError::CannotExtend`]. The changes of support of such a last piece are left to the next call for it
+/// ([`Beyond::last`]).
 ///
 /// # Cost
 /// Per piece the fit of a blend surface over its part of the edge; where its cross sections end before the end of the
@@ -6851,9 +6856,9 @@ fn walk_beyond(
         let on_cliff = rolls_on.iter().any(Option::is_some);
         let run_out = cliff_run_out(world, piece, supports, rolls_on, edge_end, along);
         let reaches_run_out = |far: f64| run_out.is_some() && same_parameter(far, edge_end);
-        // The blend over [lo, hi], with the course of the section over that part of the edge; an error where the course
-        // has no place there.
-        let blend = |(lo, hi): (f64, f64)| -> Result<Result<Blended, BlendSurfaceError>, BlendError> {
+        // The blend over [lo, hi] with its data from `from` to `to`, and with the course of the section over that part of
+        // the edge; an error where the course has no place there.
+        let blend = |(lo, hi): (f64, f64), (from, to)| -> Result<Result<Blended, BlendSurfaceError>, BlendError> {
             let section = chain.section_over(world, piece.edge, (lo, hi), along.of(e).as_deref())?;
             let start = match run_out {
                 Some((_, touch)) if reaches_run_out(if upper { hi } else { lo }) => {
@@ -6878,7 +6883,7 @@ fn walk_beyond(
                     start,
                     along.of(e),
                 )
-                .map(|b| b.extended(window.0, window.1)))
+                .map(|b| b.extended(from, to)))
         };
         let on_edge = compare_parameters(edge_end, at.t) == ahead;
         // Within the parameter resolution of the end of the edge, the end of the piece is that end: never past it.
@@ -6890,7 +6895,7 @@ fn walk_beyond(
         // A ball that comes back over the edge stands on its support at the crossing there, and past it has no cross
         // section to rest on: the piece reaches exactly there, and the walk goes on from the support.
         if let Some((back, on_support)) = at.comes_back {
-            let blended = blend(toward(back))?.map_err(|why| surface_failure(piece.edge, why))?;
+            let blended = blend(toward(back), window)?.map_err(|why| surface_failure(piece.edge, why))?;
             let rolled = rolled_piece(piece, blended, toward(back), supports, rolls_on)?;
             kept_seed = support_place(world, &rolled, 1 - at.side, back, along);
             out.push(rolled);
@@ -6915,7 +6920,7 @@ fn walk_beyond(
             loop {
                 let end = reaches.next().expect("the last reach is the target");
                 let range = toward(end);
-                let trial = blend(range);
+                let trial = blend(range, window);
                 // Only a resolved change can shorten the reach. Keep the
                 // final solve, including its failure, for the extent check.
                 if let Ok(Ok(blended)) = &trial
@@ -6936,12 +6941,21 @@ fn walk_beyond(
                 }
             }
         } else {
-            blend(toward(target))?
+            blend(toward(target), window)?
         };
-        let stop = match reached {
+        let past_the_edge = |t: f64| compare_parameters(t, edge_end) == ahead;
+        // Without a cross section on the edge, or where the band folds there, the ball does not fit; beyond the end of
+        // the chain the sheet may end there.
+        let ends_at = |stop: SectionStop, goes_on: bool| SheetEnd {
+            at: stop.at,
+            limit: DomainLimit::NoSection,
+            failure: (!past_the_edge(stop.at)).then_some(BlendError::NoSection(piece.edge, stop)),
+            goes_on,
+        };
+        let folds_at = |fold: f64| ends_at(SectionStop::limit(fold), !past_the_edge(fold));
+        // Where the sheet ends before the end of the range, with the blend over the whole range where there is one.
+        let (end, whole) = match reached {
             Ok(blended) => {
-                // Beyond the end of the chain the blend may end before the range: the sheet reaches as far as it
-                // does, and the segments decide whether the faces at the vertex cap it before.
                 let ends = blended.ends_within((
                     smaller_exact(
                         range_end,
@@ -6954,18 +6968,24 @@ fn walk_beyond(
                         "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
                     ),
                 ));
-                let past_the_edge = |t: f64| compare_parameters(t, edge_end) == ahead;
-                // The blend ends before the range: beyond the end of the chain the sheet reaches as far as it does;
-                // on the edge, up to its end within the parameter resolution, it cannot extend. A band that folds
-                // beyond the end of the chain ends there as well.
-                let (limit, ended) = match ends[usize::from(upper)] {
-                    Some(found) if past_the_edge(range_end) => found,
+                match ends[usize::from(upper)] {
+                    // Beyond the end of the chain the blend may end before the range: the sheet reaches as far as it
+                    // does, and the segments decide whether the faces at the vertex cap it before. On the edge, up to
+                    // its end within the parameter resolution, it cannot extend.
+                    Some((limit, ended)) if past_the_edge(range_end) => {
+                        let end = SheetEnd {
+                            at: ended,
+                            limit,
+                            failure: None,
+                            goes_on: false,
+                        };
+                        (end, Some(blended))
+                    }
                     Some((limit, _)) => {
                         return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
                     }
                     None => match blended.band_folds(at.t, range_end) {
-                        Some(fold) if past_the_edge(fold) => (DomainLimit::NoSection, fold),
-                        Some(fold) => return Err(BlendError::NoSection(piece.edge, SectionStop::limit(fold))),
+                        Some(fold) => (folds_at(fold), Some(blended)),
                         None => {
                             out.push(rolled_part(piece, blended, toward(range_end), supports, rolls_on)?);
                             return Ok(Beyond {
@@ -6975,92 +6995,91 @@ fn walk_beyond(
                             });
                         }
                     },
-                };
-                let mut last = None;
-                for depth in (1..=BLEND_MARCH_HALVINGS).rev() {
-                    let end = ended + (at.t - ended) / f64::from(1u32 << depth);
-                    match rolled_piece(piece, blended.clone(), toward(end), supports, rolls_on) {
-                        Ok(rolled) => {
-                            bounded.insert((piece.edge, usize::from(upper)), limit);
-                            out.push(rolled);
-                            return Ok(Beyond {
-                                pieces: out,
-                                last: None,
-                                runs_out: None,
-                            });
-                        }
-                        Err(e) => last = Some(e),
-                    }
                 }
-                return Err(last.expect("the halvings tried at least one end"));
             }
-            Err(BlendSurfaceError::NoSection(t)) => t,
+            Err(BlendSurfaceError::NoSection(stop)) => (ends_at(stop, true), None),
             Err(why) => return Err(surface_failure(piece.edge, why)),
         };
-        // Without a cross section on the edge the ball does not fit; beyond the end of the chain the blend does not
-        // reach as far as its extension asks, as where the blend of a whole piece ends early.
-        let ended = stop.at;
-        let failed = if compare_parameters(ended, edge_end) == ahead {
-            BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), DomainLimit::NoSection)
-        } else {
-            BlendError::NoSection(piece.edge, stop)
+        // The part up to there: of the blend over the range, or of the longest one that can be fitted short of the
+        // place, which ends in turn where its band folds. Only past the place where it reaches the face beyond its
+        // cliff edge does the band of a ball on that edge fold; the piece is asked for that place first.
+        let part_of = |blended: &Blended, ended: f64| {
+            ends_short_of(at.t, ended)
+                .find_map(|to| rolled_piece(piece, blended.clone(), toward(to), supports, rolls_on).ok())
         };
-        // The blend over the part up to where its cross sections end: the fit near that end may fail where the
-        // surface degenerates, so the end is moved back towards the change in steps that double, from the depth of
-        // the bisection that found it to half the way.
-        let mut reaching = None;
-        for depth in (1..=BLEND_MARCH_HALVINGS).rev() {
-            let end = ended + (at.t - ended) / f64::from(1u32 << depth);
-            let reach = toward(end);
-            match compare_parameters(reach.0, reach.1) {
-                Comparison::Less => {}
-                // A range not longer than the parameter resolution is a sliver (`is_sliver`), no blend of its own.
-                Comparison::Within | Comparison::Greater => break,
+        let (reaching, end) = match whole {
+            Some(blended) => (part_of(&blended, end.at), end),
+            None => {
+                let fitted = ends_short_of(at.t, end.at).find_map(|to| {
+                    // Its data end with the part: the cross sections end right behind it.
+                    let data = if upper { (window.0, to) } else { (to, window.1) };
+                    match blend(toward(to), data) {
+                        Ok(blended) => blended.ok().map(|b| Ok((b, to))),
+                        Err(why) => Some(Err(why)),
+                    }
+                });
+                match fitted.transpose()? {
+                    None => (None, end),
+                    Some((blended, to)) => match blended.band_folds(at.t, to) {
+                        Some(fold) if !on_cliff => (part_of(&blended, fold), folds_at(fold)),
+                        Some(_) | None => (Some(rolled_part(piece, blended, toward(to), supports, rolls_on)?), end),
+                    },
+                }
             }
-            if let Ok(blended) = blend(reach)? {
-                let part = if on_cliff { rolled_part } else { rolled_piece };
-                reaching = Some(part(piece, blended, reach, supports, rolls_on)?);
-                break;
+        };
+        let asked = reaching
+            .as_ref()
+            .filter(|_| end.goes_on)
+            .map(|part| changes(world, rules, (part, part_joined), false, along))
+            .transpose()?;
+        let next = asked
+            .as_ref()
+            .and_then(|asked| next_change(asked, at.t, leaving, ahead));
+        let (Some(reaching), Some(asked), Some(next)) = (&reaching, &asked, next) else {
+            // The sheet ends on the edge, and its contact curves lie on their supports up to there: the ball fits on no
+            // support it could go on to.
+            if let Some(failure) = end.failure {
+                return Err(failure);
             }
-        }
-        // Beyond the end of the chain, where no cross section stands right behind the change (the rim of a top beyond
-        // the cap of the round, whose contact curve would run onto the round of that rim, which the ball does not fit):
-        // the sheet ends at the change, and the segments decide whether the faces at the vertex cap it before.
-        let Some(reaching) = reaching else {
-            if !matches!(failed, BlendError::CannotExtend(..)) {
-                return Err(failed);
+            // Behind a change on the edge nothing can be built, and the band has to reach the end of that edge.
+            if reaching.is_none() && on_edge {
+                return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), end.limit));
             }
-            bounded.insert((piece.edge, usize::from(upper)), DomainLimit::NoSection);
+            // Beyond the end of the chain the sheet need not reach farther than where its contact curves are ended: it
+            // reaches as far as the blend does, or to the change where no cross section stands right behind it (the
+            // rim of a top beyond the cap of the round, whose contact curve would run onto the round of that rim, which
+            // the ball does not fit). The segments decide whether the faces at the vertex cap it before, or the blend
+            // cannot extend ([`Builder::bounded`]).
+            bounded.insert((piece.edge, usize::from(upper)), end.limit);
+            out.extend(reaching);
             return Ok(Beyond {
                 pieces: out,
-                last: None,
+                last: asked,
                 runs_out: None,
             });
         };
-        let asked = changes(world, rules, (&reaching, part_joined), false, along)?;
-        let next = next_change(&asked, at.t, leaving, ahead);
-        let Some(next) = next else {
-            // Beyond the end of the chain the sheet need not reach farther than where its contact curves are ended:
-            // it reaches as far as the blend does, and the segments decide whether the faces at the vertex cap it
-            // before, or the blend cannot extend ([`Builder::bounded`]).
-            if !matches!(failed, BlendError::CannotExtend(..)) {
-                return Err(failed);
-            }
-            bounded.insert((piece.edge, usize::from(upper)), DomainLimit::NoSection);
-            out.push(reaching);
-            return Ok(Beyond {
-                pieces: out,
-                last: Some(asked),
-                runs_out: None,
-            });
-        };
-        let group = changes_at_one_cross_section(&reaching, &asked.changes, next, ahead);
-        let rolled = rolled_piece(piece, reaching.blended, toward(next.t), supports, rolls_on)?;
+        let group = changes_at_one_cross_section(reaching, &asked.changes, next, ahead);
+        let rolled = rolled_piece(piece, reaching.blended.clone(), toward(next.t), supports, rolls_on)?;
         kept_seed = support_place(world, &rolled, 1 - next.side, next.t, along);
         out.push(rolled);
         at = next;
         with = group[1..].to_vec();
     }
+}
+
+/// Where the sheet of a blend beyond a change of support ends before the end of the range ([`walk_beyond`]).
+struct SheetEnd {
+    /// The place: where the blend has no cross section beyond, or its band folds.
+    at: f64,
+    /// What ends the sheet there, for a contact curve that would have to go on ([`ReachLimits`]).
+    limit: DomainLimit,
+    /// What the blend fails with where its sheet must not end there; none beyond the end of the chain.
+    failure: Option<BlendError>,
+    /// Whether the walk goes on over the changes of support before the place: on the edge, which the band has to
+    /// reach the end of, and where the cross sections end. Beyond the end of the chain a sheet whose band folds or
+    /// whose data end is long enough; one that went on from a change before that on other supports to the end of the
+    /// range could run into the band itself.
+    goes_on: bool,
 }
 
 /// The piece of the edge of `piece` over `range` that rolls on `supports` on the blend `blended`, with its contact
@@ -7441,9 +7460,8 @@ fn seeded_at(
 /// contact points still lie on their supports there, since then the ball does not fit on any support the piece could
 /// change to before, and where no part of the blend can be fitted.
 ///
-/// The fit near the end of the cross sections may fail where the surface degenerates: the end is moved back towards
-/// `from` in steps that double, from the depth of the bisection that found it to half the way, as for a blend beyond a
-/// change of support ([`walk_beyond`]). A part not longer than the parameter resolution is no blend of its own.
+/// The fit near the end of the cross sections may fail where the surface degenerates: the blend ends short of it
+/// ([`ends_short_of`]).
 ///
 /// `blend` is called with an end and gives the blend from `from` to that end, none where it cannot be fitted.
 ///
@@ -7454,11 +7472,7 @@ fn up_to_the_last_section(
     blend: impl Fn(f64) -> Option<Blended>,
     left: impl Fn([Vec2; 2]) -> bool,
 ) -> Option<(Blended, SectionStop)> {
-    let (blended, end) = (1..=BLEND_MARCH_HALVINGS)
-        .rev()
-        .map(|depth| stop.at + (from - stop.at) / f64::from(1u32 << depth))
-        .take_while(|&end| !same_parameter(end, from))
-        .find_map(|end| Some((blend(end)?, end)))?;
+    let (blended, end) = ends_short_of(from, stop.at).find_map(|end| Some((blend(end)?, end)))?;
     left(blended.start_places(end)?).then_some((blended, SectionStop { at: end, ..stop }))
 }
 
@@ -8195,6 +8209,17 @@ fn reaches_towards(from: f64, target: f64, first: f64) -> impl Iterator<Item = f
     reaches
         .map(move |d| from + (target - from) * (d / span))
         .chain(std::iter::once(target))
+}
+
+/// The ends of a part from `from` that stays short of the place `ended` where a blend ends, the farthest first: moved
+/// back towards `from` in steps that double, from the depth of the bisection that found the place
+/// ([`BLEND_MARCH_HALVINGS`]) to half the way. An end that leaves no more than a sliver ([`is_sliver`]) is none, nor is
+/// any nearer to `from`: a range that short carries no blend of its own.
+fn ends_short_of(from: f64, ended: f64) -> impl Iterator<Item = f64> {
+    (1..=BLEND_MARCH_HALVINGS)
+        .rev()
+        .map(move |depth| ended + (from - ended) / f64::from(1u32 << depth))
+        .take_while(move |&end| !is_sliver(end, from))
 }
 
 /// The side of a parameter, as the comparison of parameters answers it, that a walk beyond a change goes to: towards
