@@ -582,7 +582,9 @@ pub(crate) fn followed(
     bounds: (f64, f64),
 ) -> Option<GaussNewtonResult> {
     let sizes = own_sizes(sketch, system);
-    let start = &beginning(sketch, was, system, &sizes);
+    // The start in the unknowns of the solve, and where every point is there, the shoulders in their triangles.
+    let own_start = &beginning(sketch, was, system, &sizes);
+    let start = &shoulders.carried(own_start);
     let vanishing = |x: &Vector| vanishing(system, &sizes, start, x);
     let mut least = direct.map(vanishing);
     if least.as_ref().is_some_and(Vec::is_empty) {
@@ -595,7 +597,7 @@ pub(crate) fn followed(
     }
     let mut carried = Carried::new(sketch, system, start, shoulders);
     let mut beside = moved_beside(system, &carried.groups, start);
-    shoulders.stay(&mut beside, start);
+    shoulders.stay(&mut beside, own_start);
     let mut vanishes = least.clone().unwrap_or_default();
     let shapes = |of: &[EntityId]| -> Vec<Size> {
         let shape = |&entity| Size::shape(&sketch.entity(entity).geometry, entity, system);
@@ -616,7 +618,7 @@ pub(crate) fn followed(
                     weights[column] = DRAG_WEIGHT;
                 }
                 if course == Course::Held {
-                    start
+                    own_start
                 } else {
                     carried.keep(start, &shapes);
                     &beside
@@ -624,11 +626,11 @@ pub(crate) fn followed(
             }
             Course::GivingWay if first_holds => {
                 carried.kept.clear();
-                start
+                own_start
             }
             Course::GivingWay => break,
         };
-        let Ok(found) = carried.follow(start, from, &weights, bounds) else {
+        let Ok(found) = carried.follow(own_start, from, &weights, bounds) else {
             continue;
         };
         let left = vanishing(&found.x);
@@ -782,7 +784,8 @@ impl<'a> Carried<'a> {
     /// [`CARRY_WEIGHT`].
     ///
     /// # Parameters
-    /// - `start`, `from`: the start and the place the first part starts from, in the unknowns of the system.
+    /// - `start`, `from`: the start and the place the first part starts from, in the unknowns of the solve, a shoulder
+    ///   by its own way in its triangle.
     /// - `weights`: the weights of the unknowns of the system.
     /// - `bounds`: the target and the accepted residual.
     ///
@@ -807,7 +810,8 @@ impl<'a> Carried<'a> {
         Ok(GaussNewtonResult { x, jacobian, residual })
     }
 
-    /// The unknowns of `system` with those of the groups of `sketch`, which stand still at `start`.
+    /// The unknowns of `system` with those of the groups of `sketch`, which stand still at `start`: every point where
+    /// it is there, the shoulders in their triangles.
     fn new(sketch: &Sketch, system: &'a System, start: &Vector, shoulders: &'a Shoulders) -> Carried<'a> {
         let groups = Group::all(sketch, system, start);
         Carried {

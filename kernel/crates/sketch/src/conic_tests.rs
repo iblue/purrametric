@@ -705,6 +705,37 @@ fn a_conic_that_has_to_turn_from_a_right_angle_keeps_its_fullness() {
 }
 
 #[test]
+fn a_conic_keeps_its_fullness_where_its_end_becomes_the_shoulder_of_another() {
+    // The shoulder of the second comes to the origin, past its chord: that conic has to turn, and is followed from
+    // where the origin takes the place its shoulder had. The first ends at the origin and turns with it.
+    let mut s = empty();
+    let origin = s.origin();
+    let [start, apex] = [(29.0, 14.0), (59.0, -6.0)].map(|(x, y)| Vec2::new(x, y));
+    let [first, last] = [start, apex].map(|p| point(&mut s, p.x, p.y));
+    let shoulder = start * 0.5 + (apex - start * 0.5) * 0.66;
+    let shoulder = point(&mut s, shoulder.x, shoulder.y);
+    let at_the_origin = ConicEntity {
+        start: first,
+        end: origin,
+        apex: last,
+        shoulder,
+    };
+    let at_the_origin = entity(&mut s, EntityGeometry::Conic(at_the_origin));
+    let [start, end, apex] = [(10.0, 50.0), (-30.0, -20.0), (-0.6, 43.2)].map(|(x, y)| Vec2::new(x, y));
+    let turned = conic(&mut s, start, end, apex, 0.6);
+    let merged = SketchEdit::MergePoints {
+        keep: named(&s.point(origin).name),
+        remove: named(&s.point(points(&s, turned).shoulder).name),
+    };
+    let after = s.edit(&[merged]).expect("the conic turns").0;
+    // The shoulder of the one that turns is asked to be elsewhere, and gives way a little as well.
+    for (id, was, within) in [(at_the_origin, 0.66, 1e-6), (turned, 0.6, 1e-3)] {
+        let is = fullness(&after, id);
+        assert!((is - was).abs() < within, "{id:?} is {is} full, was {was}");
+    }
+}
+
+#[test]
 fn a_drag_of_the_shoulder_changes_the_fullness_alone() {
     let mut s = empty();
     let id = slanted(&mut s, 0.4);
