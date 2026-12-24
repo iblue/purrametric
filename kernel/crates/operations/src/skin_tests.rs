@@ -837,7 +837,8 @@ fn a_face_that_ends_in_the_plane_across_a_cut_hands_on_to_the_one_across_its_smo
             .offset_faces(&faces, -1.0, |_| name(Token::Body, 9))
             .expect("the wall ends in the plane across the fold");
         let skin = skins[0].body;
-        assert_eq!(counts(&world, skin), (3, 11, 9), "{to}");
+        // The four corners of the wall, two more of the first face of the ground and two of the second.
+        assert_eq!(counts(&world, skin), (3, 10, 8), "{to}");
         assert!(near(area(&world, skin), 120.0 + 80.0 - 20.0), "{to}");
         for corner in [
             Vec3::new(9.0, 10.0, -1.0),
@@ -876,6 +877,7 @@ fn a_face_that_ends_in_the_plane_across_a_cut_hands_on_to_the_one_across_its_smo
             .offset_faces(&faces, -1.0, |_| name(Token::Body, 9))
             .expect("the wall ends in the plane across the fold");
         let skin = skins[0].body;
+        // The round has three corners of its own.
         assert_eq!(counts(&world, skin), (3, 11, 9), "{at_start}");
         assert!(near(area(&world, skin), 100.0 + 80.0 - 20.0 + 10.0 * PI), "{at_start}");
         name_all(&mut world);
