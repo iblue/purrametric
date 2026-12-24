@@ -80,20 +80,20 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 1341,
+        "CurveEvaluations": 1279,
         "CurveSurfaceIntersections": 12,
         "Fits": 4,
         "MatrixRounds": 40,
-        "NewtonSolves": 34,
-        "NewtonSteps": 70,
+        "NewtonSolves": 44,
         "Projections": 236,
-        "RootSteps": 440,
+        "RootSteps": 606,
         "SurfaceEvaluations": 726
       }
     },
     {
       "feature": "SpatialSketch 1",
       "counters": {
+        "CurveEvaluations": 6,
         "MatrixRounds": 9
       }
     },
