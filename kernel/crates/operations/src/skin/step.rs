@@ -235,8 +235,8 @@ pub(super) fn section_between(plan: &FacePlan, side: &Surface, from: Vec3, to: V
 /// vertex is no edge of exactly two faces, or such an edge has no curve on the offset of its face.
 ///
 /// # Cost
-/// Per corner of a face at the vertex the parameters of its point on its two new edges, per new edge at most its curve on
-/// a face; per corner of a step with a face the surface of the step and its section with the offset of the face.
+/// Per corner of a face at the vertex the parameters of its point on its two new edges, per new edge at most its curve
+/// on a face; per corner of a step with a face the surface of the step and its section with the offset of the face.
 pub(super) fn step_vertex_plan(
     vertex: &Node<'_>,
     at: &VertexPoints<'_>,
@@ -434,9 +434,9 @@ pub(super) fn step_vertex_plan(
 }
 
 /// The step face at the step edge `edge` ([`StepPlan`]) with the images `images` (each with its plan and its range):
-/// the ruled side between the images of the edge on the images of its two faces ([`ruled_side`]), bounded by the two images and
-/// by the corners that close it at the vertices of the edge ([`step_vertex_plan`]). Each image runs in it against the
-/// lane of the image in its face, and the face lies left of its lanes, which tells its facing.
+/// the ruled side between the images of the edge on the images of its two faces ([`ruled_side`]), bounded by the two
+/// images and by the corners that close it at the vertices of the edge ([`step_vertex_plan`]). Each image runs in it
+/// against the lane of the image in its face, and the face lies left of its lanes, which tells its facing.
 ///
 /// # Errors
 /// [`SkinError::Steps`] where no side holds the images and the corners.

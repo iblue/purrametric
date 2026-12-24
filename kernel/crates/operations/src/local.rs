@@ -692,7 +692,7 @@ fn blends_over(
         SkinError::Collapses(edge) | SkinError::EdgeLost(edge) | SkinError::Steps(edge) => {
             (Vec::new(), vec![*edge], Vec::new())
         }
-        SkinError::VertexSplits(vertex) => (Vec::new(), Vec::new(), vec![*vertex]),
+        SkinError::VertexSplits(vertex) | SkinError::OverlapsAtRim(vertex) => (Vec::new(), Vec::new(), vec![*vertex]),
         SkinError::Crosses(a, b) => (
             [a, b].into_iter().filter_map(image).collect(),
             [a, b].into_iter().filter_map(step).collect(),
@@ -1070,6 +1070,7 @@ impl Place {
             SkinError::EdgeLost(e) => SkinError::EdgeLost(edge(e)),
             SkinError::Steps(e) => SkinError::Steps(edge(e)),
             SkinError::VertexSplits(v) => SkinError::VertexSplits(self.given_vertex(world, v).unwrap_or(v)),
+            SkinError::OverlapsAtRim(v) => SkinError::OverlapsAtRim(self.given_vertex(world, v).unwrap_or(v)),
             SkinError::Crosses(a, b) => SkinError::Crosses(of(a), of(b)),
         })
     }

@@ -154,7 +154,7 @@ pub(crate) fn skin_objects(world: &World, error: SkinError) -> Vec<Name> {
             vec![world.face_name(face)]
         }
         SkinError::Collapses(edge) | SkinError::EdgeLost(edge) | SkinError::Steps(edge) => vec![world.edge_name(edge)],
-        SkinError::VertexSplits(vertex) => vec![world.vertex_name(vertex)],
+        SkinError::VertexSplits(vertex) | SkinError::OverlapsAtRim(vertex) => vec![world.vertex_name(vertex)],
         SkinError::Crosses(a, b) => {
             let name = |face| match face {
                 SkinFace::Image(face) => world.face_name(face),

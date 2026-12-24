@@ -822,8 +822,8 @@ pub(crate) fn pyramid(world: &mut World, base: [(f64, f64); 4]) -> BodyId {
     )
 }
 
-/// The flat faces bounded by `polygons`, each facing the side from which its corners run counterclockwise, knit along the
-/// sides they share: a solid (`closed`), or a sheet.
+/// The flat faces bounded by `polygons`, each facing the side from which its corners run counterclockwise, knit along
+/// the sides they share: a solid (`closed`), or a sheet.
 fn flat_faces(world: &mut World, polygons: &[Vec<Vec3>], closed: bool) -> BodyId {
     let sheets: Vec<BodyId> = polygons
         .iter()

@@ -1,7 +1,7 @@
-//! Tests of thickening a sheet: a flat face to either side and to both, walls at a right angle, whose sides merge
-//! where they lie in one plane, a tube, a disc and a patch of a sphere, whose sides are planes, a cylinder and cones,
-//! the end of a fold between rims that lie in the plane across it, leave it in arcs or run obliquely, a drop whose rim has
-//! no side while it starts and ends at its corner, and the failure of a skin.
+//! Tests of thickening a sheet: a flat face to either side and to both, walls at a right angle, whose sides merge where
+//! they lie in one plane, a tube, a disc and a patch of a sphere, whose sides are planes, a cylinder and cones, the end
+//! of a fold between rims that lie in the plane across it, leave it in arcs or run obliquely, a drop whose rim has no
+//! side while it starts and ends at its corner, and the failure of a skin.
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -612,22 +612,163 @@ fn an_edge_between_faces_that_part_at_oblique_rims_is_as_long_as_the_edge_below(
         .find(|&face| lies_in_y(face, 20.0))
         .expect("the mitre");
     assert!(square.normal(Vec2::ZERO).coincides(Vec3::Y, 1e-12));
-    // To both sides the faces cut into each other behind while they part in front: such an end is not covered.
-    let mut world = World::new();
-    let folded = fold_with_oblique_rims(&mut world);
-    name_all(&mut world);
-    let failed = world.thicken(folded, 2.0, 1.0, cell);
-    assert!(
-        matches!(failed, Err(ThickenError::Skin(SkinError::VertexSplits(_)))),
-        "{failed:?}"
+}
+
+/// Two flat faces along a fold at x = 10, z = 0 from y = 0 to 10, facing +z and +x: the ground (0,0) (10,0) (10,10)
+/// (0,10 + ground) of the area 100 + 5 `ground`, and upright (10,0,0) (10,0,−8) (10,10 + wall,−8) (10,10,0) of the area
+/// 80 + 4 `wall`. At (10, 10, 0) the rim of either leaves the plane y = 10 by what is given for it.
+fn fold_whose_rims_part(world: &mut World, ground: f64, wall: f64) -> BodyId {
+    let level = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let upright = Frame::new(Vec3::new(10.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let first = flat(
+        world,
+        level,
+        &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0 + ground)],
+        1,
     );
+    let second = flat(
+        world,
+        upright,
+        &[(0.0, 0.0), (0.0, -8.0), (10.0 + wall, -8.0), (10.0, 0.0)],
+        2,
+    );
+    world
+        .knit(&[first, second], false, None)
+        .expect("the faces share the fold")
+        .body
+}
+
+#[test]
+fn a_face_that_goes_on_beyond_its_neighbour_is_cut_in_the_plane_across_their_edge() {
+    // By 1 to the concave side the plates of both faces overlap in the square bar of 10 along the fold. The upright
+    // face ends in the plane y = 10, the ground goes on beyond it: the skin of the ground ends there at x = 9 up to
+    // y = 10 and goes on beyond at the full width. The side at y = 10 ends at the line where that skin begins, and the
+    // rim of the upright face is divided there: up to it that rim bounds the side of the ground.
+    let mut world = World::new();
+    let folded = fold_whose_rims_part(&mut world, 4.0, 0.0);
+    let solid = thickened(&mut world, folded, 0.0, 1.0);
+    let v = volume(&world, solid);
+    assert!((v - (120.0 + 80.0 - 10.0)).abs() < 1e-6, "{v}");
+    assert_eq!(counts(&world, solid), (9, 20, 13));
+    for corner in [
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(10.0, 10.0, -1.0),
+        Vec3::new(9.0, 10.0, -1.0),
+        Vec3::new(0.0, 14.0, -1.0),
+    ] {
+        assert!(has_vertex(&world, solid, corner), "{corner:?}");
+    }
+    assert!(!has_vertex(&world, solid, Vec3::new(9.0, 10.0, 0.0)));
+
+    // The same from the other face: the ground ends in the plane, the upright face goes on.
+    let mut world = World::new();
+    let folded = fold_whose_rims_part(&mut world, 0.0, 4.0);
+    let solid = thickened(&mut world, folded, 0.0, 1.0);
+    let v = volume(&world, solid);
+    assert!((v - (100.0 + 96.0 - 10.0)).abs() < 1e-6, "{v}");
+    assert_eq!(counts(&world, solid), (9, 20, 13));
+    assert!(has_vertex(&world, solid, Vec3::new(9.0, 10.0, 0.0)));
+    assert!(has_vertex(&world, solid, Vec3::new(9.0, 10.0, -1.0)));
+
+    // To both sides: the bar of 1 × 1 over the fold in front as well, and one line through the vertex between the two.
+    let mut world = World::new();
+    let folded = fold_whose_rims_part(&mut world, 4.0, 0.0);
+    let solid = thickened(&mut world, folded, 1.0, 1.0);
+    let v = volume(&world, solid);
+    assert!((v - (2.0 * (120.0 + 80.0) + 10.0 - 10.0)).abs() < 1e-6, "{v}");
+    assert_eq!(counts(&world, solid), (9, 21, 14));
+    assert!(!has_vertex(&world, solid, Vec3::new(10.0, 10.0, 0.0)));
+    for corner in [
+        Vec3::new(10.0, 10.0, 1.0),
+        Vec3::new(11.0, 10.0, 1.0),
+        Vec3::new(10.0, 10.0, -1.0),
+        Vec3::new(9.0, 10.0, -1.0),
+    ] {
+        assert!(has_vertex(&world, solid, corner), "{corner:?}");
+    }
+}
+
+/// Two flat faces along a fold at x = 0, z = 0 from y = 0 to 10: the ground (0,0) (0,10) (−10,14) (−10,0) in z = 0,
+/// facing +z, and a face down from the fold to the line x = −`out`, z = −`down` between the planes y = 0 and y = 10,
+/// facing away from what lies below the ground.
+fn fold_at_an_angle(world: &mut World, out: f64, down: f64) -> BodyId {
+    let level = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let along = Vec3::new(-out, 0.0, -down);
+    let slope = Frame::new(Vec3::ZERO, along.cross(Vec3::Y), Vec3::Y).expect("not parallel");
+    let length = along.length();
+    let first = flat(world, level, &[(0.0, 0.0), (0.0, 10.0), (-10.0, 14.0), (-10.0, 0.0)], 1);
+    let ends = [(0.0, 0.0), (0.0, -length), (10.0, -length), (10.0, 0.0)];
+    let second = flat(world, slope, &ends, 2);
+    world
+        .knit(&[first, second], false, None)
+        .expect("the faces share the fold")
+        .body
+}
+
+#[test]
+fn the_normal_beside_a_cut_has_to_leave_the_edge_into_the_side() {
+    // The ground goes on beyond the plane y = 10, the other face ends in it. At an obtuse angle between them the normal
+    // of the ground at (0, 10, 0) lies inside the side at y = 10; at an acute angle it lies on the other side of the
+    // face, where the wall over the ground passes it.
+    for (out, down, builds) in [(-5.0, 8.0, true), (5.0, 8.0, false)] {
+        let mut world = World::new();
+        let folded = fold_at_an_angle(&mut world, out, down);
+        name_all(&mut world);
+        let result = world.thicken(folded, 0.0, 1.0, cell);
+        if builds {
+            assert!(result.is_ok(), "{out}: {result:?}");
+        } else {
+            assert!(
+                matches!(result, Err(ThickenError::Skin(SkinError::OverlapsAtRim(_)))),
+                "{out}: {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rims_that_leave_the_fold_alike_close_the_wall_in_one_line() {
+    // Both rims leave the plane y = 10 by the same slope of 0.4: their sides meet in the line from (10, 10, 0) to
+    // (9, 10.4, −1). The plates overlap where both faces lie over the point: 10 + 0.4 · min(u, w) over the unit square.
+    let mut world = World::new();
+    let folded = fold_whose_rims_part(&mut world, 4.0, 3.2);
+    let solid = thickened(&mut world, folded, 0.0, 1.0);
+    let v = volume(&world, solid);
+    assert!((v - (120.0 + 92.8 - 10.0 - 0.4 / 3.0)).abs() < 1e-6, "{v}");
+    assert_eq!(counts(&world, solid), (9, 19, 12));
+    assert!(has_vertex(&world, solid, Vec3::new(9.0, 10.4, -1.0)));
+}
+
+#[test]
+fn offsets_that_end_apart_beside_a_side_that_leans_are_refused_at_their_vertex() {
+    // To the concave side: a rim that runs back into the sheet, alone or both, or two that leave the plane by different
+    // slopes. One face ends before the other there, beside a side that leans out of the plane y = 10.
+    let v = Vec3::new(10.0, 10.0, 0.0);
+    for (ground, wall) in [(-4.0, 0.0), (0.0, -4.0), (-4.0, -3.2), (-4.0, 3.0), (4.0, 1.0)] {
+        let mut world = World::new();
+        let folded = fold_whose_rims_part(&mut world, ground, wall);
+        name_all(&mut world);
+        let bodies = world.bodies().iter().count();
+        for (front, behind) in [(0.0, 1.0), (1.0, 1.0)] {
+            let failed = world.thicken(folded, front, behind, cell);
+            let Err(ThickenError::Skin(SkinError::OverlapsAtRim(vertex))) = failed else {
+                panic!("{ground}, {wall}: {failed:?}");
+            };
+            assert!(world.vertex(vertex).point().coincides(v, LINEAR_RESOLUTION));
+        }
+        assert_eq!(world.bodies().iter().count(), bodies);
+        // To the convex side the same faces part, and the wall ends in the mitre.
+        let solid = thickened(&mut world, folded, 1.0, 0.0);
+        let whole = 100.0 + 5.0 * ground + 80.0 + 4.0 * wall + 10.0;
+        assert!((volume(&world, solid) - whole).abs() < 1e-6, "{ground}, {wall}");
+    }
 }
 
 #[test]
 fn a_side_in_the_plane_across_the_edge_takes_the_mitre_into_its_face() {
-    // The fold of two faces at a right angle along y from 0 to 10: the ground is a square, whose rim at y = 10 lies in the
-    // plane across the fold; the upright face goes on to y = 14 at its foot. By 1 to the convex side the face of the
-    // side over the straight rim holds the square over the end of the fold as well: a rectangle 11 long and 1 high.
+    // The fold of two faces at a right angle along y from 0 to 10: the ground is a square, whose rim at y = 10 lies in
+    // the plane across the fold; the upright face goes on to y = 14 at its foot. By 1 to the convex side the face of
+    // the side over the straight rim holds the square over the end of the fold as well: a rectangle 11 long and 1 high.
     let mut world = World::new();
     let ground = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let wall = Frame::new(Vec3::new(10.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");

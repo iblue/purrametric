@@ -155,14 +155,14 @@ impl<'c> SideImage<'c> {
 pub(crate) type SideClosing<'c> = (&'c Curve, (f64, f64));
 
 /// The ruled loft between `images` of the edge `edge` over the parameters `along`, the general side: the loft of degree
-/// 1 between the places of the points of the edge on the two images, the first at v = 0 and the second at v = 1.
-/// S(u, v) = (1 − v) · I₀(t) + v · I₁(t) with t the parameter of the edge at the share u of its range. A ring where both
+/// 1 between the places of the points of the edge on the two images, the first at v = 0 and the second at v = 1. S(u,
+/// v) = (1 − v) · I₀(t) + v · I₁(t) with t the parameter of the edge at the share u of its range. A ring where both
 /// images are, with the period 1 in u. With the curve of each image in the parameter plane of the loft where it is the
 /// line along u there ([`SideImage::section`]). None where an image with a parameter of its own has no fit.
 ///
 /// Beyond the ends of the edge each image runs on along its tangent at that end, at its speed there
-/// ([`LoftSurface::straight_beyond`]): the surface is C1 across the rulings at the ends of the edge, whatever the curves
-/// of the images do beyond them. A ring has no ends and is the loft of its curves throughout.
+/// ([`LoftSurface::straight_beyond`]): the surface is C1 across the rulings at the ends of the edge, whatever the
+/// curves of the images do beyond them. A ring has no ends and is the loft of its curves throughout.
 ///
 /// # Preconditions
 /// `along` and the ranges of the images are not empty.
@@ -203,16 +203,16 @@ struct Candidate {
     images: Option<[PCurve; 2]>,
 }
 
-/// The analytic surface of the kind `kind` at the edge of `lane` between `images`, over the parameters [t0, t1] of
-/// the edge, with the ruling `ruling` at the middle of the edge, from the first image to the second; none where the edge
+/// The analytic surface of the kind `kind` at the edge of `lane` between `images`, over the parameters [t0, t1] of the
+/// edge, with the ruling `ruling` at the middle of the edge, from the first image to the second; none where the edge
 /// has none of that kind. A candidate is only a proposal: whoever takes one measures it against the ruled loft
 /// ([`side_surface`]).
 ///
 /// The ruling runs along the normal of the face where both images are the edge moved along it (a thickened sheet, a
 /// step between faces tangent along the edge), along the move of the face that moved where one image is the edge itself
-/// (a step on steps, [`crate::FaceImage::on_steps`]). The plane holds the edge and that ruling; the cylinder or the cone
-/// holds a circle and rulings that lean from its axis as that one does; the extrusion holds the first image and rulings
-/// that are all that one, and is proposed where both images keep the parameter of the edge.
+/// (a step on steps, [`crate::FaceImage::on_steps`]). The plane holds the edge and that ruling; the cylinder or the
+/// cone holds a circle and rulings that lean from its axis as that one does; the extrusion holds the first image and
+/// rulings that are all that one, and is proposed where both images keep the parameter of the edge.
 ///
 /// The parameters of the surface follow the edge, so that they denote the same place on the side when the edge
 /// changes: the cylinder and the cone take the frame of the circle, u its angle from the x axis of the circle and v the
@@ -360,7 +360,8 @@ pub(crate) struct RuledSide {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SideMiss {
     /// An image lies farther than the tolerance from the surface that the edge sweeps between its two images (it runs
-    /// on beyond an end of the edge otherwise than straight), or the places of the points of the edge on it have no fit.
+    /// on beyond an end of the edge otherwise than straight), or the places of the points of the edge on it have no
+    /// fit.
     Image,
     /// The closing curve at this index lies farther than the tolerance from the side: it does not close it.
     Closing(usize),
@@ -431,9 +432,9 @@ pub(crate) fn side_surface(
 }
 
 /// The side on the surface `proposed` where that is the ruled `loft` of the images within the tolerance (`holds`): both
-/// images on it, and the loft meeting it at [`SIDE_PLACES`] parts along and across inside the face, where a surface that
-/// holds the boundary may still bulge. An extrusion that holds both images does not: every point of the loft lies on
-/// the ruling between two of theirs. None otherwise.
+/// images on it, and the loft meeting it at [`SIDE_PLACES`] parts along and across inside the face, where a surface
+/// that holds the boundary may still bulge. An extrusion that holds both images does not: every point of the loft lies
+/// on the ruling between two of theirs. None otherwise.
 ///
 /// # Cost
 /// The curves of the two images on the surface and [`SIDE_PLACES`]² evaluations of the loft and projections.
@@ -491,9 +492,9 @@ fn special_surface(
     })
 }
 
-/// The side at the edge of `lane` over its parameters `along` between its two `images` ([`side_surface`]), closed at the
-/// ends of the edge by the curves of `closing` (none for a ring), on the side of it that `facing` tells. `facing` is
-/// asked with the surface and the place on it of the middle of the side.
+/// The side at the edge of `lane` over its parameters `along` between its two `images` ([`side_surface`]), closed at
+/// the ends of the edge by the curves of `closing` (none for a ring), on the side of it that `facing` tells. `facing`
+/// is asked with the surface and the place on it of the middle of the side.
 ///
 /// # Preconditions
 /// `along` and the ranges of the images and of the closing curves are not empty.
@@ -841,7 +842,7 @@ mod tests {
         let turned = Curve::Ellipse(Ellipse::new(turned, 5.0, 3.0));
         let low = ellipse(0.0);
         let images = [SideImage::keeping(&low, along), SideImage::keeping(&turned, along)];
-        let side = side_surface(lane, along, &images, 1e-9).ok().expect("a side");
+        let side = side_surface(lane, along, &images, 1e-9).expect("a side");
         assert!(matches!(side.surface, Surface::Loft(_)), "{}", side.surface);
     }
 

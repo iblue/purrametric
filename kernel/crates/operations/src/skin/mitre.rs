@@ -4,8 +4,8 @@
 //! faces part on that side, on the offsets of both faces, each run on until they meet in the new edge. So the new edge
 //! between two faces that part is as long as the old one where nothing goes on beyond its end: it ends in the plane
 //! across the old edge at the vertex, at its **tip**, and what stands over the edge there, in that plane, is its
-//! **mitre**. No edge beside it runs on beyond its end, and nothing is asked of a face or of a curve there but the strip
-//! up to the new edge.
+//! **mitre**. No edge beside it runs on beyond its end, and nothing is asked of a face or of a curve there but the
+//! strip up to the new edge.
 //!
 //! Nothing goes on beyond the end of an edge at two kinds of vertex:
 //!
@@ -16,19 +16,21 @@
 //!   from the step run through the vertex in one line, so their mitres lie in one plane; the ruling closes them.
 //!
 //! The corners around the vertex are a fan ([`super::split::Around`]): an open one from the boundary edge at which the
-//! first face begins to the one at which the last ends, a closed one opened at the step. Between two corners that follow
-//! each other lies an edge:
+//! first face begins to the one at which the last ends, a closed one opened at the step. Between two corners that
+//! follow each other lies an edge:
 //!
 //! | The edge at the vertex | What ends it |
 //! |---|---|
 //! | its faces have one normal there | the image of the vertex, which both faces share |
 //! | its faces part: the tip lies beyond the edge, seen from either face | the tip; each face ends in the plane across the edge from there on, up to its image of the vertex or to the tip of its other edge where that lies in the same plane |
-//! | its faces cut into each other: the tip lies before the edge | at the boundary of a sheet the tip, where the edge is alone between two flat boundary edges; otherwise this rule gives no end |
+//! | its faces cut into each other: the tip lies before the edge | at the boundary of a sheet the end of the first of its two faces that ends (below); at the end of a step this rule gives none |
 //!
-//! At the boundary of a sheet a boundary edge is **flat** beside such an edge where it and the normals of its face along
-//! it lie in the plane across that edge. The side over it is that plane then, its image runs through the tip, and the
-//! free edge of the face would run along it: the image ends at the tip, and the face has no corner at the image of the
-//! vertex.
+//! At the boundary of a sheet a boundary edge is **flat** beside such an edge where it and the normals of its face
+//! along it lie in the plane across that edge. The side over it is that plane then, its image runs through the tip, and
+//! the free edge of the face would run along it: the image ends at the tip, and the face has no corner at the image of
+//! the vertex.
+//!
+//! **Faces that part.**
 //!
 //! | Boundary edges at the two ends of a mitre | The faces in its plane |
 //! |---|---|
@@ -36,6 +38,19 @@
 //! | one is flat, its image runs on to the tip (the boundary edge leaves the vertex on the side of its face) | the side over that boundary edge takes the mitre into its face |
 //! | one is flat, its image ends before its end (the boundary edge leaves the vertex on the side of the mitre) | the side lies on its half of the mitre, facing it: the half beyond the line from the vertex to the tip is left, a face of its own |
 //! | both are flat | the two sides, which meet in the line from the vertex to the tip |
+//!
+//! **Faces that cut into each other.** The offset of a face lies above the face, and the new edge above both: it ends
+//! where the first of the two ends. The other offset goes on there, up to the side over the boundary edge of the face
+//! that has ended. A face **stops** in the plane across the edge where its boundary edge is flat beside the edge and
+//! its image ends at the tip before its own end. It **goes on** beyond the plane where the line in the plane from the
+//! image of the vertex on it to the tip lies above it.
+//!
+//! | The two faces of the edge | Their ends |
+//! |---|---|
+//! | both stop | the tip; the two sides lie in the plane and meet in the line from the vertex to the tip |
+//! | one stops, the other goes on | the tip, and for the face that goes on the plane, from the tip to its image of the vertex; the side over the flat boundary edge ends at what the plane cuts off the other |
+//! | none stops, and the images of the two boundary edges meet the new edge in one point: what that point cuts off either lies above the other face ([`end_in_one_point`]) | that point |
+//! | anything else | the one ends beside a side that leans out of the plane, up to which the other goes on: not covered ([`SkinError::OverlapsAtRim`]) |
 //!
 //! At the end of a step the two tips lie on the offset of the face across from it, in the plane across its edges. Where
 //! each lies as seen from the image of the vertex on the face beside it decides:
@@ -50,7 +65,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometric_algorithms::LiftedCurve;
-use pm_geometry::{Carrier, Curve, CurveEval, Line, Plane, Surface};
+use pm_geometry::{Carrier, Curve, CurveEval, Line, PCurveEval, Plane, Surface};
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_parameters, floored_tolerance, larger_exact,
     larger_tolerance, part_bounds,
@@ -60,19 +75,22 @@ use pm_topology::{Direction, EdgeId, FaceId, Facing, LaneRef, VertexId};
 
 use super::step::{StepEdge, StepPlan, section_between};
 use super::{
-    Corner, CornerPlan, EDGE_PLACES, EdgeKind, EdgePlan, FacePlan, Gaps, Hang, Image, KnownEdges, Moving, Node,
+    Corner, CornerPlan, EDGE_PLACES, EdgeKind, EdgePlan, Ends, FacePlan, Gaps, Hang, Image, KnownEdges, Moving, Node,
     PlacedEnds, SkinError, VertexPlan, corner_images, own_end, place,
 };
 use crate::ruled::on_side;
 
-/// The mitre over an edge at a vertex, or over two edges that run through the vertex in one line: what lies in the
-/// plane across them there between the offsets of their faces and the vertex, or the ruling that ends a step.
+/// The mitre at an edge at a vertex, or at two edges that run through the vertex in one line: what lies in the plane
+/// across them there between the offsets of their faces and the vertex, or the ruling that ends a step.
 ///
 /// Invariant: at least two points, each joined to the next by a new edge of one face in the plane. Established by
 /// [`mitred_plan`].
 pub(crate) struct Mitre {
-    /// The edge between two faces that part it stands over, the first of two in the order of the fan.
+    /// The edge between two faces it stands at, the first of two in the order of the fan.
     pub(crate) edge: EdgeId,
+    /// Whether the faces of that edge cut into each other: the mitre is then what the plane cuts off the offset of the
+    /// face that goes on beyond it. They part otherwise, and the mitre stands over the edge.
+    pub(crate) cut: bool,
     /// The plane across that edge at the vertex; its normal points away from the edge, out of the wall over it.
     pub(crate) across: Plane,
     /// The points of the vertex around the mitre in the order of the fan, by their indices: the end of the normal of
@@ -111,6 +129,16 @@ pub(super) enum Joint {
     },
 }
 
+impl Joint {
+    /// Whether the faces of the edge cut into each other: the tip lies before the edge, seen from one of them.
+    fn is_cut(&self) -> bool {
+        match self {
+            Joint::Shared => false,
+            Joint::Tip { into, .. } => into.contains(&Comparison::Greater),
+        }
+    }
+}
+
 /// Where the image of a flat boundary edge ends.
 #[derive(Clone, Copy)]
 struct Flat {
@@ -120,20 +148,39 @@ struct Flat {
     runs_on: bool,
 }
 
+/// What one of two faces that cut into each other does beyond the plane across their edge at the vertex.
+enum Beyond {
+    /// It ends in the plane, at a flat boundary edge.
+    Stops,
+    /// It goes on from its image of the vertex; between that and the tip the plane cuts it.
+    GoesOn,
+    /// Neither: its other edge at the vertex leans out of the plane into it.
+    Leans,
+}
+
+/// What a flat boundary edge at an end of a fan does beside the mitre there.
+#[derive(Clone, Copy)]
+struct FlatEnd {
+    /// The parameter of the tip on its image, where that ends.
+    at: f64,
+    /// Whether the side over it takes the mitre into its face.
+    takes: bool,
+}
+
 /// Where the offsets of the faces around a vertex end by the rule of the module, found before any new edge.
 ///
 /// Invariant: an image of the vertex per corner of the fan and a joint per two corners that follow each other, in the
-/// order of the fan. An edge whose faces cut into each other is the only one, between two flat boundary edges. At the
-/// end of a step the fan begins with the lane of the step that arrives at the vertex and ends with the one that leaves
-/// it, and has exactly two tips, of the two edges of one face, in one plane. Established by [`rim_ends`] and
-/// [`step_ends`].
+/// order of the fan. An edge whose faces cut into each other lies at an end of the fan, where its face stops, and its
+/// other face stops or goes on. At the end of a step the fan begins with the lane of the step that arrives at the
+/// vertex and ends with the one that leaves it, and has exactly two tips, of the two edges of one face, in one plane.
+/// Established by [`rim_ends`] and [`step_ends`].
 pub(super) struct FanEnds<'w> {
     corners: Vec<Corner<'w>>,
     images: Vec<Vec3>,
     joints: Vec<Joint>,
-    /// Per end of the fan where the image of its boundary edge ends if it is flat; it ends at the image of the vertex
-    /// otherwise.
-    flat: [Option<Flat>; 2],
+    /// Per end of the fan the end of the image of its boundary edge where that is flat and ends at the tip; it ends at
+    /// the image of the vertex otherwise.
+    flat: [Option<FlatEnd>; 2],
     /// The step at which a closed fan is opened; none at the boundary of a sheet.
     step: Option<EdgeId>,
 }
@@ -211,15 +258,17 @@ pub(super) fn joints(
 }
 
 /// The ends of the offsets at the vertex of `node`, one of the boundary of a sheet, by the rule of the module, from the
-/// images of the vertex and the points of the new edges beside it (`known`). None where the rule gives none: [`joints`]
-/// has none, or the faces of an edge cut into each other there between boundary edges that are not both flat.
+/// images of the vertex and the points of the new edges beside it (`known`): [`Ends::Mitred`]; [`Ends::Overlapping`]
+/// where the faces of an edge cut into each other and it does not lie at an end of the fan, where its face stops, while
+/// its other face stops or goes on; [`Ends::Corners`] where the rule says nothing: [`joints`] has none, or an edge
+/// parts seen from one of its faces and is cut seen from the other.
 ///
 /// # Preconditions
 /// `corners` are an open fan around the one vertex of `node`, in its order.
 ///
 /// # Cost
-/// Per corner its image of the vertex, [`joints`], and per boundary edge beside a tip [`EDGE_PLACES`] + 1 points of the
-/// edge and of its image and one foot on the image.
+/// Per corner its image of the vertex, [`joints`], per boundary edge beside a tip [`EDGE_PLACES`] + 1 points of the
+/// edge and of its image and one foot on the image, and per edge that is cut as many feet for the face that goes on.
 pub(super) fn rim_ends<'w>(
     node: &Node<'w>,
     corners: &[Corner<'w>],
@@ -227,38 +276,76 @@ pub(super) fn rim_ends<'w>(
     index: &BTreeMap<FaceId, usize>,
     moving: &[Moving],
     known: KnownEdges<'_>,
-) -> Option<FanEnds<'w>> {
+) -> Ends<'w> {
     let images: Vec<Vec3> = corner_images(corners, index, moving)
         .into_iter()
         .map(|(image, _)| image)
         .collect();
-    let mut joints = joints(node, corners, &images, gaps, known)?;
-    let mut cut = false;
+    let Some(mut joints) = joints(node, corners, &images, gaps, known) else {
+        return Ends::Corners;
+    };
     for joint in &mut joints {
         let Joint::Tip { into, .. } = joint else { continue };
         match into {
             // The tip is the image of the vertex on both faces.
             [Comparison::Within, Comparison::Within] => *joint = Joint::Shared,
-            [Comparison::Less, Comparison::Less | Comparison::Within] | [Comparison::Within, Comparison::Less] => {}
-            [Comparison::Greater, Comparison::Greater | Comparison::Within]
-            | [Comparison::Within, Comparison::Greater] => cut = true,
-            [Comparison::Less, Comparison::Greater] | [Comparison::Greater, Comparison::Less] => return None,
+            [Comparison::Less, Comparison::Less | Comparison::Within]
+            | [Comparison::Within, Comparison::Less]
+            | [Comparison::Greater, Comparison::Greater | Comparison::Within]
+            | [Comparison::Within, Comparison::Greater] => {}
+            [Comparison::Less, Comparison::Greater] | [Comparison::Greater, Comparison::Less] => return Ends::Corners,
         }
     }
-    let ends = [
+    let outer = [
         (corners[0].into, true, joints.first()),
         (corners[corners.len() - 1].out, false, joints.last()),
     ];
-    let flat = ends.map(|(lane, entering, joint)| match joint {
+    let beside = outer.map(|(lane, entering, joint)| match joint {
         Some(Joint::Tip { point, across, .. }) => {
             flat_beside(node, lane, entering, &moving[index[&lane.face().id()]], across, *point)
         }
         Some(Joint::Shared) | None => None,
     });
-    if cut && !(joints.len() == 1 && flat.iter().all(Option::is_some)) {
-        return None;
+    // What the face before the edge `k` that is cut does beyond it (`side` 0), or the one after it.
+    let beyond = |k: usize, side: usize, tip: Vec3| {
+        let corner = &corners[k + side];
+        let (lane, joint) = [(corner.into, k.checked_sub(1)), (corner.out, Some(k + 1))][side];
+        let joint = joint.and_then(|joint| joints.get(joint));
+        let flat = if joint.is_none() { beside[side] } else { None };
+        match flat {
+            Some(Flat { runs_on: false, .. }) => Beyond::Stops,
+            // The image goes along the plane up to the tip.
+            Some(Flat { runs_on: true, .. }) => Beyond::GoesOn,
+            None if joint.is_some_and(Joint::is_cut) => Beyond::Leans,
+            None => {
+                let of = &moving[index[&corner.face]];
+                if lies_over(node, (lane, side == 0), of, images[k + side], tip) {
+                    Beyond::GoesOn
+                } else {
+                    Beyond::Leans
+                }
+            }
+        }
+    };
+    for (k, joint) in joints.iter().enumerate() {
+        let Joint::Tip { point: tip, .. } = joint else { continue };
+        if joint.is_cut() {
+            match [0, 1].map(|side| beyond(k, side, *tip)) {
+                [Beyond::Stops, Beyond::Stops | Beyond::GoesOn] | [Beyond::GoesOn, Beyond::Stops] => {}
+                [Beyond::Leans, _] | [_, Beyond::Leans] | [Beyond::GoesOn, Beyond::GoesOn] => return Ends::Overlapping,
+            }
+        }
     }
-    Some(FanEnds {
+    let flat = [(beside[0], joints.first()), (beside[1], joints.last())].map(|(found, joint)| {
+        let Flat { at, runs_on } = found?;
+        match (joint.is_some_and(Joint::is_cut), runs_on) {
+            (false, takes) => Some(FlatEnd { at, takes }),
+            (true, false) => Some(FlatEnd { at, takes: true }),
+            // The face goes on beyond the plane from its image of the vertex.
+            (true, true) => None,
+        }
+    });
+    Ends::Mitred(FanEnds {
         corners: corners.to_vec(),
         images,
         joints,
@@ -267,8 +354,47 @@ pub(super) fn rim_ends<'w>(
     })
 }
 
-/// The ends of the offsets at the vertex of `node`, at which one step ends, by the rule of the module, from the images of
-/// the vertex and the points of the new edges beside it (`known`). None where the rule gives none: another number of
+/// Whether the offsets of the two faces of an edge that cut into each other at the vertex of `node` of the boundary end
+/// where the images of their boundary edges end at the parameters `at`, of the edge that arrives at the first of the
+/// `corners` and of the one that leaves the second: whether each image, between its own end there and the one given,
+/// lies above the other face, and in the side over the boundary edge of the other where it runs on beyond its own end.
+///
+/// # Preconditions
+/// The corners are the open fan around the vertex, in its order.
+///
+/// # Cost
+/// Per boundary edge [`EDGE_PLACES`] points of its image and as many feet on the image of the other.
+pub(super) fn end_in_one_point(
+    node: &Node<'_>,
+    corners: [&Corner<'_>; 2],
+    index: &BTreeMap<FaceId, usize>,
+    moving: &[Moving],
+    at: [f64; 2],
+) -> bool {
+    let rims = [(corners[0].into, true), (corners[1].out, false)];
+    [0, 1].into_iter().all(|k| {
+        let ((lane, entering), other) = (rims[k], rims[1 - k]);
+        let own = end_of(lane, entering);
+        let runs_on = match compare_parameters(at[k], own) {
+            Comparison::Greater => own_end(lane, entering) == 1,
+            Comparison::Less => own_end(lane, entering) == 0,
+            Comparison::Within => return true,
+        };
+        let image = image_along(lane, &moving[index[&lane.face().id()]]);
+        part_bounds(own, at[k], EDGE_PLACES).take(EDGE_PLACES).all(|t| {
+            let place = image.point(t);
+            let side = place.and_then(|(place, _)| side_over(node, other, &moving[index[&other.0.face().id()]], place));
+            match side {
+                Some(Comparison::Within) => true,
+                Some(Comparison::Greater) => !runs_on,
+                Some(Comparison::Less) | None => false,
+            }
+        })
+    })
+}
+
+/// The ends of the offsets at the vertex of `node`, at which one step ends, by the rule of the module, from the images
+/// of the vertex and the points of the new edges beside it (`known`). None where the rule gives none: another number of
 /// steps ends there, [`joints`] has none, there are not two tips of the two edges of one face in one plane, a tip lies
 /// before its edge or none beyond it, or the step face lies in the plane of the mitre.
 ///
@@ -356,6 +482,42 @@ fn image_along<'a>(lane: LaneRef<'_>, of: &'a Moving) -> LiftedCurve<'a> {
     }
 }
 
+/// Where the point `point` lies as seen from the side over the edge of `lane`, a lane of the face `of` that ends at the
+/// vertex of `node` (`entering`) or starts there: over the face (`Greater`), beyond its edge (`Less`), or in the side
+/// (`Within`), which holds the normals of the face along the edge and is met nearest the point from the vertex on. None
+/// where the image of the edge on the offset has no foot of the point.
+///
+/// # Cost
+/// One foot on the image and a normal of the face.
+fn side_over(node: &Node<'_>, (lane, entering): (LaneRef<'_>, bool), of: &Moving, point: Vec3) -> Option<Comparison> {
+    let image = image_along(lane, of);
+    let (t, foot) = image.foot_of(point, end_of(lane, entering)).ok()?;
+    let (_, along) = image.point(t)?;
+    let along = match lane.direction() {
+        Direction::Along => along,
+        Direction::Against => -along,
+    };
+    let inward = of.normal_of(lane.pcurve().eval(t)).cross(along).normalized()?;
+    let tol = larger_tolerance(node.tolerance(), lane.edge().tolerance());
+    Some(classify((point - foot).dot(inward), tol))
+}
+
+/// Whether what lies between the image `image` of the vertex of `node` on the offset of the face `of` and the point
+/// `tip` of that offset beside it lies above the face, seen from its edge of `lane` at the vertex ([`side_over`]): at
+/// [`EDGE_PLACES`] parts of the line between the two, whose end at the tip has to lie clear of the side over the edge.
+///
+/// # Cost
+/// [`EDGE_PLACES`] feet on the image of the edge.
+fn lies_over(node: &Node<'_>, lane: (LaneRef<'_>, bool), of: &Moving, image: Vec3, tip: Vec3) -> bool {
+    part_bounds(0.0, 1.0, EDGE_PLACES).enumerate().skip(1).all(|(k, part)| {
+        match side_over(node, lane, of, image + (tip - image) * part) {
+            Some(Comparison::Greater) => true,
+            Some(Comparison::Within) => k < EDGE_PLACES,
+            Some(Comparison::Less) | None => false,
+        }
+    })
+}
+
 /// Whether the edge of `lane` and its image on the offset of its face `of` lie in the plane `across` within `tol`, and
 /// with them the side between the two: at [`EDGE_PLACES`] parts of the edge.
 ///
@@ -370,9 +532,9 @@ pub(super) fn side_lies_in(lane: LaneRef<'_>, of: &Moving, across: &Plane, tol: 
 }
 
 /// Where the image of the boundary edge of `lane`, a lane of the face `of` that ends at the vertex of `node`
-/// (`entering`) or starts there, ends at `tip`, the end of the new edge beside it in the plane `across` that edge: where
-/// the boundary edge is flat beside it, that is where it and its image lie in the plane ([`side_lies_in`]), and its
-/// image, run on where it has to, holds the tip and lies in the plane between it and its own end. None where it is
+/// (`entering`) or starts there, ends at `tip`, the end of the new edge beside it in the plane `across` that edge:
+/// where the boundary edge is flat beside it, that is where it and its image lie in the plane ([`side_lies_in`]), and
+/// its image, run on where it has to, holds the tip and lies in the plane between it and its own end. None where it is
 /// not flat.
 ///
 /// # Cost
@@ -404,13 +566,13 @@ fn flat_beside(
     Some(Flat { at, runs_on })
 }
 
-/// The new points of the vertex of `node` ([`VertexPlan`]) where its corners end as `ends` tell: the tips and the images
-/// of the vertex, each new edge with its parameter at its end, the new edges of the faces in the planes across the edges
-/// that part, at the end of a step its ruling, and the mitres those bound.
+/// The new points of the vertex of `node` ([`VertexPlan`]) where its corners end as `ends` tell: the tips and the
+/// images of the vertex, each new edge with its parameter at its end, the new edges of the faces in the planes across
+/// the edges that part, at the end of a step its ruling, and the mitres those bound.
 ///
 /// # Preconditions
-/// `ends` are those of the vertex ([`rim_ends`], [`step_ends`]); `faces` (`index` by their IDs) and `edges` the plans of
-/// the same skin.
+/// `ends` are those of the vertex ([`rim_ends`], [`step_ends`]); `faces` (`index` by their IDs) and `edges` the plans
+/// of the same skin.
 ///
 /// # Errors
 /// [`SkinError::EdgeLost`] with a new edge that does not run through its end; [`SkinError::VertexSplits`] where a face
@@ -461,7 +623,8 @@ pub(super) fn mitred_plan(
     // From the end of the edge that arrives each face goes to the end of the edge that leaves: over its image of the
     // vertex, along its sections with the planes across the two edges, or straight between two tips in one plane.
     let mut new: Vec<CornerPlan> = Vec::new();
-    // Per face the new edge it has in the plane across the edge that arrives and in the one across the edge that leaves.
+    // Per face the new edge it has in the plane across the edge that arrives and in the one across the edge that
+    // leaves.
     let mut beside: Vec<[Option<usize>; 2]> = Vec::with_capacity(corners.len());
     let splits = SkinError::VertexSplits(node.id());
     for (i, corner) in corners.iter().enumerate() {
@@ -539,10 +702,10 @@ pub(super) fn mitred_plan(
             continue;
         }
         let (before, after) = (beside[i][1], beside[i + 1][0]);
-        // The flat boundary edge at an end of the fan beside this edge whose side runs on over the mitre.
+        // The flat boundary edge at an end of the fan beside this edge whose side takes the mitre.
         let taken = |end: usize| {
             let beside_it = if end == 0 { i == 0 } else { i + 1 == ends.joints.len() };
-            beside_it && ends.flat[end].is_some_and(|flat| flat.runs_on)
+            beside_it && ends.flat[end].is_some_and(|flat| flat.takes)
         };
         let closed = match (ruling, [0, 1].into_iter().find(|&end| taken(end))) {
             (Some(ruling), _) => Closed::ByRuling(ruling),
@@ -551,6 +714,7 @@ pub(super) fn mitred_plan(
         };
         mitres.push(Mitre {
             edge: key.0.edge(),
+            cut: joint.is_cut(),
             across: *across,
             points: before
                 .map(other)

@@ -25,22 +25,24 @@
 //! |---|---|
 //! | all its faces move by one distance and their images of it agree: one normal there, or the distance 0 | its image P + d · n |
 //! | otherwise | the point the corners of its faces end at ([`corner_point`]), through which every new edge of it runs |
+//! | on the boundary of the faces, at a sharp edge | where the offsets of the faces end beside that edge ([`mitre`]): over faces that part the new edge ends in the plane across the old one, and each face has a new edge in that plane between it and its own image of the vertex |
 //! | at a step | per corner of a face at a step a point: an edge ends where it meets the image of the step on its face, and where the two edges of a corner end apart, the line between them is an edge of the face and of the step face ([`step_vertex_plan`]) |
-//! | its corners end at different points | as many points as its corners have, with new edges between them ([`split`]) |
+//! | inside the faces, its corners end at different points | as many points as its corners have, with new edges between them ([`split`]) |
 //! | the node of an annulus ([`gap`]) | per corner of a cycle around one ring the point where its edge meets a face around the other, with new edges between them; a loop of a face that lay wholly on a ring is replaced by new edges ([`split`]) |
 //!
 //! An edge that has to run on beyond its old end to its new vertex runs on along its curve, in the parameter plane as
 //! far as the domain of the surface reaches: past a pole it fails. What does not work out fails ([`SkinError`]); the
-//! topology changes only at steps, at vertices that split, where a face keeps no region on its offset (that face
-//! vanishes, and the faces around it close the gap), where an edge collapses at a vertex that carries no shape (the
-//! edge goes with that vertex, [`gap`]) or between two corners while each of its faces keeps a region (the edge is
-//! drawn to a point, and two faces around it that were not neighbours become neighbours) and where two vertices of three faces have no point and are gone (their edges
-//! close to rings, of which each face keeps those that still bound it, [`loop_sides`]). No face appears but the step
-//! faces. Of a solid nothing is left where every
-//! face vanishes or its image is turned inside out ([`solid_skin`]). The curves of the lanes of every new loop form a
-//! chain in the parameter plane, whichever way it winds around the surface ([`chained`]).
-//! Where it would have to, the plan finds it: an edge that turns around, two loops of a face that cross each other
-//! ([`loop_sides`]), and for the offset of a solid two faces apart whose offsets cut each other.
+//! topology changes only at steps, at vertices that split, at a sharp edge that ends at the boundary of the faces,
+//! where a face keeps no region on its offset (that face vanishes, and the faces around it close the gap), where an
+//! edge collapses at a vertex that carries no shape (the edge goes with that vertex, [`gap`]) or between two corners
+//! while each of its faces keeps a region (the edge is drawn to a point, and two faces around it that were not
+//! neighbours become neighbours) and where two vertices of three faces have no point and are gone (their edges close to
+//! rings, of which each face keeps those that still bound it, [`loop_sides`]). No face appears but the step faces and
+//! the mitres that stand beyond the end of a step ([`mitre`]). Of a solid nothing is left where every face vanishes or
+//! its image is turned inside out ([`solid_skin`]). The curves of the lanes of every new loop form a chain in the
+//! parameter plane, whichever way it winds around the surface ([`chained`]). Where it would have to, the plan finds it:
+//! an edge that turns around, two loops of a face that cross each other ([`loop_sides`]), and for the offset of a solid
+//! two faces apart whose offsets cut each other.
 //!
 //! The plan of all new geometry is made before the world changes ([`planned`]), then the body is built from it: a
 //! sheet of the faces given, or a solid of all faces of a solid.
@@ -91,7 +93,7 @@ mod swept;
 
 use gap::{Gaps, Node, keeps_no_region};
 pub(crate) use mitre::{Closed, Mitre};
-use mitre::{FanEnds, mitre_face, mitred_plan, rim_ends, step_ends};
+use mitre::{FanEnds, end_in_one_point, mitre_face, mitred_plan, rim_ends, step_ends};
 use split::split_vertex_plan;
 use step::{StepEdge, StepPlan, step_plan, step_vertex_plan};
 use swept::swept_faces;
@@ -123,14 +125,19 @@ pub enum SkinError {
     /// that face ends the first under another piece (the corner of a block inside another block, uncovered). Each
     /// named by what it comes from: the image of a face, or the step face at a step edge.
     Crosses(SkinFace, SkinFace),
-    /// The new edges of the vertex do not meet in one point, and no rule splits it: a closed fan of three faces, or
-    /// one with no triangulation or several in which no face is turned over ([`split`]); for a thickened sheet a
-    /// vertex of its boundary that splits in both skins, whose new edges would have to be joined by faces between them.
-    /// Or a point of the vertex, or an edge between its points, would need a tolerance above the bound of the world.
-    /// Or the vertex, the one of the lower ID, met another and is gone ([`gap`]), and the rings of their edges do not
-    /// close: one is kept by one of its faces and not by the other, a face around their lens-shaped hole would be in
-    /// two parts, or a ring would have to close on a face that stays.
+    /// The new edges of the vertex do not meet in one point, and no rule splits it: a closed fan of three faces, or one
+    /// with no triangulation or several in which no face is turned over ([`split`]); for a sheet thickened to both
+    /// sides a vertex of its boundary over which one skin has a mitre that is a face of its own ([`mitre`]), whose
+    /// corner at the vertex the other skin has no place for. Or a point of the vertex, or an edge between its points,
+    /// would need a tolerance above the bound of the world. Or the vertex, the one of the lower ID, met another and is
+    /// gone ([`gap`]), and the rings of their edges do not close: one is kept by one of its faces and not by the other,
+    /// a face around their lens-shaped hole would be in two parts, or a ring would have to close on a face that stays.
     VertexSplits(VertexId),
+    /// The offsets of two faces that cut into each other end apart at the vertex, where the edge between the two ends
+    /// at the boundary of the sheet: the offset of one face ends beside its boundary edge, which leans out of the plane
+    /// across the edge, before that of the other, which goes on up to the side over it ([`mitre`]). The offsets exist;
+    /// their ends are not covered.
+    OverlapsAtRim(VertexId),
     /// Two loops of the face cross each other: some points of one lie on the other side of the other than before and
     /// some do not, so the face keeps a region its loops do not bound. Or they have passed each other everywhere, so
     /// that the face keeps no region, and the faces beside it do not close the gap it leaves ([`gap`]): a face of two
@@ -948,9 +955,9 @@ impl Image {
 }
 
 /// The new points of a vertex: one, or several where it lies at a step ([`step_vertex_plan`]), where nothing goes on
-/// beyond an edge whose faces part ([`mitre`]) or its edges do not meet in one point ([`split`]), with the point and the
-/// parameter of every new edge that ends at it, per end of the edge (0 its start, 1 its end), and the edges between its
-/// points.
+/// beyond an edge whose faces part ([`mitre`]) or its edges do not meet in one point ([`split`]), with the point and
+/// the parameter of every new edge that ends at it, per end of the edge (0 its start, 1 its end), and the edges between
+/// its points.
 struct VertexPlan {
     /// The points with their tolerances.
     points: Vec<(Vec3, f64)>,
@@ -1099,16 +1106,6 @@ impl Plan {
     /// The vertex is one of the faces the plan was made for.
     pub(crate) fn mitres(&self, vertex: VertexId) -> &[Mitre] {
         &self.vertex_plan(vertex).mitres
-    }
-
-    /// Whether the plan splits the vertex `vertex` of the boundary other than by its mitres: into points with new edges
-    /// that bound no mitre.
-    ///
-    /// # Preconditions
-    /// The vertex is one of the faces the plan was made for.
-    pub(crate) fn splits(&self, vertex: VertexId) -> bool {
-        let plan = self.vertex_plan(vertex);
-        plan.mitres.is_empty() && plan.points.len() > 1
     }
 
     /// The new edge `corner` between two points of the vertex `vertex`: its two points, by their indices, in the
@@ -4032,6 +4029,19 @@ struct VertexImage {
     slides: bool,
 }
 
+/// What ends the offsets of the faces around a vertex, found before any new edge by [`vertex_points`].
+enum Ends<'w> {
+    /// The rule of [`mitre`], at a vertex of the boundary or at the end of a step.
+    Mitred(FanEnds<'w>),
+    /// At a vertex of the boundary beside an edge whose faces cut into each other: the one point in which the images of
+    /// the two boundary edges meet the new edge ([`end_in_one_point`]).
+    OnePoint,
+    /// At such a vertex: nothing this skin covers ([`SkinError::OverlapsAtRim`]).
+    Overlapping,
+    /// The points its corners end at, or its common image.
+    Corners,
+}
+
 /// The corners of the faces of a skin at a vertex with the points they end at, found before any new edge.
 struct VertexPoints<'w> {
     /// The common image of the Vertex and its tolerance, where every new Edge runs
@@ -4041,10 +4051,9 @@ struct VertexPoints<'w> {
     corners: Vec<Corner<'w>>,
     /// The faces around the vertex as its split reads them: a fan or an annulus; none where they are neither.
     around: Option<split::Around<'w>>,
-    /// Where the offsets of the faces end by the rule of [`mitre`], at a vertex of the boundary or at the end of a step;
-    /// none where that rule gives no end.
-    ends: Option<FanEnds<'w>>,
-    /// Per corner the point it ends at ([`corner_point`]); none where it has none or the vertex has such ends.
+    /// What ends the offsets of the faces.
+    ends: Ends<'w>,
+    /// Per corner the point it ends at ([`corner_point`]); none where it has none, and at [`Ends::Mitred`].
     points: Vec<Option<CornerPoint>>,
     /// Where the corners end at different points around a closed fan, or one of them has no point, and around an
     /// annulus: the points three of its faces meet in ([`split::triples`]).
@@ -4098,12 +4107,6 @@ impl VertexPoints<'_> {
             }
         }
         collapsed
-    }
-
-    /// The point the corner whose lane `into` arrives at the vertex ends at.
-    fn of_corner(&self, into: LaneId) -> Option<&CornerPoint> {
-        let at = self.corners.iter().position(|corner| corner.into.id() == into)?;
-        self.points[at].as_ref()
     }
 }
 
@@ -4210,7 +4213,7 @@ fn vertex_points<'w>(
     {
         return VertexPoints {
             image: Some(image),
-            ends: None,
+            ends: Ends::Corners,
             points: corners.iter().map(|_| None).collect(),
             corners,
             around: None,
@@ -4219,14 +4222,14 @@ fn vertex_points<'w>(
         };
     }
     let around = split::around(node, index, gaps);
-    let ends = match &around {
-        Some(split::Around::Fan(fan, closed)) if !node.is_drawn() => {
-            let ends = if *closed { step_ends } else { rim_ends };
-            ends(node, fan, gaps, index, moving, known)
+    let mut ends = match &around {
+        Some(split::Around::Fan(fan, false)) if !node.is_drawn() => rim_ends(node, fan, gaps, index, moving, known),
+        Some(split::Around::Fan(fan, true)) if !node.is_drawn() => {
+            step_ends(node, fan, gaps, index, moving, known).map_or(Ends::Corners, Ends::Mitred)
         }
-        _ => None,
+        _ => Ends::Corners,
     };
-    if ends.is_some() {
+    if let Ends::Mitred(_) = ends {
         return VertexPoints {
             image: None,
             ends,
@@ -4289,13 +4292,27 @@ fn vertex_points<'w>(
             .iter()
             .any(|lane| kinds[&gaps.kept_of(lane.edge().id())] == EdgeKind::Step)
     });
-    let mut ends = Vec::new();
+    if let (Ends::Overlapping, Some(split::Around::Fan(fan, _))) = (&ends, &around)
+        && let [first, second] = &fan[..]
+    {
+        // Where the images of the two boundary edges reach the new edge.
+        let found = |corner: &Corner<'_>, side: usize| {
+            let k = corners.iter().position(|c| c.into.id() == corner.into.id())?;
+            points[k].as_ref()?.at[side]
+        };
+        if let (Some(from), Some(to)) = (found(first, 0), found(second, 1))
+            && end_in_one_point(node, [first, second], index, moving, [from, to])
+        {
+            ends = Ends::OnePoint;
+        }
+    }
+    let mut apart = Vec::new();
     for found in points.iter().flatten() {
-        place(&mut ends, found.position, node.tolerance());
+        place(&mut apart, found.position, node.tolerance());
     }
     let undecided = points.iter().any(Option::is_none);
     let annulus = matches!(around, Some(split::Around::Annulus(_)));
-    let mut triples = match (&around, (ends.len() > 1 || undecided || annulus) && !at_step) {
+    let mut triples = match (&around, (apart.len() > 1 || undecided || annulus) && !at_step) {
         (Some(around), true) => {
             let at = split::Known {
                 kinds,
@@ -4319,7 +4336,7 @@ fn vertex_points<'w>(
         .collect();
     VertexPoints {
         image: None,
-        ends: None,
+        ends,
         corners,
         around,
         points,
@@ -4360,7 +4377,7 @@ fn met_with(
             && !gaps.node(world, id).is_drawn()
             && points.get(&id).is_some_and(|at| {
                 at.image.is_none()
-                    && at.ends.is_none()
+                    && matches!(at.ends, Ends::Corners)
                     && at.points.iter().all(Option::is_none)
                     && at.triples.is_empty()
             })
@@ -4411,16 +4428,17 @@ fn met_with(
 
 /// The new place of `vertex` ([`VertexPlan`]) from the points its corners end at (`at`, [`vertex_points`]) and its new
 /// edges. Where every face of the skin at it moves by one distance and their images of it agree, its image, through
-/// which every new edge runs: an image with the parameter of the old end, a branch at the foot of the image. Where
-/// nothing goes on beyond an edge whose faces part, the rule of [`mitre`] ([`mitred_plan`]). Where a
-/// step edge ends at it otherwise, the rule of steps ([`step_vertex_plan`]). Where every corner that has a point ends at one
-/// point, that point, through which every new edge of the vertex runs within its tolerance ([`one_point`]), unless
-/// the faces around it are an annulus, whose new edges run between its points. Otherwise the vertex splits
+/// which every new edge runs: an image with the parameter of the old end, a branch at the foot of the image. At the
+/// boundary of a sheet and at the end of a step the rule of [`mitre`] ([`mitred_plan`]), where it gives an end. Where a
+/// step edge ends at it otherwise, the rule of steps ([`step_vertex_plan`]). Where every corner that has a point ends
+/// at one point, that point, through which every new edge of the vertex runs within its tolerance ([`one_point`]),
+/// unless the faces around it are an annulus, whose new edges run between its points. Otherwise the vertex splits
 /// ([`split_vertex_plan`]).
 ///
 /// # Errors
-/// [`SkinError::VertexSplits`] where the vertex has no point and splits by no rule; [`SkinError::EdgeLost`] where the
-/// branch of a new edge does not run through the image of the vertex (it ends before it); those of
+/// [`SkinError::VertexSplits`] where the vertex has no point and splits by no rule; [`SkinError::OverlapsAtRim`] at a
+/// vertex of the boundary where the offsets of two faces that cut into each other end apart; [`SkinError::EdgeLost`]
+/// where the branch of a new edge does not run through the image of the vertex (it ends before it); those of
 /// [`step_vertex_plan`].
 ///
 /// # Cost
@@ -4435,8 +4453,10 @@ fn vertex_plan(
     edges: &BTreeMap<Image, &EdgePlan>,
     steps: &BTreeSet<EdgeId>,
 ) -> Result<VertexPlan, SkinError> {
-    if let Some(ends) = &at.ends {
-        return mitred_plan(vertex, ends, gaps, index, faces, edges, steps);
+    match &at.ends {
+        Ends::Mitred(ends) => return mitred_plan(vertex, ends, gaps, index, faces, edges, steps),
+        Ends::Overlapping => return Err(SkinError::OverlapsAtRim(vertex.id())),
+        Ends::OnePoint | Ends::Corners => {}
     }
     if at.corners.iter().any(|corner| {
         [corner.into, corner.out]
@@ -4501,6 +4521,9 @@ fn vertex_plan(
         {
             return Ok(plan);
         }
+    }
+    if let Ends::OnePoint = at.ends {
+        return Err(SkinError::OverlapsAtRim(vertex.id()));
     }
     split_vertex_plan(vertex, gaps, at, index, faces, edges)
 }
@@ -5160,7 +5183,7 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 let node = gaps.node(world, *id);
                 let plan = vertex_plan(&node, gaps, at, &index, &face_plans, &by_edge, &steps).map_err(|error| {
                     let cause = match error {
-                        SkinError::VertexSplits(_) => at
+                        SkinError::VertexSplits(_) | SkinError::OverlapsAtRim(_) => at
                             .collapsed_rim(world, node.tolerance(), gaps, &steps, &by_edge, &by_node)
                             .map_or(error, SkinError::Collapses),
                         _ => error,
