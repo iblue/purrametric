@@ -13,6 +13,9 @@ use crate::constraint::ValueRange;
 pub enum SketchError {
     /// Redundant constraints whose residual does not vanish: they contradict the others. Sorted by name.
     Overconstrained(Vec<Name>),
+    /// `edit`: what a tool made, e.g. the constraint that keeps an extended line on its target, contradicts these
+    /// constraints of the sketch before the edit. Sorted by name.
+    Against(Vec<Name>),
     /// The arc's held ends are farther apart than the diameter set by its radius or diameter dimension.
     ArcDiameterTooSmall(Name),
     /// The solver found no solution. The constraint with the largest residual at the end; empty if the sketch has no
@@ -167,6 +170,7 @@ impl SketchError {
         let all = |names: Vec<Name>| names.into_iter().map(&f).collect();
         match self {
             E::Overconstrained(names) => E::Overconstrained(all(names)),
+            E::Against(names) => E::Against(all(names)),
             E::ArcDiameterTooSmall(name) => E::ArcDiameterTooSmall(f(name)),
             E::NotConverged(name) => E::NotConverged(name.map(f)),
             E::Unknown(name) => E::Unknown(f(name)),

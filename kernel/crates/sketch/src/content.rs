@@ -651,7 +651,7 @@ mod tests {
 
     #[test]
     fn a_sketch_opens_with_a_circle_a_solve_left_without_a_radius_and_not_with_a_negative_one() {
-        // A circle about (3, 0) through the end of a line that a relation puts on its centre.
+        // A circle about (3, 0) through a point whose distance from its centre a regeneration sets to nothing.
         let (s, names) = empty()
             .edit(&[
                 SketchEdit::AddPoint {
@@ -679,7 +679,7 @@ mod tests {
         let held = |point| SketchEdit::AddConstraint {
             constraint: Constraint::Geometric(GeometricConstraint::Fix { point }),
         };
-        let (s, _) = s
+        let (s, held) = s
             .edit(&[
                 on(rim.clone(), |point, curve| GeometricConstraint::PointOnCurve {
                     point,
@@ -687,15 +687,16 @@ mod tests {
                 }),
                 held(center.clone()),
                 SketchEdit::AddConstraint {
-                    constraint: Constraint::Geometric(GeometricConstraint::HorizontalPoints {
-                        a: center.clone(),
-                        b: rim.clone(),
+                    constraint: Constraint::Value(ValueConstraint::PointPointDistance {
+                        a: center,
+                        b: rim,
+                        value: 2.0,
                     }),
                 },
-                SketchEdit::AddConstraint {
-                    constraint: Constraint::Geometric(GeometricConstraint::VerticalPoints { a: center, b: rim }),
-                },
             ])
+            .expect("they hold already");
+        let s = s
+            .solved_with_values(&[(held[2][0].clone(), 0.0)])
             .expect("the circle shrinks to its centre");
         let content = s.content();
         let EntityGeometry::Circle(circle) = &content.entities[0].geometry else {

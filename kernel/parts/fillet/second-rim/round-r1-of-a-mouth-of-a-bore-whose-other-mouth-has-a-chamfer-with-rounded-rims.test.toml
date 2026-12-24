@@ -1,0 +1,18 @@
+description = "Round by 1 mm one mouth of a bore of 4 mm diameter across a shaft of 20 mm diameter, its axis 7 mm above that of the shaft, the other mouth chamfered by 0.2 mm and both rims of that chamfer rounded by 0.05 mm before. Three faces stand between the mantle and the wall of the bore at the other mouth. The round would take them all away and is refused."
+
+# Checked by hand: the error names the rim on the wall of the bore, of the round beside the chamfer.
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.TakesAnotherEdge"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 7
+vertices = 0
+genus = 1
+volume = 12389.777517454137
+area = 3271.3089636234145
+centroid = [19.999999999983256, 0.0003129651219711571, -0.097788104504284]

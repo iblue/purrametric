@@ -1,0 +1,102 @@
+{
+  "test": "fillet/second-rim/round-r0-51-of-a-mouth-of-a-bore-that-would-take-the-other-mouth",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.TakesAnotherEdge"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 4,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 12390.56891693638,
+      "area": 3276.616776492634,
+      "centroid": [
+        19.999999999999307,
+        -1.5974330960514947e-12,
+        -0.09724251782352673
+      ],
+      "min": [
+        0.0,
+        -10.0,
+        -10.0
+      ],
+      "max": [
+        40.0,
+        10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 79,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 1,
+        "Classifications": 6,
+        "CurveEvaluations": 3046,
+        "CurveSurfaceIntersections": 14,
+        "FaceIntersections": 1,
+        "IsolationParts": 444,
+        "LeafCopies": 4,
+        "MarchingSteps": 272,
+        "NewtonSolves": 472,
+        "NewtonSteps": 517,
+        "Projections": 125,
+        "RootSteps": 34,
+        "SubdivisionPairs": 91,
+        "SurfaceEvaluations": 7779,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 1631,
+        "Classifications": 12,
+        "CurveEvaluations": 5422,
+        "CurveSurfaceIntersections": 2,
+        "Fits": 1,
+        "LeafCopies": 11,
+        "MatrixRounds": 870,
+        "NewtonSolves": 3404,
+        "NewtonSteps": 1845,
+        "NotConverged": 7,
+        "Projections": 289,
+        "RootSteps": 907,
+        "SurfaceEvaluations": 17151
+      }
+    }
+  ]
+}

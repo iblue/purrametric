@@ -9,7 +9,7 @@
 
 use pm_trace::{Counter, Trace};
 
-use crate::linalg::{Cholesky, Matrix, SINGULAR_PIVOT, Vector, max_abs};
+use crate::linalg::{Cholesky, Matrix, SINGULAR_PIVOT, SymmetricEnvelope, Vector, max_abs};
 use crate::{LowerBound, Range, UpperBound};
 
 /// How a solver failed.
@@ -964,6 +964,9 @@ pub struct GaussNewtonResult {
     pub x: Vector,
     /// J at the solution, for the analysis (rank, null space, dependent rows).
     pub jacobian: Matrix,
+    /// The largest absolute residual at the solution: below the target of the solve, or up to the accepted one where no
+    /// step came closer.
+    pub residual: f64,
 }
 
 /// Gauss-Newton with minimal norm, for over- and underdetermined systems of many equations, e.g. a sketch.
@@ -1090,6 +1093,7 @@ impl GaussNewton {
             return Ok(GaussNewtonResult {
                 x: current.x,
                 jacobian: current.jacobian,
+                residual: current.norm,
             });
         }
         Trace::count(Counter::NotConverged, 1);
@@ -1100,7 +1104,9 @@ impl GaussNewton {
     /// r(x) = (1 − λ) · r₀ for shares λ that grow from 0 to 1, each from the solution of the share before it with the
     /// steps of minimal weighted norm of the restoring phase of [`GaussNewton::solve`]. A part begins as
     /// [`GN_PART`]; one that is not restored to `target` within [`GN_PART_STEPS`] steps is halved, down to
-    /// [`GN_LEAST_PART`], and doubled again after one that is.
+    /// [`GN_LEAST_PART`], and doubled again after one that is. The last part may end up to `accepted`; from there the
+    /// restoring goes on as in [`GaussNewton::solve`]: where equations depend on each other at the solution, or meet it
+    /// as a double root, the steps come closer by a share of the residual only, and more of them are needed.
     ///
     /// Where the solution lies far from the start, the direct steps of [`GaussNewton::solve`] linearize the equations
     /// where they are far from linear, and end where no step improves the residuals although there is a solution, or in
@@ -1121,7 +1127,8 @@ impl GaussNewton {
     ///
     /// # Cost
     /// 1 / [`GN_PART`] parts of a few steps each, as those of [`GaussNewton::solve`], where every part succeeds; at
-    /// most that many times 1 / [`GN_LEAST_PART`] parts where they have to be small.
+    /// most that many times 1 / [`GN_LEAST_PART`] parts where they have to be small. Up to [`GN_MAX_STEPS`] steps more
+    /// where the last part ends above `target`.
     ///
     /// # Examples
     /// ```
@@ -1194,9 +1201,13 @@ impl GaussNewton {
                 }
             }
         }
+        if current.norm >= target {
+            current = restore(&mut residuals, current.x, &inverse_weights, target, Budget::FULL)?;
+        }
         Ok(GaussNewtonResult {
             x: current.x,
             jacobian: current.jacobian,
+            residual: current.norm,
         })
     }
 
@@ -1280,6 +1291,7 @@ impl GaussNewton {
         Ok(GaussNewtonResult {
             x: refined.x,
             jacobian: refined.jacobian,
+            residual: refined.norm,
         })
     }
 }
@@ -1422,42 +1434,45 @@ impl<'w> DampedEquations<'w> {
     /// [`SolveError::Singular`] if J·W⁻¹·Jᵀ is zero.
     ///
     /// # Cost
-    /// O(m · (n + m · z) + m³) for m equations in n unknowns with z entries that are not zero each, the last term only
-    /// within the envelope of J·W⁻¹·Jᵀ ([`Matrix::cholesky`]); a matrix of m² entries and n numbers, freed at the end.
+    /// O(m · n) for the entries that are not zero, and for z of them per equation and the envelope of J·W⁻¹·Jᵀ (row a
+    /// from the first equation that shares an unknown with a) O(z) per entry of the envelope and its decomposition
+    /// ([`SymmetricEnvelope::cholesky_raised`]), at most O(m² · z + m³); the envelope and 2 n numbers, freed at the
+    /// end.
     fn new(j: &Matrix, inverse_weights: &'w [f64]) -> Result<DampedEquations<'w>, SolveError> {
         let (m, n) = (j.rows(), j.columns());
         let rows = SparseRows::of(j);
-        let mut gram = Matrix::zeros(m, m);
+        // Per unknown the first equation that holds it.
+        let mut first_with = vec![m; n];
+        let first: Vec<usize> = (0..m)
+            .map(|a| {
+                rows.row(a).fold(a, |first, (k, _)| {
+                    first_with[k] = first_with[k].min(a);
+                    first.min(first_with[k])
+                })
+            })
+            .collect();
+        let mut gram = SymmetricEnvelope::zeros(first);
         // Row a of J·W⁻¹, zero but at the entries of the row at hand.
         let mut weighted = vec![0.0; n];
         for a in 0..m {
             for (k, value) in rows.row(a) {
                 weighted[k] = value * inverse_weights[k];
             }
-            for b in 0..=a {
-                let s = rows.row(b).fold(0.0, |s, (k, value)| s + weighted[k] * value);
-                gram[(a, b)] = s;
-                gram[(b, a)] = s;
+            for b in gram.first(a)..=a {
+                gram.add(a, b, rows.row(b).fold(0.0, |s, (k, value)| s + weighted[k] * value));
             }
             for (k, _) in rows.row(a) {
                 weighted[k] = 0.0;
             }
         }
-        let lengths: Vec<f64> = (0..m).map(|a| f64::max(crate::sqrt(gram[(a, a)]), 1.0)).collect();
-        for a in 0..m {
-            for b in 0..m {
-                gram[(a, b)] /= lengths[a] * lengths[b];
-            }
-        }
-        let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram[(a, a)]));
-        for a in 0..m {
-            gram[(a, a)] += GN_DAMPING * largest;
-        }
+        let lengths: Vec<f64> = (0..m).map(|a| f64::max(crate::sqrt(gram.at(a, a)), 1.0)).collect();
+        gram.scale_down(&lengths);
+        let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram.at(a, a)));
         Ok(DampedEquations {
             rows,
             inverse_weights,
             lengths,
-            decomposed: gram.cholesky()?,
+            decomposed: gram.cholesky_raised(GN_DAMPING * largest)?,
         })
     }
 
@@ -2538,6 +2553,21 @@ mod tests {
             GaussNewton::follow(contradiction, &start, &start, &one, 1e-8, 1e-7).err(),
             Some(SolveError::NotConverged)
         );
+    }
+
+    #[test]
+    fn a_way_to_a_double_root_ends_at_the_target_and_not_where_it_is_accepted() {
+        // x² = 0 from x = 1: every step halves x, so that a part ends within what is accepted before it is solved.
+        let parabola = |x: &Vector| {
+            (
+                Vector::from_values(vec![x[0] * x[0]]),
+                Matrix::from_rows(1, 1, vec![2.0 * x[0]]),
+            )
+        };
+        let one = Vector::from_values(vec![1.0]);
+        let found = GaussNewton::follow(parabola, &one, &one, &one, 1e-8, 1e-6).expect("a way");
+        assert!(found.residual < 1e-8, "{}", found.residual);
+        assert!(found.x[0].abs() < 1e-4, "{}", found.x[0]);
     }
 
     #[test]

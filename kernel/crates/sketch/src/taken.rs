@@ -43,7 +43,6 @@ use pm_geometry::CurveEval;
 use pm_naming::{FIRST_NUMBER, Locator, NO_RANK, Name, NameBody, Reference, Relation, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 
-use crate::analysis::analyze;
 use crate::before::Before;
 use crate::derivation::{
     Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint, Wholes, ranked_name,
@@ -151,11 +150,7 @@ impl Sketch {
         changed |= work.let_go_unused(&update.accompanying);
         let before = Before { solved, laid: self };
         let solved = solve(&work, before, &[], Diagnosis::Conflicts)?;
-        let mut sketch = solved.sketch;
-        if changed {
-            sketch.set_analysis(analyze(&sketch, &solved.system, &solved.jacobian));
-        }
-        Ok(sketch)
+        Ok(if changed { solved.analyzed() } else { solved.sketch })
     }
 
     /// The sources of the derivation `id` after which, each alone, the objects are named that something of the sketch

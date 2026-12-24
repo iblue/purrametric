@@ -10,7 +10,7 @@ use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
 use pm_numerics::Vec3;
 
-use crate::analysis::{SketchAnalysis, analyze};
+use crate::analysis::SketchAnalysis;
 use crate::constraint::{Constraint, GeometricConstraint, SketchConstraint};
 use crate::curve_on_faces::CurveOnFaces;
 use crate::derivation::{Derivation, DerivationKind, Derived};
@@ -159,11 +159,7 @@ impl Sketch {
             .map(|(id, _)| id)
             .expect("the boundary was just added");
         work.set_boundary(boundary);
-        let solved = solve(&work, (&empty).into(), &[], Diagnosis::Conflicts)?;
-        let analysis = analyze(&solved.sketch, &solved.system, &solved.jacobian);
-        let mut sketch = solved.sketch;
-        sketch.set_analysis(analysis);
-        Ok(sketch)
+        Ok(solve(&work, (&empty).into(), &[], Diagnosis::Conflicts)?.analyzed())
     }
 
     /// The boundary of the Faces of a Surface Sketch, a derivation the sketch has with itself; none for every other
