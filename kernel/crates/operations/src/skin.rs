@@ -60,8 +60,8 @@ use pm_geometric_algorithms::{
     PointKind, SearchRegion, SurfaceOffset,
 };
 use pm_geometry::{
-    Carrier, Circle, Curve, CurveContinuation, CurveEval, Frame, Frame2, Line, PCurve, PCurveEval, ParameterAxis,
-    Plane, Surface, SurfaceCurve, SurfaceEval, covers_period, periods_from,
+    Carrier, Circle, Curve, CurveContinuation, CurveEval, Frame2, Line, PCurve, PCurveEval, ParameterAxis, Plane,
+    Surface, SurfaceCurve, SurfaceEval, covers_period, periods_from,
 };
 use pm_naming::Name;
 use pm_numerics::{
@@ -79,7 +79,7 @@ use pm_trace::{Module, Span, Trace};
 
 use crate::extend::grown_until;
 use crate::merge;
-use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, on_side, ruled_side, special_surface};
+use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, on_side, ruled_side, special_surface};
 
 mod gap;
 #[cfg(test)]
@@ -2140,13 +2140,6 @@ fn ends_between<'w>(
     found
 }
 
-/// The plane through `point` across the direction `along`, as a surface: what holds a point of two offsets beside a
-/// place of their edge. None where `along` has no direction or `beside` runs along it.
-pub(super) fn plane_across(point: Vec3, along: Vec3, beside: Vec3) -> Option<Surface> {
-    let normal = along.normalized()?;
-    Frame::new(point, normal, beside).map(|frame| Surface::Plane(Plane::new(frame)))
-}
-
 /// A point of the new curve of a sharp edge beside a place of the old one: the point at the distances of its two faces
 /// in the plane across the old edge there, or the image of the place where the images of its two faces agree there,
 /// with (u, v) of its feet on the base surfaces of the first and of the second face.
@@ -2291,11 +2284,11 @@ fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving
                     tangent: common_end || images.touch(edge, [a, b], room, LINEAR_RESOLUTION),
                 });
             }
-            let across = plane_across(
+            let across = Surface::Plane(Plane::across(
                 images.points[carrier],
                 carried.tangents[carrier]?,
                 carried.normals[carrier],
-            )?;
+            )?);
             let in_plane = AtDistance {
                 surface: &across,
                 distance: 0.0,
@@ -2460,11 +2453,11 @@ fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<B
         places[k]
             .iter()
             .map(|&(t, point, uv)| {
-                let across = plane_across(
+                let across = Surface::Plane(Plane::across(
                     point,
                     ring.curve().derivatives(t, 1).at(1),
                     lanes[k].face().normal(uv[k]),
-                )?;
+                )?);
                 let in_plane = AtDistance {
                     surface: &across,
                     distance: 0.0,
@@ -2996,7 +2989,7 @@ fn corner_point(
                 } else {
                     into + lanes[1].tangent(at_vertex(1)).normalized()?
                 };
-                let across = plane_across(vertex.point(), along, lanes[0].face().normal(here))?;
+                let across = Surface::Plane(Plane::across(vertex.point(), along, lanes[0].face().normal(here))?);
                 let in_plane = AtDistance {
                     surface: &across,
                     distance: 0.0,
@@ -4654,7 +4647,8 @@ fn step_vertex_plan(
             return Err(failed);
         }
         let (from, to) = (points[ends[0]].0, points[ends[1]].0);
-        let (line, length) = line_between(from, to).ok_or(failed)?;
+        let (line, length) = pm_geometry::Line::from_to(from, to).ok_or(failed)?;
+        let line = Curve::Line(line);
         let tol = floored_tolerance(larger_tolerance(points[ends[0]].1, points[ends[1]].1));
         // The curves of a corner on the offsets of its faces, where it lies on each within `tol`.
         let on_offsets = |curve: &Curve, range: (f64, f64), tol: f64| -> Option<Vec<(FaceId, Hang, PCurve)>> {
@@ -7549,6 +7543,7 @@ fn merged_at(world: &mut World, skin: &mut Skin, vertices: &BTreeSet<VertexId>) 
 mod tests {
     use std::f64::consts::{PI, TAU};
 
+    use pm_geometry::Frame;
     use pm_numerics::sin_cos;
 
     use super::*;

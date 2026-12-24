@@ -47,7 +47,7 @@ use pm_topology::{
 };
 
 use crate::align::chained;
-use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, ruled_side};
+use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, ruled_side};
 use crate::skin::{self, FaceImage, Plan, Skin, SkinCell, SkinError, SkinFace};
 
 mod centres;
@@ -285,8 +285,8 @@ fn side_plan(
         };
         for (vertex, end) in ordered {
             let [(front, high), (back, low)] = points(vertex);
-            let line = line_between(low, high).ok_or(ThickenError::SidesDoNotClose(vertex))?;
-            lines.push(((vertex, [front, back]), line, end));
+            let (line, length) = pm_geometry::Line::from_to(low, high).ok_or(ThickenError::SidesDoNotClose(vertex))?;
+            lines.push(((vertex, [front, back]), (Curve::Line(line), length), end));
         }
     }
     // The range of the edge the side has to hold: that of the edge and of both images, which share its parameter
@@ -614,9 +614,9 @@ fn between(
         }
         let (vertex, [front, back]) = key;
         let (low, high) = (vertex_in(&skins, 1, vertex, back), vertex_in(&skins, 0, vertex, front));
-        let (curve, length) = line_between(world.vertex(low).point(), world.vertex(high).point())
+        let (line, length) = pm_geometry::Line::from_to(world.vertex(low).point(), world.vertex(high).point())
             .expect("planned between two images apart");
-        let edge = world.add_edge(curve, 0.0, length, Some(low), Some(high), Some(tol), None);
+        let edge = world.add_edge(Curve::Line(line), 0.0, length, Some(low), Some(high), Some(tol), None);
         between.push((key, edge));
         edge
     };

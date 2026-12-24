@@ -1291,9 +1291,9 @@ fn square(corners: &[Vec3; 4], name: &Name) -> ProfileLoop {
     let segments = (0..4)
         .map(|k| {
             let (a, b) = (corners[k], corners[(k + 1) % 4]);
-            let length = (b - a).length();
+            let (line, length) = Line::from_to(a, b).expect("the corners of a square lie apart");
             ProfileSegment {
-                curve: Curve::Line(Line::new(a, (b - a) * (1.0 / length))),
+                curve: Curve::Line(line),
                 t0: 0.0,
                 t1: length,
                 direction: Direction::Along,
