@@ -39,7 +39,6 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use pm_arena::PersistentMap;
 use pm_expression::{Expression, Variable, VariableTable};
 use pm_features::{
     Appearance, BasePlane, BugFile, BugSink, BuildDirection, Feature, ImportFeature, Look, LookAxis, Part,
@@ -52,7 +51,7 @@ use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
     RegionSide, SplitGroup, Token,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, Box3, Motion2, Vec2, Vec3, compare_exact};
+use pm_numerics::{ANGULAR_RESOLUTION, Box3, Motion2, Vec2, Vec3, compare_exact, total_order_key};
 use pm_protocol::feature::{FeatureParameter, FeatureSpec, SketchResult as WireSketchResult, SurfaceOrigin};
 use pm_protocol::sketch::ConstraintSpec;
 use pm_sketch::{
@@ -292,7 +291,7 @@ struct CounterFile {
 }
 
 /// A node of a name.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -326,7 +325,7 @@ enum NodeFile {
 }
 
 /// A link.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LinkFile {
     kind: LinkKindFile,
@@ -336,14 +335,14 @@ struct LinkFile {
 }
 
 /// The kind of a link.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 enum LinkKindFile {
     Piece,
     Twin,
 }
 
 /// A key of a link.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct KeyFile {
     evidence: EvidenceFile,
@@ -352,7 +351,7 @@ struct KeyFile {
 }
 
 /// The evidence of a key.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -366,7 +365,7 @@ enum EvidenceFile {
 }
 
 /// A bound of a region.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BoundFile {
     entity: NameIndex,
@@ -374,7 +373,7 @@ struct BoundFile {
 }
 
 /// The side of a bound.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 enum SideFile {
     Left,
     Right,
@@ -387,6 +386,36 @@ struct GroupFile {
     keys: Vec<KeyFile>,
     boxes: Vec<Option<[[f64; 3]; 2]>>,
 }
+
+impl GroupFile {
+    /// The numbers of the boxes, each as its key in the total order, so that boxes are equal only number by number.
+    fn numbers(&self) -> impl Iterator<Item = Option<[[i64; 3]; 2]>> + '_ {
+        let keys = |corners: [[f64; 3]; 2]| corners.map(|corner| corner.map(total_order_key));
+        self.boxes.iter().map(move |corners| corners.map(keys))
+    }
+}
+
+impl Ord for GroupFile {
+    /// By the keys, then by the numbers of the boxes.
+    fn cmp(&self, other: &GroupFile) -> Ordering {
+        let by_keys = self.keys.cmp(&other.keys);
+        by_keys.then_with(|| self.numbers().cmp(other.numbers()))
+    }
+}
+
+impl PartialOrd for GroupFile {
+    fn partial_cmp(&self, other: &GroupFile) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for GroupFile {
+    fn eq(&self, other: &GroupFile) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for GroupFile {}
 
 /// What a sketch read from a file belongs to: a sketch in a plane, in space or on Faces, which decides its space and
 /// whether it has a boundary; or the copy of a Transform Sketch, planar or spatial as its source, with the boundary of
@@ -1307,11 +1336,12 @@ fn part_file(
             })
             .collect(),
     };
+    let (names, groups) = table.finish();
     PartFile {
         format: PART_FORMAT.to_string(),
         version: FILE_VERSION,
-        names: table.nodes,
-        groups: table.groups,
+        names,
+        groups,
         counters: counter_files(counters),
         features,
         rollback,
@@ -1339,28 +1369,47 @@ fn counter_files(counters: &NameCounters) -> Vec<CounterFile> {
         .collect()
 }
 
-/// The table of names of a file being written.
+/// The table of names of a file being written: every node and every split group once, as it is written. Names that are
+/// equal but hold other evidence of a group ([`Name`]'s `==` leaves it out) are nodes of their own, so that every name
+/// comes back from the file with the evidence it had, and is found in the model as it was.
 ///
-/// Invariant: `index` holds the index of every node in `nodes`, `groups_at` the index of every group in `groups` by
-/// the address of its shared value (the same group is shared by all links of its members).
+/// Invariant: `nodes` and `groups` hold what is written with its index, counted from 0 in the order of writing;
+/// `nodes_at` holds the index of every node of a name that was written, by its address, with the name, which keeps the
+/// address and those of its groups their own; `groups_at` that of every group by the address of its shared value.
 #[derive(Default)]
 struct NameWriter {
-    nodes: Vec<NodeFile>,
-    index: PersistentMap<Name, NameIndex>,
-    groups: Vec<GroupFile>,
+    nodes: BTreeMap<NodeFile, NameIndex>,
+    nodes_at: BTreeMap<usize, (Name, NameIndex)>,
+    groups: BTreeMap<GroupFile, u32>,
     groups_at: BTreeMap<usize, u32>,
+}
+
+/// The index of `written` in a table that holds every entry once, a new one after all others.
+///
+/// # Cost
+/// O(log entries) comparisons.
+fn index_in<T: Ord>(table: &mut BTreeMap<T, u32>, written: T) -> u32 {
+    let next = u32::try_from(table.len()).expect("a file has fewer than u32::MAX names and groups");
+    *table.entry(written).or_insert(next)
+}
+
+/// The entries of a table in the order of their indices.
+fn in_order<T>(table: BTreeMap<T, u32>) -> Vec<T> {
+    let mut entries: Vec<(T, u32)> = table.into_iter().collect();
+    entries.sort_by_key(|(_, i)| *i);
+    entries.into_iter().map(|(entry, _)| entry).collect()
 }
 
 impl NameWriter {
     /// The table of names and the split groups written, for the file.
     fn finish(self) -> (Vec<NodeFile>, Vec<GroupFile>) {
-        (self.nodes, self.groups)
+        (in_order(self.nodes), in_order(self.groups))
     }
 
     /// The index of a name, writing its node after those of its embedded names if it has none yet.
     fn name(&mut self, name: &Name) -> NameIndex {
-        if let Some(&i) = self.index.get(name) {
-            return i;
+        if let Some((_, i)) = self.nodes_at.get(&name.address()) {
+            return *i;
         }
         let node = match name.body() {
             NameBody::Numbered { owner, kind, number } => NodeFile::Numbered {
@@ -1395,9 +1444,8 @@ impl NameWriter {
                 },
             },
         };
-        let i = u32::try_from(self.nodes.len()).expect("a file has fewer than u32::MAX names");
-        self.nodes.push(node);
-        self.index.set(name.clone(), i);
+        let i = index_in(&mut self.nodes, node);
+        self.nodes_at.insert(name.address(), (name.clone(), i));
         i
     }
 
@@ -1448,8 +1496,7 @@ impl NameWriter {
                 .map(|b| (!b.is_empty()).then(|| [b.min.into(), b.max.into()]))
                 .collect(),
         };
-        let i = u32::try_from(self.groups.len()).expect("a file has fewer than u32::MAX groups");
-        self.groups.push(file);
+        let i = index_in(&mut self.groups, file);
         self.groups_at.insert(address, i);
         i
     }
@@ -2842,6 +2889,56 @@ impl ReadObjects for &NameReader<'_> {
 mod tests {
     use super::*;
     use pm_geometry::CurveEval;
+
+    /// The name of the first of two edges a feature left with one name, told from the other by where it lay, with both
+    /// boxes `by` along x.
+    fn first_of_two(by: f64) -> Name {
+        let numbered = |kind, number| Name::numbered(None, kind, number);
+        let face = |role| Name::created(numbered(Token::Extrude, 1), role, vec![numbered(Token::Sketch, 1)]);
+        let member = |at: f64| {
+            let corner = Vec3::new(by + at, 0.0, 0.0);
+            Box3::new(corner, corner + Vec3::new(1.0, 1.0, 1.0))
+        };
+        let alike = vec![Evidence::Around(Vec::new()); 2];
+        let group = Arc::new(SplitGroup::ranked(alike, vec![member(0.0), member(5.0)]));
+        let link = Link::new(
+            LinkKind::Twin,
+            numbered(Token::Extrude, 2),
+            group.keys()[0].clone(),
+            Some(group),
+        );
+        Name::linked(Name::edge(vec![face(Token::Start), face(Token::End)]), link)
+    }
+
+    #[test]
+    fn a_name_comes_back_with_its_own_evidence_beside_an_equal_name_with_other_evidence() {
+        let (was, is) = (first_of_two(0.0), first_of_two(30.0));
+        assert_eq!(was, is, "the evidence is not part of the name");
+        let mut table = NameWriter::default();
+        let of_was = table.name(&was);
+        let written = table.nodes.len();
+        let of_is = table.name(&is);
+        assert_eq!(
+            table.nodes.len(),
+            written + 1,
+            "only the node with the link is another one"
+        );
+        // Made anew, a name with the same evidence is the same in the file.
+        assert_eq!(table.name(&first_of_two(30.0)), of_is);
+        let (nodes, groups) = table.finish();
+        assert_eq!((nodes.len(), groups.len()), (written + 1, 2));
+        let fonts = pm_font::NoFonts;
+        let reader = NameReader::read(&nodes, &groups, &fonts).expect("a valid table");
+        for (name, index) in [(&was, of_was), (&is, of_is)] {
+            let back = reader.at(index).expect("a name of the table");
+            assert_eq!(back, *name);
+            let boxes = |name: &Name| match name.body() {
+                NameBody::Linked { link, .. } => link.group().expect("a group").boxes().to_vec(),
+                _ => panic!("a name with a link"),
+            };
+            assert_eq!(boxes(&back), boxes(name));
+        }
+    }
 
     #[test]
     fn the_ends_of_a_spline_are_written_as_their_handles_and_read_also_as_derivatives() {

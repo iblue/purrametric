@@ -435,7 +435,20 @@ impl Name {
     }
 
     /// The address of the node, to remember visited nodes during one traversal. Never used for order.
-    pub(crate) fn address(&self) -> usize {
+    ///
+    /// # Returns
+    /// A number no other node has as long as this name or a clone of it lives.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let sketch = Name::numbered(None, Token::Sketch, 1);
+    /// assert_eq!(sketch.address(), sketch.clone().address());
+    /// // An equal name made anew is another node.
+    /// assert_ne!(sketch.address(), Name::numbered(None, Token::Sketch, 1).address());
+    /// ```
+    pub fn address(&self) -> usize {
         Arc::as_ptr(&self.0) as usize
     }
 
