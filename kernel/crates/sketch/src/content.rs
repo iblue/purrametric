@@ -265,8 +265,8 @@ impl Sketch {
     /// [`SketchError::Unknown`] for a reference to an object the content lacks, also an original that does not come
     /// before its copy; [`SketchError::WrongEntityKind`] for a reference to an object of another class, a constraint
     /// on entities of the wrong kind, a fixed curve or plane that belongs to no derivation, or a copy that is not one
-    /// (outside a Surface Sketch, of a copy, on turn 0, of a point of a derivation, or an entity whose geometry is not
-    /// that of its original on the turn), or an object that repeats another in a pattern and belongs to a derivation or
+    /// (outside a Surface Sketch, of a copy, on turn 0, or an entity whose geometry is not that of its original on the
+    /// turn), or an object that repeats another in a pattern and belongs to a derivation or
     /// to another turn as well; those of [`Sketch::restore_patterns`]; [`SketchError::NoOtherTurn`] for a copy in a
     /// sketch whose Faces do not go around; [`SketchError::OutOfRange`] for a value outside the range of its dimension;
     /// [`SketchError::WrongEntityKind`] with the name of a constraint that has an expression and no value;
@@ -358,7 +358,7 @@ impl Sketch {
             if let Some(copy) = point.copy {
                 let of = sketch.point_id(&copy.of)?;
                 let original = sketch.point(of);
-                if copy.turn == 0 || original.copy.is_some() || original.is_taken() {
+                if copy.turn == 0 || original.copy.is_some() {
                     return Err(SketchError::WrongEntityKind(name));
                 }
                 if turn_motion.is_none() {

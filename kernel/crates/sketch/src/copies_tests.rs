@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::Turns;
 use pm_geometry::{CurveEval, Frame, PlaneMetric};
-use pm_naming::Name;
+use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{CONSTRAINT_RESOLUTION, DRAG_WEIGHT, Motion2, Vec2, Vec3, atan2, sin_cos};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::derivation::Derived;
+use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{CircleEntity, EntityGeometry, LineEntity, TurnCopy};
 use crate::error::SketchError;
@@ -417,6 +417,62 @@ fn copies_come_back_from_the_content() {
     assert_eq!(
         Sketch::from_content(sketch_name(), Frame::WORLD, zero).map(|_| ()),
         Err(SketchError::WrongEntityKind(name))
+    );
+}
+
+#[test]
+fn copies_of_what_a_derivation_took_come_back_from_the_content() {
+    // The upright edge of a model, a point at a distance from it one turn on and one dimensioned to its end there.
+    let model = |number| Name::numbered(None, Token::Import, number);
+    let key = |number| DerivedKey::new(Token::Projected, vec![model(number)]);
+    let mut derived = Derived::in_space(SketchSpace::Planar);
+    let [start, end] = [(2, 0.0), (3, 2.0)].map(|(k, y)| derived.point(key(k), Vec3::new(0.5, y, 0.0)));
+    derived.entity(key(1), EntityGeometry::Line(LineEntity { start, end }));
+    let (taken, _) = on(Mantle::of(1.0))
+        .edit(&[SketchEdit::AddDerivation {
+            kind: DerivationKind::Convert,
+            sources: vec![Reference::restore(EntityKind::Edge, model(1))],
+            construction: true,
+            derived,
+        }])
+        .expect("takes the edge");
+    let (_, edge) = taken.entities().next().expect("the edge");
+    let EntityGeometry::Line(line) = &edge.geometry else {
+        panic!("a line")
+    };
+    let (sketch, _) = taken
+        .edit(&[
+            SketchEdit::AddPoint {
+                position: Vec3::new(TAU - 1.0, 1.0, 0.0),
+            },
+            SketchEdit::AddConstraint {
+                constraint: Constraint::Value(ValueConstraint::PointLineDistance {
+                    point: created(0),
+                    line: on_turn(named(&edge.name), 1),
+                    value: 1.5,
+                }),
+            },
+            SketchEdit::AddConstraint {
+                constraint: Constraint::Value(ValueConstraint::VerticalDistance {
+                    a: created(0),
+                    b: on_turn(named(&taken.point(line.end).name), 1),
+                    value: 1.25,
+                }),
+            },
+        ])
+        .expect("solves");
+    let (points, entities) = copies(&sketch);
+    assert_eq!(
+        (points.len(), entities.len()),
+        (2, 1),
+        "the edge and its ends one turn on"
+    );
+    let content = sketch.content();
+    let restored = Sketch::from_content(sketch_name(), Frame::WORLD, content.clone()).expect("restores");
+    assert_eq!(restored.content(), content);
+    assert_eq!(
+        restored.analysis().degrees_of_freedom,
+        sketch.analysis().degrees_of_freedom
     );
 }
 
