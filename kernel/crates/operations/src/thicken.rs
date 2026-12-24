@@ -1,9 +1,6 @@
 //! Thickening a sheet: the solid between two skins of it ([`crate::skin`]), the one in front of its faces by `front`
 //! and the one behind them by `behind` (a skin at 0 is the sheet itself), closed by a side face per boundary edge:
-//! the ruled surface between the two images of the edge, whose lines join the points of equal share of their ranges
-//! ([`crate::ruled`]). Where both images are the edge moved along the normal of its face, it is the surface C(t) +
-//! s · n(t) that the normal sweeps along the edge; where an image runs on beyond an end of the edge, its lines lean
-//! there, and it ends with the line between the images of the vertex.
+//! the surface C(t) + s · n(t) that the normal of the face sweeps along the edge ([`crate::ruled`]).
 //!
 //! | Of the sheet | What becomes of it |
 //! |---|---|
@@ -14,15 +11,6 @@
 //! | a vertex of the boundary that only one edge passes, which starts and ends at it and does not run on across it (a corner, or a curve in the parameter plane that jumps at a pole) | not built: the side face would be closed at both ends by the one line between the images of the vertex |
 //! | a vertex of the boundary at which an edge between two faces ends that part on the side of a skin | the mitre over that edge ([`Mitre`]), in the plane across it: a face of its own, or part of the side in that plane |
 //! | an edge or a vertex inside | nothing of its own: both skins have it |
-//!
-//! **The side face** is in general a fit of that ruled surface. Special cases, each taken only where its boundary lies
-//! on it and it meets the ruled surface where that is measured:
-//!
-//! | Boundary edge | Side surface |
-//! |---|---|
-//! | its rulings lie in one plane: a line on a flat face, a circle or a ruling of a cylinder | the plane |
-//! | a circle whose normal turns with it about its axis | the cylinder or the cone about that axis |
-//! | the normal is the same along it: any edge of a flat face | the extrusion of the edge along the normal |
 //!
 //! **The end of an edge between two faces that part.** Every point of the wall lies on a normal of the sheet, or over
 //! an edge between two faces that part on that side of it, between their normals out to where the two skins meet. At a
@@ -49,7 +37,7 @@ use pm_topology::{
 };
 
 use crate::align::chained;
-use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, on_side, ruled_side};
+use crate::ruled::{SideClosing, SideImage, SideMiss, on_side, ruled_side};
 use crate::skin::{self, FaceImage, Mitre, Plan, Skin, SkinCell, SkinError, SkinFace};
 
 mod centres;
@@ -60,11 +48,11 @@ mod turns;
 pub enum ThickenError {
     /// A skin of the sheet fails.
     Skin(SkinError),
-    /// The line between the two images of the vertex does not lie on a side face beside it: the sides of the solid do
-    /// not close there with a straight edge.
+    /// An edge between the two images of the vertex does not lie on a side face beside it: an image of a boundary edge
+    /// ends there before the normal at its end.
     SidesDoNotClose(VertexId),
-    /// The side face at the boundary edge cannot be built: the ruled surface along it has no fit, an image of the edge
-    /// does not lie on it, or the edge starts and ends at one vertex that marks a place of it: another edge of the
+    /// The side face at the boundary edge cannot be built: an image of the edge does not lie on the surface that its
+    /// normals sweep, or the edge starts and ends at one vertex that marks a place of it: another edge of the
     /// boundary passes the vertex as well, or the edge does not run on across it
     /// ([`EdgeRef::repeats_over_range`]), so that the side would be closed at both ends by the one line between the
     /// images of the vertex.
@@ -381,10 +369,9 @@ impl SidePlan {
 ///
 /// # Errors
 /// Those of `closing`; [`ThickenError::SidesDoNotClose`] where a link at a vertex lies off the side by more than the
-/// tolerance; [`SkinError::SideLeans`] where the side leans out of the normals of the sheet;
-/// [`ThickenError::SideFails`] where the side faces no side of the sheet, or the edge starts and ends at one
-/// vertex that marks a place of it: another edge of the boundary passes it as well, or the edge does not run on across
-/// it ([`EdgeRef::repeats_over_range`]).
+/// tolerance; [`ThickenError::SideFails`] where an image does not lie on the side, the side faces no side of the sheet,
+/// or the edge starts and ends at one vertex that marks a place of it: another edge of the boundary passes it as well,
+/// or the edge does not run on across it ([`EdgeRef::repeats_over_range`]).
 fn side_plan(
     lane: LaneRef<'_>,
     images: [SideImage<'_>; 2],
@@ -409,35 +396,26 @@ fn side_plan(
         _ => None,
     };
     let tol = floored_tolerance(edge.tolerance());
-    // What closes the side at the vertex the lane starts at and at the one it ends at, with the end of the edge there.
-    let mut closed: Vec<(VertexId, SideEnd, Vec<Run>)> = Vec::with_capacity(2);
+    // What closes the side at the vertex the lane starts at and at the one it ends at.
+    let mut closed: Vec<(VertexId, Vec<Run>)> = Vec::with_capacity(2);
     if let Some([start, end]) = ends {
         let ordered = match lane.direction() {
-            Direction::Along => [(start, SideEnd::Start), (end, SideEnd::End)],
-            Direction::Against => [(end, SideEnd::End), (start, SideEnd::Start)],
+            Direction::Along => [start, end],
+            Direction::Against => [end, start],
         };
-        for (k, (vertex, end)) in ordered.into_iter().enumerate() {
-            closed.push((vertex, end, closing(vertex, k == 1)?));
+        for (k, vertex) in ordered.into_iter().enumerate() {
+            closed.push((vertex, closing(vertex, k == 1)?));
         }
     }
-    // The range of the edge the side has to hold: that of the edge and of both images, which share its parameter
-    // where they are images of it.
     let range = (edge.t0(), edge.t1());
     // From the image behind to the one in front.
     let on_images = [images[1], images[0]];
     let runs = || {
         closed
             .iter()
-            .flat_map(|(vertex, end, runs)| runs.iter().map(move |run| (*vertex, *end, run)))
+            .flat_map(|(vertex, runs)| runs.iter().map(move |run| (*vertex, run)))
     };
-    let links: Vec<SideClosing<'_>> = runs()
-        .map(|(_, end, run)| SideClosing {
-            curve: &run.curve,
-            range: run.range,
-            end,
-            from: 0,
-        })
-        .collect();
+    let links: Vec<SideClosing<'_>> = runs().map(|(_, run)| (&run.curve, run.range)).collect();
     // The face faces away from the sheet: against the direction into the face of the edge, at the middle of the side.
     let facing = |surface: &Surface, uv: Vec2| {
         let middle = (range.0 + range.1) / 2.0;
@@ -453,18 +431,17 @@ fn side_plan(
         }
     };
     let side = ruled_side(lane, range, &on_images, &links, tol, facing).map_err(|miss| match miss {
-        SideMiss::Leans => ThickenError::Skin(SkinError::SideLeans(edge.id())),
-        SideMiss::Facing => fails,
+        SideMiss::Image | SideMiss::Facing => fails,
         SideMiss::Closing(k) => {
-            let (vertex, ..) = runs().nth(k).expect("one of the links given");
+            let (vertex, _) = runs().nth(k).expect("one of the links given");
             ThickenError::SidesDoNotClose(vertex)
         }
     })?;
-    let [at_back, in_front] = <[PCurve; 2]>::try_from(side.images).expect("two images");
+    let [at_back, in_front] = side.images;
     let mut on_surface = side.closing.into_iter();
     let closing: Vec<Vec<(Link, Direction, PCurve)>> = closed
         .iter()
-        .map(|(_, _, runs)| {
+        .map(|(_, runs)| {
             runs.iter()
                 .map(|run| {
                     let pcurve = on_surface.next().expect("a curve on the side per link given");

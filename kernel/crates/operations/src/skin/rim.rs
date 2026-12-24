@@ -31,13 +31,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometric_algorithms::LiftedCurve;
 use pm_geometry::{Carrier, CurveEval, Plane, Surface};
-use pm_numerics::{Comparison, Vec3, classify, compare_parameters, larger_tolerance, part_bound};
+use pm_numerics::{Comparison, Vec3, classify, compare_parameters, larger_tolerance, part_bounds};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, LaneRef};
 
+use super::step::section_between;
 use super::{
     Corner, CornerPlan, EDGE_PLACES, EdgeKind, EdgePlan, FacePlan, Gaps, Hang, Image, KnownEdges, Moving, Node,
-    SkinError, VertexPlan, at_point, corner_images, own_end, passes, place, section_between,
+    PlacedEnds, SkinError, VertexPlan, corner_images, own_end, place,
 };
 
 /// The mitre over an edge at a vertex of the boundary: what lies in the plane across the edge there between the vertex
@@ -60,12 +61,19 @@ pub(crate) struct Mitre {
     pub(crate) side: Option<usize>,
 }
 
-/// What ends the new edge between two corners of the fan that follow each other.
-enum Joint {
+/// What ends the new edge between two corners of a fan that follow each other ([`joints`]).
+pub(super) enum Joint {
     /// The image of the vertex on both faces.
     Shared,
-    /// The tip, in the plane across the edge at the vertex, whose normal points away from the edge.
-    Tip { point: Vec3, across: Plane },
+    /// The tip.
+    Tip {
+        point: Vec3,
+        /// The plane across the edge at the vertex; its normal points away from the edge.
+        across: Plane,
+        /// Where the tip lies in this plane, seen from the image of the vertex on the face before the edge and on the
+        /// one after it: on the side of the face (`Greater`), beyond the edge (`Less`), or over it (`Within`).
+        into: [Comparison; 2],
+    },
 }
 
 /// Where the image of a flat boundary edge ends.
@@ -90,32 +98,26 @@ pub(super) struct RimEnds {
     flat: [Option<Flat>; 2],
 }
 
-/// The ends of the offsets at the vertex of `node`, by the rule of the module, from the images of the vertex and the
-/// points of the new edges beside it (`known`). None where the rule gives none: the edge between two corners is a step,
-/// or a gap draws another edge into it or it into another; the offsets do not meet in the plane across it; or its faces
-/// cut into each other between boundary edges that are not both flat.
+/// What ends the new edges between the corners `corners` of a fan at the vertex of `node`, each between two that follow
+/// each other, with the images `images` of the vertex on their faces: the image where it is one on both faces, the
+/// point of the new edge in the plane across the old one there (`known`) for an edge whose faces have different
+/// normals. None where an edge between two corners is a step, or a gap draws another edge into it or it into another,
+/// where the images on faces with one normal differ, or the offsets do not meet in the plane across the edge.
 ///
 /// # Preconditions
-/// `corners` are an open fan around the one vertex of `node`, in its order.
+/// An image per corner; the corners follow each other around the one vertex of `node`.
 ///
 /// # Cost
-/// Per corner its image of the vertex, per edge between two of them two tangents, and per boundary edge beside a tip
-/// [`EDGE_PLACES`] + 1 points of the edge and of its image and one foot on the image.
-pub(super) fn rim_ends(
+/// Per edge between two corners two tangents and a normal.
+pub(super) fn joints(
     node: &Node<'_>,
     corners: &[Corner<'_>],
+    images: &[Vec3],
     gaps: &Gaps,
-    index: &BTreeMap<FaceId, usize>,
-    moving: &[Moving],
     known: KnownEdges<'_>,
-) -> Option<RimEnds> {
+) -> Option<Vec<Joint>> {
     let KnownEdges { kinds, places, .. } = known;
-    let images: Vec<Vec3> = corner_images(corners, index, moving)
-        .into_iter()
-        .map(|(image, _)| image)
-        .collect();
     let mut joints = Vec::with_capacity(corners.len());
-    let mut cut = false;
     for (pair, images) in corners.windows(2).zip(images.windows(2)) {
         let edge = pair[0].out.edge();
         if gaps.kept_of(edge.id()) != edge.id() || gaps.drawn_into(edge.id()).is_some() {
@@ -141,17 +143,6 @@ pub(super) fn rim_ends(
             let inward = lane.inward(end_of(lane, entering)).normalized()?;
             Some(classify((place.position - images[k]).dot(inward), tol))
         });
-        let shrinks = match (into[0]?, into[1]?) {
-            (Comparison::Within, Comparison::Within) => {
-                joints.push(Joint::Shared);
-                continue;
-            }
-            (Comparison::Less, Comparison::Less | Comparison::Within) | (Comparison::Within, Comparison::Less) => false,
-            (Comparison::Greater, Comparison::Greater | Comparison::Within)
-            | (Comparison::Within, Comparison::Greater) => true,
-            (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => return None,
-        };
-        cut |= shrinks;
         let lane = pair[0].out;
         let at = end_of(lane, false);
         // The lane leaves the vertex along the edge: against it lies what is beyond the edge.
@@ -163,14 +154,53 @@ pub(super) fn rim_ends(
         joints.push(Joint::Tip {
             point: place.position,
             across,
+            into: [into[0]?, into[1]?],
         });
+    }
+    Some(joints)
+}
+
+/// The ends of the offsets at the vertex of `node`, by the rule of the module, from the images of the vertex and the
+/// points of the new edges beside it (`known`). None where the rule gives none: [`joints`] has none, or the faces of an
+/// edge cut into each other there between boundary edges that are not both flat.
+///
+/// # Preconditions
+/// `corners` are an open fan around the one vertex of `node`, in its order.
+///
+/// # Cost
+/// Per corner its image of the vertex, [`joints`], and per boundary edge beside a tip [`EDGE_PLACES`] + 1 points of the
+/// edge and of its image and one foot on the image.
+pub(super) fn rim_ends(
+    node: &Node<'_>,
+    corners: &[Corner<'_>],
+    gaps: &Gaps,
+    index: &BTreeMap<FaceId, usize>,
+    moving: &[Moving],
+    known: KnownEdges<'_>,
+) -> Option<RimEnds> {
+    let images: Vec<Vec3> = corner_images(corners, index, moving)
+        .into_iter()
+        .map(|(image, _)| image)
+        .collect();
+    let mut joints = joints(node, corners, &images, gaps, known)?;
+    let mut cut = false;
+    for joint in &mut joints {
+        let Joint::Tip { into, .. } = joint else { continue };
+        match into {
+            // The tip is the image of the vertex on both faces.
+            [Comparison::Within, Comparison::Within] => *joint = Joint::Shared,
+            [Comparison::Less, Comparison::Less | Comparison::Within] | [Comparison::Within, Comparison::Less] => {}
+            [Comparison::Greater, Comparison::Greater | Comparison::Within]
+            | [Comparison::Within, Comparison::Greater] => cut = true,
+            [Comparison::Less, Comparison::Greater] | [Comparison::Greater, Comparison::Less] => return None,
+        }
     }
     let ends = [
         (corners[0].into, true, joints.first()),
         (corners[corners.len() - 1].out, false, joints.last()),
     ];
     let flat = ends.map(|(lane, entering, joint)| match joint {
-        Some(Joint::Tip { point, across }) => {
+        Some(Joint::Tip { point, across, .. }) => {
             flat_beside(node, lane, entering, &moving[index[&lane.face().id()]], across, *point)
         }
         Some(Joint::Shared) | None => None,
@@ -187,14 +217,38 @@ fn end_of(lane: LaneRef<'_>, entering: bool) -> f64 {
     [edge.t0(), edge.t1()][own_end(lane, entering)]
 }
 
+/// The image of the edge of `lane` on the offset of its face `of`.
+fn image_along<'a>(lane: LaneRef<'_>, of: &'a Moving) -> LiftedCurve<'a> {
+    LiftedCurve {
+        carrier: Carrier {
+            surface: &of.surface,
+            pcurve: of.carry.pcurve(lane.pcurve()),
+        },
+        lift: of.signed,
+    }
+}
+
+/// Whether the edge of `lane` and its image on the offset of its face `of` lie in the plane `across` within `tol`, and
+/// with them the side between the two: at [`EDGE_PLACES`] parts of the edge.
+///
+/// # Cost
+/// [`EDGE_PLACES`] + 1 points of the edge and as many of its image.
+pub(super) fn side_lies_in(lane: LaneRef<'_>, of: &Moving, across: &Plane, tol: f64) -> bool {
+    let edge = lane.edge();
+    let image = image_along(lane, of);
+    part_bounds(edge.t0(), edge.t1(), EDGE_PLACES).all(|t| {
+        across.holds(edge.curve().eval(t), tol) && image.point(t).is_some_and(|(point, _)| across.holds(point, tol))
+    })
+}
+
 /// Where the image of the boundary edge of `lane`, a lane of the face `of` that ends at the vertex of `node`
 /// (`entering`) or starts there, ends at `tip`, the end of the new edge beside it in the plane `across` that edge: where
-/// the boundary edge is flat beside it, that is where it and its image lie in the plane at [`EDGE_PLACES`] parts, and
-/// its image, run on where it has to, holds the tip and lies in the plane between it and its own end. None where it is
+/// the boundary edge is flat beside it, that is where it and its image lie in the plane ([`side_lies_in`]), and its
+/// image, run on where it has to, holds the tip and lies in the plane between it and its own end. None where it is
 /// not flat.
 ///
 /// # Cost
-/// [`EDGE_PLACES`] + 1 points of the edge, as many of its image and one foot on it.
+/// [`side_lies_in`] and one foot on the image.
 fn flat_beside(
     node: &Node<'_>,
     lane: LaneRef<'_>,
@@ -203,26 +257,15 @@ fn flat_beside(
     across: &Plane,
     tip: Vec3,
 ) -> Option<Flat> {
-    let edge = lane.edge();
-    let tol = larger_tolerance(node.tolerance(), edge.tolerance());
-    let image = LiftedCurve {
-        carrier: Carrier {
-            surface: &of.surface,
-            pcurve: of.carry.pcurve(lane.pcurve()),
-        },
-        lift: of.signed,
-    };
-    let holds = |t: f64| image.point(t).is_some_and(|(point, _)| across.holds(point, tol));
-    let lies = (0..=EDGE_PLACES).all(|k| {
-        let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k);
-        across.holds(edge.curve().eval(t), tol) && holds(t)
-    });
-    if !lies {
+    let tol = larger_tolerance(node.tolerance(), lane.edge().tolerance());
+    if !side_lies_in(lane, of, across, tol) {
         return None;
     }
+    let image = image_along(lane, of);
     let from = end_of(lane, entering);
     let (at, foot) = image.foot_of(tip, from).ok()?;
-    if !(foot.coincides(tip, tol) && holds((from + at) / 2.0)) {
+    let between = image.point((from + at) / 2.0);
+    if !(foot.coincides(tip, tol) && between.is_some_and(|(point, _)| across.holds(point, tol))) {
         return None;
     }
     let runs_on = match compare_parameters(at, from) {
@@ -257,19 +300,9 @@ pub(super) fn rim_plan(
     edges: &BTreeMap<Image, &EdgePlan>,
 ) -> Result<VertexPlan, SkinError> {
     let none = BTreeSet::new();
-    let mut points: Vec<(Vec3, f64)> = Vec::new();
-    let mut on: BTreeMap<(Image, usize), (usize, f64)> = BTreeMap::new();
-    let mut end_at = |key: (Image, usize), point: Vec3, known: Option<f64>| {
-        let plan = edges[&key.0];
-        let lost = SkinError::EdgeLost(key.0.edge());
-        let (t, off) = at_point(plan, key.1, point, known).ok_or(lost)?;
-        if !passes(plan, off, node.tolerance()) {
-            return Err(lost);
-        }
-        let k = place(&mut points, point, larger_tolerance(node.tolerance(), off));
-        on.insert(key, (k, t));
-        Ok(())
-    };
+    let mut placed = PlacedEnds::default();
+    let mut end_at =
+        |key: (Image, usize), point: Vec3, known: Option<f64>| placed.end(node, edges[&key.0], key, point, known);
     // The images of the two boundary edges end at the tip beside them where they are flat, or where the edge does.
     let last = corners.len() - 1;
     let rims = [
@@ -283,16 +316,17 @@ pub(super) fn rim_plan(
     for ((key, image, joint), flat) in rims.into_iter().zip(ends.flat) {
         match (joint, flat) {
             (Some(Joint::Tip { point, .. }), Some(flat)) => end_at(key, *point, Some(flat.at))?,
-            _ => end_at(key, image, Some(edges[&key.0].at[key.1]))?,
+            _ => end_at(key, image, edges[&key.0].own_end(key.1))?,
         }
     }
     for (i, joint) in ends.joints.iter().enumerate() {
         let key = corners[i].ends(&none, gaps)[1];
         match joint {
             Joint::Tip { point, .. } => end_at(key, *point, None)?,
-            Joint::Shared => end_at(key, ends.images[i], Some(edges[&key.0].at[key.1]))?,
+            Joint::Shared => end_at(key, ends.images[i], edges[&key.0].own_end(key.1))?,
         }
     }
+    let PlacedEnds { mut points, on } = placed;
     // From the end of the edge that arrives each face goes over its image of the vertex to the end of the edge that
     // leaves, along its sections with the planes across the two edges.
     let mut free: Vec<CornerPlan> = Vec::new();
@@ -321,8 +355,8 @@ pub(super) fn rim_plan(
             };
             let tol = larger_tolerance(points[a].1, points[b].1);
             let offset = &faces[index[&corner.face]].1;
-            let plane = || Some(Surface::Plane(*across));
-            let section = section_between(offset, plane, points[a].0, points[b].0, tol).ok_or(splits)?;
+            let plane = Surface::Plane(*across);
+            let section = section_between(offset, &plane, points[a].0, points[b].0, tol).ok_or(splits)?;
             *own = Some(free.len());
             free.push(CornerPlan {
                 ends: if section.reversed { [b, a] } else { [a, b] },

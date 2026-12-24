@@ -2161,8 +2161,7 @@ pub trait OperationsWorld {
     /// # Errors
     /// [`SolidOffsetError::Skin`] with the failure of the skin of the solid where no decomposition helps: those of
     /// [`OperationsWorld::offset_faces`], [`SkinError::Steps`] where the step face at a smooth edge between faces whose
-    /// images part does not close and [`SkinError::SideLeans`] where it would lean out of the way of the edge, and
-    /// [`SkinError::Crosses`] where the images of two faces apart cut each other;
+    /// images part does not close, and [`SkinError::Crosses`] where the images of two faces apart cut each other;
     /// [`SolidOffsetError::Boolean`] where the boolean that combines the results of the pieces fails. The world is
     /// unchanged then.
     ///
@@ -2665,12 +2664,10 @@ pub trait OperationsWorld {
     /// `sheet` is a sheet; `front` and `behind` are finite and not negative, and not both zero.
     ///
     /// # Errors
-    /// [`ThickenError::Skin`] where a skin fails, also with [`SkinError::VertexSplits`] where a vertex of the
-    /// boundary splits in both skins (where it splits in one, a face on a cone closes each of its new edges at the
-    /// boundary), or [`SkinError::Crosses`] when Faces with no shared Edge or Vertex meet along a Curve, or when the
-    /// two sides at a Vertex of the boundary lie on each other there, or [`SkinError::SideLeans`] where a curved side
-    /// would lean out of the normals of the sheet, as at a sharp edge that ends at the boundary.
-    /// [`ThickenError::SidesDoNotClose`] where the line between the images of a vertex of the boundary does
+    /// [`ThickenError::Skin`] where a skin fails, also with [`SkinError::VertexSplits`] where the faces at a vertex of
+    /// the boundary cut into each other or part in both skins, or [`SkinError::Crosses`] when Faces with no shared Edge
+    /// or Vertex meet along a Curve, or when the two sides at a Vertex of the boundary lie on each other there.
+    /// [`ThickenError::SidesDoNotClose`] where an edge between the images of a vertex of the boundary does
     /// not lie on a side face beside it; [`ThickenError::SideFails`] where a side face cannot be built. The world is
     /// unchanged then.
     ///
