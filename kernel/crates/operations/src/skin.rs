@@ -499,6 +499,11 @@ impl FaceImage {
 struct Carry(Option<Frame2>);
 
 impl Carry {
+    /// Whether μ is the identity: the image keeps the parameters of the face.
+    fn is_identity(self) -> bool {
+        self.0.is_none()
+    }
+
     /// μ as a frame: the identity where the parameters stay.
     fn frame(self) -> Frame2 {
         self.0.unwrap_or_else(|| Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y))
@@ -1373,8 +1378,8 @@ impl Moving {
         Moving {
             surface: base.straight_beyond(own),
             original: face.surface().clone(),
-            on_own: image.base.is_none() && image.carry.0.is_none(),
-            regular_as_own: image.similar || (image.base.is_none() && image.carry.0.is_none()),
+            on_own: image.base.is_none() && image.carry.is_identity(),
+            regular_as_own: image.similar || (image.base.is_none() && image.carry.is_identity()),
             carry: image.carry,
             distance: image.distance,
             signed: image.distance * facing.normal_sign(),
