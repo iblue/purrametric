@@ -157,7 +157,7 @@ impl Sketch {
     pub fn place_of_point(&self, id: SketchPointId) -> Option<PointPlace> {
         let memory = self.faces_memory()?;
         let point = self.point(id);
-        if id == self.origin() || point.derivation.is_some() || point.copy.is_some() {
+        if id == self.origin() || point.is_taken() || point.copy.is_some() {
             return None;
         }
         match memory {

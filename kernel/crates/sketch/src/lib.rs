@@ -83,7 +83,9 @@ mod solve;
 mod sources;
 mod spline_edit;
 mod system;
+mod taken;
 mod text;
+mod tracking;
 mod wall;
 
 #[cfg(test)]
@@ -127,6 +129,8 @@ mod spatial_tests;
 mod spline_tests;
 
 #[cfg(test)]
+mod taken_tests;
+#[cfg(test)]
 mod text_tests;
 
 pub use analysis::SketchAnalysis;
@@ -136,7 +140,9 @@ pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentFa
 pub use contours::SketchContour;
 pub use curve::{EntityCurve, NamedCurve};
 pub use curve_on_faces::CurveOnFaces;
-pub use derivation::{Derivation, DerivationKind, Derived, DerivedAlias, DerivedEntity, DerivedKey, DerivedPoint};
+pub use derivation::{
+    Derivation, DerivationKind, Derived, DerivedAlias, DerivedEntity, DerivedKey, DerivedPoint, Wholes,
+};
 pub use detach::CopyLoss;
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
 pub use edit::{FIRST_YIELDED, SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
@@ -161,6 +167,7 @@ pub use sketch::{FramePlane, Sketch, SketchSpace};
 pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, SourcePoints, snap_points};
 pub use solve::DragPull;
 pub use sources::PointOnSource;
+pub use taken::SourceInUse;
 pub use text::{TEXT_HEIGHT_EM, TextContent, TextEntity, stroke_index, stroke_name};
 pub use wall::{ContourFoot, ContourSide};
 

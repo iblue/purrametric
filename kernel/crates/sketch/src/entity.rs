@@ -33,22 +33,30 @@ pub struct TurnCopy<T> {
 /// A point of a sketch: its own object with coordinates. Entities refer to points instead of storing coordinates.
 ///
 /// Invariant: in a planar sketch `position.z` is exactly 0. Established by the sketch, which writes no other z there. A
-/// point of a derivation lies where the derivation puts it; a copy belongs to no derivation and lies at its original
-/// moved by Rᵗᵘʳⁿ.
+/// point of derivations lies where they put it; a copy belongs to no derivation and lies at its original moved by
+/// Rᵗᵘʳⁿ.
 ///
 /// # Cost
-/// 48 bytes.
+/// 64 bytes, and an ID per derivation on the heap.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchPoint {
     /// Sketch 1 / Point 7, given when the point is created.
     pub name: Name,
     /// The solved coordinates in the coordinate system of the sketch.
     pub position: Vec3,
-    /// The derivation the point belongs to, if it is taken from outside the sketch: the solver holds it where the
-    /// derivation puts it.
-    pub derivation: Option<DerivationId>,
+    /// The derivations the point belongs to, if it is taken from outside the sketch, in the order in which they took
+    /// it: the solver holds it where they put it. Several where what they take shares it, e.g. a vertex and an edge
+    /// that ends there; it goes with the last of them. Empty for a point of the sketch itself.
+    pub derivations: Vec<DerivationId>,
     /// The point this one is the copy of on another turn of a Surface Sketch; none for every other point.
     pub copy: Option<TurnCopy<SketchPointId>>,
+}
+
+impl SketchPoint {
+    /// Whether the point is taken from outside the sketch: a derivation yields it.
+    pub fn is_taken(&self) -> bool {
+        !self.derivations.is_empty()
+    }
 }
 
 /// An entity of a sketch.
@@ -61,15 +69,24 @@ pub struct Entity {
     pub name: Name,
     /// The kind and the points.
     pub geometry: EntityGeometry<SketchPointId>,
-    /// Construction geometry: solved like everything else, but part of no region.
+    /// Construction geometry: solved like everything else, but part of no region. An entity of derivations is
+    /// construction geometry if what each of them yields is.
     pub construction: bool,
-    /// The derivation the entity belongs to, if it is taken from outside the sketch: its points and its radius are
-    /// held where the derivation puts them.
-    pub derivation: Option<DerivationId>,
+    /// The derivations the entity belongs to, if it is taken from outside the sketch, in the order in which they took
+    /// it: its points and its radius are held where they put them. Several where they take the same object, e.g. an
+    /// edge alone and with the face it bounds; it goes with the last of them. Empty for an entity of the sketch itself.
+    pub derivations: Vec<DerivationId>,
     /// The entity this one is the copy of on another turn of a Surface Sketch; none for every other entity. A copy has
     /// the kind of its original, the copies of its points on its turn and, for a circle, its radius; it is
     /// construction and no geometry of its own, only what relations name.
     pub copy: Option<TurnCopy<EntityId>>,
+}
+
+impl Entity {
+    /// Whether the entity is taken from outside the sketch: a derivation yields it.
+    pub fn is_taken(&self) -> bool {
+        !self.derivations.is_empty()
+    }
 }
 
 /// The kind of an entity with its points. `P` refers to a point: inside the sketch a [`SketchPointId`], at the

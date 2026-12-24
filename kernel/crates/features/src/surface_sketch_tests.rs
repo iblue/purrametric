@@ -1679,7 +1679,7 @@ fn an_edge_that_bounds_the_flat_on_both_sides_is_a_curve_of_the_boundary_on_each
     let sketch = &entry.sketch;
     let derived: Vec<_> = sketch
         .entities()
-        .filter(|(_, e)| e.derivation.is_some() && e.name.to_text().contains("Rank"))
+        .filter(|(_, e)| e.is_taken() && e.name.to_text().contains("Rank"))
         .map(|(id, _)| sketch.entity_curve(id).expect("a curve").expect("a curve"))
         .collect();
     assert_eq!(derived.len(), 2);

@@ -364,7 +364,7 @@ What takes an image as a whole (a path, a guide, Convert) refuses an entity that
 
 ### 10. Convert in a Surface Sketch
 
-**A Surface Sketch converts what lies on its Faces: a Curve on one of their Surfaces is flattened through its PCurve**, by the same map that lays the boundary, on the turn on which its middle lies (section 4). That covers an Edge inside the Faces, or a Curve of another Surface Sketch or of a Projected Curve on the same Faces. Its image is the source itself (section 8). A source that does not lie on the Faces is refused (`NotOnFaces`): putting it onto them is a projection, which is the Projected Curve (later).
+**A Surface Sketch converts what lies on its Faces: a Curve on one of their Surfaces is flattened through its PCurve**, by the same map that lays the boundary, on the turn on which its middle lies (section 4). That covers an Edge inside the Faces, or a Curve of another Surface Sketch or of a Projected Curve on the same Faces. Its image is the source itself (section 8). A source that does not lie on the Faces is refused (`NotOnFaces`): putting it onto them is a projection, which is the Projected Curve (later). An Edge of the boundary is in the sketch already (section 9): a Convert of it takes that very curve with its Points instead of laying a second one on it, because a sketch takes every object once ([sketch-outside.md](sketch-outside.md), Linked to the model).
 
 Offset works in the flat. On developable Faces it gives the offset along the Faces. On a strained chart the distance is the planar distance in that chart. Intersection and Silhouette require a plane (`PlanarOnly`).
 

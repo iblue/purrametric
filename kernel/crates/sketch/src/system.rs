@@ -1224,7 +1224,7 @@ impl System {
         // What derivations yield stays where they put it, owned by no constraint as the origin: a constraint that
         // contradicts the model is the one in conflict.
         for (id, p) in sketch.points() {
-            if p.derivation.is_some() {
+            if p.is_taken() {
                 builder.push(
                     None,
                     Equation::Fix {
@@ -1235,7 +1235,7 @@ impl System {
             }
         }
         for (id, e) in sketch.entities() {
-            if let (Some(_), EntityGeometry::Circle(c)) = (e.derivation, &e.geometry) {
+            if let (true, EntityGeometry::Circle(c)) = (e.is_taken(), &e.geometry) {
                 builder.push(
                     None,
                     Equation::HeldRadius {

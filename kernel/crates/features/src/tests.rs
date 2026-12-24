@@ -1185,7 +1185,7 @@ fn derived_at(sketch: &Sketch, x: f64, y: f64) -> Name {
     };
     sketch
         .entities()
-        .filter(|(_, e)| e.derivation.is_some())
+        .filter(|(_, e)| e.is_taken())
         .map(|(_, e)| e.name.clone())
         .find(|name| middle(name).dist(Vec3::new(x, y, 0.0)) <= LINEAR_RESOLUTION)
         .expect("a derived entity there")
@@ -1271,11 +1271,7 @@ fn converting_the_top_face_gives_its_outline_as_a_region_on_it() {
     assert_eq!(sketch.entities().count(), 4);
     // The origin and the four corners, each shared by the two sides that meet there.
     assert_eq!(sketch.points().count(), 5);
-    assert!(
-        sketch
-            .entities()
-            .all(|(_, e)| e.derivation.is_some() && !e.construction)
-    );
+    assert!(sketch.entities().all(|(_, e)| e.is_taken() && !e.construction));
     point_at(&sketch, 20.0, 10.0);
     let extruded = extrude_with(
         &mut block.part,
@@ -1409,7 +1405,7 @@ fn a_region_of_another_sketch_is_projected_as_the_pieces_of_its_loops() {
     // The two pieces of the bottom side beside the node of the line, the right, top and left sides; not the line,
     // which bounds no region.
     assert_eq!(sketch.entities().count(), 5);
-    assert!(sketch.entities().all(|(_, e)| e.derivation.is_some()));
+    assert!(sketch.entities().all(|(_, e)| e.is_taken()));
     // The origin, the four corners and the node on the bottom side, each once.
     assert_eq!(sketch.points().count(), 6);
     for (x, y) in [(0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)] {

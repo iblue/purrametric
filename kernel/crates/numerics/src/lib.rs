@@ -2,10 +2,10 @@
 //! system of constraints (degrees of freedom, redundant rows), linear algebra, vectors, transforms, rotation vectors
 //! and their exponential map, polynomials in Bernstein form, trigonometric polynomials, jets (derivatives at a point
 //! and their enclosures), the isolation of zeros by a Lipschitz constant, the band of a function of one variable (where
-//! it lies within a bound, by enclosures), boxes, disjoint sets, the bridges of a graph, oriented boxes and their
-//! separating axes, the hasher, the division of ranges into equal parts, the global accuracy, the comparisons of
-//! floating-point numbers and the exact predicates of the plane (orientation and in-circle). Numerics knows nothing of
-//! curves, surfaces, topology or sketches; what it computes it receives through callbacks.
+//! it lies within a bound, by enclosures), boxes, disjoint sets, assignments of the least cost, the bridges of a graph,
+//! oriented boxes and their separating axes, the hasher, the division of ranges into equal parts, the global accuracy,
+//! the comparisons of floating-point numbers and the exact predicates of the plane (orientation and in-circle).
+//! Numerics knows nothing of curves, surfaces, topology or sketches; what it computes it receives through callbacks.
 //!
 //! # Determinism
 //!
@@ -42,6 +42,7 @@
 
 mod accuracy;
 mod antiderivative;
+mod assignment;
 mod band;
 mod bernstein;
 mod bound;
@@ -94,6 +95,7 @@ pub use accuracy::{
     single_precision_rounding, total_order_key, touch_zone,
 };
 pub use antiderivative::Antiderivative;
+pub use assignment::least_assignment;
 pub use band::{BAND_MAX_PARTS, Band, BandBounds, BandError, BandPart, Verdict};
 pub use bernstein::{
     BERNSTEIN_BOUND_CAPACITY, BERNSTEIN_BOUND_HALVINGS, BERNSTEIN_CAPACITY, BernsteinBound, InnerProductSpace,

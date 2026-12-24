@@ -32,7 +32,7 @@
 //! its range); the boundary of the request reports that as an internal error and the session stays as it was.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_arena::PersistentMap;
@@ -694,9 +694,13 @@ struct PointFile {
     /// The z of a point of a spatial sketch; missing in a planar sketch, whose points have z = 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     z: Option<f64>,
-    /// The derivation the point belongs to; missing for a point of the user.
+    /// The derivation that took the point first; missing for a point of the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     derivation: Option<NameIndex>,
+    /// The further derivations that yield the point, in the order in which they took it; missing where there are none.
+    /// Added without a new version of the format: an older kernel refuses a file with it as an unknown field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shared_with: Vec<NameIndex>,
     /// The place of a point of a Surface Sketch on its Faces; missing in every other sketch, for a point of a
     /// derivation or a copy and where the Faces had no place for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -757,9 +761,12 @@ struct EntityFile {
     name: NameIndex,
     geometry: GeometryFile,
     construction: bool,
-    /// The derivation the entity belongs to; missing for an entity of the user.
+    /// The derivation that took the entity first; missing for an entity of the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     derivation: Option<NameIndex>,
+    /// The further derivations that yield the entity, as for a point ([`PointFile::shared_with`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shared_with: Vec<NameIndex>,
     /// The entity this one is the copy of on another turn of a Surface Sketch; missing for every other entity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     copy: Option<TurnCopyFile>,
@@ -1076,7 +1083,7 @@ fn spline_handles(
         points.push(ContentPoint {
             name: handle.clone(),
             position: if k == 0 { at + third } else { at - third },
-            derivation: None,
+            derivations: Vec::new(),
             // A handle of an older file: the solve after the next regeneration gives it its place.
             place: None,
             copy: None,
@@ -1088,7 +1095,7 @@ fn spline_handles(
                 end: handle.clone(),
             }),
             construction: true,
-            derivation: None,
+            derivations: Vec::new(),
             copy: None,
         });
         let EntityGeometry::InterpolatingSpline(spline) = &mut entities[index].geometry else {
@@ -1694,7 +1701,8 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     SketchSpace::Planar => None,
                     SketchSpace::Spatial => Some(p.position.z),
                 },
-                derivation: p.derivation.as_ref().map(|d| table.name(d)),
+                derivation: p.derivations.first().map(|d| table.name(d)),
+                shared_with: p.derivations.iter().skip(1).map(|d| table.name(d)).collect(),
                 place: p.place.map(|place| PointPlaceFile {
                     face: place.place.face,
                     uv: place.place.parameters.uv.into(),
@@ -1772,7 +1780,8 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     },
                 },
                 construction: e.construction,
-                derivation: e.derivation.as_ref().map(|d| table.name(d)),
+                derivation: e.derivations.first().map(|d| table.name(d)),
+                shared_with: e.derivations.iter().skip(1).map(|d| table.name(d)).collect(),
                 copy: e.copy.as_ref().map(|c| TurnCopyFile {
                     of: table.name(&c.of),
                     turn: c.turn,
@@ -2323,6 +2332,21 @@ impl<'f> NameReader<'f> {
         })
     }
 
+    /// The names of the derivations of a point or an entity: the one that took it first and those it is shared with.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for an object that is shared but was taken by none, or twice by one.
+    fn derivations(&self, first: Option<NameIndex>, shared_with: &[NameIndex]) -> Result<Vec<Name>, Refusal> {
+        let all: Vec<NameIndex> = first.iter().chain(shared_with).copied().collect();
+        let distinct: BTreeSet<NameIndex> = all.iter().copied().collect();
+        if (first.is_none() && !shared_with.is_empty()) || distinct.len() != all.len() {
+            return Err(Refusal::BadRequest(
+                "an object of a sketch is shared by derivations of which none took it, or one twice".to_string(),
+            ));
+        }
+        all.into_iter().map(|d| self.at(d)).collect()
+    }
+
     /// The sketch of a sketch feature named `name`, solved from its content, which lies in `space` as its feature
     /// needs. Its frame does not matter: the feature places the sketch at every regeneration.
     fn sketch(&self, name: Name, file: &SketchFile, kind: SketchKindFile) -> Result<Sketch, Refusal> {
@@ -2408,7 +2432,7 @@ impl<'f> NameReader<'f> {
                 Ok(ContentPoint {
                     name,
                     position: Vec2::from(p.position).with_z(p.z.unwrap_or(0.0)),
-                    derivation: p.derivation.map(|d| self.at(d)).transpose()?,
+                    derivations: self.derivations(p.derivation, &p.shared_with)?,
                     place,
                     copy,
                 })
@@ -2540,7 +2564,7 @@ impl<'f> NameReader<'f> {
                         }
                     },
                     construction: e.construction,
-                    derivation: e.derivation.map(|d| self.at(d)).transpose()?,
+                    derivations: self.derivations(e.derivation, &e.shared_with)?,
                     copy: match &e.copy {
                         None => None,
                         Some(_) if !on_faces => {

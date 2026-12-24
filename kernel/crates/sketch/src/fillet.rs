@@ -37,7 +37,7 @@ impl Sketch {
         let mut uses = BTreeMap::new();
         for (id, entity) in self.entities() {
             let geometry = &entity.geometry;
-            let editable = entity.derivation.is_none() && entity.copy.is_none();
+            let editable = !entity.is_taken() && entity.copy.is_none();
             for point in geometry.points() {
                 let single = editable && Self::fillet_end(geometry, point) && !self.is_held(point);
                 uses.entry(point)

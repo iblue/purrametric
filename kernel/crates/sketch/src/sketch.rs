@@ -1,6 +1,7 @@
 //! The sketch: its data, the index of its names, reading access, and the low-level changes the editing methods are
 //! built from.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_arena::{Arena, PersistentMap};
@@ -207,7 +208,7 @@ impl Sketch {
         let origin = points.insert(SketchPoint {
             name: origin_name.clone(),
             position: Vec3::ZERO,
-            derivation: None,
+            derivations: Vec::new(),
             copy: None,
         });
         let mut index = PersistentMap::new();
@@ -224,7 +225,7 @@ impl Sketch {
                         normal: plane.normal(),
                     }),
                     construction: true,
-                    derivation: None,
+                    derivations: Vec::new(),
                     copy: None,
                 });
                 index.set(name, SketchObject::Entity(id));
@@ -562,6 +563,11 @@ impl Sketch {
         }
     }
 
+    /// The derivations the names denote, in their order.
+    pub(crate) fn derivation_ids(&self, names: &[Name]) -> Result<Vec<DerivationId>, SketchError> {
+        names.iter().map(|name| self.derivation_id(name)).collect()
+    }
+
     /// The derivation a name denotes.
     pub(crate) fn derivation_id(&self, name: &Name) -> Result<DerivationId, SketchError> {
         match self.object(name)? {
@@ -577,7 +583,7 @@ impl Sketch {
     /// of them cannot be merged.
     pub fn is_held(&self, id: SketchPointId) -> bool {
         let point = self.point(id);
-        id == self.origin || point.derivation.is_some() || point.copy.is_some()
+        id == self.origin || point.is_taken() || point.copy.is_some()
     }
 
     /// Why a point cannot be deleted or moved by an edit, as an error: [`SketchError::Origin`] for the origin,
@@ -587,24 +593,23 @@ impl Sketch {
         if id == self.origin {
             return Err(SketchError::Origin);
         }
-        let point = self.point(id);
-        match (point.derivation, point.copy) {
-            (Some(_), _) | (_, Some(_)) => Err(SketchError::Derived(point.name.clone())),
-            (None, None) => Ok(()),
+        match self.is_held(id) {
+            true => Err(SketchError::Derived(self.point(id).name.clone())),
+            false => Ok(()),
         }
     }
 
-    /// The derivation the entity belongs to, as an error for the editing methods that change an entity on its own:
-    /// [`SketchError::Derived`] if it is a copy on another turn or belongs to a derivation, [`SketchError::Origin`] for
-    /// a plane of the frame, which the sketch keeps as its origin, otherwise nothing.
+    /// Why the editing methods that change an entity on its own refuse it: [`SketchError::Derived`] if it is a copy on
+    /// another turn or belongs to a derivation, [`SketchError::Origin`] for a plane of the frame, which the sketch
+    /// keeps as its origin, otherwise nothing.
     pub(crate) fn refuse_derived(&self, id: EntityId) -> Result<(), SketchError> {
         if self.is_frame_plane(id) {
             return Err(SketchError::Origin);
         }
         let entity = self.entity(id);
-        match (entity.derivation, entity.copy) {
-            (Some(_), _) | (_, Some(_)) => Err(SketchError::Derived(entity.name.clone())),
-            (None, None) => Ok(()),
+        match entity.is_taken() || entity.copy.is_some() {
+            true => Err(SketchError::Derived(entity.name.clone())),
+            false => Ok(()),
         }
     }
 
@@ -643,24 +648,25 @@ impl Sketch {
     /// # Preconditions
     /// The name is new in the sketch; `position` is finite.
     pub(crate) fn insert_named_point(&mut self, name: Name, position: Vec3) -> SketchPointId {
-        self.insert_point_of(name, position, None)
+        self.insert_point_of(name, position, Vec::new())
     }
 
-    /// Appends a point of a derivation with this name at `position` (its z discarded).
+    /// Appends a point of derivations with this name at `position` (in a planar sketch its z discarded).
     ///
     /// # Preconditions
-    /// The name is new in the sketch; `position` is finite; the derivation exists.
+    /// The name is new in the sketch; `position` is finite; the derivations exist, at least one.
     pub(crate) fn insert_derived_point(
         &mut self,
         name: Name,
         position: Vec3,
-        derivation: DerivationId,
+        derivations: Vec<DerivationId>,
     ) -> SketchPointId {
-        self.insert_point_of(name, position, Some(derivation))
+        assert!(!derivations.is_empty(), "a derived point belongs to a derivation");
+        self.insert_point_of(name, position, derivations)
     }
 
     /// Appends a point; every point of a sketch comes from here.
-    fn insert_point_of(&mut self, name: Name, position: Vec3, derivation: Option<DerivationId>) -> SketchPointId {
+    fn insert_point_of(&mut self, name: Name, position: Vec3, derivations: Vec<DerivationId>) -> SketchPointId {
         assert!(position.is_finite(), "a point has finite coordinates, got {position:?}");
         assert!(
             !self.index.contains_key(&name),
@@ -669,7 +675,7 @@ impl Sketch {
         let id = self.points.insert(SketchPoint {
             name: name.clone(),
             position: self.placed(position),
-            derivation,
+            derivations,
             copy: None,
         });
         self.index.set(name, SketchObject::Point(id));
@@ -721,7 +727,7 @@ impl Sketch {
             name: name.clone(),
             geometry,
             construction,
-            derivation: None,
+            derivations: Vec::new(),
             copy: None,
         });
         self.index.set(name, SketchObject::Entity(id));
@@ -774,12 +780,60 @@ impl Sketch {
         self.faces = None;
     }
 
-    /// Marks an entity as yielded by a derivation.
+    /// Sets the derivations a point belongs to.
     ///
     /// # Preconditions
-    /// The entity and the derivation exist.
-    pub(crate) fn set_entity_derivation(&mut self, id: EntityId, derivation: DerivationId) {
-        self.entities.get_mut(id).derivation = Some(derivation);
+    /// The point and the derivations exist; at least one derivation, as a point of a derivation never becomes one of
+    /// the user.
+    pub(crate) fn set_point_derivations(&mut self, id: SketchPointId, derivations: Vec<DerivationId>) {
+        assert!(!derivations.is_empty(), "a derived point belongs to a derivation");
+        self.points.get_mut(id).derivations = derivations;
+    }
+
+    /// Sets the derivations an entity belongs to, and whether it is construction geometry.
+    ///
+    /// # Preconditions
+    /// The entity and the derivations exist; at least one derivation.
+    pub(crate) fn set_entity_derivations(&mut self, id: EntityId, derivations: Vec<DerivationId>, construction: bool) {
+        assert!(!derivations.is_empty(), "a derived entity belongs to a derivation");
+        let entity = self.entities.get_mut(id);
+        entity.derivations = derivations;
+        entity.construction = construction;
+    }
+
+    /// Gives points and entities other names, all at once, so that one may take the name another gives up; the analysis
+    /// knows them by their new names.
+    ///
+    /// # Preconditions
+    /// The objects exist, each at most once; they are points and entities; after the change every name of the sketch is
+    /// unique.
+    ///
+    /// # Cost
+    /// Two changes of the index per object; O(d log d) for the d determined objects of the analysis.
+    pub(crate) fn rename(&mut self, names: Vec<(SketchObject, Name)>) {
+        if names.is_empty() {
+            return;
+        }
+        let mut renamed: BTreeMap<Name, Name> = BTreeMap::new();
+        for (object, name) in &names {
+            let old = match *object {
+                SketchObject::Point(id) => std::mem::replace(&mut self.points.get_mut(id).name, name.clone()),
+                SketchObject::Entity(id) => std::mem::replace(&mut self.entities.get_mut(id).name, name.clone()),
+                SketchObject::Constraint(_) | SketchObject::Derivation(_) => {
+                    panic!("only points and entities are named after something that changes its name")
+                }
+            };
+            self.index.remove(&old);
+            renamed.insert(old, name.clone());
+        }
+        for (object, name) in names {
+            assert!(
+                !self.index.contains_key(&name),
+                "the name {name:?} is free in the sketch"
+            );
+            self.index.set(name, object);
+        }
+        self.analysis.rename(&renamed);
     }
 
     /// Appends a derivation with its name, without what it yields.
@@ -1022,7 +1076,7 @@ impl Sketch {
     pub(crate) fn remove_unused(&mut self, candidates: &[SketchPointId]) {
         for &p in candidates {
             if p != self.origin
-                && self.points.try_get(p).is_some_and(|point| point.derivation.is_none())
+                && self.points.try_get(p).is_some_and(|point| !point.is_taken())
                 && !self.is_point_used(p)
             {
                 self.remove_point(p);

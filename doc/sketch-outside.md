@@ -1,6 +1,6 @@
 # Objects outside the sketch
 
-This document says what an open sketch takes from the objects before it (vertices, edges and faces of the model, curves and points of earlier sketches), and what the relation Pierce does for curves that pierce its plane. The splines of the sketch are in [sketch-spline.md](sketch-spline.md), the sketch on Faces that are not planar in [surface-sketch.md](surface-sketch.md).
+This document says what an open sketch takes from the objects before it (vertices, edges and faces of the model, curves and points of earlier sketches), how that stays when the model changes, and what the relation Pierce does for curves that pierce its plane. The splines of the sketch are in [sketch-spline.md](sketch-spline.md), the sketch on Faces that are not planar in [surface-sketch.md](surface-sketch.md).
 
 ## Images in the plane
 
@@ -94,6 +94,57 @@ One intersection of the surface of the face with the plane over the range of the
 
 The place where a curve pierces the plane anywhere along its length is given by the derivation `Intersection` (command Intersection Points) for every kind of curve: it puts one fixed point per piercing into the sketch, which then becomes coincident like any point. In one step, for one point, the relation Pierce does it.
 
+## Linked to the model
+
+**Status:** built (2026-12-23), to be signed off.
+
+### Goal
+
+What a sketch has taken from the model stays linked to it: curves that meet at a vertex of the model meet in the sketch, and a relation, a dimension or a line of the user on an edge holds as long as that edge is there, whatever a feature before the sketch does to it or to its name. Before, an object was found by its exact name only, so a line drawn across the sketch of a block lost every relation on the block's edges, and a vertex taken alone and with an edge gave two points at one place.
+
+### Principle
+
+**1. An object is taken once.** Whatever asks for it (a vertex alone, an edge that ends at it, the face around it, a relation, a Convert), a sketch has one point of a vertex and one entity of an edge. A derivation that yields what the sketch has already, from the same object in the same role at the same place, shares it instead of adding it again. What several derivations yield goes when the last of them goes, and is construction geometry only if it is so for all of them.
+
+| Case | Rule |
+|---|---|
+| a vertex and an edge through it, in either order | one point |
+| an edge named by a relation and converted later | one entity, which bounds regions from then on |
+| two faces that share an edge | one entity of the edge |
+| an Offset | geometry of its own, it shares nothing |
+| a held derivation (the copy of a sketch whose source did not come along) | shares nothing: its objects stay while those of the others move |
+| the boundary of the Faces of a Surface Sketch | a Convert of one of its Edges takes the very objects of the boundary |
+| a file written before, with two points for one vertex | keeps its two points, at the same place, with every relation on them; what is taken from then on shares the first |
+
+**2. An object goes on as long as what it was taken from exists**, whatever that is called now. What a derivation yields now is assigned to what the sketch has of it, by the first of these rules that fits, each object at most once:
+
+1. from the same source in the same role,
+2. from the same source under the name it has now,
+3. from a piece of the source, from what the source is a piece of, or from both.
+
+Where a rule leaves a choice, the places decide: the assignment with the least sum of the squares of the distances between where the objects lay and where they lie now. Moving all of them together changes nothing about it, however far they go, and equal distances are taken in their order. The object keeps its ID, and with it everything on it, and takes the name its source has now; the names a part stores are brought up to date with every successful regeneration, so that several changes one after another are followed as well.
+
+| What happens to the source | What the object does |
+|---|---|
+| it has another name | goes on |
+| it is cut into pieces that lie on one line, circle or curve | goes on as the whole from the first piece to the last, as construction geometry, if something uses it; the pieces are there next to it |
+| it is cut into pieces that lie on no common curve | goes on in the nearest; lost where a relation needs the whole (a midpoint, an equal length, the angle of an arc, a share of a curve) |
+| it becomes part of something larger | goes on in it; if two became one, the second lies on it as construction geometry, if something uses it |
+| it becomes another kind of curve (a circle seen from the side) | takes the kind; a relation the new kind cannot take fails and names it |
+| its corner is cut off or rounded | the edge goes on between other points, and a point of the user at its end goes on at the end it has now |
+| it is a vertex that was taken for itself, and is gone | lost (`Lost`), if something uses it |
+| it is gone | lost, if something uses it; else removed |
+
+**3. Of the pierce points of one curve every one goes on at its own place.** Their ranks count them along the curve and only tell their names apart. If the curve crosses the plane once more, or once less, each finds itself again by rule 2. Where a curve that crossed twice only touches the plane, both points lie at the place of the touch, and part again with it.
+
+### What it costs
+
+A derivation keeps per object the list of those that yield it (8 bytes and one ID, usually one). Bringing a derivation up to date is a search by name per object; relations of names are asked only for those not found so, and an assignment only where one source yields several (cubic in their number, a handful). A whole is made only for a source of which something is used and which is in pieces.
+
+### Not included
+
+- Implicit derivations stay when the relation that took them is deleted, as construction geometry.
+
 ## The relation Pierce
 
 ### Goal
@@ -116,7 +167,7 @@ Which pierce point is meant is decided by one rule: **the place that is now near
 | curve only touches the plane | as `plane_crossings` reports it | like a piercing |
 | curve does not meet the plane, lies in it or parallel to it | 0 | `NotPierced`; if it lies in the plane, point on curve is meant |
 | search fails | – | `PierceFailed` |
-| after a change of the model a different set of pierce points | – | as for every derivation `Intersection`, see open points |
+| after a change of the model a different set of pierce points | – | every point goes on at its own place ([Linked to the model](#linked-to-the-model), principle 3) |
 | selection: origin, point outside, several points, several curves | – | not offered |
 | selection: text, face | – | not offered (several curves) |
 | selection: curve of the sketch itself | – | not offered; it lies in the plane |
@@ -129,7 +180,6 @@ Which pierce point is meant is decided by one rule: **the place that is now near
 
 ## Open points
 
-- **Ranks of the pierce points:** A single one is called `Pierce(curve)` without a rank. If the curve is changed so that it crosses a second time, both are named differently, and the previous point is `Lost` although it still exists; if, with several, one is added before, the relation moves to a different one. This already held for the command Intersection Points and holds for Pierce as well. A different name (by the direction of the piercing) or re-finding by position changes names in saved parts.
 - **Snapping while drawing:** Pierce points are not snapped to. As a kind of the kernel's points (`SnapKind`) this would cost one `plane_crossings` per curve of the view.
 
 ## History

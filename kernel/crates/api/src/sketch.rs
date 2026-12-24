@@ -37,8 +37,8 @@ use pm_protocol::sketch::{
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, CopyLoss, CurveOnFaces,
-    Derivation, DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity, EllipticalArcEntity,
-    EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
+    Derivation, DerivationId, DerivationKind, Derived, DerivedKey, DerivedPoint, DimensionGeometry, EllipseEntity,
+    EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
     InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
     SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
     ValueConstraint as V, snap_points,
@@ -277,8 +277,8 @@ impl<'a> Translation<'a> {
                 )));
             }
             match &used {
-                Outside::Object(name, kind) => match reference_derivation(scope.sketch, *kind, name) {
-                    Some((yielded, _)) => translation.reused.push((name.clone(), *kind, yielded)),
+                Outside::Object(name, kind) => match reference_image(scope.sketch, *kind, name) {
+                    Some(image) => translation.reused.push((name.clone(), *kind, image)),
                     None => translation.take(*kind, name)?,
                 },
                 Outside::Pierce { curve, near } => {
@@ -333,16 +333,32 @@ impl<'a> Translation<'a> {
             )));
         };
         let kind = DerivationKind::Intersection;
-        let reused = reference_derivations(sketch, kind, curve).next();
-        if reused.is_none() && self.taken(kind, curve).is_none() {
-            self.take(kind, curve)?;
+        // The points where the curve pierces the plane, with the reference of each: those the sketch has, else those
+        // the batch adds.
+        let mut points: Vec<(Vec2, SketchRef)> = reference_derivations(sketch, kind, curve)
+            .flat_map(|(id, _)| sketch.images_of(id, Token::Pierce, curve))
+            .filter_map(|object| match object {
+                SketchObject::Point(p) => {
+                    let p = sketch.point(p);
+                    Some((p.position.xy(), SketchRef::Name(p.name.clone())))
+                }
+                SketchObject::Entity(_) | SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
+            })
+            .collect();
+        if points.is_empty() {
+            if self.taken(kind, curve).is_none() {
+                self.take(kind, curve)?;
+            }
+            let (edit, derived) = self
+                .taken(kind, curve)
+                .expect("a curve the sketch has no pierce points of has them in the batch");
+            let created = |(at, p): (usize, &DerivedPoint)| {
+                let index = yielded_point(derived, at);
+                (p.position.xy(), SketchRef::Created { edit, index })
+            };
+            points = derived.points.iter().enumerate().map(created).collect();
         }
-        let derived = match (reused, self.taken(kind, curve)) {
-            (Some(derivation), _) => yielded(kind, &derivation.sources, self.scope)?,
-            (None, Some((_, derived))) => derived.clone(),
-            (None, None) => panic!("a curve the sketch has no intersection of has one in the batch"),
-        };
-        let places: Vec<Vec2> = derived.points.iter().map(|p| p.position.xy()).collect();
+        let places: Vec<Vec2> = points.iter().map(|(at, _)| *at).collect();
         // The sum of the tolerances of two places.
         let tol = LINEAR_RESOLUTION + LINEAR_RESOLUTION;
         let at = match sketch.point(point).position.xy().nearest_of(&places, tol) {
@@ -352,24 +368,7 @@ impl<'a> Translation<'a> {
             }
             Some(NearestPlace::At(at)) => at,
         };
-        match reused {
-            Some(derivation) => {
-                let name = derivation.yielded_name(&derived.points[at].key);
-                sketch
-                    .object(&name)
-                    .map_err(|_| Refusal::BadRequest(format!("the sketch lost {}", name.to_text())))?;
-                Ok(SketchRef::Name(name))
-            }
-            None => {
-                let (edit, _) = self
-                    .taken(kind, curve)
-                    .expect("a curve the sketch has no intersection of has one in the batch");
-                Ok(SketchRef::Created {
-                    edit,
-                    index: yielded_point(&derived, at),
-                })
-            }
-        }
+        Ok(points.swap_remove(at).1)
     }
 
     /// The edit of operation `at` of `ops`.
@@ -623,11 +622,13 @@ impl<'a> Translation<'a> {
             .iter()
             .any(|(n, kind, _)| *n == curve && *kind == DerivationKind::Convert)
         {
-            let (_, derivation) =
-                reference_derivation(self.scope.sketch, DerivationKind::Convert, &curve).ok_or_else(missing)?;
-            let yielded = derivation.yielded_name(&key);
-            self.scope.sketch.object(&yielded).map_err(|_| missing())?;
-            return Ok(SketchRef::Name(yielded));
+            let sketch = self.scope.sketch;
+            let point = reference_derivations(sketch, DerivationKind::Convert, &curve)
+                .find_map(|(id, _)| sketch.image_of(id, token, &curve));
+            let Some(SketchObject::Point(point)) = point else {
+                return Err(missing());
+            };
+            return Ok(SketchRef::Name(sketch.point(point).name.clone()));
         }
         let (edit, derived) = self
             .taken(DerivationKind::Convert, &curve)
@@ -665,29 +666,26 @@ fn yielded_point(derived: &Derived, at: usize) -> usize {
 }
 
 /// The derivations of `kind` as construction geometry that the sketch has from the object named `source` alone, as the
-/// implicit ones are.
+/// implicit ones are. One the user made as geometry of the sketch is none of them: what a relation refers to stays when
+/// that one is removed, so the relation has a derivation of its own, which shares the image with it.
 fn reference_derivations<'s>(
     sketch: &'s Sketch,
     kind: DerivationKind,
     source: &'s Name,
-) -> impl Iterator<Item = &'s Derivation> + 's {
+) -> impl Iterator<Item = (DerivationId, &'s Derivation)> + 's {
     sketch
         .derivations()
-        .map(|(_, d)| d)
-        .filter(move |d| d.kind == kind && d.construction && d.sources.len() == 1 && d.sources[0].name() == source)
+        .filter(move |(_, d)| d.kind == kind && d.construction && d.sources.len() == 1 && d.sources[0].name() == source)
 }
 
-/// The implicit derivation of `kind` the sketch already has from the object named `source` (as construction geometry
-/// of that object alone), with the first object it yields from it, which an operation takes for the object: what
-/// `Convert` projected from it, keyed `Projected`, or the plane `Plane` took from it, keyed `Plane`.
+/// What an operation takes for the object named `source` outside the sketch, if the sketch has it by an implicit
+/// derivation of `kind` already (as construction geometry of that object alone): the name of the first object that
+/// derivation yields from it, what `Convert` projected from it in the role `Projected`, or the plane `Plane` took from
+/// it in the role `Plane`.
 ///
 /// # Preconditions
 /// `kind` is `Convert` or `Plane`, the kinds of reference geometry.
-fn reference_derivation<'s>(
-    sketch: &'s Sketch,
-    kind: DerivationKind,
-    source: &'s Name,
-) -> Option<(Name, &'s Derivation)> {
+fn reference_image(sketch: &Sketch, kind: DerivationKind, source: &Name) -> Option<Name> {
     let role = match kind {
         DerivationKind::Convert => Token::Projected,
         DerivationKind::Plane => Token::Plane,
@@ -698,9 +696,12 @@ fn reference_derivation<'s>(
             panic!("reference geometry is a projection or a plane, not {kind:?}")
         }
     };
-    reference_derivations(sketch, kind, source)
-        .map(|d| (d.yielded_name(&DerivedKey::new(role, vec![source.clone()])), d))
-        .find(|(yielded, _)| sketch.object(yielded).is_ok())
+    let image = reference_derivations(sketch, kind, source).find_map(|(id, _)| sketch.image_of(id, role, source))?;
+    match image {
+        SketchObject::Point(p) => Some(sketch.point(p).name.clone()),
+        SketchObject::Entity(e) => Some(sketch.entity(e).name.clone()),
+        SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
+    }
 }
 
 /// The edit that adds a derivation of `kind` from the objects named `sources` of the input, with what it yields in the
@@ -1732,7 +1733,9 @@ pub fn sketch_view(
             name: names.id(&p.name),
             position: p.position.into(),
             defined: analysis.is_determined(&p.name),
-            derivation: p.derivation.map(|d| names.id(&sketch.derivation(d).name)),
+            derivation: sketch
+                .derivation_of(SketchObject::Point(id))
+                .map(|d| names.id(&sketch.derivation(d).name)),
             copy: p.copy.map(|c| TurnCopyView {
                 of: names.id(&sketch.point(c.of).name),
                 turn: c.turn,
@@ -1758,7 +1761,9 @@ pub fn sketch_view(
                     writer.push_f32(&flat(polyline, None))
                 })
                 .collect(),
-            derivation: e.derivation.map(|d| names.id(&sketch.derivation(d).name)),
+            derivation: sketch
+                .derivation_of(SketchObject::Entity(id))
+                .map(|d| names.id(&sketch.derivation(d).name)),
             copy: e.copy.map(|c| TurnCopyView {
                 of: names.id(&sketch.entity(c.of).name),
                 turn: c.turn,
