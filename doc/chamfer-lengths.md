@@ -53,7 +53,7 @@ The equal chamfer keeps its offsets because they are its definition, and with th
 | A Face bends back before the length is reached, or the two Faces cross before it | Refused, `Blend.TooBig`: no point lies so far, or the contact points pass each other. |
 | The Edge bends more tightly than a contact point is far, on its inner side | Refused, `Blend.TooBig`: the band folds over itself. |
 | The Faces become tangent at an end of the Edge | Refused, `Blend.CannotRunOut`: the chamfer keeps its lengths there and has no depth. |
-| A chosen Edge goes on tangentially in an Edge that cannot carry the chamfer, e.g. since the Faces turn there by less than the angle | The chain ends at the joint, as for every blend, and what is found there caps it; refused with the reason of that Edge where nothing caps it. |
+| A chosen Edge goes on tangentially in an Edge that cannot carry the chamfer, e.g. since the Faces turn there by less than the angle or become tangent at its far end | The chain ends at the joint, as for every blend: a Face there caps it, or a flat end Face in the plane across the Edge closes it. Where neither can, it is refused with the reason of that Edge. |
 | A contact point goes on over a Face that rises beyond the rim, e.g. an older inner round, and the chord leaves the Body | Refused, `Blend.WrongMaterial`: under a part of the chord there is nothing to take away. |
 
 A limit is a proof about the size: a chamfer a little smaller is built, unless something else stops it.
@@ -93,3 +93,8 @@ The band ends where the boundary of each Face passes its contact curve, also bey
 ### Built again
 
 A chamfer measured from its Edge is recorded with its lengths, or its length and its angle, and on which Face each of them lies. When a local operation changes the Faces beside it, it is taken out and built again with the same measures on the new Edge, whatever the angle is then ([local-face-operations.md](local-face-operations.md)). Mirroring swaps the sides, scaling scales the lengths and leaves the angle.
+
+## Open
+
+1. **The reason at a chain that ends at an Edge whose Faces turn by less than the angle.** Beyond the joint the Faces go on towards the place where they turn by just the angle, and there the length beside the angle grows without bound: the band folds or ends before a cap is found, and the chamfer says `Blend.TooBig` although no smaller length builds, where it should give the reason of the Edge beyond. The search for the first contact point there also takes many steps, up to seconds at a hundredth of the size.
+2. **A crease that begins at a joint of the chain,** as between two walls of a loft from a circle to a square: at the joint the walls are tangent, above it they turn against each other. Both bands have the same cross section at the joint, and their contact curves on the common Face lie on each other instead of crossing there, so that no mitre is found: `Blend.IntersectionFailed`. An equal chamfer has no such case, since its ball touches the two walls in two points.
