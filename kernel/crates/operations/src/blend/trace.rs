@@ -66,7 +66,7 @@ use std::ops::Bound;
 use std::sync::Arc;
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Convexity, Crossing, FaceExtent, LaneSpan, Transition, settle_uncertain};
+use pm_face_algorithms::{Containment, Convexity, Crossing, LaneSpan, Transition, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BLEND_MARCH_HALVINGS, BlendRidge, BranchEnds, Contact, CurveOverlap, CurvePoint, Hints, IntersectionBranch,
@@ -7539,8 +7539,8 @@ struct WholeOverflow {
 }
 
 /// Find the contacts wholly beyond a support on both sides before changing either. Register the walls: a Face beyond a
-/// smooth rim that no ball of the size touches, by the offset geometry, and one on which the chord of a chamfer does not
-/// stand ([`stands_beyond`]). Each of the remaining contacts can start a roll at its station.
+/// smooth rim that no ball of the size touches, by the offset geometry, and one through which the chord of a chamfer
+/// passes ([`stands_beyond`]). Each of the remaining contacts can start a roll at its station.
 ///
 /// # Errors
 /// Returns the intersection failure of a strip or contact, or [`BlendError::Overflow`] when trimming is forbidden.
@@ -7637,9 +7637,11 @@ fn whole_overflows(
         if beyond.is_none() && !chain.section.is_ball_arc() {
             continue;
         }
-        // A chord that does not stand on the face beyond stays on the continuation of its support, and that face trims
-        // it.
-        let runs_past = beyond.is_some_and(|face| !stands_beyond(world, options, chain, piece.edge, (support, face)));
+        // A chord that passes through the face beyond stays on the continuation of its support, and that face trims it.
+        let runs_past = beyond.is_some_and(|face| {
+            let at = (piece.contact_point(side, u), piece.contact_tolerance(side));
+            !stands_beyond(world, (options, chain), (piece.edge, u), (support, face), at)
+        });
         // A contact curve that crosses the boundary of its support anywhere in the range, on the edge or in the
         // extension beyond the end of the chain, stood on it there, and over a smooth edge the support changes at that
         // crossing ([`change_supports`]); only a ball that never stood on it stands beyond from the start.
@@ -7902,7 +7904,7 @@ fn cliff_from_start(
                     break;
                 };
                 if !goes_over_smooth_edge(world, options, piece.convex, (over, over.is_smooth()), on, along)
-                    || !stands_beyond(world, options, chain, piece.edge, (on, next))
+                    || !stands_beyond(world, (options, chain), (piece.edge, u), (on, next), aim)
                 {
                     break;
                 }
@@ -8624,30 +8626,49 @@ fn goes_over_smooth_edge(
     smooth && (!options.overflow.keep || rolls_onto_opposite_round(world, options, convex, edge, support, along))
 }
 
-/// Whether the section of `edge` stands on the face `beyond` a smooth edge of the face `from` where its contact lies
-/// there. The ball of a section stands on any face ([`BlendSection::has_contacts_of_a_ball`]). The chord of a chamfer
-/// with two sizes belongs to the two sides of its chain: it goes on from a support of the chain to the next one on the
-/// same side ([`Chain::on_one_side`]), on which the blend of the edge beyond the joint stands with the same section,
-/// and to a face that continues the surface of `from`. On any other face a new one stands nowhere and keeps its chord,
-/// one that is built again ([`BlendOptions::rebuilds`]) keeps its sizes on whatever face its contact has moved to.
-/// Where the comparison of the surfaces fails, it does not stand there.
+/// Whether the section of `edge` at u stands on the face `beyond` a smooth edge of the face `from` where its contact
+/// lies there, `contact` its contact point on the continuation of `from` with the tolerance of that point. The ball of a
+/// section stands on any face ([`BlendSection::has_contacts_of_a_ball`]). The chord of a chamfer with two sizes belongs
+/// to the two sides of its chain: it goes on from a support of the chain to the next one on the same side
+/// ([`Chain::on_one_side`]), on which the blend of the edge beyond the joint stands with the same section. Any other
+/// face trims the chord where the chord passes through it ([`passes_through`]); where the chord ends before it reaches
+/// that face, nothing trims it, and it stands there with its sizes. One that is built again
+/// ([`BlendOptions::rebuilds`]) keeps its sizes on whatever face its contact has moved to.
 ///
 /// # Cost
-/// O(1) for the contacts of a ball and for a blend built again; otherwise O(edges) of the chain, the extents of both
-/// faces and one comparison of their surfaces.
+/// O(1) for the contacts of a ball and for a blend built again; otherwise O(edges) of the chain and a projection onto
+/// the surface beyond.
 fn stands_beyond(
     world: &World,
-    options: &BlendOptions,
-    chain: &Chain,
-    edge: EdgeId,
+    (options, chain): (&BlendOptions, &Chain),
+    (edge, u): (EdgeId, f64),
     (from, beyond): (FaceId, FaceId),
+    contact: (Vec3, f64),
 ) -> bool {
-    options.rebuilds || chain.sections[&edge].has_contacts_of_a_ball() || chain.on_one_side(world, [from, beyond]) || {
-        let [a, b] = [from, beyond].map(|f| world.face(f));
-        matches!(
-            a.shares_surface_with(b, [&FaceExtent::new(a), &FaceExtent::new(b)]),
-            Ok(true)
-        )
+    options.rebuilds
+        || chain.sections[&edge].has_contacts_of_a_ball()
+        || chain.on_one_side(world, [from, beyond])
+        || !passes_through(world, chain.convex, beyond, contact, world.edge(edge).curve().eval(u))
+}
+
+/// Whether the chord of a blend of the convexity `convex` passes through the face `beyond` before it ends at `point`, its
+/// contact point on the continuation of the face it comes from, known to `tol`: `point` lies behind the surface of
+/// `beyond` as seen from the centre. The chord of a convex edge runs in the material: it ends in the air behind a face
+/// that falls away beyond the rim (an older outer round), and still in the material under one that rises there (an inner
+/// round). For the chord of a concave edge, which runs in the air, it is the other way round. A point on the surface, as
+/// on a face that continues the one before it, is not behind it. `origin` is the point of the edge whose section it is.
+///
+/// # Cost
+/// A projection onto the surface of the face, grown by the distance of the point from the edge: the rim between the
+/// two faces lies no farther from it.
+fn passes_through(world: &World, convex: bool, beyond: FaceId, (point, tol): (Vec3, f64), origin: Vec3) -> bool {
+    let face = world.face(beyond);
+    let surface = face.surface();
+    let (uv, _) = surface.project(point, surface.grown_range(face.uv_box(), point.dist(origin)));
+    let towards_the_centre = surface.normal(uv.x, uv.y) * centre_side(face.facing(), convex).sign();
+    match classify((point - surface.eval(uv.x, uv.y)).dot(towards_the_centre), tol) {
+        Comparison::Less => true,
+        Comparison::Within | Comparison::Greater => false,
     }
 }
 

@@ -81,10 +81,10 @@ Where the contact point lies beyond the rim along the whole Edge, there is no su
 | The Face beyond | What happens |
 |---|---|
 | is the next support of the chain on the same side | The contact point lies on it: the band of the next Edge stands there with the same lengths, and the two bands meet at the joint. |
-| continues the surface of the Face | It lies on it. |
-| is any other Face | The chamfer keeps the chord it has on the two Faces of its Edge, and the Face beyond trims it. |
+| is any other Face, and the chord on the two Faces of the Edge passes through it before it ends (an older outer round beside an outer Edge) | The chamfer keeps that chord, and the Face beyond trims it. |
+| is any other Face, and that chord ends before it reaches it, or on it (an older inner round beside an outer Edge, or a Face that continues the surface) | The contact point lies on it, at its length from the Edge. |
 
-The last row is what the two lengths mean to whoever sets them: they are set on the two Faces of the Edge. Going on over any smooth skin would hold the distances from the Edge as well, but it can take away more than was asked: on a plate 0.5 thick with a small round at its lower rim, a chamfer of 1.0 down and 0.4 across would find its lower contact point on the underside, 0.87 inside the side, and cut the whole side off along a chord that leans the other way.
+The second row is what the two lengths mean to whoever sets them: they are set on the two Faces of the Edge. Going on over any smooth skin would hold the distances from the Edge as well, but it can take away more than was asked: on a plate 0.5 thick with a small round at its lower rim, a chamfer of 1.0 down and 0.4 across would find its lower contact point on the underside, 0.87 inside the side, and cut the whole side off along a chord that leans the other way. In the third row there is no such choice: the chord on the two Faces of the Edge ends inside the Body under the round, and nothing could trim it. The rule holds at an inner Edge as well, with the material and the air exchanged.
 
 A chamfer that is built again after a change of the Body keeps its lengths on whatever Face its contact has moved to ([local-face-operations.md](local-face-operations.md)).
 

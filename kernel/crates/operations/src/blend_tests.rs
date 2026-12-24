@@ -8054,6 +8054,101 @@ fn a_chamfer_without_a_ball_for_the_round_below_a_side_keeps_its_chord_and_runs_
     }
 }
 
+#[test]
+fn a_chamfer_of_two_lengths_wider_than_a_side_that_rises_in_an_inner_round_stands_on_the_round() {
+    // Seen along z, the side y = 0 is 0.5 wide and rises beyond that in a round of 1.5 about (0.5, 1.5); the other side
+    // is x = 0. On the plane of the first side the chord would end under the round, inside the material: it stands on the
+    // round, as far from the edge as its length says. The chamfer takes the quadrilateral of the edge, both contacts and
+    // the end of the side, without the segment between the round and the chord of its part. The same outline cut out of a
+    // block has an inner edge there, and its chamfer fills as much.
+    const WIDTH: f64 = 0.5;
+    const ROUND: f64 = 1.5;
+    let centre = Vec3::new(WIDTH, ROUND, 0.0);
+    let outline = || {
+        let corners = vec![
+            Vec3::ZERO,
+            Vec3::new(0.0, -10.0, 0.0),
+            Vec3::new(10.0, -10.0, 0.0),
+            Vec3::new(10.0, 5.0, 0.0),
+            Vec3::new(WIDTH + ROUND, 5.0, 0.0),
+            Vec3::new(WIDTH + ROUND, ROUND, 0.0),
+            Vec3::new(WIDTH, 0.0, 0.0),
+        ];
+        let mut segments: Vec<ProfileSegment> = (0..corners.len())
+            .map(|i| segment(corners[i], corners[(i + 1) % corners.len()], i as u32 + 1))
+            .collect();
+        segments[5] = ProfileSegment {
+            curve: Curve::Circle(Circle::new(
+                Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel"),
+                ROUND,
+            )),
+            t0: -PI / 2.0,
+            t1: 0.0,
+            direction: Direction::Against,
+            name: Name::numbered(None, Token::Circle, 6),
+        };
+        [ProfileLoop { segments, corners }]
+    };
+    let taken = |along: f64, down: f64| {
+        // The contact p on the round: |p| = along and |p − centre| = ROUND.
+        let from_edge = centre.dot(centre);
+        let share = (along * along + from_edge - ROUND * ROUND) / 2.0;
+        let across = sqrt(along * along * from_edge - share * share);
+        let (x, y) = (
+            (centre.x * share + centre.y * across) / from_edge,
+            (centre.y * share - centre.x * across) / from_edge,
+        );
+        let chord = sqrt((x - WIDTH) * (x - WIDTH) + y * y);
+        let turned = 2.0 * asin(chord / (2.0 * ROUND));
+        (x * down - WIDTH * y) / 2.0 - ROUND * ROUND * (turned - sin(turned)) / 2.0
+    };
+    let height = 10.0;
+    for inner in [false, true] {
+        for (a, b) in [(1.0, 1.0), (1.2, 0.7), (0.7, 1.2)] {
+            // Which of the two lengths lies on the round is decided by the direction of the edge.
+            let mut got = Vec::new();
+            for lengths in [[a, b], [b, a]] {
+                let mut world = World::new();
+                let body = if inner {
+                    let body = block(
+                        &mut world,
+                        2,
+                        Vec3::new(-5.0, -15.0, 0.0),
+                        Vec3::new(15.0, 10.0, height),
+                    );
+                    let tool = extruded(&mut world, 1, -1.0, &outline(), height + 2.0);
+                    world.boolean(body, &[tool], BoolOp::Subtract).expect("the pocket");
+                    body
+                } else {
+                    extruded(&mut world, 1, 0.0, &outline(), height)
+                };
+                name_all(&mut world);
+                let volume_of = |world: &World| {
+                    let properties = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
+                    properties.volume
+                };
+                let before = volume_of(&world);
+                let edge = edge_between(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, height));
+                let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths)));
+                blend_sections(&mut world, body, &[(vec![edge], section)], BlendOptions::default())
+                    .unwrap_or_else(|failure| panic!("{lengths:?}, inner {inner}: {failure:?}"));
+                let after = volume_of(&world);
+                assert_valid_with_volume(&mut world, body, after);
+                got.push(if inner { after - before } else { before - after });
+            }
+            let mut expected = [height * taken(a, b), height * taken(b, a)];
+            got.sort_by(f64::total_cmp);
+            expected.sort_by(f64::total_cmp);
+            for (got, expected) in got.iter().zip(expected) {
+                assert!(
+                    (got - expected).abs() < 1e-6,
+                    "{a} and {b}, inner {inner}: {got} against {expected}"
+                );
+            }
+        }
+    }
+}
+
 /// How far the contact points of the chamfer faces `chamfers` of `body` lie from the curves `rim` with their ranges,
 /// the edges the chamfer replaced: the smallest and the largest distance at the contact points where `of` admits the
 /// normal of the face beside the chamfer. A contact point lies on the edge between a chamfer face and a face that is
