@@ -1441,6 +1441,60 @@ fn reversing_a_shell_flips_facing_loops_and_directions() {
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
 }
 
+/// A reversed edge runs the other way through the same points, and what is made of it stays: its lanes run through
+/// their faces as before, for an edge between two vertices and for a ring.
+#[test]
+fn a_reversed_edge_runs_the_other_way_and_leaves_its_lanes_where_they_are() {
+    let mut world = World::new();
+    cube(&mut world, 1);
+    cylinder(&mut world);
+    let edges: Vec<EdgeId> = world.edges().iter().map(|(id, _)| id).collect();
+    assert!(
+        edges.iter().any(|&id| world.edge(id).is_ring()),
+        "the rim of the cylinder"
+    );
+    for id in edges {
+        // Per lane its loop and the points it runs through in its direction of travel.
+        let travelled = |world: &World| -> Vec<(LoopId, Vec<Vec3>)> {
+            let along = |lane: LaneRef<'_>| {
+                let (from, to) = lane.range();
+                (0..=8)
+                    .map(|k| {
+                        let uv = lane.pcurve().eval(from + (to - from) * f64::from(k) / 8.0);
+                        lane.face().surface().eval(uv.x, uv.y)
+                    })
+                    .collect()
+            };
+            world
+                .edge(id)
+                .lanes()
+                .map(|lane| (lane.r#loop().id(), along(lane)))
+                .collect()
+        };
+        let ends = |world: &World| {
+            let edge = world.edge(id);
+            [edge.start(), edge.end()].map(|v| v.map(|v| v.id()))
+        };
+        let (lanes, [start, end]) = (travelled(&world), ends(&world));
+        let (before, range) = (
+            world.edge(id).curve().clone(),
+            (world.edge(id).t0(), world.edge(id).t1()),
+        );
+        world.reverse_edge(id);
+        let edge = world.edge(id);
+        assert_eq!((edge.t0(), edge.t1()), (-range.1, -range.0));
+        for t in [range.0, (range.0 + range.1) / 2.0, range.1] {
+            assert!(edge.curve().eval(-t).dist(before.eval(t)) < 1e-12, "{id:?} at {t}");
+        }
+        assert_eq!(ends(&world), [end, start]);
+        for ((r#loop, points), (was_in, were)) in travelled(&world).iter().zip(&lanes) {
+            assert_eq!(r#loop, was_in);
+            assert!(points.iter().zip(were).all(|(p, q)| p.dist(*q) < 1e-12), "{id:?}");
+        }
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    }
+}
+
 #[test]
 fn shells_move_between_bodies_and_the_outer_one_is_chosen() {
     let mut world = World::new();

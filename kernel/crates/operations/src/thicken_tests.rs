@@ -1,6 +1,7 @@
 //! Tests of thickening a sheet: a flat face to either side and to both, walls at a right angle, whose sides merge
 //! where they lie in one plane, a tube, a disc and a patch of a sphere, whose sides are planes, a cylinder and cones,
-//! a drop whose rim has no side while it starts and ends at its corner, and the failure of a skin.
+//! arcs whose sides lean at the end of a fold, a drop whose rim has no side while it starts and ends at its corner, and
+//! the failure of a skin.
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -492,31 +493,62 @@ fn face_with_an_arc(world: &mut World, frame: Frame, n: u32) -> BodyId {
         .expect("a closed profile")
 }
 
-#[test]
-fn sides_whose_images_end_off_the_normal_lean_and_close_with_the_straight_edge() {
-    // Two flat faces at a right angle along the y axis, mirror images of each other, each with an arc that ends at
-    // the origin, the end of the fold. Their skin has one vertex there, by the symmetry, which does not lie on the
-    // normal of either face at the origin: the line from the origin to it leans along the fold. The side of each arc
-    // is the ruled surface between the arc and its image by equal shares of their ranges, which ends with that line;
-    // away from the fold its rulings stand upright on the face. The solid is valid and closes there.
-    let mut world = World::new();
+/// Two flat faces at a right angle along the y axis as one sheet, mirror images of each other ([`face_with_an_arc`]):
+/// each has an arc of radius 20 that ends at the origin, the end of the fold, at a right angle to the fold. Convex on
+/// the side they face.
+fn folded_with_arcs(world: &mut World) -> BodyId {
     let flat = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let upright = Frame::new(Vec3::ZERO, -Vec3::X, Vec3::Z).expect("not parallel");
-    let first = face_with_an_arc(&mut world, flat, 1);
-    let second = face_with_an_arc(&mut world, upright, 2);
+    let first = face_with_an_arc(world, flat, 1);
+    let second = face_with_an_arc(world, upright, 2);
     let folded = world
         .knit(&[first, second], false, None)
         .expect("the faces share the fold")
         .body;
-    assert_eq!(counts(&world, folded), (2, 7, 6));
+    assert_eq!(counts(world, folded), (2, 7, 6));
+    folded
+}
+
+#[test]
+fn sides_whose_images_end_off_the_normal_lean_and_close_with_the_straight_edge() {
+    // The skin of the two faces has one vertex at the end of the fold, by the symmetry, which does not lie on the
+    // normal of either face at the origin: the line from the origin to it leans along the fold. The side of each arc
+    // is the ruled surface between the arc and its image by equal shares of their ranges, which ends with that line;
+    // away from the fold its rulings stand upright on the face. By 0.5 the image of an arc is longer by 0.5, and the
+    // line lies the sagitta 0.5² / (8 · 20) = 0.0016 beside the cylinder on which the rulings along the normal stand.
+    // The solid is valid and closes there.
+    let mut world = World::new();
+    let folded = folded_with_arcs(&mut world);
     let area = world.body(folded).area(1e-9).expect("converges");
-    let solid = thickened(&mut world, folded, 3.0, 0.0);
+    let solid = thickened(&mut world, folded, 0.5, 0.0);
     // The fold is convex on this side: the area times the thickness and the square of the thickness along the fold of
     // length 10, where the skins run on to meet, and a little more where the sides lean towards the origin, less
     // than the cube of the thickness.
     let v = volume(&world, solid);
-    let plain = area * 3.0 + 10.0 * 3.0 * 3.0;
-    assert!(v > plain && v < plain + 3.0 * 3.0 * 3.0, "{v} against {plain}");
+    let plain = area * 0.5 + 10.0 * 0.5 * 0.5;
+    assert!(v > plain && v < plain + 0.5 * 0.5 * 0.5, "{v} against {plain}");
+}
+
+#[test]
+fn a_curved_side_that_would_lean_far_off_the_normal_is_refused() {
+    // By 3 the line that would close the side of each arc lies the sagitta 3² / (8 · 20) = 0.056 beside the cylinder on
+    // which the rulings along the normal stand, on the side where the images run on as on the one where they end before
+    // the arcs do. The world stays as it was.
+    let mut world = World::new();
+    let folded = folded_with_arcs(&mut world);
+    let before = counts(&world, folded);
+    for (front, behind) in [(3.0, 0.0), (0.0, 3.0)] {
+        let failed = world
+            .thicken(folded, front, behind, cell)
+            .expect_err("a side that leans");
+        let ThickenError::Skin(SkinError::SideLeans(edge)) = failed else {
+            panic!("{failed:?} by {front} and {behind}");
+        };
+        let edge = world.edge(edge);
+        assert!(matches!(edge.curve(), Curve::Circle(_)) && edge.lanes().count() == 1);
+    }
+    assert_eq!(counts(&world, folded), before);
+    assert_eq!(world.bodies().iter().count(), 1);
 }
 
 /// A flat face on a plane with the frame `frame`, facing along its normal, with the corners `corners` in its

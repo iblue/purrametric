@@ -103,19 +103,24 @@ struct Layer<'p> {
 }
 
 impl Layer<'_> {
-    /// The image of `edge`: its curve, the range of the image on it, and whether the curve runs against the old one.
+    /// The image of the boundary edge `edge`: its curve, which keeps the parameter of the edge, and the range of the
+    /// image on it.
     ///
     /// # Errors
     /// [`SkinError::Collapses`] where the skin draws the edge into a point and keeps no image of it.
-    fn edge(&self, edge: EdgeRef<'_>) -> Result<(Curve, (f64, f64), bool), ThickenError> {
+    fn edge(&self, edge: EdgeRef<'_>) -> Result<(Curve, (f64, f64)), ThickenError> {
         match self.plan {
             Some(plan) => {
                 let (curve, range, reversed) = plan
                     .edge(edge.id())
                     .ok_or(ThickenError::Skin(SkinError::Collapses(edge.id())))?;
-                Ok((curve.clone(), range, reversed))
+                assert!(
+                    !reversed,
+                    "an edge with one face goes along the normals of the face, and its image keeps its parameter"
+                );
+                Ok((curve.clone(), range))
             }
-            None => Ok((edge.curve().clone(), (edge.t0(), edge.t1()), false)),
+            None => Ok((edge.curve().clone(), (edge.t0(), edge.t1()))),
         }
     }
 
@@ -235,18 +240,20 @@ impl SidePlan {
 /// front and behind.
 type Line = (VertexId, [usize; 2]);
 
-/// The side face at the boundary edge of `lane` between the two layers ([`SidePlan`]): the ruled side
-/// ([`ruled_side`]) between the two images of the edge, closed by the lines between the images of its vertices. Where
-/// a vertex splits in a skin, the line runs to the point at which the image of this edge ends.
+/// The side face at the boundary edge of `lane` between the two layers ([`SidePlan`]): the ruled side ([`ruled_side`])
+/// between `images` of the edge, the one in front and the one behind, closed by the lines between the images of its
+/// vertices (`points`, in front and behind). Where a vertex splits in a skin, the line runs to the point at which the
+/// image of this edge ends.
 ///
 /// # Errors
 /// [`ThickenError::SidesDoNotClose`] where a line between the images of a vertex lies off the side by more than the
-/// tolerance; [`ThickenError::SideFails`] where the side faces no side of the sheet, or the edge starts and ends at one
+/// tolerance; [`SkinError::SideLeans`] where the side leans out of the normals of the sheet;
+/// [`ThickenError::SideFails`] where the side faces no side of the sheet, or the edge starts and ends at one
 /// vertex that marks a place of it: another edge of the boundary passes it as well, or the edge does not run on across
 /// it ([`EdgeRef::repeats_over_range`]).
 fn side_plan(
     lane: LaneRef<'_>,
-    images: [(Curve, (f64, f64), bool); 2],
+    images: [SideImage<'_>; 2],
     points: impl Fn(VertexId) -> [(usize, Vec3); 2],
 ) -> Result<SidePlan, ThickenError> {
     let edge = lane.edge();
@@ -286,11 +293,7 @@ fn side_plan(
     // where they are images of it.
     let range = (edge.t0(), edge.t1());
     // From the image behind to the one in front.
-    let on_images = [1, 0].map(|k| SideImage {
-        curve: &images[k].0,
-        range: images[k].1,
-        reversed: images[k].2,
-    });
+    let on_images = [images[1], images[0]];
     // Each from the image behind, the first, to the one in front.
     let closing: Vec<SideClosing<'_>> = lines
         .iter()
@@ -316,6 +319,7 @@ fn side_plan(
         }
     };
     let side = ruled_side(lane, range, &on_images, &closing, tol, facing).map_err(|miss| match miss {
+        SideMiss::Leans => ThickenError::Skin(SkinError::SideLeans(edge.id())),
         SideMiss::Facing => fails,
         SideMiss::Closing(k) => ThickenError::SidesDoNotClose(lines[k].0.0),
     })?;
@@ -323,7 +327,7 @@ fn side_plan(
     Ok(SidePlan {
         edge: edge.id(),
         direction: lane.direction(),
-        reversed: [images[0].2, images[1].2],
+        reversed: images.map(|image| image.is_reversed()),
         surface: side.surface,
         facing: side.facing,
         images: [in_front, at_back],
@@ -544,6 +548,9 @@ fn between(
             if edge.lanes().count() == 1 && !boundary.contains(&edge.id()) {
                 boundary.push(edge.id());
                 let images = [layers[0].edge(edge)?, layers[1].edge(edge)?];
+                let images = images
+                    .each_ref()
+                    .map(|(curve, range)| SideImage::keeping(curve, *range));
                 sides.push(side_plan(lane, images, |v| {
                     layers.each_ref().map(|l| l.end(world, v, edge))
                 })?);
