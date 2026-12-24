@@ -569,8 +569,8 @@ pub const LINKS: &[Link] = &[
             t.bench.update().expect("a free line");
             // The dimension the UI offers for the two lines, in the sector it is offered in.
             let (sketch, source, drawn) = (t.sketch.clone(), t.source.clone(), made[2][0].clone());
-            let picks = [t.bench.id(&source), t.bench.id(&drawn)];
-            let offered = t.bench.candidates(&sketch, &picks);
+            let picks = [(t.bench.id(&source), 0), (t.bench.id(&drawn), 0)];
+            let offered = t.bench.candidates(&sketch, &picks).expect("both lie in the sketch");
             let angle = offered.into_iter().find_map(|c| match c {
                 C::Angle {
                     line_a,

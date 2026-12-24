@@ -281,7 +281,7 @@ pub fn drafted(bench: &mut Bench, extrude: &Name, draft: Option<Draft>) {
 
 /// The three walls at the round corner of the block, joined smoothly: the sketch has its origin on the first, the one on
 /// the right.
-fn three_walls() -> Scene {
+pub fn three_walls() -> Scene {
     /// Where the walls begin and end along the outline, from the origin.
     fn joints(n: &[f64]) -> [f64; 4] {
         let first = n[1] - n[3] - ALONG;

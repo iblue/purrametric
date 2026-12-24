@@ -2,11 +2,14 @@
 //! selection allows is placed as the app places it, on the references the kernel named. The point then lies where it
 //! was offered, and a dimension of the value it measures moves nothing.
 
+use pm_features::FeatureError;
 use pm_naming::Name;
 use pm_numerics::{Vec2, Vec3};
 use pm_protocol::NameId;
-use pm_protocol::sketch::{ConstraintSpec as C, CurvePoint, SketchOp, SketchRef as R, SnapAxisView, SnapKindView};
-use pm_sketch::{Sketch, SketchContent, SketchSpace};
+use pm_protocol::sketch::{
+    ConstraintSpec as C, CurvePoint, SketchOp, SketchRef as R, SnapAxisView, SnapKindView, TurnedRef,
+};
+use pm_sketch::{Sketch, SketchContent, SketchError, SketchSpace};
 
 use crate::bench::{Bench, circle, con, created, geometry, line, position, pt};
 
@@ -41,13 +44,21 @@ pub fn drawn(bench: &mut Bench, sketch: &Name) -> Drawn {
     }
 }
 
-/// The operations by which the app places an offered point, and the operation that makes it or the reference it is.
-fn placed(kind: &SnapKindView, at: Vec2, start: R) -> Vec<SketchOp> {
-    let name = |&name: &NameId| R::Name { name };
-    let center = |&curve: &NameId| R::PointOf {
-        curve,
-        role: CurvePoint::Center,
-    };
+/// The reference to an object as it lies on a turn: itself on the main one, else its copy there.
+fn on_turn(of: TurnedRef, turn: i32) -> R {
+    match (of, turn) {
+        (TurnedRef::Name { name }, 0) => R::Name { name },
+        (TurnedRef::PointOf { curve, role }, 0) => R::PointOf { curve, role },
+        _ => R::OnTurn { of, turn },
+    }
+}
+
+/// The operations by which the app places a point offered on the turn `turn`, and the operation that makes it or the
+/// reference it is.
+fn placed(kind: &SnapKindView, turn: i32, at: Vec2, start: R) -> Vec<SketchOp> {
+    let name = |&name: &NameId| on_turn(TurnedRef::Name { name }, turn);
+    let point_of = |&curve: &NameId, role: CurvePoint| on_turn(TurnedRef::PointOf { curve, role }, turn);
+    let center = |curve: &NameId| point_of(curve, CurvePoint::Center);
     let on = |curve: R| {
         con(C::PointOnCurve {
             point: created(0),
@@ -57,10 +68,7 @@ fn placed(kind: &SnapKindView, at: Vec2, start: R) -> Vec<SketchOp> {
     match kind {
         SnapKindView::Center { curve } => vec![pt(at + Vec2::new(3.0, 2.0)), line(center(curve), created(0))],
         SnapKindView::ArcMiddle { curve } => {
-            let middle = R::PointOf {
-                curve: *curve,
-                role: CurvePoint::Mid,
-            };
+            let middle = point_of(curve, CurvePoint::Mid);
             vec![pt(at + Vec2::new(3.0, 2.0)), line(middle, created(0))]
         }
         SnapKindView::Midpoint { curve } => {
@@ -73,7 +81,15 @@ fn placed(kind: &SnapKindView, at: Vec2, start: R) -> Vec<SketchOp> {
                 }),
             ]
         }
-        SnapKindView::Intersection { curve_a, curve_b, .. } => vec![pt(at), on(name(curve_a)), on(name(curve_b))],
+        // The turn of the second curve is counted from that of the first.
+        SnapKindView::Intersection {
+            curve_a,
+            curve_b,
+            turn: further,
+        } => {
+            let second = on_turn(TurnedRef::Name { name: *curve_b }, turn + further);
+            vec![pt(at), on(name(curve_a)), on(second)]
+        }
         SnapKindView::Quadrant { curve, axis } => {
             let (a, b) = (created(0), center(curve));
             let aligned = match axis {
@@ -104,6 +120,18 @@ fn placed(kind: &SnapKindView, at: Vec2, start: R) -> Vec<SketchOp> {
     }
 }
 
+/// Whether the part opens from its file with the same sketch.
+fn survives_the_file(bench: &Bench, sketch: &Name) -> Result<(), String> {
+    let mut again = bench.reopened();
+    again
+        .update()
+        .map_err(|e| format!("opened again it does not regenerate: {:?}", e.error))?;
+    match moved(&bench.solved(sketch).content(), again.solved(sketch)) {
+        by if by < STAYS => Ok(()),
+        by => Err(format!("opened again something lies {by} elsewhere")),
+    }
+}
+
 /// Places every point offered in a sketch, each in a copy of the part; how many there were, and what went wrong.
 pub fn snaps(bench: &mut Bench, sketch: &Name, drawn: &Drawn) -> (usize, Vec<String>) {
     let anchor = position(bench.solved(sketch), &drawn.start);
@@ -113,9 +141,15 @@ pub fn snaps(bench: &mut Bench, sketch: &Name, drawn: &Drawn) -> (usize, Vec<Str
         let (at, start) = (Vec3::from(point.position), bench.n(&drawn.start));
         let mut bench = bench.clone();
         let is_named = matches!(point.kind, SnapKindView::Center { .. } | SnapKindView::ArcMiddle { .. });
-        let found = match bench.edit(sketch, &placed(&point.kind, at.xy(), start)) {
+        let found = match bench.edit(sketch, &placed(&point.kind, point.turn, at.xy(), start)) {
             Err(refusal) => Err(format!("refused: {refusal:?}")),
             Ok(made) => match bench.update() {
+                // A line to another turn may run around more than once.
+                Err(e)
+                    if point.turn != 0 && matches!(e.error, FeatureError::Sketch(SketchError::OverlapsItself(_))) =>
+                {
+                    Ok(())
+                }
                 Err(e) => Err(format!("does not regenerate: {:?}", e.error)),
                 Ok(()) => {
                     let solved = bench.solved(sketch);
@@ -124,7 +158,7 @@ pub fn snaps(bench: &mut Bench, sketch: &Name, drawn: &Drawn) -> (usize, Vec<Str
                         false => position(solved, &made[0][0]),
                     };
                     match there.dist(at) < STAYS {
-                        true => Ok(()),
+                        true => survives_the_file(&bench, sketch),
                         false => Err(format!("offered at {at:?}, but lies at {there:?}")),
                     }
                 }
@@ -141,8 +175,8 @@ fn moved(before: &SketchContent, after: &Sketch) -> f64 {
     moves.fold(0.0, f64::max)
 }
 
-/// Adds every dimension the selection of an object outside the sketch allows, alone, with what is drawn and with each
-/// of the `others`, each in a copy of the part; how many there were, and what went wrong.
+/// Adds every dimension the selection of an object outside the sketch allows, on every turn, alone, with what is drawn
+/// and with each of the `others`, each in a copy of the part; how many there were, and what went wrong.
 pub fn dimensions(
     bench: &mut Bench,
     sketch: &Name,
@@ -152,11 +186,15 @@ pub fn dimensions(
 ) -> (usize, Vec<String>) {
     let (mut count, mut wrong) = (0, Vec::new());
     let own = [&drawn.line, &drawn.start].into_iter().chain(&drawn.circle);
-    let with = std::iter::once(None).chain(own.chain(others).map(Some));
-    for other in with {
-        let mut picks = vec![bench.id(object)];
-        picks.extend(other.map(|other| bench.id(other)));
-        for constraint in bench.candidates(sketch, &picks) {
+    let with: Vec<Option<&Name>> = std::iter::once(None).chain(own.chain(others).map(Some)).collect();
+    let turns = bench.turns(sketch);
+    for (turn, other) in turns.flat_map(|turn| with.iter().map(move |&other| (turn, other))) {
+        let mut picks = vec![(bench.id(object), turn)];
+        picks.extend(other.map(|other| (bench.id(other), 0)));
+        let offered = bench
+            .candidates(sketch, &picks)
+            .expect("what is offered lies in the sketch");
+        for constraint in offered {
             count += 1;
             let before = bench.solved(sketch).content();
             let mut bench = bench.clone();
@@ -165,7 +203,7 @@ pub fn dimensions(
                 Ok(_) => match bench.update() {
                     Err(e) => Err(format!("does not regenerate: {:?}", e.error)),
                     Ok(()) => match moved(&before, bench.solved(sketch)) {
-                        by if by < STAYS => Ok(()),
+                        by if by < STAYS => survives_the_file(&bench, sketch),
                         by => Err(format!("moves something by {by}")),
                     },
                 },
@@ -174,7 +212,7 @@ pub fn dimensions(
             wrong.extend(
                 found
                     .err()
-                    .map(|e| format!("{constraint:?} of {} and {of}: {e}", object.to_text())),
+                    .map(|e| format!("{constraint:?} of {} on turn {turn} and {of}: {e}", object.to_text())),
             );
         }
     }

@@ -564,7 +564,7 @@ pub fn round_corner() -> Scene {
 }
 
 /// Where the middle point of the spline of the curved block lies along x.
-const MIDDLE: f64 = 17.0;
+pub const MIDDLE: f64 = 17.0;
 
 /// The axis of the hole of the curved block meets its front here.
 const HOLE: Vec3 = Vec3 {

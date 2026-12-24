@@ -56,6 +56,7 @@ use bench::{Bench, FOUND, has_face_in, pt, said};
 use derived::DERIVED_LINKS;
 use event::{EVENTS, Event};
 use link::{Check, LINKS, Link, Target, View};
+use on_faces::{cone, slotted_column, three_walls};
 use scene::{Model, Place, SPACE, Scene, Source, block, curved_block, cut_column, cylinder, round_corner};
 use shape::{Image, Shape};
 use space::SPACE_LINKS;
@@ -407,8 +408,20 @@ fn every_link_from_a_plane_at_the_block_holds_when_the_block_is_cut_joined_or_dr
 
 #[test]
 fn every_point_and_dimension_that_is_offered_is_accepted() {
+    let scenes = [block(), cylinder(), round_corner(), cut_column(), curved_block()];
+    what_is_offered_is_accepted(&scenes, 1000);
+}
+
+#[test]
+fn every_point_and_dimension_that_is_offered_on_faces_is_accepted() {
+    let scenes = [slotted_column::<0>(), slotted_column::<1>(), cone(), three_walls()];
+    what_is_offered_is_accepted(&scenes, 200);
+}
+
+/// Places what the kernel offers in every sketch of the scenes, on every object of them: more than `least` offers.
+fn what_is_offered_is_accepted(scenes: &[Scene], least: usize) {
     let (mut count, mut wrong) = (0, BTreeMap::<String, Vec<String>>::new());
-    for scene in [block(), cylinder(), round_corner(), cut_column(), curved_block()] {
+    for scene in scenes {
         for place in &scene.places {
             let mut model = (scene.build)(scene.start);
             let ground = (place.lay)(&mut model, scene.start);
@@ -441,6 +454,6 @@ fn every_point_and_dimension_that_is_offered_is_accepted() {
             }
         }
     }
-    assert!(count > 1000, "{count} offers are too few to tell");
+    assert!(count > least, "{count} offers are too few to tell");
     report(count, &wrong);
 }
