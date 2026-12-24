@@ -1,0 +1,14 @@
+description = "Round by 2 mm the longer part of an upper edge of a block of 100 × 40 × 30 mm that a nick of 4 mm width and 2 mm depth interrupts 5 mm from its end. The round is as deep as the nick and ends at its slanted side."
+
+# Checked by hand: the volume, 119992 − (1 − π/4) · 2² · (93 + 2 · (10 − 3π) / (3 · (4 − π))) = 119911.784635 mm³: the corner outside the ball over 93 mm, and over the side of the nick that leans by 45° the distance of its centroid more.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 22
+vertices = 14
+genus = 0
+volume = 119911.78463542437
+area = 16321.692631932277
+centroid = [49.99918920291393, 20.01434840815904, 14.989309296529658]

@@ -1,0 +1,100 @@
+{
+  "test": "fillet/second-rim/round-r0-49-of-a-mouth-of-a-bore-close-below-the-mantle-of-a-shaft",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 6,
+      "vertices": 2,
+      "genus": 1,
+      "volume": 12386.591640796925,
+      "area": 3264.818577708554,
+      "centroid": [
+        20.00000000002496,
+        -0.0011764900450625551,
+        -0.10012259781037026
+      ],
+      "min": [
+        0.0,
+        -10.0,
+        -10.0
+      ],
+      "max": [
+        40.0,
+        10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 2 · Side(Sketch 2 / Circle 1)) ‹Extrude 2: Twin, Rank 2›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 79,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 1,
+        "Classifications": 6,
+        "CurveEvaluations": 3046,
+        "CurveSurfaceIntersections": 14,
+        "FaceIntersections": 1,
+        "IsolationParts": 444,
+        "LeafCopies": 4,
+        "MarchingSteps": 272,
+        "NewtonSolves": 472,
+        "NewtonSteps": 517,
+        "Projections": 125,
+        "RootSteps": 34,
+        "SubdivisionPairs": 91,
+        "SurfaceEvaluations": 7779,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 16,
+        "BlendSections": 1451,
+        "Classifications": 10,
+        "CurveEvaluations": 18034,
+        "CurveSurfaceIntersections": 5,
+        "Fits": 1,
+        "LeafCopies": 16,
+        "MatrixRounds": 1311,
+        "NewtonSolves": 3187,
+        "NewtonSteps": 1683,
+        "Projections": 18,
+        "RootSteps": 4094,
+        "SurfaceEvaluations": 31409
+      }
+    }
+  ]
+}
