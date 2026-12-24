@@ -38,7 +38,8 @@
 //! A start value knows the other curve by its nearest place, on whichever branch that lies. Between start values where
 //! the nearest place may change the branch, as where a spline turns sharply beside itself or beside the other curve,
 //! the stretches of both curves that come near each other are scanned against each other alone ([`gaps`]), so that no
-//! crossing is lost behind a nearer branch.
+//! crossing is lost behind a nearer branch. A crossing that only one of the two scans finds divides the gap of the
+//! other one in which it lies, so that a second one beside it there is found as well.
 //!
 //! A line or a circle and a curve known to lie in a common plane (curves of the parameter plane, see
 //! [`intersect_pcurve`], or the curves of a sketch, see [`intersect_curve_in_plane`]) take, in place of the start
@@ -1996,6 +1997,7 @@ impl Pair<'_> {
         // The scan of the signed distance of a line or a circle has no gaps: it has no foot that could jump.
         if in_plane.is_none() {
             gaps_a.leave_out(&overlaps);
+            self.beside_meetings((onto_a, &gaps_a), (onto_b, &gaps_b), &mut candidates)?;
             self.unseen((&gaps_a, &gaps_b), &mut candidates)?;
         }
         if self.uncovered_endpoints(&candidates, &overlaps) {
@@ -5775,6 +5777,9 @@ mod tests {
         // Every second pair is a conic and its image at a line through it, which meet twice on the line, close to the
         // other two crossings at a sharp tip.
         const PAIRS: usize = 4000;
+        // Twice the area of a triangle, in mm², below which the pair is left out: the equation the crossings are
+        // counted by divides by it.
+        const FLAT: f64 = 0.5;
         let mut random = pm_numerics::SplitMix64::new(3);
         let (mut counted, mut wrong) = ([0; 5], Vec::new());
         for pair in 0..PAIRS {
@@ -5790,13 +5795,8 @@ mod tests {
             if pair % 4 == 3 {
                 (points, others, rho, other_rho) = (others, points, other_rho, rho);
             }
-            // A narrow arc folds back onto itself: between two start values the foot on it jumps from one end to the
-            // other, and two crossings lie between them that no slope and no side shows.
-            let is_narrow = |[start, apex, end]: [Vec2; 3]| {
-                let longer = (apex - start).length().max((apex - end).length());
-                (end - start).length() < 0.5 * longer || (apex - start).cross(end - start).abs() < 5.0
-            };
-            if is_narrow(points) || is_narrow(others) {
+            let is_flat = |[start, apex, end]: [Vec2; 3]| (apex - start).cross(end - start).abs() < FLAT;
+            if is_flat(points) || is_flat(others) {
                 continue;
             }
             let (a, b) = (conic(points, rho), conic(others, other_rho));

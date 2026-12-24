@@ -7,6 +7,11 @@
 //! at neither of them leaves no trace in either scan. So every scan reports its gaps ([`Gap`]) with what it knows of
 //! them, and the pairs of gaps of both curves that neither scan has seen ([`Gaps::sees`]) are scanned against each
 //! other as curves of their own ([`Pair::unseen`]), where only the two branches are left.
+//!
+//! Two passings between two values leave no trace either, as the sides at both values are the same: a curve that
+//! crosses its image three times where it runs nearly at a right angle to the axis has two of them on one side of a
+//! value. The scan of the other curve has its values elsewhere and mostly finds one of the two; with it the sides tell
+//! of the other one ([`Pair::beside_meetings`]).
 
 use std::cmp::Ordering;
 
@@ -17,7 +22,7 @@ use pm_numerics::{
 };
 
 use super::{PROBE_GROWTH, Pair, Reach, Scan, scan};
-use crate::curve_distance::{PreparedCurve, Separation};
+use crate::curve_distance::{PreparedCurve, Separation, separation};
 use crate::{CurveOverlap, IntersectionError, PROJECTION_TARGET};
 
 /// The tangent of the largest angle between the chord of a gap and the tangents at its ends up to which the curve is
@@ -225,6 +230,60 @@ impl Gaps {
     }
 }
 
+/// Adds to `found` the places where the curve `a` passes the other one, `onto`, in a gap of its scan (`gaps`) beside a
+/// meeting that scan has not found: `meetings`, ascending parameters of `a` where the curves meet within the tolerance
+/// `tol`, divide the gaps, and in every part the sides tell of a passing ([`Passings::between`]). A meeting at an end
+/// of a gap is one the scan knows.
+///
+/// # Errors
+/// Those of [`Passings::between`].
+///
+/// # Cost
+/// O(gaps + meetings); per gap with a meeting inside a separation at its ends and one per meeting, and what
+/// [`Passings::between`] costs per part.
+fn beside_meetings(
+    (a, gaps): (&Curve, &Gaps),
+    onto: &PreparedCurve,
+    meetings: &[f64],
+    tol: f64,
+    found: &mut Vec<Seen>,
+) -> Result<(), IntersectionError> {
+    let separation = |t: f64| separation(a, onto, t);
+    let passings = Passings {
+        a,
+        separation: &separation,
+        tol,
+    };
+    let mut rest = meetings;
+    for gap in &gaps.list {
+        let range = Range::new(gap.range.0, gap.range.1);
+        let before = rest
+            .iter()
+            .take_while(|&&t| range.holds(t) == Placement::Before)
+            .count();
+        rest = &rest[before..];
+        let within = rest
+            .iter()
+            .take_while(|&&t| range.holds(t) == Placement::Within)
+            .count();
+        let (inside, beyond) = rest.split_at(within);
+        rest = beyond;
+        let is_new = |t: f64| gap.ends.iter().all(|end| !end.coincides(a.eval(t), tol));
+        let mut parts = inside.iter().copied().filter(|&t| is_new(t)).peekable();
+        if parts.peek().is_none() {
+            continue;
+        }
+        let seen = |t: f64| (t, separation(t));
+        let mut last = seen(gap.range.0);
+        for t in parts.chain([gap.range.1]) {
+            let next = seen(t);
+            passings.between(last, next, found)?;
+            last = next;
+        }
+    }
+    Ok(())
+}
+
 /// The search for the places between two values of a scan where the scanned curve `a` passes the other one from one
 /// side to the other. `separation` is that of `a` at a parameter, `tol` the tolerance within which the curves meet.
 pub(super) struct Passings<'c, S> {
@@ -244,8 +303,9 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     /// # Errors
     /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
     ///
-    /// # Cost No separation where the sides are the same. Otherwise one in the middle, then a root search per passing,
-    /// and one or two separations at an end where the curves meet.
+    /// # Cost
+    /// No separation where the sides are the same. Otherwise one in the middle, then a root search per passing, and one
+    /// or two separations at an end where the curves meet.
     pub(super) fn between(&self, lo: Seen, hi: Seen, found: &mut Vec<Seen>) -> Result<(), IntersectionError> {
         self.divide(lo, hi, 0, found)
     }
@@ -374,6 +434,39 @@ fn carried(offset: Vec3, from: Vec3, to: Vec3) -> Vec3 {
 }
 
 impl Pair<'_> {
+    /// Adds to `candidates` the passings in the gaps of the scan of either curve beside the meetings that only the scan
+    /// of the other one has found (see the module). `of_a` and `of_b` are the curves, prepared, with their gaps.
+    ///
+    /// # Errors
+    /// Those of [`Passings::between`].
+    ///
+    /// # Cost
+    /// O(c log c + n + m) for c candidates and n and m gaps where both scans have found the same meetings; a few
+    /// separations per meeting that one of them lacks.
+    pub(super) fn beside_meetings(
+        &self,
+        (onto_a, of_a): (&PreparedCurve, &Gaps),
+        (onto_b, of_b): (&PreparedCurve, &Gaps),
+        candidates: &mut Vec<(f64, f64)>,
+    ) -> Result<(), IntersectionError> {
+        let ascending = |parameter: &dyn Fn(&(f64, f64)) -> f64, candidates: &[(f64, f64)]| {
+            let meeting = candidates
+                .iter()
+                .filter(|&&(t, s)| self.a.eval(t).coincides(self.b.eval(s), self.tol));
+            let mut parameters: Vec<f64> = meeting.map(parameter).collect();
+            parameters.sort_by_key(|&t| total_order_key(t));
+            parameters
+        };
+        let mut found = Vec::new();
+        let meetings = ascending(&|&(t, _)| t, candidates);
+        beside_meetings((self.a, of_a), onto_b, &meetings, self.tol, &mut found)?;
+        candidates.extend(found.drain(..).map(|(t, there)| (t, there.s)));
+        let meetings = ascending(&|&(_, s)| s, candidates);
+        beside_meetings((self.b, of_b), onto_a, &meetings, self.tol, &mut found)?;
+        candidates.extend(found.drain(..).map(|(s, there)| (there.s, s)));
+        Ok(())
+    }
+
     /// Adds to `candidates` what the scans of both curves missed between their values: every gap of a (`of_a`) and gap
     /// of b (`of_b`) that come within the tolerance of each other and that neither scan has seen pass ([`Gaps::sees`])
     /// are scanned against each other as curves of their own, in both directions, and what those scans leave open in
@@ -383,8 +476,9 @@ impl Pair<'_> {
     /// # Errors
     /// Those of [`scan`].
     ///
-    /// # Cost O((n + m) log m) for n and m gaps where all pairs near each other are seen, which holds for curves that
-    /// do not turn sharply between two values; two scans per pair that is not.
+    /// # Cost
+    /// O((n + m) log m) for n and m gaps where all pairs near each other are seen, which holds for curves that do not
+    /// turn sharply between two values; two scans per pair that is not.
     pub(super) fn unseen(
         &self,
         (of_a, of_b): (&Gaps, &Gaps),
@@ -437,6 +531,7 @@ impl Pair<'_> {
                     |_, _| {},
                     |gap| gaps.1.push(gap),
                 )?;
+                self.beside_meetings((&onto_a, &gaps.0), (&onto_b, &gaps.1), candidates)?;
                 self.unseen_after((&gaps.0, &gaps.1), round + 1, candidates)?;
             }
         }
@@ -614,6 +709,37 @@ mod tests {
             compared as u64 > 3 * SEEDS,
             "only {compared} pairs of splines could be drawn"
         );
+    }
+
+    #[test]
+    fn a_conic_and_its_image_cross_on_the_axis_where_it_runs_nearly_at_a_right_angle_to_that() {
+        // The conic runs over the axis at 0.55° to the right angle, so that it crosses its image twice more close by. Of
+        // these three crossings two lie between two start values of either curve, not the same two.
+        const RHO: f64 = 0.484_429_474_880_966_55;
+        let axis = -1.257_612_017_187_323_6;
+        let points = [
+            Vec3::new(-3.735_151_561_691_040_5, 11.120_411_065_682_724, 0.0),
+            Vec3::new(15.631_946_339_205_633, -12.459_648_916_594_954, 0.0),
+            Vec3::new(-15.848_934_093_455_377, -0.738_900_132_597_734_7, 0.0),
+        ];
+        let [conic, image] =
+            [points, points.map(|p| Vec3::new(2.0 * axis - p.x, p.y, 0.0))].map(|[start, apex, end]| {
+                Curve::Nurbs(
+                    NurbsCurve::conic(start, apex, end, RHO / (1.0 - RHO))
+                        .expect("regular")
+                        .into(),
+                )
+            });
+        for (a, b) in [(&conic, &image), (&image, &conic)] {
+            let found = meetings(a, (0.0, 1.0), b, (0.0, 1.0));
+            assert_the_same(&found, &meetings_of_pieces(a, (0.0, 1.0), b, (0.0, 1.0)), "the image");
+            assert_eq!(found.len(), 4, "{found:?}");
+            assert_eq!(
+                found.iter().filter(|p| (p.x - axis).abs() <= TOL).count(),
+                2,
+                "{found:?}"
+            );
+        }
     }
 
     #[test]
