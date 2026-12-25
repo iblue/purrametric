@@ -162,7 +162,7 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
         degrees_of_freedom,
         determined,
         held_radii,
-        held: held(sketch, system, &free),
+        held: held(sketch, system, &free, &fixed),
     }
 }
 
@@ -209,10 +209,14 @@ fn radius_stays(sketch: &Sketch, system: &System, free: &Freedom, entity: Entity
 ///    on it, lies under it now, and whose condition to hold it ([`System::derivatives_on_curve`]) no free direction
 ///    changes. The points of instances without unknowns are left out, and the curves on them.
 ///
+/// # Parameters
+/// - `free`: the free directions of the sketch.
+/// - `fixed`: the points none of them moves.
+///
 /// # Cost
 /// Per block a distance for each of its points and curves, which are fewer than its unknowns each, so less than its
 /// decomposition; per point that lies on a curve O(unknowns).
-fn held(sketch: &Sketch, system: &System, free: &Freedom) -> Vec<(Name, Name)> {
+fn held(sketch: &Sketch, system: &System, free: &Freedom, fixed: &BTreeSet<SketchPointId>) -> Vec<(Name, Name)> {
     let mut held: BTreeSet<(SketchPointId, EntityId)> = sketch
         .constraints()
         .filter_map(|(_, c)| c.constraint.held_on_curve())
@@ -243,8 +247,8 @@ fn held(sketch: &Sketch, system: &System, free: &Freedom) -> Vec<(Name, Name)> {
             curves.entry(block).or_default().insert(id);
         }
     }
-    for (point, column) in system.point_columns() {
-        if (column..column + system.dimension()).all(|c| !free.moves(c)) {
+    for (point, _) in system.point_columns() {
+        if fixed.contains(&point) {
             continue;
         }
         let place = sketch.point(point).position;
