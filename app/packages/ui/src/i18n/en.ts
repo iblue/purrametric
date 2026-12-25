@@ -2433,6 +2433,8 @@ export const en = {
   'error.Operation.Freeform.NotSymmetric':
     'Entry {n0} is mirrored, but the net of {o0} is not symmetric about its plane.',
   'error.Operation.Freeform.NotConverged': 'The net of {o0} did not settle to keep its edges.',
+  'error.Operation.Offset.NothingLeft':
+    'Nothing is left of the offset: the distance reaches the centre of curvature of every face. It has to be less than {n0} mm, the radius of {o0}, or go to the other side.',
   'error.Operation.Offset.SurfaceEnds':
     'The surface of {o0} cannot be moved this far: it would reach its centre of curvature, or the surface ends.',
   'error.Operation.Offset.Collapses': '{o0} would keep no length: the faces beside it are moved too far.',
