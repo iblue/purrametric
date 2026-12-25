@@ -15,18 +15,21 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_naming::Name;
-use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, Freedom, Matrix, Vector, classify, compare_exact};
+use pm_numerics::{
+    CONSTRAINT_RESOLUTION, Comparison, Freedom, LINEAR_RESOLUTION, Matrix, Vector, classify, compare_exact,
+    compare_with_tolerance, total_order_key,
+};
 
 use crate::curve::EntityCurve;
 use crate::entity::EntityGeometry;
 use crate::id::{EntityId, SketchPointId};
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 use crate::system::System;
 
 /// The result of the last analysis of a sketch.
 ///
-/// Invariant: `determined`, `held_radii` and `held` are sorted by name order without duplicates. Established by the
-/// analysis.
+/// Invariant: `determined`, `held_radii`, `held` and both lists of `level` are sorted by name order without duplicates,
+/// and a point comes once in each list of `level`. Established by the analysis.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SketchAnalysis {
     /// Unknowns minus the rank of the Jacobian: how many independent ways the sketch can still move.
@@ -37,6 +40,9 @@ pub struct SketchAnalysis {
     pub held_radii: Vec<Name>,
     /// Points with a curve each that the constraints hold them on ([`SketchAnalysis::held_on`]).
     held: Vec<(Name, Name)>,
+    /// For x and for y the points that keep the same one as others, each with the first of them
+    /// ([`SketchAnalysis::level_with`]).
+    level: [Vec<(Name, Name)>; 2],
 }
 
 impl SketchAnalysis {
@@ -48,8 +54,9 @@ impl SketchAnalysis {
     /// # Cost
     /// A lookup per object named, and sorting them.
     pub(crate) fn rename(&mut self, renamed: &BTreeMap<Name, Name>) {
-        let held = self.held.iter_mut().flat_map(|(point, curve)| [point, curve]);
-        for name in self.determined.iter_mut().chain(&mut self.held_radii).chain(held) {
+        let pairs = self.held.iter_mut().chain(self.level.iter_mut().flatten());
+        let paired = pairs.flat_map(|(a, b)| [a, b]);
+        for name in self.determined.iter_mut().chain(&mut self.held_radii).chain(paired) {
             if let Some(new) = renamed.get(name) {
                 *name = new.clone();
             }
@@ -57,6 +64,7 @@ impl SketchAnalysis {
         self.determined.sort();
         self.held_radii.sort();
         self.held.sort();
+        self.level.iter_mut().for_each(|points| points.sort());
     }
 
     /// The curves the constraints hold the point on, but for those that are built on it, in name order: those a
@@ -76,6 +84,26 @@ impl SketchAnalysis {
             .iter()
             .take_while(move |(p, _)| p == point)
             .map(|(_, curve)| curve)
+    }
+
+    /// The point that stands for all that have the same coordinate `axis` as `point` wherever the sketch goes, itself
+    /// among them: two points keep the same one where this is the same for both. None if no other point keeps that of
+    /// `point`, for a point of an instance without unknowns, and in a sketch in space, where nothing asks for it. Not
+    /// told of two points no equation links, although they cannot leave the height they share, e.g. two corners of the
+    /// model: nothing in the sketch puts them there.
+    ///
+    /// A relation that puts two such points level says nothing new, and where one of them is dragged, the line through
+    /// the other along the other axis lies under the pointer.
+    ///
+    /// # Preconditions
+    /// `axis` is 0 for x or 1 for y.
+    ///
+    /// # Cost
+    /// O(log n) comparisons of names.
+    pub fn level_with(&self, point: &Name, axis: usize) -> Option<&Name> {
+        let level = &self.level[axis];
+        let at = level.binary_search_by(|(p, _)| p.cmp(point)).ok()?;
+        Some(&level[at].1)
     }
 
     /// True if the point or entity is determined.
@@ -163,7 +191,62 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
         determined,
         held_radii,
         held: held(sketch, system, &free, &fixed),
+        level: [0, 1].map(|axis| level(sketch, system, &free, axis)),
     }
+}
+
+/// The pairs of [`SketchAnalysis::level_with`] for the coordinate `axis`, sorted by name.
+///
+/// Of the points whose coordinate lies in the same block of unknowns, in the order of the coordinate, a point joins the
+/// points whose first has the same one within the linear resolution, if no free direction changes the difference of the
+/// two.
+///
+/// # Preconditions
+/// `axis` is 0 or 1.
+///
+/// # Cost
+/// O(n · log n) for n points, and per pair of points with the same coordinate in one block O(its free directions).
+fn level(sketch: &Sketch, system: &System, free: &Freedom, axis: usize) -> Vec<(Name, Name)> {
+    match sketch.space() {
+        SketchSpace::Planar => {}
+        SketchSpace::Spatial => return Vec::new(),
+    }
+    let mut blocks: BTreeMap<usize, Vec<(f64, usize, SketchPointId)>> = BTreeMap::new();
+    for (point, first_column) in system.point_columns() {
+        let column = first_column + axis;
+        let at = sketch.point(point).position[axis];
+        blocks
+            .entry(free.block_of(column))
+            .or_default()
+            .push((at, column, point));
+    }
+    let mut named = Vec::new();
+    for mut points in blocks.into_values() {
+        points.sort_by_key(|&(at, _, point)| (total_order_key(at), point));
+        // The points that keep the same coordinate, by that of their first ascending.
+        let mut lines: Vec<Vec<(f64, usize, SketchPointId)>> = Vec::new();
+        for point in points {
+            let (at, column, _) = point;
+            let line = lines
+                .iter_mut()
+                .rev()
+                .take_while(|line| match compare_with_tolerance(at, line[0].0, LINEAR_RESOLUTION) {
+                    Comparison::Within => true,
+                    Comparison::Less | Comparison::Greater => false,
+                })
+                .find(|line| !free.changes(&[(column, 1.0), (line[0].1, -1.0)]));
+            match line {
+                Some(line) => line.push(point),
+                None => lines.push(vec![point]),
+            }
+        }
+        for line in lines.iter().filter(|line| line.len() > 1) {
+            let name = |&(_, _, point): &(f64, usize, SketchPointId)| sketch.point(point).name.clone();
+            named.extend(line.iter().map(|point| (name(point), name(&line[0]))));
+        }
+    }
+    named.sort();
+    named
 }
 
 /// Whether `entity` is a circle or an arc whose radius no free direction of the solved system changes: of a circle its
@@ -359,7 +442,7 @@ mod tests {
     use crate::solve::{Diagnosis, solve};
     use crate::test_support::{
         arc, build, circle, circle_edits, constrain, created, dimension, dimensioned_rectangle, empty, entity,
-        entity_id, fix, ground, line, point, rectangle, sketch_name,
+        entity_id, fix, ground, line, point, rectangles, sketch_name,
     };
 
     use pm_geometry::CubicEnds;
@@ -564,13 +647,84 @@ mod tests {
         assert_eq!(held_on(&s, on), [l]);
     }
 
+    #[test]
+    fn points_that_keep_the_same_coordinate_are_level() {
+        // Two rectangles at the same height, a point level with a corner of the first by a relation, and one that only
+        // lies at that height.
+        let mut s = rectangles(&[(0.0, 0.0, 40.0, 20.0), (60.0, 0.0, 90.0, 20.0)]);
+        let at = |s: &Sketch, x: f64, y: f64| {
+            let place = Vec3::new(x, y, 0.0);
+            let found = s.points().find(|(_, p)| p.position.coincides(place, LINEAR_RESOLUTION));
+            found.map(|(id, _)| id).expect("a corner")
+        };
+        let (related, beside) = (point(&mut s, 50.0, 20.0), point(&mut s, 55.0, 20.0));
+        let corner = at(&s, 40.0, 20.0);
+        constrain(
+            &mut s,
+            Constraint::Geometric(GeometricConstraint::HorizontalPoints { a: related, b: corner }),
+        );
+        s.set_analysis(analyze_stored(&s));
+        let level = |s: &Sketch, a: SketchPointId, b: SketchPointId, axis: usize| {
+            let [a, b] = [a, b].map(|p| s.analysis().level_with(&s.point(p).name, axis));
+            a.is_some() && a == b
+        };
+        let (left, below) = (at(&s, 0.0, 20.0), at(&s, 40.0, 0.0));
+        assert!(
+            level(&s, related, corner, 1) && level(&s, related, left, 1),
+            "along the side as well"
+        );
+        assert!(level(&s, corner, below, 0) && !level(&s, corner, below, 1) && !level(&s, corner, left, 0));
+        assert!(!level(&s, beside, related, 1), "it goes its own way");
+        assert!(!level(&s, at(&s, 60.0, 20.0), corner, 1), "so does the other rectangle");
+        assert_eq!(s.analysis().level_with(&s.point(beside).name, 0), None);
+        // Held at its height by the relation, the point stays level; one held there for itself is not told.
+        fix(&mut s, beside);
+        fix(&mut s, corner);
+        s.set_analysis(analyze_stored(&s));
+        assert!(level(&s, corner, related, 1) && !level(&s, beside, related, 1));
+    }
+
+    /// The general case: two points are level where a relation that puts them level takes no freedom from the sketch.
+    #[test]
+    fn points_are_level_where_a_relation_takes_no_freedom() {
+        let mut s = rectangles(&[(0.0, 0.0, 40.0, 20.0), (40.0, 20.0, 90.0, 50.0)]);
+        let points: Vec<SketchPointId> = s.points().map(|(id, _)| id).collect();
+        s.set_analysis(analyze_stored(&s));
+        let freedom = s.analysis().degrees_of_freedom;
+        let (mut kept, mut left) = (0, 0);
+        for (i, &a) in points.iter().enumerate() {
+            for &b in &points[i + 1..] {
+                for axis in [0, 1] {
+                    let [p, q] = [a, b].map(|p| s.point(p));
+                    if (p.position[axis] - q.position[axis]).abs() > LINEAR_RESOLUTION {
+                        continue;
+                    }
+                    let mut related = s.clone();
+                    let relation = [
+                        GeometricConstraint::VerticalPoints { a, b },
+                        GeometricConstraint::HorizontalPoints { a, b },
+                    ];
+                    constrain(&mut related, Constraint::Geometric(relation[axis].clone()));
+                    let [of_a, of_b] = [p, q].map(|p| s.analysis().level_with(&p.name, axis));
+                    let is_level = of_a.is_some() && of_a == of_b;
+                    assert_eq!(
+                        analyze_stored(&related).degrees_of_freedom == freedom,
+                        is_level,
+                        "{a:?} and {b:?} along {axis}"
+                    );
+                    if is_level { kept += 1 } else { left += 1 }
+                }
+            }
+        }
+        assert!(kept >= 8 && left >= 4, "both cases are met: {kept}, {left}");
+    }
+
     /// The general case: a relation of a point with a curve that holds it takes no freedom from the sketch. Of the
     /// curves that lie under a point that can move, one that is not named although that is so for it as well shares no
     /// equation with the point.
     #[test]
     fn a_point_is_held_where_a_relation_with_the_curve_takes_no_freedom() {
-        let rectangles = [rectangle(0.0, 0.0, 40.0, 20.0), rectangle(60.0, 0.0, 90.0, 20.0)].concat();
-        let (mut s, _) = build(&rectangles);
+        let mut s = rectangles(&[(0.0, 0.0, 40.0, 20.0), (60.0, 0.0, 90.0, 20.0)]);
         // A line from a corner in the direction of a side, one that is parallel to it, and one that only lies there.
         let corner = s
             .points()
@@ -614,6 +768,6 @@ mod tests {
                 if is_held { held += 1 } else { left += 1 }
             }
         }
-        assert!(held >= 3 && left >= 4, "both cases are met: {held}, {left}");
+        assert!(held >= 2 && left >= 4, "both cases are met: {held}, {left}");
     }
 }

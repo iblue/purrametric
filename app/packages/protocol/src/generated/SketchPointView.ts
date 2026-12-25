@@ -30,6 +30,15 @@ cornerPartner?: NameId,
  */
 heldOn?: Array<NameId>, 
 /**
+ * The point that stands for those that have the same x as this one wherever the sketch goes, itself among them:
+ * two points of a planar sketch keep the same x where this is the same. A relation that says so says nothing new.
+ */
+sameX?: NameId, 
+/**
+ * The same for y.
+ */
+sameY?: NameId, 
+/**
  * The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
  */
 derivation: NameId | null, 

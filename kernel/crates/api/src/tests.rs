@@ -2625,6 +2625,48 @@ fn a_dragged_handle_is_told_to_be_held_on_the_line_that_turns_with_it() {
     assert_eq!(held_on(&dragged), [line]);
 }
 
+/// The corners of a rectangle are told to be level with those along their sides, before and while one is dragged.
+#[test]
+fn the_corners_of_a_rectangle_are_told_to_be_level() {
+    use pm_numerics::LINEAR_RESOLUTION;
+
+    let mut ui = Ui::new();
+    let (opened, corner) = opened_rectangle(&mut ui);
+    let level_with = |view: &SketchView, name: NameId| -> [Vec<NameId>; 2] {
+        let point = view.points.iter().find(|p| p.name == name).expect("the point");
+        let of = |same: fn(&SketchPointView) -> Option<NameId>| {
+            let others = view.points.iter().filter(|p| p.name != name && same(p).is_some());
+            others.filter(|p| same(p) == same(point)).map(|p| p.name).collect()
+        };
+        [of(|p| p.same_x), of(|p| p.same_y)]
+    };
+    let place = |view: &SketchView, name: NameId| view.points.iter().find(|p| p.name == name).expect("it").position;
+    let far = opened
+        .points
+        .iter()
+        .find(|p| {
+            level_with(&opened, p.name)
+                .iter()
+                .all(|on| !on.is_empty() && !on.contains(&corner))
+        })
+        .expect("the corner across")
+        .name;
+    let before = level_with(&opened, far);
+    let [x, y, z] = place(&opened, far);
+    let (dragged, _) = sketch(ui.send(RequestBody::DragSketch {
+        point: far,
+        target: [x + 3.0, y + 4.0, z],
+        sight: None,
+    }));
+    assert_eq!(level_with(&dragged, far), before);
+    for (axis, others) in before.iter().enumerate() {
+        for &other in others {
+            let apart = place(&dragged, far)[axis] - place(&dragged, other)[axis];
+            assert!(apart.abs() <= LINEAR_RESOLUTION, "{other:?} goes along: {apart}");
+        }
+    }
+}
+
 /// Opens the rectangle of [`rectangle_on_top`]: the sketch and its corner at the origin.
 fn opened_rectangle(ui: &mut Ui) -> (SketchView, NameId) {
     let (_, drawn) = rectangle_on_top(ui);

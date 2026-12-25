@@ -180,6 +180,15 @@ export type Excluded = (name: NameId, turn: number) => boolean;
 export const NOTHING_EXCLUDED: Excluded = () => false;
 
 /**
+ * Whether what the tool moves keeps the alignment along `axis` with the point of this name anyway, so that it is not
+ * offered.
+ */
+export type KeepsLevel = (axis: Alignment['axis'], point: NameId) => boolean;
+
+/** Every alignment is offered. */
+export const NOTHING_LEVEL: KeepsLevel = () => false;
+
+/**
  * A snap as an existing object of the sketch found on the turn `turn` sees it (see `Seen`), which a tool edits where it
  * lies itself: its positions moved back by the motion of the turn, and every object it names counted from the turn, so
  * that what it implies holds between the object itself and the copies that lie to it as the objects the pointer found
@@ -330,6 +339,8 @@ export interface SnapOptions {
   readonly placed: readonly SketchPosition[];
   /** The points positions align with. */
   readonly alignWith: readonly AlignmentPoint[];
+  /** The alignments with them that say nothing new for what is being dragged. */
+  readonly keepsLevel: KeepsLevel;
   /** The directions a line from the anchor can follow besides the axes. */
   readonly directions: readonly Direction[];
   /** The paths that go on from the ends of curves. */
@@ -358,6 +369,7 @@ export const NO_OPTIONS: SnapOptions = {
   excluded: NOTHING_EXCLUDED,
   placed: [],
   alignWith: [],
+  keepsLevel: NOTHING_LEVEL,
   directions: [],
   paths: [],
   angleRaster: false,
@@ -400,6 +412,12 @@ function targetsOf(index: ScreenIndex, excluded: Excluded): ScreenIndex {
   };
 }
 
+/** The two alignments with a point, each with the direction of the guide through it. */
+const ALIGNMENT_AXES = [
+  { axis: 'horizontal', direction: X_DIRECTION },
+  { axis: 'vertical', direction: Y_DIRECTION },
+] as const;
+
 /** The guides at a position: through the anchor, in the order of preference, then through the points to align with. */
 function guidesOf(anchor: SketchPosition | null, options: SnapOptions): readonly Guide[] {
   const guides: Guide[] = [];
@@ -414,18 +432,11 @@ function guidesOf(anchor: SketchPosition | null, options: SnapOptions): readonly
     if (options.excluded(name, turn) || (anchor && position[0] === anchor[0] && position[1] === anchor[1])) {
       continue;
     }
-    guides.push(
-      {
-        origin: position,
-        direction: X_DIRECTION,
-        alignment: { axis: 'horizontal', point: name, turn },
-      },
-      {
-        origin: position,
-        direction: Y_DIRECTION,
-        alignment: { axis: 'vertical', point: name, turn },
-      },
-    );
+    for (const { axis, direction } of ALIGNMENT_AXES) {
+      if (!options.keepsLevel(axis, name)) {
+        guides.push({ origin: position, direction, alignment: { axis, point: name, turn } });
+      }
+    }
   }
   for (const { curve, turn, straight, origin, direction } of options.paths) {
     if (!options.excluded(curve, turn) && !(anchor && origin[0] === anchor[0] && origin[1] === anchor[1])) {

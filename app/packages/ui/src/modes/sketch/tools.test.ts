@@ -2073,6 +2073,13 @@ describe('what a snap means', () => {
 const dragTo = (target: Snap) =>
   run(SELECT_TOOL, [event('down', free(10, 0), point(2)), event('move', target), event('up', target)]).effects;
 
+/** Whether the entities 530, 531 and 532 are excluded in a sketch of `entities` while its point 3 is dragged. */
+const excludedWith = (entities: readonly Revived<SketchEntityView>[]): readonly boolean[] => {
+  const lookup = lookupSketch({ ...TEST_SKETCH, entities });
+  const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(3))], { ...context(), lookup });
+  return [530, 531, 532].map((leg) => instance.excluded(lookup)(leg, 0));
+};
+
 describe('dragging onto a snap', () => {
   it('pulls the point to the snapped position', () => {
     const effects = dragTo(snapped(40, 0, { kind: 'point', point: 1, turn: 0 }));
@@ -2105,12 +2112,65 @@ describe('dragging onto a snap', () => {
     expect(instantiate(SELECT_TOOL).excluded(TEST_LOOKUP)(2, 0)).toBe(false);
   });
 
+  it('excludes the legs of the curve the point is on', () => {
+    const legs = (pairs: readonly (readonly [number, number])[]) =>
+      pairs.map(([start, end], i) => ({
+        ...splineEntity(530 + i, { type: 'line', start, end }),
+        construction: true,
+      }));
+    const spline = splineEntity(520, {
+      type: 'controlPointSpline',
+      points: [3, 7, 9, 12],
+      degree: 3,
+      closed: false,
+      knots: null,
+    });
+    const conic = splineEntity(521, { type: 'conic', start: 3, end: 9, apex: 7, shoulder: 12 });
+    const ofSpline = legs([
+      [3, 7],
+      [7, 9],
+      [9, 12],
+    ]);
+    expect(excludedWith([spline, ...ofSpline])).toEqual([true, true, true]);
+    // Without the spline only the line on the point goes with it.
+    expect(excludedWith(ofSpline)).toEqual([true, false, false]);
+    const ofConic = legs([
+      [3, 7],
+      [9, 7],
+    ]);
+    expect(excludedWith([conic, ...ofConic])).toEqual([true, true, false]);
+  });
+
   it('excludes the curves the sketch holds the point on, which go with it', () => {
     const points = TEST_SKETCH.points.map((p) => (p.name === 2 ? { ...p, heldOn: [4] } : p));
     const lookup = lookupSketch({ ...TEST_SKETCH, points });
     const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(2))], { ...context(), lookup });
     const excluded = instance.excluded(lookup);
     expect([excluded(4, 0), excluded(4, 1), excluded(7, 0)]).toEqual([true, true, false]);
+  });
+
+  it('keeps the alignments with the points the sketch holds level with it', () => {
+    const points = TEST_SKETCH.points.map((p) => {
+      switch (p.name) {
+        case 1:
+          return { ...p, sameY: 1 };
+        case 2:
+          return { ...p, sameX: 2, sameY: 1 };
+        case 3:
+          return { ...p, sameX: 2 };
+        default:
+          return p;
+      }
+    });
+    const lookup = lookupSketch({ ...TEST_SKETCH, points });
+    const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(2))], { ...context(), lookup });
+    const keeps = instance.keepsLevel(lookup);
+    expect([1, 3, 5].map((other) => keeps('horizontal', other))).toEqual([true, false, false]);
+    expect([1, 3, 5].map((other) => keeps('vertical', other))).toEqual([false, true, false]);
+    // A point that is level with none keeps nothing, and neither does the tool while nothing is pressed.
+    const alone = run(SELECT_TOOL, [event('down', free(10, 0), point(2))]).instance.keepsLevel(TEST_LOOKUP);
+    expect(alone('horizontal', 1)).toBe(false);
+    expect(instantiate(SELECT_TOOL).keepsLevel(lookup)('horizontal', 1)).toBe(false);
   });
 
   it('marks the snap only while dragging a point or a curve', () => {

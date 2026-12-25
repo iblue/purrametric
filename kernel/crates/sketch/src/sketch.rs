@@ -83,7 +83,7 @@ impl FramePlane {
 /// change and, except `drag`, analyse.
 ///
 /// # Cost
-/// 920 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
+/// 968 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
 /// derivation, about 200 per pattern and an entry of the index per object, in nodes shared between versions.
 #[derive(Clone, Debug)]
 pub struct Sketch {

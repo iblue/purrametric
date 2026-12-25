@@ -255,6 +255,15 @@ pub(crate) fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<SketchEdit> {
     edits
 }
 
+/// A sketch with a rectangle ([`rectangle`]) from the first to the second corner of each of `corners`, (x0, y0, x1, y1),
+/// which nothing relates to another.
+pub(crate) fn rectangles(corners: &[(f64, f64, f64, f64)]) -> Sketch {
+    let drawn = |s: Sketch, &(x0, y0, x1, y1): &(f64, f64, f64, f64)| {
+        s.edit(&rectangle(x0, y0, x1, y1)).expect("a rectangle").0
+    };
+    corners.iter().fold(empty(), drawn)
+}
+
 /// The edits of a circle around (x, y): its centre (edit 0) and the circle (edit 1), offset by `first`, the index of
 /// the first of these edits in the batch.
 pub(crate) fn circle_edits(first: usize, x: f64, y: f64, radius: f64) -> Vec<SketchEdit> {

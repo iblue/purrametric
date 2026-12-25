@@ -253,6 +253,8 @@ The second row counts more than a drag shows. To tell it from a constraint that 
 
 From the same directions the analysis tells the curves a point is held on (`SketchAnalysis::held_on`): those a constraint names with it, and every line, arc and circle under it that no free direction takes away from it, e.g. the line a spline is tangent to at its end, for the handle there. Such a curve goes with the point, so it lies under the pointer wherever that drags the point. The application offers none of them to a dragged point: it would stick to the curve until the pointer is seven pixels away, jump, and stick again, and letting go would add a relation that says nothing. Only curves that share an equation with the point are asked, so a point that slides along a fixed line for another reason is offered that line.
 
+In the same way it tells which points of a planar sketch are level (`SketchAnalysis::level_with`): those with the same x, or the same y, whose difference no free direction changes, e.g. the ends of a horizontal line and everything a chain of such relations puts at one height. Here as well only points that share an equation are asked. A dragged point is not offered the alignment with one that is level with it already: the line through that point goes along with the drag, and the point would stick to it as to a curve that holds it. The other axis stays on offer.
+
 ## What it costs
 
 - **Where enough is left of every size:** the sizes of the entities are compared before and after, O(entities). The result is that of the direct solve to the bit.
