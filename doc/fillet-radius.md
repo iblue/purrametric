@@ -18,6 +18,8 @@ At 34 mm the [quintic fit](../kernel/crates/geometric-algorithms/src/blend_build
 
 The fit interpolates positions and first derivatives with C³ continuity and measures position and contact errors between nodes. Those errors cannot certify orientation. The open question is how to fit each span with the continuity of the actual contact and verify its orientation through a change of support. This requires comparing the fit with the section derivatives and checking the adjoining spans together. Skipping small cells in the fold check would hide the discrepancy.
 
+On a plate 20 × 40 × 40 whose top rim carries rounds of 2.5, one vertical Edge rounded with 5 gives either of two valid Bodies. The round either ends on the rounds of the rim, 11 Faces, or these are built again around it, 12 Faces. Moving the sketch by 10⁻¹² to 10⁻⁷ mm changes one into the other. The band crosses the continuations of both rounds of the rim below the rim, and these two cuts cross each other in a point that is no Vertex. [Which of them divides the band](#two-cuts-that-cross-on-a-band) follows the order of the Faces, and so do the regions. Where they do not close, the older rounds are built again. With 4 instead of 5 the round always ends on those of the rim. Dividing the cuts where they cross would settle the regions. Which of the two Bodies a round larger than the older one should give is a decision to be taken first, since it changes existing parts.
+
 ## Contacts at a wall
 
 A contact Curve ends where the wall caps it, as in the rule for closing the band. Its continuation supplies working room to intersect the Surfaces. Two continuations can return to the same support and meet well past both caps.
@@ -117,6 +119,22 @@ An earlier round can be split into several Faces with overlapping Surface extens
 | A complete section that meets the trimmed Face or lacks an unambiguous cap carrier | Refuse the unresolved overlap. |
 
 Only the second case adds a point classification and, for an outside midpoint, one boundary search. Isolated intersection points still supply their own hints. The [Fillet on a cut wall](../kernel/parts/bugs/cap-a-fillet-outside-the-trim-of-a-neighbouring-round.test.toml) exercises the search across the periodic coordinate.
+
+## Two cuts that cross on a band
+
+A Face beside the strip can grow, and its Surface goes on beyond the Face. The search therefore also finds the cuts of the band with that continuation, as far as it runs. Such a cut can cross the whole band. A round that ends at the smooth Edge between its wall and the cylinder of a rounded corner is an example: beyond that Edge the cylinder goes on inside the round, up to beyond the wall in which the round ends on its other side. There it crosses the cut with that wall.
+
+Two cuts that cross between their ends cannot both divide the band. Which one does is a matter of what is there, never of the order in which the Faces are stored.
+
+| The two cuts | Which divides the band |
+| --- | --- |
+| Do not cross, or meet only at an end | Both, each where it runs from border to border. |
+| Cross, one of them on its Face, the other on the continuation beyond its Face | The one on its Face, and then the other does not. It does only where the one on its Face runs from no border to another. |
+| Cross, both on their Faces or both beyond | The first in the order of the cuts, see the [open points](#open-points). |
+
+A cut lies on its Face where its middle does. A cut beyond its Face whose box meets that of a cut on its Face costs one intersection of two Curves.
+
+The [round beside a rounded corner](../kernel/parts/bugs/round-that-ends-at-a-smooth-edge-to-a-rounded-corner.test.toml) shows it. A noise of 10⁻⁹ mm in its sketch changes nothing but the order of its Faces, and that decided whether the round was built.
 
 ## A wall tangent to a Fillet at a joint
 
