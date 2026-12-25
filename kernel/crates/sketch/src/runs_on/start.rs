@@ -181,15 +181,21 @@ impl<'a> Start<'a> {
             return false;
         };
         let to = hinge.joint.direction_of(k, by.along, hinge.side);
+        let motion = Transform::from_translation(-was.at)
+            .then(&self.turn(was.along, to))
+            .then(&Transform::from_translation(by.at));
+        let (curve, pivot, motion) = self.original(hinge.joint.curves[k], Some(hinge.joint.point), motion);
+        self.carry_from(&[curve], pivot, &motion)
+    }
+
+    /// The turn about the origin that takes the unit vector `from` to `to`: of a planar sketch in its plane, also for a
+    /// half turn.
+    pub(super) fn turn(&self, from: Vec3, to: Vec3) -> Transform {
         let about = match self.sketch.space() {
             SketchSpace::Planar => Some(Vec3::Z),
             SketchSpace::Spatial => None,
         };
-        let motion = Transform::from_translation(-was.at)
-            .then(&Transform::from_turn_between(Vec3::ZERO, was.along, to, about))
-            .then(&Transform::from_translation(by.at));
-        let (curve, pivot, motion) = self.original(hinge.joint.curves[k], Some(hinge.joint.point), motion);
-        self.carry_from(&[curve], pivot, &motion)
+        Transform::from_turn_between(Vec3::ZERO, from, to, about)
     }
 
     /// The points that go along with `pivot` on `curves`: those that hang together with these, not through `pivot` or

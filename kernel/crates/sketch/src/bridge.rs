@@ -26,7 +26,8 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Continuity, CurveEval, KnotVector};
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Vec3, compare_with_tolerance, equal_exact, larger_exact, smaller_exact, sqrt,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, compare_with_tolerance, equal_exact, larger_exact,
+    smaller_exact, sqrt,
 };
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
@@ -38,9 +39,14 @@ use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 use crate::system::sign_of;
 
-/// How often the first leg of a control polygon is shortened at most for the curvature it is to have at its end
-/// ([`bent_polygon`]): once for a G2, whose part across goes with the square of the speed, a few times for a G3.
+/// How often the bent legs of a control polygon are shortened at most for the curvature it is to have at its end
+/// ([`bent_polygon`]): once for a G2, whose part across goes with the square of their lengths, a few times for a G3.
 const SHORTENINGS: usize = 6;
+
+/// The sine and the cosine of the angle by which a control polygon that is bent at an end turns at most at each of the
+/// points that are placed ([`bent_polygon`]), 45°: the polygon of a cubic along a quarter of a circle has corners of that
+/// size, and around a right angle at one corner a spline runs as in a hook.
+const CORNER: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 /// Where a bridge touches a curve.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -279,19 +285,17 @@ impl Sketch {
         raised
     }
 
-    /// The lengths of the legs of the control polygon of `spline` from its end `joint` on.
+    /// The legs of the control polygon of `spline` from its end `joint` on, each from a point to the next.
     ///
     /// # Preconditions
     /// `spline` is an open spline by control points that ends at `joint`.
     ///
     /// # Cost
     /// O(control points).
-    pub(crate) fn legs_from(&self, spline: EntityId, joint: SketchPointId) -> Vec<f64> {
+    pub(crate) fn legs_from(&self, spline: EntityId, joint: SketchPointId) -> Vec<Vec3> {
         let polygon = self.control_points_from(spline, joint);
-        let place = |point: SketchPointId| self.point(point).position;
-        polygon
-            .windows(2)
-            .map(|pair| place(pair[0]).dist(place(pair[1])))
+        let legs = polygon.windows(2);
+        legs.map(|leg| self.point(leg[1]).position - self.point(leg[0]).position)
             .collect()
     }
 
@@ -320,7 +324,7 @@ impl Sketch {
     /// # Parameters
     /// - `leaving`: a direction on the side to which the spline is to leave a partner that does not end at `joint`; one
     ///   that ends there is run on from.
-    /// - `legs`: the lengths the legs of the control polygon are to have from that end on.
+    /// - `legs`: the legs of the control polygon from that end on as they lie before the bend, which keeps their lengths.
     ///
     /// # Returns
     /// Those points; empty where the partner has no curve or does not run on there.
@@ -336,7 +340,7 @@ impl Sketch {
         joint: SketchPointId,
         order: usize,
         leaving: Vec3,
-        legs: &[f64],
+        legs: &[Vec3],
     ) -> Vec<SketchPointId> {
         let EntityGeometry::ControlPointSpline(entity) = &self.entity(spline).geometry else {
             unreachable!("the spline of a continuity is one by control points")
@@ -555,47 +559,68 @@ fn continuing_points(
 }
 
 /// [`continuing_points`] of a spline whose control polygon has the legs `legs` from that end on: each leg keeps its
-/// length and runs ahead along the tangent as far as its part across it leaves. Where the curvature asks for more
-/// across than a leg is long, the first leg is shortened until it does not, as the part across grows with the square of
-/// the speed: a sharp bend stays at the end, and does not throw the points behind it far off.
+/// length and runs ahead along the tangent as far as its part across it leaves. Where the curvature asks for a sharper
+/// corner than [`CORNER`], and for more across than the leg lies to that side already, the first `k` legs are shortened
+/// together until it does not, as the part across grows with the square of their lengths: a sharp bend stays at the
+/// end, and neither throws the points behind it far off nor makes the spline run around a corner.
 ///
 /// # Preconditions
-/// Those of [`continuing_points`]; `legs` has at least `k` lengths.
+/// Those of [`continuing_points`]; `legs` has at least `k` legs.
 ///
 /// # Cost
 /// That of [`continuing_points`], at most [`SHORTENINGS`] + 1 times.
-fn bent_polygon(at: Vec3, jet: [Vec3; 3], legs: &[f64], weights: &[[f64; 4]], k: usize) -> Vec<Vec3> {
+fn bent_polygon(at: Vec3, jet: [Vec3; 3], legs: &[Vec3], weights: &[[f64; 4]], k: usize) -> Vec<Vec3> {
     let tangent = jet[0];
-    let across = |leg: Vec3| (leg - tangent * leg.dot(tangent)).length();
-    let ahead = |j: usize, leg: Vec3| {
-        let side = across(leg);
-        let left = larger_exact(
-            legs[j - 1] * legs[j - 1] - side * side,
-            0.0,
-            "what the part across leaves of a squared length, and 0 where it leaves none; a tie changes nothing",
-        );
-        sqrt(left)
+    let bent = |size: f64| {
+        let ahead = |j: usize, leg: Vec3| {
+            let across = leg.perpendicular_to(tangent);
+            let left = larger_exact(
+                size * size * legs[j - 1].dot(legs[j - 1]) - across.dot(across),
+                0.0,
+                "what the part across leaves of a squared length, and 0 where it leaves none; a tie changes nothing",
+            );
+            sqrt(left)
+        };
+        let speed = legs.first().map_or(0.0, |leg| size * leg.length() * weights[1][1]);
+        continuing_points(at, jet, speed, weights, k, ahead)
     };
-    let mut speed = legs.first().map_or(0.0, |leg| leg * weights[1][1]);
-    let mut points = continuing_points(at, jet, speed, weights, k, ahead);
+    // The share of the part across of leg j, asked for by `points`, that it has room for.
+    let share_of = |points: &[Vec3], size: f64, j: usize| {
+        let across = (points[j] - points[j - 1]).perpendicular_to(tangent);
+        let (Some(side), Some(last)) = (across.normalized(), (points[j - 1] - points[j - 2]).normalized()) else {
+            return 1.0;
+        };
+        // The sine of the angle to the tangent after the corner: 1 where that is more than a right one.
+        let (sine, cosine) = (last.perpendicular_to(tangent).length(), last.dot(tangent));
+        let corner = match compare_with_tolerance(sine, cosine, ANGULAR_RESOLUTION) {
+            Comparison::Less => (sine + cosine) * CORNER,
+            Comparison::Within | Comparison::Greater => 1.0,
+        };
+        let room = larger_exact(
+            legs[j - 1].length() * corner,
+            legs[j - 1].dot(side),
+            "the room of a leg to a side and how far it lies there already; a tie changes nothing",
+        ) * size;
+        match compare_with_tolerance(across.length(), room, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => 1.0,
+            Comparison::Greater => room / across.length(),
+        }
+    };
+    let mut size = 1.0;
+    let mut points = bent(size);
     for _ in 0..SHORTENINGS {
-        // The least share of its part across that a leg can take.
-        let share = (2..=k).fold(1.0, |share, j| {
-            let side = across(points[j] - points[j - 1]);
-            match compare_with_tolerance(side, legs[j - 1], LINEAR_RESOLUTION) {
-                Comparison::Less | Comparison::Within => share,
-                Comparison::Greater => smaller_exact(
-                    share,
-                    legs[j - 1] / side,
-                    "shares of the legs of a polygon, the smallest of which is taken; a tie changes nothing",
-                ),
-            }
+        let share = (2..=k).map(|j| share_of(&points, size, j)).fold(1.0, |least, share| {
+            smaller_exact(
+                least,
+                share,
+                "shares of the legs of a polygon, the smallest of which is taken; a tie changes nothing",
+            )
         });
-        if equal_exact(&share, &1.0, "a share as set where no leg is too short") {
+        if equal_exact(&share, &1.0, "a share as set where every leg has room") {
             break;
         }
-        speed *= sqrt(share);
-        points = continuing_points(at, jet, speed, weights, k, ahead);
+        size *= share;
+        points = bent(size);
     }
     points
 }

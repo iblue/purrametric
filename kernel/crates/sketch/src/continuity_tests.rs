@@ -1155,6 +1155,44 @@ fn a_curvature_too_sharp_for_the_legs_of_a_spline_bends_it_at_its_end_alone() {
 }
 
 #[test]
+fn a_spline_drawn_as_a_zigzag_runs_into_a_continuity_without_a_hook() {
+    let mut s = empty();
+    let spline = cubic(
+        &mut s,
+        &[(0.0, 0.0), (15.0, 8.0), (32.0, -10.0), (45.0, 14.0), (60.0, 5.0)],
+    );
+    let joint = s.entity(spline).geometry.points()[0];
+    let [start, mid, center] =
+        [(-40.0, 0.0), (-20.0, 8.0), (-20.0, -21.0)].map(|(x, y)| point(&mut s, Vec3::new(x, y, 0.0), false));
+    let arc = entity(
+        &mut s,
+        EntityGeometry::Arc(ArcEntity {
+            center,
+            start,
+            mid,
+            end: joint,
+        }),
+    );
+    for (order, continuity) in continuities(&s, arc, spline).into_iter().enumerate().skip(1) {
+        let (related, _) = s.edit(&[continuity]).expect("a continuity of an arc and a spline");
+        let polygon = control_points(&related, spline);
+        let legs: Vec<Vec3> = polygon
+            .windows(2)
+            .map(|p| (p[1] - p[0]).normalized().expect("a leg"))
+            .collect();
+        // At the points it places the polygon turns by at most 45 degrees; the solve moves them a little.
+        for corner in 1..=order {
+            let cosine = legs[corner - 1].dot(legs[corner]);
+            assert!(
+                cosine > 0.7,
+                "order {}: corner {corner} has the cosine {cosine}",
+                order + 1
+            );
+        }
+    }
+}
+
+#[test]
 fn a_continuity_holds_as_well_by_the_lengths_the_curves_have_grown_to() {
     // Two curves of a millimetre are drawn out to a hundred times their size: the row of an order is scaled by a power
     // of the length, so what was met on the scale of the small ones is not on that of the large ones.

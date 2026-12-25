@@ -14,7 +14,7 @@
 //!
 //! Of the two curves of a joint the one is turned whose turn moves the points less, as the closest solution would.
 
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, compare_with_tolerance, sqrt};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_with_tolerance, sqrt};
 
 use crate::before::Before;
 use crate::curve::beyond_resolution;
@@ -60,9 +60,10 @@ impl Start<'_> {
                 if !moves(self, first) {
                     return false;
                 }
-                let growth = self.growth(curve);
+                // The polygon as it lay, turned and grown with the spline.
+                let (turn, growth) = (self.turn(hinge.was[k].along, to), self.growth(curve));
                 let legs = self.sketch.legs_from(curve, joint).into_iter();
-                let legs: Vec<f64> = legs.map(|leg| leg * growth).collect();
+                let legs: Vec<Vec3> = legs.map(|leg| turn.apply_vector(leg) * growth).collect();
                 self.laid.run_on([curve, other], joint, order, to, &legs)
             }
             EntityGeometry::Line(line) => {
