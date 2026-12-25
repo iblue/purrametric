@@ -1033,7 +1033,7 @@ impl<'a> ChainEnd<'a> {
             let exit = self.exits[side].as_ref()?;
             exit.over.iter().any(is_rim).then_some(exit.station)
         });
-        if places == [None; 2] {
+        if places.iter().all(Option::is_none) {
             // Both contacts may still come to it, or the last of them, where the other crosses it before the end.
             return Ok(match [0, 1].map(|side| self.exits[side].is_none()) {
                 [true, true] => None,
