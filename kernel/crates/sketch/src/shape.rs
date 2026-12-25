@@ -402,27 +402,19 @@ impl ShapeBuilder<'_> {
         self.arc(geometry).map(drop)
     }
 
-    /// See [`Shape::TangentArc`]. The circle touching the tangent at the start through the end has its centre on the
-    /// normal at the start, equally far from both: r = |c|² / (2 c · n) for the chord c and the unit normal n.
+    /// See [`Shape::TangentArc`] and [`Vec3::arc_leaving`].
     fn tangent_arc(&mut self, start: SketchPointId, end: SketchPointId, tangent: Vec2) -> Result<(), SketchError> {
         let (from, to) = (self.at(start), self.at(end));
         let (leaving, _) = span(Vec2::ZERO, tangent)?;
-        let (chord, length) = span(from, to)?;
-        let left = leaving.perpendicular();
-        let height = (to - from).dot(left);
+        span(from, to)?;
         // An end on the tangent itself has no circle: its height says how far it lies off a straight line.
-        let counterclockwise = match classify(height, LINEAR_RESOLUTION) {
-            Comparison::Greater => true,
-            Comparison::Less => false,
+        match classify((to - from).cross(leaving), LINEAR_RESOLUTION) {
+            Comparison::Greater | Comparison::Less => {}
             Comparison::Within => return Err(SketchError::NoShape),
-        };
-        let signed_radius = length * length / (2.0 * height);
-        let at = from + left * signed_radius;
-        let center = self.point(at);
-        // An arc running counterclockwise lies right of its chord, whichever part of a turn it covers.
-        let side = chord.perpendicular();
-        let radius = (from - at).length();
-        let mid = self.point(at + if counterclockwise { -side } else { side } * radius);
+        }
+        let [from, leaving, to] = [from, leaving, to].map(|v| v.with_z(0.0));
+        let (center, mid) = Vec3::arc_leaving(from, leaving, to).ok_or(SketchError::NoShape)?;
+        let [center, mid] = [center, mid].map(|p| self.point(p.xy()));
         let geometry = ArcEntity {
             center,
             start,

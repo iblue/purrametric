@@ -35,11 +35,11 @@ struct Joint {
 
 /// How a curve leaves a point on it.
 #[derive(Clone, Copy, Debug)]
-struct Leaving {
+pub(crate) struct Leaving {
     /// The place of the point.
     at: Vec3,
     /// The direction there, a unit vector: into the curve where it ends at the point, else along it.
-    along: Vec3,
+    pub(crate) along: Vec3,
     /// The end the curve has there: 1 if it starts there, −1 if it ends there; none for a place inside or beyond.
     end: Option<f64>,
     /// The fraction of the range of the curve at which the point lies ([`EntityCurve::fraction_at`]).
@@ -161,7 +161,7 @@ impl Sketch {
     /// How the curve of `entity` leaves the point, which lies on it: at the fraction a dimension holds it at, else at
     /// its foot on the curve, of a line or an arc also beyond its ends; none for an entity without a curve or a
     /// direction there.
-    fn leaving(&self, entity: EntityId, point: SketchPointId) -> Option<Leaving> {
+    pub(crate) fn leaving(&self, entity: EntityId, point: SketchPointId) -> Option<Leaving> {
         let curve = self.entity_curve(entity).ok().flatten()?;
         let at = self.point(point).position;
         if curve.start == Some(point) {

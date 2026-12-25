@@ -657,6 +657,45 @@ impl Vec3 {
         self - unit * self.dot(unit)
     }
 
+    /// The centre of the circular arc that leaves `from` in the direction `along` and ends at `to`, and the point in
+    /// the middle of the arc. The arc lies in the plane of the three; it covers more than a half turn where `to` lies
+    /// behind `from`. Empty where `to` lies on the line along which the arc would leave: no arc comes back to it.
+    ///
+    /// The centre lies across `along`, equally far from both points: r = |c|² / (2 h) for the chord c and its height h
+    /// over the line. The middle lies on the bisector of the chord, on the side to which the arc leaves.
+    ///
+    /// # Preconditions
+    /// `along` has length 1 ([`Vec3::is_unit`]).
+    ///
+    /// # Cost
+    /// O(1), two square roots.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A quarter of a turn to the left.
+    /// let (centre, middle) = Vec3::arc_leaving(Vec3::ZERO, Vec3::X, Vec3::new(5.0, 5.0, 0.0)).unwrap();
+    /// assert!(centre.dist(Vec3::new(0.0, 5.0, 0.0)) < 1e-12);
+    /// assert!((middle.dist(centre) - 5.0).abs() < 1e-12 && middle.x > middle.y);
+    /// // Straight on there is no arc.
+    /// assert!(Vec3::arc_leaving(Vec3::ZERO, Vec3::X, Vec3::X * 3.0).is_none());
+    /// ```
+    pub fn arc_leaving(from: Vec3, along: Vec3, to: Vec3) -> Option<(Vec3, Vec3)> {
+        let chord = to - from;
+        let across = chord.perpendicular_to(along);
+        let height = across.length();
+        if height == 0.0 {
+            return None;
+        }
+        let across = across * (1.0 / height);
+        let length = chord.length();
+        let radius = length * length / (2.0 * height);
+        let centre = from + across * radius;
+        let away = (along * height - across * chord.dot(along)) * (1.0 / length);
+        Some((centre, centre + away * radius))
+    }
+
     /// True if the directions `self` and `other` are parallel (or opposite) within the tolerance `tol` over the extent
     /// `size`: |self × other| · size ≤ tol, the sine of the angle between them times the extent over which the
     /// deviation shows. The rule of the tolerance model for directions: two directions are the same if what they
@@ -1487,6 +1526,41 @@ mod tests {
             Vec2::double_area(a + shift, b + shift, c + shift),
             Vec2::double_area(a, b, c)
         );
+    }
+
+    #[test]
+    fn an_arc_leaves_in_its_direction_and_ends_at_the_other_point() {
+        let from = Vec3::new(1.0, -2.0, 3.0);
+        let along = Vec3::new(2.0, 1.0, -2.0) * (1.0 / 3.0);
+        for to in [
+            Vec3::new(4.0, 6.0, 1.0),
+            Vec3::new(-5.0, -2.0, 4.0),
+            Vec3::new(1.0, -2.0, 9.0),
+        ] {
+            let (centre, middle) = Vec3::arc_leaving(from, along, to).expect("not straight on");
+            let radius = centre.dist(from);
+            assert!((centre.dist(to) - radius).abs() < 1e-12 && (centre.dist(middle) - radius).abs() < 1e-12);
+            assert!(
+                (centre - from).dot(along).abs() < 1e-12,
+                "the radius stands on the direction"
+            );
+            assert!((middle.dist(from) - middle.dist(to)).abs() < 1e-12, "in the middle");
+            assert!(
+                (middle - from).dot(along) > 0.0,
+                "it leaves in the direction, not against it"
+            );
+            // The end lies behind the start exactly where the arc is more than a half circle.
+            let is_behind = (to - from).dot(along) < 0.0;
+            assert_eq!((middle - (from + to) * 0.5).length() > radius, is_behind);
+        }
+        for straight in [from + along * 2.0, from - along * 2.0, from] {
+            let arc = Vec3::arc_leaving(from, along, straight);
+            assert!(
+                arc.is_none_or(|(centre, _)| centre.dist(from) > 1e12),
+                "{arc:?} to {straight:?}"
+            );
+        }
+        assert_eq!(Vec3::arc_leaving(Vec3::ZERO, Vec3::X, Vec3::X * -2.0), None);
     }
 
     #[test]

@@ -85,7 +85,7 @@ The legs of a spline are as long against the chord between its ends as they were
 | a right angle, in a plane | to the left of it, or to the right |
 | a right angle, in space | none: the line may turn all around |
 
-What this does not touch: a fold the user drew stays one, a change of the side that the dimensions ask for is taken (no solution has fewer), and a drag has no other starts for it (10).
+What this does not touch: a fold the user drew stays one, a change of the side that the dimensions ask for is taken (no solution has fewer), and a drag has no other starts for it, except for the arc of a table row in 10.
 
 **8. A cut corner stays cut on its inside.** A fillet and a chamfer leave the sharp corner as a point on the curves of both segments, beyond the ends they were cut back to. The rows (the point on the curves, the distances of the chamfer, the tangencies of the fillet) hold as well with a segment on the other side of that point, and where the corner goes past the far end of a segment, or the far end past the corner, the closest solution has it there: the vertex of the model a corner hangs on moves far, or either is dragged. What is asked is the side a segment lies on in the sketch before the change, and whether the cut came to nothing. A corner is known by what it consists of: a point on the curves of two segments, one end of each of which a line or an arc joins. Another point on the curve of a line, e.g. one the user put on its extension, has no such side: a line may be drawn out over it.
 
@@ -102,15 +102,27 @@ Where a corner is turned over, it is cut anew where the solution has it, by as m
 | pulls it past the other one | the line gets short, has no length and gets longer on the other side | the line turned around |
 | pulls a sharp corner so near to a held far end that there is no room for the segment beside the cut, or a far end past the cut | the segment gets short, has no length and gets longer on the other side of the end it was cut back to, everything else goes on without a jump | the corner turned over |
 | opens the lines at a rounded corner until they go straight on, and farther | the arc gets short, has no length, and its ends come apart on the other side | the corner turned over |
+| pulls the free end of an arc over the line along which its other end runs on from another curve | the ends come together, and nothing leads out of there | the arc drawn anew on the other side of the line |
+| pulls the free end of such an arc whose other end is held, beside that line | the arc is nearly straight and stays behind, as its centre is far away and would have to go a long way | the arc drawn anew to the pointer |
 
-In the last two the constraints hold on both sides of nothing, and the closest solution goes through. With the far ends held there is no other one with the pointer where it is, almost always. Where everything is free there is: the whole corner pushed along, with a segment of any length, but none of these is the closest one, and nothing says which length it would be. So the corner is turned over by right there. When the pointer comes back the same way, the corner comes back on its side, unless it went on until the lines were nearly parallel, where the sharp corner or the centre of the arc is very far away, or went straight on.
+Where a corner is turned over, the constraints hold on both sides of nothing, and the closest solution goes through. With the far ends held there is no other one with the pointer where it is, almost always. Where everything is free there is: the whole corner pushed along, with a segment of any length, but none of these is the closest one, and nothing says which length it would be. So the corner is turned over by right there. When the pointer comes back the same way, the corner comes back on its side, unless it went on until the lines were nearly parallel, where the sharp corner or the centre of the arc is very far away, or went straight on.
 
-**What a drag does not go through.** Two states of no size are a trap: the constraints hold in them by themselves, and the next step of the pointer finds nothing that leads out. A drag ends before them, so that the pointer can go back:
+**An arc drawn anew.** An arc that runs on smoothly from another curve at one end is told by that end, the direction there and its free end. In the last two rows it is drawn from these three, and the solve starts from there. The start is taken if everything pulled reaches its target and nothing is lost by it. Many arcs do so on the other side of the line where the first end can slide along it, and of these the choice is, in this order:
+
+| What the arc keeps | When | Why |
+|---|---|---|
+| its radius, the first end slides | the pointer crossed the line, and an arc of this radius reaches it | near the line the closest solution keeps the radius and slides the end too, so nothing jumps: a small arc becomes its mirror image |
+| its first end | otherwise | it is the only one where the end is held |
+
+With the pointer beside the line but behind the first end, the arc that keeps this end is nearly a whole circle, as large as one likes. None with a radius of more than three times the distance of its ends is drawn: the arc waits on its side until the pointer is about 10° off the line. An arc that runs on at both ends is a rounded corner and goes the way of the row above. What no solve moves, e.g. a point of the model, stays where it is; an arc with such a centre is not drawn anew.
+
+**What a drag does not go through.** Three states of no size are a trap: the constraints hold in them by themselves, and the next step of the pointer finds nothing that leads out. A drag ends before them, so that the pointer can go back:
 
 | What would come to nothing | Why nothing leads out of it |
 |---|---|
 | a line that a constraint relates to another curve (a tangency, parallel, perpendicular) | without a length it has no direction, and the condition holds for every one |
 | in space an arc whose start, middle and end come to lie on one straight line, also as its ends meet | they tell no plane, and its centre is in every one; in the plane its ends pass each other |
+| an arc that runs on from another curve at one end, as with the pointer exactly on the line along which it leaves | its ends come together, and the conditions hold wherever its centre lies |
 
 A solution that takes what is pulled farther from its target than it was is not the closest one, as the sketch before the step is a solution as well: it was found beyond a place the constraints pass once in a while, e.g. two lines at a rounded corner that come to lie parallel, with the sharp corner at infinity. It counts as none.
 
