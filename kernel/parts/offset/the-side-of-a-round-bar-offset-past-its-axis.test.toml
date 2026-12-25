@@ -9,7 +9,7 @@ error = "Operation.Offset.NothingLeft"
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 4
+faces = 3
 genus = 0
 volume = 785.3981633974
 area = 471.2388980385
