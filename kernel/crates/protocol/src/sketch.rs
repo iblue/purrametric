@@ -175,6 +175,14 @@ pub enum SketchOp {
         /// The pattern.
         pattern: SketchRef,
     },
+    /// Dissolve a pattern: its instances become entities of the user where they are, under their names and with
+    /// everything on them, and the pattern goes with its steps, but for a step another pattern repeats or turns about.
+    /// Creates the relations every instance gets, those the repeated entities have among each other; their dimensions
+    /// stay theirs alone.
+    DissolvePattern {
+        /// The pattern.
+        pattern: SketchRef,
+    },
     /// Show the handle of an open spline at one of its ends: a point where the derivative there puts it and its leg, a
     /// construction line from the end to it; the spline keeps its shape. Creates the point, then the leg; nothing where
     /// the end has a handle already.

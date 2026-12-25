@@ -19,6 +19,7 @@ use pm_numerics::{
 use crate::chamfer::ChamferSize;
 use crate::conic_tests::{Implicit, placed};
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+use crate::dissolve_tests::assert_stays;
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{CircleEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
@@ -543,6 +544,12 @@ impl Hand {
             },
             8 | 9 => self.cut_corner(s)?,
             10 | 11 => self.pattern(s)?,
+            12 if self.once_in(3) => {
+                let all: Vec<Name> = s.patterns().map(|(_, p)| p.name.clone()).collect();
+                SketchEdit::DissolvePattern {
+                    pattern: named(&self.of(&all)?),
+                }
+            }
             12 => self.change_pattern(s)?,
             13 => self.cut(s)?,
             14 => SketchEdit::RemoveEntity {
@@ -837,6 +844,14 @@ fn slide_along_legs(s: &Sketch) -> f64 {
 /// there; a corner that is cut and a pattern, held by their dimensions, leave the sketch the freedom it has.
 fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     let Act::Edit(edits) = act else { return };
+    if let SketchEdit::DissolvePattern {
+        pattern: SketchRef::Name(name),
+    } = &edits[0]
+    {
+        let (id, _) = before.patterns().find(|(_, p)| p.name == *name).expect("it was there");
+        assert_stays(before, after, id, OFF, case);
+        return;
+    }
     if !matches!(
         edits[0],
         SketchEdit::RemoveEntity { .. } | SketchEdit::SetPattern { .. }

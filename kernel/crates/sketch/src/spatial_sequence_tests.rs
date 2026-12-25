@@ -16,6 +16,7 @@ use pm_numerics::{DRAG_WEIGHT, LINEAR_RESOLUTION, SplitMix64, Transform, Vec3, c
 
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
+use crate::dissolve_tests::assert_stays;
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{
     ArcEntity, ControlPointSplineEntity, Entity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity,
@@ -721,8 +722,11 @@ impl Hand {
             24 => self.lay_out_again(s)?,
             25 => {
                 let all: Vec<Name> = s.patterns().map(|(_, p)| p.name.clone()).collect();
-                SketchEdit::RemovePattern {
-                    pattern: named(&self.of(&all).filter(|_| self.once_in(3))?),
+                let pattern = named(&self.of(&all)?);
+                match self.below(6) {
+                    0 | 1 => SketchEdit::RemovePattern { pattern },
+                    2 | 3 => SketchEdit::DissolvePattern { pattern },
+                    _ => return None,
                 }
             }
             0 => return Some(Act::Edit(self.draw(s))),
@@ -1233,6 +1237,19 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
     }
 }
 
+/// The pattern an act dissolves.
+fn dissolved_by(s: &Sketch, act: &Act) -> Option<PatternId> {
+    let Act::Edit(edits) = act else { return None };
+    match edits.as_slice() {
+        [
+            SketchEdit::DissolvePattern {
+                pattern: SketchRef::Name(name),
+            },
+        ] => s.patterns().find(|(_, p)| p.name == *name).map(|(id, _)| id),
+        _ => None,
+    }
+}
+
 /// Plays the sequence `sequence` and checks every sketch it comes to. Returns how many of its acts were done and how
 /// many refused.
 fn play(sequence: u64) -> (u32, u32) {
@@ -1261,8 +1278,8 @@ fn play(sequence: u64) -> (u32, u32) {
             Ok(after) => after,
             Err(refusal) => {
                 assert!(
-                    !matches!(act, Act::Drag { .. }),
-                    "{case}: a drag is refused: {refusal:?}"
+                    !matches!(act, Act::Drag { .. }) && dissolved_by(&s, &act).is_none(),
+                    "{case}: is refused: {refusal:?}"
                 );
                 refused += 1;
                 continue;
@@ -1277,6 +1294,9 @@ fn play(sequence: u64) -> (u32, u32) {
             && let Some(edit) = edits.last()
         {
             assert_cut(&s, &after, edit, &case);
+        }
+        if let Some(pattern) = dissolved_by(&s, &act) {
+            assert_stays(&s, &after, pattern, OFF, &case);
         }
         s = after;
     }

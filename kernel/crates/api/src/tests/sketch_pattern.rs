@@ -333,6 +333,88 @@ fn every_edit_of_an_instance_leaves_the_others_and_is_undone_whole() {
 }
 
 #[test]
+fn a_dissolved_pattern_leaves_its_instances_in_one_step_with_what_stands_on_them() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let feature = view.features[0].name;
+    ui.send(RequestBody::OpenSketch { feature, quality: None });
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: rectangle(20.0, 10.0),
+    }));
+    let sides: Vec<NameId> = drawn.created[4..8].iter().map(|names| names[0]).collect();
+    let layout = SketchPatternSpec::Linear {
+        first: direction(None, 30.0, 3),
+        second: None,
+    };
+    let made = apply(&mut ui, repeat(&sides, layout));
+    // The region of an instance, which an extrusion takes.
+    assert_eq!(made.regions.len(), 3);
+    let mut of_instances = made
+        .regions
+        .iter()
+        .filter(|region| region.name != drawn.regions[0].name);
+    let region = of_instances.next().expect("the rectangle of an instance").name;
+    ui.send(RequestBody::FinishSketch { quality: None });
+    let (_, before) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 5.0),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    ui.send(RequestBody::OpenSketch { feature, quality: None });
+    let dissolve = SketchOp::DissolvePattern {
+        pattern: by_name(made.patterns[0].name),
+    };
+    let after = apply(&mut ui, dissolve);
+    assert_eq!(after.patterns.len(), 0);
+    assert!(after.entities.iter().all(|e| e.instance.is_none()));
+    // The step went, every other entity is where it was, with its name.
+    assert_eq!(after.entities.len() + 1, made.entities.len());
+    for line in &after.entities {
+        for (was, is) in ends_of(&made, line.name).into_iter().zip(ends_of(&after, line.name)) {
+            assert!(was.coincides(is, LINEAR_RESOLUTION));
+        }
+    }
+    // Two horizontal and two vertical lines in each of the two instances.
+    assert_eq!(after.created[0].len(), 8);
+    let (undone, _) = sketch(ui.send(RequestBody::UndoSketch));
+    assert_eq!(
+        (&undone.points, &undone.entities, &undone.constraints, &undone.patterns),
+        (&made.points, &made.entities, &made.constraints, &made.patterns)
+    );
+    let (redone, _) = sketch(ui.send(RequestBody::RedoSketch));
+    assert_eq!(
+        (&redone.entities, &redone.constraints),
+        (&after.entities, &after.constraints)
+    );
+    // The extrusion of the instance is the same, also after the file.
+    let (finished, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    assert!(finished.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let faces = |views: &[ModelView]| views[0].bodies.iter().map(|b| b.faces.len()).collect::<Vec<_>>();
+    assert_eq!(faces(&views), faces(&before));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file");
+    };
+    let (reopened, views) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert_eq!(faces(&views), faces(&before));
+}
+
+#[test]
 fn a_file_that_names_two_objects_of_a_sketch_alike_is_refused() {
     let mut ui = Ui::new();
     let (_, end) = sketch_beside_a_block(&mut ui);

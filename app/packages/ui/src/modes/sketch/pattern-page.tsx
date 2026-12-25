@@ -285,8 +285,8 @@ interface PatternListProps {
 }
 
 /**
- * The patterns the selection belongs to, each with a button that opens its page and one that takes it away with its
- * instances; nothing without one.
+ * The patterns the selection belongs to, each with a button that opens its page, one that dissolves it into entities
+ * of their own and one that takes it away with its instances; nothing without one.
  */
 export function PatternList({ sketch, selection }: PatternListProps) {
   const t = useTranslate();
@@ -315,6 +315,14 @@ export function PatternList({ sketch, selection }: PatternListProps) {
                 onClick={() => edit(pattern)}
               >
                 <Icon name="edit" />
+              </button>
+              <button
+                className="pm-li-btn"
+                title={t('sketch.dissolvePattern')}
+                aria-label={t('sketch.dissolvePattern')}
+                onClick={() => editInTurn(app, ui, [{ type: 'dissolvePattern', pattern: named(pattern.name) }])}
+              >
+                <Icon name="breakLink" />
               </button>
               <button
                 className="pm-x"

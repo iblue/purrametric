@@ -699,6 +699,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Verknüpfung entstand, während das Teil als {place} bearbeitet wurde. Bearbeiten Sie das Teil von dort aus, um sie zu lösen.',
   'sketch.patterns': 'Muster',
   'sketch.editPattern': 'Muster bearbeiten',
+  'sketch.dissolvePattern': 'Muster auflösen: Seine Instanzen werden eigenständige Elemente',
   'sketch.removePattern': 'Muster mit seinen Instanzen löschen',
   'sketch.constraints': 'Constraints der Auswahl',
   'sketch.constraintNamed': '{name} ({kind})',

@@ -190,6 +190,7 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             | SketchOp::HoldDerivation { derivation: r }
             | SketchOp::SetDerivationKind { derivation: r, .. }
             | SketchOp::RemovePattern { pattern: r }
+            | SketchOp::DissolvePattern { pattern: r }
             | SketchOp::SetText { entity: r, .. }
             | SketchOp::InsertSplinePoint { entity: r, .. }
             | SketchOp::RaiseSplineDegree { entity: r }
@@ -496,6 +497,9 @@ impl<'a> Translation<'a> {
                 skipped: skipped_of(skipped)?,
             },
             SketchOp::RemovePattern { pattern } => SketchEdit::RemovePattern {
+                pattern: self.reference_within(pattern, at, ops)?,
+            },
+            SketchOp::DissolvePattern { pattern } => SketchEdit::DissolvePattern {
                 pattern: self.reference_within(pattern, at, ops)?,
             },
             SketchOp::ShowHandle { entity, end } => SketchEdit::ShowHandle {
@@ -1177,7 +1181,8 @@ fn creates(op: &SketchOp) -> Option<u32> {
         | SketchOp::Fillet { .. }
         | SketchOp::Mirror { .. }
         | SketchOp::AddPattern { .. }
-        | SketchOp::SetPattern { .. } => None,
+        | SketchOp::SetPattern { .. }
+        | SketchOp::DissolvePattern { .. } => None,
         SketchOp::AddShape { shape, .. } => {
             let Ok(shape) = shape_of(shape, |_| Ok::<(), Infallible>(()), |_, _| Ok(()));
             shape.created().map(|names| names as u32)

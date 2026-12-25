@@ -650,4 +650,22 @@ test('a circular pattern of a 3D sketch turns about an edge of the block, by an 
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await settled(page);
   expect(await ringAboutEdge(page)).toEqual(ring);
+
+  // Dissolved, every line is one of its own where it is, and the step is gone.
+  const lines = await startsOfLines(page);
+  await clickWorld(page, third.at);
+  await page.getByRole('button', { name: /^Dissolve the pattern/ }).click();
+  await settled(page);
+  expect(await startsOfLines(page)).toEqual(lines);
+  expect(
+    await page.evaluate(() => {
+      const sketch = window.purrametric?.store.getState().sketch;
+      return {
+        patterns: sketch?.patterns.length,
+        instances: sketch?.entities.filter(({ instance }) => instance !== null).length,
+        arcs: sketch?.entities.filter(({ geometry }) => geometry.type === 'arc').length,
+      };
+    }),
+  ).toEqual({ patterns: 0, instances: 0, arcs: 0 });
+  expect((await snapshot(page)).notices).toEqual([]);
 });

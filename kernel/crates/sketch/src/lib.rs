@@ -154,6 +154,8 @@ mod curve_on_faces_tests;
 #[cfg(test)]
 mod detach_tests;
 #[cfg(test)]
+mod dissolve_tests;
+#[cfg(test)]
 mod end_legs_tests;
 #[cfg(test)]
 mod end_relation_tests;

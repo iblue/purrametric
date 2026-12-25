@@ -50,7 +50,7 @@ pub(crate) fn row(distance: f64, count: u32) -> PatternSpec<SketchRef, SketchRef
 }
 
 /// A row to the right that keeps the step it has.
-fn kept_row(count: u32) -> PatternSpec<SketchRef, SketchRef> {
+pub(crate) fn kept_row(count: u32) -> PatternSpec<SketchRef, SketchRef> {
     PatternSpec::Linear {
         first: PatternDirection {
             step: StepSpec::Kept,
@@ -62,7 +62,12 @@ fn kept_row(count: u32) -> PatternSpec<SketchRef, SketchRef> {
 }
 
 /// So many instances about `center`: a full turn, or one every `angle`.
-fn about(s: &Sketch, center: SketchPointId, count: u32, angle: Option<f64>) -> PatternSpec<SketchRef, SketchRef> {
+pub(crate) fn about(
+    s: &Sketch,
+    center: SketchPointId,
+    count: u32,
+    angle: Option<f64>,
+) -> PatternSpec<SketchRef, SketchRef> {
     PatternSpec::Circular {
         axis: PatternAxis::Center(named(&s.point(center).name)),
         count,

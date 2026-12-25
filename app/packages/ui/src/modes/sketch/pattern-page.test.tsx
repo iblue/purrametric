@@ -264,6 +264,13 @@ describe('the page of a pattern that exists', () => {
     expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([{ type: 'removePattern', pattern: named(80) }]);
   });
 
+  it('is dissolved from the page of the selection', async () => {
+    const { transport } = await selected(60);
+    fireEvent.click(await screen.findByRole('button', { name: t('sketch.dissolvePattern') }));
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([{ type: 'dissolvePattern', pattern: named(80) }]);
+  });
+
   it('closes when an undo takes the pattern away', async () => {
     const open = withSketch(repeated);
     const { app } = await openSketchShell((request) => {

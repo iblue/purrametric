@@ -673,6 +673,7 @@ export const en = {
     'The link was made while the part was edited as {place}. Edit the part from there to break the link.',
   'sketch.patterns': 'Patterns',
   'sketch.editPattern': 'Edit the pattern',
+  'sketch.dissolvePattern': 'Dissolve the pattern: its instances become entities of their own',
   'sketch.removePattern': 'Delete the pattern with its instances',
   'sketch.constraints': 'Constraints of the selection',
   'sketch.constraintNamed': '{kind} {name}',

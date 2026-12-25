@@ -930,6 +930,30 @@ impl Sketch {
         self.index.remove(&pattern.name);
     }
 
+    /// Makes the points and the entities of the instances of a pattern ones of the user, where they are and under their
+    /// names: they no longer follow what they repeat.
+    ///
+    /// # Cost
+    /// O(points + entities).
+    pub(crate) fn clear_instances(&mut self, pattern: PatternId) {
+        let points: Vec<SketchPointId> = self
+            .points()
+            .filter(|(_, p)| p.instance.is_some_and(|i| i.pattern == pattern))
+            .map(|(id, _)| id)
+            .collect();
+        for id in points {
+            self.points.get_mut(id).instance = None;
+        }
+        let entities: Vec<EntityId> = self
+            .entities()
+            .filter(|(_, e)| e.instance.is_some_and(|i| i.pattern == pattern))
+            .map(|(id, _)| id)
+            .collect();
+        for id in entities {
+            self.entities.get_mut(id).instance = None;
+        }
+    }
+
     /// Makes the copy point `id` a point of the user where it is: it no longer follows its original on its turn.
     ///
     /// # Preconditions

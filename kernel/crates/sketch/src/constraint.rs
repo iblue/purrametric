@@ -19,6 +19,7 @@ use pm_numerics::{Vec3, compare_exact};
 
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
+use crate::quantity::Axis;
 
 /// A constraint of a sketch with its name.
 ///
@@ -215,6 +216,38 @@ pub enum GeometricConstraint<P, E> {
         /// The point.
         point: P,
     },
+}
+
+/// What a relation holds along an axis of the sketch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OnAxis<P, E> {
+    /// A line parallel to the axis.
+    Line(Axis, E),
+    /// Two points on a parallel to the axis.
+    Points(Axis, [P; 2]),
+}
+
+impl<P, E> OnAxis<P, E> {
+    /// The axis.
+    pub(crate) fn axis(&self) -> Axis {
+        match self {
+            OnAxis::Line(axis, _) | OnAxis::Points(axis, _) => *axis,
+        }
+    }
+}
+
+impl<P, E> From<OnAxis<P, E>> for GeometricConstraint<P, E> {
+    /// The relation that holds it, the inverse of [`Constraint::on_axis`].
+    fn from(on_axis: OnAxis<P, E>) -> GeometricConstraint<P, E> {
+        match on_axis {
+            OnAxis::Line(Axis::X, line) => GeometricConstraint::HorizontalLine { line },
+            OnAxis::Line(Axis::Y, line) => GeometricConstraint::VerticalLine { line },
+            OnAxis::Line(Axis::Z, line) => GeometricConstraint::DepthLine { line },
+            OnAxis::Points(Axis::X, [a, b]) => GeometricConstraint::HorizontalPoints { a, b },
+            OnAxis::Points(Axis::Y, [a, b]) => GeometricConstraint::VerticalPoints { a, b },
+            OnAxis::Points(Axis::Z, [a, b]) => GeometricConstraint::DepthPoints { a, b },
+        }
+    }
 }
 
 /// A dimension: a condition with a value, in mm or rad.
@@ -618,6 +651,22 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
         let mut entities = Vec::new();
         self.map(|_| (), |e| entities.push(e.clone()));
         entities
+    }
+
+    /// What the constraint holds along an axis of the sketch; none of one that says nothing of an axis.
+    pub(crate) fn on_axis(&self) -> Option<OnAxis<P, E>> {
+        use GeometricConstraint as G;
+        let line = |axis, line: &E| Some(OnAxis::Line(axis, line.clone()));
+        let points = |axis, a: &P, b: &P| Some(OnAxis::Points(axis, [a.clone(), b.clone()]));
+        match self {
+            Constraint::Geometric(G::HorizontalLine { line: l }) => line(Axis::X, l),
+            Constraint::Geometric(G::VerticalLine { line: l }) => line(Axis::Y, l),
+            Constraint::Geometric(G::DepthLine { line: l }) => line(Axis::Z, l),
+            Constraint::Geometric(G::HorizontalPoints { a, b }) => points(Axis::X, a, b),
+            Constraint::Geometric(G::VerticalPoints { a, b }) => points(Axis::Y, a, b),
+            Constraint::Geometric(G::DepthPoints { a, b }) => points(Axis::Z, a, b),
+            _ => None,
+        }
     }
 
     /// The point the constraint holds on the curve of an entity, with the entity: of `PointOnCurve`, of `Midpoint` (the

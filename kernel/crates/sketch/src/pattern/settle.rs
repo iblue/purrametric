@@ -37,6 +37,9 @@ use crate::sketch::Sketch;
 
 use super::{InstanceOf, PatternAxis, PatternLayout, Spacing, Steps};
 
+/// The entities of the instances of one pattern, by what they repeat.
+pub(super) type EntityImages = BTreeMap<(EntityId, Steps), EntityId>;
+
 /// The points of the instances of one pattern, by what they repeat.
 pub(super) struct Images {
     pattern: PatternId,
@@ -97,9 +100,14 @@ impl Images {
         }
     }
 
+    /// The points of the seeds that an instance has an image of, once per image.
+    pub fn originals(&self) -> impl Iterator<Item = SketchPointId> + '_ {
+        self.points.keys().map(|&(of, _)| of)
+    }
+
     /// The image of `point` some `steps` on, if it exists already: the original itself where they lead back to it in a
-    /// full turn.
-    fn existing(
+    /// full turn. Else what the image would repeat.
+    pub fn existing(
         &self,
         sketch: &Sketch,
         point: SketchPointId,
@@ -304,13 +312,7 @@ impl Sketch {
             self.refuse_unrepeatable(seed)?;
         }
         let mut images = Images::of(self, id);
-        let mut entities: BTreeMap<(EntityId, Steps), EntityId> = self
-            .entities()
-            .filter_map(|(e, entity)| {
-                let instance = entity.instance.filter(|i| i.pattern == id)?;
-                Some(((instance.of, instance.steps), e))
-            })
-            .collect();
+        let mut entities = self.entities_of_instances(id);
         let had = images.points.len();
         for steps in pattern.made() {
             for &seed in &pattern.seeds {
@@ -373,6 +375,19 @@ impl Sketch {
             changed = true;
         }
         Ok(changed)
+    }
+
+    /// The entities the instances of a pattern have.
+    ///
+    /// # Cost
+    /// O(entities).
+    pub(super) fn entities_of_instances(&self, id: PatternId) -> EntityImages {
+        self.entities()
+            .filter_map(|(e, entity)| {
+                let instance = entity.instance.filter(|i| i.pattern == id)?;
+                Some(((instance.of, instance.steps), e))
+            })
+            .collect()
     }
 
     /// The points that lie on the curve of a seed by the structure of the sketch ([`Sketch::points_on`]): of an entity

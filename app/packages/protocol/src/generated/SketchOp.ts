@@ -148,6 +148,10 @@ skipped: Array<InstanceIndex>, } | { "type": "removePattern",
 /**
  * The pattern.
  */
+pattern: SketchRef, } | { "type": "dissolvePattern", 
+/**
+ * The pattern.
+ */
 pattern: SketchRef, } | { "type": "showHandle", 
 /**
  * The spline.

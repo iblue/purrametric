@@ -301,6 +301,13 @@ pub enum SketchEdit {
         /// The pattern.
         pattern: SketchRef,
     },
+    /// Make the instances of a pattern entities of the user, where they are and under their names, with everything on
+    /// them, and delete the pattern and its steps, but for a step another pattern needs. Every instance gets the
+    /// relations the seeds have among each other, but not their dimensions. Creates these relations.
+    DissolvePattern {
+        /// The pattern.
+        pattern: SketchRef,
+    },
     /// Change the value of a dimension; the constraint keeps its name. A typed value replaces an expression: a
     /// dimension that followed one ([`crate::SketchConstraint::expression`]) stops following it. Fills a gap: editing
     /// a dimension is the most frequent change of a sketch, and deleting and adding the constraint would give it a new
@@ -1150,6 +1157,10 @@ impl Sketch {
                 let id = self.pattern_id(&self.reference(pattern, created)?)?;
                 self.remove_pattern(id);
                 Ok(Vec::new())
+            }
+            SketchEdit::DissolvePattern { pattern } => {
+                let id = self.pattern_id(&self.reference(pattern, created)?)?;
+                self.dissolve_pattern(id)
             }
             SketchEdit::SetValue { constraint, value } => {
                 let name = self.reference(constraint, created)?;

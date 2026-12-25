@@ -749,8 +749,10 @@ impl Hand {
             }
             _ => {
                 let all: Vec<Name> = content.patterns.iter().map(|p| p.name.clone()).collect();
-                SketchOp::RemovePattern {
-                    pattern: n(self.of(&all)?),
+                let pattern = n(self.of(&all)?);
+                match self.once_in(2) {
+                    true => SketchOp::RemovePattern { pattern },
+                    false => SketchOp::DissolvePattern { pattern },
                 }
             }
         })

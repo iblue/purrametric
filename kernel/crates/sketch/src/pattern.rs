@@ -36,6 +36,7 @@
 //! extent of an instance makes an entity of the user in its place, and deleting an entity of an instance skips the
 //! instance. After every batch the instances are brought up to date (`pattern/settle.rs`).
 
+mod dissolve;
 mod make;
 mod motion;
 mod restore;
@@ -47,8 +48,8 @@ use std::convert::Infallible;
 
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_with_tolerance,
-    equal_exact, sin_cos,
+    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify,
+    compare_with_tolerance, equal_exact, sin_cos,
 };
 
 use crate::constraint::{Constraint, ValueConstraint};
@@ -482,6 +483,17 @@ impl Sketch {
     /// O(seeds of the patterns).
     pub(crate) fn is_seed(&self, entity: EntityId) -> bool {
         self.patterns().any(|(_, p)| p.seeds.contains(&entity))
+    }
+
+    /// Whether a pattern repeats the entity or lies about it: without it the pattern would lose a seed or go.
+    ///
+    /// # Cost
+    /// O(seeds of the patterns).
+    fn is_needed_by_a_pattern(&self, entity: EntityId) -> bool {
+        self.is_seed(entity)
+            || self
+                .patterns()
+                .any(|(_, p)| p.layout.axis() == Some(&PatternAxis::Line(entity)))
     }
 
     /// Whether an instance of a pattern has an image of the point.
@@ -945,9 +957,13 @@ impl Sketch {
 
     /// Where the place `at` of the seed lies in the instance `steps` away, the step taken as it stands.
     fn place_in(&self, pattern: PatternId, at: Vec3, steps: Steps) -> Vec3 {
+        self.motion_to(pattern, steps).apply_point(at)
+    }
+
+    /// The motion from the seed to the instance `steps` away, the step taken as it stands.
+    fn motion_to(&self, pattern: PatternId, steps: Steps) -> Transform {
         self.instance_motion(self.pattern(pattern), steps, self)
             .motion(|p| self.point(p).position)
-            .apply_point(at)
     }
 
     /// The points of instances that need no unknown of their own: those that nothing but instances uses and that are

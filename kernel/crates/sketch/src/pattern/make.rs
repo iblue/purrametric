@@ -246,7 +246,7 @@ impl Sketch {
     ///
     /// # Cost
     /// O(entities + constraints).
-    fn delete_step(&mut self, step: EntityId) {
+    pub(super) fn delete_step(&mut self, step: EntityId) {
         let points = self.entity(step).geometry.points();
         let (start, _) = self.entity(step).geometry.ends().expect("a step has two ends");
         let own = |c: &Constraint<SketchPointId, EntityId>| {
