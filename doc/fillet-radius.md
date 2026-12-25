@@ -323,6 +323,16 @@ Walk inwards to the original pair of supports. A change can lie before the origi
 
 A guide ends at a Vertex. A contact Curve can exit its support at a separate Point on a rim Edge incident to that Vertex. The exit and the guide end are determined independently. If a point crossing near the station bounds the outside interval, compare the entire intervening contact segment with the sum of the contact and Edge tolerances. The diagonal of its box bounds its extent. Within that tolerance, use the measured crossing for the Lane and retain the terminal station for the section. A return to the same Point after a longer excursion, a crossing of a remote Edge and a run along the rim do not qualify.
 
+The same holds for the intervals between the crossings along a contact, on which the choice of its Face, of a cliff Edge and of a notch rests. Two places on a contact between which it covers no more than the sum of its own tolerance and that of the Edges crossed there are one place. An interval between them is the noise of a crossing and no part of the contact.
+
+| Two neighbouring places on the contact | Treatment |
+|---|---|
+| An end of the stretch asked about, and a crossing within the tolerances of it | The crossing lies at that end. |
+| Two crossings within the tolerances of each other | The first of them stands for both. |
+| Farther apart | An interval of its own, on the Face or off it by its middle. |
+
+The [boss beside the Edge of a block](../kernel/parts/bugs/round-below-a-boss-that-reaches-0-23-beyond-a-wall.test.toml) shows it: the contact crosses the Edge of the wall where the blended Edge starts. With the wall tilted by 10⁻¹⁰ mm the crossing lay 1.5 · 10⁻¹¹ mm inside the range of the Edge, and this interval was taken for a part of the contact on its Face.
+
 ## A chain that ends where the Edges go on
 
 An Edge can continue tangentially beyond the end of its chain because the selection leaves the next Edge out: the arc at the corner of a plate, rounded without the straight Edges beside it. The Face on one side then ends at a smooth Edge, and over it the ball would only roll on along the Edge left out. The choice of the selection decides: the chain ends where its Edge ends, and no contact changes its Face there or past it.
