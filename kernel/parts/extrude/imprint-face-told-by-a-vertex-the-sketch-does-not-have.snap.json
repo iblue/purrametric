@@ -13,10 +13,10 @@
       "vertices": 0,
       "genus": 0,
       "volume": 942.4777960769379,
-      "area": 816.8140899333462,
+      "area": 816.8140899333464,
       "centroid": [
         20.0,
-        -5.646735591576942e-17,
+        7.152531749330794e-16,
         1.5
       ],
       "min": [
@@ -40,13 +40,13 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 40
+        "CurveEvaluations": 68
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 181,
+        "CurveEvaluations": 145,
         "SurfaceEvaluations": 132
       }
     }

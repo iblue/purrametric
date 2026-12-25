@@ -2,7 +2,7 @@
 //! selection allows is placed as the app places it, on the references the kernel named. The point then lies where it
 //! was offered, and a dimension of the value it measures moves nothing.
 
-use pm_features::FeatureError;
+use pm_api::errors::Refusal;
 use pm_naming::Name;
 use pm_numerics::{Vec2, Vec3};
 use pm_protocol::NameId;
@@ -142,14 +142,12 @@ pub fn snaps(bench: &mut Bench, sketch: &Name, drawn: &Drawn) -> (usize, Vec<Str
         let mut bench = bench.clone();
         let is_named = matches!(point.kind, SnapKindView::Center { .. } | SnapKindView::ArcMiddle { .. });
         let found = match bench.edit(sketch, &placed(&point.kind, point.turn, at.xy(), start)) {
+            // A line to another turn may run around more than once.
+            Err(refusal) if point.turn != 0 && matches!(*refusal, Refusal::Sketch(SketchError::OverlapsItself(_))) => {
+                Ok(())
+            }
             Err(refusal) => Err(format!("refused: {refusal:?}")),
             Ok(made) => match bench.update() {
-                // A line to another turn may run around more than once.
-                Err(e)
-                    if point.turn != 0 && matches!(e.error, FeatureError::Sketch(SketchError::OverlapsItself(_))) =>
-                {
-                    Ok(())
-                }
                 Err(e) => Err(format!("does not regenerate: {:?}", e.error)),
                 Ok(()) => {
                     let solved = bench.solved(sketch);

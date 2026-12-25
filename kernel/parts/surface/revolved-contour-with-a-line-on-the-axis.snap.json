@@ -13,7 +13,7 @@
       "vertices": 0,
       "genus": 0,
       "volume": 0.0,
-      "area": 3769.911184307749,
+      "area": 3769.9111843077512,
       "centroid": [
         0.0,
         5.0,
@@ -40,13 +40,13 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 60
       }
     },
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 213,
+        "CurveEvaluations": 179,
         "SurfaceEvaluations": 132
       }
     }

@@ -1,16 +1,18 @@
 //! Tests of regions, their names and profiles.
 
 use std::f64::consts::PI;
+use std::sync::Arc;
 
-use pm_geometry::{CubicEnds, Curve, Line};
+use pm_geometry::{CubicEnds, Curve, CurveEval, KnotVector, Line, NurbsCurve};
 use pm_naming::{Bound, Name, RegionSide, Token};
-use pm_numerics::{SplitMix64, Vec2, Vec3, asin, cos, sin};
+use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec2, Vec3, asin, cos, sin};
 
+use crate::conic_tests::{conic, points};
 use crate::curve::{EntityCurve, NamedCurve};
 use crate::edit::SketchEdit;
-use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
+use crate::entity::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity};
 use crate::error::SketchError;
-use crate::graph::{ArrangementEdge, OtherCurve};
+use crate::graph::{Arrangement, ArrangementEdge, OtherCurve};
 use crate::id::SketchObject;
 use crate::loops::{EntityPiece, SketchSegment};
 use crate::regions::{Region, areas};
@@ -974,6 +976,337 @@ fn a_closed_spline_and_its_image_bound_regions_where_both_turn_sharply_on_the_ax
         .collect();
     assert!(areas.iter().all(|&area| area > 0.0), "{areas:?}");
     assert_eq!((regions.len(), crossings), (3, 2), "{areas:?}");
+}
+
+/// The polygon through `corners`, closed, of lines between shared points.
+fn polygon(s: &mut Sketch, corners: &[(f64, f64)]) {
+    let points: Vec<_> = corners.iter().map(|&(x, y)| point(s, x, y)).collect();
+    for (k, &corner) in points.iter().enumerate() {
+        line(s, corner, points[(k + 1) % points.len()]);
+    }
+}
+
+/// A spline of degree 2 from (0, 2) down and back up to (0, 71) whose apex lies `aside` of the line between them, which
+/// turns at the height −78/7: its name.
+fn fold(s: &mut Sketch, aside: f64) -> Name {
+    let points = [(0.0, 2.0), (aside, -44.0), (0.0, 71.0)]
+        .map(|(x, y)| point(s, x, y))
+        .to_vec();
+    let spline = entity(
+        s,
+        EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points,
+            degree: 2,
+            closed: false,
+            knots: None,
+        }),
+    );
+    s.entity_curves(spline).expect("a curve")[0].name.clone()
+}
+
+#[test]
+fn a_spline_that_runs_back_along_itself_within_the_resolution_is_refused_by_its_name() {
+    // It lies in a rectangle whose top it ends on, with a line across it or to its start, or across its bottom.
+    for aside in [4e-11, 1e-6, 2e-5] {
+        for (bottom, side) in [(-30.0, Some(-10.0)), (-30.0, Some(2.0)), (-10.0, None)] {
+            let mut s = empty();
+            let name = fold(&mut s, aside);
+            polygon(&mut s, &[(-20.0, bottom), (20.0, bottom), (20.0, 71.0), (-20.0, 71.0)]);
+            if let Some(height) = side {
+                let [from, to] = [-20.0, 20.0].map(|x| point(&mut s, x, height));
+                line(&mut s, from, to);
+            }
+            let regions = s.regions().map(|r| r.len());
+            assert_eq!(
+                regions,
+                Err(SketchError::OverlapsItself(name)),
+                "{aside} {bottom} {side:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_sides_of_a_sharp_turn_bound_the_regions_beside_them_however_close_they_lie() {
+    // The sides of the turn lie 1.7 · aside · |t − 2/7| apart, for the smaller one within the linear resolution of each
+    // other up to 0.4 mm from it. A point lies in one region at most, and in none beside the sketch.
+    let mut random = SplitMix64::new(1);
+    for aside in [1e-4, 1e-3] {
+        let mut s = empty();
+        fold(&mut s, aside);
+        polygon(&mut s, &[(-20.0, -30.0), (20.0, -30.0), (20.0, 71.0), (-20.0, 71.0)]);
+        let [from, to] = [-20.0, 20.0].map(|x| point(&mut s, x, -10.0));
+        line(&mut s, from, to);
+        let regions = s.regions().expect("regions");
+        let mut sizes: Vec<f64> = regions
+            .iter()
+            .map(|r| r.loops[0].signed_area().expect("in closed form"))
+            .collect();
+        sizes.sort_by(f64::total_cmp);
+        let expected = [0.0, 800.0, 1620.0, 1620.0];
+        assert_eq!(sizes.len(), expected.len(), "{aside}: {sizes:?}");
+        assert!(
+            sizes
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 40.0 * aside && *a > 0.0),
+            "{sizes:?}"
+        );
+        for _ in 0..2000 {
+            let p = Vec3::new(random.between(-1.0, 1.0) * 1e-4, random.between(-11.5, 3.0), 0.0);
+            let holding = regions.iter().filter(|r| r.contains_point(p) == Some(true)).count();
+            assert!(holding <= 1, "{aside}: {p:?}");
+        }
+        for region in &regions {
+            for p in region.interior_points().take(20) {
+                let holding = regions.iter().filter(|r| r.contains_point(p) == Some(true)).count();
+                assert_eq!(holding, 1, "{aside}: {p:?}");
+            }
+        }
+        assert!(
+            regions
+                .iter()
+                .all(|r| r.contains_point(Vec3::new(-0.6, -200.0, 0.0)) == Some(false))
+        );
+    }
+}
+
+#[test]
+fn a_spline_a_little_beside_a_line_bounds_every_strip_between_them_or_is_refused_with_both_names() {
+    // The rectangle 40 × 20 and a spline between the corners of its top side, 1e-5 to 1e-3 mm off it at each of its
+    // points, to either side: they cross at flat angles and touch, and lie on each other in places.
+    let deviations = [1e-5, 3e-5, 1e-4, 3e-4, 1e-3];
+    let seeds = 0..20;
+    for (deviation, seed) in deviations
+        .into_iter()
+        .flat_map(|d| seeds.clone().map(move |seed| (d, seed)))
+    {
+        let case = format!("{deviation}, seed {seed}");
+        let mut random = SplitMix64::new(seed);
+        let mut s = empty();
+        let [a, b, c, d] = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)].map(|(x, y)| point(&mut s, x, y));
+        let sides = [(a, b), (b, c), (c, d), (d, a)].map(|(from, to)| line(&mut s, from, to));
+        let mut points = vec![d];
+        points.extend((1..9).map(|k| {
+            point(
+                &mut s,
+                40.0 * f64::from(k) / 9.0,
+                20.0 + deviation * random.between(-1.0, 1.0),
+            )
+        }));
+        points.push(c);
+        let spline = entity(
+            &mut s,
+            EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+                points,
+                ends: CubicEnds::Open([None, None]),
+                nodes: None,
+            }),
+        );
+        match s.regions() {
+            Ok(regions) => {
+                let areas: Vec<f64> = regions
+                    .iter()
+                    .map(|r| r.loops.iter().map(|l| l.signed_area().expect("in closed form")).sum())
+                    .collect();
+                assert!(areas.iter().all(|&area| area > 0.0), "{case}: {areas:?}");
+                let whole: f64 = areas.iter().sum();
+                assert!((whole - 800.0).abs() < 60.0 * deviation, "{case}: {whole}");
+            }
+            Err(SketchError::IntersectionFailed { a, b }) => {
+                let mut names = [sides[2], spline].map(|e| s.entity_curves(e).expect("a curve")[0].name.clone());
+                names.sort();
+                let mut found = [a, b];
+                found.sort();
+                assert_eq!(found, names, "{case}");
+                // Over a whole piece within twice the resolution of each other, with as much area on one side as on the
+                // other.
+                assert!(deviation < 4.0 * LINEAR_RESOLUTION, "{case}");
+            }
+            Err(e) => panic!("{case}: {e:?}"),
+        }
+    }
+}
+
+#[test]
+fn two_conics_that_meet_at_an_end_or_nearly_everywhere_divide_the_plane_as_their_contours_do() {
+    // Pairs of conics, each closed by its chord: they touch at a common end, cross 11.5 mm behind it, having parted by
+    // 6·10⁻⁴ mm, and once more; one ends on the other at its sharp shoulder, beside a crossing; two that are nearly
+    // equal cross in the middle.
+    type Place = (f64, f64);
+    let full = |start: Place, end: Place, apex: Place, shoulder: Place| {
+        let [start, end, apex, shoulder] = [start, end, apex, shoulder].map(|(x, y)| Vec2::new(x, y));
+        let middle = (start + end) * 0.5;
+        (
+            [start, end, apex],
+            (shoulder - middle).length() / (apex - middle).length(),
+        )
+    };
+    let by =
+        |[start, end, apex]: [Place; 3], fullness: f64| ([start, end, apex].map(|(x, y)| Vec2::new(x, y)), fullness);
+    let common = (-1.6431142875408815, -24.670750190360117);
+    let pairs = [
+        [
+            full(
+                common,
+                (-0.9818675873450361, -11.669618452406812),
+                (-31.531246102175242, 48.576346261460436),
+                (-19.09627690616679, 21.110256172257625),
+            ),
+            full(
+                (-7.944724676814985, 11.858992543001715),
+                common,
+                (-14.883914894919094, 7.7785914146082105),
+                (-12.998553573811579, 5.1281589363240085),
+            ),
+        ],
+        [
+            by(
+                [
+                    (0.0, 0.0),
+                    (0.748131115018844, 45.14747443774559),
+                    (-24.16570850894495, 8.588584396401767),
+                ],
+                0.9909091012809169,
+            ),
+            full(
+                (-16.11929354077403, 11.712773348372002),
+                (-23.942619908319514, 8.715722004280774),
+                (-24.428562629594403, -38.73647559843131),
+                (-20.865613731436948, 0.9234960578904507),
+            ),
+        ],
+        [
+            by(
+                [
+                    (47.76232660690412, 45.347221744802525),
+                    (-28.864144071683384, -34.18104870138171),
+                    (-24.44932982876703, 22.223092548242384),
+                ],
+                0.707097162907558,
+            ),
+            by(
+                [
+                    (45.94678053043346, 46.690277771617964),
+                    (-27.830115796979545, -35.4883774687302),
+                    (-25.40531550445986, 21.03629040688319),
+                ],
+                0.707097162907558,
+            ),
+        ],
+    ];
+    let mut random = SplitMix64::new(1);
+    for (k, pair) in pairs.iter().enumerate() {
+        let mut s = empty();
+        // The contours as polygons, to tell on their own whether a place lies inside.
+        let contours = pair.map(|([start, end, apex], fullness)| {
+            let id = conic(&mut s, start, end, apex, fullness);
+            let of_curve = s.entity_curves(id).expect("a curve")[0].curve.clone();
+            let ends = points(&s, id);
+            line(&mut s, ends.start, ends.end);
+            (0..=4000)
+                .map(|i| of_curve.curve.eval(f64::from(i) / 4000.0).xy())
+                .collect::<Vec<Vec2>>()
+        });
+        let holds = |contour: &[Vec2], p: Vec2| {
+            let crossed = |a: Vec2, b: Vec2| (a.y > p.y) != (b.y > p.y) && (b - a).cross(p - a) * (b.y - a.y) > 0.0;
+            let around = contour.iter().zip(contour.iter().cycle().skip(1));
+            around.filter(|&(&a, &b)| crossed(a, b)).count() % 2 == 1
+        };
+        let regions = s.regions().unwrap_or_else(|e| panic!("pair {k}: {e:?}"));
+        // Per region in which of the two contours its places lie, the same for all of them.
+        let mut lies_in: Vec<Option<[bool; 2]>> = vec![None; regions.len()];
+        for _ in 0..3000 {
+            let p = Vec2::new(random.between(-30.0, 50.0), random.between(-36.0, 48.0));
+            let inside: [bool; 2] = [holds(&contours[0], p), holds(&contours[1], p)];
+            let told: Vec<Option<bool>> = regions.iter().map(|r| r.contains_point(p.with_z(0.0))).collect();
+            if told.contains(&None) {
+                continue;
+            }
+            let holding: Vec<usize> = (0..regions.len()).filter(|&r| told[r] == Some(true)).collect();
+            assert_eq!(
+                holding.len(),
+                usize::from(inside[0] || inside[1]),
+                "pair {k}: {p:?} {holding:?}"
+            );
+            for r in holding {
+                assert_eq!(
+                    *lies_in[r].get_or_insert(inside),
+                    inside,
+                    "pair {k}: region {r} at {p:?}"
+                );
+            }
+        }
+        assert!(lies_in.iter().flatten().count() >= 3, "pair {k}: {lies_in:?}");
+    }
+}
+
+#[test]
+fn a_graph_that_is_not_one_drawn_in_the_plane_is_refused_with_the_curves_that_run_along_each_other() {
+    // The square 10 × 10 with a diagonal and a curve that leaves the same corner along it, on its upper side, and ends
+    // in the corner below it: they cross, but the graph has no node there.
+    let s = empty();
+    let sketch = s.name().clone();
+    let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let bezier = |points: &[Vec3]| {
+        let degree = points.len() - 1;
+        let knots = [vec![0.0; points.len()], vec![1.0; points.len()]].concat();
+        let knots = Arc::new(KnotVector::new(degree, knots, false).expect("one span"));
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::new(knots, points.to_vec(), Vec::new()).expect("regular"),
+        ))
+    };
+    let ends = [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2), (0, 1)];
+    let curves: Vec<NamedCurve> = ends
+        .iter()
+        .enumerate()
+        .map(|(k, &(from, to))| {
+            let points = match k {
+                5 => vec![
+                    corners[from],
+                    Vec3::new(3.0, 3.0, 0.0),
+                    Vec3::new(4.0, 12.0, 0.0),
+                    corners[to],
+                ],
+                _ => vec![corners[from], corners[to]],
+            };
+            NamedCurve {
+                name: Name::numbered(Some(sketch.clone()), Token::Line, k as u32 + 1),
+                curve: EntityCurve {
+                    curve: bezier(&points),
+                    t0: 0.0,
+                    t1: 1.0,
+                    closed: false,
+                    start: None,
+                    end: None,
+                },
+            }
+        })
+        .collect();
+    let graph = |count: usize| Arrangement {
+        curves: curves[..count].to_vec(),
+        nodes: corners.to_vec(),
+        edges: ends[..count]
+            .iter()
+            .enumerate()
+            .map(|(curve, &(from, to))| ArrangementEdge {
+                curve,
+                t0: 0.0,
+                t1: 1.0,
+                from: Some(from),
+                to: Some(to),
+                others: Vec::new(),
+            })
+            .collect(),
+    };
+    assert_eq!(
+        areas(&graph(5)).map(|areas| areas.len()).ok(),
+        Some(2),
+        "the halves of the square"
+    );
+    let refused = areas(&graph(6)).err();
+    let (a, b) = (curves[4].name.clone(), curves[5].name.clone());
+    assert_eq!(refused, Some(SketchError::IntersectionFailed { a, b }));
 }
 
 #[test]

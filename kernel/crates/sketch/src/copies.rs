@@ -17,6 +17,8 @@
 //! entity takes the copies of the points of its original again; a copy whose original is gone goes, with what needs
 //! it; a copy that nothing uses goes.
 
+use std::collections::BTreeSet;
+
 use pm_naming::Name;
 use pm_numerics::Motion2;
 
@@ -249,6 +251,53 @@ impl Sketch {
     /// O(entities + constraints + patterns).
     pub(crate) fn is_entity_used(&self, e: EntityId) -> bool {
         !self.constraints_on_entity(e).is_empty() || !self.copies_of_entity(e).is_empty() || self.is_seed(e)
+    }
+
+    /// Marks the points and entities of a content that are copies on another turn, all of which are in the sketch
+    /// already. An original can have been made after its copy: an entity that takes the place of another takes over its
+    /// copies.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] for an original the content lacks or has as an
+    /// object of another class; [`SketchError::WrongEntityKind`] with a copy that is none: on turn 0, of a copy, or an
+    /// entity whose kind and points are not those of its original on the turn; [`SketchError::NoOtherTurn`] in a sketch
+    /// whose Faces do not go around.
+    ///
+    /// # Cost
+    /// O(copies · points), to find the copies of the points of an original.
+    pub(crate) fn restore_copies(
+        &mut self,
+        points: Vec<(SketchPointId, TurnCopy<Name>)>,
+        entities: Vec<(EntityId, TurnCopy<Name>)>,
+    ) -> Result<(), SketchError> {
+        let copied: BTreeSet<SketchPointId> = points.iter().map(|&(id, _)| id).collect();
+        for (id, copy) in points {
+            let of = self.point_id(&copy.of)?;
+            let name = &self.point(id).name;
+            if copy.turn == 0 || copied.contains(&of) {
+                return Err(SketchError::WrongEntityKind(name.clone()));
+            }
+            self.motion_of_turn(copy.turn, name)?;
+            self.set_point_copy(id, TurnCopy { of, turn: copy.turn });
+        }
+        let copied: BTreeSet<EntityId> = entities.iter().map(|&(id, _)| id).collect();
+        for (id, copy) in entities {
+            let of = self.entity_id(&copy.of)?;
+            if copy.turn == 0 || copied.contains(&of) {
+                return Err(SketchError::WrongEntityKind(self.entity(id).name.clone()));
+            }
+            // The copy has the kind and the points of its original on the turn; its numbers (a radius, a moved curve)
+            // are those of the original.
+            let copy = TurnCopy { of, turn: copy.turn };
+            let geometry = self.copied_geometry(copy)?;
+            let stored = &self.entity(id).geometry;
+            if geometry.token() != stored.token() || geometry.points() != stored.points() {
+                return Err(SketchError::WrongEntityKind(self.entity(id).name.clone()));
+            }
+            self.set_geometry(id, geometry);
+            self.set_entity_copy(id, copy);
+        }
+        Ok(())
     }
 
     /// Counts the turns of the copies the other way: a copy k turns on becomes one −k turns on, for an R that is the
