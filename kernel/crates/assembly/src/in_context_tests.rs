@@ -429,7 +429,10 @@ fn a_sketch_in_space_is_offered_the_middles_and_centres_around_and_takes_them_wh
                 .derived(DerivationKind::Convert, &[source], &sketch, None)
                 .expect("taken");
             for point in &curve.points {
-                assert!(point.seen.dist(point.position) < NEAR, "in space a point is where it is seen");
+                assert!(
+                    point.seen.dist(point.position) < NEAR,
+                    "in space a point is where it is seen"
+                );
                 let place = match &point.kind {
                     SnapKind::Center { .. } => {
                         centers += 1;

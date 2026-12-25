@@ -97,10 +97,10 @@ mod triangulation;
 pub use align::LoopPiece;
 pub use answers::{CurveQuestion, IntersectionAnswers, SharedSurfaces};
 pub use blend_build::{
-    BLEND_MARCH_HALVINGS, BlendRidge, ContactContinuation, ContactCrossing, ContactWay, CurvatureBounds,
+    BLEND_MARCH_HALVINGS, BlendRidge, ContactContinuation, ContactCrossing, ContactPath, ContactWay, CurvatureBounds,
     ExposedSection, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild, GeometricAlgorithmsBlendSurface,
-    GeometricAlgorithmsBlended, GeometricAlgorithmsCurvatureStrip, OnTheWay, SoughtContact, SupportSearch,
-    run_out_opening,
+    GeometricAlgorithmsBlended, GeometricAlgorithmsCurvatureStrip, OnTheWay, SectionCurve, SectionStep, SectionWalk,
+    SoughtContact, SupportSearch, WalkDirection, WalkEnd, run_out_opening,
 };
 pub use chain_offset::{ChainOffsetError, Join, MovedFrom, MovedPiece};
 pub use check::{GeometricAlgorithmsSurfaceCurve, UnverifiedClearance};
