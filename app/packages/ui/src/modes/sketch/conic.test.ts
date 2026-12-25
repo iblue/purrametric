@@ -9,7 +9,15 @@ import { CHAMFER_TOOL } from './chamfer-tool';
 import { type ConstraintKind, constraintOps } from './constraints';
 import { type Candidate, chooseCandidate, existingDimension, rangeOf, unitOf } from './dimensions';
 import { CONIC_TOOL } from './drawing-tools';
-import { BRIDGE_TOOL, EXTEND_TOOL, FILLET_TOOL, SELECT_TOOL, SPLIT_TOOL, TRIM_TOOL } from './editing-tools';
+import {
+  BRIDGE_TOOL,
+  EXTEND_TOOL,
+  FILLET_TOOL,
+  INSERT_SPLINE_POINT_TOOL,
+  SELECT_TOOL,
+  SPLIT_TOOL,
+  TRIM_TOOL,
+} from './editing-tools';
 import { constraintKindKey, sketchLabels } from './labels';
 import { isSource } from './picks';
 import { deletionOps } from './selection-ops';
@@ -416,6 +424,21 @@ describe('a bridge at a conic', () => {
   });
 });
 
+/** The pointer on the point `name` at (x, 0). */
+function onEnd(name: NameId, x: number, type: 'down' | 'move' = 'down'): ToolEvent {
+  const input = {
+    snap: snap(x, 0, onPoint(name)),
+    position: [x, 0, 0],
+    hit: { kind: 'point', name, turn: 0 },
+  } as const;
+  return { type, input: { ...input, screen: { x, y: 0 }, toggle: false } };
+}
+
+/** A click on the curve `name` at (x, y). */
+function onCurve(name: NameId, x: number, y: number): ToolEvent {
+  return click(snap(x, y), { kind: 'curve', name, turn: 0, position: [x, y, 0] });
+}
+
 describe('a click near the end of a conic', () => {
   const context = { ...TOOL_CONTEXT, lookup: LOOKUP };
   const points = [CONIC.start, CONIC.end, CONIC.apex, CONIC.shoulder];
@@ -432,6 +455,47 @@ describe('a click near the end of a conic', () => {
     expect(preferred(EXTEND_TOOL)).toEqual([CONIC.start, CONIC.legA, LINE_1]);
     expect(preferred(FILLET_TOOL)).toEqual([]);
     expect(preferred(CHAMFER_TOOL)).toEqual([]);
+  });
+
+  describe('that a tool refuses', () => {
+    /** The conic with its legs and the line its start is on, without the curves beside it. */
+    const alone = {
+      ...context,
+      lookup: lookupSketch({
+        ...CONIC_SKETCH,
+        entities: CONIC_SKETCH.entities.filter(({ name }) =>
+          [LINE_1, CONIC.conic, CONIC.legA, CONIC.legB].some((shown) => shown === name),
+        ),
+      }),
+    };
+
+    it('is a corner the kernel says why it stays, with a line and at its free end, marked by none', () => {
+      const corners = [
+        [CONIC.start, 10],
+        [CONIC.end, 18],
+      ] as const;
+      for (const [corner, x] of corners) {
+        for (const tool of [instantiate(FILLET_TOOL), instantiate(CHAMFER_TOOL)]) {
+          expect(tool.handle(onEnd(corner, x, 'move'), alone)).toEqual([]);
+          expect([tool.draft(null, alone), tool.marksSnap()]).toEqual([null, false]);
+          expect(batches(tool.handle(onEnd(corner, x), alone))).toMatchObject([[{ corner: named(corner) }]]);
+        }
+      }
+    });
+
+    it('is taken to extend, unless a line ends there, and to insert a point into, for the kernel to refuse', () => {
+      const extending = instantiate(EXTEND_TOOL);
+      expect(extending.handle(onCurve(CONIC.conic, 17, 1), alone)).toEqual([]);
+      expect(batches(extending.handle(onCurve(LINE_1, 5, 0), alone))).toEqual([
+        [{ type: 'extend', entity: named(CONIC.conic), end: named(CONIC.end), target: named(LINE_1) }],
+      ]);
+      const atTheLine = instantiate(EXTEND_TOOL);
+      atTheLine.handle(onEnd(CONIC.start, 10), alone);
+      expect(atTheLine.preview(null).picked).toEqual([LINE_1, CONIC.start]);
+      expect(batches(instantiate(INSERT_SPLINE_POINT_TOOL).handle(onCurve(CONIC.conic, 17, 1), alone))).toEqual([
+        [{ type: 'insertSplinePoint', entity: named(CONIC.conic), position: [17, 1, 0] }],
+      ]);
+    });
   });
 
   it('means it as a curve to repeat and to mirror, and nothing in particular to the tool that draws one', () => {

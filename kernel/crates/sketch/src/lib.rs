@@ -149,6 +149,8 @@ mod metric_tests;
 #[cfg(test)]
 mod mirror_tests;
 #[cfg(test)]
+mod model_tangency_tests;
+#[cfg(test)]
 mod pattern_tests;
 #[cfg(test)]
 mod place_tests;

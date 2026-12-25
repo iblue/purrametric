@@ -51,7 +51,7 @@ struct Axis {
     origin: Vec3,
     direction: Vec3,
     reflection: Transform,
-    /// Whether no solve moves the line ([`Sketch::is_fixed`] for both of its ends).
+    /// Whether no solve moves the line ([`Sketch::is_unmoved`]).
     fixed: bool,
 }
 
@@ -205,7 +205,7 @@ impl Sketch {
             origin,
             direction,
             reflection,
-            fixed: self.is_fixed(ends.start) && self.is_fixed(ends.end),
+            fixed: self.is_unmoved(line),
         })
     }
 

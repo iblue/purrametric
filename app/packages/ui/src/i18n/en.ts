@@ -1456,14 +1456,12 @@ export const en = {
   'hint.tool.arc': 'Click the centre, the start and the end. The pointer’s motion sets the direction.',
   'hint.tool.tangentArc': 'Click the end of a line or an arc, or anywhere on a curve, then the end of the arc.',
   'hint.tool.conic':
-    'Click the start and the end, then the apex, where the tangents at both ends meet, then a point that sets how full ' +
-    'the curve is: rho goes from 0 at the straight line to 1 at the apex.',
+    'Click the start and the end, then the apex, where the tangents at both ends meet, then a point that sets how full the curve is (rho, from 0 to 1).',
   'hint.tool.spline':
     'Click the points the curve runs through; a double click, Enter or Esc ends it, a click on the first point ' +
     'closes it.',
   'hint.tool.controlPointSpline':
-    'Click the control points; a double click, Enter or Esc ends the spline, a click on the first point closes it. ' +
-    'The degree is set below; while there are few points it is their number less one.',
+    'Click the control points; a double click, Enter or Esc ends the spline, a click on the first closes it. The degree is set below; it stays below the number of points.',
   'hint.tool.text': 'Click where the text begins, then type. The point above the start turns and scales the text.',
   'hint.tool.threePointArc': 'Click the start and the end, then a point the arc runs through.',
   'hint.tool.point': 'Click to place a point.',
@@ -1480,7 +1478,7 @@ export const en = {
     'Click a corner where two lines meet. The first distance lies on the line nearer to the pointer. The original corner stays as a point on both lines.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
   'hint.tool.bridge':
-    'Click where the bridge leaves a curve, at its end or along it, then where it meets another curve. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
+    'Click where the bridge leaves a curve, at its end or along it, then where it meets another. Continuity and tension are set below; the tension stays as a dimension.',
   'hint.tool.mirror':
     'Select entities, press Enter, then click a line of the sketch or of the model. Images and originals follow each other.',
   'hint.tool.linearPattern':
@@ -2501,7 +2499,8 @@ export const en = {
   'error.Sketch.NotAChain': '{objects} do not form one chain. Choose lines and arcs that follow each other.',
   'error.Sketch.NotOnEntity': '{o0} does not lie on {o1}.',
   'error.Sketch.NoIntersection': '{o0} meets nothing there to be trimmed at or extended to.',
-  'error.Sketch.IntersectionFailed': 'The intersection of {o0} and {o1} failed.',
+  'error.Sketch.IntersectionFailed':
+    'The intersection of {o0} and {o1} failed. Where they run closely along each other, put one onto the other or move them apart.',
   'error.Sketch.Crowded': 'End and intersection points of {objects} lie too close together.',
   'error.Sketch.BelowMinimumSize': 'A piece of the boundary of {objects} is shorter than the minimum size.',
   'error.Sketch.PlanarOnly': 'This exists only in a planar sketch, not in a 3D sketch or a Surface Sketch.',
@@ -2566,7 +2565,7 @@ export const en = {
   'error.Sketch.StepOfPattern': '{o0} sets the spacing of a pattern and cannot be cut.',
   'error.Sketch.NotOnFaces': '{o0} does not lie on the faces of the sketch. Convert only what lies on them.',
   'error.Sketch.OverlapsItself':
-    '{o0} lies over itself on the faces: it runs around them and on along its own start. Make it shorter than once around.',
+    '{o0} lies over itself: it runs back along its own way, or around the faces and on along its own start. Change it so that no part of it lies on another.',
   'error.Sketch.NoOtherTurn':
     '{o0} has no other turn: only a sketch on faces that go around repeats. Use it on the turn where it is.',
   'error.Sketch.NotCubic':

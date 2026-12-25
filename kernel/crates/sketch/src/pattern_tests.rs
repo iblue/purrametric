@@ -197,7 +197,13 @@ fn every_kind_is_repeated_along_a_row_a_grid_about_a_point_and_once_around() {
         let (after, id) = repeated(&s, &seeds, layout.clone());
         let pattern = after.pattern(id);
         let places: Vec<Steps> = pattern.places().collect();
-        assert_eq!(instances(&after).len(), places.len() * seeds.len(), "{layout:?}");
+        // The conic brings its two legs.
+        assert_eq!(pattern.seeds.len(), seeds.len() + 2);
+        assert_eq!(
+            instances(&after).len(),
+            places.len() * pattern.seeds.len(),
+            "{layout:?}"
+        );
         for steps in places {
             for &(kind, seed) in &kinds {
                 let copy = instance(&after, seed, steps.index()).unwrap_or_else(|| panic!("a {kind} at {steps:?}"));

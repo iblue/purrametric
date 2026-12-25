@@ -10,7 +10,11 @@
 //! **An entity taken over** stands on the points of the instance and is named as a piece of the entity it replaces, so
 //! that references find it. It follows the pattern through these points, and where a cut takes one off, by the relation
 //! that keeps the point on it ([`crate::cut_off`]). The pattern notes that it makes no entity there
-//! ([`crate::SketchPattern::taken`]) until the instance is skipped and brought back.
+//! ([`crate::SketchPattern::taken`]) until the instance is skipped and brought back. The legs of a spline or a conic in
+//! that instance are taken over with it.
+//!
+//! **The legs of a seed** are seeds of their own, where they are repeated. The pieces of one whose legs are have theirs
+//! repeated as well ([`Sketch::replace_seed_legs`]).
 //!
 //! **A step** is neither cut nor split: every instance would move. Deleting it deletes the pattern. At a corner it is
 //! no segment, so that the corner it starts at can be rounded.
@@ -29,9 +33,9 @@ use super::{InstanceOf, Steps};
 impl Sketch {
     /// The entity an edit of its extent changes: the entity itself, or in the place of one of an instance a new one of
     /// the user on the same points (module doc), with its relations; a circle keeps the radius of its seed by an
-    /// `EqualRadius`. What repeats the replaced one in a later pattern repeats the new one, with the relations on it; a
-    /// point that lay on it as the image of one a cut took off, e.g. of a sharp corner, and that such a pattern repeats
-    /// as well, is held on it.
+    /// `EqualRadius`. The legs of a spline or a conic in that instance come with it, as they go with it. What repeats
+    /// the replaced one in a later pattern repeats the new one, with the relations on it; a point that lay on it as the
+    /// image of one a cut took off, e.g. of a sharp corner, and that such a pattern repeats as well, is held on it.
     ///
     /// # Errors
     /// [`SketchError::StepOfPattern`] with a step.
@@ -46,6 +50,12 @@ impl Sketch {
         let Some(instance) = entity.instance else {
             return Ok(id);
         };
+        for leg in self.legs_of(id) {
+            let there = self.entity(leg).instance;
+            if there.is_some_and(|leg| (leg.pattern, leg.steps) == (instance.pattern, instance.steps)) {
+                self.own_entity(leg)?;
+            }
+        }
         let name = self.piece_name(&entity.name);
         let own = self.insert_entity(name, entity.geometry.clone(), entity.construction);
         for c in self.constraints_on_entity(id) {
@@ -150,6 +160,70 @@ impl Sketch {
                     .flat_map(|&steps| pieces.iter().map(move |&piece| (piece, steps))),
             );
         }
+    }
+
+    /// Makes the legs of `pieces` seeds of every pattern that repeats these and a leg of `old`, the form of the entity
+    /// they took the place of, and takes them over in the instances in which the user took over the piece. A piece in
+    /// an instance gets the legs that the pattern repeats with its seed.
+    ///
+    /// # Preconditions
+    /// `pieces` are seeds in the place of the entity ([`Sketch::replace_seed`]); they have their legs, or repeat pieces
+    /// that do, and the legs of `old` are still there.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] for a leg that is degenerate.
+    ///
+    /// # Cost
+    /// Nothing for a form without legs, else O(patterns · seeds); where one repeats a leg of `old`, O(legs · (points +
+    /// entities)) more.
+    pub(crate) fn replace_seed_legs(
+        &mut self,
+        old: &EntityGeometry<SketchPointId>,
+        pieces: &[EntityId],
+    ) -> Result<(), SketchError> {
+        let pairs = old.leg_pairs();
+        if pairs.is_empty() {
+            return Ok(());
+        }
+        for id in self.patterns_with(pieces) {
+            let is_repeated = |leg: EntityId| self.pattern(id).seeds.contains(&leg);
+            if !pairs.iter().any(|&pair| self.leg(pair).is_some_and(is_repeated)) {
+                continue;
+            }
+            for &piece in pieces {
+                let legs = self.legs_in_instance(piece)?;
+                let pattern = self.patterns_arena_mut().get_mut(id);
+                let taken = pattern.taken.iter().filter(|(seed, _)| *seed == piece);
+                let taken: Vec<Steps> = taken.map(|&(_, steps)| steps).collect();
+                for leg in legs {
+                    if !pattern.seeds.contains(&leg) {
+                        pattern.seeds.push(leg);
+                    }
+                    pattern.taken.extend(taken.iter().map(|&steps| (leg, steps)));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The legs of `entity`, in an instance those that repeat the legs of its seed, made where they do not exist yet.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] for a leg that is degenerate.
+    ///
+    /// # Cost
+    /// O(legs · (points + entities)) per pattern the entity comes through.
+    fn legs_in_instance(&mut self, entity: EntityId) -> Result<Vec<EntityId>, SketchError> {
+        let Some(InstanceOf { pattern, of, steps }) = self.entity(entity).instance else {
+            return Ok(self.legs_of(entity));
+        };
+        let mut legs = Vec::new();
+        for leg in self.legs_in_instance(of)? {
+            if self.pattern(pattern).seeds.contains(&leg) {
+                legs.extend(self.entity_in_instance(pattern, leg, steps)?);
+            }
+        }
+        Ok(legs)
     }
 
     /// Makes `joint`, which an edit put between the entities `between`, a seed of every pattern that repeats both of

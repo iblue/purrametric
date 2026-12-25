@@ -497,3 +497,30 @@ test('a refused pattern says why on its page, and Enter in the view makes one th
   await expect.poll(async () => (await content(page)).patterns).toBe(1);
   expect((await snapshot(page)).notices).toEqual([]);
 });
+
+/** Chooses the linear pattern for what is selected and presses Enter at once: the sketch has `patterns` then. */
+async function enterMakes(page: Page, patterns: number): Promise<void> {
+  await choose(page, 'tool.linearPattern');
+  await expect(page.getByText(PAGE)).toBeVisible();
+  await settled(page);
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(PAGE)).toBeHidden();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect.poll(async () => (await content(page)).patterns).toBe(patterns);
+}
+
+test('Enter makes the pattern right after its tool was chosen, from the menu of its panel and from its button', async ({
+  page,
+  kernel,
+}) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await addCircle(page, [-40, 0], 5);
+  await choose(page, 'tool.select');
+  await addToSelection(page, toPage, [-35, 0]);
+  // The first time the tool is in the menu, the second time it is the first button of the panel. What the first
+  // pattern repeats is selected again once its page closed.
+  await enterMakes(page, 1);
+  await enterMakes(page, 2);
+  expect((await snapshot(page)).notices).toEqual([]);
+});

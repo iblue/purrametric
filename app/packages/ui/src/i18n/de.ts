@@ -1507,13 +1507,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Das Ende einer Linie oder eines Bogens oder eine beliebige Stelle einer Kurve anklicken, dann das Ende des Bogens.',
   'hint.tool.threePointArc': 'Anfang und Ende anklicken, dann einen Punkt, durch den der Bogen läuft.',
   'hint.tool.conic':
-    'Anfang und Ende anklicken, dann die Spitze, in der sich die Tangenten beider Enden treffen, dann einen Punkt, der ' +
-    'bestimmt, wie voll die Kurve ist: Rho reicht von 0 an der geraden Linie bis 1 an der Spitze.',
+    'Anfang und Ende anklicken, dann die Spitze, in der sich ihre Tangenten treffen, dann einen Punkt, der bestimmt, wie voll die Kurve ist (Rho von 0 bis 1).',
   'hint.tool.text': 'Klicken, wo der Text beginnt, dann tippen. Der Punkt über dem Anfang dreht und skaliert den Text.',
   'hint.tool.spline':
     'Die Punkte anklicken, durch die die Kurve läuft; Doppelklick, Enter oder Esc beendet sie, ein Klick auf den ersten Punkt schließt sie.',
   'hint.tool.controlPointSpline':
-    'Die Kontrollpunkte anklicken; Doppelklick, Enter oder Esc beendet den Spline, ein Klick auf den ersten Punkt schließt ihn. Der Grad wird unten eingestellt; solange es wenige Punkte sind, ist er um eins kleiner als ihre Zahl.',
+    'Kontrollpunkte anklicken; Doppelklick, Enter oder Esc beendet den Spline, ein Klick auf den ersten schließt ihn. Der Grad (unten) bleibt unter der Zahl der Punkte.',
   'hint.tool.point': 'Klicken, um einen Punkt zu setzen.',
   'hint.tool.dimension':
     'Kreis, Bogen oder Kegelschnitt, zwei Punkte, Punkt und Linie oder zwei Linien anklicken; für die Länge einer Linie diese anklicken und dann daneben klicken.',
@@ -1528,7 +1527,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.extend':
     'Eine Linie oder einen Bogen nahe dem Ende anklicken, das verlängert werden soll, dann die Kurve, bis zu der es reichen soll.',
   'hint.tool.bridge':
-    'Anklicken, wo die Brücke eine Kurve verlässt, an ihrem Ende oder unterwegs, dann, wo sie auf eine andere Kurve trifft. Stetigkeit und Spannung jedes Endes unten einstellen; die Spannung bleibt als Bemaßung der Brücke.',
+    'Anklicken, wo die Brücke eine Kurve verlässt (am Ende oder unterwegs) und wo sie die andere trifft. Stetigkeit und Spannung unten; die Spannung bleibt als Bemaßung.',
   'hint.tool.mirror':
     'Elemente wählen, Enter drücken, dann eine Linie der Skizze oder des Modells anklicken. Spiegelbilder und Originale folgen einander.',
   'hint.tool.linearPattern':
@@ -2630,7 +2629,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
   'error.Sketch.NoIntersection': '{o0} trifft dort auf nichts, woran getrimmt oder bis wohin verlängert werden könnte.',
-  'error.Sketch.IntersectionFailed': 'Der Schnitt von {o0} und {o1} ist gescheitert.',
+  'error.Sketch.IntersectionFailed':
+    'Der Schnitt von {o0} und {o1} ist gescheitert. Wo sie dicht nebeneinander her laufen, eines auf das andere legen oder sie auseinanderschieben.',
   'error.Sketch.Crowded': 'End- und Schnittpunkte von {objects} liegen zu dicht beieinander.',
   'error.Sketch.BelowMinimumSize': 'Ein Stück des Rands von {objects} ist kürzer als die Mindestgröße.',
   'error.Sketch.PlanarOnly':
@@ -2698,7 +2698,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.StepOfPattern': '{o0} legt die Teilung eines Musters fest und lässt sich nicht abschneiden.',
   'error.Sketch.NotOnFaces': '{o0} liegt nicht auf den Flächen der Skizze. Nur übernehmen, was auf ihnen liegt.',
   'error.Sketch.OverlapsItself':
-    '{o0} liegt auf den Flächen über sich selbst: Es läuft um sie herum und auf seinem eigenen Anfang weiter. Das Element kürzer als einen Umlauf machen.',
+    '{o0} liegt über sich selbst: Es läuft auf seinem eigenen Weg zurück oder um die Flächen herum und auf seinem eigenen Anfang weiter. Das Element so ändern, dass kein Teil auf einem anderen liegt.',
   'error.Sketch.NoOtherTurn':
     '{o0} hat keinen anderen Umlauf: Nur eine Skizze auf Flächen, die ringsum laufen, wiederholt sich. Das Element auf seinem eigenen Umlauf verwenden.',
   'error.Sketch.NotCubic':

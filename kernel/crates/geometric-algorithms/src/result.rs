@@ -185,8 +185,9 @@ impl CurveOverlap {
 /// The result of the intersection of two curves.
 ///
 /// Invariant: `points` ascend by t, `overlaps` by t0, and they do not overlap each other; no point lies in an
-/// overlap (its ends included, which the overlap reports itself), and no two points lie within the tolerance of each
-/// other. Established by the intersection.
+/// overlap (its ends included, which the overlap reports itself), and where two points lie within the tolerance of each
+/// other, one of the curves goes away and comes back between them (the sides of a sharp turn across the other curve):
+/// it passes the place twice, once in each point. Established by the intersection.
 ///
 /// # Cost
 /// 48 bytes plus 48 bytes per point and per overlap on the heap.

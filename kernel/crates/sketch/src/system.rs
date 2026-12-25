@@ -1477,8 +1477,7 @@ impl System {
     }
 
     /// The start with every point and radius that the model holds in `sketch`, the sketch of the system, where it is in
-    /// `was`, the one in which what hangs on them lay with them; and with a point that a conic has got in the place of
-    /// another one, as the two were merged, where that one is there. The start itself where `was` is that sketch.
+    /// `was`, the one in which what hangs on them lay with them. The start itself where `was` is that sketch.
     ///
     /// # Cost
     /// O(points + entities).
@@ -1495,13 +1494,6 @@ impl System {
             if let Some(EntityGeometry::Circle(circle)) = was.try_entity(id).map(|e| &e.geometry) {
                 start[c] = circle.radius;
             }
-        }
-        for (id, entity) in sketch.entities() {
-            let there = was.try_entity(id).map(|e| &e.geometry);
-            let (EntityGeometry::Conic(now), Some(EntityGeometry::Conic(there))) = (&entity.geometry, there) else {
-                continue;
-            };
-            self.put_where_replaced(&mut start, now.to_array().into_iter().zip(there.to_array()), was);
         }
         start
     }
@@ -1837,15 +1829,16 @@ impl Builder<'_> {
     }
 
     /// The common point of two curves ([`Sketch::common_point`]), at which tangency and continuity are formulated
-    /// whenever there is one, not only at a shared end. This is no choice among solutions: tangent curves meet only
-    /// at their point of contact (lines: lie on each other), so a point on both is that point. Formulated anywhere
-    /// instead, "distance equal to a radius" would have a double root there: the distance of the centre from a line
-    /// through a point of the circle is r·cos θ for the angle θ between the line and the tangent at that point, so the
-    /// residual is about −r·θ²/2, never positive, with a vanishing gradient in θ. Its row equals that of the point on
-    /// the circle, so the system is singular at the solution: the analysis counts a degree of freedom too many, and
-    /// the solver, which sees no first-order effect of turning the line, lowers the residual by shrinking the radius
-    /// and stops with the angle still open by about √(2·target/r). Two circles with a point on both behave the same
-    /// way. At the common point the conditions have simple roots and independent rows.
+    /// whenever there is one, not only at a shared end: also at one that the model puts on both as the sketch lies now.
+    /// This is no choice among solutions: tangent curves meet only at their point of contact (lines: lie on each other),
+    /// so a point on both is that point. Formulated anywhere instead, "distance equal to a radius" would have a double
+    /// root there: the distance of the centre from a line through a point of the circle is r·cos θ for the angle θ
+    /// between the line and the tangent at that point, so the residual is about −r·θ²/2, never positive, with a
+    /// vanishing gradient in θ. Its row equals that of the point on the circle, so the system is singular at the
+    /// solution: the analysis counts a degree of freedom too many, and the solver, which sees no first-order effect of
+    /// turning the line, lowers the residual by shrinking the radius and stops with the angle still open by about
+    /// √(2·target/r). Two circles with a point on both behave the same way. At the common point the conditions have
+    /// simple roots and independent rows.
     ///
     /// # Cost
     /// That of [`Sketch::common_point`].
