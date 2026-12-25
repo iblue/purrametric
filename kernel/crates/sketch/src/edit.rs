@@ -1585,9 +1585,10 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Derived`] for two held points, [`SketchError::FollowsSeed`] if the one that would go is of an
-    /// instance of a pattern; [`SketchError::Degenerate`] for an entity whose points would coincide or that would run
-    /// through its own centre ([`Sketch::refuse_own_center`]), and with `remove` for a point and its own copy on
-    /// another turn or its own image in an instance, which never lie at one place.
+    /// instance of a pattern; [`SketchError::Degenerate`] for an entity whose points would coincide, itself or as an
+    /// image of them, or that would run through its own centre ([`Sketch::refuse_own_center`]), and with `remove` for a
+    /// point and its own copy on another turn or its own image in an instance, which never lie at one place. The sketch
+    /// is of no use after an error.
     pub(crate) fn merge(&mut self, keep: SketchPointId, remove: SketchPointId) -> Result<(), SketchError> {
         if keep == remove {
             return Ok(());
@@ -1604,17 +1605,21 @@ impl Sketch {
             (false, true) => (remove, keep),
             (true, false) | (false, false) => (keep, remove),
         };
-        let swap = |p: &SketchPointId| if *p == remove { keep } else { *p };
-        for e in self.entities_on_point(remove) {
-            if self.entity(e).geometry.map(swap).is_degenerate() {
-                return Err(SketchError::Degenerate(self.entity(e).name.clone()));
-            }
-        }
+        let swap = |p| if p == remove { keep } else { p };
         for c in [keep, remove].into_iter().flat_map(|p| self.constraints_on_point(p)) {
-            self.refuse_own_center(&self.constraint(c).constraint, |p| swap(&p))?;
+            self.refuse_own_center(&self.constraint(c).constraint, swap)?;
         }
+        // The images of the two points become one with them.
+        let on_turns = self.on_every_turn(remove).into_iter().map(|(p, _)| p);
+        let replaced: Vec<SketchPointId> = on_turns
+            .flat_map(|p| std::iter::once(p).chain(self.instances_behind(p)))
+            .collect();
+        let changed: Vec<EntityId> = replaced.into_iter().flat_map(|p| self.entities_on_point(p)).collect();
         self.replace_point(keep, remove);
-        Ok(())
+        match changed.into_iter().find(|&e| self.entity(e).geometry.is_degenerate()) {
+            Some(e) => Err(SketchError::Degenerate(self.entity(e).name.clone())),
+            None => Ok(()),
+        }
     }
 
     /// Refuses a point on the curve whose centre it is, with the points of both as `renamed` names them: only a curve

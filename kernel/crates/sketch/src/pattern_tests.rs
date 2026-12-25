@@ -724,6 +724,38 @@ fn a_chain_that_runs_on_shares_its_points_and_closes_once_around() {
     }
 }
 
+#[test]
+fn what_would_have_one_point_twice_by_its_images_refuses_the_merge() {
+    // A flank from A to B about the origin: where B becomes the image of A in the next instance, its image there
+    // becomes that of A in the one after, and a spline that runs through both has one point twice.
+    let mut s = empty();
+    let c = s.origin();
+    let ends = [point(&mut s, 20.0, 0.0), point(&mut s, 12.0, 14.0)];
+    let flank = line(&mut s, ends[0], ends[1]);
+    let (mut s, _) = repeated(&s, &[flank], about(&s, c, 5, None));
+    let image = |s: &Sketch, index: u32| {
+        let there = instance(s, flank, (index, 1)).expect("an instance");
+        let line = s.entity(there).geometry.line();
+        [line.start, line.end]
+    };
+    let (next, after_next) = (image(&s, 2), image(&s, 3));
+    let [between, last] = [point(&mut s, 40.0, 40.0), point(&mut s, 50.0, -20.0)];
+    let spline = entity(
+        &mut s,
+        EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: vec![next[1], between, after_next[0], last],
+            ends: CubicEnds::Open([None, None]),
+            nodes: None,
+        }),
+    );
+    let name = |s: &Sketch, p: SketchPointId| named(&s.point(p).name);
+    let (keep, remove) = (name(&s, next[0]), name(&s, ends[1]));
+    assert_eq!(
+        s.edit(&[SketchEdit::MergePoints { keep, remove }]).map(|_| ()),
+        Err(SketchError::Degenerate(s.entity(spline).name.clone()))
+    );
+}
+
 /// The sketch written and read again.
 fn read_again(s: &Sketch) -> Sketch {
     Sketch::from_content(s.name().clone(), *s.frame(), s.content()).expect("it opens")
