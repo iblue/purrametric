@@ -1,6 +1,6 @@
 import type { Revived, SketchEntityView, SnapKindView } from '@purrametric/protocol';
 import { named, type Op, type SketchPosition, turned } from '@purrametric/store';
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 
 import {
   ARC_TOOL,
@@ -1341,6 +1341,16 @@ describe('BRIDGE_TOOL', () => {
     expect(run(BRIDGE_TOOL, [at(2, 10, 0)], tools).instance.preview(null)).toEqual(NO_PREVIEW);
     const { instance } = run(BRIDGE_TOOL, [event('down', free(20, 3), curve(6))], modelContext());
     expect(instance.preview(null)).toEqual(NO_PREVIEW);
+  });
+
+  it('takes the second end while the bridge to it is previewed, which ends there as well', () => {
+    const { instance } = run(BRIDGE_TOOL, [at(2, 10, 0), event('move', free(0, 5), point(3))]);
+    const line = TEST_SKETCH.entities.find((entity) => entity.name === LINE_1);
+    assert(line);
+    const bridge = { ...line, name: 999, geometry: { type: 'line' as const, start: 2, end: 3 } };
+    const shown = lookupSketch({ ...TEST_SKETCH, entities: [...TEST_SKETCH.entities, bridge], previewed: [999] });
+    const effects = instance.handle(at(3, 0, 5), { ...context(), lookup: shown });
+    expect(batch(effects)).toEqual([{ type: 'bridge', ends: [endAt(LINE_1, 2, 'G1', 1), endAt(4, 3, 'G1', 1)] }]);
   });
 
   it('refuses a second pick of the same end, and takes the other end of the same curve', () => {

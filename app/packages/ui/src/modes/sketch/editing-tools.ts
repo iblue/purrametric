@@ -480,7 +480,8 @@ const NO_END: ExtendState = { picked: null, target: null };
 /**
  * The end of a curve of the sketch of a kind `takes` that is meant under the pointer (see `curveEnds`), on the turn it
  * is found on: of a curve hit its end nearer to where it is hit; at a point of the sketch that of the only such curve
- * that ends there, where a leg stands for no curve of its own (see `isLeg`). None if no end is meant.
+ * that ends there, where a leg stands for no curve of its own (see `isLeg`) and what a preview adds is none, as the tool
+ * finds the same end while it shows what a click there makes. None if no end is meant.
  *
  * # Cost
  * O(entities) for a point, and for every line that ends there that of `isLeg`; O(1) for a curve.
@@ -492,8 +493,12 @@ function pickedEnd(
 ): PickedEnd | null {
   const endsOf = (geometry: ViewGeometry) => (takes(geometry) ? curveEnds(geometry) : null);
   if (hit?.kind === 'point') {
-    const ending = lookup.sketch.entities.filter(
-      (entity) => endsOf(entity.geometry)?.includes(hit.name) === true && !isLeg(entity, lookup.sketch),
+    const { entities, previewed } = lookup.sketch;
+    const ending = entities.filter(
+      (entity) =>
+        endsOf(entity.geometry)?.includes(hit.name) === true &&
+        !isLeg(entity, lookup.sketch) &&
+        !previewed.includes(entity.name),
     );
     const [entity] = ending;
     return entity && ending.length === 1 ? { entity: entity.name, end: hit.name, turn: hit.turn } : null;
