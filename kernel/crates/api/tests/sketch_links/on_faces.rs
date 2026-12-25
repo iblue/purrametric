@@ -487,6 +487,22 @@ fn every_link_on_a_wall_of_a_block_holds_while_it_changes_its_sizes() {
 }
 
 #[test]
+fn a_chamfer_at_a_corner_of_the_faces_is_refused_with_their_boundary() {
+    // Two sides of the boundary end there besides the two lines, and they follow the model.
+    let scene = wall();
+    let link = links(&scene.places[0]).find(|link| link.name == AT_A_CORNER);
+    let mut refused = 0;
+    for source in &scene.sources {
+        if let Some(made) = linked(&scene, &scene.places[0], source, link.expect("the link")) {
+            let error = made.err().expect("no such corner");
+            assert!(error.contains("Derived") && error.contains("Boundary"), "{error}");
+            refused += 1;
+        }
+    }
+    assert!(refused > 0, "a corner of the wall is among the sources");
+}
+
+#[test]
 fn every_link_on_three_walls_holds_while_they_change_their_sizes() {
     holds_through_the_steps(&three_walls());
 }
@@ -608,8 +624,13 @@ fn notched(model: &mut Model, before: usize, places: &[Vec3], [from, to]: [f64; 
     regenerated.map_err(|e| said(&e.error))
 }
 
+/// The number of features of the slotted column before those of its slot: a sketch and its Extrude.
+const BEFORE_THE_SLOT: usize = 2;
+
 /// A link to an arc of the rim on top of the slotted column beside its slot holds on the whole arc where a notch is cut
-/// into it, also into the arc that lies across the end of the turn.
+/// into it, also into the arc that lies across the end of the turn, and on the arc again when the notches are taken
+/// back. Notches cut after the slot make pieces of a piece. With those cut before it the slot makes more pieces than
+/// before, and only their neighbours tell of which one these are.
 fn holds_on_a_notched_arc<const K: usize>() {
     /// The angles of the arc on the side of the slot away from the start of the seam: it runs across the seam where the
     /// plane at the slot does, and across the end of the turn of the second origin.
@@ -624,9 +645,6 @@ fn holds_on_a_notched_arc<const K: usize>() {
         find: |s, n| {
             let [from, to] = arc(n);
             let start = vertex(s, on_column(n, from, n[3]));
-/// The number of features of the slotted column before those of its slot: a sketch and its Extrude.
-const BEFORE_THE_SLOT: usize = 2;
-
             (edge(s, on_column(n, (from + to) / 2.0, n[3])), Some(start))
         },
         shape: |_, n| rolled::<K>(n, |n| arc(n).map(|angle| (angle, n[3]))),

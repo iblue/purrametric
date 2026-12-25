@@ -6,7 +6,8 @@
 //! and nothing else ([`Sketch::corner_partners`]): they become one point first. A derived segment, a branch, a tangent
 //! or reversing join and two segments that lie in no common plane form none. Construction geometry on the point is no
 //! branch where two other entities are there: the diagonals of a rectangle about its centre end at its corners and stay
-//! at the sharp ones. The step of a pattern that starts there is no segment, and a segment of an instance becomes one
+//! at the sharp ones. A curve of the model is one there as well, e.g. the boundary of the Faces of a Surface Sketch at
+//! its corners, and is what the refusal names. The step of a pattern that starts there is no segment, and a segment of an instance becomes one
 //! of the user first ([`Sketch::own_entity`]).
 //!
 //! **Cutting back.** Each segment ends at its new place, which lies strictly inside it. The sharp corner stays as a
@@ -120,9 +121,9 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::WrongEntityKind`] with an entity that keeps the point from being a corner: one that is no Line or
     /// Arc or does not end there, or a third; with the point if fewer than two segments end there.
-    /// [`SketchError::Derived`] with a segment of a derivation or on another turn. [`SketchError::Degenerate`] with the
-    /// point if the segments go straight on or reverse there or lie in no common plane, and with a segment that has no
-    /// curve.
+    /// [`SketchError::Derived`] before that with an entity on the point that is of a derivation or on another turn: it
+    /// follows the model, and no tool cuts it. [`SketchError::Degenerate`] with the point if the segments go straight
+    /// on or reverse there or lie in no common plane, and with a segment that has no curve.
     ///
     /// # Cost
     /// O(n log n) in the point references, to find the partner of a separate end.
@@ -134,9 +135,6 @@ impl Sketch {
         self.refuse_seam(a, b)?;
         let mut curves = [self.own_entity(a)?, self.own_entity(b)?];
         curves.sort_unstable();
-        for &curve in &curves {
-            self.refuse_derived(curve)?;
-        }
         let segment = |side: usize| {
             let path = self.entity_curve(curves[side])?.expect("a Line or Arc has a curve");
             let reversed = (path.start == Some(point)) == (side == 0);
@@ -328,10 +326,19 @@ impl Sketch {
         Ok(())
     }
 
-    /// The two segments that end at the point, ascending by ID. Any further use but that of construction geometry
-    /// ([`Sketch::segments_among`]) excludes a corner.
+    /// The two segments that end at the point, ascending by ID, none of a derivation or on another turn. Any further use
+    /// but that of construction geometry ([`Sketch::segments_among`]) excludes a corner.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::corner_at`] for what is on the point.
     fn corner_curves(&self, point: SketchPointId) -> Result<[EntityId; 2], SketchError> {
         let entities = self.segments_among(self.entities_on_point(point));
+        for &e in &entities {
+            let entity = self.entity(e);
+            if entity.is_taken() || entity.copy.is_some() {
+                self.refuse_derived(e)?;
+            }
+        }
         let ends_there = |id| ends_a_segment(&self.entity(id).geometry, point);
         if let Some(&other) = entities.iter().find(|&&e| !ends_there(e)) {
             return Err(SketchError::WrongEntityKind(self.entity(other).name.clone()));
@@ -352,8 +359,11 @@ fn ends_a_segment(geometry: &EntityGeometry<SketchPointId>, point: SketchPointId
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::derivation::{DerivationKind, Derived, DerivedKey};
+    use crate::edit::SketchEdit;
     use crate::entity::LineEntity;
-    use crate::test_support::{arc, empty, line, point};
+    use crate::test_support::{arc, empty, entities, line, model, point};
+    use pm_naming::{EntityKind, Reference, Token};
     use pm_numerics::sqrt;
 
     /// Two lines from (−6, 0) to the origin of the corner at (1, 1) and on up to (1, 9), the second from a point of its
@@ -429,11 +439,53 @@ mod tests {
             let mut s = s.clone();
             s.delete_entity(bow);
             let to = point(&mut s, x, if x < -7.0 { -1.0 } else { 3.0 });
-            let name = s.new_entity_name(pm_naming::Token::Line);
+            let name = s.new_entity_name(Token::Line);
             s.insert_entity(name, EntityGeometry::Line(LineEntity { start: far, end: to }), false);
             let corner = s.point(far).name.clone();
             assert_eq!(wrong(&mut s, far), Some(SketchError::Degenerate(corner)), "{x}");
         }
         assert!(!s.entity(side).is_taken());
+    }
+
+    /// A sketch with two edges of the model that meet in a vertex at (0, 0), taken in as geometry of the drawing or as
+    /// construction geometry: the point of the vertex and their lines.
+    fn at_a_vertex(construction: bool) -> (Sketch, SketchPointId, Vec<EntityId>) {
+        let mut derived = Derived::default();
+        let of = |number| DerivedKey::new(Token::Projected, vec![model(number)]);
+        let [vertex, right, up] =
+            [(1, Vec3::ZERO), (2, Vec3::X * 10.0), (3, Vec3::Y * 10.0)].map(|(n, at)| derived.point(of(n), at));
+        for (number, end) in [(4, right), (5, up)] {
+            derived.entity(of(number), EntityGeometry::Line(LineEntity { start: vertex, end }));
+        }
+        let (s, names) = empty()
+            .edit(&[SketchEdit::AddDerivation {
+                kind: DerivationKind::Convert,
+                sources: [4, 5].map(|n| Reference::restore(EntityKind::Edge, model(n))).to_vec(),
+                construction,
+                derived,
+            }])
+            .expect("the edges are taken in");
+        let lines = entities(&s, &names[0]);
+        let [vertex, _] = s.entity(lines[0]).geometry.points()[..] else {
+            panic!("a line has two ends");
+        };
+        (s, vertex, lines)
+    }
+
+    #[test]
+    fn a_corner_that_is_one_of_the_model_as_well_is_refused_with_what_is_taken_from_it() {
+        for construction in [false, true] {
+            let (mut s, vertex, taken) = at_a_vertex(construction);
+            let refused = |s: &Sketch| s.clone().corner_at(vertex).map(|_| ()).err();
+            let theirs = Some(SketchError::Derived(s.entity(taken[0]).name.clone()));
+            assert_eq!(refused(&s), theirs, "the edges alone, construction: {construction}");
+            let ends = [(8.0, 3.0), (3.0, 8.0)].map(|(x, y)| point(&mut s, x, y));
+            let own = ends.map(|end| line(&mut s, vertex, end));
+            if construction {
+                assert_eq!(s.corner_at(vertex).expect("the corner of the user").curves, own);
+            } else {
+                assert_eq!(refused(&s), theirs, "two lines of the user beside the edges");
+            }
+        }
     }
 }
