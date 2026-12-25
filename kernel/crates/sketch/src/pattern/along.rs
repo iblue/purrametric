@@ -244,7 +244,8 @@ impl PlacedPath {
     /// The motion of the seed to the instance at `reach`; none where the search for the place does not converge.
     ///
     /// # Cost
-    /// One search for a parameter by its length, on a line and an arc in closed form.
+    /// One search for a parameter by its length, on a line and an arc in closed form, and O(log n) motions for n times
+    /// around a closed curve.
     pub fn motion(&self, reach: Reach) -> Option<Transform> {
         Some(self.carried(reach)?.motion)
     }
@@ -273,10 +274,11 @@ impl PlacedPath {
         };
         let along = match &self.carriage {
             None => Transform::from_translation(curve.eval(t) - curve.eval(self.ends().0)),
-            // The motions once around do not commute with the rest, which begins where they end.
-            Some(carriage) => (0..rounds as u32)
-                .fold(Transform::IDENTITY, |around, _| around.then(&carriage.end()))
-                .then(&carriage.at(0, t)),
+            // The motions once around do not commute with the rest, which begins where they end. A closed curve that a
+            // drag draws together has nearly no length, and the way goes around it any number of times. More rounds
+            // than an i32 counts, 2 · 10⁹, are taken as that many: by then the share of the last round and the turn
+            // are known to a few 10⁻⁷ of a round only, and the instance lies on the curve with some turn or other.
+            Some(carriage) => carriage.end().power(rounds as i32).then(&carriage.at(0, t)),
         };
         Some(Carried {
             motion: along.then(&Transform::from_translation(onwards)),
@@ -879,6 +881,51 @@ mod tests {
                 motion(Reach::Length(2.3 * length)).apply_point(p),
             );
             assert!(once.coincides(twice, 1e-6), "{}: {once:?} against {twice:?}", path.name);
+        }
+    }
+
+    #[test]
+    fn a_way_many_times_around_a_closed_curve_is_that_round_by_round() {
+        for path in paths().iter().filter(|path| path.name.starts_with("closed")) {
+            for reverse in [false, true] {
+                let geometry = path.geometry.map(|&k| path.places[k]);
+                let placed = PlacedPath::new(&geometry, reverse, true).expect("a curve");
+                let round = placed.motion(Reach::Length(placed.length)).expect("a place");
+                let rest = placed.motion(Reach::Length(0.3 * placed.length)).expect("a place");
+                let there = placed.motion(Reach::Length(100.3 * placed.length)).expect("a place");
+                let one_by_one = (0..100)
+                    .fold(Transform::IDENTITY, |around, _| around.then(&round))
+                    .then(&rest);
+                let p = Vec3::new(4.0, -3.0, 2.5);
+                assert!(
+                    there.apply_point(p).coincides(one_by_one.apply_point(p), 1e-6),
+                    "{}",
+                    path.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_way_far_beyond_a_tiny_curve_is_found_at_once() {
+        /// The share of its size to which a drag has drawn each curve together, about 10⁻⁴ mm.
+        const SHRUNK: f64 = 1e-5;
+        for path in paths() {
+            let at = |k: usize| path.places[k] * SHRUNK;
+            // 1,000 instances 100 mm apart, about 10⁸ times around a closed curve, and more often than an i32 counts.
+            for (way, turned) in [(1e5, true), (1e5, false), (1e9, true), (1e9, false)] {
+                let motion = path
+                    .along(Reach::Length(way), false, turned)
+                    .motion(at)
+                    .unwrap_or_else(|| panic!("{} by {way}: no place", path.name));
+                let start = match path.geometry {
+                    EntityGeometry::Arc(_) => at(1),
+                    _ => at(0),
+                };
+                let goes = motion.apply_point(start).dist(start);
+                let expected = if path.name.starts_with("closed") { 0.0 } else { way };
+                assert!((goes - expected).abs() < 1e-3, "{} by {way}: {goes}", path.name);
+            }
         }
     }
 
