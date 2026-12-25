@@ -1,0 +1,131 @@
+{
+  "test": "bugs/thicken-the-top-and-a-side-of-a-rounded-plate",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 41214.71343888782,
+      "area": 12021.615008234623,
+      "centroid": [
+        0.0,
+        -4.801549815463534e-16,
+        4.25
+      ],
+      "min": [
+        -40.25,
+        -30.25,
+        0.0
+      ],
+      "max": [
+        40.25,
+        30.25,
+        8.5
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Arc 2)",
+        "Extrude 1 · Side(Sketch 1 / Arc 3)",
+        "Extrude 1 · Side(Sketch 1 / Arc 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)"
+      ]
+    },
+    {
+      "name": "OffsetSurface 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 34,
+      "vertices": 22,
+      "genus": 0,
+      "volume": 2221.8452746993,
+      "area": 10957.00396255921,
+      "centroid": [
+        1.5904934480132645e-16,
+        -3.162131245255509,
+        0.6522976466079533
+      ],
+      "min": [
+        -40.25,
+        -30.25,
+        -2.5707963267948965e-12
+      ],
+      "max": [
+        40.25,
+        30.25,
+        8.5
+      ],
+      "faceNames": [
+        "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))",
+        "OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))",
+        "Thicken 1 · Back(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1)))",
+        "Thicken 1 · Back(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)))",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))) ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))), Rank 1›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))) ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))), Rank 2›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))) ‹OffsetSurface 1: Twin›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))), Rank 1›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))), Rank 2›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Rank 1›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Rank 2›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Rank 3›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Rank 4›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))) ‹OffsetSurface 1: Twin, Rank 5›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 88
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 792,
+        "CurveSurfaceIntersections": 48,
+        "Projections": 32,
+        "SurfaceEvaluations": 528
+      }
+    },
+    {
+      "feature": "OffsetSurface 1",
+      "counters": {
+        "CurveEvaluations": 213,
+        "CurveSurfaceIntersections": 4,
+        "Projections": 4,
+        "SurfaceEvaluations": 196
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 3356,
+        "CurveSurfaceIntersections": 82,
+        "FaceIntersections": 4,
+        "Fits": 8,
+        "LeafCopies": 10,
+        "MatrixRounds": 32,
+        "NewtonSolves": 16,
+        "NewtonSteps": 2,
+        "Projections": 745,
+        "SurfaceEvaluations": 1555,
+        "SurfaceIntersections": 5
+      }
+    }
+  ]
+}

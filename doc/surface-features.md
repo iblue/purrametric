@@ -889,13 +889,15 @@ A correction to the arrangement came along in building: in stamping, each partic
 
 Two features on one operation: the **skin** of a set of connected faces is its offset by a distance d along the normals of the faces (d > 0 toward the front side, d < 0 toward the back). Offset Surface builds a skin as a new sheet; Thicken builds the solid between two skins of a sheet.
 
+**Definition** (decided by the user on 2026-12-24, one for Offset Surface, Thicken, Hollow and Move Face). *Every point of the skin lies at the distance d on a normal of a Face of the base, or, over a sharp Edge whose Faces part on that side, on the offsets of both, each run on until they meet. The skin ends where the normals of the base end.* Where a sharp Edge ends at the boundary of the Faces, nothing is therefore run on beyond the plane across it, and an offset is cut by its neighbour only as far as that one reaches. [edge-ends.md](edge-ends.md) holds the table of these ends, their limits and what they replaced. An offset that comes out in two parts gives two sheets; no part is dropped for its size.
+
 **Rule of the skin: the offset keeps the topology and replaces the geometry.**
 
 1. **Each face lies on the offset of its surface,** the surface of the points S(u, v) + d · n(u, v). It has the parameters of the surface, so that a point of the face and its image have the same parameters (up to a fixed shift, e.g. along the axis of a cone).
 2. **Each edge lies where the offsets of its faces meet.**
 3. **Each vertex lies where its edges meet.**
 
-What does not work out fails. The topology changes only where the images leave no other: a Face that keeps no region drops out ([Faces that vanish](hollow.md#faces-that-vanish)), and a Vertex whose corners end at different points becomes several ([Vertices that split](hollow.md#vertices-that-split)).
+What does not work out fails. The topology changes only where the images leave no other: a Face that keeps no region drops out ([Faces that vanish](hollow.md#faces-that-vanish)), a Vertex whose corners end at different points becomes several ([Vertices that split](hollow.md#vertices-that-split)), and a Vertex of the boundary at which a sharp Edge ends becomes the end of the new Edge and the images of the Vertex on the Faces beside it ([The end of a sharp Edge](edge-ends.md)).
 
 **A round at the rim of the Faces chosen.** A Face turned inside out everywhere by the distance (a round whose radius the distance reaches) has no offset. Inside the sheet it is a gap that the Faces around it close. At the rim there may be nothing to close: where the round is tangent to its neighbour, the two share the image of their Edge, and the offset of the neighbour ends exactly there. The offset of the Faces is then that of the others alone, as if the round had not been chosen.
 
@@ -922,6 +924,7 @@ The rule belongs to Offset Surface alone. Thicken needs a side Face along every 
 | Vertex | New point |
 |---|---|
 | all its faces have the same normal there (one face, or only smooth edges) | its image P + d · n |
+| on the boundary, at a sharp edge | the points of [the end of a sharp Edge](edge-ends.md#at-the-boundary-of-a-sheet) |
 | otherwise | the common point of its new edges: the pair that meets most steeply determines it; every further edge must run through it |
 
 An edge that has to go beyond its old end at its vertex (the boundary edges at the end of a fold toward the convex side) runs on along its curve. Where the image of a boundary Edge ends relative to the offset beyond the next Edge decides how:
@@ -941,6 +944,7 @@ A cut-off end is told by the sharp Edge between the two Faces: at a concave one 
 | the distance reaches a center of curvature of the surface: a cylinder of radius 20 by 25 inward, the focal distance of a free-form surface | `SurfaceEnds` with the face |
 | a face or edge would keep no extent or would reverse: the middle of three walls, 20 wide, shortened by 12 from both sides | `Collapses` with the edge |
 | the new edges of a vertex do not meet in one point: an edge or face would have to arise there | `VertexSplits` with the vertex |
+| at the rim of the Faces the offsets of two that cut into each other end apart, beside a side that leans out of the plane across their Edge, or a wall meets the mitre beside it again ([edge-ends.md](edge-ends.md#limits)) | `OverlapsAtRim` with the vertex. The skin exists there; its end is not built yet |
 | two offset surfaces of a sharp edge do not intersect near the edge, or their intersection curve cannot be determined | `EdgeLost` with the edge |
 
 **The offset of a surface:** plane, cylinder, cone, sphere and torus have an offset of the same kind (exact). Every other surface (NURBS, extrusion, sweep, loft, blend) gets a fit: a NURBS with the parameters of the surface that hits S + d · n over the region of the face in the parameter plane (enlarged by the reach) within the accuracy of a fit; its deviation goes into the tolerance of the edges. This is the general case, the analytic ones are optimizations and are tested against it.
@@ -954,6 +958,7 @@ Where the free rim meets a circular round whose offset shrinks to a Point, [the 
 | face of the sheet | two faces, one per skin; the back one is oriented reversed. For a skin by 0 it is the face of the sheet itself under its name |
 | boundary edge | one side face between its two images |
 | vertex of the boundary | an edge between its two images: the segment between them. It lies on both adjacent side faces, otherwise the thicken fails (`SidesDoNotClose`) |
+| vertex of the boundary at a sharp edge | the wall over the edge ends in the plane across it, with what [the end of a sharp Edge](edge-ends.md#the-wall-between-the-offsets) puts there |
 | edge in the interior, vertex in the interior | nothing of their own: they occur in both skins |
 
 When a Vertex on the sheet boundary cannot close, a free rim can already have collapsed. At a known corner, take the parameter of its meeting on the free Edge only if the image reaches that Point within the two tolerances. The other end must have one common image at the original parameter. A reversed or unresolved interval in Curve order then identifies the lost Edge, even if a different corner has no meeting. If several such Edges collapse at this Vertex, report the lowest Edge ID. Without this evidence retain the failure at the Vertex. The extra pass visits the Lanes of a failed open fan and needs no additional storage.
@@ -967,7 +972,7 @@ The complete boundary is checked before the sheet is consumed. A helical strip c
 | The enclosures separate, or intersection finds no Curve in both trimmed Faces | This pair supplies no crossing. Isolated contacts and inconclusive intersections give no proof of separation. |
 | Two skins or sides of a single circular band cross | Try to unite its turns as described below. Keep the solid only when every temporary cap disappears, the boundary closes and the crossing check passes. |
 | Two images of the same source still meet along a Curve | Restore the sheet and identify the source once. |
-| Other Faces meet along a Curve | Restore the sheet and identify both sources. Side Faces refer to their rim Edges. A cone at a split Vertex refers to the Face it continues. |
+| Other Faces meet along a Curve | Restore the sheet and identify both sources. Side Faces refer to their rim Edges, a mitre to the sharp Edge it stands at. |
 
 #### Overlapping turns of a thickened band
 
@@ -992,7 +997,7 @@ The World checkpoint shares its arenas until a write. The check stores the bound
 
 Side faces that lie next to each other on one surface (the two ends of a fold in a plane) merge as for every feature (`merge_faces_along`).
 
-**The side face** is in the general case a fit of the ruled surface. Optimizations, each measured against the ruled surface and taken only if it hits it: the plane (a straight line on a planar face; a circle or a generator of a cylinder), the extrusion of the edge along the normal (every edge of a planar face) and the surface of revolution (a circle with which the normal turns: cone, cylinder, plane).
+**The side face** is in the general case the ruled loft between the two images ([ruled-side.md](ruled-side.md)). Optimizations, each measured against the ruled surface and taken only if it hits it: the plane (a straight line on a planar face; a circle or a generator of a cylinder), the extrusion of the edge along the normal (every edge of a planar face) and the surface of revolution (a circle with which the normal turns: cone, cylinder, plane).
 
 **The sheet is consumed:** the solid takes its place and carries its name. The faces of a skin by 0 keep their names; the faces of the other skins, the side faces and all new edges and vertices get their names at the end of the feature.
 
@@ -1011,9 +1016,9 @@ Side faces that lie next to each other on one surface (the two ends of a fold in
 | 3 vertices | image where all normals agree; otherwise the point at which the new curves of the two steepest edges come closest, searched along both over a reach that doubles until they meet (from d to 32 · d); every further edge must hit it within its tolerance (`VertexSplits`) |
 | 4 ranges | per edge the range between its new vertices in the direction of the old edge; if they overtake each other or no length remains, `Collapses`; if a curve ends before, `EdgeLost` |
 
-An edge stored as smooth counts as smooth; otherwise the normals at five places of the edge decide. Where a fold meets the boundary obliquely, the images of the two boundary edges meet the new fold at two different places: an edge arises there, just as for four faces at a vertex whose offsets have no common point; the rule is in [hollow.md](hollow.md#vertices-that-split). Thicken still fails at such a corner with `VertexSplits`. The skin offsets a loft that runs straight on beyond the region of the face ([hollow.md](hollow.md#extension-of-the-loft)).
+An edge stored as smooth counts as smooth; otherwise the normals at five places of the edge decide. Where a fold meets the boundary, [edge-ends.md](edge-ends.md) tells where the new fold ends. The skin offsets a loft that runs straight on beyond the region of the face ([hollow.md](hollow.md#extension-of-the-loft)).
 
-**Status Offset Surface:** built. The feature `OffsetSurfaceFeature` (token `OffsetSurface`) holds the references of the faces (of sheets or solids), the distance (≥ 0; at 0 the sheet is a copy of the faces) and `flip` (behind the faces instead of on their front side); in the protocol `FeatureSpec::OffsetSurface { faces, distance, flip }`, in the file `offsetSurface`. Faces without a common edge become separate sheets, one per connected piece; each is called `Body()`, each face `Face(source)`; edges and vertices get their names at the end of the feature. Errors: `Parameter.DistanceNegative` (below 0 or not finite) and `Operation.Offset.{SurfaceEnds, Collapses, VertexSplits, EdgeLost}` with the face, the edge or the vertex. The page is only on the tab "Surfaces": a field for the faces, the distance and the direction. Part tests under `kernel/parts/offset/`: the six faces of a block of 20 × 10 × 10 by 2 outward (a box of 24 × 14 × 14, 1736 mm²) and inward (16 × 6 × 6, 456 mm²), by 6 inward (`Collapses`), the four walls of an open box outward (760 mm²) and inward (440 mm²).
+**Status Offset Surface:** built. The feature `OffsetSurfaceFeature` (token `OffsetSurface`) holds the references of the faces (of sheets or solids), the distance (≥ 0; at 0 the sheet is a copy of the faces) and `flip` (behind the faces instead of on their front side); in the protocol `FeatureSpec::OffsetSurface { faces, distance, flip }`, in the file `offsetSurface`. Faces without a common edge become separate sheets, one per connected piece; each is called `Body()`, each face `Face(source)`; edges and vertices get their names at the end of the feature. Errors: `Parameter.DistanceNegative` (below 0 or not finite) and `Operation.Offset.{SurfaceEnds, Collapses, VertexSplits, OverlapsAtRim, EdgeLost}` with the face, the edge or the vertex. The page is only on the tab "Surfaces": a field for the faces, the distance and the direction. Part tests under `kernel/parts/offset/`: the six faces of a block of 20 × 10 × 10 by 2 outward (a box of 24 × 14 × 14, 1736 mm²) and inward (16 × 6 × 6, 456 mm²), by 6 inward (`Collapses`), the four walls of an open box outward (760 mm²) and inward (440 mm²).
 
 **In the kernel (Thicken):** `OperationsWorld::thicken(sheet, front, behind, name)` plans both skins and every side face before it changes the World. Then it builds the skins (a skin by 0 is the sheet itself), turns the back layer around (`reverse_shell`), puts all faces into a new solid with the name of the sheet and inserts per boundary edge the side face and per vertex of the boundary the segment between its two images. The sheet and the bodies of the skins disappear.
 
@@ -1024,13 +1029,13 @@ The side face of a boundary edge is the first candidate on which the two images 
 | the plane through the tangent of the edge and the normal at its middle | a straight line on a planar face; a circle or a generator of a cylinder; a meridian of a sphere |
 | the cylinder or the cone about the axis of a circle | the normal runs along the axis (the boundary of a planar disc) or turns inclined with the circle (a circle of latitude of a sphere or a cone) |
 | the extrusion of the edge along the normal | the normal is the same along the edge: every edge of a planar face |
-| the fit of the ruled surface | always; the general case |
+| the ruled loft between the two images over the parameter of the edge ([ruled-side.md](ruled-side.md)) | always; the general case |
 
-If the images lie on a candidate but the segment at a vertex lies on none, that is `SidesDoNotClose` with the vertex; if no candidate carries the images, or the boundary edge starts and ends at the same vertex, `SideFails` with the edge. A curved side whose images end at different places along the edge leans out of the normals; where it leans too far, that is `SideLeans` with the edge ([hollow.md](hollow.md#vertices-that-split)). The errors of a skin come as those of the thicken. The side faces that lie next to each other on one surface are merged by the feature after the operation (`merge_faces_along` along the segments at the vertices).
+If the images lie on a candidate but the segment at a vertex lies on none, that is `SidesDoNotClose` with the vertex; if no candidate carries the images, or the boundary edge starts and ends at the same vertex, `SideFails` with the edge. The errors of a skin come as those of the thicken. The side faces that lie next to each other on one surface are merged by the feature after the operation (`merge_faces_along` along the segments at the vertices).
 
-**Status Thicken:** built. The feature `ThickenFeature` (token `Thicken`) holds the references of the sheets, the thickness (> 0) and the side (`ThickenSide::Front`, `Behind`, `Both`); in the protocol `FeatureSpec::Thicken { bodies, thickness, side }`, in the file `thicken`. The solid carries the name of its sheet; the faces on a new skin are called `Front(source)` and `Back(source)`, the side faces `Side(boundary edge)`. Errors: `Parameter.LengthNotPositive`, `Parameter.NotSheet` and `Operation.Thicken.{SurfaceEnds, Collapses, VertexSplits, EdgeLost, SideLeans, SidesDoNotClose, SideFails}`. The page is only on the tab "Surfaces": a field for the surface bodies (each selected via a face), the thickness and the side. Part tests under `kernel/parts/thicken/`: the four walls of an open box by 2 in front (1360 mm³), behind (1040 mm³) and on both sides (2400 mm³), ten faces each, and by 6 behind (`Collapses`). The tests of the operation recompute the two walls at a right angle from the observation below (3870, 3330 and 7200 mm³, eight faces), a tube, a disc and a piece of a sphere.
+**Status Thicken:** built. The feature `ThickenFeature` (token `Thicken`) holds the references of the sheets, the thickness (> 0) and the side (`ThickenSide::Front`, `Behind`, `Both`); in the protocol `FeatureSpec::Thicken { bodies, thickness, side }`, in the file `thicken`. The solid carries the name of its sheet; the faces on a new skin are called `Front(source)` and `Back(source)`, the side faces `Side(boundary edge)`. Errors: `Parameter.LengthNotPositive`, `Parameter.NotSheet` and `Operation.Thicken.{SurfaceEnds, Collapses, VertexSplits, OverlapsAtRim, EdgeLost, SidesDoNotClose, SideFails}`. The page is only on the tab "Surfaces": a field for the surface bodies (each selected via a face), the thickness and the side. Part tests under `kernel/parts/thicken/`: the four walls of an open box by 2 in front (1360 mm³), behind (1040 mm³) and on both sides (2400 mm³), ten faces each, and by 6 behind (`Collapses`). The tests of the operation recompute the two walls at a right angle from the observation below (3870, 3330 and 7200 mm³, eight faces), a tube, a disc and a piece of a sphere.
 
-**Not built:** an offset that changes the topology (a face vanishes, an edge arises at a vertex), curved edges between two side faces at the end of a fold, the offset of a whole solid (shell) and uniting the thicken with existing solids (the Boolean exists for that).
+**Not built:** the ends of folds in the [limits of the rule](edge-ends.md#limits), the offset of a whole solid (shell) and uniting the thicken with existing solids (the Boolean exists for that).
 
 ## Costs
 

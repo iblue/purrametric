@@ -1,6 +1,6 @@
-description = "Bug report 2026-11-25-202134: the loft of height 106 from a circle of radius 49.6 to a rectangle, one side edge rounded by 12, both ends deleted, and a side with the round beside it offset by 5 (OffsetSurface 1). Failed with VertexSplits."
-# The numbers: the sheet of four sides and the round, and the offset of two of its faces, which share their edge. To
-# this side the offset lies outside the round, with more area than the one to the other side (report 202059).
+description = "Bug report 2026-11-25-202134: the loft of height 106 from a circle of radius 49.6 to a rectangle, one side edge rounded by 12, both ends deleted, and a side with the round beside it offset by 5 (OffsetSurface 1). The two part over the edge between them. The new edge ends in the plane across that edge at the rim, and each offset has an edge there from its end to the image of the vertex. Failed with VertexSplits."
+# The numbers: the sheet of four sides and the round, and the offset of two of its faces, which share their edge. It was
+# 1.0427 mm² larger while the rims of the two offsets ran on until they met the new edge.
 
 [[bodies]]
 name = "Loft 1 · Body()"
@@ -15,7 +15,7 @@ area = 33954.280277749
 name = "OffsetSurface 1 · Body()"
 shells = 1
 faces = 2
-edges = 8
-vertices = 7
+edges = 9
+vertices = 8
 genus = 0
-area = 17695.92154286724
+area = 17694.878830102974

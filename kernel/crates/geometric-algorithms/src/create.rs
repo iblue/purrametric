@@ -2267,6 +2267,18 @@ pub(crate) fn pcurve_on(
     pcurve_on_with(curve, &inverse, (t0, t1), closed, start)
 }
 
+/// See [`crate::GeometricAlgorithmsCurve::pcurve_on_from`].
+pub(crate) fn pcurve_on_from(
+    curve: &Curve,
+    surface: &Surface,
+    range: (f64, f64),
+    near: Vec2,
+) -> Result<(PCurve, f64), IntersectionError> {
+    let inverse = Inverse::new(surface);
+    let start = inverse.at(curve, range.0, range, Some(near));
+    pcurve_on_with(curve, &inverse, range, false, start)
+}
+
 /// [`pcurve_on`] with the curve in the parameter plane starting at `start`, the place of the point at t0 that the
 /// caller chose where the surface reaches that point from several places that are no period apart (a blend along a
 /// half circle, whose continuation reaches the end of its own range through the other half): every later point is
@@ -3742,6 +3754,33 @@ mod tests {
             "{uv:?} against {fitted:?}"
         );
         assert!(fitted.expanded(1e-6).contains(uv.min) && fitted.expanded(1e-6).contains(uv.max));
+    }
+
+    #[test]
+    fn a_curve_begun_at_a_known_place_is_the_one_found_over_the_whole_surface() {
+        // The arc of the ellipse on the quarter of a cylinder as a NURBS surface, whose first point is known only as a
+        // place beside it, against the general case, which seeks it over the whole surface.
+        let (nurbs, cylinder, ellipse) = quarter_cylinder();
+        let (t0, t1) = (0.2, 1.3);
+        let (general, _) = ellipse.pcurve_on(&nurbs, t0, t1, false).expect("a smooth curve");
+        let near = general.eval(t0) + Vec2::new(0.05, -0.05);
+        let (begun, error) = ellipse.pcurve_on_from(&nurbs, t0, t1, near).expect("a smooth curve");
+        assert!(error <= FIT_ACCURACY, "{error}");
+        follows(&ellipse, &nurbs, &begun, t0, t1);
+        for k in 0..=8 {
+            let t = t0 + (t1 - t0) * f64::from(k) / 8.0;
+            assert!(
+                (begun.eval(t) - general.eval(t)).length() < 2.0 * FIT_ACCURACY,
+                "at {t}"
+            );
+        }
+        // Around the cylinder the curve begins in the turn of the place that is known.
+        let (first, _) = ellipse.pcurve_on(&cylinder, t0, t1, false).expect("a smooth curve");
+        let turn = Vec2::new(2.0 * TAU, 0.0);
+        let near = first.eval(t0) + turn + Vec2::new(0.3, 0.0);
+        let (turned, _) = ellipse.pcurve_on_from(&cylinder, t0, t1, near).expect("a smooth curve");
+        follows(&ellipse, &cylinder, &turned, t0, t1);
+        assert!((turned.eval(t0) - first.eval(t0) - turn).length() < 1e-9);
     }
 
     #[test]

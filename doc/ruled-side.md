@@ -1,6 +1,6 @@
 # The ruled side: built, not searched
 
-The side face of a thickened sheet at a boundary edge, and the step face of a skin at a smooth edge between faces that move by different distances ([hollow.md](hollow.md)), lie on the ruled surface between two images of an edge: the lines that join the points of equal share of the ranges of both images. Both are bounded by the two images and, at each end of the edge, by the line between the ends of the images there.
+The side face of a thickened sheet at a boundary edge, and the step face of a skin at a smooth edge between faces that move by different distances ([hollow.md](hollow.md)), lie on the surface that every point of the edge sweeps on the straight way from its place on the one image to its place on the other. Where both images are the edge moved along the normals of its Face, that is the surface C(t) + s · n(t) of the normals along the edge. Both are bounded by the two images and, at each end of the edge, by what [edge-ends.md](edge-ends.md) puts there.
 
 ## Goal
 
@@ -8,28 +8,26 @@ The side costs what its construction costs: the surface and the curves of its fo
 
 ## Principle
 
-**The side is the ruled loft between the two images.** The loft of two sections with affine maps and the weights of degree 1 (`LoftSurface`) is the ruled surface exactly: S(u, v) = (1 − v) · I₀(φ₀(u)) + v · I₁(φ₁(u)), φₖ the affine map from the share u ∈ [0, 1] onto the range of image k, counted in the direction of the edge. On it, by the construction:
+**The side is the ruled loft between the two images, over the parameter of the edge.** The loft of two sections with affine maps and the weights of degree 1 (`LoftSurface`) is a ruled surface exactly: S(u, v) = (1 − v) · I₀(t) + v · I₁(t), with t the parameter of the edge at the share u ∈ [0, 1] of its range. An image keeps the parameter of its edge, so S(u, ·) is the way of one point of the edge, whatever part of the edge an image keeps: an image that ends before an end of the edge, or in the plane of a mitre beyond it, bounds the same surface as one that does not. An image with a parameter of its own (the piece of an axis to which the band of a round has shrunk) takes part by a fit of the places of the points of the edge on it. On the loft, by the construction:
 
 | Boundary curve | Curve in the parameter plane | Distance from the surface |
 |---|---|---|
-| image k (k = 0, 1), parameter t over its range [a, b], a at the share 0 | the line u = (t − a) / (b − a), v = k | 0: the section itself |
+| image k (k = 0, 1), parameter t over a part of the range [a, b] of the edge | the line u = (t − a) / (b − a), v = k | 0: the section itself |
 | the line at the end of share s ∈ {0, 1}, from image i to image 1 − i, over [0, L] | the line u = s, v from i to 1 − i in proportion to τ / L | the larger distance of its two ends from the ends of the ruling at s: the difference of two segments is affine along them |
+| any other curve that closes the side at an end: a new edge of an offset in the plane across an edge, the section with the Face across at the end of a step | its curve on the surface, found as on any surface | measured |
 
-A line at an end that lies farther than the tolerance from the ruling there does not close the side: a clean failure (`SidesDoNotClose`, `Steps`), as before.
+A closing curve that lies farther than the tolerance from the side does not close it: a clean failure (`SidesDoNotClose`, `Steps`).
 
-Where the images end at different shares of the edge, the loft leans against the lines along which the points of the edge go from the one image to the other, and on a curved side it lies beside them. The kernel measures by how much and builds no side that leans too far (`SideLeans`); the bound and its reason are in [hollow.md](hollow.md#vertices-that-split).
-
-**Special cases are analytic surfaces that are the loft within the tolerance.** Where the loft lies in a plane or on a cylinder or a cone, the side takes that surface, for the closed forms of intersections and projections downstream. A candidate is proposed from the edge (as before) and taken where the images and the lines at the ends lie on it and the loft meets it at 5 × 5 places across and along, within the tolerance: the test of the special case against the general one, at run time. On an analytic surface every one of these checks is a closed form or a fit of a curve onto a surface with an inverse in closed form.
+**Special cases are analytic surfaces that are the loft within the tolerance,** taken for the closed forms of intersections and projections downstream. A candidate is proposed from the edge and taken where both images lie on it and the loft meets it at 5 × 5 places across and along, within the tolerance: the test of the special case against the general one, at run time.
 
 | Edge | Side |
 |---|---|
 | its rulings lie in one plane (a line on a flat face, a circle or a ruling of a cylinder) | the plane, where it is the loft |
 | a circle whose normal turns about its axis | the cylinder or the cone about that axis, where it is the loft |
+| every other edge whose rulings are one vector (a curve of a flat face) | the extrusion of the first image along that vector. The construction gives both images on it, so nothing is projected |
 | every other edge, and where no special case holds | the loft |
 
-The extrusion of the edge along its normal is no longer a candidate: where the normal is the same along the edge, the loft is that extrusion, and the check of the extrusion needed the general projection onto an extrusion of a general curve, the most expensive of all.
-
-The facing of the side is read at the middle of the loft, (u, v) = (½, ½); on a special case at the projection of that point, in closed form.
+The facing of the side is read at the middle of the loft, (u, v) = (0.5, 0.5); on a special case at the projection of that point, in closed form.
 
 **Beyond the ends of the Edge the side runs straight on.** The two images are given over their ranges only. Continued each by its own Curve they leave the rulings at different rates, and the Surface between them creases beside the Face: on the side of a thickened loft (bug report 2026-11-20-175426) the image on the loft Face is a circle, which turns on, and the image on the offset is a Curve on the offset of a Surface that runs straight on beside its Face, which changes its speed where the curvature of that Surface ends. The loft of both had a crease of 1.5° along the line that closes the side. A round of the rim rolls on the side, and its contact curve leaves the side beside the end of the Edge: its blend Surface found no cross section beyond the crease, and the round failed (`TooBig`). The ruled loft therefore runs straight on in u beyond the shares 0 and 1 (`LoftSurface::straight_beyond`): each image along its tangent at the end, at its speed there, so that the Surface is C1 across the closing lines whatever the Curves of the images do beyond their ranges. A ring has no ends. Cost: the point and the tangent of each image at its two ends, once.
 
@@ -55,7 +53,7 @@ The general Surface intersection compares conservative normal cones. When the pa
 
 ## Cost
 
-Per side: the loft (two sections moved in, no allocation beyond the blend), four lines, two distances at the ends. The special cases as before, but for the extrusion. No fit of a surface and no fit of a curve for the general case.
+Per side: the loft (two sections moved in, no allocation beyond the blend), four lines, two distances at the ends, and up to three candidates at 5 × 5 places. No fit of a surface; a fit of a curve only for an image with a parameter of its own and for a closing curve that is no ruling.
 
 ## Measured
 

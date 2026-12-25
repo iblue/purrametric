@@ -2327,11 +2327,11 @@ export const en = {
   'error.Operation.Thicken.Collapses': '{o0} would keep no length: the thickness is too large for the faces beside it.',
   'error.Operation.Thicken.VertexSplits':
     'The offset faces no longer meet in one point at {o0}: a new edge would have to appear there.',
+  'error.Operation.Thicken.OverlapsAtRim':
+    'At {o0} an edge meets the boundary of the surface. The offset faces beside it overlap there in a way that cannot be built yet.',
   'error.Operation.Thicken.EdgeLost': 'The offset faces at {o0} no longer meet along an edge.',
   'error.Operation.Thicken.Steps':
     'The faces at {o0} meet smoothly but move by different distances: their offsets no longer meet.',
-  'error.Operation.Thicken.SideLeans':
-    'The side face along {o0} is curved and would have to end at a slant, because a sharp edge of the surface ends beside it. The kernel cannot build that exactly yet.',
   'error.Operation.Thicken.LayersCross':
     'The two layers of {o0} cut through each other. Reduce the thickness or change the side.',
   'error.Operation.Thicken.Crosses': 'The offsets of {o0} and {o1} cut each other: the solid would run through itself.',
@@ -2430,11 +2430,11 @@ export const en = {
   'error.Operation.Offset.Collapses': '{o0} would keep no length: the faces beside it are moved too far.',
   'error.Operation.Offset.VertexSplits':
     'The moved faces no longer meet in one point at {o0}: a new edge would have to appear there.',
+  'error.Operation.Offset.OverlapsAtRim':
+    'At {o0} an edge meets the boundary of the surface. The moved faces beside it overlap there in a way that cannot be built yet.',
   'error.Operation.Offset.EdgeLost': 'The moved faces at {o0} no longer meet along an edge.',
   'error.Operation.Offset.Steps':
     'The faces at {o0} meet smoothly but are moved differently: moved, they no longer meet.',
-  'error.Operation.Offset.SideLeans':
-    'The step face along {o0} is curved and would have to end at a slant, because a sharp edge ends beside it. The kernel cannot build that exactly yet.',
   'error.Operation.Offset.Crosses':
     'The moved faces at {o0} and {o1} cut each other: the result would run through itself.',
   'error.Operation.Offset.LoopsPass': 'The edges of {o0} would pass each other: the face is moved too far.',

@@ -1,0 +1,16 @@
+description = "The top of a plate of 10 mm whose outline is a parallelogram of 40 by 30 mm, and its front side, offset by 2 mm inwards. At one end of the Edge between them the rim of the top recedes from the plane across the Edge: the offset of the top ends there before that of the side does, and the boundary between the two ends is the section of the one with the side over the rim of the other. Refused with the Vertex, as such sections are not built yet."
+
+[fails]
+feature = "OffsetSurface 1"
+error = "Operation.Offset.OverlapsAtRim"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 12000.000000000005
+area = 3846.219776856141
+centroid = [26.0, 15.0, 5.0]

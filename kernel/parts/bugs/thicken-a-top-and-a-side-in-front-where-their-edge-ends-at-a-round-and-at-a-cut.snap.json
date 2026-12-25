@@ -1,0 +1,126 @@
+{
+  "test": "bugs/thicken-a-top-and-a-side-in-front-where-their-edge-ends-at-a-round-and-at-a-cut",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 18,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 11782.74333882309,
+      "area": 3701.419024855297,
+      "centroid": [
+        20.09944543839767,
+        15.240066612891878,
+        5.0
+      ],
+      "min": [
+        0.0,
+        -4.440892098500626e-15,
+        0.0
+      ],
+      "max": [
+        40.0,
+        30.0,
+        10.000000000000007
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 5)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Left)›)"
+      ]
+    },
+    {
+      "name": "OffsetSurface 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 28,
+      "vertices": 18,
+      "genus": 0,
+      "volume": 3076.5486677646163,
+      "area": 3393.5227391827534,
+      "centroid": [
+        19.84214389659515,
+        11.439428552523392,
+        9.829857613591495
+      ],
+      "min": [
+        -8.881784197001252e-16,
+        -2.0,
+        0.0
+      ],
+      "max": [
+        40.0,
+        30.0,
+        12.000000000003002
+      ],
+      "faceNames": [
+        "OffsetSurface 1 · Face(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Left)›))",
+        "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))",
+        "Thicken 1 · Front(OffsetSurface 1 · Face(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Left)›)))",
+        "Thicken 1 · Front(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1)))",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Left)›))) ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))), Rank 1›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Left)›))) ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))), Rank 2›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Left)›))) ‹OffsetSurface 1: Twin, Rank 1›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Left)›))) ‹OffsetSurface 1: Twin, Rank 2›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Left)›))) ‹OffsetSurface 1: Twin, Rank 3›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))) ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Left)›))), Rank 1›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))) ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Arc 1 Left)›))), Rank 2›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))) ‹OffsetSurface 1: Twin›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 66
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 594,
+        "CurveSurfaceIntersections": 36,
+        "Projections": 32,
+        "SurfaceEvaluations": 396
+      }
+    },
+    {
+      "feature": "OffsetSurface 1",
+      "counters": {
+        "CurveEvaluations": 179,
+        "CurveSurfaceIntersections": 4,
+        "Projections": 4,
+        "SurfaceEvaluations": 166
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 2371,
+        "CurveSurfaceIntersections": 64,
+        "Fits": 2,
+        "LeafCopies": 9,
+        "MatrixRounds": 8,
+        "NewtonSolves": 8,
+        "NewtonSteps": 2,
+        "Projections": 489,
+        "SurfaceEvaluations": 1276,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}
