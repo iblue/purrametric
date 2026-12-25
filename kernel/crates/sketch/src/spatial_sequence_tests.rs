@@ -936,6 +936,29 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
     if is_held {
         return;
     }
+    // The derivative by the parameter of a piece is less than that of the whole, so a handle goes along its leg towards
+    // the end it is the handle of.
+    let handles: Vec<(Name, [Vec3; 2])> = match &before.entity(was).geometry {
+        EntityGeometry::InterpolatingSpline(spline) => {
+            let ends = [spline.points.first(), spline.points.last()];
+            let legs = ends.into_iter().zip(spline.handles());
+            legs.filter_map(|(end, handle)| Some((*end?, *handle?)))
+                .map(|(end, handle)| {
+                    (
+                        before.point(handle).name.clone(),
+                        [end, handle].map(|p| place(before, p)),
+                    )
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    let is_shortened = |name: &Name, at: Vec3| {
+        handles.iter().any(|(handle, [end, was])| {
+            let share = at.dist(*end) / was.dist(*end);
+            handle == name && share < 1.0 && at.dist(*end + (*was - *end) * share) <= OFF
+        })
+    };
     for (_, p) in before.points().filter(|(_, p)| Some(&p.name) != extended) {
         let Ok(id) = after.point_id(&p.name) else { continue };
         let moved = place(after, id).dist(p.position);
@@ -950,7 +973,12 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
             .len()
             > 1;
         let most = if is_on_two { TOUCH } else { OFF };
-        assert!(moved <= most || is_middle, "{case}: {:?} moved by {moved}", p.name);
+        let at = place(after, id);
+        assert!(
+            moved <= most || is_middle || is_shortened(&p.name, at),
+            "{case}: {:?} moved by {moved}",
+            p.name
+        );
     }
     let places = |s: &Sketch, id: EntityId| -> Vec<Vec3> {
         let curve = s.entity_curve(id).expect("a curve").expect("a curve");
