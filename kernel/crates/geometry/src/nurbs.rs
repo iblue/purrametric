@@ -1171,11 +1171,28 @@ impl<P: InnerProductSpace> Nurbs<P> {
     }
 
     /// Checks regularity per knot interval: the coefficients of the numerator of the derivative lie in a cone below
-    /// π/2, otherwise the piece is halved, down to [`REGULARITY_MAX_DEPTH`].
+    /// π/2, otherwise the piece is halved, down to [`REGULARITY_MAX_DEPTH`]. At the ends of an open curve the
+    /// derivative is asked itself, as the extension there goes on along it: of two control points that coincide the cut
+    /// into intervals can leave a coefficient of its rounding.
     fn check_regular(&self) -> Result<(), NurbsError> {
+        let singular = |t: f64| Err(NurbsError::Singular(Vec2::new(t, 0.0)));
         for (span, _, _) in self.knots.intervals() {
             if let Some(t) = self.extracted(span).unproven_regularity() {
-                return Err(NurbsError::Singular(Vec2::new(t, 0.0)));
+                return singular(t);
+            }
+        }
+        if !self.knots.is_periodic() {
+            let (lo, hi) = self.knots.range();
+            for t in [lo, hi] {
+                let derivative = self.inside(t, 1)[1];
+                let vanishes = equal_exact(
+                    &derivative.dot(derivative),
+                    &0.0,
+                    "a squared length as computed: only a derivative of length 0 has no direction",
+                );
+                if vanishes {
+                    return singular(t);
+                }
             }
         }
         Ok(())
@@ -2937,7 +2954,7 @@ impl<P> fmt::Display for Nurbs<P> {
 mod tests {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 
-    use pm_numerics::{cos, sin};
+    use pm_numerics::{SplitMix64, cos, sin};
 
     use super::*;
     use crate::pieces::{Pieces, SplineEnds};
@@ -3013,6 +3030,27 @@ mod tests {
         assert!((line.eval(0.25) - Vec2::new(0.25, 0.0)).length() < 1e-15);
         // A control point beyond the end on the line through the ends turns the curve back: not regular.
         assert!(NurbsCurve2::bezier(vec![Vec2::new(0.0, 0.0), Vec2::new(3.0, 0.0), Vec2::new(1.0, 0.0)]).is_err());
+    }
+
+    #[test]
+    fn a_curve_whose_last_two_control_points_coincide_is_singular_however_the_cut_into_spans_rounds() {
+        // The span at the end is cut out by inserting knots, which parts the two points by their rounding.
+        let mut random = SplitMix64::new(1);
+        for case in 0..500 {
+            let inner = [0.2, 0.4, 0.6, 0.8].map(|t| t + random.between(-0.08, 0.08));
+            let knots = KnotVector::clamped(3, &[&[0.0], &inner[..], &[1.0]].concat()).expect("valid knots");
+            let knots = Arc::new(knots);
+            let mut points: Vec<Vec3> = (0..8)
+                .map(|i| {
+                    let [x, y, z] = [0; 3].map(|_| random.between(-10.0, 10.0));
+                    Vec3::new(20.0 * i as f64 + x, y, z)
+                })
+                .collect();
+            assert!(NurbsCurve::new(Arc::clone(&knots), points.clone(), Vec::new()).is_ok());
+            points[6] = points[7];
+            let singular = NurbsCurve::new(Arc::clone(&knots), points, Vec::new());
+            assert!(matches!(singular, Err(NurbsError::Singular(_))), "case {case}");
+        }
     }
 
     #[test]
