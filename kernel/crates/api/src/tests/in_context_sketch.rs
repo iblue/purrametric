@@ -2,6 +2,7 @@
 //! of an assembly: every operation that names an object outside the sketch, the points to snap to, the links in the
 //! view, the update, undo, redo, the file and what is refused.
 
+use pm_numerics::Vec3;
 use pm_protocol::assembly::{AssemblyRequest, AssemblyView, ComponentMotion, ComponentSource, OccurrenceReferenceView};
 use pm_protocol::sketch::{DimensionPick, SketchDerivationView, SurroundingObjectView};
 
@@ -350,21 +351,21 @@ fn an_edge_and_a_corner_of_another_component_are_taken_by_every_operation_as_tho
     );
 }
 
+fn snap_points_around(context: &mut Context, around: Vec<Vec<NameId>>) -> Vec<SnapPointView> {
+    match context.ui.send(RequestBody::SnapPoints { anchor: None, around }) {
+        ReplyBody::SnapPoints { points } => points,
+        other => panic!("no points: {other:?}"),
+    }
+}
+
 #[test]
 fn the_pointer_snaps_to_the_edges_of_the_components_it_asks_for() {
     let mut context = Context::new(false);
     let edge = context.edge(3, 5);
     let around = vec![context.other.clone()];
-    let points = |context: &mut Context, around: Vec<Vec<NameId>>| match context
-        .ui
-        .send(RequestBody::SnapPoints { anchor: None, around })
-    {
-        ReplyBody::SnapPoints { points } => points,
-        other => panic!("no points: {other:?}"),
-    };
     let is_middle = |p: &SnapPointView| matches!(p.kind, SnapKindView::Midpoint { curve } if curve == edge);
-    assert!(!points(&mut context, Vec::new()).iter().any(is_middle));
-    let with = points(&mut context, around);
+    assert!(!snap_points_around(&mut context, Vec::new()).iter().any(is_middle));
+    let with = snap_points_around(&mut context, around);
     let middle = with.iter().find(|p| is_middle(p)).expect("the middle of the edge");
     assert_eq!(middle.position, [10.0, -30.0, 0.0]);
     assert_eq!(middle.seen, [10.0, -30.0, 10.0], "where the edge is drawn");
@@ -546,6 +547,102 @@ fn what_is_lost_is_told_by_name_until_it_is_found_again() {
     context.exit();
     let view = assembly_of(request(&mut context.ui, suppress(false, other)));
     assert!(view.problems.is_empty());
+}
+
+#[test]
+fn a_sketch_in_space_takes_the_middle_of_an_edge_of_another_component_where_it_is_offered() {
+    let mut context = Context::new(true);
+    let edge = context.edge(3, 5);
+    let around = vec![context.other.clone()];
+    let is_middle = |p: &SnapPointView| matches!(p.kind, SnapKindView::Midpoint { curve } if curve == edge);
+    assert!(!snap_points_around(&mut context, Vec::new()).iter().any(is_middle));
+    let with = snap_points_around(&mut context, around);
+    let middle = with.into_iter().find(is_middle).expect("the middle of the edge");
+    assert_eq!(middle.position, [10.0, -30.0, 10.0]);
+    assert_eq!(middle.seen, middle.position);
+    // The point put there with the relation that names the edge stays there, and goes along with the component.
+    let view = context.edit(vec![
+        SketchOp::AddPoint {
+            position: middle.position,
+        },
+        SketchOp::AddConstraint {
+            constraint: ConstraintSpec::Midpoint {
+                point: created(0),
+                curve: name(edge),
+            },
+        },
+    ]);
+    let put = |view: &SketchView| {
+        let mut related = view.constraints.iter().filter_map(|c| match c.constraint {
+            ConstraintSpec::Midpoint { point, .. } => Some(point),
+            _ => None,
+        });
+        let point = related.next().expect("the relation");
+        let point = view.points.iter().find(|p| p.name == point).expect("its point");
+        point.position.map(|c| c.round() as i64)
+    };
+    assert_eq!(put(&view), [10, -30, 10]);
+    context.finish();
+    context.exit();
+    context.turn_other([50.0, 0.0, 5.0]);
+    assert!(context.update().problems.is_empty());
+    let edited = context.edited.clone();
+    // A quarter turn: (x, y, z) goes to (50 − y, x − 40, z + 5).
+    assert_eq!(put(&context.reopen(edited)), [40, -30, 15]);
+}
+
+#[test]
+fn an_arc_in_space_starts_at_a_corner_of_another_component_and_goes_along_with_it() {
+    let mut context = Context::new(true);
+    let corner = context.corner([1, 2, 6]);
+    let view = context.edit(vec![
+        SketchOp::AddPoint {
+            position: [30.0, -30.0, 25.0],
+        },
+        SketchOp::AddShape {
+            shape: ShapeSpec::ArcThrough {
+                start: name(corner),
+                end: created(0),
+                through: [40.0, -40.0, 10.0],
+            },
+            construction: false,
+        },
+    ]);
+    // The start and the end of the arc, whose points all lie at one distance from its centre.
+    let ends = |view: &SketchView| {
+        let at = |point: NameId| {
+            view.points
+                .iter()
+                .find(|p| p.name == point)
+                .expect("its point")
+                .position
+        };
+        let arc = view.entities.iter().find_map(|e| match e.geometry {
+            EntitySpec::Arc {
+                center,
+                start,
+                mid,
+                end,
+            } => Some([center, start, mid, end].map(at).map(Vec3::from)),
+            _ => None,
+        });
+        let [center, start, mid, end] = arc.expect("the arc");
+        let radius = start.dist(center);
+        assert!((mid.dist(center) - radius).abs() < 1e-6 && (end.dist(center) - radius).abs() < 1e-6);
+        assert!(radius > 1.0, "{radius}");
+        [start, end]
+    };
+    let [start, end] = ends(&view);
+    assert!(start.dist(Vec3::new(20.0, -40.0, 0.0)) < 1e-6, "{start:?}");
+    assert!(end.dist(Vec3::new(30.0, -30.0, 25.0)) < 1e-6, "{end:?}");
+    context.finish();
+    context.exit();
+    context.turn_other([50.0, 0.0, 5.0]);
+    assert!(context.update().problems.is_empty());
+    let edited = context.edited.clone();
+    // A quarter turn: (x, y, z) goes to (50 − y, x − 40, z + 5). The end is free.
+    let [start, _] = ends(&context.reopen(edited));
+    assert!(start.dist(Vec3::new(50.0, -20.0, 5.0)) < 1e-6, "{start:?}");
 }
 
 #[test]

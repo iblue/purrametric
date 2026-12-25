@@ -6,14 +6,15 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_6, PI};
 
 use pm_features::{BasePlane, Feature, FeaturesReference, Located, Part, PlaneChoice, SketchFeature, State};
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CubicEnds, CurveEval, Frame};
+use pm_geometry::{CubicEnds, Curve, CurveEval, Frame};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{SplitMix64, Transform, Vec3};
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, DerivationId, DerivationKind, EllipseEntity, EntityGeometry, FIRST_YIELDED,
     GeometricConstraint, InterpolatingSplineEntity, LineEntity, OffsetSides, Sketch, SketchEdit, SketchObject,
-    SketchRef, SketchSpace, ValueConstraint,
+    SketchRef, SketchSpace, SnapKind, ValueConstraint,
 };
+use pm_topology::EdgeRef;
 
 use crate::tests::{along_x, block, canonical, extruded, face_reference, insert, round, turned};
 use crate::*;
@@ -222,30 +223,59 @@ impl Context {
     fn seen(&self, sketch: &Sketch, known: &Name) -> Vec<Vec3> {
         const PIECES: u32 = 8;
         let (path, own) = known.component_object().expect("an object of a component");
-        let path = OccurrencePath::new(path);
-        let (_, pose) = self.document.part_occurrence(&path).expect("placed");
-        let (_, edited) = self.document.part_occurrence(&self.edited).expect("placed");
-        let state = self.state(&path);
+        let state = self.state(&OccurrencePath::new(path));
         let world = state.world();
         let points: Vec<Vec3> = match state.locate(&own).expect("there") {
             Located::Vertex(v) => vec![world.vertex(v).point()],
-            Located::Edge(e) => {
-                let edge = world.edge(e);
-                let (t0, t1) = (edge.t0(), edge.t1());
-                let at = |k: u32| edge.curve().eval(t0 + (t1 - t0) * f64::from(k) / f64::from(PIECES));
-                (0..=PIECES).map(at).collect()
-            }
+            Located::Edge(e) => samples(world.edge(e), PIECES),
             other => panic!("no samples of {other:?}"),
         };
-        let in_sketch = |p: Vec3| {
-            let there = edited.inverse().apply_point(pose.apply_point(p));
-            let local = sketch.frame().local(there);
-            match sketch.space() {
-                SketchSpace::Planar => local.xy().with_z(0.0),
-                SketchSpace::Spatial => local,
-            }
+        points.into_iter().map(|p| self.in_sketch(sketch, known, p)).collect()
+    }
+
+    /// The point `p` of the part of the component that the object `known` belongs to, as the sketch sees it.
+    fn in_sketch(&self, sketch: &Sketch, known: &Name, p: Vec3) -> Vec3 {
+        let (path, _) = known.component_object().expect("an object of a component");
+        let (_, pose) = self
+            .document
+            .part_occurrence(&OccurrencePath::new(path))
+            .expect("placed");
+        let (_, edited) = self.document.part_occurrence(&self.edited).expect("placed");
+        let there = edited.inverse().apply_point(pose.apply_point(p));
+        let local = sketch.frame().local(there);
+        match sketch.space() {
+            SketchSpace::Planar => local.xy().with_z(0.0),
+            SketchSpace::Spatial => local,
+        }
+    }
+
+    /// The place that halves the length of the edge a sketch knows by `known`, and the centre of the circle or the
+    /// ellipse it lies on, both as the sketch sees them and computed from the part of its component alone.
+    fn middle_and_center(&self, sketch: &Sketch, known: &Name) -> (Vec3, Option<Vec3>) {
+        // Chords so short that their lengths are those of their pieces of the curve far within `NEAR`.
+        const PIECES: u32 = 1 << 14;
+        let (path, own) = known.component_object().expect("an object of a component");
+        let state = self.state(&OccurrencePath::new(path));
+        let Some(Located::Edge(edge)) = state.locate(&own) else {
+            panic!("an edge");
         };
-        points.into_iter().map(in_sketch).collect()
+        let edge = state.world().edge(edge);
+        let points = samples(edge, PIECES);
+        let chords: Vec<f64> = points.windows(2).map(|ends| ends[0].dist(ends[1])).collect();
+        let mut left = chords.iter().sum::<f64>() / 2.0;
+        let mut at = 0;
+        while left > chords[at] {
+            left -= chords[at];
+            at += 1;
+        }
+        let middle = points[at] + (points[at + 1] - points[at]) * (left / chords[at]);
+        let center = match edge.curve() {
+            Curve::Circle(circle) => Some(circle.frame().origin()),
+            Curve::Ellipse(ellipse) => Some(ellipse.frame().origin()),
+            _ => None,
+        };
+        let seen = |p: Vec3| self.in_sketch(sketch, known, p);
+        (seen(middle), center.map(seen))
     }
 
     /// How far what the derivation `of` has in `sketch` lies from where the object `known`, its only source, lies now.
@@ -280,6 +310,13 @@ impl Context {
         self.document.regenerate();
         lost
     }
+}
+
+/// The ends of `pieces` pieces of an edge that are alike in its parameter.
+fn samples(edge: EdgeRef<'_>, pieces: u32) -> Vec<Vec3> {
+    let (t0, t1) = (edge.t0(), edge.t1());
+    let at = |k: u32| edge.curve().eval(t0 + (t1 - t0) * f64::from(k) / f64::from(pieces));
+    (0..=pieces).map(at).collect()
 }
 
 fn derivation(sketch: &Sketch, name: &Name) -> DerivationId {
@@ -372,6 +409,47 @@ fn every_edge_and_vertex_around_is_taken_where_it_lies_and_follows_its_component
 
 fn on_space(sketch: &Sketch) -> bool {
     sketch.space() == SketchSpace::Spatial
+}
+
+#[test]
+fn a_sketch_in_space_is_offered_the_middles_and_centres_around_and_takes_them_where_they_lie() {
+    let mut random = SplitMix64::new(29);
+    for _ in 0..8 {
+        let other = (of_every_kind(12.0), some_pose(&mut random));
+        let edited = (block(30.0, 30.0, 5.0), some_pose(&mut random));
+        let context = Context::new(other, edited, None);
+        let sketch = context.opened();
+        let around = Surroundings::new(&context.document, &context.edited).expect("a part");
+        let neighbour = around.neighbour(&context.other).expect("a component around");
+        let (mut middles, mut centers) = (0, 0);
+        for curve in neighbour.snap_curves(sketch.frame(), sketch.space()) {
+            let (middle, center) = context.middle_and_center(&sketch, &curve.name);
+            let source = neighbour.reference(&curve.name).expect("an edge");
+            let derived = neighbour
+                .derived(DerivationKind::Convert, &[source], &sketch, None)
+                .expect("taken");
+            for point in &curve.points {
+                assert!(point.seen.dist(point.position) < NEAR, "in space a point is where it is seen");
+                let place = match &point.kind {
+                    SnapKind::Center { .. } => {
+                        centers += 1;
+                        let taken = neighbour.point_in_role(&curve.name, Token::Center, &derived);
+                        assert_eq!(derived.points[taken.expect("a centre")].position, point.position);
+                        center.expect("a circle or an ellipse")
+                    }
+                    SnapKind::Midpoint { .. } | SnapKind::ArcMiddle { .. } => {
+                        middles += 1;
+                        middle
+                    }
+                    other => panic!("a point of a plane: {other:?}"),
+                };
+                assert!(point.position.dist(place) < NEAR, "{:?}, not {place:?}", point.kind);
+            }
+        }
+        // At the bottom and at the top a line, an arc and a spline have middles, an arc, a circle and an ellipse
+        // centres; three edges go up.
+        assert_eq!((middles, centers), (9, 6));
+    }
 }
 
 #[test]

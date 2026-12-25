@@ -215,7 +215,7 @@ While the sketch is open its derivations are **live** on these names. When it cl
 | an object of the occurrence edited itself, or inside it | refused (`InContext.Itself`): the part has it as its own object |
 | an object that gives no such image (a text, a curved edge to offset it by nothing, a face without a silhouette) | refused with the reason of a sketch of the part, wrapped with the component (`InContext.Taken`) |
 | an object of another component in a Surface Sketch | refused: it lies on none of the Faces the sketch is drawn on |
-| a sketch in space | takes the object as it lies, as from the part |
+| a sketch in space | takes the object as it lies, as from the part, and is offered the middles and the centres of its edges |
 | the same object taken twice | one point, one entity, as from the part |
 | the part is edited from another occurrence than the one a link was made from | the derivation stays held, and the sketch shows what it follows and from where; its link is broken only from there (`InContext.Elsewhere`), as what it holds lies where the component lies as seen from there |
 | the sketch is copied (Transform Sketch, a copied feature) | the copy holds the geometry without a link |

@@ -5,8 +5,8 @@
 import type { Page } from '@playwright/test';
 
 import { insert, leftColumn, moveAlongX, storePart } from './assembly';
-import { appUrl, choose, expect, fileCommand, snapshot, test } from './fixtures';
-import { clickWorld, expectAt, openSketchView, type Position } from './sketch';
+import { appUrl, choose, expect, fileCommand, settled, snapshot, test } from './fixtures';
+import { clickWorld, expectAt, openSketchView, type Position, SOLVED, type WorldPoint, worldToPage } from './sketch';
 
 /** The height of the box above its origin, in mm: the plane of the sketch. */
 const TOP = 10;
@@ -76,11 +76,9 @@ async function exitPart(page: Page): Promise<void> {
   await expect(page.getByRole('treeitem', { name: 'plate<1>' })).toBeVisible();
 }
 
-test('a sketch of a part edited in context takes a corner and a circle of another component and follows it', async ({
-  page,
-  kernel,
-}) => {
-  await page.goto(appUrl(kernel));
+/** Opens the page, puts the box and the plate beside it into a new assembly, and edits the box in its context. */
+async function editBoxBesidePlate(page: Page, url: string): Promise<void> {
+  await page.goto(url);
   await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
   await storePart(page, 'extrude/blind/box.part.json', 'box');
   await storePart(page, 'extrude/blind/plate-with-hole.part.json', 'plate');
@@ -89,10 +87,17 @@ test('a sketch of a part edited in context takes a corner and a circle of anothe
   await insert(page, 'box');
   await insert(page, 'plate');
   await moveAlongX(page, 'plate<1>', ASIDE);
-
-  // A sketch on the top of the box, whose view shows the plate beside it from above.
   await editBox(page);
   await page.getByRole('button', { name: 'Zoom to fit', exact: true }).click();
+}
+
+test('a sketch of a part edited in context takes a corner and a circle of another component and follows it', async ({
+  page,
+  kernel,
+}) => {
+  await editBoxBesidePlate(page, appUrl(kernel));
+
+  // A sketch on the top of the box, whose view shows the plate beside it from above.
   await clickWorld(page, [BOX_CORNER[0] / 2, HOLE[1] / 2, TOP]);
   await choose(page, 'sketch');
   await page.locator('.pm-ok').click();
@@ -139,4 +144,60 @@ test('a sketch of a part edited in context takes a corner and a circle of anothe
   const { line, center } = await taken(page);
   expectAt(line[1], [ASIDE + 2 * AWAY, 0]);
   expectAt(center, [ASIDE + AWAY + HOLE[0], HOLE[1]]);
+});
+
+/** The points of the last entity of the kind `type` of the open sketch, a line or an arc, from its start to its end. */
+async function endsOfLast(page: Page, type: 'line' | 'arc'): Promise<readonly (WorldPoint | undefined)[]> {
+  return page.evaluate((kind) => {
+    const sketch = window.purrametric?.store.getState().sketch;
+    const last = sketch?.entities.findLast(({ geometry }) => geometry.type === kind)?.geometry;
+    if (!sketch || (last?.type !== 'line' && last?.type !== 'arc')) {
+      throw new Error('it was drawn');
+    }
+    return [last.start, last.end].map((name) => sketch.points.find((point) => point.name === name)?.position);
+  }, type);
+}
+
+/** Expects a point of a 3D sketch at a place, within the accuracy of the solver. */
+function expectPlace(actual: WorldPoint | undefined, place: WorldPoint): void {
+  for (const [axis, coordinate] of place.entries()) {
+    expect(Math.abs((actual?.[axis] ?? Number.NaN) - coordinate)).toBeLessThan(SOLVED);
+  }
+}
+
+test('a 3D sketch of a part edited in context takes a centre, the middle of an edge and a corner of another', async ({
+  page,
+  kernel,
+}) => {
+  await editBoxBesidePlate(page, appUrl(kernel));
+  await choose(page, 'spatialSketch');
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('sketch');
+  await expect.poll(() => page.evaluate(() => window.purrametricViewer?.moving() ?? true)).toBe(false);
+
+  // Over the plate, which the pointer meets on its way, to the centre of the hole, then to the middle of the edge at
+  // its front.
+  await choose(page, 'tool.line');
+  const front: WorldPoint = [ASIDE + HOLE[0], 0, PLATE_TOP];
+  const center: WorldPoint = [ASIDE + HOLE[0], HOLE[1], PLATE_TOP];
+  const over = await worldToPage(page, [ASIDE + HOLE[0] / 2, HOLE[1], PLATE_TOP]);
+  await page.mouse.move(over.x, over.y, { steps: 3 });
+  await settled(page);
+  await clickWorld(page, center);
+  await clickWorld(page, front);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  const line = await endsOfLast(page, 'line');
+  expectPlace(line[0], center);
+  expectPlace(line[1], front);
+  await expect(leftColumn(page).getByText('follows plate<1>')).toHaveCount(2);
+
+  // An arc through three places from the corner of the plate to a free place, over another one.
+  const corner: WorldPoint = [ASIDE, 0, PLATE_TOP];
+  await choose(page, 'tool.threePointArc');
+  await clickWorld(page, corner);
+  await clickWorld(page, [ASIDE, -HOLE[0], PLATE_TOP]);
+  await clickWorld(page, [ASIDE - HOLE[1], -HOLE[1], PLATE_TOP]);
+  expectPlace((await endsOfLast(page, 'arc'))[0], corner);
+  await expect(leftColumn(page).getByText('follows plate<1>')).toHaveCount(3);
+  expect((await snapshot(page)).notices).not.toContain('requestFailed');
 });
