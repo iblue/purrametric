@@ -29,7 +29,9 @@
 //! to a slab about the axis of the normal cone of a piece of a surface and to a tube about the axis of the tangent cone
 //! of a piece of a curve. Their thickness is the sine of the opening of the cone times the radius: of the second order
 //! in the size of a piece, and exactly 0 on a plane and a line, so that parallel planes and skew lines are decided at
-//! once and an isolated minimum after a few halvings.
+//! once and an isolated minimum after a few halvings. A piece of a surface has its oriented box besides, which holds it
+//! more closely where it is long or bent one way only. The surface keeps the enclosures of its pieces, which come up in
+//! one pair per piece near them on the other element.
 //!
 //! Known limit: where the nearest points form a curve or an area (a cylinder parallel to a plane, two coaxial
 //! cylinders), every piece along it stays near the best, and the halvings reach the target only in pieces whose
@@ -42,10 +44,11 @@ use std::collections::BinaryHeap;
 
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Containment3};
-use pm_geometry::{CurveEval, NormalCone, SurfaceEval};
+use pm_geometry::{CurveEval, FirstOrderEnclosures, NormalCone, SurfaceEval};
 use pm_numerics::{
-    Box2, Box3, BoxTree, Comparison, MEASURE_ACCURACY, Newton, Vec2, Vec3, asin, compare_exact, compare_with_tolerance,
-    equal_exact, larger_exact, largest_exact, same_parameter, sin, smaller_exact, total_order_key,
+    Box2, Box3, BoxTree, Comparison, MEASURE_ACCURACY, Newton, OrientedBox, Range, Vec2, Vec3, asin, compare_exact,
+    compare_with_tolerance, equal_exact, larger_exact, largest_exact, same_parameter, sin, smaller_exact,
+    total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
@@ -219,8 +222,8 @@ enum Flat {
     Tube { axis: Vec3, thickness: f64 },
 }
 
-/// A set that holds the image of a piece: the points within `radius` of `centre` (and within `flat`), and within
-/// `aabb`. Every bound is computed in floating point and holds to the rounding of its terms, a few units in the last
+/// A set that holds the image of a piece: the points within `radius` of `centre` (and within `flat`), within `aabb`
+/// and, of a piece of a surface, within `oriented`. Every bound is computed in floating point and holds to the rounding of its terms, a few units in the last
 /// place of the coordinates, far below every target.
 #[derive(Clone, Copy, Debug)]
 struct Enclosure {
@@ -228,6 +231,9 @@ struct Enclosure {
     radius: f64,
     flat: Flat,
     aabb: Box3,
+    /// The box along the piece of a surface: where the piece is long, narrow or bent one way, far tighter than the ball
+    /// and its flattening. None for a point and a curve.
+    oriented: Option<OrientedBox>,
     /// The cone of the normals (a surface) or the tangents (a curve) of the piece; none for a point.
     cone: Option<NormalCone>,
 }
@@ -256,6 +262,18 @@ impl Enclosure {
         )
     }
 
+    /// A range that holds d · (p − `origin`) for every point p of the set and the unit vector `d`.
+    fn reach(&self, d: Vec3, origin: Vec3) -> Range {
+        let (middle, width) = (d.dot(self.centre - origin), self.width(d));
+        let ball = Range::new(middle - width, middle + width);
+        let Some(oriented) = &self.oriented else {
+            return ball;
+        };
+        let extent = oriented.extent_along(d).minus(Range::point(d.dot(origin)));
+        // Both hold the set: only rounding parts them, and then either serves.
+        ball.meet_exact(extent).unwrap_or(ball)
+    }
+
     /// The axis whose direction the separation of two enclosures is tried along, besides the line of their centres:
     /// the normal of a slab, the axis of a tube.
     fn axis(&self) -> Option<Vec3> {
@@ -267,12 +285,17 @@ impl Enclosure {
     }
 }
 
+/// The most directions along which two enclosures are tried apart ([`lower_bound`]): the line of the centres, two per
+/// flattening (its axis and the perpendicular to it) or one per flattening and the common normal of two tubes, and three
+/// axes per oriented box.
+const LOWER_BOUND_DIRECTIONS: usize = 1 + 2 * 2 + 1 + 2 * 3;
+
 /// A lower bound of the distance between any point of `a` and any point of `b`: the largest separation along the line
-/// of their centres, the axes of their flattenings, the common normal of two tubes and the perpendicular from the
-/// centre of one to the axis of a tube, and the distance of their boxes; at least 0.
+/// of their centres, the axes of their flattenings and of their oriented boxes, the common normal of two tubes and the
+/// perpendicular from the centre of one to the axis of a tube, and the distance of their boxes; at least 0.
 fn lower_bound(a: &Enclosure, b: &Enclosure) -> f64 {
     let gap = b.centre - a.centre;
-    let mut directions: Vec<Vec3> = Vec::with_capacity(6);
+    let mut directions: Vec<Vec3> = Vec::with_capacity(LOWER_BOUND_DIRECTIONS);
     directions.extend(gap.normalized());
     for axis in [a.axis(), b.axis()].into_iter().flatten() {
         directions.push(axis);
@@ -281,9 +304,15 @@ fn lower_bound(a: &Enclosure, b: &Enclosure) -> f64 {
     if let (Flat::Tube { axis: ta, .. }, Flat::Tube { axis: tb, .. }) = (a.flat, b.flat) {
         directions.extend(ta.cross(tb).normalized());
     }
-    let separations = directions
-        .into_iter()
-        .map(|d| gap.dot(d).abs() - a.width(d) - b.width(d));
+    directions.extend([a.oriented, b.oriented].iter().flatten().flat_map(OrientedBox::axes));
+    let separations = directions.into_iter().map(|d| {
+        let (ra, rb) = (a.reach(d, a.centre), b.reach(d, a.centre));
+        larger_exact(
+            rb.lo() - ra.hi(),
+            ra.lo() - rb.hi(),
+            "the gaps between two ranges either way, of which at most one is a gap; a tie changes nothing",
+        )
+    });
     let boxes = a.aabb.distance_to_box(&b.aabb);
     larger_exact(
         boxes,
@@ -300,6 +329,7 @@ fn enclosure(cell: Cell<'_>, piece: Piece) -> Enclosure {
             radius: 0.0,
             flat: Flat::Ball,
             aabb: Box3::from_point(p),
+            oriented: None,
             cone: None,
         },
         (Cell::Curve(edge), Piece::Interval(a, b)) => {
@@ -310,7 +340,7 @@ fn enclosure(cell: Cell<'_>, piece: Piece) -> Enclosure {
                 .derivative_bound(a, b)
                 .map_or(f64::INFINITY, |l| l * (b - a) / 2.0);
             let cone = curve.tangent_cone(a, b);
-            enclosed(centre, aabb, path, cone, |axis, thickness| Flat::Tube {
+            enclosed(centre, aabb, None, path, cone, |axis, thickness| Flat::Tube {
                 axis,
                 thickness,
             })
@@ -319,26 +349,34 @@ fn enclosure(cell: Cell<'_>, piece: Piece) -> Enclosure {
             let surface = face.surface();
             let middle = r.center();
             let centre = surface.eval(middle.x, middle.y);
-            let aabb = surface.bounding_box(r);
             let half = (r.max - r.min) * 0.5;
-            let path = surface
-                .derivative_bounds(r)
-                .map_or(f64::INFINITY, |l| l.x * half.x + l.y * half.y);
-            let cone = surface.normal_cone(r);
-            enclosed(centre, aabb, path, cone, |normal, thickness| Flat::Slab {
-                normal,
-                thickness,
+            let FirstOrderEnclosures {
+                space,
+                oriented,
+                cone,
+                derivatives,
+            } = surface.first_order_enclosures(r);
+            let path = derivatives.map_or(f64::INFINITY, |l| l.x * half.x + l.y * half.y);
+            enclosed(centre, space, Some(oriented), path, cone, |normal, thickness| {
+                Flat::Slab { normal, thickness }
             })
         }
         (cell, piece) => panic!("a piece of a cell of dimension {} is not {piece:?}", cell.dimension()),
     }
 }
 
-/// The enclosure about `centre` within `aabb`, whose points are reached from the centre along paths no longer than
+/// The enclosure about `centre` within `aabb` and `oriented`, whose points are reached from the centre along paths no longer than
 /// `path` (∞ where no bound of the derivatives is known) with every direction of the path in `cone` (the tangents of a
 /// curve) or perpendicular to a direction of it (the normals of a surface); `flat` makes the flattening from the axis
 /// of the cone and the thickness.
-fn enclosed(centre: Vec3, aabb: Box3, path: f64, cone: NormalCone, flat: impl Fn(Vec3, f64) -> Flat) -> Enclosure {
+fn enclosed(
+    centre: Vec3,
+    aabb: Box3,
+    oriented: Option<OrientedBox>,
+    path: f64,
+    cone: NormalCone,
+    flat: impl Fn(Vec3, f64) -> Flat,
+) -> Enclosure {
     let corner = largest_exact(
         aabb.corners().into_iter().map(|c| c.dist(centre)),
         0.0,
@@ -361,6 +399,7 @@ fn enclosed(centre: Vec3, aabb: Box3, path: f64, cone: NormalCone, flat: impl Fn
         radius,
         flat,
         aabb,
+        oriented,
         cone: Some(cone),
     }
 }
@@ -903,4 +942,70 @@ fn halves(pair: &Pair, cells: [Cell<'_>; 2], target: f64) -> Option<(usize, [Pie
     split(larger)
         .map(|h| (larger, h))
         .or_else(|| split(1 - larger).map(|h| (1 - larger, h)))
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_geometry::{Frame, Surface, Torus};
+    use pm_naming::{Name, Token};
+    use pm_numerics::SplitMix64;
+    use pm_topology::Facing;
+
+    use super::*;
+
+    /// A whole torus about the axis z of `frame`, a sheet of its own.
+    fn torus(world: &mut World, frame: Frame, radii: [f64; 2], n: u32) -> FaceId {
+        let name = |n: u32| Name::numbered(None, Token::Extrude, n);
+        let body = world.add_body(BodyKind::Sheet, name(n));
+        let shell = world.add_shell(body);
+        let surface = Surface::Torus(Torus::new(frame, radii[0], radii[1]));
+        world.add_face(shell, surface, Facing::Outward, name(n + 1), None, Vec::new())
+    }
+
+    /// The lower bound of two pieces against the distances of points of both, and against the bound the balls and
+    /// their flattenings give alone, the special case of an enclosure without an oriented box.
+    #[test]
+    fn a_lower_bound_holds_for_the_points_of_both_pieces_and_gains_by_the_oriented_boxes() {
+        let mut world = World::new();
+        let tilted = Frame::new(Vec3::new(3.0, 1.0, 9.0), Vec3::new(0.1, 0.2, 1.0), Vec3::X).expect("not parallel");
+        let faces = [
+            torus(&mut world, Frame::WORLD, [20.0, 2.0], 1),
+            torus(&mut world, tilted, [18.0, 3.0], 3),
+        ];
+        let mut random = SplitMix64::new(7);
+        let mut gained = 0;
+        let pieces = 400;
+        for _ in 0..pieces {
+            let regions = [0; 2].map(|_| {
+                let turn = std::f64::consts::TAU;
+                let low = Vec2::new(random.between(0.0, turn), random.between(0.0, turn));
+                Box2::new(low, low + Vec2::new(random.between(0.0, 0.6), random.between(0.0, 0.6)))
+            });
+            let of = |side: usize| enclosure(Cell::Surface(world.face(faces[side])), Piece::Region(regions[side]));
+            let (a, b) = (of(0), of(1));
+            let lower = lower_bound(&a, &b);
+            let points = |side: usize| {
+                let (surface, region) = (world.face(faces[side]).surface(), regions[side]);
+                let steps = 6;
+                (0..=steps * steps + 2 * steps).map(move |k| {
+                    let part =
+                        Vec2::new(f64::from(k / (steps + 1)), f64::from(k % (steps + 1))) * (1.0 / f64::from(steps));
+                    let size = region.max - region.min;
+                    surface.eval(region.min.x + part.x * size.x, region.min.y + part.y * size.y)
+                })
+            };
+            let least = points(0)
+                .flat_map(|p| points(1).map(move |q| p.dist(q)))
+                .fold(f64::INFINITY, f64::min);
+            assert!(lower <= least + 1e-9, "{lower} above {least} over {regions:?}");
+            let bare = |e: Enclosure| Enclosure { oriented: None, ..e };
+            let alone = lower_bound(&bare(a), &bare(b));
+            assert!(lower >= alone - 1e-9, "{lower} below {alone} over {regions:?}");
+            gained += usize::from(least - lower < 0.5 * (least - alone));
+        }
+        assert!(
+            gained > pieces / 2,
+            "only {gained} of {pieces} bounds at least twice as close"
+        );
+    }
 }
