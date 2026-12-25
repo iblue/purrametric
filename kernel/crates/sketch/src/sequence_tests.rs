@@ -37,7 +37,7 @@ const SEQUENCES: u64 = 80;
 const CHOSEN: &str = "PM_SEQUENCES";
 
 /// The sequences [`CHOSEN`] names.
-fn chosen() -> Range<u64> {
+pub(crate) fn chosen() -> Range<u64> {
     let chosen = std::env::var(CHOSEN).unwrap_or_else(|_| panic!("{CHOSEN}=first..end"));
     let ends = chosen
         .split_once("..")
@@ -70,7 +70,7 @@ const DRAG_STEPS: u32 = 5;
 
 /// What a user does to a sketch.
 #[derive(Clone, Debug)]
-enum Act {
+pub(crate) enum Act {
     /// A batch of edits.
     Edit(SketchEdits),
     /// The point is pulled by the vector and let go.
@@ -80,11 +80,11 @@ enum Act {
 }
 
 /// A batch of edits.
-type SketchEdits = Vec<SketchEdit>;
+pub(crate) type SketchEdits = Vec<SketchEdit>;
 
 impl Act {
     /// The sketch after it.
-    fn apply(&self, s: &Sketch) -> Result<Sketch, SketchError> {
+    pub(crate) fn apply(&self, s: &Sketch) -> Result<Sketch, SketchError> {
         match self {
             Act::Edit(edits) => s.edit(edits).map(|(after, _)| after),
             Act::Drag(point, by) => {
@@ -973,7 +973,7 @@ fn cuts_the_leg_of_a_seed(s: &Sketch, edit: &SketchEdit) -> bool {
 }
 
 /// Names what is being done where the sketch itself panics, which does not know it.
-struct Doing<'a>(&'a str);
+pub(crate) struct Doing<'a>(pub(crate) &'a str);
 
 impl Drop for Doing<'_> {
     fn drop(&mut self) {

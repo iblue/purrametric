@@ -111,6 +111,8 @@ mod wall;
 mod random_conics_tests;
 #[cfg(test)]
 mod sequence_tests;
+#[cfg(test)]
+mod spline_sequence_tests;
 
 #[cfg(test)]
 mod test_support;
