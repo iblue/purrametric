@@ -307,8 +307,17 @@ When a face keeps no region:
 | The face | how recognized | Example |
 |---|---|---|
 | its surface is turned inside out everywhere by its distance, or what remains of the radius is no longer a surface at the linear resolution (below the minimum feature size, 10 resolutions = 10⁻⁴ mm, `Principal::radius_clears`) | on the surface alone, before all points (`inverted_by`): cylinder, sphere, tube of a torus and round, offset toward the axis | round r = 3 at wall 4 (213448), rounds r = 2 at wall 2.1, 2 and 1.9999 (221452) |
-| each of its edges has run past the corner opposite: no corner of its new loop lies on its side of all other edges (`keeps_no_region`) | when one of its edges collapses, for faces with three to five edges: a region without an old corner would need three edges of which no two were neighbors | corner piece of a top face next to a foot round (213351), band of a chamfer that is narrower than its neighbors grow |
+| each of its edges has run past the corner opposite: no point at which two of its new edges cross lies on its side of all the others (`keeps_no_region`; the points are told apart below) | when one of its edges collapses, for faces with three to five edges | corner piece of a top face next to a foot round (213351), band of a chamfer that is narrower than its neighbors grow |
 | its Loops have passed each other everywhere: no point of a Loop lies on the side of another Loop it lay on before (`loop_sides`) | for every Face of several Loops once its plan is made: the start and the middle of every Lane of a Loop against every other Loop on the image, by its side seen from the nearest point of that Loop, against the sum of the tolerances of the two Edges (table below) | the band of a chamfer of a bore whose top moves up past it (184437), the wall of a short cylinder whose two circles move past each other |
+
+The region a Face keeps has a corner wherever its boundary passes from one new Edge to another, so the points to ask for are those at which two of the new Edges cross:
+
+| The point | Where the Face keeps a region at it |
+|---|---|
+| the corner of two neighbors | the Edges beside it still end there, as before the move |
+| a crossing of two Edges that were no neighbors | the Edges between them are gone at that end. An arc and its chord whose short neighbors have both collapsed cross twice, and no corner of the old Loop lies between them: the end of a bar beside its rounds ([a round over a cut segment](../kernel/parts/bugs/hollow-behind-a-round-over-the-chord-of-a-cut-segment.test.toml) hollowed by 1, 538.631861 mm³ by integration) |
+
+A point is judged by the nearest place of each other Edge. Where one Edge turns by more than half a turn around the region, as in a crescent, no point may be found, and the Face counts as gone although it keeps a region. 48 hollowed crescents with arcs of 104 to 252 degrees were all refused with `Collapses`: the Faces around such a gap meet in no point. That is measured, not proven.
 
 | The points of the Loops on the image | The Face |
 |---|---|

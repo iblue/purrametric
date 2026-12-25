@@ -37,6 +37,39 @@ impl SideLane<'_> {
         surface.unrolled(start, at) - start
     }
 
+    /// The points at which the lane crosses `other` on `surface`, which holds both, over their ranges and within the
+    /// sum of the tolerances of their edges. A touch is no crossing, nor is a stretch along which the two lie on each
+    /// other. None where the intersection of their curves fails. The curves are intersected in space: on a surface that
+    /// passes through a point twice, a meeting of two lanes at two places of the surface counts as a crossing. On a
+    /// plane they are intersected as curves of that plane, which tells two crossings close to each other from a touch.
+    ///
+    /// # Preconditions
+    /// The range of each ascends.
+    ///
+    /// # Cost
+    /// An intersection of two curves.
+    pub(super) fn crossings(&self, other: &SideLane<'_>, surface: &Surface) -> Option<Vec<Vec3>> {
+        let tol = self.tol + other.tol;
+        let found = match surface {
+            Surface::Plane(plane) => {
+                let normal = plane.frame().z();
+                self.curve
+                    .intersect_curve_in_plane(other.curve, self.range, other.range, tol, normal)
+            }
+            _ => {
+                let ((t0, t1), (s0, s1)) = (self.range, other.range);
+                self.curve.intersect_curve(other.curve, t0, t1, s0, s1, tol)
+            }
+        };
+        let points = found.ok()?.points.into_iter();
+        Some(
+            points
+                .filter(|point| point.contact == Contact::Transversal)
+                .map(|point| point.position)
+                .collect(),
+        )
+    }
+
     /// The parameter at the part `part` of the lane in its direction (0 its start, 1 its end).
     fn at(&self, part: f64) -> f64 {
         let (t0, t1) = self.range;
@@ -478,7 +511,7 @@ pub(super) fn loop_sides<'w>(
         (_, false, _) => kept(LoopSides::Kept),
         // Beside the rings of a met pair the face keeps, every loop keeps its side.
         (_, true, false) | (true, true, true) => LoopSides::Cross,
-        (false, true, true) if lanes_cross(&new) => LoopSides::Cross,
+        (false, true, true) if lanes_cross(&new, &face_plan.surface) => LoopSides::Cross,
         (false, true, true) => LoopSides::Passed,
     }
 }
@@ -606,35 +639,29 @@ fn ring_pair(
     };
     let read = [bounds(0)?, bounds(1)?];
     if let ([Some(a), Some(b)], false) = (new, read[0] && read[1])
-        && lanes_cross(&[vec![*a], vec![*b]])
+        && lanes_cross(&[vec![*a], vec![*b]], &face_plan.surface)
     {
         return None;
     }
     Some((lens, read))
 }
 
-/// Whether a lane of one of the loops `loops` crosses a lane of another: their curves, intersected over their ranges
-/// within the sum of the tolerances of their edges, meet in a point at which they cross. A touch is no crossing, nor
-/// is a stretch along which the two lie on each other: there the loops lie on each other within the tolerances. The
-/// curves are intersected in space: on a surface that passes through a point twice, a meeting of two lanes at two
-/// places of the surface counts as a crossing. So does an intersection that fails: the loops are not known to have
-/// passed each other.
+/// Whether a lane of one of the loops `loops` on `surface` crosses a lane of another ([`SideLane::crossings`]). Where
+/// the lanes lie on each other, the loops do so within the tolerances. An intersection that fails counts as a
+/// crossing: the loops are not known to have passed each other.
 ///
 /// # Preconditions
 /// The range of every lane ascends.
 ///
 /// # Cost
 /// An intersection of two curves per pair of lanes of different loops, up to the first that cross.
-fn lanes_cross(loops: &[Vec<SideLane<'_>>]) -> bool {
+fn lanes_cross(loops: &[Vec<SideLane<'_>>], surface: &Surface) -> bool {
     loops.iter().enumerate().any(|(i, lanes)| {
         lanes.iter().any(|a| {
-            loops[i + 1..].iter().flatten().any(|b| {
-                let ((t0, t1), (s0, s1)) = (a.range, b.range);
-                match a.curve.intersect_curve(b.curve, t0, t1, s0, s1, a.tol + b.tol) {
-                    Ok(meeting) => meeting.points.iter().any(|p| p.contact == Contact::Transversal),
-                    Err(_) => true,
-                }
-            })
+            loops[i + 1..]
+                .iter()
+                .flatten()
+                .any(|b| a.crossings(b, surface).is_none_or(|points| !points.is_empty()))
         })
     })
 }
@@ -645,28 +672,108 @@ mod tests {
     use pm_geometry::{Circle, Line, Plane};
     use pm_numerics::LINEAR_RESOLUTION;
     use std::f64::consts::TAU;
+    use std::sync::LazyLock;
 
     use super::*;
 
-    #[test]
-    fn lanes_of_two_loops_cross_where_their_curves_cross_and_not_where_they_touch() {
-        let circle = |x: f64| {
-            Curve::Circle(Circle::new(
-                Frame::new(Vec3::new(x, 0.0, 0.0), Vec3::Z, Vec3::X).expect("a frame"),
-                1.0,
-            ))
-        };
-        let pcurve = PCurve::Line2(pm_geometry::Line2::new(Vec2::ZERO, Vec2::X));
-        let lane = |curve: &'static Curve, range: (f64, f64)| SideLane {
+    /// A lane along `curve` over `range`. Its curve in the parameter plane, which an intersection in space does not
+    /// read, is none of it.
+    fn lane_on(curve: &Curve, range: (f64, f64)) -> SideLane<'_> {
+        static ANY: LazyLock<PCurve> = LazyLock::new(|| PCurve::Line2(pm_geometry::Line2::new(Vec2::ZERO, Vec2::X)));
+        SideLane {
             curve,
-            pcurve: Box::leak(Box::new(pcurve.clone())),
+            pcurve: &ANY,
             range,
             along: true,
             tol: LINEAR_RESOLUTION,
-        };
-        let leaked = |x: f64| -> &'static Curve { Box::leak(Box::new(circle(x))) };
-        let (ring, crossing, touching, away) = (leaked(0.0), leaked(1.5), leaked(2.0), leaked(3.0));
+        }
+    }
+
+    /// The circle of the radius `radius` around (x, y, z) in a plane z = const.
+    fn circle_at(centre: Vec3, radius: f64) -> Curve {
+        Curve::Circle(Circle::new(
+            Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel"),
+            radius,
+        ))
+    }
+
+    /// The plane z = 0.
+    fn ground() -> Surface {
+        Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        ))
+    }
+
+    #[test]
+    fn two_lanes_cross_at_every_point_where_one_passes_to_the_other_side() {
+        let plane = ground();
         let whole = (0.0, TAU);
+        let ring = circle_at(Vec3::ZERO, 5.0);
+        let chord = |y: f64| Curve::Line(Line::new(Vec3::new(-10.0, y, 0.0), Vec3::X));
+        let sorted = |mut points: Vec<Vec3>| {
+            points.sort_by(|a, b| a.x.total_cmp(&b.x));
+            points
+        };
+        // A chord of a circle, at the height 3 of a radius 5.
+        let at_three = chord(3.0);
+        let found = lane_on(&ring, whole).crossings(&lane_on(&at_three, (0.0, 20.0)), &plane);
+        let found = sorted(found.expect("closed forms"));
+        assert_eq!(found.len(), 2);
+        assert!(found[0].coincides(Vec3::new(-4.0, 3.0, 0.0), 1e-9), "{found:?}");
+        assert!(found[1].coincides(Vec3::new(4.0, 3.0, 0.0), 1e-9), "{found:?}");
+        // Over the half of the chord only the crossing on it, and the same the other way round.
+        let half = lane_on(&at_three, (10.0, 20.0));
+        for found in [
+            lane_on(&ring, whole).crossings(&half, &plane),
+            half.crossings(&lane_on(&ring, whole), &plane),
+        ] {
+            let found = found.expect("closed forms");
+            assert_eq!(found.len(), 1);
+            assert!(found[0].coincides(Vec3::new(4.0, 3.0, 0.0), 1e-9), "{found:?}");
+        }
+        // A chord as far from the circle as a hundred tolerances: two crossings 0.2 apart. A tangent crosses nothing.
+        let low = chord(5.0 - 1e-3);
+        let found = lane_on(&ring, whole).crossings(&lane_on(&low, (0.0, 20.0)), &plane);
+        let found = sorted(found.expect("closed forms"));
+        let half = pm_numerics::sqrt(25.0 - (5.0 - 1e-3) * (5.0 - 1e-3));
+        assert_eq!(found.len(), 2);
+        assert!(
+            (found[1].x - half).abs() < 1e-9 && (found[0].x + half).abs() < 1e-9,
+            "{found:?}"
+        );
+        let tangent = chord(5.0);
+        let found = lane_on(&ring, whole).crossings(&lane_on(&tangent, (0.0, 20.0)), &plane);
+        assert_eq!(found, Some(Vec::new()));
+        // Lanes that lie on each other cross nowhere.
+        let found = lane_on(&ring, whole).crossings(&lane_on(&ring, whole), &plane);
+        assert_eq!(found, Some(Vec::new()));
+    }
+
+    #[test]
+    fn two_lanes_of_a_curved_surface_cross_where_their_curves_do_in_space() {
+        // A ring of a cylinder of radius 5 and a line along it, on the side of the ring and away from it.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(pm_geometry::Cylinder::new(frame, 5.0));
+        let ring = circle_at(Vec3::new(0.0, 0.0, 2.0), 5.0);
+        let along = Curve::Line(Line::new(Vec3::new(0.0, 5.0, 0.0), Vec3::Z));
+        let ring = lane_on(&ring, (0.0, TAU));
+        let found = ring
+            .crossings(&lane_on(&along, (0.0, 4.0)), &cylinder)
+            .expect("closed forms");
+        assert_eq!(found.len(), 1);
+        assert!(found[0].coincides(Vec3::new(0.0, 5.0, 2.0), 1e-9), "{found:?}");
+        let found = ring.crossings(&lane_on(&along, (2.5, 4.0)), &cylinder);
+        assert_eq!(found, Some(Vec::new()));
+    }
+
+    #[test]
+    fn lanes_of_two_loops_cross_where_their_curves_cross_and_not_where_they_touch() {
+        let plane = ground();
+        let at = |x: f64| circle_at(Vec3::new(x, 0.0, 0.0), 1.0);
+        let (ring, crossing, touching, away) = (&at(0.0), &at(1.5), &at(2.0), &at(3.0));
+        let whole = (0.0, TAU);
+        let lane = lane_on;
+        let lanes_cross = |loops: &[Vec<SideLane<'_>>]| lanes_cross(loops, &plane);
         // Two rings that cross, twice; rings apart; rings that touch in one point; a ring on itself.
         assert!(lanes_cross(&[vec![lane(ring, whole)], vec![lane(crossing, whole)]]));
         assert!(!lanes_cross(&[vec![lane(ring, whole)], vec![lane(away, whole)]]));
