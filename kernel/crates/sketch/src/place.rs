@@ -31,7 +31,7 @@ use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, Frame, PlaneMetric};
 use pm_numerics::{LINEAR_RESOLUTION, Motion2, Transform, Vec2, Vec3, compare_exact, equal_exact};
 
-use crate::entity::{EntityGeometry, TurnCopy};
+use crate::entity::EntityGeometry;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 
@@ -240,8 +240,9 @@ impl Sketch {
     /// curves between them (module doc), as the start value of the next solve, which the caller runs with the
     /// derivations brought up to date. A point whose place lies where the point does, within [`LINEAR_RESOLUTION`],
     /// stays as it is: every one where the Faces did not change. The step of a pattern is carried by its start and
-    /// keeps its direction and its length ([`Sketch::lay_out_steps`]), and the shoulder of a conic goes with the ends
-    /// and the apex, so that the conic stays as full ([`Sketch::put_shoulders_in_their_triangles`]).
+    /// keeps its direction and its length ([`Sketch::lay_out_steps`]), an image goes with its original
+    /// ([`Sketch::place_images`]), and the shoulder of a conic goes with the ends and the apex, images as well, so that
+    /// the conic stays as full ([`Sketch::put_shoulders_in_their_triangles`]).
     ///
     /// # Preconditions
     /// The sketch is a Surface Sketch; `frame` is right-handed.
@@ -270,28 +271,21 @@ impl Sketch {
         for (id, position) in moved {
             sketch.set_position(id, position);
         }
-        sketch.carry_taken_curves(self);
-        sketch.lay_out_steps(self);
-        sketch.put_shoulders_in_their_triangles(self, self);
+        sketch.set_faces_memory(FacesMemory::Laid(faces));
         if counts_the_other_way {
             sketch.count_turns_the_other_way();
         }
-        if let Some(r) = turns.motion() {
-            let copies: Vec<(SketchPointId, TurnCopy<SketchPointId>)> =
-                sketch.points().filter_map(|(id, p)| p.copy.map(|c| (id, c))).collect();
-            for (id, copy) in copies {
-                let original = sketch.point(copy.of).position;
-                let start = r.power(copy.turn).apply(original.xy());
-                sketch.set_position(id, start.with_z(0.0));
-            }
-        }
-        let repeated: Vec<SketchPointId> = sketch
+        sketch.carry_taken_curves(self);
+        sketch.lay_out_steps(self);
+        let images: Vec<SketchPointId> = sketch
             .points()
-            .filter(|(_, p)| p.instance.is_some())
+            .filter(|(_, p)| p.copy.is_some() || p.instance.is_some())
             .map(|(id, _)| id)
             .collect();
-        sketch.place_images(repeated, self);
-        sketch.set_faces_memory(FacesMemory::Laid(faces));
+        // An image has no place of its own. It may be a corner of a conic, and one may follow a shoulder.
+        sketch.place_images(images.iter().copied(), self);
+        sketch.put_shoulders_in_their_triangles(self, self);
+        sketch.place_images(images, self);
         sketch
     }
 
