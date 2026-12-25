@@ -125,6 +125,7 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 
 | Case | Result |
 |---|---|
+| its shoulder is a point of something else as well (the end of a line, the centre of an arc or of a circular pattern) | the shoulder goes where that asks for it, before any other point does (principle 8): the fullness changes, as in a drag of the shoulder. So a relation on an instance of a conic that is repeated about its own shoulder makes the conic flatter or fuller, although it could move as a whole; with a `Rho` on it, it does |
 | its points are linked to the model, and the model moves them | the conic goes along with its fullness, also where the chord passes the place the apex had: the solution is followed from where the model held the points before |
 | the model draws the point of its shoulder out of the triangle | the triangle comes along; it does not turn over |
 | one of its points is merged into a point far away, e.g. the shoulder into a vertex of the model | the conic goes there with its other points, on the side of the chord it had |

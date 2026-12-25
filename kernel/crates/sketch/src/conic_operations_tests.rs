@@ -1198,3 +1198,50 @@ fn a_point_on_a_conic_stays_on_a_piece_that_tells_where_the_conic_runs_at_it() {
     let long = placed(&after, curve);
     assert!(long.start.dist(long.end) > 100.0, "on the short piece {long:?}");
 }
+
+/// A relation of an instance asks for the centre of the pattern, and a move of a shoulder counts for nothing against
+/// one of any other point: the conic gets fuller or flatter, all instances alike.
+#[test]
+fn a_shoulder_that_is_the_centre_of_a_pattern_goes_where_an_instance_asks_for_it_unless_the_fullness_is_held() {
+    let mut s = empty();
+    let [start, end, apex] = [(31.0, 40.0), (-7.0, 42.0), (35.0, -4.0)].map(|(x, y)| Vec2::new(x, y));
+    let seed = conic(&mut s, start, end, apex, 0.66);
+    let of = points(&s, seed);
+    let (s, _) = s
+        .edit(&[SketchEdit::AddPattern {
+            seeds: vec![named(&s.entity(seed).name)],
+            layout: PatternSpec::Circular {
+                center: named(&s.point(of.shoulder).name),
+                count: 3,
+                turn: None,
+            },
+            skipped: Vec::new(),
+        }])
+        .expect("repeated");
+    let instances = |s: &Sketch, what: fn(&EntityGeometry<SketchPointId>) -> bool| -> Vec<EntityId> {
+        let instances = s.entities().filter(|(_, e)| e.instance.is_some() && what(&e.geometry));
+        instances.map(|(id, _)| id).collect()
+    };
+    for leg in instances(&s, |g| matches!(g, EntityGeometry::Line(_))) {
+        for (x, y) in [(40.0, 9.0), (10.0, 0.0), (20.0, 15.0)] {
+            let mut asked = s.clone();
+            let on = point(&mut asked, x, y);
+            fix(&mut asked, on);
+            constrain(&mut asked, geometric(G::PointOnCurve { point: on, curve: leg }));
+            let after = solved(&asked);
+            for instance in instances(&after, |g| matches!(g, EntityGeometry::Conic(_))) {
+                let [is, seeds] = [instance, seed].map(|id| fullness(&after, id));
+                assert!((is - seeds).abs() < SOLVED, "{leg:?}, ({x}, {y}): {is} and {seeds}");
+            }
+            // Where its fullness is held, the conic goes along as a whole.
+            constrain(
+                &mut asked,
+                Constraint::Value(V::Rho {
+                    conic: seed,
+                    value: 0.66,
+                }),
+            );
+            assert!((fullness(&solved(&asked), seed) - 0.66).abs() < SOLVED);
+        }
+    }
+}

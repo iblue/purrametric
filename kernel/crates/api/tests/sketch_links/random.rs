@@ -31,8 +31,8 @@ use pm_protocol::sketch_pattern::{
     SketchAngularStepSpec, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternSpec, SketchSpacing, SketchTurnSpec,
 };
 use pm_sketch::{
-    Constraint, DerivationKind, Entity, EntityGeometry, EntityId, GeometricConstraint, Sketch, SketchContent,
-    SketchError, SketchPoint, SketchPointId,
+    Constraint, DerivationKind, Entity, EntityGeometry, EntityId, GeometricConstraint, PatternLayout, Sketch,
+    SketchContent, SketchError, SketchPoint, SketchPointId,
 };
 use pm_topology::FaceId;
 
@@ -471,7 +471,8 @@ impl Hand {
         ops
     }
 
-    /// A tangency of a conic with a line, an arc or a circle that has one of its ends as its own or on it.
+    /// A conic that runs on smoothly into a line, an arc, a circle or another conic that has one of its ends as its own
+    /// or on it: tangent, or, where the other one bends, in its curvature or in the change of that.
     fn touch(&mut self, play: &mut Play, s: &Sketch) -> Option<C<R>> {
         let name = self.entity(s, |g| matches!(g, EntityGeometry::Conic(_)))?;
         let (_, conic) = s.own_entities().find(|(_, e)| e.name == name)?;
@@ -484,21 +485,30 @@ impl Hand {
                 _ => false,
             })
         };
-        let others: Vec<Name> = s
+        let others: Vec<(Name, bool)> = s
             .entities()
             .filter(|(id, e)| match &e.geometry {
-                EntityGeometry::Line(_) | EntityGeometry::Arc(_) | EntityGeometry::Circle(_) => {
+                EntityGeometry::Line(_)
+                | EntityGeometry::Arc(_)
+                | EntityGeometry::Circle(_)
+                | EntityGeometry::Conic(_) => {
                     let ends = e.geometry.ends();
-                    ends.is_some_and(|(a, b)| [a, b].iter().any(|p| *p == start || *p == end)) || is_on(*id)
+                    let shares = ends.is_some_and(|(a, b)| [a, b].iter().any(|p| *p == start || *p == end));
+                    e.name != name && (shares || is_on(*id))
                 }
                 _ => false,
             })
-            .map(|(_, e)| e.name.clone())
+            .map(|(_, e)| (e.name.clone(), is_line(&e.geometry)))
             .collect();
-        let other = self.of(&others)?;
-        Some(C::Tangent {
-            curve_a: play.bench().n(&name),
-            curve_b: play.bench().n(&other),
+        let (other, is_straight) = self.of(&others)?;
+        let (curve_a, curve_b) = (play.bench().n(&name), play.bench().n(&other));
+        if is_straight || self.once_in(2) {
+            return Some(C::Tangent { curve_a, curve_b });
+        }
+        Some(if self.once_in(2) {
+            C::CurvatureContinuous { curve_a, curve_b }
+        } else {
+            C::G3 { curve_a, curve_b }
         })
     }
 
@@ -1189,10 +1199,12 @@ fn lies_as(before: Option<&Sketch>, is: Option<&Sketch>, other: &Sketch) -> bool
 }
 
 /// How full the conics are whose fullness nothing asks for, as the share of the way from the middle of the chord to the
-/// apex: neither the shoulder nor an image of it is held, has a relation or belongs to anything else, and no relation
-/// but a tangency, which is one of a leg, names the conic or an image of it. An image of a conic is as full as its
-/// original and is left to it.
-fn free_fullnesses(s: &Sketch) -> BTreeMap<EntityId, f64> {
+/// apex: neither the shoulder nor an image of it is held, has a relation or belongs to anything else, e.g. as the
+/// centre of a pattern, which goes where a relation of an instance asks for it, and no relation but a tangency, which
+/// is one of a leg, names the conic or an image of it. An image of a conic is as full as its
+/// original and is left to it. Under the conic and its shoulder: a conic that is cut back has another one, and is as
+/// full as its part of the curve.
+fn free_fullnesses(s: &Sketch) -> BTreeMap<(EntityId, SketchPointId), f64> {
     let first_point = |mut id: SketchPointId| {
         let image_of = |p: &SketchPoint| p.copy.map(|copy| copy.of).or(p.instance.map(|instance| instance.of));
         while let Some(of) = image_of(s.point(id)) {
@@ -1209,7 +1221,12 @@ fn free_fullnesses(s: &Sketch) -> BTreeMap<EntityId, f64> {
     };
     let is_asked = |id: EntityId, shoulder: SketchPointId| {
         let is_shoulder = |&p: &SketchPointId| first_point(p) == shoulder;
+        let is_centre = |layout: &PatternLayout<SketchPointId, EntityId>| match layout {
+            PatternLayout::Circular { center, .. } => is_shoulder(center),
+            PatternLayout::Linear { .. } => false,
+        };
         s.is_held(shoulder)
+            || s.patterns().any(|(_, pattern)| is_centre(&pattern.layout))
             || s.entities()
                 .any(|(other, e)| first_entity(other) != id && e.geometry.points().iter().any(is_shoulder))
             || s.constraints().any(|(_, c)| {
