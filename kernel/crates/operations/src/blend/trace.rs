@@ -17412,11 +17412,11 @@ fn support_change(
 }
 
 /// Why the pieces `piece` at its end `k` and `other` at its end `l` (0 the start, 1 the end), joined there, share no
-/// cross curve. [`BlendError::NoSection`] with the end of `piece` as the place where the ball does not fit, if the ball
-/// of one of them holds the point at which the other touches the same side of the chain: both points lie on the body,
-/// farther apart than a joint carries, so that the ball touches that side twice or cuts it. That is a hollow of the
-/// side more tightly curved than the ball, which no single band of the round follows. A chamfer measured from its edge
-/// has no ball, and nothing of that kind follows from its contact points. Otherwise
+/// cross curve. [`BlendUnsupported::Fold`] with the edge of `piece`, if the ball of one of them holds the point at which
+/// the other touches the same side of the chain: both points lie on the body, farther apart than a joint carries, so
+/// that the ball touches that side twice or cuts it. That is a hollow of the side more tightly curved than the ball,
+/// over which the round folds: it goes forward on both sides of the joint, and no single band follows the hollow. A
+/// chamfer measured from its edge has no ball, and nothing of that kind follows from its contact points. Otherwise
 /// [`BlendUnsupported::Support`]: a change of support at the joint that the sheet does not resolve.
 ///
 /// # Cost
@@ -17451,7 +17451,7 @@ fn unjoined(world: &World, (piece, k): (&TracedPiece, usize), (other, l): (&Trac
         holds(piece, u, p, q) || holds(other, t, q, p)
     });
     if touches_twice {
-        BlendError::NoSection(piece.edge, SectionStop::limit(u))
+        BlendError::Unsupported(BlendUnsupported::Fold(piece.edge))
     } else {
         unsupported
     }

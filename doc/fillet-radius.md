@@ -258,14 +258,14 @@ At the [waist of a plate](../kernel/parts/bugs/rounds-r8-at-the-waist-of-a-plate
 
 ## A hollow tighter than the ball
 
-Where one side of the chain has a hollow more tightly curved than the ball across the direction of the chain, the ball touches both flanks and passes over the bottom. Along either half of the chain the band is regular up to the bottom, so no band folds and every cross section exists. The two bands meet the joint with the same or a deeper ball and with contacts on different flanks.
+Where one side of the chain has a hollow more tightly curved than the ball across the direction of the chain, the ball touches both flanks and passes over the bottom. Along either half of the chain the band is regular up to the bottom, so neither band folds by itself and every cross section exists. The two bands meet the joint with the same or a deeper ball and with contacts on different flanks: the round folds between them, as [over any arc more tightly curved than it is wide](blend-folds.md). That is no limit of the size, since the round goes forward on both sides of the hollow.
 
 | At the joint of two bands | Failure |
 | --- | --- |
-| On one side both contacts lie on Faces of the Body, farther apart than a joint carries, and one ball holds the contact of the other | The ball does not fit there (`TooBig`), at that end of the Edge |
+| On one side both contacts lie on Faces of the Body, farther apart than a joint carries, and one ball holds the contact of the other | A fold (`Unsupported.Fold`), at that Edge |
 | A contact lies off its Face, on an apex or on a cliff Edge, or neither ball holds the other's contact | The change of support is not resolved (`Unsupported.Support`) |
 
-On the paw of the ankle the floor in front of the cylinder dips to a groove between two toes. A ball of 2.43 mm still touches the bottom of the groove. At 2.45 mm it lies 0.06 µm deep in both flanks when it touches the bottom, and at 2.5 mm it rests on them 0.94 mm apart, 2 µm above the bottom. The round builds up to 2.4 mm, and from 2.45 mm it fails with `TooBig` on the Edge in front.
+On the paw of the ankle the floor in front of the cylinder dips to a groove between two toes. A ball of 2.43 mm still touches the bottom of the groove. At 2.45 mm it lies 0.06 µm deep in both flanks when it touches the bottom, and at 2.5 mm it rests on them 0.94 mm apart, 2 µm above the bottom. The round builds up to 2.4 mm, and from 2.45 mm it is refused as a fold on the Edge in front.
 
 ## A corner beyond a narrow wall
 

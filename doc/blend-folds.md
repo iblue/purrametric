@@ -31,6 +31,7 @@ The other way to read the size was to end the chain at the joint before the arc,
 | The same, and the contact Curves of the blends beside the arc do not cross, as at the half circle of a slot narrower than twice the size | Refused, `Blend.Unsupported.Fold`. |
 | The same, and a blend beside the arc folds itself, or touches another Face on the side of the fold | Refused, `Blend.Unsupported.Fold`. |
 | An arc of any other Curve between two blends of the chain | Refused, `Blend.Unsupported.Fold`: the shape exists, its trim is not built ([Open](#open)). |
+| A hollow of one side about a joint of the chain, tighter than the ball, so that the bands before and behind it touch different flanks of it | Refused, `Blend.Unsupported.Fold` ([A hollow tighter than the ball](fillet-radius.md#a-hollow-tighter-than-the-ball)). |
 | An arc of any Curve at an end of the chain, with a blend on its other side | Refused, `Blend.Unsupported.Fold`: that blend goes on into the Face that ends the arc. Not built ([Open](#open)). |
 | A closed Curve on which only a part bends more tightly than the blend is wide, as the rim of a slanted hole, and both contact Curves run forward everywhere | The band meets itself in a sharp Edge between two points inside it ([A ridge inside a closed band](fillet-centres.md#a-ridge-inside-a-closed-band)). |
 | A Curve alone in its chain on which the blend goes forward in one part and not in the other, and it is not the case before | Refused, `Blend.Unsupported.Fold` ([Open](#open)). |
