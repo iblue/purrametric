@@ -250,9 +250,16 @@ const FILE_COMMANDS: readonly Command[] = [
     tip: 'tip.undo',
     shortcut: ctrl('z'),
     enabled: (context) =>
-      MODE_HISTORY[context.state.mode.kind]?.canUndo(context.state) ??
+      MODE_HISTORY[context.state.mode.kind]?.canUndo(context.state, context.uiState) ??
       (atDocument(context) && canUndoDocument(context.state)),
-    run: ({ app, state }) => void (MODE_HISTORY[state.mode.kind]?.undo(app) ?? app.actions.undo()),
+    run({ app, state, uiState }) {
+      const history = MODE_HISTORY[state.mode.kind];
+      if (history) {
+        history.undo(app, uiState);
+      } else {
+        void app.actions.undo();
+      }
+    },
   }),
   command({
     id: 'redo',
@@ -263,7 +270,14 @@ const FILE_COMMANDS: readonly Command[] = [
     enabled: (context) =>
       MODE_HISTORY[context.state.mode.kind]?.canRedo(context.state) ??
       (atDocument(context) && canRedoDocument(context.state)),
-    run: ({ app, state }) => void (MODE_HISTORY[state.mode.kind]?.redo(app) ?? app.actions.redo()),
+    run({ app, state }) {
+      const history = MODE_HISTORY[state.mode.kind];
+      if (history) {
+        history.redo(app);
+      } else {
+        void app.actions.redo();
+      }
+    },
   }),
   command({
     id: 'bugReport',

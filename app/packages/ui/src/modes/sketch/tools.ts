@@ -339,6 +339,11 @@ export interface SketchTool<S> {
    * command: without what the sketch no longer holds, so that no later batch names it. The state itself if not given.
    */
   revised?(state: S, lookup: SketchLookup): S;
+  /**
+   * The state before the last click the tool holds and has sent nothing for, which an undo takes back before anything
+   * of the sketch; null if it holds none. Never one if not given: a tool that sends every click at once.
+   */
+  back?(state: S): S | null;
 }
 
 /** A tool together with its current state, so that tools of different state types can be held alike. */
@@ -373,6 +378,10 @@ export interface ToolInstance {
   placed(): readonly SketchPosition[];
   /** Takes over a change of the history of the sketch that no batch of the tool made (see `SketchTool.revised`). */
   revise(lookup: SketchLookup): void;
+  /** Whether the tool holds a click it can take back (see `SketchTool.back`). */
+  canGoBack(): boolean;
+  /** Takes back the last click the tool holds; nothing without one. */
+  goBack(): void;
 }
 
 /**
@@ -416,6 +425,10 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     placed: () => tool.placed?.(state) ?? [],
     revise(lookup) {
       state = tool.revised?.(state, lookup) ?? state;
+    },
+    canGoBack: () => (tool.back?.(state) ?? null) !== null,
+    goBack() {
+      state = tool.back?.(state) ?? state;
     },
   };
 }

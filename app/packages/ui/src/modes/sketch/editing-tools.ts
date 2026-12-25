@@ -844,6 +844,7 @@ export const BRIDGE_TOOL: SketchTool<BridgeState> = {
   marksSnap: () => false,
   revised: (state, lookup) =>
     state.first && (lookup.entity(state.first.entity) || lookup.outside(state.first.entity)) ? state : NO_BRIDGE,
+  back: ({ first }) => first && NO_BRIDGE,
 };
 
 /** The state of the dimension tool. */
