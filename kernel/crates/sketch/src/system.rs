@@ -47,7 +47,8 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_numerics::{
-    LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, larger_exact, part_bounds, smaller_exact,
+    LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, equal_exact, larger_exact, part_bounds,
+    smaller_exact,
 };
 
 use pm_geometric_algorithms::CurveFoot;
@@ -1570,6 +1571,56 @@ impl System {
         self.radii.iter().map(|(&id, &c)| (id, c))
     }
 
+    /// How the condition that `point` lies on `curve`, on all of the straight line or the circle it is a part of, changes
+    /// with the unknowns where `sketch` lies: per equation of it the columns it depends on with its derivatives by them,
+    /// ascending. The condition need not be one of the sketch.
+    ///
+    /// # Preconditions
+    /// `sketch` is the sketch of the system, solved or not; `curve` is a line, an arc or a circle, and it, its points and
+    /// `point` have unknowns.
+    ///
+    /// # Cost
+    /// O(unknowns) per equation, at most two.
+    pub(crate) fn derivatives_on_curve(
+        &self,
+        sketch: &Sketch,
+        point: SketchPointId,
+        curve: EntityId,
+    ) -> Vec<Vec<(usize, f64)>> {
+        let state = self.state_of(sketch);
+        let mut builder = Builder {
+            dimension: self.dimension,
+            metric: self.metric.as_deref(),
+            sketch,
+            before: sketch.into(),
+            points: &self.points,
+            radii: &self.radii,
+            start: state.values(),
+            signs: state.values(),
+            places: state.values(),
+            equations: Vec::new(),
+            owners: Vec::new(),
+            curves: Vec::new(),
+            jets: Vec::new(),
+        };
+        builder.on_curve(None, point, curve);
+        let (_, jacobian) = self.evaluated(&builder.equations, builder.owners.len(), &state);
+        (0..jacobian.rows())
+            .map(|row| {
+                let derivatives = jacobian.row(row).iter().copied().enumerate();
+                derivatives
+                    .filter(|&(_, d)| {
+                        !equal_exact(
+                            &d,
+                            &0.0,
+                            "a derivative by an unknown the equation does not name is never written",
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// The residuals and the Jacobian at `x`.
     ///
     /// # Preconditions
@@ -1580,19 +1631,27 @@ impl System {
     /// every row that holds a length integrates it adaptively ([`Lengths`]): 15 evaluations of the metric per piece,
     /// one piece where the metric changes slowly along the segment or the arc, and the queue of the pieces.
     pub(crate) fn evaluate(&self, x: &Vector) -> (Vector, Matrix) {
+        self.evaluated(&self.equations, self.owners.len(), x)
+    }
+
+    /// The residuals and the Jacobian of `equations`, which have `count` rows, at `x`.
+    ///
+    /// # Preconditions
+    /// `x` has one entry per unknown, and the fixed curves and the jets the equations name are those of the system.
+    fn evaluated(&self, equations: &[Equation], count: usize, x: &Vector) -> (Vector, Matrix) {
         assert_eq!(x.len(), self.unknowns(), "one value per unknown");
-        let mut residuals = Vector::zeros(self.rows());
-        let mut jacobian = Matrix::zeros(self.rows(), self.unknowns());
+        let mut residuals = Vector::zeros(count);
+        let mut jacobian = Matrix::zeros(count, self.unknowns());
         let mut rows = Rows::new(&mut residuals, &mut jacobian);
         let at = At {
             x: x.values(),
             dimension: self.dimension,
             metric: self.metric.as_deref(),
         };
-        for e in &self.equations {
+        for e in equations {
             e.evaluate(at, &self.curves, &self.jets, &mut rows);
         }
-        assert_eq!(rows.written(), self.owners.len(), "every equation writes its rows");
+        assert_eq!(rows.written(), count, "every equation writes its rows");
         (residuals, jacobian)
     }
 }
@@ -2270,6 +2329,60 @@ impl Builder<'_> {
         )
     }
 
+    /// Holds `point` on `curve`, on all of the straight line, the circle or the ellipse it is a part of.
+    ///
+    /// # Preconditions
+    /// The curve is one a point can be held on: no spline, no text and no plane.
+    fn on_curve(&mut self, owner: Option<ConstraintId>, point: SketchPointId, curve: EntityId) {
+        let equation = match self.geometry(curve) {
+            EntityGeometry::Line(_) => Equation::OnLine {
+                line: self.line(curve),
+                point: self.column(point),
+                across: self.across(self.line(curve)),
+            },
+            EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
+                self.on_ellipse(self.column(point), self.geometry(curve))
+            }
+            EntityGeometry::Conic(_) => Equation::OnConic {
+                point: self.column(point),
+                conic: self.conic(curve),
+            },
+            EntityGeometry::FixedCurve(f) => {
+                let f = f.clone();
+                self.on_fixed_curve(self.column(point), &f)
+            }
+            EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedPlane(_) => {
+                panic!("no point is held on a spline, as the kinds of a constraint are checked when it is added")
+            }
+            EntityGeometry::Arc(_) if self.dimension == 3 => {
+                let arc = self.arc(curve);
+                let p = self.column(point);
+                self.push(
+                    owner,
+                    Equation::OnRound {
+                        point: p,
+                        round: self.round(curve),
+                    },
+                );
+                Equation::InPlaneOfArc {
+                    direction: Straight::Line(LineColumns {
+                        start: arc.start,
+                        end: p,
+                    }),
+                    arc,
+                }
+            }
+            EntityGeometry::Circle(_) | EntityGeometry::Arc(_) | EntityGeometry::Point(_) => Equation::OnRound {
+                point: self.column(point),
+                round: self.round(curve),
+            },
+        };
+        self.push(owner, equation);
+    }
+
     fn constraint(&mut self, id: ConstraintId, constraint: &Constraint<SketchPointId, EntityId>) {
         use GeometricConstraint as G;
         use ValueConstraint as V;
@@ -2366,56 +2479,7 @@ impl Builder<'_> {
                     line: self.line(line),
                     across: self.across(self.line(line)),
                 },
-                G::PointOnCurve { point, curve } => match self.geometry(curve) {
-                    EntityGeometry::Line(_) => Equation::OnLine {
-                        line: self.line(curve),
-                        point: self.column(point),
-                        across: self.across(self.line(curve)),
-                    },
-                    EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
-                        self.on_ellipse(self.column(point), self.geometry(curve))
-                    }
-                    EntityGeometry::Conic(_) => Equation::OnConic {
-                        point: self.column(point),
-                        conic: self.conic(curve),
-                    },
-                    EntityGeometry::FixedCurve(f) => {
-                        let f = f.clone();
-                        self.on_fixed_curve(self.column(point), &f)
-                    }
-                    EntityGeometry::InterpolatingSpline(_)
-                    | EntityGeometry::ControlPointSpline(_)
-                    | EntityGeometry::Text(_)
-                    | EntityGeometry::FixedPlane(_) => {
-                        panic!(
-                            "no point is held on a spline, as the kinds of a constraint are checked when it is added"
-                        )
-                    }
-                    EntityGeometry::Arc(_) if self.dimension == 3 => {
-                        let arc = self.arc(curve);
-                        let p = self.column(point);
-                        self.push(
-                            owner,
-                            Equation::OnRound {
-                                point: p,
-                                round: self.round(curve),
-                            },
-                        );
-                        Equation::InPlaneOfArc {
-                            direction: Straight::Line(LineColumns {
-                                start: arc.start,
-                                end: p,
-                            }),
-                            arc,
-                        }
-                    }
-                    EntityGeometry::Circle(_) | EntityGeometry::Arc(_) | EntityGeometry::Point(_) => {
-                        Equation::OnRound {
-                            point: self.column(point),
-                            round: self.round(curve),
-                        }
-                    }
-                },
+                G::PointOnCurve { point, curve } => return self.on_curve(owner, point, curve),
                 G::Fix { point } => {
                     let source = if self.before.laid.has_point(point) {
                         self.before.laid

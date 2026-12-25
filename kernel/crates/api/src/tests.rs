@@ -2557,6 +2557,70 @@ fn an_entity_is_dragged_from_where_it_was_grabbed_and_the_end_is_one_step() {
     assert!(ended.can_undo);
 }
 
+/// The handle of a spline that is tangent to a line at its start is held on that line, and is told so before and while
+/// it is dragged: the line turns with it, so it is nothing to put the handle on.
+#[test]
+fn a_dragged_handle_is_told_to_be_held_on_the_line_that_turns_with_it() {
+    use pm_protocol::sketch::SplineEndsSpec;
+
+    let mut ui = Ui::new();
+    let (opened, _) = opened_rectangle(&mut ui);
+    let place = |x: f64, y: f64| SketchOp::AddPoint { position: [x, y, 0.0] };
+    let entity = |geometry| SketchOp::AddEntity {
+        geometry,
+        construction: false,
+    };
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            place(-40.0, -30.0),
+            place(-30.0, -40.0),
+            place(-10.0, -20.0),
+            place(0.0, -45.0),
+            entity(EntitySpec::Line {
+                start: created(0),
+                end: created(1),
+            }),
+            entity(EntitySpec::InterpolatingSpline {
+                points: vec![created(1), created(2), created(3)],
+                ends: SplineEndsSpec::Open { start: None, end: None },
+                nodes: None,
+            }),
+        ],
+    }));
+    let named = |name: NameId| SketchRef::Name { name };
+    let [line, spline] = [drawn.created[4][0], drawn.created[5][0]];
+    let (related, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: ConstraintSpec::Tangent {
+                curve_a: named(spline),
+                curve_b: named(line),
+            },
+        }],
+    }));
+    let geometry = related.entities.iter().find(|e| e.name == spline).map(|e| &e.geometry);
+    let Some(EntitySpec::InterpolatingSpline {
+        ends: SplineEndsSpec::Open {
+            start: Some(handle), ..
+        },
+        ..
+    }) = geometry
+    else {
+        panic!("a spline with a handle at its start, got {geometry:?}")
+    };
+    let handle = *handle;
+    let held_on = |view: &SketchView| -> Vec<NameId> {
+        let point = view.points.iter().find(|p| p.name == handle).expect("the handle");
+        point.held_on.clone()
+    };
+    assert_eq!(held_on(&related), [line]);
+    assert!(opened.points.iter().all(|p| p.held_on.is_empty()));
+    let (dragged, _) = sketch(ui.send(RequestBody::DragSketch {
+        point: handle,
+        target: [-10.0, -50.0, 0.0],
+    }));
+    assert_eq!(held_on(&dragged), [line]);
+}
+
 /// Opens the rectangle of [`rectangle_on_top`]: the sketch and its corner at the origin.
 fn opened_rectangle(ui: &mut Ui) -> (SketchView, NameId) {
     let (_, drawn) = rectangle_on_top(ui);
@@ -13086,7 +13150,7 @@ fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
     ops.push(SketchOp::AddEntity {
         geometry: EntitySpec::InterpolatingSpline {
             points: vec![created(3), created(4), created(5)],
-            ends: SplineEndsSpec::Closed,
+            ends: pm_protocol::sketch::SplineEndsSpec::Closed,
             nodes: None,
         },
         construction: false,

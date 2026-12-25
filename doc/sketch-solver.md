@@ -193,6 +193,8 @@ At a position where the constraints are special the count is that of the derivat
 
 The second row counts more than a drag shows. To tell it from a constraint that is there twice, every free direction would have to be followed to second order wherever a constraint is redundant, which about every second sketch with patterns and mirrored entities has. It needs a place met to the last digit; a solve that has anything to do ends beside it.
 
+From the same directions the analysis tells the curves a point is held on (`SketchAnalysis::held_on`): those a constraint names with it, and every line, arc and circle under it that no free direction takes away from it, e.g. the line a spline is tangent to at its end, for the handle there. Such a curve goes with the point, so it lies under the pointer wherever that drags the point. The application offers none of them to a dragged point: it would stick to the curve until the pointer is seven pixels away, jump, and stick again, and letting go would add a relation that says nothing. Only curves that share an equation with the point are asked, so a point that slides along a fixed line for another reason is offered that line.
+
 ## What it costs
 
 - **Where enough is left of every size:** the sizes of the entities are compared before and after, O(entities). The result is that of the direct solve to the bit.

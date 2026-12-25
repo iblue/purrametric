@@ -1278,6 +1278,11 @@ pub struct SketchPointView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub corner_partner: Option<NameId>,
+    /// The curves the constraints hold it on, but for those that are built on it: a relation of the point with one of
+    /// them says nothing new, and where the point is dragged, they lie under the pointer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<NameId>>")]
+    pub held_on: Vec<NameId>,
     /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
     pub derivation: Option<NameId>,
     /// The point it is the copy of on another turn of a Surface Sketch: it follows its original.

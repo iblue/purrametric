@@ -117,13 +117,15 @@ function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): readonl
 }
 
 /**
- * What a dragged point, as found on its turn, must not snap to: itself and the entities on it, which move with it on
- * every turn, and on its own turn the other points of those, which it would collapse them onto, and the lines on the
- * legs of a conic among them: with its shoulder on one, or an end on the leg of the other, it is no conic. Their copies
- * on other turns lie elsewhere and stay targets: a point let go on the copy of the other end of its line closes a ring.
+ * What a dragged point, as found on its turn, must not snap to: itself, the entities on it and the curves the sketch
+ * holds it on, which move with it on every turn (a line that turns with the handle of a spline lies under the pointer
+ * wherever it goes, and the handle would stick to it), and on its own turn the other points of the entities on it, which
+ * it would collapse them onto, and the lines on the legs of a conic among them: with its shoulder on one, or an end on
+ * the leg of the other, it is no conic. Their copies on other turns lie elsewhere and stay targets: a point let go on the
+ * copy of the other end of its line closes a ring.
  */
 function hangingOn({ name: point, turn: on }: Seen, lookup: SketchLookup): Excluded {
-  const moving = new Set<NameId>([point]);
+  const moving = new Set<NameId>([point, ...(lookup.point(point)?.heldOn ?? [])]);
   const collapsing = new Set<NameId>();
   for (const { name, geometry } of lookup.sketch.entities) {
     const points = entityPoints(geometry);

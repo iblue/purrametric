@@ -1936,6 +1936,14 @@ describe('dragging onto a snap', () => {
     expect(instantiate(SELECT_TOOL).excluded(TEST_LOOKUP)(2, 0)).toBe(false);
   });
 
+  it('excludes the curves the sketch holds the point on, which go with it', () => {
+    const points = TEST_SKETCH.points.map((at) => (at.name === 2 ? { ...at, heldOn: [4] } : at));
+    const lookup = lookupSketch({ ...TEST_SKETCH, points });
+    const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(2))], { ...context(), lookup });
+    const excluded = instance.excluded(lookup);
+    expect([excluded(4, 0), excluded(4, 1), excluded(7, 0)]).toEqual([true, true, false]);
+  });
+
   it('marks the snap only while dragging a point', () => {
     expect(instantiate(SELECT_TOOL).marksSnap()).toBe(false);
     const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(2))]);

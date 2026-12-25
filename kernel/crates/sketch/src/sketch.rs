@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use pm_arena::{Arena, PersistentMap};
 use pm_expression::Expression;
-use pm_geometry::{CurveEval, Frame};
+use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::Vec3;
 
 use crate::analysis::SketchAnalysis;
 use crate::constraint::{Constraint, GeometricConstraint, SketchConstraint};
@@ -559,8 +559,7 @@ impl Sketch {
         }
         let place = self.point(point).position;
         let other = self.entity_curve(other).ok().flatten();
-        let foot = other.and_then(|other| Some(other.curve.eval(other.foot_on_carrier(place)?)));
-        foot.is_some_and(|foot| place.coincides(foot, LINEAR_RESOLUTION))
+        other.is_some_and(|other| other.carries(place))
     }
 
     /// True if the name denotes an entity of this sketch that is construction geometry, which bounds no region; false

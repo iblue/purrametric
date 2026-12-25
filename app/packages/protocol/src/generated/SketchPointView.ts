@@ -25,6 +25,11 @@ defined: boolean,
  */
 cornerPartner?: NameId, 
 /**
+ * The curves the constraints hold it on, but for those that are built on it: a relation of the point with one of
+ * them says nothing new, and where the point is dragged, they lie under the pointer.
+ */
+heldOn?: Array<NameId>, 
+/**
  * The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
  */
 derivation: NameId | null, 
