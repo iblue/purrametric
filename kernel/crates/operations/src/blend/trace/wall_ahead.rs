@@ -196,7 +196,9 @@ struct ChainEnd<'a> {
     far: f64,
     /// Per side where its contact has left them.
     exits: [Option<Exit>; 2],
-    /// The pieces of the band on the near half of the last Edge with their ranges there, from the end inwards.
+    /// The pieces of the band on the near half of the last Edge with their ranges there, from the end inwards. Where a
+    /// flat end that leans back leaves nothing of the band on that half, the last piece as it was before that end cut
+    /// it.
     pieces: Vec<(&'a TracedPiece, Range)>,
     /// The way of the ball beyond the end, from there outwards.
     rolled: Vec<Rolled>,
@@ -412,7 +414,8 @@ impl<'a> ChainEnd<'a> {
     /// the ball rolls.
     ///
     /// # Preconditions
-    /// The piece `i` holds the end of its Edge at `v`.
+    /// The piece `i` holds the end of its Edge at `v`, or did so before a flat end that leans back cut it: its contacts
+    /// are known there.
     ///
     /// # Cost
     /// O(pieces of the Edge and Edges of their supports).
@@ -427,6 +430,9 @@ impl<'a> ChainEnd<'a> {
             .filter_map(|p| Some((p, Range::new(p.range.0, p.range.1).meet_exact(half)?)))
             .filter(|(_, range)| !same_parameter(range.lo(), range.hi()))
             .collect();
+        if pieces.is_empty() {
+            pieces.push((piece, half));
+        }
         pieces.sort_by(|(_, a), (_, b)| {
             let order = compare_exact(a.lo(), b.lo(), "the starts of the pieces of one Edge");
             match direction {

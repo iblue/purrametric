@@ -11,7 +11,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, World};
 
 use super::{ChainEnd, Stance, stance};
-use crate::blend::definition::chains_of_whole_edges;
+use crate::blend::definition::{Chain, chains_of_whole_edges};
 use crate::blend::trace::{Continuations, Tracing, trace};
 use crate::blend_tests::{blend_sections, edge_between};
 use crate::boolean_tests::{block, column, extruded_along, extruded_from, name_all, prism_at};
@@ -50,9 +50,12 @@ fn options() -> BlendOptions {
     }
 }
 
-/// The Face that ends the blend of `edge` in `section` around its end at `p`, whether the kernel closes it there with
-/// Faces of the Body or refuses a flat Face in front of them; none where a flat Face may stand there.
-fn wall_at(world: &World, (body, edge): (BodyId, EdgeId), section: &BlendSection, p: Vec3) -> Option<FaceId> {
+/// The chain of `edge` alone, and its band in `section` with its ends as the kernel closes them.
+fn band_on(
+    world: &World,
+    (body, edge): (BodyId, EdgeId),
+    section: &BlendSection,
+) -> (Vec<Chain>, Result<Tracing, BlendError>) {
     let spec = BlendChainSpec {
         edges: vec![edge],
         section: Arc::new(section.clone()),
@@ -62,13 +65,21 @@ fn wall_at(world: &World, (body, edge): (BodyId, EdgeId), section: &BlendSection
     let options = options();
     let chains = chains_of_whole_edges(world, body, &[spec], (|_| false, options.propagation.kink()))
         .expect("the Edge can be blended");
+    let traced = trace(world, &chains, &[], &options, &Continuations::new());
+    (chains, traced)
+}
+
+/// The Face that ends the blend of `edge` in `section` around its end at `p`, whether the kernel closes it there with
+/// Faces of the Body or refuses a flat Face in front of them; none where a flat Face may stand there.
+fn wall_at(world: &World, (body, edge): (BodyId, EdgeId), section: &BlendSection, p: Vec3) -> Option<FaceId> {
+    let (chains, traced) = band_on(world, (body, edge), section);
     let end = world
         .edge(edge)
         .vertices()
         .find(|v| v.point().coincides(p, LINEAR_RESOLUTION))
         .expect("an end of the Edge")
         .id();
-    match trace(world, &chains, &[], &options, &Continuations::new()) {
+    match traced {
         Err(BlendError::WallBeyondEnd(v, wall)) => {
             assert_eq!(v, end, "the other end of the Edge is closed by the Body");
             Some(wall)
@@ -450,6 +461,34 @@ fn two_faces_end_a_blend_that_leaves_its_supports_over_both() {
                 normal.x > 0.1 && (normal.z > 0.5 || normal.y < -0.5),
                 "one of both planes: {normal:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn a_band_that_a_flat_end_has_cut_off_before_the_middle_of_its_edge_is_asked_at_the_vertex() {
+    // A flat Face that leans back over the Edge leaves a part of the band, here a quarter of it, and nothing on the half
+    // near the Vertex. The end wall of the block closes the band at the Vertex all the same.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, BLOCK);
+    name_all(&mut world);
+    let far = Vec3::new(BLOCK.x, 0.0, BLOCK.z);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, BLOCK.z), far);
+    let (t0, t1) = (world.edge(edge).t0(), world.edge(edge).t1());
+    for section in &sections() {
+        let (chains, traced) = band_on(&world, (body, edge), section);
+        let Ok(Tracing::Traced(mut traced)) = traced else {
+            panic!("{section:?}: the end walls close the band");
+        };
+        assert_eq!(traced.pieces.len(), 1, "one piece on the Edge");
+        for (k, x) in [(0, 0.0), (1, BLOCK.x)] {
+            let wall = face_at(&world, body, Vec3::new(x, 5.0, 5.0));
+            let end = [world.edge(edge).start(), world.edge(edge).end()][k]
+                .expect("an open Edge")
+                .id();
+            traced.pieces[0].range = [(t1 - (t1 - t0) / 4.0, t1), (t0, t0 + (t1 - t0) / 4.0)][k];
+            let asked = ChainEnd::of(&world, &traced.pieces, &chains[0], (0, k), end).wall(&chains[0]);
+            assert!(matches!(asked, Ok(Some(found)) if found == wall), "{section:?} at {x}");
         }
     }
 }
