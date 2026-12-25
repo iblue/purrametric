@@ -78,17 +78,10 @@ struct Start<'a> {
 impl<'a> Start<'a> {
     fn new(sketch: &'a Sketch, before: Before<'a>, hinges: &'a [Hinge], from_the_model: bool) -> Start<'a> {
         let mut mirrored: BTreeMap<SketchPointId, Vec<(SketchPointId, EntityId)>> = BTreeMap::new();
-        let mut fixed = BTreeSet::new();
         for (_, held) in sketch.constraints() {
-            match held.constraint {
-                Constraint::Geometric(G::Symmetric { a, b, line }) => {
-                    mirrored.entry(a).or_default().push((b, line));
-                    mirrored.entry(b).or_default().push((a, line));
-                }
-                Constraint::Geometric(G::Fix { point }) => {
-                    fixed.insert(point);
-                }
-                _ => {}
+            if let Constraint::Geometric(G::Symmetric { a, b, line }) = held.constraint {
+                mirrored.entry(a).or_default().push((b, line));
+                mirrored.entry(b).or_default().push((a, line));
             }
         }
         let steps = sketch.patterns().flat_map(|(_, pattern)| pattern.layout.steps());
@@ -106,7 +99,7 @@ impl<'a> Start<'a> {
             hinges,
             hanging: Hanging::of(sketch),
             mirrored,
-            fixed,
+            fixed: sketch.points_fixed_by_constraints(),
             from_the_model,
             ends_of_steps: ends_of_steps.map(|(_, end)| end).collect(),
             laid_out: laid_out.collect(),
@@ -150,12 +143,12 @@ impl<'a> Start<'a> {
     }
 
     /// How curve `k` of the hinge, which is carried, leaves its point: where the point is on it, and at the same
-    /// fraction of the curve as before where the point was none of its ends and was not carried itself. In the sense of
-    /// before.
+    /// fraction of the curve as before where the point was none of its ends and is not where it goes itself. In the
+    /// sense of before.
     fn leaving(&self, hinge: &Hinge, k: usize) -> Option<Leaving> {
         let (curve, point) = (hinge.joint.curves[k], hinge.joint.point);
         let was = &hinge.was[k];
-        if was.end.is_some() || self.carried.contains(&point) {
+        if was.end.is_some() || self.is_settled(point) {
             return Some(self.laid.leaving(curve, point)?.in_the_sense_of(was));
         }
         let on = self.laid.entity_curve(curve).ok().flatten()?;

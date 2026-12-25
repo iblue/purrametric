@@ -159,6 +159,11 @@ export interface Command {
    * that waited would miss the clicks after it. Every other command takes its turn (see `run`).
    */
   readonly independent: boolean;
+  /**
+   * Whether the keys after it belong to what it starts: a tool of the sketcher, which takes Enter and Escape through
+   * the view. The focus leaves the button or the menu it is chosen in, which Enter would press again.
+   */
+  readonly takesKeys: boolean;
   enabled(context: CommandContext): boolean;
   /** Whether the command is on (a chosen tool, a shown option). */
   active(context: CommandContext): boolean;
@@ -209,15 +214,19 @@ export function sectioned(list: readonly string[]): readonly (readonly string[])
     .filter((section) => section.length > 0);
 }
 
-/** A command with defaults for what it leaves out: enabled, never active, without a shortcut. */
+/**
+ * A command with defaults for what it leaves out: enabled, never active, without a shortcut, and the keys after it stay
+ * where it was chosen.
+ */
 export function command(
   definition: Pick<Command, 'id' | 'icon' | 'label' | 'searchLabel' | 'tip' | 'run'> &
-    Partial<Pick<Command, 'enabled' | 'active' | 'independent'>> & { readonly shortcut?: Shortcut },
+    Partial<Pick<Command, 'enabled' | 'active' | 'independent' | 'takesKeys'>> & { readonly shortcut?: Shortcut },
 ): Command {
   const { run } = definition;
   const made = {
     shortcut: definition.shortcut ?? null,
     independent: false,
+    takesKeys: false,
     enabled: () => true,
     active: () => false,
     ...definition,

@@ -158,7 +158,8 @@ impl Sketch {
     }
 
     /// How the curve of `entity` leaves the point, which lies on it: at the fraction a dimension holds it at, else at
-    /// its foot on the curve; none for an entity without a curve or a direction there.
+    /// its foot on the curve, of a line or an arc also beyond its ends; none for an entity without a curve or a
+    /// direction there.
     fn leaving(&self, entity: EntityId, point: SketchPointId) -> Option<Leaving> {
         let curve = self.entity_curve(entity).ok().flatten()?;
         let at = self.point(point).position;
@@ -170,7 +171,10 @@ impl Sketch {
         }
         let t = match self.fraction_of(point, entity) {
             Some(fraction) => curve.parameter_at(fraction),
-            None => curve.curve.project(at, curve.t0, curve.t1).0,
+            None => match curve.foot_on_carrier(at) {
+                Some(foot) => foot,
+                None => curve.curve.project(at, curve.t0, curve.t1).0,
+            },
         };
         Leaving::of(&curve, t, at, None)
     }
@@ -187,8 +191,7 @@ impl Sketch {
     /// it was not on both.
     fn joint_before(&self, joint: Joint, before: &Sketch) -> Option<Joint> {
         if before.try_point(joint.point).is_some() {
-            let was_on = |curve: &EntityId| before.is_on_curve(joint.point, *curve);
-            return joint.curves.iter().all(was_on).then_some(joint);
+            return before.is_on_both(joint.point, joint.curves).then_some(joint);
         }
         let [a, b] = joint.curves;
         let point = before.common_point(a, b)?;

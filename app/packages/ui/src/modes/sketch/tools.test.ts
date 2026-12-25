@@ -901,8 +901,13 @@ describe('INSERT_SPLINE_POINT_TOOL', () => {
     }
   });
 
-  it('inserts none into another curve, a point or beside the entities, and leaves on Escape', () => {
-    expect(clickOn(LINE_1).effects).toEqual([]);
+  it('lets the kernel say that another curve takes none', () => {
+    expect(batch(clickOn(LINE_1).effects)).toEqual([
+      { type: 'insertSplinePoint', entity: name(LINE_1), position: [4, 1, 0] },
+    ]);
+  });
+
+  it('inserts none on a point or beside the entities, and leaves on Escape', () => {
     expect(run(INSERT_SPLINE_POINT_TOOL, [event('down', free(0, 0), point(1))], withSplines()).effects).toEqual([]);
     expect(run(INSERT_SPLINE_POINT_TOOL, [event('down', free(3, 9))], withSplines()).effects).toEqual([]);
     expect(run(INSERT_SPLINE_POINT_TOOL, [{ type: 'escape' }], withSplines()).effects).toEqual([{ type: 'exitTool' }]);

@@ -37,7 +37,7 @@ use pm_numerics::{
     smaller_exact,
 };
 
-use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
+use crate::constraint::{Constraint, ValueConstraint};
 use crate::entity::{ConicEntity, EntityGeometry};
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
@@ -215,6 +215,29 @@ impl Shoulders {
         self.shoulders.is_empty()
     }
 
+    /// The shoulders that go with their triangles, in the order in which they are carried.
+    ///
+    /// # Returns
+    /// Per shoulder the columns of the points of its conic, and how far it lies at `x`, unknowns of the system, off its
+    /// place in the triangle there.
+    pub(crate) fn off_their_places(&self, x: &Vector) -> impl Iterator<Item = (ConicEntity<usize>, Vec3)> + '_ {
+        let at: Vec<Vec3> = self
+            .shoulders
+            .iter()
+            .map(|shoulder| {
+                let place = |column: usize| {
+                    let z = if self.dimension == 3 { x[column + 2] } else { 0.0 };
+                    Vec3::new(x[column], x[column + 1], z)
+                };
+                let corners = shoulder.moved_by().into_iter();
+                corners.fold(place(shoulder.points.shoulder), |off, (column, share, _)| {
+                    off - place(column) * share
+                })
+            })
+            .collect();
+        self.shoulders.iter().map(|shoulder| shoulder.points).zip(at)
+    }
+
     /// Puts every shoulder in `y`, unknowns of the solve in which the points were moved from `start` each by itself,
     /// back where it is in its triangle at `start`: it goes with the corners alone.
     ///
@@ -342,10 +365,8 @@ impl Sketch {
         if conics.is_empty() {
             return;
         }
-        for (_, held) in self.constraints() {
-            if let Constraint::Geometric(GeometricConstraint::Fix { point }) = held.constraint {
-                placed.remove(&point);
-            }
+        for point in self.points_fixed_by_constraints() {
+            placed.remove(&point);
         }
         for k in after_their_corners(&conics) {
             let shoulder = conics[k].shoulder;

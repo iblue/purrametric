@@ -393,12 +393,12 @@ export function stepsOf({ layout }: Revived<SketchPatternView>): readonly NameId
 }
 
 /**
- * The two lines or arcs that meet at a point with an end of each, in the order of the sketch, where nothing else is built
- * on the point; none if they are none or others. Construction geometry on the point counts only where it is one of the
- * two (the diagonals of a rectangle about its centre end at its corners), the step of a pattern never. Two separate
- * ends that lie on each other are one such point as well, where the kernel pairs them (`cornerPartner`). Where more than
- * two meet and some are not the user's (`followsTheModel`), e.g. the boundary of the faces at a corner of theirs, one of
- * those and another one stand for the corner: no tool cuts it back, and the kernel says why.
+ * The two curves that meet at a point with an end of each (see `curveEnds`), in the order of the sketch, where nothing
+ * else is built on the point; none if there are none or others. Construction geometry on the point counts only where it
+ * is one of the two (the diagonals of a rectangle about its centre end at its corners), the step of a pattern never.
+ * Two separate ends that lie on each other are one such point as well, where the kernel pairs them (`cornerPartner`).
+ * Where more than two meet and some are not the user's (`followsTheModel`), e.g. the boundary of the faces at a corner
+ * of theirs, one of those and another one stand for the corner: no tool cuts it back, and the kernel says why.
  *
  * # Cost
  * O(entities with their points).
@@ -414,11 +414,7 @@ export function cornerCurves(point: NameId, lookup: SketchLookup): readonly [Nam
   const on = drawn.length === 2 ? drawn : all;
   const theirs = on.length > 2 ? on.find(followsTheModel) : undefined;
   const [first, second] = theirs ? [theirs, ...on.filter((entity) => entity !== theirs)] : on;
-  const meet = on.every(
-    ({ geometry }) =>
-      (geometry.type === 'line' || geometry.type === 'arc') &&
-      (ends.includes(geometry.start) || ends.includes(geometry.end)),
-  );
+  const meet = on.every(({ geometry }) => curveEnds(geometry)?.some((end) => ends.includes(end)) === true);
   return first && second && (on.length === 2 || theirs) && meet ? [first.name, second.name] : null;
 }
 
@@ -428,8 +424,8 @@ function followsTheModel({ derivation, copy }: Revived<SketchEntityView>): boole
 }
 
 /**
- * Whether a tool can cut two curves back from their corner (see `cornerCurves`): neither was taken from the model or is a
- * copy on another turn. The kernel checks the angle and the lengths on preview.
+ * Whether a tool can cut two curves back from their corner (see `cornerCurves`): both are lines or arcs, and neither
+ * was taken from the model or is a copy on another turn. The kernel checks the angle and the lengths on preview.
  *
  * # Cost
  * O(1).
@@ -437,7 +433,9 @@ function followsTheModel({ derivation, copy }: Revived<SketchEntityView>): boole
 export function canBeCutBack(curves: readonly NameId[], lookup: SketchLookup): boolean {
   return curves.every((name) => {
     const entity = lookup.entity(name);
-    return entity !== null && !followsTheModel(entity);
+    return (
+      entity !== null && (entity.geometry.type === 'line' || entity.geometry.type === 'arc') && !followsTheModel(entity)
+    );
   });
 }
 
