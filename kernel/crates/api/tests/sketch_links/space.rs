@@ -19,7 +19,7 @@ use crate::smooth::{can_be_continued, continued};
 const BESIDE: Vec3 = Vec3 { x: 3.0, y: 2.0, z: 1.3 };
 
 /// Adds a point in space.
-fn pt(at: Vec3) -> SketchOp {
+pub fn pt(at: Vec3) -> SketchOp {
     SketchOp::AddPoint { position: at.into() }
 }
 
