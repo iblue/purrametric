@@ -119,6 +119,9 @@ pub enum DragPull {
 /// The radius of a circle is an unknown that may pass 0, e.g. where a line that touches the circle is dragged across
 /// its centre. The solution is then the circle of the size of that radius, touched from the other side ([`solved`]).
 ///
+/// A spline through points with nodes of its own has those that go with where its points came to lie
+/// ([`Sketch::carry_own_nodes`]).
+///
 /// # Errors
 /// [`SketchError::Degenerate`] with a circle whose radius comes out below 0 and whose size does not fulfil the
 /// constraints, e.g. a difference of radii, or with a conic that is lost, as its shoulder comes out beyond the chord or
@@ -134,6 +137,24 @@ pub enum DragPull {
 /// drag, of [`Sketch::hinges`]; where something was turned over or the solution was followed all of it once more per
 /// start that moves something; of a start that is left out, that of [`contradicts_itself`] alone.
 pub(crate) fn solve(
+    sketch: &Sketch,
+    before: Before<'_>,
+    drag: &[DragPull],
+    diagnosis: Diagnosis,
+) -> Result<Solved, SketchError> {
+    let mut solved = least_turned_over(sketch, before, drag, diagnosis)?;
+    solved.sketch.carry_own_nodes(before.solved, sketch);
+    Ok(solved)
+}
+
+/// The solution [`solve`] takes, before the nodes of the splines follow their points: the one that turns over the least.
+///
+/// # Errors
+/// Those of [`solve`].
+///
+/// # Cost
+/// That of [`solve`].
+fn least_turned_over(
     sketch: &Sketch,
     before: Before<'_>,
     drag: &[DragPull],

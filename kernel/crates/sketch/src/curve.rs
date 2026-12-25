@@ -287,10 +287,7 @@ impl ConicEntity<Vec3> {
 /// [`Degenerate`] for consecutive fit points (of a closed spline also the last and the first) within the linear
 /// resolution of each other, which give no interval of the parameter.
 pub(crate) fn spline_nodes(spline: &InterpolatingSplineEntity<Vec3>) -> Result<Vec<f64>, Degenerate> {
-    let mut chain = spline.points.clone();
-    if spline.is_closed() {
-        chain.push(spline.points[0]);
-    }
+    let chain: Vec<Vec3> = spline.chain().copied().collect();
     if chain
         .windows(2)
         .any(|pair| pair[0].coincides(pair[1], LINEAR_RESOLUTION))
