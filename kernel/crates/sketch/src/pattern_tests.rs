@@ -725,6 +725,31 @@ fn a_chain_that_runs_on_shares_its_points_and_closes_once_around() {
 }
 
 #[test]
+fn a_pattern_whose_centre_goes_with_an_instance_of_another_goes_with_it() {
+    // A line repeated about the origin, one of the user from the start of an instance, and that one repeated about the
+    // end of the instance. Without that end the instance goes, and what stands on its start gets a point of its own.
+    let mut s = empty();
+    let c = s.origin();
+    let (seed, _) = slanted(&mut s);
+    let (mut s, first) = repeated(&s, &[seed], about(&s, c, 3, None));
+    let there = instance(&s, seed, (2, 1)).expect("an instance");
+    let there = s.entity(there).geometry.line().clone();
+    let away = point(&mut s, -20.0, 30.0);
+    let hanging = line(&mut s, there.start, away);
+    let (s, _) = repeated(&s, &[hanging], about(&s, there.end, 3, None));
+    let end = named(&s.point(there.end).name);
+    let after = edited(&s, SketchEdit::RemovePoint { point: end });
+    let left: Vec<PatternId> = after.patterns().map(|(id, _)| id).collect();
+    assert_eq!(left, [first]);
+    let [was, is] = [&s, &after].map(|s| {
+        let hanging = s.entity(hanging).geometry.line();
+        [hanging.start, hanging.end].map(|p| at(s, p))
+    });
+    assert_eq!(was, is);
+    assert_eq!(after.entities().filter(|(_, e)| e.instance.is_some()).count(), 1);
+}
+
+#[test]
 fn what_would_have_one_point_twice_by_its_images_refuses_the_merge() {
     // A flank from A to B about the origin: where B becomes the image of A in the next instance, its image there
     // becomes that of A in the one after, and a spline that runs through both has one point twice.
