@@ -6033,7 +6033,8 @@ mod tests {
         let mut random = pm_numerics::SplitMix64::new(11);
         let (mut found, mut wrong) = ([0; 3], Vec::new());
         for needle in 0..NEEDLES {
-            let decades = |random: &mut pm_numerics::SplitMix64, from, to| f64::powf(10.0, random.between(from, to));
+            let decades =
+                |random: &mut pm_numerics::SplitMix64, from, to| pm_numerics::pow(10.0, random.between(from, to));
             let width = decades(&mut random, -7.0, -1.0);
             let tip = Vec2::new(0.0, LENGTH);
             let rho = random.between(0.3, 0.9);
