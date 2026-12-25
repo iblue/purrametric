@@ -445,6 +445,28 @@ fn a_driven_value_the_feature_cannot_build_with_is_accepted_and_the_feature_fail
 }
 
 #[test]
+fn a_rename_to_a_name_that_no_expression_can_hold_is_refused_with_the_table() {
+    // A unit, a function, no name at all, and the name of another variable.
+    for new in ["in", "sin", "1w", "h"] {
+        let mut block = driven_block();
+        let before = block.part.variables().clone();
+        let revision = block.part.revision();
+        let refusal = block
+            .part
+            .set_variables(table(&[(new, "20"), ("h", "5")]), &[("w".into(), new.into())])
+            .expect_err(new);
+        assert!(matches!(refusal, VariableRefusal::Table(_)), "{new}: {refusal:?}");
+        assert_eq!(block.part.variables(), &before, "{new}");
+        assert_eq!(block.part.revision(), revision, "{new}");
+        assert_eq!(
+            dimension(&block.part, 0, &block.width),
+            (20.0, Some("w".into())),
+            "{new}"
+        );
+    }
+}
+
+#[test]
 fn a_rename_rewrites_the_expressions_and_keeps_every_state() {
     let mut block = driven_block();
     block
