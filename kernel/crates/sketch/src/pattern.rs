@@ -727,14 +727,25 @@ impl Sketch {
     /// the model moves, however far, where the end left behind would let them turn over to its other side; and a new
     /// spacing moves the instances and leaves the seeds, as far as nothing else holds the end.
     ///
+    /// # Returns
+    /// True if a point moved.
+    ///
     /// # Cost
     /// O(constraints) per step.
-    pub(crate) fn lay_out_steps(&mut self, before: &Sketch) {
+    pub(crate) fn lay_out_steps(&mut self, before: &Sketch) -> bool {
+        let mut has_moved = false;
         for (point, place) in self.steps_laid_out(before) {
-            if !self.is_held(point) {
+            let stays = equal_exact(
+                &self.point(point).position,
+                &place,
+                "a position against the place just computed for it: only a changed one is written",
+            );
+            if !stays && !self.is_held(point) {
                 self.set_position(point, place);
+                has_moved = true;
             }
         }
+        has_moved
     }
 
     /// The points of the steps of the patterns that nothing holds ([`Sketch::is_held`]) and that

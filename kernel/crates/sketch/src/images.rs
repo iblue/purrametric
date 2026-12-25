@@ -2,13 +2,15 @@
 //! other turns of a Surface Sketch ([`crate::TurnCopy`]) and the instances of patterns ([`crate::InstanceOf`]). What
 //! the solver and what lays out its start need of both alike: the motion, what it follows from, and the place.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Transform, Vec3, compare_with_tolerance, equal_exact};
+use pm_numerics::{
+    CONSTRAINT_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, Vec3, compare_with_tolerance, equal_exact,
+};
 
 use crate::curve::arc_normal;
 use crate::entity::{ArcEntity, EntityGeometry, SketchPoint, TurnCopy};
-use crate::id::{EntityId, SketchPointId};
+use crate::id::{EntityId, PatternId, SketchPointId};
 use crate::pattern::{Axis, InstanceOf};
 use crate::sketch::Sketch;
 
@@ -105,34 +107,128 @@ impl Sketch {
         }
     }
 
-    /// Puts the images of the points `moved` by a change, and the images of these, where they go with them, and the
-    /// middles of the arcs that end there halfway ([`Sketch::halve_arcs_at`]): an image that takes part in a solve with
-    /// unknowns of its own would hold back what it repeats if it began where that was.
+    /// Lays out what follows from other things of the sketch where these are after a change, for the solve to start
+    /// from: the steps of the patterns ([`Sketch::lay_out_steps`]) and the images ([`Sketch::take_images_along`]). A
+    /// step may start at an instance of another pattern or turn about one, and the instances go with their step, so
+    /// both are laid out in turn until nothing moves any more.
+    ///
+    /// # Parameters
+    /// - `moved`: the points the change moved.
+    /// - `before`: the sketch before the change.
+    ///
+    /// # Preconditions
+    /// Those of [`Sketch::take_images_along`].
+    ///
+    /// # Cost
+    /// That of the two, once where nothing moves and else once more per pattern of the longest chain of patterns that
+    /// follow from one another, at most once per pattern and once more.
+    pub(crate) fn lay_out_followers(&mut self, moved: &BTreeSet<SketchPointId>, before: &Sketch) {
+        // Every round brings one more pattern of such a chain to where it stays.
+        for _ in 0..=self.patterns().count() {
+            let have_steps_moved = self.lay_out_steps(before);
+            let have_images_moved = self.take_images_along(moved, before);
+            if !have_steps_moved && !have_images_moved {
+                break;
+            }
+        }
+    }
+
+    /// Puts the images that a change left behind where they go, and the middles of the arcs that end there halfway
+    /// ([`Sketch::halve_arcs_at`]): those of the points `moved`, and those whose motion takes them elsewhere now, as
+    /// their pattern has another number of instances. An image that takes part in a solve with
+    /// unknowns of its own would hold back what it repeats and what its motion follows from if it began where that was.
     ///
     /// # Parameters
     /// - `before`: the sketch before the change, from which the sense of a step is taken ([`Sketch::signs_since`]).
+    ///
+    /// # Returns
+    /// True if an image moved.
     ///
     /// # Preconditions
     /// The patterns and the copies are settled ([`Sketch::settle_patterns`], [`Sketch::settle_copies`]): what an image
     /// repeats exists.
     ///
     /// # Cost
-    /// O(points + entities), with a motion for each image that goes; nothing where nothing moved.
-    pub(crate) fn carry_images_of(&mut self, moved: &BTreeSet<SketchPointId>, before: &Sketch) {
-        if moved.is_empty() {
-            return;
+    /// O(points + entities), with a motion for each image.
+    fn take_images_along(&mut self, moved: &BTreeSet<SketchPointId>, before: &Sketch) -> bool {
+        let images = self.images_in_order();
+        if moved.is_empty() && images.is_empty() {
+            return false;
         }
-        // An image of an image comes after that.
-        let mut images: Vec<(usize, SketchPointId)> = self
-            .points()
-            .filter(|&(id, _)| self.origins_of(id).skip(1).any(|origin| moved.contains(&origin)))
-            .map(|(id, _)| (self.origins_of(id).count(), id))
-            .collect();
-        images.sort_unstable();
         let signs = self.signs_since(before);
-        self.place_images(images.iter().map(|&(_, id)| id), &signs);
-        let gone = moved.iter().copied().chain(images.into_iter().map(|(_, id)| id));
-        self.halve_arcs_at(&gone.collect(), before);
+        let mut gone = moved.clone();
+        let mut has_moved = false;
+        for image in images {
+            let point = self.point(image);
+            let was = point.position;
+            let Some((of, motion)) = self.original_and_motion(point.copy, point.instance, &signs) else {
+                continue;
+            };
+            let place = motion.apply_point(self.point(of).position);
+            let is_behind = match compare_with_tolerance(was.dist(place), 0.0, CONSTRAINT_RESOLUTION) {
+                Comparison::Greater => true,
+                // Where a solve leaves an image that has unknowns.
+                Comparison::Within | Comparison::Less => false,
+            };
+            if !is_behind && !gone.contains(&of) {
+                continue;
+            }
+            gone.insert(image);
+            if !equal_exact(
+                &was,
+                &place,
+                "a position against the place just computed for it: only a changed one is written",
+            ) {
+                self.set_position(image, place);
+                has_moved = true;
+            }
+        }
+        if !gone.is_empty() {
+            self.halve_arcs_at(&gone, before);
+        }
+        has_moved
+    }
+
+    /// The images of the sketch, each after what its place follows from ([`Sketch::followed_by_image`]): its original,
+    /// and the points of the step and the axis of its pattern, which may be images themselves.
+    ///
+    /// # Cost
+    /// O(points), and per image O(images its pattern follows from).
+    fn images_in_order(&self) -> Vec<SketchPointId> {
+        let is_image = |&point: &SketchPointId| self.original_of_image(point).is_some();
+        let guides: BTreeMap<PatternId, Vec<SketchPointId>> = self
+            .patterns()
+            .map(|(id, pattern)| {
+                let of_steps = pattern
+                    .layout
+                    .steps()
+                    .flat_map(|&step| self.entity(step).geometry.points());
+                let of_axis = pattern.layout.axis().map(|axis| self.turn_axis(axis));
+                let points = of_axis.iter().flat_map(|axis| axis.points()).chain(of_steps);
+                (id, points.filter(is_image).collect())
+            })
+            .collect();
+        let mut order = Vec::new();
+        let mut done = BTreeSet::new();
+        for (point, _) in self.points().filter(|(point, _)| is_image(point)) {
+            let mut open = vec![point];
+            while let Some(&image) = open.last() {
+                let of = self.original_of_image(image).expect("only images are opened");
+                let guide = self.point(image).instance.map(|instance| &guides[&instance.pattern]);
+                let first = guide.into_iter().flatten().chain([&of]);
+                let missing = first.copied().find(|p| is_image(p) && !done.contains(p));
+                match missing {
+                    Some(missing) if !done.contains(&image) => open.push(missing),
+                    _ => {
+                        open.pop();
+                        if done.insert(image) {
+                            order.push(image);
+                        }
+                    }
+                }
+            }
+        }
+        order
     }
 
     /// Puts the middle of every arc that begins or ends at one of the points `gone` halfway again, where these went

@@ -771,10 +771,11 @@ impl Sketch {
     }
 
     /// Solves every constraint from the stored state as the start, the steps of its patterns laid out by their
-    /// dimensions ([`Sketch::lay_out_steps`]), and returns the sketch with the solved coordinates and radii. The
-    /// analysis stays that of the last structural change. The sketch feature solves at every regeneration through
-    /// [`Sketch::with_derived`], which is this solve for a sketch without derivations: because the stored state is the
-    /// start and the solver is deterministic, a sketch solved while it was edited comes out the same.
+    /// dimensions and their instances where these take them ([`Sketch::lay_out_followers`]), and returns the sketch with
+    /// the solved coordinates and radii. The analysis stays that of the last structural change. The sketch feature
+    /// solves at every regeneration through [`Sketch::with_derived`], which is this solve for a sketch without
+    /// derivations: because the stored state is the start and the solver is deterministic, a sketch solved while it was
+    /// edited comes out the same.
     ///
     /// # Errors
     /// [`SketchError::Overconstrained`] if constraints contradict each other, [`SketchError::Degenerate`] with a circle
@@ -785,7 +786,7 @@ impl Sketch {
     /// See the solver: per step O(m²·n + m³) for m equations and n unknowns.
     pub fn solve(&self) -> Result<Sketch, SketchError> {
         let mut laid_out = self.clone();
-        laid_out.lay_out_steps(self);
+        laid_out.lay_out_followers(&BTreeSet::new(), self);
         solve(&laid_out, self.into(), &[], Diagnosis::Conflicts).map(|s| s.sketch)
     }
 

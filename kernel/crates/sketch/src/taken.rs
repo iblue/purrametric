@@ -160,6 +160,7 @@ impl Sketch {
         let mut work = self.clone();
         let (_, update) = work.bring_up_to_date(yields, relate)?;
         let mut changed = update.changed;
+        let moved = work.moved_since(self);
         work.lay_out_steps(solved);
         if work.settle_patterns()? {
             work.release_relations();
@@ -167,6 +168,7 @@ impl Sketch {
         }
         changed |= work.settle_copies()?;
         changed |= work.let_go_unused(&update.accompanying);
+        work.lay_out_followers(&moved, solved);
         let before = Before { solved, laid: self };
         let solved = solve(&work, before, &[], Diagnosis::Conflicts)?;
         Ok(if changed { solved.analyzed() } else { solved.sketch })

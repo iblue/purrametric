@@ -485,7 +485,7 @@ impl Sketch {
             work.release_relations();
         }
         work.settle_copies()?;
-        work.carry_images_of(&moved, self);
+        work.lay_out_followers(&moved, self);
         Ok((work, created))
     }
 

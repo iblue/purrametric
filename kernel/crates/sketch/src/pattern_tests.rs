@@ -2921,6 +2921,56 @@ fn the_instances_about_a_centre_keep_their_sense_where_their_step_loses_the_inst
 }
 
 #[test]
+fn another_number_of_instances_leaves_the_seed_where_an_instance_is_the_centre_of_another_pattern() {
+    // More instances over the same length lie closer: the one the other pattern turns about goes, and with it what
+    // turns about it, but nothing the user drew.
+    let mut s = empty();
+    let ends = [(0.0, 0.0), (3.0, 5.0)].map(|(x, y)| point(&mut s, x, y));
+    let seed = line(&mut s, ends[0], ends[1]);
+    let over = |step, count| PatternSpec::Linear {
+        first: PatternDirection {
+            step,
+            spacing: Spacing::Whole,
+            count,
+        },
+        second: None,
+    };
+    let new = StepSpec::New(LinearStep {
+        along: None,
+        reverse: false,
+        distance: 60.0,
+    });
+    let (s, _) = repeated(&s, &[seed], over(new, 3));
+    let center = s
+        .entity(instance(&s, seed, (2, 1)).expect("an instance"))
+        .geometry
+        .line()
+        .end;
+    let about = PatternSpec::Circular {
+        axis: PatternAxis::Center(named(&s.point(center).name)),
+        count: 4,
+        turn: None,
+    };
+    let (s, _) = repeated(&s, &[seed], about);
+    let row = s.patterns().next().expect("the row").1.clone();
+    let after = edited(
+        &s,
+        SketchEdit::SetPattern {
+            pattern: named(&row.name),
+            seeds: vec![named(&s.entity(seed).name)],
+            layout: over(StepSpec::Kept, 5),
+            expressions: Default::default(),
+            skipped: Vec::new(),
+        },
+    );
+    assert!(at(&after, center).coincides(Vec2::new(3.0 + 15.0, 5.0), SOLVED));
+    for (id, point) in s.points().filter(|(_, p)| p.instance.is_none()) {
+        let moved = after.point(id).position.dist(point.position);
+        assert!(moved < SOLVED, "{:?} moved by {moved}", point.name);
+    }
+}
+
+#[test]
 fn the_instances_about_a_centre_keep_their_sense_where_the_start_of_their_step_is_a_new_point() {
     // The arc starts in the last instance of a row, so flat that the start moves by more than the arc is high. The row
     // gets shorter in the same change in which the centre moves.
