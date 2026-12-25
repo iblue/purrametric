@@ -3234,3 +3234,46 @@ fn a_conic_tangent_to_an_instance_of_an_arc_at_its_middle_stays_so_when_the_seed
         );
     }
 }
+
+#[test]
+fn a_cut_after_the_deletion_of_a_step_in_one_batch_goes_through() {
+    // The seed with a relation on its instance is cut once its pattern has lost the step or the centre.
+    for circular in [false, true] {
+        let mut s = empty();
+        let (seed, _) = slanted(&mut s);
+        let center = point(&mut s, -20.0, 0.0);
+        let layout = if circular {
+            about(&s, center, 3, Some(FRAC_PI_3))
+        } else {
+            row(10.0, 3)
+        };
+        let (s, id) = repeated(&s, &[seed], layout);
+        let image = instance(&s, seed, (2, 1)).expect("the second instance");
+        let s = edited(
+            &s,
+            SketchEdit::AddConstraint {
+                constraint: Constraint::Geometric(G::HorizontalLine {
+                    line: named(&s.entity(image).name),
+                }),
+            },
+        );
+        let step = *s.pattern(id).layout.steps().next().expect("the step");
+        let split = SketchEdit::Split {
+            entity: named(&s.entity(seed).name),
+            at: SplitPlace::Nearest(Vec3::new(3.0, 2.0, 0.0)),
+        };
+        let mut gone = vec![SketchEdit::RemoveEntity {
+            entity: named(&s.entity(step).name),
+        }];
+        if circular {
+            gone.push(SketchEdit::RemovePoint {
+                point: named(&s.point(center).name),
+            });
+        }
+        for remove in gone {
+            let (after, _) = s.edit(&[remove, split.clone()]).expect("both edits");
+            assert_eq!(after.patterns().count(), 0);
+            assert!(instances(&after).is_empty());
+        }
+    }
+}

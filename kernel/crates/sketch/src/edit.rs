@@ -25,7 +25,7 @@ use crate::curve::beyond_resolution;
 use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
-use crate::id::{ConstraintId, DerivationId, EntityId, SketchPointId};
+use crate::id::{ConstraintId, DerivationId, EntityId, PatternId, SketchPointId};
 use crate::pattern::PatternSpec;
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
@@ -449,13 +449,19 @@ impl Sketch {
     /// The first error of an edit (see the single methods).
     ///
     /// # Cost
-    /// The edits, each O(1) to O(entities + constraints).
+    /// The edits, each O(1) to O(entities + constraints), and after one that takes a pattern away that of
+    /// [`Sketch::settle_patterns`].
     fn applied(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let mut work = self.clone();
         let mut created: Vec<Vec<Name>> = Vec::with_capacity(edits.len());
         for edit in edits {
+            let patterns: Vec<PatternId> = work.patterns().map(|(id, _)| id).collect();
             let names = work.apply(edit, &created)?;
             created.push(names);
+            // The next edit finds no instance of a pattern that is gone.
+            if work.has_lost_one_of(&patterns) {
+                work.settle_patterns()?;
+            }
         }
         work.release_relations();
         let moved = work.moved_since(self);

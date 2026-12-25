@@ -233,6 +233,16 @@ impl Sketch {
         Ok(changed)
     }
 
+    /// Whether one of `patterns` is gone or will go when the patterns are settled, as it lost what it repeats or what
+    /// it follows from.
+    ///
+    /// # Cost
+    /// O(seeds of the patterns).
+    pub(crate) fn has_lost_one_of(&self, patterns: &[PatternId]) -> bool {
+        let is_there = |&id: &PatternId| self.patterns_arena().try_get(id).is_some() && self.stands(id);
+        !patterns.iter().all(is_there)
+    }
+
     /// Whether the pattern has what it repeats and what it follows from: a seed, its steps and its centre.
     fn stands(&self, id: PatternId) -> bool {
         let pattern = self.pattern(id);
