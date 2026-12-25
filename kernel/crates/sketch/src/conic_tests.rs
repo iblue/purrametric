@@ -1024,7 +1024,7 @@ fn a_spline_by_control_points_continues_a_conic_in_its_curvature_and_in_its_chan
             // The change of the curvature along the length, by quotients inside each curve.
             let change = |curve: &Curve, t: f64, inwards: f64| {
                 let k = |h: f64| curvature(curve, t + inwards * h);
-                let h = 1e-4;
+                let h = 1e-5;
                 (4.0 * k(h) - k(2.0 * h) - 3.0 * k(0.0)) / (2.0 * h) / curve.derivative(t).length() * inwards
             };
             let changes = [

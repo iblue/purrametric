@@ -7,10 +7,10 @@ use std::sync::Arc;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame};
 use pm_naming::Name;
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, sin_cos};
 
 use crate::bridge::{BridgeContact, BridgeEnd};
-use crate::constraint::{Constraint, GeometricConstraint as G};
+use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint};
 use crate::edit::SketchEdit;
 use crate::entity::{
     ArcEntity, ControlPointSplineEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity,
@@ -21,7 +21,7 @@ use crate::quantity::{binormal_curvature, binormal_curvature_change};
 use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::test_support::{
-    assert_rows_match_quotients, condition, constrain, created, empty, entity, ground, named, sketch_name,
+    assert_rows_match_quotients, condition, constrain, created, dimension, empty, entity, ground, named, sketch_name,
 };
 
 /// The kinds of partner of a spline by control points at its start.
@@ -1006,3 +1006,151 @@ fn a_spline_that_turns_back_in_a_cusp_is_as_tangent_as_any_other() {
         }
     }
 }
+
+/// A cubic by control points through `places`, clamped, with its legs.
+fn cubic(s: &mut Sketch, places: &[(f64, f64)]) -> EntityId {
+    let points = places
+        .iter()
+        .map(|&(x, y)| point(s, Vec3::new(x, y, 0.0), false))
+        .collect();
+    let spline = entity(
+        s,
+        EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points,
+            degree: 3,
+            closed: false,
+            knots: None,
+        }),
+    );
+    s.add_legs(spline);
+    spline
+}
+
+/// The control points of a spline from its start on.
+fn control_points(s: &Sketch, spline: EntityId) -> Vec<Vec3> {
+    let points = s.entity(spline).geometry.points();
+    points.into_iter().map(|p| s.point(p).position).collect()
+}
+
+/// Every order of continuity of the curves `a` and `b`, as an edit adds it.
+fn continuities(s: &Sketch, a: EntityId, b: EntityId) -> [SketchEdit; 3] {
+    let name = |e: EntityId| named(&s.entity(e).name);
+    let (curve_a, curve_b) = (|| name(a), || name(b));
+    [
+        condition(G::Tangent {
+            curve_a: curve_a(),
+            curve_b: curve_b(),
+        }),
+        condition(G::CurvatureContinuous {
+            curve_a: curve_a(),
+            curve_b: curve_b(),
+        }),
+        condition(G::G3 {
+            curve_a: curve_a(),
+            curve_b: curve_b(),
+        }),
+    ]
+}
+
+#[test]
+fn a_continuity_a_spline_has_already_moves_none_of_its_points() {
+    // On along a line with legs of uneven lengths: its speed changes there, which the shape does not tell.
+    let mut s = empty();
+    let places = [
+        (0.0, 0.0),
+        (3.0, 0.0),
+        (14.0, 0.0),
+        (19.0, 0.0),
+        (40.0, 25.0),
+        (60.0, 25.0),
+        (70.0, 0.0),
+    ];
+    let spline = cubic(&mut s, &places);
+    let joint = s.entity(spline).geometry.points()[0];
+    let far = point(&mut s, Vec3::new(-20.0, 0.0, 0.0), false);
+    let line = entity(&mut s, EntityGeometry::Line(LineEntity { start: far, end: joint }));
+    let before = control_points(&s, spline);
+    for relation in continuities(&s, spline, line) {
+        let (after, _) = s.edit(std::slice::from_ref(&relation)).expect("it has it");
+        for (was, is) in before.iter().zip(control_points(&after, spline)) {
+            assert!(was.dist(is) < 1e-6, "{relation:?}: {was:?} moves to {is:?}");
+        }
+    }
+}
+
+#[test]
+fn a_continuity_bends_the_control_polygon_and_keeps_its_legs_as_long_as_they_are() {
+    for turned in [0.4, 1.5, 2.8] {
+        let mut s = empty();
+        let along = |t: f64, beside: f64| {
+            let (sin, cos) = sin_cos(turned);
+            (t * cos - beside * sin, t * sin + beside * cos)
+        };
+        let places = [
+            along(0.0, 0.0),
+            along(8.0, 0.0),
+            along(20.0, 3.0),
+            along(33.0, 1.0),
+            along(60.0, 9.0),
+            along(75.0, 0.0),
+        ];
+        let spline = cubic(&mut s, &places);
+        let joint = s.entity(spline).geometry.points()[0];
+        let far = point(&mut s, Vec3::new(-20.0, 0.0, 0.0), false);
+        let line = entity(&mut s, EntityGeometry::Line(LineEntity { start: far, end: joint }));
+        let before = control_points(&s, spline);
+        for (k, relation) in (1..).zip(continuities(&s, spline, line)) {
+            let (after, _) = s.edit(&[relation]).expect("it continues the line");
+            let points = control_points(&after, spline);
+            let mut reach = 0.0;
+            for j in 1..=k {
+                reach += before[j].dist(before[j - 1]);
+                let place = Vec3::new(reach, 0.0, 0.0);
+                assert!(
+                    points[j].dist(place) < 1e-6,
+                    "{turned}, {k}: {:?} for {place:?}",
+                    points[j]
+                );
+            }
+            for j in k + 1..before.len() {
+                assert!(points[j].dist(before[j]) < 1e-6, "{turned}, {k}: point {j} moves");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_curvature_too_sharp_for_the_legs_of_a_spline_bends_it_at_its_end_alone() {
+    // The other spline leaves the joint in a bend of a millimetre in radius: with a first leg as long as it was, the
+    // point after it would lie 45 mm aside.
+    let mut s = empty();
+    let sharp = cubic(&mut s, &[(7.41, 9.9), (9.05, 15.84), (65.51, -38.37), (14.09, 30.41)]);
+    let joint = s.entity(sharp).geometry.points()[0];
+    let rest = [(3.38, 6.75), (-1.14, 3.12), (-6.22, -1.02)].map(|(x, y)| point(&mut s, Vec3::new(x, y, 0.0), false));
+    let points = vec![rest[2], rest[1], rest[0], joint];
+    let spline = entity(
+        &mut s,
+        EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points,
+            degree: 3,
+            closed: false,
+            knots: None,
+        }),
+    );
+    s.add_legs(spline);
+    let before = control_points(&s, spline);
+    let length: f64 = before.windows(2).map(|pair| pair[0].dist(pair[1])).sum();
+    let [_, second, third] = continuities(&s, spline, sharp);
+    for relation in [second, third] {
+        let (after, _) = s
+            .edit(std::slice::from_ref(&relation))
+            .expect("it continues the other one");
+        let points = control_points(&after, spline);
+        let bent: f64 = points.windows(2).map(|pair| pair[0].dist(pair[1])).sum();
+        assert!(
+            bent < 2.0 * length,
+            "{relation:?}: a polygon of {bent} from one of {length}"
+        );
+    }
+}
+

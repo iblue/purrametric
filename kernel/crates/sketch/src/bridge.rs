@@ -3,26 +3,31 @@
 //! A spline that continues a curve at its end gets the points the continuity sets from the derivatives its end must
 //! have there: C′ = v·T, C″ = v²·K, C‴ = v³·X₃, with T, K and X₃ the tangent, the curvature vector and its change by
 //! arc length of the curve it continues, turned to run into the spline (T and X₃ change their sign, K stays), at the
-//! speed v of the spline there with v′ = v″ = 0. Through the weights of its basis at that end the k-th derivative is a
-//! sum of its first k + 1 points, solved one after the other for P₁ … P_k ([`continuing_points`]).
+//! speed v of the spline there, plus any vector along T from the second derivative on: how the speed changes says
+//! nothing about the shape. Through the weights of its basis at that end the k-th derivative is a sum of its first k + 1
+//! points, solved one after the other for P₁ … P_k ([`continuing_points`]).
 //!
 //! The bridge is one Bézier span: an end of continuity Gk sets k + 1 control points, so the bridge has
 //! (k₀ + 1) + (k₁ + 1) control points and the degree k₀ + k₁ + 1 (G0/G0 a line, G1/G1 a cubic, G2/G2 a quintic,
 //! G3/G3 one of degree 7). It takes its speed from its tension, v = tension · chord, so that its first leg is the
-//! tension times the chord over the degree and a tension of 1 spreads the control points of a straight bridge evenly.
+//! tension times the chord over the degree and a tension of 1 spreads the control points of a straight bridge evenly;
+//! the speed does not change at its ends, v′ = v″ = 0.
 //! It touches a curve at an end point or inside it; inside, at the point nearest to where the user pointed, held there
 //! at its fraction of the range (`CurveFraction`), it leaves towards the other contact, against it when flipped.
 //!
 //! The bridge is held by constraints of the sketch, which it follows on every solve: its ends on the curves, per end of
 //! G1 or more the constraint of its level with the curve (`Tangent`, `CurvatureContinuous`, `G3`) and its tension as
 //! the length of the first leg over the chord in as many parts as its degree (`DistanceRatio`). A continuity added to
-//! a spline by control points starts the spline the same way at its own speed ([`Sketch::start_continuity`]), so that
-//! the solve begins on the smooth continuation and not on the cusp that tangency alone cannot tell from it.
+//! a spline by control points starts the spline the same way, with the legs of its control polygon as long as they are
+//! ([`Sketch::start_continuity`]), so that the solve begins on the smooth continuation and not on the cusp that tangency
+//! alone cannot tell from it, and a spline that is smooth there already stays as it is.
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Continuity, CurveEval, KnotVector};
 use pm_naming::{Name, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, Vec3, compare_with_tolerance, equal_exact, larger_exact, smaller_exact, sqrt,
+};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
 use crate::curve::{EntityCurve, beyond_resolution};
@@ -32,6 +37,10 @@ use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 use crate::system::sign_of;
+
+/// How often the first leg of a control polygon is shortened at most for the curvature it is to have at its end
+/// ([`bent_polygon`]): once for a G2, whose part across goes with the square of the speed, a few times for a G3.
+const SHORTENINGS: usize = 6;
 
 /// Where a bridge touches a curve.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,12 +128,12 @@ impl Sketch {
                 }
             };
             let order = ends[k].continuity.order();
-            let Some(jet) = arc_length_jet(&curve, touch.t, sense) else {
+            let Some(jet) = arc_length_jet(&curve, touch.t, sense).map(continued) else {
                 return Err(refused(self));
             };
             let weights = end_basis(&bezier, k == 0);
             let speed = ends[k].tension * chord;
-            set[k] = continuing_points(touch.at, targets(jet, speed), &weights, order);
+            set[k] = continuing_points(touch.at, jet, speed, &weights, order, |_, leg| leg.dot(jet[0]));
         }
         // The contacts: the end points of the curves, or new points inside them.
         let mut names = Vec::new();
@@ -222,9 +231,11 @@ impl Sketch {
     /// Starts the spline of a continuity about to be added (principle 10): where `constraint` is a tangency, G2 or G3
     /// with a spline by control points that ends at the common point, the points of that spline the continuity sets,
     /// its first k after that end (of the first of the constraint where both are), go where the derivatives of the
-    /// other curve put them at the spline's own speed there ([`continuing_points`]). A point a derivation or the origin
-    /// holds stays, as does the other end of the spline; nothing happens for any other constraint, or where a curve has
-    /// no curve or does not run on there.
+    /// other curve put them with the first k legs of the control polygon as long as they are ([`bent_polygon`]):
+    /// the polygon is bent into the direction asked for, as the leg of a spline through points is turned into it. So a
+    /// spline that continues the other curve already stays as it is. A point a derivation or the origin holds stays, as
+    /// does the other end of the spline; nothing happens for any other constraint, or where a curve has no curve or does
+    /// not run on there.
     ///
     /// A continuity of order k sets k points after the end. Where the spline has fewer than k besides its two ends, or
     /// a degree below k, those would reach its other end or be too few: its degree is raised first, the curve the
@@ -307,7 +318,9 @@ impl Sketch {
             }
         };
         let at = self.point(joint).position;
-        let positions = continuing_points(at, targets(jet, leaving.length()), &weights, k);
+        let polygon: Vec<Vec3> = (0..=k).map(|r| self.point(from_end(r)).position).collect();
+        let legs: Vec<f64> = polygon.windows(2).map(|pair| pair[0].dist(pair[1])).collect();
+        let positions = bent_polygon(at, continued(jet), &legs, &weights, k);
         for (r, &position) in positions.iter().enumerate().skip(1) {
             let point = from_end(r);
             if !self.is_held(point) {
@@ -421,11 +434,10 @@ fn arc_length_jet(curve: &EntityCurve, t: f64, sense: f64) -> Option<[Vec3; 3]> 
     Some([t_unit, k, x3])
 }
 
-/// The derivatives a spline's end must have, by its parameter running into it, at the speed `speed` there, to continue
-/// a curve with the jet `jet` (running into that curve): C′ = v·(−T), C″ = v²·K, C‴ = v³·(−X₃).
-fn targets([t, k, x3]: [Vec3; 3], speed: f64) -> [Vec3; 3] {
-    let v = speed;
-    [t * -v, k * (v * v), x3 * -(v * v * v)]
+/// The jet of a spline that continues a curve with the jet `jet` (running into that curve), running into the spline:
+/// the tangent and the change of the curvature change their sign.
+fn continued([t, k, x3]: [Vec3; 3]) -> [Vec3; 3] {
+    [-t, k, -x3]
 }
 
 /// The weights of the basis at an end of an open curve over `knots`, per control point counted from that end: weight
@@ -449,17 +461,95 @@ fn end_basis(knots: &KnotVector, at_start: bool) -> Vec<[f64; 4]> {
         .collect()
 }
 
-/// The points P₀ = `at`, P₁ … P_k of a spline's end with the derivatives `targets` there, through the weights of its
-/// basis there (`weights[r][j]`, derivative j of the function of the r-th point from that end): at a clamped end the
-/// j-th derivative takes the first j + 1 points, so P_j = (D_j − Σ_{r<j} w_rj P_r) / w_jj.
+/// The points P₀ = `at`, P₁ … P_k of a spline's end that has the jet `jet` there, running into the spline, at the speed
+/// `speed`, through the weights of its basis there (`weights[r][j]`, derivative j of the function of the r-th point from
+/// that end): at a clamped end the j-th derivative D_j takes the first j + 1 points, so P_j = (D_j − Σ_{r<j} w_rj P_r) /
+/// w_jj. With T, K and X₃ of the jet and the speed v, D₁ = v·T, D₂ = v²·K + v′·T and D₃ = v³·X₃ + 3v·v′·K + v″·T: from
+/// the second one on the point may lie anywhere along T.
+///
+/// # Parameters
+/// - `ahead`: how far P_j runs ahead of P_{j−1} along T, from j and the vector from P_{j−1} to P_j for a speed that does
+///   not change.
 ///
 /// # Preconditions
 /// `k` ≤ the degree of the spline (so w_jj is not 0) and ≤ 3.
-fn continuing_points(at: Vec3, targets: [Vec3; 3], weights: &[[f64; 4]], k: usize) -> Vec<Vec3> {
+///
+/// # Cost
+/// O(k²) and the vector of the points.
+fn continuing_points(
+    at: Vec3,
+    [tangent, curvature, change]: [Vec3; 3],
+    speed: f64,
+    weights: &[[f64; 4]],
+    k: usize,
+    ahead: impl Fn(usize, Vec3) -> f64,
+) -> Vec<Vec3> {
     let mut points = vec![at];
+    // v′, which the place of P₂ along the tangent sets.
+    let mut gain = 0.0;
     for j in 1..=k {
+        let derivative = match j {
+            1 => tangent * speed,
+            2 => curvature * (speed * speed),
+            _ => change * (speed * speed * speed) + curvature * (3.0 * speed * gain),
+        };
         let known = (0..j).fold(Vec3::ZERO, |sum, r| sum + points[r] * weights[r][j]);
-        points.push((targets[j - 1] - known) * (1.0 / weights[j][j]));
+        let even = (derivative - known) * (1.0 / weights[j][j]);
+        let leg = even - points[j - 1];
+        let shift = match j {
+            1 => 0.0,
+            _ => ahead(j, leg) - leg.dot(tangent),
+        };
+        if j == 2 {
+            gain = shift * weights[2][2];
+        }
+        points.push(even + tangent * shift);
+    }
+    points
+}
+
+/// [`continuing_points`] of a spline whose control polygon has the legs `legs` from that end on: each leg keeps its
+/// length and runs ahead along the tangent as far as its part across it leaves. Where the curvature asks for more
+/// across than a leg is long, the first leg is shortened until it does not, as the part across grows with the square of
+/// the speed: a sharp bend stays at the end, and does not throw the points behind it far off.
+///
+/// # Preconditions
+/// Those of [`continuing_points`]; `legs` has at least `k` lengths.
+///
+/// # Cost
+/// That of [`continuing_points`], at most [`SHORTENINGS`] + 1 times.
+fn bent_polygon(at: Vec3, jet: [Vec3; 3], legs: &[f64], weights: &[[f64; 4]], k: usize) -> Vec<Vec3> {
+    let tangent = jet[0];
+    let across = |leg: Vec3| (leg - tangent * leg.dot(tangent)).length();
+    let ahead = |j: usize, leg: Vec3| {
+        let side = across(leg);
+        let left = larger_exact(
+            legs[j - 1] * legs[j - 1] - side * side,
+            0.0,
+            "what the part across leaves of a squared length, and 0 where it leaves none; a tie changes nothing",
+        );
+        sqrt(left)
+    };
+    let mut speed = legs.first().map_or(0.0, |leg| leg * weights[1][1]);
+    let mut points = continuing_points(at, jet, speed, weights, k, ahead);
+    for _ in 0..SHORTENINGS {
+        // The least share of its part across that a leg can take.
+        let share = (2..=k).fold(1.0, |share, j| {
+            let side = across(points[j] - points[j - 1]);
+            match compare_with_tolerance(side, legs[j - 1], LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => share,
+                Comparison::Greater => smaller_exact(
+                    share,
+                    legs[j - 1] / side,
+                    "shares of the legs of a polygon, the smallest of which is taken; a tie changes nothing",
+                ),
+            }
+        });
+        if equal_exact(&share, &1.0, "a share as set where no leg is too short") {
+            break;
+        }
+        speed *= sqrt(share);
+        points = continuing_points(at, jet, speed, weights, k, ahead);
     }
     points
 }
