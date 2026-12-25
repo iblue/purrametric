@@ -1106,9 +1106,9 @@ impl<'w> Node<'w> {
 /// | the corner of two neighbours | the point at which the first of them ends in the plan (`vertices`, by their nodes) |
 /// | the crossing of any two edges ([`SideLane::crossings`]) | e.g. of an arc and its chord, whose short neighbours have collapsed at both ends: they cross twice and bound what is left between them alone |
 ///
-/// An edge is the new curve of a lane in the sense of the lane (`edges`, with the edges of `gaps` left out), as far as it
-/// is known, and the side of the face is the left of it seen along the normal of the face on its offset (`offset`): the
-/// face lies left of its lanes. A point on an edge within the tolerances of both lies on no side of it.
+/// An edge is the new curve of a lane in the sense of the lane (`edges`, with the edges of `gaps` left out), as far as
+/// it is known, and the side of the face is the left of it seen along the normal of the face on its offset (`offset`):
+/// the face lies left of its lanes. A point on an edge within the tolerances of both lies on no side of it.
 ///
 /// Where every edge has moved past the corner opposite to it, the loop still closes, each of its edges running
 /// backwards, but it bounds what lies beyond the neighbours of the face (a face shrunk through a point, a band whose

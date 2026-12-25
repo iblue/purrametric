@@ -1,6 +1,7 @@
 //! Tests of the skin of faces: what becomes of faces that meet sharply to either side, of faces tangent along their
 //! edge, of a corner of three faces and of a rim between a curved face and a flat one, and the failures.
 
+use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, SQRT_2};
 use std::sync::Arc;
 
@@ -10,13 +11,13 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve};
 use pm_geometry::test_support::blend_fixtures::{circular, seeds};
 use pm_geometry::{
-    BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, Ellipse, Frame, Law, NormalSide,
-    PCurveEval, Plane, Surface, SurfaceEval,
+    BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, DomainLimit, Ellipse, Frame,
+    KnotVector, Law, NormalSide, NurbsCurve, PCurveEval, Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, acos, sin_cos, sin_cos_degrees, sqrt};
+use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, acos, asin, sin_cos, sin_cos_degrees, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, LaneRef, VertexRef, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, FaceRef, Facing, LaneRef, VertexRef, World};
 
 use crate::boolean_tests::extruded_from;
 use crate::boolean_tests::{block, column, column_on, extruded, name_all};
@@ -1710,9 +1711,19 @@ fn a_step_askew_to_the_edges_beside_it_ends_in_a_ruling_and_their_mitre_stands_b
     }
 }
 
+/// The arc x = 8 + 4 √(1 − (y/10 − 0.5)²) of an ellipse in the plane z = 30, over its range from y = 0 to y = 10.
+fn arc_across() -> (Curve, (f64, f64)) {
+    // Seen from above the arc runs from y = 0 to y = 10 as its parameter goes from π/3 to 2π/3.
+    let frame = Frame::new(Vec3::new(8.0, 5.0, 30.0), Vec3::Z, -Vec3::Y).expect("not parallel");
+    (
+        Curve::Ellipse(Ellipse::new(frame, 10.0, 4.0)),
+        (PI / 3.0, 2.0 * PI / 3.0),
+    )
+}
+
 /// The slab over 0 ≤ x ≤ 20 between z = 26 and z = 30 with the walls y = 10 and y = `lean` (z − 30), whose top is
-/// divided along the arc x = 8 + 4 √(1 − (y/10 − 0.5)²) of an ellipse from y = 0 to y = 10.
-fn slab_with_a_top_divided_along_an_arc(world: &mut World, lean: f64) -> BodyId {
+/// divided along the curve `across` over its range [t0, t1], from y = 0 to y = 10.
+fn slab_with_a_divided_top(world: &mut World, lean: f64, (across, (t0, t1)): (Curve, (f64, f64))) -> BodyId {
     let at = |x: f64, far: bool, z: f64| Vec3::new(x, if far { 10.0 } else { lean * (z - 30.0) }, z);
     let ring = |x: f64| {
         vec![
@@ -1730,26 +1741,22 @@ fn slab_with_a_top_divided_along_an_arc(world: &mut World, lean: f64) -> BodyId 
     faces.push(right.iter().rev().copied().collect());
     let body = flat_faces(world, &faces, true);
     let top = face_facing(world, body, Vec3::Z);
-    // Seen from above the arc runs from y = 0 to y = 10 as its parameter goes from π/3 to 2π/3.
-    let frame = Frame::new(Vec3::new(8.0, 5.0, 30.0), Vec3::Z, -Vec3::Y).expect("not parallel");
-    let arc = Curve::Ellipse(Ellipse::new(frame, 10.0, 4.0));
-    let (t0, t1) = (PI / 3.0, 2.0 * PI / 3.0);
     let ends = [t0, t1].map(|t| {
-        let point = arc.eval(t);
+        let point = across.eval(t);
         let rim = world
             .face(top)
             .lanes()
             .map(|lane| lane.edge())
             .find(|edge| edge.curve().project(point, edge.t0(), edge.t1()).1 < 1e-9)
-            .expect("the arc ends at the rim");
+            .expect("the curve ends at the rim");
         let (edge, t) = (rim.id(), rim.curve().project(point, rim.t0(), rim.t1()).0);
         let vertex = world.add_vertex(point, None, None);
         world.split_edges(&[crate::EdgeSplit { edge, t, vertex }]);
         vertex
     });
-    let (pcurve, off) = crate::ruled::on_side(world.face(top).surface(), &arc, (t0, t1), false).expect("on the top");
+    let (pcurve, off) = crate::ruled::on_side(world.face(top).surface(), &across, (t0, t1), false).expect("on the top");
     assert!(off < 1e-9);
-    let edge = world.add_edge(arc, t0, t1, Some(ends[0]), Some(ends[1]), None, None);
+    let edge = world.add_edge(across, t0, t1, Some(ends[0]), Some(ends[1]), None, None);
     let halves = world.imprint_face(top, &[crate::ImprintEdge { edge, pcurve }]);
     assert_eq!(halves.len(), 2);
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
@@ -1766,7 +1773,7 @@ fn a_step_over_an_arc_of_an_ellipse_ends_in_the_wall_it_runs_into() {
     let arc_at = |y: f64| 8.0 + 4.0 * sqrt(1.0 - (y / 10.0 - 0.5) * (y / 10.0 - 0.5));
     for (lean, out) in [(0.0, 0.0), (0.5, 0.0), (-0.5, 0.0), (0.0, 1.0)] {
         let mut world = World::new();
-        let body = slab_with_a_top_divided_along_an_arc(&mut world, lean);
+        let body = slab_with_a_divided_top(&mut world, lean, arc_across());
         let tops: Vec<(FaceId, f64)> = world
             .body(body)
             .faces()
@@ -1813,6 +1820,33 @@ fn a_step_over_an_arc_of_an_ellipse_ends_in_the_wall_it_runs_into() {
             "{lean}, {out}: {found} instead of {expected}"
         );
     }
+}
+
+#[test]
+fn a_step_over_a_curve_without_a_continuation_ends_where_the_curve_does() {
+    // The slab with upright walls, its top divided along the cubic (10 + 9 t (1 − t), 10 t), which is known over
+    // [0, 1] alone, as a branch of an intersection is. The top moves up by 2 before it and by 1 beyond it: the step is
+    // the piece of the extrusion of the cubic between the walls, and that surface ends with it.
+    let knots = KnotVector::new(3, [[0.0; 4], [1.0; 4]].concat(), false).expect("one span");
+    let points = [(10.0, 0.0), (13.0, 10.0 / 3.0), (13.0, 20.0 / 3.0), (10.0, 10.0)];
+    let points = points.map(|(x, y)| Vec3::new(x, y, 30.0)).to_vec();
+    let cubic = NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("a cubic");
+    let cubic = Curve::Nurbs(Arc::new(cubic.bounded([DomainLimit::EndOfData; 2])));
+    let mut world = World::new();
+    let body = slab_with_a_divided_top(&mut world, 0.0, (cubic, (0.0, 1.0)));
+    let up = |face: FaceRef<'_>| match face.normal(face.inner_point()).coincides(Vec3::Z, 1e-9) {
+        true if face.point(face.inner_point()).x < 11.0 => 2.0,
+        true => 1.0,
+        false => 0.0,
+    };
+    let distance: BTreeMap<FaceId, f64> = world.body(body).faces().map(|face| (face.id(), up(face))).collect();
+    let [solid] = regular_offset(&mut world, body, |face| distance[&face])[..] else {
+        panic!("one solid");
+    };
+    assert_eq!(world.body(solid).faces().count(), 8);
+    // The slab, the layer of 1 over all of the top, and the one over the piece before the cubic: ∫ x dy along it.
+    let found = volume(&world, solid);
+    assert!((found - (800.0 + 200.0 + 115.0)).abs() < 1e-6, "{found}");
 }
 
 #[test]
@@ -2281,6 +2315,54 @@ fn a_round_of_a_radius_below_the_distance_vanishes_and_its_neighbours_meet_in_an
         );
         assert!(has_vertex(&world, gone, Vec3::new(distance, distance, distance)));
     }
+}
+
+/// The area of the disc of radius `r` about the origin over y > `d`, between x = −`half` and x = `half`.
+fn segment_between(r: f64, d: f64, half: f64) -> f64 {
+    let w = half.min(sqrt(r * r - d * d));
+    w * sqrt(r * r - w * w) + r * r * asin(w / r) - 2.0 * d * w
+}
+
+#[test]
+fn a_face_between_an_arc_and_its_chord_keeps_its_middle_where_its_short_edges_are_gone() {
+    // The prism of height 12 over the disc of radius 10 beyond its chord y = 4, whose tips are cut off at x = ±8.6. By
+    // 0.3 all its faces stay. By 1 the cuts are gone, 1.1 wide before: at the top and at the bottom the arc and the
+    // chord, no neighbours before, cross twice, and no corner of the old loop lies between them. What they bound stays
+    // up to 3, the half of its height.
+    let (r, d, half) = (10.0, 4.0, 8.6);
+    let high = sqrt(r * r - half * half);
+    let corners = [(half, high), (-half, high), (-half, d), (half, d)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let start = acos(half / r);
+    let mut segments = vec![crate::ProfileSegment {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            r,
+        )),
+        t0: start,
+        t1: PI - start,
+        direction: pm_topology::Direction::Along,
+        name: name(Token::Arc, 5),
+    }];
+    segments.extend((1..4).map(|i| segment(corners[i], corners[(i + 1) % 4], i as u32)));
+    let loops = [ProfileLoop {
+        segments,
+        corners: corners.to_vec(),
+    }];
+    let mut world = World::new();
+    let body = extruded(&mut world, 1, 0.0, &loops, 12.0);
+    name_all(&mut world);
+    for (t, topology) in [(0.3, (6, 12, 8)), (1.0, (4, 6, 4)), (2.0, (4, 6, 4)), (2.8, (4, 6, 4))] {
+        assert_eq!(raw_skin(&mut world, body, -t), Ok(()), "by {t}");
+        let [kept] = regular_offset(&mut world, body, |_| -t)[..] else {
+            panic!("one solid by {t}");
+        };
+        assert_eq!(counts(&world, kept), topology, "by {t}");
+        let expected = segment_between(r - t, d + t, half - t) * (12.0 - 2.0 * t);
+        let found = volume(&world, kept);
+        assert!(near(found, expected), "by {t}: {found} instead of {expected}");
+    }
+    assert!(raw_skin(&mut world, body, -3.1).is_err());
+    assert_eq!(regular_offset(&mut world, body, |_| -3.1), vec![]);
 }
 
 #[test]
