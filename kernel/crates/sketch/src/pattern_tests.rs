@@ -12,7 +12,7 @@ use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, Vec2, Vec3,
 use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
-use crate::entity::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
+use crate::entity::{ConicEntity, ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, PatternId, SketchPointId};
 use crate::pattern::{
@@ -326,6 +326,59 @@ fn a_new_spacing_moves_the_instances_and_leaves_a_free_seed() {
 }
 
 #[test]
+fn a_conic_on_the_end_of_a_step_is_one_after_a_variable_sets_another_spacing() {
+    // The apex, an end or the shoulder of a conic is the end of the step of a row, whose spacing a variable sets
+    // without a solve; the regeneration solves from there.
+    let corners = [(20.0, 5.0), (50.0, 0.0), (32.0, 18.0)].map(|(x, y)| Vec2::new(x, y));
+    let middle = (corners[0] + corners[1]) * 0.5;
+    let rho = 0.4;
+    let points = [corners[0], corners[1], corners[2], middle + (corners[2] - middle) * rho];
+    for (role, on_the_step) in points.into_iter().enumerate() {
+        for spacing in [6.0, 14.0, 26.0, 40.0] {
+            let mut s = empty();
+            let c = point(&mut s, on_the_step.x - 20.0, on_the_step.y);
+            let seed = circle(&mut s, c, 2.0);
+            let (mut made, id) = repeated(&s, &[seed], row(20.0, 3));
+            let step = *made.pattern(id).layout.steps().next().expect("the step");
+            let end = made.entity(step).geometry.line().end;
+            let [start, stop, apex, shoulder] = std::array::from_fn(|k| match k == role {
+                true => end,
+                false => point(&mut made, points[k].x, points[k].y),
+            });
+            let geometry = EntityGeometry::Conic(ConicEntity {
+                start,
+                end: stop,
+                apex,
+                shoulder,
+            });
+            let conic = entity(&mut made, geometry);
+            let (made, _) = made.edit(&[]).expect("it is solved as drawn");
+            let set = [(spacing_of(&made, id), spacing)];
+            let driven = made.with_values(&set).expect("a dimension");
+            // As a dimension set by hand does it.
+            let by_hand = made.set_value(&set[0].0, spacing);
+            let solved = driven.solve();
+            let what = format!("point {role} on the step, {spacing}");
+            assert_eq!(solved.is_ok(), by_hand.is_ok(), "{what}");
+            let (Ok(solved), Ok(by_hand)) = (solved, by_hand) else {
+                continue;
+            };
+            assert!(solved.entity_curve(conic).is_ok(), "{what}");
+            let is = crate::conic_tests::placed(&solved, conic);
+            if role < 3 {
+                assert!((is.fullness() - rho).abs() < 1e-7, "{what}: {}", is.fullness());
+            }
+            for ((_, a), (_, b)) in solved.points().zip(by_hand.points()) {
+                assert!(a.position.coincides(b.position, SOLVED), "{what}: {}", a.name.to_text());
+            }
+            for ((_, was), (_, is)) in made.points().zip(driven.points()) {
+                assert_eq!(was.position, is.position, "nothing moves before the solve");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_new_spacing_moves_the_seed_where_the_step_is_held_at_its_end() {
     let mut s = empty();
     let c = point(&mut s, 12.0, 5.0);
@@ -377,7 +430,7 @@ fn what_only_instances_use_costs_no_unknown_and_what_holds_one_two() {
     let mut s = empty();
     let (seed, _) = slanted(&mut s);
     let (after, id) = repeated(&s, &[seed], row(10.0, 50));
-    let unknowns = |s: &Sketch| System::new(s, s).unknowns();
+    let unknowns = |s: &Sketch| System::new(s).unknowns();
     // The origin, the ends of the seed and the end of the step.
     assert_eq!(unknowns(&after), 2 * (1 + 2 + 1));
     assert_eq!(
@@ -512,7 +565,7 @@ fn the_rows_of_held_instances_are_the_derivatives() {
         constrain(&mut after, Constraint::Geometric(G::HorizontalLine { line: third }));
         assert_rows_match_quotients(&after);
         // Held as they lie, the instances meet their equations.
-        let system = System::new(&after, &after);
+        let system = System::new(&after);
         let (residuals, _) = system.evaluate(&system.start());
         for row in (0..system.rows()).filter(|&row| system.owner(row).is_none()) {
             assert!(residuals[row].abs() < 1e-12, "row {row}: {}", residuals[row]);

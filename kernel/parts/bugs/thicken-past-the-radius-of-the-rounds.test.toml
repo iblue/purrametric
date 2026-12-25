@@ -1,12 +1,15 @@
-description = "Remove the opening of a rounded extrusion and thicken behind the sheet by 11 mm. The inner walls meet along sharp Edges beyond the centres of the 10 mm rounds."
+description = "Remove the opening of a rounded extrusion and thicken behind the sheet by 11 mm. The inner walls meet along sharp Edges beyond the centres of the 10 mm rounds. At the rim of the sheet one of these ends beside a side that leans out of the plane across it. The boundary of the wall is a section with that side there, which is not built yet, so the Thicken is refused with the Vertex."
+# The wall has 199,627.42 mm³ by the definition. The one built before lacked 0.65, 0.32 and 0.23 mm³ at three corners.
+
+[fails]
+feature = "Thicken 1"
+error = "Operation.Thicken.OverlapsAtRim"
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 31
-edges = 63
-vertices = 34
+faces = 17
+edges = 36
+vertices = 20
 genus = 0
-volume = 199626.2217951461
-area = 41432.3902229441
-centroid = [-39.58120030806958, -29.09312214761548, 19.857950740454882]
+area = 21463.884420583534

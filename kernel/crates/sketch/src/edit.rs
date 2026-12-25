@@ -362,7 +362,8 @@ pub enum SketchEdit {
     SetDerivationKind {
         /// The derivation.
         derivation: SketchRef,
-        /// What it does now, of the same token as before (see [`DerivationKind::token`]).
+        /// What it does now, of the same token as before (see [`DerivationKind::token`]), an offset with the same rule
+        /// for its sides ([`DerivationKind::in_place_of`]).
         kind: DerivationKind,
         /// What it yields then, with the invariants of [`Derived`].
         derived: Derived,
@@ -418,7 +419,7 @@ impl Sketch {
     /// [`Sketch::edit`], an error naming the objects of the working copy.
     fn edited(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let (work, created) = self.applied(edits)?;
-        let solved = solve(&work, self, &[], Diagnosis::Conflicts)
+        let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts)
             .map_err(|refusal| self.told(refusal, &work, edits, &created))?;
         if let Some(refusal) = self.collapsing(&work, &solved, edits, &created) {
             return Err(refusal);
@@ -494,7 +495,7 @@ impl Sketch {
             })
             .collect();
         let (work, _) = self.applied(&edits)?;
-        Ok(solve(&work, self, &[], Diagnosis::Conflicts)?.analyzed())
+        Ok(solve(&work, self.into(), &[], Diagnosis::Conflicts)?.analyzed())
     }
 
     /// Adds a point and returns its name, e.g. Sketch 1 / Point 7. Its z is discarded.
@@ -681,10 +682,10 @@ impl Sketch {
     }
 
     /// The sketch with the values of the named dimensions set and nothing else changed: nothing is solved, the analysis
-    /// stays that of the last structural change, and no point moves but the end of the step of a pattern, which goes to
-    /// the new spacing so that the solve leaves the seeds where they are. Fills a gap: the variables of a part set the
+    /// stays that of the last structural change, and no point moves. Fills a gap: the variables of a part set the
     /// values of the dimensions they drive into a sketch feature, which solves with them when it regenerates, from the
-    /// positions it stores.
+    /// positions it stores: as these are still those of the last solve, it tells what the change does to a conic, a
+    /// cut corner or a curve that leaves another one.
     ///
     /// # Parameters
     /// - `values`: the dimensions by name, each with its new value in the unit of the dimension (mm, rad, plain).
@@ -726,7 +727,6 @@ impl Sketch {
         for (name, value) in values {
             sketch.put_value(name, *value)?;
         }
-        sketch.lay_out_steps(self);
         Ok(sketch)
     }
 
@@ -1626,28 +1626,32 @@ impl Sketch {
         Ok(())
     }
 
-    /// Whether two curves meet where continuity takes them by their derivatives: at an end they share, or at an end of
-    /// the one that a `CurveFraction` holds inside the other (the contact of a bridge there), where the parameter of
-    /// the other is known.
+    /// The point where two curves meet so that continuity takes them by their derivatives: an end they share, else an end
+    /// of the one that a `CurveFraction` holds inside the other (the contact of a bridge there), where the parameter of
+    /// the other is known. An end that lies on the other curve in another way is none, as its parameter there is not
+    /// known.
+    ///
+    /// # Returns
+    /// The point, of several the first along `a`, then along `b`; none if the curves do not meet.
+    ///
+    /// # Cost
+    /// O(constraints).
+    pub(crate) fn meeting_point(&self, a: EntityId, b: EntityId) -> Option<SketchPointId> {
+        let kind = |e: EntityId| &self.entity(e).geometry;
+        kind(a).shared_end(kind(b)).or_else(|| {
+            [(a, b), (b, a)].into_iter().find_map(|(x, y)| {
+                let (start, end) = kind(x).ends()?;
+                [start, end].into_iter().find(|&p| self.fraction_of(p, y).is_some())
+            })
+        })
+    }
+
+    /// Whether two curves meet where continuity takes them by their derivatives ([`Sketch::meeting_point`]).
     ///
     /// # Cost
     /// O(constraints).
     pub(crate) fn meet(&self, a: EntityId, b: EntityId) -> bool {
-        let kind = |e: EntityId| &self.entity(e).geometry;
-        let held = |p: SketchPointId, c: EntityId| {
-            self.constraints().any(|(_, k)| {
-                matches!(
-                    k.constraint,
-                    Constraint::Value(ValueConstraint::CurveFraction { point, curve, .. }) if point == p && curve == c
-                )
-            })
-        };
-        kind(a).shared_end(kind(b)).is_some()
-            || [(a, b), (b, a)].into_iter().any(|(x, y)| {
-                kind(x)
-                    .ends()
-                    .is_some_and(|(start, end)| held(start, y) || held(end, y))
-            })
+        self.meeting_point(a, b).is_some()
     }
 
     /// Whether a relation that the solver formulates at a point of both its curves has that point, its contact:

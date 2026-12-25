@@ -1,4 +1,9 @@
-description = "Offset the three Faces at a shallow mirrored join. The two free rims meet the intersection branch at one Vertex."
+description = "Offset the three Faces at a shallow mirrored join by 5 mm. The offsets cut into each other over a sharp Edge whose end lies between two rims that both lean out of the plane across it. The boundary of the offset is a section with the sides over them there, which is not built yet, so the offset is refused with the Vertex."
+# The sheet built before left out what lies above 9.17 mm² of the Faces, up to 3.11 mm away.
+
+[fails]
+feature = "OffsetSurface 1"
+error = "Operation.Offset.OverlapsAtRim"
 
 [[bodies]]
 name = "Loft 1 · Body()"
@@ -7,15 +12,6 @@ faces = 9
 edges = 22
 vertices = 15
 genus = 0
-volume = 591295.411933305
-area = 51675.073969279394
-centroid = [0.0000029670264877898288, 0.6263255391907877, 18.33545861121658]
-
-[[bodies]]
-name = "OffsetSurface 1 · Body()"
-shells = 1
-faces = 3
-edges = 13
-vertices = 11
-genus = 0
-area = 8544.467903531298
+volume = 591295.4119332507
+area = 51675.07396927602
+centroid = [0.000002967026491330272, 0.6263255392002983, 18.33545861121682]

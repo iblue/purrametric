@@ -9,8 +9,8 @@
 //!
 //! A face at rest is swept where all of this holds:
 //!
-//! 1. **It meets the plane** at an edge that is not smooth, and every moved face beside it is one with that plane in the
-//!    image. At a smooth edge a step stands between the two instead.
+//! 1. **It meets the plane** at an edge that is not smooth, and every moved face beside it is one with that plane in
+//!    the image. At a smooth edge a step stands between the two instead.
 //! 2. **It lies between** the plane and its image, clear of the image.
 //! 3. **The plane reaches all of it**, on its way through faces that are swept. A face goes on from each of its edges
 //!    to one side. Where it goes on the way the plane moves, the plane has to arrive through that edge: the face
@@ -33,7 +33,8 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, FaceRef, LaneRef, World};
 
-use super::{EDGE_PLACES, Moving};
+use super::EDGE_PLACES;
+use super::moving::Moving;
 
 /// How a plane sweeps over a face at rest ([`swept_faces`]).
 #[derive(Clone, Copy, Debug)]

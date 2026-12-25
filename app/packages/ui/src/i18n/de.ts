@@ -2369,7 +2369,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Verrundung oder Fase entlang {o0} läuft über die Kante {o1}, die sich nicht erhalten lässt. Einen anderen Überlauf oder ein kleineres Maß wählen.',
   'error.Operation.Blend.TakesAnotherEdge':
     'Die Verrundung oder Fase entlang {o0} passt nicht neben die Kante {o1}, die zwischen denselben Flächen liegt, aber nicht ausgewählt ist, und würde sie mit wegnehmen. Ein kleineres Maß wählen oder diese Kante mit auswählen.',
-  'error.Operation.Blend.CannotExtend': 'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß wählen.',
+  'error.Operation.Blend.CannotExtend':
+    'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß kann helfen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
   'error.Operation.Blend.CornerFailed': 'Die Ecke bei {o0} ließ sich nicht bauen.',
   'error.Operation.Blend.IntersectionFailed': 'Ein Schnitt der Verrundung oder Fase ist gescheitert.',
@@ -2436,11 +2437,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Thicken.Collapses': '{o0} behielte keine Länge: Die Dicke ist zu groß für die Flächen daneben.',
   'error.Operation.Thicken.VertexSplits':
     'Die versetzten Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
+  'error.Operation.Thicken.OverlapsAtRim':
+    'Bei {o0} trifft eine Kante auf den Rand der Fläche. Die versetzten Flächen neben ihr überlappen sich dort auf eine Weise, die sich noch nicht bauen lässt.',
   'error.Operation.Thicken.EdgeLost': 'Die versetzten Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
   'error.Operation.Thicken.Steps':
     'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden weit versetzt: Ihre Offsets treffen sich nicht mehr.',
-  'error.Operation.Thicken.SideLeans':
-    'Die Seitenfläche entlang {o0} ist gekrümmt und müsste schräg enden, weil daneben eine scharfe Kante der Fläche endet. Das kann der Kernel noch nicht genau bauen.',
   'error.Operation.Thicken.LayersCross':
     'Die beiden Schichten von {o0} schneiden sich. Verringere die Dicke oder wechsle die Seite.',
   'error.Operation.Thicken.Crosses':
@@ -2551,11 +2552,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.Collapses': '{o0} behielte keine Länge: Die Flächen daneben werden zu weit verschoben.',
   'error.Operation.Offset.VertexSplits':
     'Die verschobenen Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
+  'error.Operation.Offset.OverlapsAtRim':
+    'Bei {o0} trifft eine Kante auf den Rand der Fläche. Die verschobenen Flächen neben ihr überlappen sich dort auf eine Weise, die sich noch nicht bauen lässt.',
   'error.Operation.Offset.EdgeLost': 'Die verschobenen Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
   'error.Operation.Offset.Steps':
     'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden verschoben: Verschoben treffen sie sich nicht mehr.',
-  'error.Operation.Offset.SideLeans':
-    'Die Stufenfläche entlang {o0} ist gekrümmt und müsste schräg enden, weil daneben eine scharfe Kante endet. Das kann der Kernel noch nicht genau bauen.',
   'error.Operation.Offset.Crosses':
     'Die verschobenen Flächen bei {o0} und {o1} schneiden sich: Das Ergebnis würde sich selbst durchdringen.',
   'error.Operation.Offset.LoopsPass':

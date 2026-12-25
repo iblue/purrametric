@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Two bores r = 7 that cross at 30° leave a ridge between them, which opens towards their crossing; a hole r = 14 around the crossing ends it. A chamfer of 3 on the wall of one bore and 1.2 on that of the other along the ridge up to the hole. The contact points reach the hole beyond the end of the Edge, up to 0.29 closer to the crossing."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 1
+volume = 19275.373362131708
+area = 6787.347332178304
+centroid = [0.00027057424602993524, 12.854437007671043, -0.003927042648017637]

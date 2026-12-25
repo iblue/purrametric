@@ -10,7 +10,7 @@ use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
 use pm_numerics::Vec3;
 
-use crate::analysis::{SketchAnalysis, analyze};
+use crate::analysis::SketchAnalysis;
 use crate::constraint::{Constraint, GeometricConstraint, SketchConstraint};
 use crate::curve_on_faces::CurveOnFaces;
 use crate::derivation::{Derivation, DerivationKind, Derived};
@@ -159,11 +159,7 @@ impl Sketch {
             .map(|(id, _)| id)
             .expect("the boundary was just added");
         work.set_boundary(boundary);
-        let solved = solve(&work, &empty, &[], Diagnosis::Conflicts)?;
-        let analysis = analyze(&solved.sketch, &solved.system, &solved.jacobian);
-        let mut sketch = solved.sketch;
-        sketch.set_analysis(analysis);
-        Ok(sketch)
+        Ok(solve(&work, (&empty).into(), &[], Diagnosis::Conflicts)?.analyzed())
     }
 
     /// The boundary of the Faces of a Surface Sketch, a derivation the sketch has with itself; none for every other
@@ -490,7 +486,9 @@ impl Sketch {
     /// The common point of two curves: the first point on `a` that is on `b` as well by the structure of the sketch
     /// ([`Sketch::points_on`]): a point both are built on, or one a constraint holds on a curve. The ends of `a` come
     /// first, so a shared end point is the common point even if a constraint puts another point on both. Of a conic
-    /// only an end counts, as only there its points give its tangent. The point at which the solver formulates the
+    /// only an end counts, as only there its points give its tangent. Of a spline by control points only where the two
+    /// meet ([`Sketch::meeting_point`]): the solver takes both by their derivatives there, and another end of the
+    /// spline that lies on the other curve does not tell its parameter. The point at which the solver formulates the
     /// tangency and the continuity of the two curves.
     ///
     /// # Parameters
@@ -504,6 +502,10 @@ impl Sketch {
     /// O((p + h) · (q + constraints)) for the p points `a` is built on, the h points constraints hold on it and the q
     /// points `b` is built on, without allocation.
     pub(crate) fn common_point(&self, a: EntityId, b: EntityId) -> Option<SketchPointId> {
+        let by_derivatives = |e: EntityId| matches!(self.entity(e).geometry, EntityGeometry::ControlPointSpline(_));
+        if by_derivatives(a) || by_derivatives(b) {
+            return self.meeting_point(a, b);
+        }
         let is_told = |p: SketchPointId, e: EntityId| match &self.entity(e).geometry {
             conic @ EntityGeometry::Conic(_) => conic.ends_at(&p),
             _ => true,

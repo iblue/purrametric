@@ -12,7 +12,7 @@ use super::super::FlatLane;
 use super::super::FlatPatch;
 use super::super::region::PatchRegion;
 use super::super::strain_tests::{sphere_patch, start, torus_ring};
-use super::super::tests::{lane, patch};
+use super::super::tests::{around, patch};
 use super::*;
 
 /// The step of the difference quotients against the size of what an unknown moves: small against the curvature of E,
@@ -134,6 +134,7 @@ fn the_equations_of_a_disc_are_exact_on_it_where_its_boundary_cuts_the_spans_and
             range: (0.0, TAU),
             backwards: false,
             join: None,
+            ring: true,
         }],
     ));
     let start = start(&sphere, region);
@@ -161,7 +162,7 @@ fn the_equations_of_a_cap_over_its_pole_are_exact_in_the_one_point_of_its_pole_r
     let cap = PatchRegion::new(&FlatPatch {
         surface: sphere.clone(),
         against: false,
-        loops: vec![vec![lane(Vec2::new(0.0, FRAC_PI_2 - CAP), Vec2::X, TAU, false, None)]],
+        loops: vec![vec![around(Vec2::new(0.0, FRAC_PI_2 - CAP), Vec2::X, false)]],
         winds: Some(0),
     });
     let integrated = Development::integrated(

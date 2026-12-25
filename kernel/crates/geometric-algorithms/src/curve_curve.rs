@@ -63,9 +63,9 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
-    compare_exact, compare_parameters, equal_exact, is_finite_range, is_tangent_within, larger_exact, larger_tolerance,
-    nearest_approaches, parameter_resolution_at, part_bound, same_parameter, smaller_exact, smallest_exact, sqrt,
-    total_order_key,
+    compare_exact, compare_parameters, compare_with_tolerance, equal_exact, is_finite_range, is_tangent_within,
+    larger_exact, larger_tolerance, nearest_approaches, parameter_resolution_at, part_bound, same_parameter,
+    smaller_exact, smallest_exact, sqrt, total_order_key,
 };
 
 mod gaps;
@@ -1395,11 +1395,14 @@ impl Pair<'_> {
     /// beyond the tolerance on either side, cut to the range of `a` (on a range of a whole period of a closed `a` the
     /// steps are not cut, and the result is taken into the range). Found by the golden section, [`TOUCH_SECTIONS`]
     /// times; the parameter of `b` at it by projection. The touch lies where the curves come closest, as the closed
-    /// forms place it, not where a start value happened to meet the curves.
+    /// forms place it, not where a start value happened to meet the curves; at an end of a range that lies on that
+    /// stretch, if they come as close there ([`Pair::end_as_close_as`]): the distance grows by the square of the way
+    /// beside the least one, so it tells the place only to the root of its accuracy, more than the tolerance where the
+    /// curves bend nearly alike, while an end is known.
     ///
     /// # Cost
-    /// [`TOUCH_SECTIONS`] + 2 projections onto `b` within a window, mostly by Newton from the foot before, and one onto the
-    /// whole range.
+    /// [`TOUCH_SECTIONS`] + 2 projections onto `b` within a window, mostly by Newton from the foot before, one onto the
+    /// whole range, and those of the ends.
     fn touch(&self, (t, s): (f64, f64), side: Vec3, beyond: [Option<f64>; 2]) -> (f64, f64) {
         let whole_turn = self
             .a
@@ -1425,6 +1428,7 @@ impl Pair<'_> {
         if compare_exact(lo, hi, "the ends of a stretch as cut, a single point where equal") != Ordering::Less {
             return (t, s);
         }
+        let stretch = (lo, hi);
         // Each probe projected onto b within a window around s that holds the feet of the stretch, from the foot of the
         // probe before, as the probe of the contact projects.
         let reach = PROBE_WINDOW * (hi - lo) * self.a.derivative(t).length() / self.b.derivative(s).length();
@@ -1460,18 +1464,20 @@ impl Pair<'_> {
             }
         }
         let middle = (lo + hi) / 2.0;
-        let middle = if whole_turn {
-            clamp_periodic(middle, self.t0, self.t1, self.a.period())
-        } else {
-            middle
+        // A stretch of a whole turn is not cut to the range.
+        let in_range = |x: f64| match whole_turn {
+            true => clamp_periodic(x, self.t0, self.t1, self.a.period()),
+            false => x,
         };
+        let middle = in_range(middle);
         let (sm, _) = project(self.b, self.a.eval(middle), self.s0, self.s1);
         // The touch must still be one: where the minimum leaves the tolerance (it cannot within a touch), the point found.
-        if self.a.eval(middle).coincides(self.b.eval(sm), self.tol) {
-            (middle, sm)
-        } else {
-            (t, s)
-        }
+        let closest = match self.a.eval(middle).coincides(self.b.eval(sm), self.tol) {
+            true => (middle, sm),
+            false => (t, s),
+        };
+        self.end_as_close_as(closest, stretch)
+            .map_or(closest, |(t, s)| (in_range(t), s))
     }
 
     /// The contact of two curves from their separations `before` and `after` on both sides of a common point, each at
@@ -2246,12 +2252,9 @@ impl Pair<'_> {
     /// # Cost
     /// O(candidates · overlaps), two evaluations per uncovered endpoint candidate, no allocation.
     fn uncovered_endpoints(&self, candidates: &[(f64, f64)], overlaps: &[CurveOverlap]) -> bool {
-        let (whole_a, whole_b) = self.whole_ranges();
         let mut first = None;
         for &(t, s) in candidates {
-            let end_a = !whole_a && (same_parameter(t, self.t0) || same_parameter(t, self.t1));
-            let end_b = !whole_b && (same_parameter(s, self.s0) || same_parameter(s, self.s1));
-            if !(end_a || end_b)
+            if !self.is_at_an_end((t, s))
                 || overlaps
                     .iter()
                     .any(|o| Range::new(o.t0, o.t1).holds(t) == Placement::Within)
@@ -2502,9 +2505,47 @@ impl Pair<'_> {
         level && !curved
     }
 
+    /// Whether the place (t, s) lies at an end of the range of one of the curves. A seam of a full turn is no end.
+    ///
+    /// # Cost
+    /// O(1).
+    fn is_at_an_end(&self, (t, s): (f64, f64)) -> bool {
+        let (whole_a, whole_b) = self.whole_ranges();
+        !whole_a && (same_parameter(t, self.t0) || same_parameter(t, self.t1))
+            || !whole_b && (same_parameter(s, self.s0) || same_parameter(s, self.s1))
+    }
+
+    /// Of the ends of the ranges that lie on the stretch [lo, hi] of `a` within the tolerance of the other curve, the
+    /// one where the curves come closest, if they come as close there as at the place (t, s) of the stretch as far as
+    /// distances are known ([`PROJECTION_TARGET`]).
+    ///
+    /// # Cost
+    /// A projection per end.
+    fn end_as_close_as(&self, (t, s): (f64, f64), (lo, hi): (f64, f64)) -> Option<(f64, f64)> {
+        let (whole_a, whole_b) = self.whole_ranges();
+        let stretch = Range::new(lo, hi);
+        let of_a = [self.t0, self.t1]
+            .into_iter()
+            .filter(|&end| !whole_a && stretch.holds(end) == Placement::Within)
+            .map(|end| (end, project(self.b, self.a.eval(end), self.s0, self.s1).0));
+        let of_b = [self.s0, self.s1]
+            .into_iter()
+            .filter(|_| !whole_b)
+            .map(|end| (project(self.a, self.b.eval(end), lo, hi).0, end));
+        let apart = |(t, s): (f64, f64)| self.a.eval(t).dist(self.b.eval(s));
+        let (end, distance) = of_a
+            .chain(of_b)
+            .map(|end| (end, apart(end)))
+            .min_by(|x, y| closer(x.1, y.1))?;
+        is_as_close(distance, apart((t, s))).then_some(end)
+    }
+
     /// Joins points between which the curves stay within the tolerance of each other, each of them, into one tangential
-    /// point in the middle of the chain: the curves cut each other less deeply than the tolerance there, the case the
-    /// closed forms report as one touch where they come closest.
+    /// point: the curves cut each other less deeply than the tolerance there, the case the closed forms report as one
+    /// touch where they come closest. It lies in the middle of the chain, but at an end of one of the curves where one
+    /// is in the chain and they come as close there as at its other points ([`is_as_close`]), of several such ends at
+    /// the closest: curves that leave a common end along each other lie within the tolerance beside it, far longer than
+    /// that where they bend alike, and a caller who knows the end would take a place beside it for another one.
     fn join_shallow(&self, mut points: Vec<CurvePoint>) -> Vec<CurvePoint> {
         points.sort_by(|x, y| {
             compare_exact(
@@ -2533,20 +2574,36 @@ impl Pair<'_> {
         };
         let mut joined: Vec<CurvePoint> = Vec::with_capacity(points.len());
         let mut chain_start: Option<f64> = None;
+        // The places of the chain with the distances of the curves there, the closest first.
+        let mut places: Vec<((f64, f64), f64)> = Vec::new();
         for p in points {
+            // From the place of the chain so far, which lies in it.
             let close = joined
                 .last()
                 .is_some_and(|last: &CurvePoint| within(last.t, p.t) && within_on_b(last.s, p.s));
             if !close {
                 chain_start = Some(p.t);
+                places.clear();
+            }
+            places.push(((p.t, p.s), p.position.dist(self.b.eval(p.s))));
+            places.sort_by(|x, y| closer(x.1, y.1));
+            if !close {
                 joined.push(p);
                 continue;
             }
-            let start = chain_start.expect("a chain starts with the first point");
-            let middle = (start + p.t) / 2.0;
-            let (s, _) = project(self.b, self.a.eval(middle), self.s0, self.s1);
+            let end = places
+                .iter()
+                .find(|&&(at, distance)| self.is_at_an_end(at) && is_as_close(distance, places[0].1));
+            let at = end.map_or_else(
+                || {
+                    let start = chain_start.expect("a chain starts with the first point");
+                    let middle = (start + p.t) / 2.0;
+                    (middle, project(self.b, self.a.eval(middle), self.s0, self.s1).0)
+                },
+                |&(at, _)| at,
+            );
             if let Some(last) = joined.last_mut() {
-                *last = self.point((middle, s), Contact::Tangential);
+                *last = self.point(at, Contact::Tangential);
             }
         }
         // On a closed curve over a whole period the last and the first point may be one touch across the seam; the
@@ -2998,6 +3055,15 @@ fn closer(x: f64, y: f64) -> Ordering {
         "distances of the curves at candidates of one point, sorted exactly (a tolerance would not be transitive): \
          the closest is the point",
     )
+}
+
+/// Whether two curves that lie `distance` apart at one place come as close there as at another one where they lie
+/// `least` apart, as far as distances are known: each comes from a projection to its target ([`PROJECTION_TARGET`]).
+fn is_as_close(distance: f64, least: f64) -> bool {
+    match compare_with_tolerance(distance, least, PROJECTION_TARGET) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
 }
 
 /// True if the candidate `i` of `candidates` (sorted by t, then s) is the same as an earlier one: both parameters
@@ -3522,7 +3588,8 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{
-        Cylinder, Ellipse, KnotVector, Line2, Nurbs, NurbsCurve2, ParameterAxis, Sphere, Surface, SurfaceEval,
+        Cylinder, Ellipse, KnotVector, Line2, Nurbs, NurbsCurve, NurbsCurve2, ParameterAxis, Sphere, Surface,
+        SurfaceEval,
     };
     use pm_numerics::{LINEAR_RESOLUTION, acos, cos, sin, sin_cos};
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
@@ -4322,6 +4389,51 @@ mod tests {
             let closed = intersect(&l, &c, (0.0, 12.0), full);
             let in_plane = general_with(&l, &c, (0.0, 12.0), full, Some(frame().z()));
             same_within_tolerance(&l, &closed, &in_plane);
+        }
+    }
+
+    #[test]
+    fn curves_that_leave_a_common_end_along_each_other_meet_at_that_end() {
+        // A conic with its own tangents at its ends, as the legs of a conic of a sketch are, and with its mirror image
+        // across such a tangent: the curves stay within the tolerance over a stretch beside the end, far longer than
+        // the tolerance where the conic is large or nearly straight there.
+        let (start, apex, end) = (
+            Vec3::new(964.4, -1092.6, 0.0),
+            Vec3::ZERO,
+            Vec3::new(-1200.0, 300.0, 0.0),
+        );
+        for size in [1e-3, 0.1, 1.0, 30.0] {
+            for weight in [0.05, 1.0, 9.0, 49.0, 999.0] {
+                let conic = |start: Vec3, apex: Vec3, end: Vec3| {
+                    let [start, apex, end] = [start, apex, end].map(|p| p * size);
+                    Curve::Nurbs(Arc::new(NurbsCurve::conic(start, apex, end, weight).expect("regular")))
+                };
+                let whole = (0.0, 1.0);
+                let arc = conic(start, apex, end);
+                let axis = end.normalized().expect("a direction");
+                let image = conic(axis * (2.0 * start.dot(axis)) - start, apex, end);
+                let mut pairs = vec![(image, whole, end)];
+                for joint in [start, end] {
+                    let along = (apex - joint).normalized().expect("a direction");
+                    let leg = Curve::Line(Line::new(joint * size, along));
+                    pairs.push((leg, (0.0, joint.length() * size), joint));
+                }
+                for (other, range, joint) in pairs {
+                    for plane in [None, Some(Vec3::Z)] {
+                        for (x, y, of_x, of_y) in [(&arc, &other, whole, range), (&other, &arc, range, whole)] {
+                            let found = match plane {
+                                None => intersect_curve(x, y, of_x.0, of_x.1, of_y.0, of_y.1, TOL),
+                                Some(normal) => intersect_curve_in_plane(x, y, of_x, of_y, TOL, normal),
+                            };
+                            let found = found.expect("they meet");
+                            let what = format!("{size}, {weight}, {joint:?}, {plane:?}: {found:?}");
+                            assert!(found.overlaps.is_empty(), "{what}");
+                            assert_eq!(found.points.len(), 1, "{what}");
+                            assert!(found.points[0].position.coincides(joint * size, TOL), "{what}");
+                        }
+                    }
+                }
+            }
         }
     }
 

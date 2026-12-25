@@ -1,0 +1,23 @@
+description = "The top of a plate of 10 mm whose outline is a parallelogram of 40 by 30 mm, and its front side, thickened by 2 mm in front. At one end of the Edge between them the rim of the top leans away from the plane across the Edge, at the other over the top. The mitre stands in that plane at both ends: the wall is twice the area of the sheet and a bar of 2 by 2 by 40 mm."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 12000.000000000005
+area = 3846.219776856141
+centroid = [26.0, 15.0, 5.0]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 10
+edges = 22
+vertices = 14
+genus = 0
+volume = 3360.000000000001
+area = 3697.2439553712297
+centroid = [24.285714285714285, 10.428571428571423, 9.571428571428571]

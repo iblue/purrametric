@@ -65,7 +65,7 @@ impl SketchAnalysis {
 /// # Cost
 /// One evaluation of the system and [`Matrix::freedom`].
 pub(crate) fn analyze_stored(sketch: &Sketch) -> SketchAnalysis {
-    let system = System::new(sketch, sketch);
+    let system = System::new(sketch);
     let (_, jacobian) = system.evaluate(&system.start());
     analyze(sketch, &system, &jacobian)
 }
@@ -240,7 +240,7 @@ mod tests {
             point(&mut s, -5.0, 30.0),
         );
         arc(&mut s, center, start, mid, end);
-        let solved = solve(&s, &s, &[], Diagnosis::Conflicts).expect("solves");
+        let solved = solve(&s, (&s).into(), &[], Diagnosis::Conflicts).expect("solves");
         let jacobian = &solved.jacobian;
         assert!(jacobian.blocks().len() > 2, "the sketch falls apart into blocks");
         let blocks = jacobian.freedom();

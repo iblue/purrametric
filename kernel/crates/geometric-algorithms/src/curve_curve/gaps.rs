@@ -1107,7 +1107,8 @@ mod tests {
             );
             conic([start, end, apex, shoulder])
         };
-        // The second ends 0.0024 mm beside its crossing with the first, near the sharp shoulder of that.
+        // The second ends on the first, near the sharp shoulder of that, 0.0024 mm beside a crossing. In between they
+        // are 3.9·10⁻⁶ mm apart: a meeting each for a finer tolerance, one at the end for a coarser one.
         let sharp = full(
             (0.0, 0.0),
             (0.748131115018844, 45.14747443774559),
@@ -1121,6 +1122,7 @@ mod tests {
             (-20.865613731436948, 0.9234960578904507),
         ]);
         let at_the_shoulder = [(-23.94264, 8.71329), (-23.94262, 8.71572), (-17.47075, 6.21097)];
+        let nearly_equal = [(-19.45444, 10.80023)];
         const FULLNESS: f64 = 0.707097162907558;
         let one = full(
             (47.76232660690412, 45.347221744802525),
@@ -1135,13 +1137,12 @@ mod tests {
             FULLNESS,
         );
         let cases = [
-            (&sharp, &beside, &at_the_shoulder[..]),
-            (&one, &another, &[(-19.45444, 10.80023)][..]),
+            (TOL, &sharp, &beside, &at_the_shoulder[..]),
+            (LINEAR_RESOLUTION, &sharp, &beside, &at_the_shoulder[1..]),
+            (TOL, &one, &another, &nearly_equal[..]),
+            (LINEAR_RESOLUTION, &one, &another, &nearly_equal[..]),
         ];
-        for (tol, (a, b, expected)) in [TOL, LINEAR_RESOLUTION]
-            .into_iter()
-            .flat_map(|tol| cases.map(|c| (tol, c)))
-        {
+        for (tol, a, b, expected) in cases {
             for (a, b) in [(a, b), (b, a)] {
                 let x = a.intersect_curve_in_plane(b, (0.0, 1.0), (0.0, 1.0), tol, Vec3::Z);
                 let mut found: Vec<Vec3> = x.expect("converges").points.iter().map(|p| p.position).collect();

@@ -18,13 +18,14 @@
 //!    the parameter the pieces decided once ([`pm_geometric_algorithms::FlatCrossing`]); elsewhere its image. The ends
 //!    are grouped by their position on the Faces ([`PointGroups`]), linked where the arrangement made them one point
 //!    (the ends of edges at one node, the two ends of a closed curve without nodes), so that a node and its copies on
-//!    other turns become one vertex. Two pieces of an edge that meet across a join end at the same point of its Edge;
-//!    two that meet at the cut of turns about a point do not, since the image jumps there. A group keeps the Vertex of
-//!    the Faces among its members, or is a new one where an Edge ends there; every Edge is split where a piece crosses
-//!    it. The one piece of a closed curve without nodes that crosses no Edge has no start where its Curve and its curve
-//!    in the parameter plane repeat over its range: it is a ring Edge, and its ends are no Vertex. Where they do not
-//!    (the piece starts on a pole, across which the parameters jump), its two ends are one group, and its Edge runs
-//!    from that Vertex around to it.
+//!    other turns become one vertex. Two pieces of an edge that meet across a join end at the same point of its Edge.
+//!    Pieces that meet at the cut of turns about a point, of one edge or at a node on it, are linked only where they
+//!    come from the same side of it, since the image jumps there. A group keeps the Vertex of the Faces among its
+//!    members, or is a new one where an Edge ends there; every Edge is split where a piece crosses it. The one piece of
+//!    a closed curve without nodes that crosses no Edge has no start where its Curve and its curve in the parameter
+//!    plane repeat over its range: it is a ring Edge, and its ends are no Vertex. Where they do not (the piece starts
+//!    on a pole, across which the parameters jump), its two ends are one group, and its Edge runs from that Vertex
+//!    around to it.
 //! 3. **Edges.** Every piece that lies on no lane is a new Edge on its Face, its Curve the analytic one of its curve in
 //!    the parameter plane wherever one exists ([`PCurve::lane_on`]); pieces of several edges lying on each other on the
 //!    Faces (a curve and the copy of another on another turn) are one Edge. A piece that lies on the image of a lane
@@ -93,13 +94,14 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, LaneSpan};
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{FlatCrossing, FlatJoin, FlatPatch, FlatPiece, LoopPiece};
+use pm_geometric_algorithms::{CUT_TOLERANCE, FlatCrossing, FlatJoin, FlatPatch, FlatPiece, LoopPiece, Turns};
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::{Bound, Name, RegionSide};
 use pm_numerics::{
@@ -116,7 +118,7 @@ use pm_trace::Module;
 use crate::error::{FeatureError, ParameterError};
 use crate::reference::Located;
 use crate::state::State;
-use crate::surface_placement::{SurfacePlacement, patches_of};
+use crate::surface_placement::{FacesPiece, SurfacePlacement, patches_of};
 
 /// The owner of the Vertices of the Faces among the points grouped into the vertices of the imprint: two of them in one
 /// group are a detail of the Faces below the minimum size.
@@ -206,6 +208,8 @@ type JoinPlace = ((usize, usize, usize), f64);
 struct Piece {
     of: PieceOf,
     flat: FlatPiece,
+    /// Per end, from where the piece comes to it against the cut of turns about a point.
+    at_cut: [AtCut; 2],
     /// Per end, the place on the side of a join on its patch where the end lies, where a piece of the sketch on that
     /// patch ends there (module doc, Faces as they are, step 1): ends at one such place are one point. None elsewhere,
     /// and on the sketch's own Faces.
@@ -224,13 +228,56 @@ enum PieceOf {
     Boundary(Name),
 }
 
+/// From where a piece comes to one of its ends, against the cut of turns about a point ([`Turns::cut`]), where the flat
+/// ends on both sides: ends at one point of the flat on the cut are one point of the Faces where they come to it from
+/// the same side, and two places where they come from both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum AtCut {
+    /// The end does not lie on the cut.
+    Away,
+    /// It lies on the cut, and the piece left of the ray from the centre.
+    Left,
+    /// It lies on the cut, and the piece right of the ray from the centre.
+    Right,
+    /// The piece runs along the cut there, so that the flat does not tell its side.
+    Along,
+}
+
+impl AtCut {
+    /// For the start and the end of the piece of `curve` over `range` in the flat with the turns `turns`. A piece runs
+    /// along the cut where its direction at the end leaves it by no more than [`CUT_TOLERANCE`] over the way to the
+    /// middle of the piece.
+    ///
+    /// # Cost
+    /// O(1): three points of the curve, and a derivative per end on the cut.
+    fn of_ends(curve: &Curve, range: (f64, f64), turns: &Turns) -> [AtCut; 2] {
+        let middle = curve.eval((range.0 + range.1) / 2.0).xy();
+        [(range.0, 1.0), (range.1, -1.0)].map(|(t, inward)| {
+            let end = curve.eval(t).xy();
+            let Some((_, ray)) = turns.cut().filter(|_| turns.is_on_cut(end, CUT_TOLERANCE)) else {
+                return AtCut::Away;
+            };
+            let Some(into) = (curve.derivative(t).xy() * inward).normalized() else {
+                return AtCut::Along;
+            };
+            match into.side_within(ray.perpendicular(), (middle - end).length(), CUT_TOLERANCE) {
+                Comparison::Greater => AtCut::Left,
+                Comparison::Less => AtCut::Right,
+                Comparison::Within => AtCut::Along,
+            }
+        })
+    }
+}
+
 impl Piece {
-    /// The piece `flat` of the edge `e` of the arrangement, ending at no place of a join.
-    fn of_edge(e: usize, flat: FlatPiece) -> Piece {
+    /// The piece `flat` of the edge `e` of the arrangement, which lies on `curve` of the flat with the turns `turns`,
+    /// ending at the places `at_join` of joins.
+    fn of_edge(e: usize, flat: FlatPiece, curve: &Curve, turns: &Turns, at_join: [Option<JoinPlace>; 2]) -> Piece {
         Piece {
             of: PieceOf::Edge(e),
+            at_cut: AtCut::of_ends(curve, flat.range, turns),
             flat,
-            at_join: [None, None],
+            at_join,
         }
     }
 }
@@ -794,33 +841,38 @@ fn shift_to_patch(face: FaceRef<'_>, winds: Option<usize>, on_new: &BTreeMap<Edg
 /// `placement` (step 1 of the module doc, [`SurfacePlacement::pieces`]: a fixed curve converted from a Curve on the
 /// Faces is that Curve), each with the index of its edge in the arrangement, in the order of the edges and along each.
 /// A closed curve without nodes that is cut is taken over one period from the end of its first piece, so that its
-/// pieces lie between its cuts. With `as_they_are`, the Faces of a feature after the sketch in the World before it, the
-/// pieces are cut by those Faces ([`cut_by_faces`], step 2 of the module doc, Faces as they are), but those on a Face
-/// unchanged since the sketch, which stay as the sketch cut them, on the same loops and lanes; a piece whose curves
-/// repeat over its range is cut with its ends as one place, and the one piece of a closed curve without nodes that
-/// crosses no Edge and lies whole along a lane ends on no lane. Each end of such a piece at an end of the piece it was
-/// cut from keeps the place on a join it lay at; after them come the pieces of the boundary of the Faces of the sketch
-/// along joins between two Surfaces ([`boundary_pieces`]).
+/// pieces lie between its cuts. An edge several curves lie on is a piece of each of them: where it is found to run
+/// through a Face or past the Faces by the curve that gives it, but along lanes all the way by another, as an arc that
+/// starts at a corner of the Faces tangent to their boundary is within the resolution, it is given by that one. With
+/// `as_they_are`, the Faces of a feature after the sketch in the World before it, the pieces are cut by those Faces
+/// ([`cut_by_faces`], step 2 of the module doc, Faces as they are), but those on a Face unchanged since the sketch,
+/// which stay as the sketch cut them, on the same loops and lanes; a piece whose curves repeat over its range is cut
+/// with its ends as one place, and the one piece of a closed curve without nodes that crosses no Edge and lies whole
+/// along a lane ends on no lane. Each end of such a piece at an end of the piece it was cut from keeps the place on a
+/// join it lay at; after them come the pieces of the boundary of the Faces of the sketch along joins between two
+/// Surfaces ([`boundary_pieces`]).
 ///
 /// # Errors
 /// [`FeatureError::Sketch`] with the error of the arrangement; that of [`SurfacePlacement::pieces`]; that of
 /// [`cut_by_faces`].
 ///
 /// # Cost
-/// The arrangement; per curve of it a lookup of its entity; per edge its pieces, and with `as_they_are` the cuts of
+/// The arrangement; per curve of it a lookup of its entity; per edge its pieces, by further curves on it where one
+/// lies on no lane; and with `as_they_are` the cuts of
 /// each and the pieces of the boundary.
 fn pieces_on_faces(
     placement: &SurfacePlacement,
     sketch: &Sketch,
     as_they_are: Option<&AsTheyAre<'_>>,
 ) -> Result<(Arrangement, Vec<Piece>), FeatureError> {
-    let arrangement = sketch.arrangement().map_err(FeatureError::Sketch)?;
+    let mut arrangement = sketch.arrangement().map_err(FeatureError::Sketch)?;
     let kept: Vec<_> = arrangement
         .curves
         .iter()
         .map(|named| sketch.curve_on_faces(&named.name))
         .collect();
     let flat_patches = placement.flattening().patches();
+    let turns = placement.flattening().turns();
     // The place on the side of a join where an end of a piece crosses it: the lane of the piece's patch.
     let on_join = |crossing: Option<FlatCrossing>| {
         crossing.and_then(|c| {
@@ -830,11 +882,27 @@ fn pieces_on_faces(
     };
     let mut crossed: Vec<JoinPlace> = Vec::new();
     let mut pieces: Vec<Piece> = Vec::new();
-    for (e, edge) in arrangement.edges.iter().enumerate() {
-        let curve = &arrangement.curves[edge.curve].curve.curve;
+    let Arrangement { curves, edges, .. } = &mut arrangement;
+    let pieces_of =
+        |edge: &ArrangementEdge| placement.pieces(&curves[edge.curve].curve.curve, kept[edge.curve], edge.t0, edge.t1);
+    // A curve that passes the Faces by, within the resolution of their boundary, has no piece on them.
+    let along_lanes =
+        |found: &[FacesPiece]| !found.is_empty() && found.iter().all(|piece| piece.flat.lies_on.is_some());
+    for (e, edge) in edges.iter_mut().enumerate() {
+        let mut found = pieces_of(edge)?;
+        for k in 0..edge.others.len() {
+            if along_lanes(&found) {
+                break;
+            }
+            let on_other = edge.on_other(k);
+            let by_other = pieces_of(&on_other)?;
+            if along_lanes(&by_other) {
+                (*edge, found) = (on_other, by_other);
+            }
+        }
+        let curve = &curves[edge.curve].curve.curve;
         let on_faces = kept[edge.curve];
         let period = edge.t1 - edge.t0;
-        let mut found = placement.pieces(curve, on_faces, edge.t0, edge.t1)?;
         let closed = edge.from.is_none() && edge.to.is_none();
         if closed && found.len() > 1 {
             // The range is one period of the curve; taken again from the end of its first piece, the curve is cut
@@ -851,7 +919,8 @@ fn pieces_on_faces(
             ..
         }) = as_they_are
         else {
-            pieces.extend(flat.into_iter().map(|flat| Piece::of_edge(e, flat)));
+            let whole = |flat| Piece::of_edge(e, flat, curve, &turns, [None, None]);
+            pieces.extend(flat.into_iter().map(whole));
             continue;
         };
         let mut cut: Vec<Piece> = Vec::new();
@@ -887,11 +956,7 @@ fn pieces_on_faces(
                     kept_at(0, flat.range.0, piece.range.0),
                     kept_at(1, flat.range.1, piece.range.1),
                 ];
-                Piece {
-                    of: PieceOf::Edge(e),
-                    flat,
-                    at_join,
-                }
+                Piece::of_edge(e, flat, curve, &turns, at_join)
             }));
         }
         if let ([whole], true) = (&flat[..], closed) {
@@ -1033,6 +1098,8 @@ fn boundary_pieces(
                     found.push(Piece {
                         of: PieceOf::Boundary(name.clone()),
                         flat,
+                        // A piece of a side of a join, not of the flat: no node of the arrangement lies at its ends.
+                        at_cut: [AtCut::Away; 2],
                         at_join,
                     });
                 }
@@ -1714,18 +1781,22 @@ fn face_ids(state: &State, placement: &SurfacePlacement) -> Vec<FaceId> {
 
 /// The links between the ends of `pieces` (member 2i the start of piece i, 2i + 1 its end) known to be one point: the
 /// ends of the edges of `arrangement` at one node, the two ends of a closed curve without nodes, and the ends at one
-/// place on the side of a join.
+/// place on the side of a join. At a point on the cut of turns about a point, which is two places on the Faces, those
+/// that come to it from the same side ([`AtCut`]); one that runs along the cut is known to be at neither.
 ///
 /// # Cost
-/// O(pieces + nodes), and O(e log e) to sort the e ends at a place of a join.
+/// O(p log p) for the ends of the p pieces, looked up by their node and sorted by their place on a join.
 fn links(arrangement: &Arrangement, pieces: &[Piece]) -> Vec<(usize, usize)> {
     let mut links = Vec::new();
-    let mut at_node: Vec<Option<usize>> = vec![None; arrangement.nodes.len()];
-    let mut node = |node: Option<usize>, member: usize, links: &mut Vec<(usize, usize)>| {
-        if let Some(n) = node {
-            match at_node[n] {
-                Some(first) => links.push((first, member)),
-                None => at_node[n] = Some(member),
+    // The first end at every node from every side of the cut.
+    let mut at_node: BTreeMap<(usize, AtCut), usize> = BTreeMap::new();
+    let mut node = |node: Option<usize>, at_cut: AtCut, member: usize, links: &mut Vec<(usize, usize)>| {
+        if let Some(n) = node.filter(|_| at_cut != AtCut::Along) {
+            match at_node.entry((n, at_cut)) {
+                Entry::Occupied(first) => links.push((*first.get(), member)),
+                Entry::Vacant(place) => {
+                    place.insert(member);
+                }
             }
         }
     };
@@ -1736,10 +1807,10 @@ fn links(arrangement: &Arrangement, pieces: &[Piece]) -> Vec<(usize, usize)> {
         };
         let edge = &arrangement.edges[e];
         if same_parameter(piece.flat.range.0, edge.t0) {
-            node(edge.from, 2 * i, &mut links);
+            node(edge.from, piece.at_cut[0], 2 * i, &mut links);
         }
         if same_parameter(piece.flat.range.1, edge.t1) {
-            node(edge.to, 2 * i + 1, &mut links);
+            node(edge.to, piece.at_cut[1], 2 * i + 1, &mut links);
         }
         if first_of_edge.is_none_or(|(first, _)| first != e) {
             first_of_edge = Some((e, i));
@@ -1751,7 +1822,11 @@ fn links(arrangement: &Arrangement, pieces: &[Piece]) -> Vec<(usize, usize)> {
         if last && closes {
             // A closed curve without nodes begins where it ends.
             let (_, first) = first_of_edge.expect("the first piece of the edge was seen");
-            if same_parameter(pieces[first].flat.range.0, edge.t0) && same_parameter(piece.flat.range.1, edge.t1) {
+            let one_place = piece.at_cut[1] != AtCut::Along && pieces[first].at_cut[0] == piece.at_cut[1];
+            if one_place
+                && same_parameter(pieces[first].flat.range.0, edge.t0)
+                && same_parameter(piece.flat.range.1, edge.t1)
+            {
                 links.push((2 * first, 2 * i + 1));
             }
         }

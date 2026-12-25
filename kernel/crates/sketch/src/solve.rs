@@ -22,12 +22,13 @@ use std::f64::consts::TAU;
 use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, DRAG_WEIGHT, GaussNewton,
-    GaussNewtonResult, LINEAR_RESOLUTION, Matrix, SKETCH_METRIC_TARGET, Vec3, Vector, classify, compare_exact,
-    equal_exact,
+    GaussNewtonResult, LINEAR_RESOLUTION, Matrix, SKETCH_METRIC_TARGET, SolveError, Vec3, Vector, classify,
+    compare_exact, equal_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
 use crate::analysis::{analyze, conflicts, worst};
+use crate::before::Before;
 use crate::constraint::{Constraint, ValueConstraint};
 use crate::cut_corner::CutCorner;
 use crate::entity::EntityGeometry;
@@ -92,7 +93,7 @@ pub enum DragPull {
     },
 }
 
-/// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::new`]). The
+/// Solves `sketch` from its stored state; a fixed point stays where it is in `before` (see [`System::after`]). The
 /// solution is the one closest to the stored state with what `drag` pulls at its target, weighted with
 /// [`DRAG_WEIGHT`]. Without a drag, where the solver finds no such solution or one in which an entity of the user
 /// vanishes, the solution is followed from the stored state instead ([`followed`]).
@@ -134,22 +135,24 @@ pub enum DragPull {
 /// start that moves something; of a start that is left out, that of [`contradicts_itself`] alone.
 pub(crate) fn solve(
     sketch: &Sketch,
-    before: &Sketch,
+    before: Before<'_>,
     drag: &[DragPull],
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
+    // No start brings a copy back, and none of them has a system with a copy that is lost.
+    sketch.refuse_lost_copies()?;
     let turned_over_in = |sketch: &Sketch| TurnedOver {
         moved: match drag {
             [] => sketch.hinges(before, Among::Moved),
             _ => Vec::new(),
         },
         conics: match drag {
-            [] => sketch.overturned_conics(before),
+            [] => sketch.overturned_conics(before.solved),
             _ => Vec::new(),
         },
-        corners: sketch.overturned_corners(before),
+        corners: sketch.overturned_corners(before.solved),
     };
-    let first = match solve_from(sketch, before, before, drag, diagnosis) {
+    let first = match solve_from(sketch, before.laid, before, drag, diagnosis) {
         Ok(solved) => {
             let turned_over = turned_over_in(&solved.sketch);
             if turned_over.rank(&solved) == TurnedOver::NOTHING {
@@ -163,7 +166,7 @@ pub(crate) fn solve(
     let (hinges, conics) = match drag {
         [] => {
             let found = first.as_ref().map_or(sketch, |(solved, _)| &solved.sketch);
-            (found.hinges(before, Among::All), found.overturned_conics(before))
+            (found.hinges(before, Among::All), found.overturned_conics(before.solved))
         }
         _ => (Vec::new(), Vec::new()),
     };
@@ -181,11 +184,13 @@ pub(crate) fn solve(
             (_, Err(_)) => None,
             (_, Ok((_, turned_over))) if turned_over.corners.is_empty() => None,
             (Again::CutFromItsStart, Ok((solved, turned_over))) => {
-                Some(best_start.cut_anew(before, &solved.sketch, &turned_over.corners))
+                Some(best_start.cut_anew(before.laid, &solved.sketch, &turned_over.corners))
             }
-            (Again::CutFromTheSolution, Ok((solved, turned_over))) => {
-                Some(solved.sketch.cut_anew(before, &solved.sketch, &turned_over.corners))
-            }
+            (Again::CutFromTheSolution, Ok((solved, turned_over))) => Some(solved.sketch.cut_anew(
+                before.laid,
+                &solved.sketch,
+                &turned_over.corners,
+            )),
         };
         let Some(start) = start else {
             continue;
@@ -194,7 +199,7 @@ pub(crate) fn solve(
             continue;
         }
         let has_gone_along = had_gone_along || again != Again::CutFromItsStart;
-        let was = if has_gone_along { &start } else { before };
+        let was = if has_gone_along { &start } else { before.laid };
         let Ok(solved) = solve_from(&start, was, before, drag, Diagnosis::Worst) else {
             continue;
         };
@@ -271,18 +276,18 @@ impl Again {
 ///
 /// # Cost
 /// That of the system and of [`contradicts_itself`].
-fn is_hopeless(sketch: &Sketch, before: &Sketch) -> bool {
-    let system = System::with_pulled(sketch, before, &[]);
+fn is_hopeless(sketch: &Sketch, before: Before<'_>) -> bool {
+    let system = System::after(sketch, before, &[]);
     contradicts_itself(sketch, &system, &system.start())
 }
 
 /// Solves `sketch` from its stored state as [`solve`] says, without a second start for what was turned over.
 ///
-/// `was` is the sketch in which what hangs together in `sketch` lay together: `before` where the change moved some of
-/// it and the rest is where it was, `sketch` itself where all of it has gone along.
+/// `was` is the sketch in which what hangs together in `sketch` lay together: [`Before::laid`] where the change moved
+/// some of it and the rest is where it was, `sketch` itself where all of it has gone along.
 ///
 /// The opening angle of an arc in the plane is measured in the sense in which the arc runs as signs are taken
-/// ([`System::new`]), and the instances of a pattern about a centre lie in the sense of the arc of its step. The
+/// ([`System::after`]), and the instances of a pattern about a centre lie in the sense of the arc of its step. The
 /// solution may have the arc run the other way, as its middle came to lie on the other part of the circle. Then the
 /// sketch is solved with the signs of that solution:
 /// - An opening angle is that of the rest of the circle there ([`Sketch::opening_not_held`]), so the solution does not
@@ -299,20 +304,20 @@ fn is_hopeless(sketch: &Sketch, before: &Sketch) -> bool {
 fn solve_from(
     sketch: &Sketch,
     was: &Sketch,
-    before: &Sketch,
+    before: Before<'_>,
     drag: &[DragPull],
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
     let first = solve_with_signs(sketch, was, before, drag, diagnosis)?;
     let (against, starts) = if let Some(opening) = first.sketch.opening_not_held() {
         (opening, [(sketch, was), (&first.sketch, &first.sketch)])
-    } else if let Some(step) = first.sketch.step_run_back(&sketch.signs_since(before)) {
+    } else if let Some(step) = first.sketch.step_run_back(&sketch.signs_since(before.solved)) {
         (step, [(&first.sketch, &first.sketch), (sketch, was)])
     } else {
         return Ok(first);
     };
     let holding = starts.into_iter().find_map(|(start, was)| {
-        let second = solve_with_signs(start, was, &first.sketch, drag, Diagnosis::Worst).ok()?;
+        let second = solve_with_signs(start, was, (&first.sketch).into(), drag, Diagnosis::Worst).ok()?;
         let holds = second.sketch.opening_not_held().is_none() && second.sketch.step_run_back(&first.sketch).is_none();
         holds.then_some(second)
     });
@@ -330,12 +335,11 @@ fn solve_from(
 fn solve_with_signs(
     sketch: &Sketch,
     was: &Sketch,
-    before: &Sketch,
+    before: Before<'_>,
     drag: &[DragPull],
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
     Trace::span(Span::SketchSolve, Module::Sketch, || {
-        sketch.refuse_lost_copies()?;
         let pulled: Vec<SketchPointId> = drag
             .iter()
             .filter_map(|pull| match pull {
@@ -343,7 +347,7 @@ fn solve_with_signs(
                 DragPull::Radius { .. } => None,
             })
             .collect();
-        let system = System::with_pulled(sketch, before, &pulled);
+        let system = System::after(sketch, before, &pulled);
         let n = system.unknowns();
         let start = system.start();
         let mut anchor = start.clone();
@@ -405,23 +409,36 @@ fn solve_with_signs(
             shoulders.by_own(&mut j, rows);
             (r, j)
         };
-        let mut closest = |start: Vector, anchor: &Vector| {
-            GaussNewton::solve(&mut evaluate, start, anchor, &weights, target, CONSTRAINT_RESOLUTION)
+        let mut closest = |start: Vector, anchor: &Vector, weights: &Vector| {
+            GaussNewton::solve(&mut evaluate, start, anchor, weights, target, CONSTRAINT_RESOLUTION)
         };
-        let mut result = closest(start.clone(), &anchor);
+        let is_reached = |result: &Result<GaussNewtonResult, SolveError>| {
+            result.as_ref().is_ok_and(|solution| {
+                compare_exact(
+                    solution.residual,
+                    target,
+                    "the largest residual of a solution against the target of its solve, as the solver compares them",
+                ) == Ordering::Less
+            })
+        };
+        let mut result = closest(start.clone(), &anchor, &weights);
         if let Ok(solution) = &result
             && let Some(anchor) = shoulders.let_go(&anchor, &solution.x)
-            && let Ok(closer) = closest(solution.x.clone(), &anchor)
+            && let Ok(closer) = closest(solution.x.clone(), &anchor, &weights)
         {
             result = Ok(closer);
         }
-        let is_reached = result.as_ref().is_ok_and(|solution| {
-            compare_exact(
-                solution.residual,
-                target,
-                "the largest residual of a solution against the target of its solve, as the solver compares them",
-            ) == Ordering::Less
-        });
+        if !is_reached(&result)
+            && let Ok(solution) = &result
+            && let Some(even) = shoulders.as_heavy_as_corners(&weights)
+        {
+            // What the damping of the steps left with light shoulders, taken from the solution, as near to it as can be.
+            let closer = closest(solution.x.clone(), &solution.x, &even);
+            if is_reached(&closer) {
+                result = closer;
+            }
+        }
+        let is_reached = is_reached(&result);
         if drag.is_empty() && !is_reached {
             // Where the solve starts, with the shoulders in their triangles.
             let x = shoulders.carried(&start);
@@ -493,13 +510,13 @@ fn solve_with_signs(
 /// O(what changed + entities); with a radius below 0 the system is built and evaluated once more.
 fn solved(
     sketch: &Sketch,
-    before: &Sketch,
+    before: Before<'_>,
     system: System,
     solution: GaussNewtonResult,
     pulled: &[SketchPointId],
 ) -> Result<Solved, SketchError> {
     let out = written(sketch, before, &system, &solution.x);
-    if let Some(conic) = out.lost_conic(before) {
+    if let Some(conic) = out.lost_conic(before.solved) {
         return Err(SketchError::Degenerate(out.entity(conic).name.clone()));
     }
     let below = system.radius_columns().find(|&(_, c)| {
@@ -517,7 +534,7 @@ fn solved(
             is_followed: false,
         });
     };
-    let system = System::with_pulled(&out, &out, pulled);
+    let system = System::after(&out, (&out).into(), pulled);
     let (residuals, jacobian) = system.evaluate(&system.start());
     match is_met(residuals.max_abs()) {
         true => Ok(Solved {
@@ -542,7 +559,7 @@ fn is_met(largest: f64) -> bool {
 /// `sketch` with the solved positions and the sizes of the solved radii of `x`, and the points of instances that have
 /// no unknown where these put them, by the signs of `before` as the system has them; only what changed is written, so
 /// that unchanged leaves stay shared with the previous version.
-fn written(sketch: &Sketch, before: &Sketch, system: &System, x: &Vector) -> Sketch {
+fn written(sketch: &Sketch, before: Before<'_>, system: &System, x: &Vector) -> Sketch {
     let mut out = sketch.clone();
     for (id, c) in system.point_columns() {
         let z = match system.dimension() {
@@ -571,7 +588,7 @@ fn written(sketch: &Sketch, before: &Sketch, system: &System, x: &Vector) -> Ske
             out.set_radius(id, radius);
         }
     }
-    out.place_images(system.followers(), &sketch.signs_since(before));
+    out.place_images(system.followers(), &sketch.signs_since(before.solved));
     out
 }
 
@@ -646,11 +663,11 @@ impl Sketch {
         pulled
     }
 
-    /// Solves every constraint from the stored state as the start and returns the sketch with the solved coordinates
-    /// and radii. The analysis stays that of the last structural change. The sketch feature solves at every
-    /// regeneration through [`Sketch::with_derived`], which is this solve for a sketch without derivations: because the
-    /// stored state is the start and the solver is deterministic, a sketch solved while it was edited comes out the
-    /// same.
+    /// Solves every constraint from the stored state as the start, the steps of its patterns laid out by their
+    /// dimensions ([`Sketch::lay_out_steps`]), and returns the sketch with the solved coordinates and radii. The
+    /// analysis stays that of the last structural change. The sketch feature solves at every regeneration through
+    /// [`Sketch::with_derived`], which is this solve for a sketch without derivations: because the stored state is the
+    /// start and the solver is deterministic, a sketch solved while it was edited comes out the same.
     ///
     /// # Errors
     /// [`SketchError::Overconstrained`] if constraints contradict each other, [`SketchError::Degenerate`] with a circle
@@ -660,7 +677,9 @@ impl Sketch {
     /// # Cost
     /// See the solver: per step O(m²·n + m³) for m equations and n unknowns.
     pub fn solve(&self) -> Result<Sketch, SketchError> {
-        solve(self, self, &[], Diagnosis::Conflicts).map(|s| s.sketch)
+        let mut laid_out = self.clone();
+        laid_out.lay_out_steps(self);
+        solve(&laid_out, self.into(), &[], Diagnosis::Conflicts).map(|s| s.sketch)
     }
 
     /// Pulls the point towards `target` (its z discarded) and solves, without analysis: the point is anchored at the
@@ -819,12 +838,13 @@ mod tests {
         };
         constrain(&mut s, Constraint::Geometric(on));
         let at = |radius: f64| {
-            let system = System::new(&s, &s);
+            let system = System::new(&s);
             let mut x = system.start();
             x[system.radius_column(ring).expect("a circle has a radius")] = radius;
             let (residuals, jacobian) = system.evaluate(&x);
             let residual = residuals.max_abs();
-            solved(&s, &s, system, GaussNewtonResult { x, jacobian, residual }, &[])
+            let result = GaussNewtonResult { x, jacobian, residual };
+            solved(&s, (&s).into(), system, result, &[])
         };
         assert_eq!(
             at(-7.0).err(),

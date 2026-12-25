@@ -162,7 +162,11 @@ fn a_conic_whose_other_end_is_held_still_runs_on_from_an_edge() {
         for degrees in [-60.0, -20.0, 20.0, 45.0, 100.0, 150.0, 200.0] {
             let motion = Transform::from_rotation(Vec3::Z, f64::to_radians(degrees));
             let moved = d.moved(edge, &motion, &format!("{edge:?}, {degrees}°"));
-            let flipped = moved.hinges(&d.s, Among::All).iter().filter(|h| h.has_flipped).count();
+            let flipped = moved
+                .hinges((&d.s).into(), Among::All)
+                .iter()
+                .filter(|h| h.has_flipped)
+                .count();
             assert_eq!(flipped, 0, "{edge:?}, {degrees}°");
             assert!(position(&moved, &end).dist(Vec3::new(30.0, 26.0, 0.0)) < ALIKE);
             let rho = fullness(&moved, entity_id(&moved, &conic));
@@ -213,7 +217,11 @@ fn a_corner_cut_beside_a_conic_stays_cut_where_the_edge_turns() {
             d.edit(cut(named(&corner), named(&line)));
             for (k, motion) in every_motion().iter().enumerate() {
                 let moved = d.moved(edge, motion, &format!("{edge:?}, motion {k}"));
-                let flipped = moved.hinges(&d.s, Among::All).iter().filter(|h| h.has_flipped).count();
+                let flipped = moved
+                    .hinges((&d.s).into(), Among::All)
+                    .iter()
+                    .filter(|h| h.has_flipped)
+                    .count();
                 let overturned = moved.overturned_corners(&d.s).len();
                 assert_eq!((flipped, overturned), (0, 0), "{edge:?}, motion {k}");
                 let rho = fullness(&moved, entity_id(&moved, &conic));

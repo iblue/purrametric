@@ -39,7 +39,7 @@ impl Sketch {
     /// # Cost
     /// A solve and that of [`Sketch::losses`]; where something is lost, that of [`Sketch::dragged_along`] more.
     pub(crate) fn dragged(&self, pulls: &[DragPull]) -> Result<Sketch, SketchError> {
-        let direct = solve(self, self, pulls, Diagnosis::Worst).map(|solved| solved.sketch);
+        let direct = solve(self, self.into(), pulls, Diagnosis::Worst).map(|solved| solved.sketch);
         let lost = direct.as_ref().ok().map(|direct| direct.losses(self));
         if lost == Some(0) {
             return direct;
@@ -66,7 +66,7 @@ impl Sketch {
         while done < FINEST_PARTS {
             part = part.min(FINEST_PARTS - done);
             let share = f64::from(done + part) / f64::from(FINEST_PARTS);
-            let next = solve(&now, &now, &self.part_way(pulls, share), Diagnosis::Worst);
+            let next = solve(&now, (&now).into(), &self.part_way(pulls, share), Diagnosis::Worst);
             let loses = next.as_ref().map_or(true, |next| next.sketch.losses(&now) > 0);
             if loses && part > 1 {
                 part /= 2;
@@ -115,7 +115,7 @@ impl Sketch {
     /// # Cost
     /// The sum of those three.
     fn losses(&self, before: &Sketch) -> usize {
-        let flips = self.hinges(before, Among::Moved);
+        let flips = self.hinges(before.into(), Among::Moved);
         flips.iter().filter(|hinge| hinge.has_flipped).count()
             + self.overturned_corners(before).len()
             + vanished(before, self).len()
@@ -190,7 +190,7 @@ mod tests {
                         .expect("it is free");
                     let case = format!("radius {radius}, {pulled:?} by {way} mm, direction {k}");
                     assert!(dragged.overturned_corners(&s).is_empty(), "{case}: the corner");
-                    let hinges = dragged.hinges(&s, Among::Moved);
+                    let hinges = dragged.hinges((&s).into(), Among::Moved);
                     assert!(hinges.iter().all(|hinge| !hinge.has_flipped), "{case}: a tangency");
                 }
             }

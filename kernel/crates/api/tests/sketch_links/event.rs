@@ -26,10 +26,15 @@ fn behind_the_block(m: &mut Model, build: impl FnOnce(&mut Bench)) -> Result<(),
 
 /// Cuts a rectangle through everything above the Top plane.
 fn cut(bench: &mut Bench, corner: Vec2, size: Vec2) {
+    cut_up_to(bench, corner, size, EndCondition::ThroughAll);
+}
+
+/// Cuts a rectangle from the Top plane up to an end.
+fn cut_up_to(bench: &mut Bench, corner: Vec2, size: Vec2, end: EndCondition) {
     let sketch = bench.sketch_on(TOP);
     bench.edited(&sketch, &rectangle(corner, size));
     let body = bench.body();
-    bench.extrude(&sketch, EndCondition::ThroughAll, ToolOperation::Remove(vec![body]));
+    bench.extrude(&sketch, end, ToolOperation::Remove(vec![body]));
     bench.update().expect("cuts");
 }
 
@@ -80,6 +85,13 @@ pub const EVENTS: &[Event] = &[
     Event {
         name: "a slot splits the edges on the right",
         run: |m| behind_the_block(m, |b| cut(b, at(35.0, 5.0), at(10.0, 6.0))),
+    },
+    Event {
+        name: "a notch splits the edge below on the right",
+        run: |m| {
+            let up = EndCondition::Blind(3.0);
+            behind_the_block(m, |b| cut_up_to(b, at(35.0, 9.0), at(10.0, 4.0), up))
+        },
     },
     Event {
         name: "two slots split the edges at the back in three",

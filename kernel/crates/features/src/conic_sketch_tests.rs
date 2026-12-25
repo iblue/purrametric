@@ -5,7 +5,7 @@
 use pm_geometry::CurveEval;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, atan2};
-use pm_sketch::{DerivationKind, Derived, EntityGeometry, LineEntity, Shape, Sketch, SketchEdit};
+use pm_sketch::{DerivationKind, Derived, EntityGeometry, LineEntity, OffsetSides, Shape, Sketch, SketchEdit};
 
 use crate::loft_tests::{above_top, loft_as, parallel_to, reference, sheet_areas, sketch_on};
 use crate::planar_tests::planar;
@@ -397,7 +397,7 @@ fn a_conic_and_what_was_made_of_it_are_taken_into_another_sketch() {
             );
             // Offset by 0.4 every place lies as far from it.
             let above = above_top(&mut part, 8.0);
-            let kind = DerivationKind::Offset { distance: 0.4 };
+            let kind = DerivationKind::offset(0.4, OffsetSides::AwayFromAreas).expect("a distance");
             let offset = derived(&mut part, above, kind, vec![source]);
             for p in places_of_curves(&offset) {
                 let off = conic.distance(p);

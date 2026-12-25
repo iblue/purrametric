@@ -11,7 +11,8 @@
 //!    which are one point: a cut at either end is one at both.
 //! 2. **Places.** Each part between two cuts lies on one patch on one turn, or on none: the place of its middle
 //!    ([`Flattening::place_of`]). A part that lies on the image of a lane lies on that lane's edge, so on its patch (on
-//!    a join, on the side of the patch with the smaller index).
+//!    a join, on the side of the patch with the smaller index). One that runs along the cut of turns about a point has
+//!    a place on either side of it, and lies on the one the turn of its middle ([`Turns::turn_of`]) tells.
 //! 3. **Preimages.** The curve of the part moved back onto the main turn is carried into the parameter plane of its
 //!    patch: exactly where the inverse of the patch's map keeps its kind ([`Development::preimage`]), otherwise fitted
 //!    within [`pm_numerics::FIT_ACCURACY`] on the surface ([`pm_geometry::Surface::fit_pcurve`]). On a patch that
@@ -23,8 +24,10 @@
 //!    on another turn than it starts on, at another place of the Faces.
 //! 4. **Ends.** A part that ends where it crosses an edge names the lane of its patch and the parameter of the lane
 //!    there: the crossing is decided once, as a point on the edge, and both parts that meet there end at it, the first
-//!    and the last part of a whole period of a closed curve at the ends of its range included. A part that lies on the
-//!    image of a lane names it: it lies on that lane's edge.
+//!    and the last part of a whole period of a closed curve at the ends of its range included. On the cut of turns
+//!    about a point the edges on both sides are crossed at one point of the flat, at two places of the surface: a part
+//!    that ends there names the crossing at the place where its curve in the parameter plane ends. A part that lies on
+//!    the image of a lane names it: it lies on that lane's edge.
 
 use std::cmp::Ordering;
 use std::f64::consts::PI;
@@ -32,7 +35,7 @@ use std::f64::consts::PI;
 use pm_geometry::{Development, Frame, PCurve, PCurveEval, Plane, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, clamp_exact, compare_exact, compare_with_tolerance,
-    part_bounds, same_parameter,
+    first_of_least, part_bounds, same_parameter,
 };
 
 use super::boundary::moved;
@@ -408,7 +411,8 @@ impl Flattening {
                 (fit, 1.0, 0.0, false)
             }
         };
-        let end = |cut: &Cut| self.crossing_on(patch, &cut.lanes);
+        let end = |cut: &Cut| self.crossing_on(patch, &cut.lanes, pcurve.eval(scale * cut.s + shift));
+        let ends = [end(a), end(b)];
         Ok(Some(FlatPiece {
             range: (a.s, b.s),
             patch,
@@ -417,7 +421,7 @@ impl Flattening {
             scale,
             shift,
             exact: is_exact,
-            ends: [end(a), end(b)],
+            ends,
             lies_on,
         }))
     }
@@ -484,15 +488,30 @@ impl Flattening {
         self.joins[j].sides.into_iter().find(|side| side.0 == f)
     }
 
-    /// The crossing of an edge among `lanes` on patch `f`: the one whose lane belongs to `f`, or, for a lane of a join
-    /// whose other side belongs to `f`, that other side at the same parameter of the edge.
-    fn crossing_on(&self, f: usize, lanes: &[FlatCrossing]) -> Option<FlatCrossing> {
-        lanes.iter().find(|c| c.lane.0 == f).copied().or_else(|| {
-            lanes.iter().find_map(|c| {
-                let lane = self.lane_on_side(c.lane, f)?;
-                Some(FlatCrossing { lane, t: c.t })
-            })
-        })
+    /// The crossing of an edge among `lanes`, met at one point of the flat, on patch `f` at the parameters `uv`: the
+    /// one whose lane belongs to `f`, or, for a lane of a join whose other side belongs to `f`, that other side at the
+    /// same parameter of the edge. Of several the nearest to the point of the surface at `uv`, those within
+    /// [`CUT_TOLERANCE`] of the nearest being at one place, of which the first is taken, a lane of `f` before the other
+    /// side of one.
+    ///
+    /// # Cost
+    /// O(lanes), and where several lie on `f` a point of the surface for each.
+    fn crossing_on(&self, f: usize, lanes: &[FlatCrossing], uv: Vec2) -> Option<FlatCrossing> {
+        let own = lanes.iter().filter(|c| c.lane.0 == f).copied();
+        let beyond = lanes.iter().filter(|c| c.lane.0 != f).filter_map(|c| {
+            let lane = self.lane_on_side(c.lane, f)?;
+            Some(FlatCrossing { lane, t: c.t })
+        });
+        let on_patch: Vec<FlatCrossing> = own.chain(beyond).collect();
+        if on_patch.len() <= 1 {
+            return on_patch.first().copied();
+        }
+        let patch = &self.patches[f];
+        let place = |uv: Vec2| patch.surface.eval(uv.x, uv.y);
+        let end = place(uv);
+        let off = |c: &FlatCrossing| place(patch.loops[c.lane.1][c.lane.2].pcurve.eval(c.t)).dist(end);
+        let distances: Vec<f64> = on_patch.iter().map(off).collect();
+        Some(on_patch[first_of_least(&distances, CUT_TOLERANCE)])
     }
 }
 
@@ -553,7 +572,7 @@ fn whole_period(curve: &PCurve, (t0, t1): (f64, f64)) -> bool {
 /// # Cost
 /// The box of the curve; where it holds the point, O(spans) evaluations and a Newton from each sample nearer than both
 /// beside it.
-fn passes(curve: &PCurve, range: (f64, f64), point: Vec2, tol: f64) -> Vec<f64> {
+pub(super) fn passes(curve: &PCurve, range: (f64, f64), point: Vec2, tol: f64) -> Vec<f64> {
     let (t0, t1) = range;
     if !curve.bounding_box(t0, t1).expanded(tol).contains(point) {
         return Vec::new();

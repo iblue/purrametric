@@ -24,7 +24,11 @@
 //! place of the numbers of a session ([`crate::form`]). `content` is what the UI edits by other requests and the
 //! parameters do not hold: the sketch of a sketch feature or of a copy, the cage of a Subd feature. The variants and
 //! fields of the types of this module and of the wire are stored by their names, so a name that changes needs a new
-//! version. A file of version 1 is brought to the current version before it is read ([`version_1`]).
+//! version. A field or a variant that is added needs none: a file from before lacks the field, which then stands for
+//! what held before it, and a kernel from before refuses a file that has one it does not know. E.g. an offset without
+//! `awayFromAreas` moves its open chains to the left of their order, and a Surface Sketch with `turnMotion` in place of
+//! `turns` counts its turns the shorter way round. A file of version 1 is brought to the current version before it is
+//! read ([`version_1`]).
 //!
 //! The file of an assembly document, which embeds part files, is read and written by the submodule [`assembly`].
 //!
@@ -35,26 +39,26 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use pm_arena::PersistentMap;
 use pm_expression::{Expression, Variable, VariableTable};
 use pm_features::{
     Appearance, BasePlane, BugFile, BugSink, BuildDirection, Feature, ImportFeature, Look, LookAxis, Part,
     SketchFeature, SketchPlacement, SketchResult, SubdFeature, SubdMatch, TransformPlacement,
 };
 use pm_font::FontSource;
+use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve, Plane};
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
     RegionSide, SplitGroup, Token,
 };
-use pm_numerics::{ANGULAR_RESOLUTION, Box3, Motion2, Vec2, Vec3, compare_exact};
+use pm_numerics::{ANGULAR_RESOLUTION, Box3, Motion2, Vec2, Vec3, compare_exact, total_order_key};
 use pm_protocol::feature::{FeatureParameter, FeatureSpec, SketchResult as WireSketchResult, SurfaceOrigin};
 use pm_protocol::sketch::ConstraintSpec;
 use pm_sketch::{
     ArcEntity, CircleEntity, ConicEntity, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces,
     ContentPoint, ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry,
-    FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity, LineEntity, PointEntity, PointPlace, Sketch,
-    SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy,
+    FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity, KeptTurns, LineEntity, OffsetSides, PointEntity,
+    PointPlace, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy,
 };
 use pm_subd::{
     Cage, CageContent, EdgeContent, FaceContent, MatchContinuity, Sharpness, Symmetry, SymmetryKind, VertexContent,
@@ -287,7 +291,7 @@ struct CounterFile {
 }
 
 /// A node of a name.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -321,7 +325,7 @@ enum NodeFile {
 }
 
 /// A link.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LinkFile {
     kind: LinkKindFile,
@@ -331,14 +335,14 @@ struct LinkFile {
 }
 
 /// The kind of a link.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 enum LinkKindFile {
     Piece,
     Twin,
 }
 
 /// A key of a link.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct KeyFile {
     evidence: EvidenceFile,
@@ -347,7 +351,7 @@ struct KeyFile {
 }
 
 /// The evidence of a key.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -361,7 +365,7 @@ enum EvidenceFile {
 }
 
 /// A bound of a region.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BoundFile {
     entity: NameIndex,
@@ -369,7 +373,7 @@ struct BoundFile {
 }
 
 /// The side of a bound.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 enum SideFile {
     Left,
     Right,
@@ -382,6 +386,36 @@ struct GroupFile {
     keys: Vec<KeyFile>,
     boxes: Vec<Option<[[f64; 3]; 2]>>,
 }
+
+impl GroupFile {
+    /// The numbers of the boxes, each as its key in the total order, so that boxes are equal only number by number.
+    fn numbers(&self) -> impl Iterator<Item = Option<[[i64; 3]; 2]>> + '_ {
+        let keys = |corners: [[f64; 3]; 2]| corners.map(|corner| corner.map(total_order_key));
+        self.boxes.iter().map(move |corners| corners.map(keys))
+    }
+}
+
+impl Ord for GroupFile {
+    /// By the keys, then by the numbers of the boxes.
+    fn cmp(&self, other: &GroupFile) -> Ordering {
+        let by_keys = self.keys.cmp(&other.keys);
+        by_keys.then_with(|| self.numbers().cmp(other.numbers()))
+    }
+}
+
+impl PartialOrd for GroupFile {
+    fn partial_cmp(&self, other: &GroupFile) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for GroupFile {
+    fn eq(&self, other: &GroupFile) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for GroupFile {}
 
 /// What a sketch read from a file belongs to: a sketch in a plane, in space or on Faces, which decides its space and
 /// whether it has a boundary; or the copy of a Transform Sketch, planar or spatial as its source, with the boundary of
@@ -604,6 +638,17 @@ struct PlaneMotionFile {
     shift: [f64; 2],
 }
 
+/// How the flat of a Surface Sketch goes around ([`Turns`]).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum TurnsFile {
+    /// By a translation, whose angle is 0 up to the rounding of its construction.
+    Beside(PlaneMotionFile),
+    /// By a rotation, whose angle is unrolled: the way around turns the flat by it, by more than half a revolution
+    /// where the turn is that wide.
+    About(PlaneMotionFile),
+}
+
 /// The ranges of carried parameters as the file writes them.
 fn ranges_file(parameters: &CarriedParameters) -> [Option<[f64; 2]>; 2] {
     parameters.ranges.map(|r| r.map(|r| [r.lo(), r.hi()]))
@@ -660,8 +705,11 @@ struct SketchFile {
     /// The derivations; missing in files written before sketches had them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     derivations: Vec<DerivationFile>,
-    /// R of a Surface Sketch, the motion by which its flat goes around; missing in every other sketch and where the
-    /// flat does not go around.
+    /// How the flat of a Surface Sketch goes around; missing in every other sketch and where the flat does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    turns: Option<TurnsFile>,
+    /// What files written before `turns` have in its place, and a sketch read from one until it is edited: the motion
+    /// by which the flat goes around, its angle the shorter way round ([`KeptTurns::Shorter`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     turn_motion: Option<PlaneMotionFile>,
     points: Vec<PointFile>,
@@ -706,8 +754,9 @@ struct PointFile {
     /// Added without a new version of the format: an older kernel refuses a file with it as an unknown field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     shared_with: Vec<NameIndex>,
-    /// The place of a point of a Surface Sketch on its Faces; missing in every other sketch, for a point of a
-    /// derivation, a copy or a point of an instance and where the Faces had no place for it.
+    /// The place of a point of a Surface Sketch on its Faces; missing in every other sketch, for a copy or a point of
+    /// an instance, where the Faces had no place for it, and for a point of a derivation in files written before those
+    /// kept theirs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     place: Option<PointPlaceFile>,
     /// The point this one is the copy of on another turn of a Surface Sketch; missing for every other point.
@@ -752,6 +801,10 @@ enum DerivationKindFile {
     Convert,
     Offset {
         distance: f64,
+        /// Whether an open chain moves away from the faces and regions taken ([`OffsetSides::AwayFromAreas`]). Missing
+        /// for an offset that moves it to the left of its order, as every offset of a file from before this field does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        away_from_areas: bool,
     },
     Intersection,
     Silhouette,
@@ -1283,11 +1336,12 @@ fn part_file(
             })
             .collect(),
     };
+    let (names, groups) = table.finish();
     PartFile {
         format: PART_FORMAT.to_string(),
         version: FILE_VERSION,
-        names: table.nodes,
-        groups: table.groups,
+        names,
+        groups,
         counters: counter_files(counters),
         features,
         rollback,
@@ -1315,28 +1369,47 @@ fn counter_files(counters: &NameCounters) -> Vec<CounterFile> {
         .collect()
 }
 
-/// The table of names of a file being written.
+/// The table of names of a file being written: every node and every split group once, as it is written. Names that are
+/// equal but hold other evidence of a group ([`Name`]'s `==` leaves it out) are nodes of their own, so that every name
+/// comes back from the file with the evidence it had, and is found in the model as it was.
 ///
-/// Invariant: `index` holds the index of every node in `nodes`, `groups_at` the index of every group in `groups` by
-/// the address of its shared value (the same group is shared by all links of its members).
+/// Invariant: `nodes` and `groups` hold what is written with its index, counted from 0 in the order of writing;
+/// `nodes_at` holds the index of every node of a name that was written, by its address, with the name, which keeps the
+/// address and those of its groups their own; `groups_at` that of every group by the address of its shared value.
 #[derive(Default)]
 struct NameWriter {
-    nodes: Vec<NodeFile>,
-    index: PersistentMap<Name, NameIndex>,
-    groups: Vec<GroupFile>,
+    nodes: BTreeMap<NodeFile, NameIndex>,
+    nodes_at: BTreeMap<usize, (Name, NameIndex)>,
+    groups: BTreeMap<GroupFile, u32>,
     groups_at: BTreeMap<usize, u32>,
+}
+
+/// The index of `written` in a table that holds every entry once, a new one after all others.
+///
+/// # Cost
+/// O(log entries) comparisons.
+fn index_in<T: Ord>(table: &mut BTreeMap<T, u32>, written: T) -> u32 {
+    let next = u32::try_from(table.len()).expect("a file has fewer than u32::MAX names and groups");
+    *table.entry(written).or_insert(next)
+}
+
+/// The entries of a table in the order of their indices.
+fn in_order<T>(table: BTreeMap<T, u32>) -> Vec<T> {
+    let mut entries: Vec<(T, u32)> = table.into_iter().collect();
+    entries.sort_by_key(|(_, i)| *i);
+    entries.into_iter().map(|(entry, _)| entry).collect()
 }
 
 impl NameWriter {
     /// The table of names and the split groups written, for the file.
     fn finish(self) -> (Vec<NodeFile>, Vec<GroupFile>) {
-        (self.nodes, self.groups)
+        (in_order(self.nodes), in_order(self.groups))
     }
 
     /// The index of a name, writing its node after those of its embedded names if it has none yet.
     fn name(&mut self, name: &Name) -> NameIndex {
-        if let Some(&i) = self.index.get(name) {
-            return i;
+        if let Some((_, i)) = self.nodes_at.get(&name.address()) {
+            return *i;
         }
         let node = match name.body() {
             NameBody::Numbered { owner, kind, number } => NodeFile::Numbered {
@@ -1371,9 +1444,8 @@ impl NameWriter {
                 },
             },
         };
-        let i = u32::try_from(self.nodes.len()).expect("a file has fewer than u32::MAX names");
-        self.nodes.push(node);
-        self.index.set(name.clone(), i);
+        let i = index_in(&mut self.nodes, node);
+        self.nodes_at.insert(name.address(), (name.clone(), i));
         i
     }
 
@@ -1424,8 +1496,7 @@ impl NameWriter {
                 .map(|b| (!b.is_empty()).then(|| [b.min.into(), b.max.into()]))
                 .collect(),
         };
-        let i = u32::try_from(self.groups.len()).expect("a file has fewer than u32::MAX groups");
-        self.groups.push(file);
+        let i = index_in(&mut self.groups, file);
         self.groups_at.insert(address, i);
         i
     }
@@ -1679,6 +1750,45 @@ fn kind_file(kind: EntityKind) -> KindFile {
     }
 }
 
+/// A motion of the plane with its angle, unrolled or not.
+fn motion_file(motion: Motion2, angle: f64) -> PlaneMotionFile {
+    PlaneMotionFile {
+        angle,
+        shift: motion.shift().into(),
+    }
+}
+
+/// How the flat of a Surface Sketch goes around as the file writes it; none where it does not, and where only the
+/// motion is known, which the file keeps as it is.
+fn turns_file(turns: &KeptTurns) -> Option<TurnsFile> {
+    match *turns {
+        KeptTurns::Known(Turns::Beside(motion)) => Some(TurnsFile::Beside(motion_file(motion, motion.angle()))),
+        KeptTurns::Known(Turns::About { motion, angle, .. }) => Some(TurnsFile::About(motion_file(motion, angle))),
+        KeptTurns::Known(Turns::None) | KeptTurns::Shorter(_) => None,
+    }
+}
+
+/// How the flat of the sketch named `name` goes around, as its file says.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a motion that is none, and for a rotation that does not rotate.
+fn kept_turns(file: &SketchFile, name: &Name) -> Result<KeptTurns, Refusal> {
+    let no_motion = || Refusal::BadRequest(format!("the sketch of {} goes around by no motion", name.to_text()));
+    let motion = |&PlaneMotionFile { angle, shift }: &PlaneMotionFile| {
+        let shift = Vec2::from(shift);
+        let is_motion = angle.is_finite() && shift.is_finite();
+        is_motion.then(|| Motion2::new(angle, shift)).ok_or_else(no_motion)
+    };
+    let turns = match (&file.turns, &file.turn_motion) {
+        (None, None) => Turns::None,
+        (Some(TurnsFile::Beside(by)), None) => Turns::Beside(motion(by)?),
+        (Some(TurnsFile::About(by)), None) => Turns::about(motion(by)?, by.angle).ok_or_else(no_motion)?,
+        (None, Some(by)) => return Ok(KeptTurns::Shorter(motion(by)?)),
+        (Some(_), Some(_)) => return Err(no_motion()),
+    };
+    Ok(KeptTurns::Known(turns))
+}
+
 /// The file form of the content of a sketch.
 fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
     let content = sketch.content();
@@ -1689,10 +1799,11 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
         },
         counters: counter_files(&content.counters),
         next_piece: content.next_piece,
-        turn_motion: content.faces.and_then(|f| f.turn_motion).map(|r| PlaneMotionFile {
-            angle: r.angle(),
-            shift: r.shift().into(),
-        }),
+        turns: content.faces.and_then(|f| turns_file(&f.turns)),
+        turn_motion: match content.faces.map(|f| f.turns) {
+            Some(KeptTurns::Shorter(r)) => Some(motion_file(r, r.angle())),
+            Some(KeptTurns::Known(_)) | None => None,
+        },
         derivations: content
             .derivations
             .iter()
@@ -1700,7 +1811,10 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                 name: table.name(&d.name),
                 kind: match d.kind {
                     DerivationKind::Convert => DerivationKindFile::Convert,
-                    DerivationKind::Offset { distance } => DerivationKindFile::Offset { distance },
+                    DerivationKind::Offset { distance, sides } => DerivationKindFile::Offset {
+                        distance,
+                        away_from_areas: sides == OffsetSides::AwayFromAreas,
+                    },
                     DerivationKind::Intersection => DerivationKindFile::Intersection,
                     DerivationKind::Silhouette => DerivationKindFile::Silhouette,
                     DerivationKind::Plane => DerivationKindFile::Plane,
@@ -2448,9 +2562,9 @@ impl<'f> NameReader<'f> {
                 let name = self.at(p.name)?;
                 let place = match &p.place {
                     None => None,
-                    Some(_) if !on_faces || p.derivation.is_some() || p.copy.is_some() || p.instance.is_some() => {
+                    Some(_) if !on_faces || p.copy.is_some() || p.instance.is_some() => {
                         return Err(Refusal::BadRequest(format!(
-                            "{} has a place on Faces, but is no point of the user in a Surface Sketch",
+                            "{} has a place on Faces, but lies in no Surface Sketch or follows another point",
                             name.to_text()
                         )));
                     }
@@ -2674,8 +2788,17 @@ impl<'f> NameReader<'f> {
                 }
                 let kind = match d.kind {
                     DerivationKindFile::Convert => DerivationKind::Convert,
-                    DerivationKindFile::Offset { distance } => DerivationKind::offset(distance)
-                        .ok_or_else(|| Refusal::BadRequest(format!("an offset by {distance}")))?,
+                    DerivationKindFile::Offset {
+                        distance,
+                        away_from_areas,
+                    } => {
+                        let sides = match away_from_areas {
+                            true => OffsetSides::AwayFromAreas,
+                            false => OffsetSides::LeftOfOrder,
+                        };
+                        DerivationKind::offset(distance, sides)
+                            .ok_or_else(|| Refusal::BadRequest(format!("an offset by {distance}")))?
+                    }
                     DerivationKindFile::Intersection => DerivationKind::Intersection,
                     DerivationKindFile::Silhouette => DerivationKind::Silhouette,
                     DerivationKindFile::Plane => DerivationKind::Plane,
@@ -2698,28 +2821,16 @@ impl<'f> NameReader<'f> {
         let mut counters = counters(&file.counters)?;
         let mut entities: Vec<ContentEntity> = entities;
         spline_handles(&name, &derivatives, &mut points, &mut entities, &mut counters)?;
-        let turn_motion = match &file.turn_motion {
-            None => None,
-            Some(_) if !on_faces => {
-                return Err(Refusal::BadRequest(format!(
-                    "the sketch of {} goes around Faces, but lies on none",
-                    name.to_text()
-                )));
-            }
-            Some(PlaneMotionFile { angle, shift }) => {
-                let shift = Vec2::from(*shift);
-                if !angle.is_finite() || !shift.is_finite() {
-                    return Err(Refusal::BadRequest(format!(
-                        "the sketch of {} goes around by no motion",
-                        name.to_text()
-                    )));
-                }
-                Some(Motion2::new(*angle, shift))
-            }
-        };
+        let turns = kept_turns(file, &name)?;
+        if !on_faces && turns != KeptTurns::Known(Turns::None) {
+            return Err(Refusal::BadRequest(format!(
+                "the sketch of {} goes around Faces, but lies on none",
+                name.to_text()
+            )));
+        }
         let content = SketchContent {
             space,
-            faces: on_faces.then_some(ContentFaces { turn_motion }),
+            faces: on_faces.then_some(ContentFaces { turns }),
             counters,
             next_piece: file.next_piece.max(FIRST_NUMBER),
             derivations,
@@ -2778,6 +2889,56 @@ impl ReadObjects for &NameReader<'_> {
 mod tests {
     use super::*;
     use pm_geometry::CurveEval;
+
+    /// The name of the first of two edges a feature left with one name, told from the other by where it lay, with both
+    /// boxes `by` along x.
+    fn first_of_two(by: f64) -> Name {
+        let numbered = |kind, number| Name::numbered(None, kind, number);
+        let face = |role| Name::created(numbered(Token::Extrude, 1), role, vec![numbered(Token::Sketch, 1)]);
+        let member = |at: f64| {
+            let corner = Vec3::new(by + at, 0.0, 0.0);
+            Box3::new(corner, corner + Vec3::new(1.0, 1.0, 1.0))
+        };
+        let alike = vec![Evidence::Around(Vec::new()); 2];
+        let group = Arc::new(SplitGroup::ranked(alike, vec![member(0.0), member(5.0)]));
+        let link = Link::new(
+            LinkKind::Twin,
+            numbered(Token::Extrude, 2),
+            group.keys()[0].clone(),
+            Some(group),
+        );
+        Name::linked(Name::edge(vec![face(Token::Start), face(Token::End)]), link)
+    }
+
+    #[test]
+    fn a_name_comes_back_with_its_own_evidence_beside_an_equal_name_with_other_evidence() {
+        let (was, is) = (first_of_two(0.0), first_of_two(30.0));
+        assert_eq!(was, is, "the evidence is not part of the name");
+        let mut table = NameWriter::default();
+        let of_was = table.name(&was);
+        let written = table.nodes.len();
+        let of_is = table.name(&is);
+        assert_eq!(
+            table.nodes.len(),
+            written + 1,
+            "only the node with the link is another one"
+        );
+        // Made anew, a name with the same evidence is the same in the file.
+        assert_eq!(table.name(&first_of_two(30.0)), of_is);
+        let (nodes, groups) = table.finish();
+        assert_eq!((nodes.len(), groups.len()), (written + 1, 2));
+        let fonts = pm_font::NoFonts;
+        let reader = NameReader::read(&nodes, &groups, &fonts).expect("a valid table");
+        for (name, index) in [(&was, of_was), (&is, of_is)] {
+            let back = reader.at(index).expect("a name of the table");
+            assert_eq!(back, *name);
+            let boxes = |name: &Name| match name.body() {
+                NameBody::Linked { link, .. } => link.group().expect("a group").boxes().to_vec(),
+                _ => panic!("a name with a link"),
+            };
+            assert_eq!(boxes(&back), boxes(name));
+        }
+    }
 
     #[test]
     fn the_ends_of_a_spline_are_written_as_their_handles_and_read_also_as_derivatives() {

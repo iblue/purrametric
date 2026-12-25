@@ -417,7 +417,7 @@ fn laid_on_faces_the_content_gets_a_boundary_its_faces_yield() {
     let mantle = Mantle::of(2.0);
     let on_faces = content
         .renamed(&sketch_name(), &copy_name())
-        .on_faces(&copy_name(), mantle.turns().motion());
+        .on_faces(&copy_name(), mantle.turns());
     let boundary = on_faces.derivations.last().expect("the boundary");
     assert_eq!(boundary.kind, DerivationKind::Boundary);
     assert_eq!(boundary.name, Name::numbered(Some(copy_name()), Token::Boundary, 1));

@@ -1004,6 +1004,30 @@ fn a_contour_carried_out_of_its_plane_must_not_meet_itself() {
 }
 
 #[test]
+fn a_line_that_crosses_the_curve_it_follows_right_beside_their_corner_meets_it() {
+    // A conic, and a line that leaves its start and crosses it again a little further on.
+    let corners = [(36.8, -9.8), (-20.1, 42.6), (14.0, -10.2)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    for weight in [0.2, 0.43, 1.0, 4.0] {
+        let conic = NurbsCurve::conic(corners[2], corners[1], corners[0], weight).expect("a triangle");
+        let conic = Curve::Nurbs(Arc::new(conic));
+        for beside in [0.003, 0.01, 0.018, 0.05, 0.2, 0.5] {
+            let through = conic.eval(1.0 - beside) - corners[0];
+            let end = corners[0] + through + through.normalized().expect("beside the corner") * 11.0;
+            let contour = open_chain(vec![piece(conic.clone(), 0.0, 1.0, 1), segment(corners[0], end, 2)]);
+            let mut world = World::new();
+            let profile = curves(&mut world, &[contour]);
+            let edges = edges_of(&profile);
+            let result = world.extrude_curves(&profile, Vec3::Z, name(Token::Body, 2), by_cell);
+            assert_eq!(
+                result,
+                Err(SweepError::CrossesItself(edges[0], edges[1])),
+                "{weight}, {beside}"
+            );
+        }
+    }
+}
+
+#[test]
 fn contours_that_cross_each_other_sweep_a_sheet_each() {
     let mut world = World::new();
     let across = [

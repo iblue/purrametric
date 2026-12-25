@@ -38,11 +38,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pm_geometric_algorithms::Turns;
 use pm_geometry::CurveEval;
 use pm_naming::{FIRST_NUMBER, Locator, NO_RANK, Name, NameBody, Reference, Relation, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 
-use crate::analysis::analyze;
+use crate::before::Before;
 use crate::derivation::{
     Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint, Wholes, ranked_name,
 };
@@ -51,7 +52,7 @@ use crate::error::SketchError;
 use crate::id::{DerivationId, EntityId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
 use crate::solve::{Diagnosis, solve};
-use crate::tracking::{Image, Place, Tracked, tracked};
+use crate::tracking::{Image, Place, Tracked, nearest, tracked};
 
 /// A source of a derivation of the sketch some object of it is named after alone, as [`Sketch::sources_in_use`] gives
 /// it.
@@ -99,6 +100,36 @@ impl Sketch {
     /// per object whose source changed its name and object it may go on in, the solve, and a QR decomposition if the
     /// structure changed.
     pub fn with_derived(&self, derived: &[Derived], locator: &impl Locator) -> Result<Sketch, SketchError> {
+        self.with_derived_after(self, derived, locator)
+    }
+
+    /// This sketch, which is `solved` laid on its Faces as they are now ([`Sketch::laid_on`]), with its derivations
+    /// brought up to date and solved, as [`Sketch::with_derived`]; but the sides are those of `solved`: on which side
+    /// of a line a point lay, in which sense an arc ran, whether a curve ran on from another one, which way the step of
+    /// a pattern went. Two points of different Faces may lie the other way round here before the solve, where a Face
+    /// between them became shorter.
+    ///
+    /// # Parameters
+    /// - `solved`: the sketch as it was solved last, from which this one was laid.
+    /// - `derived`, `locator`: as for [`Sketch::with_derived`].
+    ///
+    /// # Returns
+    /// The sketch, up to date and solved.
+    ///
+    /// # Preconditions
+    /// Those of [`Sketch::with_derived`]; this sketch has the objects of `solved`, with the same IDs.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::with_derived`].
+    ///
+    /// # Cost
+    /// That of [`Sketch::with_derived`].
+    pub fn with_derived_after(
+        &self,
+        solved: &Sketch,
+        derived: &[Derived],
+        locator: &impl Locator,
+    ) -> Result<Sketch, SketchError> {
         let ids: Vec<DerivationId> = self.live_derivations().map(|(id, _)| id).collect();
         assert_eq!(
             ids.len(),
@@ -108,19 +139,18 @@ impl Sketch {
         let mut work = self.clone();
         let yields: Vec<(DerivationId, &Derived)> = ids.into_iter().zip(derived).collect();
         let relate = |had: &Name, now: &Name| had.relate(now, locator).relation;
-        let (_, mut changed) = work.bring_up_to_date(&yields, &relate)?;
-        work.lay_out_steps(self);
+        let (_, update) = work.bring_up_to_date(&yields, &relate)?;
+        let mut changed = update.changed;
+        work.lay_out_steps(solved);
         if work.settle_patterns()? {
             work.release_relations();
             changed = true;
         }
         changed |= work.settle_copies()?;
-        let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
-        let mut sketch = solved.sketch;
-        if changed {
-            sketch.set_analysis(analyze(&sketch, &solved.system, &solved.jacobian));
-        }
-        Ok(sketch)
+        changed |= work.let_go_unused(&update.accompanying);
+        let before = Before { solved, laid: self };
+        let solved = solve(&work, before, &[], Diagnosis::Conflicts)?;
+        Ok(if changed { solved.analyzed() } else { solved.sketch })
     }
 
     /// The sources of the derivation `id` after which, each alone, the objects are named that something of the sketch
@@ -165,6 +195,115 @@ impl Sketch {
         found.sort();
         found.dedup();
         found
+    }
+
+    /// The sources of a yield that lie on another turn of the flat of this Surface Sketch than the main one, each with
+    /// its turn: the turn nearest to where the sketch has what it took from the source, counted in turns
+    /// ([`Turns::turn_nearest`]). A derivation lays an object on the main turn, the one its middle lies on, and an
+    /// object near an end of that turn would jump by a whole turn when the model moves its middle across. So whoever
+    /// derives for a sketch lays these sources on their turns.
+    ///
+    /// The turn follows from the sketch as it is stored and from the yield alone. What the sketch has of a source is
+    /// what the derivation yielded from it alone before, else its image, which is there for a first offset too, else
+    /// what is there from an object the source is now or is a piece of. A source several things are yielded from or
+    /// the sketch has several things of, one the sketch knows nothing of, and one whose copy there would lie beyond the
+    /// reach stay on the main turn. Where one object is several now, the sketch knows the one it goes on in alone: the
+    /// one called as it was, else the one whose copy lies nearest to it. That one alone has its name afterwards
+    /// ([`Sketch::refreshed`]), and the turns are the same from the sketch with the names of before and of after.
+    ///
+    /// # Parameters
+    /// - `derivation`: the derivation that yields; none for one the sketch has not yet.
+    /// - `derived`: what it yields with every source on the main turn.
+    /// - `turns`: the turns of the flat it is laid in.
+    /// - `locator`: the state the derivation yields from, to relate the names the sketch knows to those of today.
+    ///
+    /// # Returns
+    /// The sources that do not lie on the main turn, each once, with their turns; none where the flat does not go
+    /// around.
+    ///
+    /// # Cost
+    /// O(yielded objects · objects of the derivations), with a relation of names for a source the sketch does not know
+    /// by its name.
+    ///
+    /// # Preconditions
+    /// The derivation exists in this sketch.
+    pub fn turned_sources(
+        &self,
+        derivation: Option<DerivationId>,
+        derived: &Derived,
+        turns: &Turns,
+        locator: &impl Locator,
+    ) -> Vec<(Name, i32)> {
+        if turns.motion().is_none() {
+            return Vec::new();
+        }
+        let (was, _) = self.kept_turns().counted(turns);
+        let own = derivation.map_or(Vec::new(), |id| self.taken_alone(|d| d == id));
+        let images = self.taken_alone(|d| {
+            let of = self.derivation(d);
+            of.kind.shares() && !of.held
+        });
+        let relation = |had: &Name, now: &Name| had.relate(now, locator).relation;
+        let yielded = yielded_alone(derived);
+        let turn_of = |now: &Alone, had: &Alone| turns.turn_nearest(now.middle, was.coordinate(had.middle));
+        let is_what_it_goes_on_in = |now: &Alone, had: &Alone| {
+            let is_it =
+                |other: &&Alone| other.role == had.role && relation(&had.source, &other.source) == Relation::Same;
+            let several: Vec<&Alone> = yielded.iter().filter(is_it).collect();
+            let copy = |other: &&Alone| point_place(turns.power(turn_of(other, had)).apply(other.middle));
+            let copies: Vec<Place> = several.iter().map(copy).collect();
+            let is_called_so = |other: &Alone| other.role == had.role && other.source == had.source;
+            !yielded.iter().any(is_called_so)
+                && several[nearest(&point_place(had.middle), copies.iter())].source == now.source
+        };
+        let mut turned: Vec<(Name, i32)> = Vec::new();
+        for now in &yielded {
+            let is_it = |had: &Alone| had.role == now.role && had.source == now.source;
+            let is_it_or_its_whole = |had: &Alone| {
+                had.role == now.role
+                    && match relation(&had.source, &now.source) {
+                        Relation::Same => is_what_it_goes_on_in(now, had),
+                        Relation::Inside | Relation::Overlaps => true,
+                        Relation::Contains | Relation::Unclear | Relation::Disjoint => false,
+                    }
+            };
+            let had = only(&own, is_it)
+                .or_else(|| only(&images, is_it))
+                .or_else(|| only(&own, is_it_or_its_whole))
+                .or_else(|| only(&images, is_it_or_its_whole));
+            let Some(had) = had else { continue };
+            let turn = turn_of(now, had);
+            if turn != 0
+                && turns.copy_reaches(now.middle, turn)
+                && turned.iter().all(|(source, _)| *source != now.source)
+            {
+                turned.push((now.source.clone(), turn));
+            }
+        }
+        turned
+    }
+
+    /// The entities of the derivations `of` takes that are named after one source alone, and the points that are the
+    /// image of one, with their role, that source and the point in their middle; of several in one role from one source
+    /// none.
+    fn taken_alone(&self, of: impl Fn(DerivationId) -> bool) -> Vec<Alone> {
+        let entities = self
+            .entities()
+            .filter(|(_, entity)| entity.derivations.iter().any(|&d| of(d)))
+            .map(|(_, entity)| (&entity.name, place(&entity.geometry, |&p| self.point(p).position)));
+        let points = self
+            .points()
+            .filter(|(_, point)| {
+                let is_image = TakenName::of(&point.name).is_some_and(|had| had.role == Token::Projected);
+                is_image && point.derivations.iter().any(|&d| of(d))
+            })
+            .map(|(_, point)| (&point.name, Place([point.position; 3])));
+        let named = entities.chain(points).filter_map(|(name, place)| {
+            let TakenName { role, sources, .. } = TakenName::of(name)?;
+            let [source] = <[Name; 1]>::try_from(sources).ok()?;
+            Some(Alone::at(role, source, &place))
+        });
+        alone(named)
     }
 
     /// The object of the sketch the derivation `id` yields in the role `role` from `source` alone, whichever derivation
@@ -250,6 +389,7 @@ impl Sketch {
     /// This sketch with the objects of its derivations named as `solved` names them, the same sketch after a
     /// regeneration, where `is_refreshed` says that the new name may take the place of the old one; as the references
     /// of a feature are refreshed, so that the names the sketch knows stay close to the model over many small changes.
+    /// An equal name takes the place as well where it holds other evidence ([`Name::tells_the_same_as`]).
     ///
     /// # Parameters
     /// - `solved`: this sketch brought up to date ([`Sketch::with_derived`]), whose objects have the same IDs.
@@ -259,7 +399,7 @@ impl Sketch {
     /// The sketch with the new names; none if every name stays.
     ///
     /// # Cost
-    /// O(points + entities); a clone of the sketch where a name changes.
+    /// O(points + entities + nodes of their names); a clone of the sketch where a name changes.
     pub fn refreshed(&self, solved: &Sketch, is_refreshed: impl Fn(&Name, &Name) -> bool) -> Option<Sketch> {
         let points = self.points().filter(|(_, p)| p.is_taken()).filter_map(|(id, p)| {
             let now = solved.try_point(id).filter(|now| now.is_taken())?;
@@ -271,7 +411,11 @@ impl Sketch {
         });
         let mut names: Vec<(SketchObject, Name)> = Vec::new();
         for (object, had, now) in points.chain(entities) {
-            if had != now && self.object(now).is_err() && is_refreshed(had, now) {
+            let is_other = match had == now {
+                true => !had.tells_the_same_as(now),
+                false => self.object(now).is_err(),
+            };
+            if is_other && is_refreshed(had, now) {
                 names.push((object, now.clone()));
             }
         }
@@ -358,7 +502,8 @@ impl Sketch {
     /// what it yields then. What it still yields keeps its name, its ID and the constraints on it.
     ///
     /// # Preconditions
-    /// The derivation exists; `kind` has the token of its kind; `derived` has the invariants of [`Derived`].
+    /// The derivation exists; `kind` has the token of its kind and, for an offset, its rule for the sides
+    /// ([`DerivationKind::in_place_of`]); `derived` has the invariants of [`Derived`].
     ///
     /// # Errors
     /// [`SketchError::Lost`] with the objects it no longer yields although constraints or entities of the user still
@@ -379,6 +524,11 @@ impl Sketch {
             kind.token(),
             "a derivation keeps its kind, which names it"
         );
+        assert_eq!(
+            kind,
+            kind.in_place_of(derivation.kind),
+            "an offset keeps the rule for its sides"
+        );
         derivation.kind = kind;
         self.bring_up_to_date(&[(id, derived)], &unrelated)?;
         Ok(())
@@ -397,6 +547,8 @@ struct Update {
     renamed: BTreeMap<SketchObject, Name>,
     /// The names of what is lost.
     lost: Vec<Name>,
+    /// What no derivation yields any more and is there only for what uses it, next to the object it goes on with.
+    accompanying: Vec<SketchObject>,
     /// Whether an object was added or removed.
     changed: bool,
 }
@@ -535,6 +687,70 @@ fn rank_of(name: &Name) -> u32 {
     name.links().last().map_or(NO_RANK, |link| link.key().rank)
 }
 
+/// The one object in its role that a sketch has, or a derivation yields, from one source alone.
+#[derive(Clone, Debug)]
+struct Alone {
+    role: Token,
+    source: Name,
+    /// The point in its middle.
+    middle: Vec2,
+}
+
+impl Alone {
+    fn at(role: Token, source: Name, place: &Place) -> Alone {
+        Alone {
+            role,
+            source,
+            middle: place.0[1].xy(),
+        }
+    }
+}
+
+/// The entities of a yield that are named after one source alone, and the points that are the image of one, with their
+/// role, that source and the point in their middle; of several in one role from one source none. A point on a curve in
+/// another role, e.g. its centre, says nothing of where the curve lies: that of a ring on a cone is the point the flat
+/// turns about.
+fn yielded_alone(derived: &Derived) -> Vec<Alone> {
+    let entities = derived
+        .entities
+        .iter()
+        .map(|entity| (&entity.key, place(&entity.geometry, |&p| derived.points[p].position)));
+    let points = derived
+        .points
+        .iter()
+        .filter(|point| point.key.role == Token::Projected)
+        .map(|point| (&point.key, Place([point.position; 3])));
+    let named = entities
+        .chain(points)
+        .filter_map(|(key, place)| match &key.sources[..] {
+            [source] => Some(Alone::at(key.role, source.clone(), &place)),
+            _ => None,
+        });
+    alone(named)
+}
+
+/// `named` without those that share their role and their source with another one.
+fn alone(named: impl Iterator<Item = Alone>) -> Vec<Alone> {
+    let named: Vec<Alone> = named.collect();
+    let is_alone = |one: &&Alone| {
+        let same = |other: &&Alone| other.role == one.role && other.source == one.source;
+        named.iter().filter(same).count() == 1
+    };
+    named.iter().filter(is_alone).cloned().collect()
+}
+
+/// The one object of `had` that is `asked` for; none where it is none or several.
+fn only(had: &[Alone], asked: impl Fn(&Alone) -> bool) -> Option<&Alone> {
+    let mut found = had.iter().filter(|one| asked(one));
+    let one = found.next()?;
+    found.next().is_none().then_some(one)
+}
+
+/// The place of the point `at` of the plane.
+fn point_place(at: Vec2) -> Place {
+    Place([at.with_z(0.0); 3])
+}
+
 /// Where a geometry lies whose points lie where `at` says.
 ///
 /// # Preconditions
@@ -613,7 +829,7 @@ impl Sketch {
     /// - `relate`: how the object of today with the second name relates to the one the sketch knows by the first.
     ///
     /// # Returns
-    /// Per derivation the objects of the sketch that are what it yields, and whether an object was added or removed.
+    /// Per derivation the objects of the sketch that are what it yields, and what the update has done.
     ///
     /// # Errors
     /// [`SketchError::Lost`] with what is lost; [`SketchError::Degenerate`] for a yielded entity that is degenerate;
@@ -622,7 +838,7 @@ impl Sketch {
         &mut self,
         yields: &[(DerivationId, &Derived)],
         relate: &impl Fn(&Name, &Name) -> Relation,
-    ) -> Result<(Vec<Taken>, bool), SketchError> {
+    ) -> Result<(Vec<Taken>, Update), SketchError> {
         let mut update = Update::default();
         let mut plans: Vec<Plan<'_>> = yields
             .iter()
@@ -653,7 +869,7 @@ impl Sketch {
             update.lost.dedup();
             return Err(SketchError::Lost(update.lost));
         }
-        for (entity, yielded) in update.entities {
+        for (&entity, &yielded) in &update.entities {
             let derivations = self.entity(entity).derivations.clone();
             let construction = !yielded || self.is_construction_of(&derivations);
             self.set_entity_derivations(entity, derivations, construction);
@@ -661,7 +877,28 @@ impl Sketch {
                 self.check_constraint(&self.constraint(c).constraint)?;
             }
         }
-        Ok((taken, update.changed))
+        Ok((taken, update))
+    }
+
+    /// Removes those of `accompanying` ([`Update::accompanying`]) that nothing uses any more, once the copies on other
+    /// turns that used them stand on what they go on with.
+    ///
+    /// # Returns
+    /// True if one went.
+    ///
+    /// # Cost
+    /// O(`accompanying` · (entities + constraints + points)).
+    fn let_go_unused(&mut self, accompanying: &[SketchObject]) -> bool {
+        let mut changed = false;
+        for &object in accompanying {
+            match object {
+                SketchObject::Entity(entity) if !self.is_entity_used(entity) => self.remove_entity_only(entity),
+                SketchObject::Point(point) if !self.is_point_used(point) => self.remove_point(point),
+                _ => continue,
+            }
+            changed = true;
+        }
+        changed
     }
 
     /// What the derivation `id`, which yields `derived` now, has in the sketch, and which of it goes on in the wholes
@@ -846,13 +1083,15 @@ impl Sketch {
     }
 
     /// Lets the ends of curves go on with them (see the module): a point something of the user uses that goes on in
-    /// nothing any derivation yields, the end of a curve that goes on, goes on in the end that curve has there now.
+    /// nothing any derivation yields, the end of a curve that goes on, goes on in the end that curve has there now, by
+    /// every derivation it belongs to that yields that end.
     ///
     /// # Returns
     /// The positions in `plans` of those in which a point goes on by it.
     ///
     /// # Cost
-    /// O(points · derivations) to find the points left, and O(entities + constraints + points) for each of them.
+    /// O(points · derivations) to find the points left, and O(entities + constraints + points) and the points of the
+    /// derivations it belongs to for each of them.
     fn ends_go_on(&self, plans: &mut [Plan<'_>]) -> BTreeSet<usize> {
         let planned: BTreeSet<DerivationId> = plans.iter().map(|plan| plan.id).collect();
         let mut changed = BTreeSet::new();
@@ -868,11 +1107,23 @@ impl Sketch {
                 let Some(at) = self.end_now(&plans[n], point) else {
                     continue;
                 };
-                match plans[n].point_of[at] {
-                    None => plans[n].point_of[at] = Some(point),
-                    Some(_) => plans[n].points_with.push((point, at)),
+                let (key, place) = (&plans[n].derived.points[at].key, plans[n].points_now[at].place);
+                for (m, plan) in plans.iter_mut().enumerate() {
+                    let is_end = |j: &usize| {
+                        let is_named_so = plan.derived.points[*j].key.is_of(key.role, &key.sources);
+                        is_named_so && plan.points_now[*j].place.coincides(&place, LINEAR_RESOLUTION)
+                    };
+                    let there = match plan.had_points.contains(&point) {
+                        true => (0..plan.points_now.len()).find(is_end),
+                        false => None,
+                    };
+                    let Some(there) = there else { continue };
+                    match plan.point_of[there] {
+                        None => plan.point_of[there] = Some(point),
+                        Some(_) => plan.points_with.push((point, there)),
+                    }
+                    changed.insert(m);
                 }
-                changed.insert(n);
             }
         }
         changed
@@ -987,7 +1238,8 @@ impl Sketch {
     /// Names every object of a derivation that goes on under another name of its source after the source as it is
     /// called now: by the derivation that took it first, with the rank of what is yielded, or the next one that is
     /// free. A point that goes on with another in one is named after that one's source as well, by which it is found
-    /// again. What gets another name is noted in `update` with the one it had.
+    /// again. What gets another name is noted in `update` with the one it had. An object whose source is called as
+    /// before keeps its name, with the evidence the source has now.
     fn follow(&mut self, plan: &Plan<'_>, update: &mut Update) {
         let itself = plan.point_of.iter().enumerate().filter_map(|(at, &p)| Some((p?, at)));
         let points = itself.chain(plan.points_with.iter().copied()).map(|(p, at)| {
@@ -1000,11 +1252,17 @@ impl Sketch {
         let entities = plan.entity_of.iter().zip(&plan.derived.entities);
         let entities =
             entities.filter_map(|(e, now)| e.map(|e| (SketchObject::Entity(e), &self.entity(e).name, &now.key)));
+        let mut names: Vec<(SketchObject, Name)> = Vec::new();
         let mut leaving: BTreeSet<Name> = BTreeSet::new();
         let mut moved: Vec<(SketchObject, Name, u32)> = Vec::new();
         for (object, name, key) in points.chain(entities) {
             let had = TakenName::of(name).expect("an object goes on by its name");
-            if key.is_of(had.role, &had.sources) {
+            if let Some(sources) = key.sources_of(had.role, &had.sources) {
+                let mut then_and_now = had.sources.iter().zip(sources);
+                if !then_and_now.all(|(then, now)| then.tells_the_same_as(now)) {
+                    let stem = Name::created(had.creator, had.role, sources.to_vec());
+                    names.push((object, ranked_name(stem, self.name(), had.rank)));
+                }
                 continue;
             }
             leaving.insert(name.clone());
@@ -1013,7 +1271,6 @@ impl Sketch {
             moved.push((object, stem, key.rank));
         }
         let mut given: BTreeSet<Name> = BTreeSet::new();
-        let mut names = Vec::with_capacity(moved.len());
         for (object, stem, rank) in moved {
             let is_free = |name: &Name| !given.contains(name) && (leaving.contains(name) || self.object(name).is_err());
             let name = free_name(&stem, self.name(), rank, is_free);
@@ -1172,6 +1429,7 @@ impl Sketch {
                 let geometry = self.entity(taken.entities[at]).geometry.clone();
                 self.set_geometry(entity, geometry);
                 update.brought(entity, false);
+                update.accompanying.push(SketchObject::Entity(entity));
             } else {
                 update.lost.push(self.entity(entity).name.clone());
             }
@@ -1192,6 +1450,7 @@ impl Sketch {
                 self.remove_point(point);
             } else if let Some(&(_, at)) = with {
                 self.set_position(point, plan.derived.points[at].position);
+                update.accompanying.push(SketchObject::Point(point));
             } else {
                 update.lost.push(self.point(point).name.clone());
             }

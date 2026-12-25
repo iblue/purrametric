@@ -182,14 +182,10 @@ pub(super) fn lay_out(
     // The patch of the origin: the origin to (0, 0), S_u there to +x, at a pole its limit along the origin's u.
     {
         let map = &mut maps[origin.patch];
-        let at = map.point(origin.uv);
-        let along = map
-            .u_direction(
-                &patches[origin.patch].surface,
-                origin.uv,
-                regions[origin.patch].middle(),
-            )
-            .expect("Φ_u, at a pole Φ_uv, does not vanish at the origin");
+        let surface = &patches[origin.patch].surface;
+        let (at, along) = map
+            .continued(surface, origin.uv, parameter_boxes[origin.patch])
+            .ok_or(FlatteningError::OriginBeyondApex)?;
         let turn = Motion2::from_rotation(Vec2::new(along.x, -along.y), Vec2::ZERO);
         map.place = Motion2::translation(-at).then(&turn);
     }
@@ -446,11 +442,11 @@ fn tree_path(
 }
 
 /// The turns the ways around agree on: none if every motion comes back within [`LINEAR_RESOLUTION`] over `extent`;
-/// otherwise R from the first that does not, directed so that it moves the origin towards +x (towards +y where it
-/// moves it across x), and every other one R, R⁻¹ or the identity. The way that gives R runs across the layout from
-/// one side of where it closes to the other: about the centre of a rotation, the layout spans the angle of R from where
-/// that way starts, and its angles unroll about the middle of that span. The middle of the turns is the angle of the
-/// origin, unrolled there.
+/// otherwise R from the first that does not, directed so that the way around sets out from the origin towards +x
+/// (towards +y where it sets out across x), and every other one R, R⁻¹ or the identity. The way that gives R runs
+/// across the layout from one side of where it closes to the other: about the centre of a rotation, the layout spans
+/// the angle of R from where that way starts, and its angles unroll about the middle of that span. The middle of the
+/// turns is the angle of the origin, unrolled there.
 ///
 /// # Returns
 /// The turns; per way the power of R its motion is: 1, −1 or 0; and the angle about which the angles of the layout
@@ -469,14 +465,18 @@ fn agreed_turns(ways: &[WayAround], extent: Box2) -> Result<(Turns, Vec<i32>, f6
     };
     let mut r = first.motion;
     let mut points = first.points.clone();
-    // The velocity of the origin under R, as the motion of the origin for a translation and the rotation of it about
-    // the centre for a rotation.
+    // The centre of a rotation with the angle by which its way turns about it, which goes beyond half a revolution
+    // where the angle of the motion alone comes round from the other side.
     let size = extent.diagonal();
     let rotation = classify(r.angle() * size, LINEAR_RESOLUTION) != Comparison::Within;
-    let center = rotation.then(|| fixed_point(&r));
-    let velocity = match center {
+    let mut about = rotation.then(|| {
+        let center = r.fixed_point().expect("a motion that rotates keeps a point");
+        (center, swept_angle(center, &points))
+    });
+    // The direction in which the way sets out from the origin.
+    let velocity = match about {
         None => r.shift(),
-        Some(c) => Vec2::new(c.y, -c.x) * r.angle(),
+        Some((c, angle)) => Vec2::new(c.y, -c.x) * angle,
     };
     let forward = match classify(velocity.x, LINEAR_RESOLUTION) {
         Comparison::Within => {
@@ -493,6 +493,7 @@ fn agreed_turns(ways: &[WayAround], extent: Box2) -> Result<(Turns, Vec<i32>, f6
     if !forward {
         r = r.inverse();
         points.reverse();
+        about = about.map(|(c, angle)| (c, -angle));
     }
     let mismatched: Vec<FlatPath> = around
         .iter()
@@ -508,11 +509,10 @@ fn agreed_turns(ways: &[WayAround], extent: Box2) -> Result<(Turns, Vec<i32>, f6
         .iter()
         .map(|w| power_of(&w.motion, &r, &extent).expect("every way is R, R⁻¹ or the identity, checked above"))
         .collect();
-    let (turns, unrolled_about) = match center {
+    let (turns, unrolled_about) = match about {
         None => (Turns::Beside(r), 0.0),
-        Some(c) => {
+        Some((c, angle)) => {
             // The way runs from one side of where the layout closes to the other, once across it.
-            let angle = swept_angle(c, &points);
             let start = points[0] - c;
             let unrolled_about = atan2(start.y, start.x) + angle / 2.0;
             let turns = Turns::About {
@@ -654,23 +654,6 @@ pub(super) fn one_band(
         0..=2 => Ok(()),
         _ => Err(FlatteningError::WaysGoAround(around)),
     }
-}
-
-/// The fixed point of a rotation `r`: c with r(c) = c, from (I − Rot)·c = shift.
-///
-/// # Preconditions
-/// `r` turns by an angle that is not a whole number of revolutions.
-fn fixed_point(r: &Motion2) -> Vec2 {
-    let rot = r.rotation();
-    let (a, b) = (1.0 - rot.x, rot.y);
-    // (I − Rot) = [[a, b], [−b, a]]; its determinant a² + b² is 2 − 2 cos of the angle.
-    let det = a * a + b * b;
-    assert!(
-        compare_exact(det, 0.0, "the determinant of I − Rot, zero only for no rotation at all") == Ordering::Greater,
-        "a rotation by a whole number of revolutions has no fixed point"
-    );
-    let s = r.shift();
-    Vec2::new((a * s.x - b * s.y) / det, (b * s.x + a * s.y) / det)
 }
 
 /// The angle by which `points` turn about `center`, followed along them.

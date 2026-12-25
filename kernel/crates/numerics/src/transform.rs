@@ -8,7 +8,7 @@
 //! a scale, and the sign of the determinant of a transform that preserves or mirrors. The scale of a rigid motion is
 //! measured and compared with its tolerance.
 
-use crate::accuracy::{ANGULAR_RESOLUTION, PARAMETER_RESOLUTION, total_order_key};
+use crate::accuracy::{ANGULAR_RESOLUTION, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, total_order_key};
 use crate::compare::{Comparison, classify, compare_with_tolerance};
 use crate::math::{atan2, sin_cos};
 use crate::matrix3::Mat3;
@@ -198,6 +198,50 @@ impl Transform {
         Transform::from_translation(-centre)
             .then(&Transform::from_scale(factor))
             .then(&Transform::from_translation(centre))
+    }
+
+    /// The similarity that takes the segment `from` onto the segment `to`, start onto start and end onto end: turned
+    /// from the one direction to the other as by [`Transform::from_turn_between`] and scaled by the ratio of their
+    /// lengths. E.g. where a curve goes whose ends are moved.
+    ///
+    /// # Parameters
+    /// - `from`, `to`: the segments, each from its start to its end.
+    /// - `about`: the unit vector of the axis about which the directions turn, or none.
+    ///
+    /// # Returns
+    /// The similarity; none where one of the segments is as short as a point within [`LINEAR_RESOLUTION`].
+    ///
+    /// # Preconditions
+    /// `about` is a unit vector, and both segments lie in planes across it.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Transform, Vec3};
+    ///
+    /// let from = [Vec3::ZERO, Vec3::X * 2.0];
+    /// let to = [Vec3::new(5.0, 1.0, 0.0), Vec3::new(5.0, 5.0, 0.0)];
+    /// let t = Transform::from_segment_onto(from, to, Some(Vec3::Z)).expect("both have a length");
+    /// assert!(t.apply_point(from[0]).dist(to[0]) < 1e-12);
+    /// assert!(t.apply_point(from[1]).dist(to[1]) < 1e-12);
+    /// // What lay 1 to the left of the start lies 2 to the left of it, as the segment is twice as long.
+    /// assert!(t.apply_point(Vec3::Y).dist(Vec3::new(3.0, 1.0, 0.0)) < 1e-12);
+    /// assert!(Transform::from_segment_onto(from, [to[0], to[0]], None).is_none());
+    /// ```
+    pub fn from_segment_onto(from: [Vec3; 2], to: [Vec3; 2], about: Option<Vec3>) -> Option<Transform> {
+        let direction = |[a, b]: [Vec3; 2]| {
+            let length = a.dist(b);
+            let has_length = classify(length, LINEAR_RESOLUTION) == Comparison::Greater;
+            has_length.then(|| ((b - a) * (1.0 / length), length))
+        };
+        let ((from_along, from_length), (to_along, to_length)) = (direction(from)?, direction(to)?);
+        Some(
+            Transform::from_turn_between(from[0], from_along, to_along, about)
+                .then(&Transform::from_scale_about(from[0], to_length / from_length))
+                .then(&Transform::from_translation(to[0] - from[0])),
+        )
     }
 
     /// The reflection in the plane through `point` with the normal `normal`: p ↦ p − 2 ((p − point) · n) n for the
@@ -688,6 +732,27 @@ mod tests {
         assert_eq!(motion.apply_direction(Vec3::X), motion.apply_vector(Vec3::X));
         let scaled = motion.then(&Transform::from_scale(3.0));
         assert!(close(scaled.apply_direction(Vec3::X), motion.apply_vector(Vec3::X)));
+    }
+
+    #[test]
+    fn a_segment_goes_onto_another_one_turned_and_scaled() {
+        let from = [Vec3::new(1.0, 2.0, 0.0), Vec3::new(4.0, 6.0, 0.0)];
+        let beside = from[0] + Vec3::Z.cross(from[1] - from[0]);
+        for (to, factor) in [
+            ([Vec3::new(-7.0, 0.5, 0.0), Vec3::new(-7.0, 10.5, 0.0)], 2.0),
+            // The other way round, a half turn, and where it is.
+            ([from[1], from[0]], 1.0),
+            (from, 1.0),
+        ] {
+            let t = Transform::from_segment_onto(from, to, Some(Vec3::Z)).expect("both have a length");
+            assert!(close(t.apply_point(from[0]), to[0]) && close(t.apply_point(from[1]), to[1]));
+            assert!((t.scale() - factor).abs() < 1e-12);
+            // The left side stays the left side, at a right angle and as far away as the segment is long.
+            assert!(close(t.apply_point(beside), to[0] + Vec3::Z.cross(to[1] - to[0])));
+        }
+        let short = [from[0], from[0] + Vec3::X * (LINEAR_RESOLUTION / 2.0)];
+        assert!(Transform::from_segment_onto(from, short, None).is_none());
+        assert!(Transform::from_segment_onto(short, from, None).is_none());
     }
 
     #[test]

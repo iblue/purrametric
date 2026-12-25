@@ -20,7 +20,16 @@ import {
   selectedText,
 } from './sketch-model';
 import type { OpConstraint, OpGeometry, OpShape, Seen, SketchLookup } from './sketch-model';
-import { excludingPointOf, heldBy, offeredCurves, type Snap, type SnapScope, WHOLE_SCOPE } from './snap';
+import {
+  excludingPointOf,
+  excludingPointsOf,
+  heldBy,
+  NOTHING_EXCLUDED,
+  offeredCurves,
+  type Snap,
+  type SnapScope,
+  WHOLE_SCOPE,
+} from './snap';
 import {
   NO_PREVIEW,
   pointRef,
@@ -301,7 +310,7 @@ function shapeTool<C extends Clicks>(
     readonly anchor?: (clicks: Clicks) => SketchPosition | null;
     /**
      * Whether the last click only sets a value of the shape (a radius, a width, a bulge), no point of it: then nothing
-     * but an existing point means anything to it.
+     * but an existing point means anything to it, and none of the points the shape is built on, where it has no size.
      */
     readonly lastSetsValue?: boolean;
     /** See `SketchTool.lineFrom`. */
@@ -333,6 +342,7 @@ function shapeTool<C extends Clicks>(
     anchor: (state) => view.anchor?.(state) ?? null,
     snapScope: (state) => (view.lastSetsValue && complete(state) ? ONLY_POINTS : WHOLE_SCOPE),
     lineFrom: (state) => view.lineFrom?.(state) ?? null,
+    excluded: (state) => (view.lastSetsValue && complete(state) ? excludingPointsOf(state) : NOTHING_EXCLUDED),
     revised: heldClicks,
   };
 }

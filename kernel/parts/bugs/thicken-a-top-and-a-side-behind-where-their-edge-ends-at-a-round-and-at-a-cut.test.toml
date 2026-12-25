@@ -1,0 +1,23 @@
+description = "The top of a plate of 40 by 30 by 10 mm and its front side, thickened by 2 mm behind, into the plate. The Edge between them, 30 mm long, ends at a corner of radius 6 mm and at one cut off aslant. The walls share a bar of 2 by 2 by 30 mm along the Edge; that over the top goes on beyond the ends of the Edge."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 11782.74333882309
+area = 3701.419024855297
+centroid = [20.09944543839767, 15.240066612891878, 5.0]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 12
+edges = 28
+vertices = 18
+genus = 0
+volume = 2836.548667764617
+area = 3137.522739182754
+centroid = [19.91339757804251, 12.830366383924993, 8.153901349455303]

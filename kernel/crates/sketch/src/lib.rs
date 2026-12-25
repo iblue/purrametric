@@ -50,6 +50,7 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod analysis;
+mod before;
 mod bridge;
 mod chamfer;
 mod constraint;
@@ -104,6 +105,8 @@ mod text;
 mod tracking;
 mod wall;
 
+#[cfg(test)]
+mod random_conics_tests;
 #[cfg(test)]
 mod sequence_tests;
 
@@ -187,7 +190,7 @@ pub use contours::SketchContour;
 pub use curve::{EntityCurve, NamedCurve};
 pub use curve_on_faces::CurveOnFaces;
 pub use derivation::{
-    Derivation, DerivationKind, Derived, DerivedAlias, DerivedEntity, DerivedKey, DerivedPoint, Wholes,
+    Derivation, DerivationKind, Derived, DerivedAlias, DerivedEntity, DerivedKey, DerivedPoint, OffsetSides, Wholes,
 };
 pub use detach::CopyLoss;
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
@@ -204,13 +207,14 @@ pub use graph::{Arrangement, ArrangementEdge, EntityIntersection, OtherCurve};
 pub use history::SketchHistory;
 pub use id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, SketchPointId};
 pub use loops::{EntityPiece, SketchLoop, SketchSegment};
+pub use offset::AreaBeside;
 pub use path::SketchPath;
 pub use pattern::{
     AngularDirection, AngularStep, InstanceOf, LinearDirection, LinearStep, MAX_PATTERN_INSTANCES, PatternAngle,
     PatternDirection, PatternLayout, PatternPlace, PatternSpec, SketchPattern, Spacing, StepSpec, Steps,
 };
 pub use pieces::SketchPiece;
-pub use place::{FacesLaidFlat, PointPlace, SurfacePlace};
+pub use place::{FacesLaidFlat, KeptTurns, PointPlace, SurfacePlace};
 pub use profiles::SketchProfile;
 pub use regions::Region;
 pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};
