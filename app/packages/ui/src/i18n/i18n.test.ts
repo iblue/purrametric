@@ -777,6 +777,25 @@ function contradiction(objects: readonly number[]) {
   return { kind: 'requestFailed', error: { type: 'sketch', error }, unmade: [7] } as const;
 }
 
+describe('the texts of errors', () => {
+  it('say the kind of an object only by its label, which begins with it', () => {
+    const twice = {
+      en: /\b(?:edge|face|vertex) \{o\d\}/i,
+      de: /\b(?:Kante|Fläche|Eckpunkt) \{o\d\}/,
+    };
+    for (const locale of LOCALES) {
+      const found = Object.entries(DICTIONARIES[locale]).filter(([, text]) => twice[locale].test(text));
+      expect(found).toEqual([]);
+    }
+  });
+
+  it('are there for all that measuring and an appearance are refused for', () => {
+    const codes = ['Area', 'MassProperties', 'Length', 'Crossings', 'Curvature'].map((code) => `Measure.${code}`);
+    codes.push(...['Material', 'Color', 'Roughness', 'Layer', 'ToolDiameter', 'Scale'].map((code) => `Look.${code}`));
+    expect(codes.filter((code) => !isMessageKey(`error.${code}`))).toEqual([]);
+  });
+});
+
 describe('errorMessage', () => {
   it('says in which instance and seed feature an error of a copy arose, then words the error itself', () => {
     const error = {
@@ -828,9 +847,8 @@ describe('errorMessage', () => {
     const error = { code: 'Operation.Blend.Unclosed', objects: [7], numbers: [], position: null };
     const message = requestErrorMessage('en', { type: 'internal', error }, nameOf);
     expect(message.filter((part) => part.kind === 'object')).toEqual([object(7)]);
-    expect(messageText(message)).toBe(
-      translate('en', 'requestError.internal', { error: messageText(errorMessage('en', error, nameOf)) }),
-    );
+    // Once, and not within another text that says the same.
+    expect(message).toEqual(errorMessage('en', error, nameOf));
   });
 
   it('names the objects after the first as the rest', () => {
@@ -971,13 +989,16 @@ describe('subdErrorMessage', () => {
 
   it('words an operation that failed with its elements, in both languages', () => {
     const error = { code: 'Cage.NotBoundary', elements: [edge], names: [], numbers: [] };
-    expect(messageText(subdErrorMessage('en', error))).toBe('The edge edge 7 is not on the boundary of the cage.');
-    expect(messageText(subdErrorMessage('de', error))).toContain('Kante 7');
+    expect(messageText(subdErrorMessage('en', error))).toBe('The edge 7 is not on the boundary of the cage.');
+    expect(messageText(subdErrorMessage('de', error))).toBe('Die Kante 7 liegt nicht am Rand des Käfigs.');
   });
 
   it('names the image of an element that is not the first', () => {
-    const error = { code: 'Cage.NoRing', elements: [image], names: [], numbers: [] };
-    expect(messageText(subdErrorMessage('en', error))).toContain('face 12, image 2');
+    const named = { code: 'Cage.RingCrossesItself', elements: [image], names: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', named))).toBe('The ring through the face 12, image 2 crosses itself.');
+    // A text that does not say the kind gets it with the element.
+    const any = { ...named, code: 'Cage.UnknownElement' };
+    expect(messageText(subdErrorMessage('en', any))).toBe('The cage has no element face 12, image 2.');
   });
 
   it('says which parameter an operation is about by the third segment of the code', () => {

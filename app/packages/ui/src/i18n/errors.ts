@@ -165,17 +165,23 @@ export function errorMessage(
 
 /** What a message calls an element of the open cage: its kind and number, and its image if it is not the first. */
 function subdElementText(locale: Locale, element: Revived<SubdElement>): string {
-  const own = translateMessage(locale, `subd.element.${element.kind}`, { number: element.number });
-  if (element.image === 0) {
-    return messageText(own);
-  }
-  return messageText(translateMessage(locale, 'subd.element.image', { element: own, image: element.image }));
+  return messageText(
+    translateMessage(locale, `subd.element.${element.kind}`, { number: subdElementNumber(locale, element) }),
+  );
+}
+
+/** The number of an element of the open cage, and its image if it is not the first. */
+function subdElementNumber(locale: Locale, { number, image }: Revived<SubdElement>): string {
+  return image === 0
+    ? String(number)
+    : messageText(translateMessage(locale, 'subd.element.image', { element: String(number), image }));
 }
 
 /**
  * The message of an error of the open cage (an operation that failed, a request that names what the cage does not
  * have, a cage that cannot be converted, an OBJ file that makes no cage), by its code `<family>.<variant>[.<parameter>]`.
- * The elements are `{e0}`, `{e1}`, … and `{elements}`, the numbers `{n0}`, … and `{lines}`, the parameter an operation
+ * The elements are `{e0}`, `{e1}`, … and `{elements}`, each with its kind, and `{i0}`, `{i1}`, … only by their numbers,
+ * for a text that says the kind itself; the numbers `{n0}`, … and `{lines}`, the parameter an operation
  * is about `{parameter}` (its own text for an operation, the name of the field for a request). An OBJ file whose faces
  * make no valid cage wraps the error of the cage: `Obj.Invalid.<variant of the cage>`.
  *
@@ -192,6 +198,9 @@ export function subdErrorMessage(locale: Locale, error: Revived<SubdErrorView>):
   };
   elements.forEach((text, i) => {
     values[`e${i}`] = text;
+  });
+  error.elements.forEach((element, i) => {
+    values[`i${i}`] = subdElementNumber(locale, element);
   });
   error.numbers.forEach((value, i) => {
     values[`n${i}`] = value;
@@ -263,7 +272,8 @@ export function requestErrorMessage(locale: Locale, error: Revived<RequestError>
     case 'stopped':
       return translateMessage(locale, 'requestError.stopped');
     case 'internal':
-      return translateMessage(locale, 'requestError.internal', { error: errorMessage(locale, error.error, nameOf) });
+      // The text of the error says by itself that the kernel failed.
+      return errorMessage(locale, error.error, nameOf);
   }
 }
 
@@ -345,6 +355,8 @@ export function noticeMessage(locale: Locale, message: NoticeMessage, nameOf: Na
       });
     case 'libraryFailed':
       return translateMessage(locale, `notice.libraryFailed.${message.operation}`);
+    case 'notOpened':
+      return translateMessage(locale, 'notice.notOpened');
     case 'fileUnreadable':
       return translateMessage(locale, 'notice.fileUnreadable');
     case 'fileUnwritable':

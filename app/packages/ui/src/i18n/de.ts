@@ -78,7 +78,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'preview.ghost': 'Transparent',
   'preview.full': 'Vollständig',
   'preview.noneTip': 'Das Modell ohne die Änderung zeigen',
-  'preview.ghostTip': 'Nur die neuen Faces zeigen, transparent über dem Modell',
+  'preview.ghostTip': 'Nur die neuen Flächen zeigen, transparent über dem Modell',
   'preview.fullTip': 'Das Modell mit der angewendeten Änderung zeigen',
 
   'pm.empty': 'Einen Befehl wählen oder ein Feature im Baum doppelklicken, um es zu bearbeiten.',
@@ -195,24 +195,32 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Font.RightToLeft':
     'Der Text enthält ein Zeichen einer Schrift von rechts nach links, die der Kernel noch nicht setzt.',
   'error.Measure.MassProperties': 'Die Masseeigenschaften von {o0} konvergieren nicht.',
+  'error.Measure.Length': 'Die Länge von {o0} konvergiert nicht.',
+  'error.Measure.Crossings': 'Die Linien gleicher Parameter von {o0} ließen sich nicht an ihrem Rand schneiden.',
+  'error.Measure.Curvature': '{o0} hat an dieser Stelle keine Krümmung.',
+  'error.Look.Material': 'Das Material hat keinen Code aus Buchstaben und Ziffern.',
+  'error.Look.Color': 'Ein Anteil der Farbe muss zwischen 0 und 1 liegen (er ist {n0}).',
+  'error.Look.Roughness': 'Die Rauheit muss zwischen 0 und 1 liegen (sie ist {n0}).',
+  'error.Look.Layer': 'Die Schichthöhe muss größer als 0 sein (sie ist {n0} mm).',
+  'error.Look.ToolDiameter': 'Der Durchmesser des Werkzeugs muss größer als 0 sein (er ist {n0} mm).',
+  'error.Look.Scale': 'Der Maßstab der Textur muss größer als 0 sein (er ist {n0}).',
   'error.Export.NoSolid': 'Das Bauteil hat keinen Volumenkörper, der exportiert werden könnte.',
   'error.Export.NotSolid': '{o0} ist kein Volumenkörper: Als STEP werden nur Volumenkörper exportiert.',
   'error.Export.Surface': 'Die Fläche von {o0} konnte für die STEP-Datei nicht angenähert werden.',
   'error.Export.Curve': 'Die Kurve von {o0} konnte für die STEP-Datei nicht angenähert werden.',
-  'error.Export.Region': 'Die Fläche von {o0} ließ sich nicht so schreiben, dass sie die ganze Face enthält.',
-  'error.Export.Gap':
-    'Die Edge {o0} läge in der STEP-Datei weiter von ihren Faces entfernt, als eine Toleranz sein darf.',
-  'error.Export.Seam': '{o0} läuft zweimal durch eine ihrer Edges; das kann der STEP-Export noch nicht schreiben.',
+  'error.Export.Region': 'Die Fläche von {o0} ließ sich nicht so schreiben, dass sie die ganze Fläche enthält.',
+  'error.Export.Gap': '{o0} läge in der STEP-Datei weiter von ihren Flächen entfernt, als eine Toleranz sein darf.',
+  'error.Export.Seam': '{o0} läuft zweimal durch eine ihrer Kanten; das kann der STEP-Export noch nicht schreiben.',
   'error.ExportStl.NoSolid': 'Es ist kein Volumenkörper zum Exportieren gewählt.',
   'error.ExportStl.NotSolid': '{o0} ist kein Volumenkörper: Als STL werden nur Volumenkörper exportiert.',
   'error.ExportStl.TooFine':
     'Die Abweichung ist feiner, als die Toleranzen des Bauteils erlauben: mehr als {n0} mm oder eine gröbere Genauigkeit wählen.',
   'error.ExportStl.Incomplete':
-    'Die Face {o0} braucht bei dieser Genauigkeit mehr Dreiecke, als ein Netz haben darf: eine gröbere Genauigkeit wählen.',
+    '{o0} braucht bei dieser Genauigkeit mehr Dreiecke, als ein Netz haben darf: eine gröbere Genauigkeit wählen.',
   'error.ExportStl.TooLarge':
     'Die Datei hätte mehr Dreiecke, als sie haben darf ({n0}): eine gröbere Genauigkeit oder eine Datei je Körper wählen.',
   'error.ExportStl.Rounding':
-    'Die Face {o0} hat feinere Details, als die Zahlen einer STL-Datei in ihrem Abstand vom Ursprung fassen können.',
+    '{o0} hat feinere Details, als die Zahlen einer STL-Datei in ihrem Abstand vom Ursprung fassen können.',
   'command.xray': 'Röntgenblick',
   'command.finishSketch': 'Skizze beenden',
   'command.cancelSketch': 'Änderungen der Skizze verwerfen',
@@ -576,10 +584,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'library.current': 'offen',
   'library.remove': '„{name}“ entfernen',
   'library.openFile': 'Datei öffnen…',
-  'naming.titleStore': 'Bauteil speichern',
-  'naming.titleDownload': 'Bauteil herunterladen',
-  'naming.titleExportStep': 'Bauteil als STEP exportieren',
-  'naming.titleExportStl': 'Bauteil als STL exportieren',
+  'naming.titleStore': 'Speichern',
+  'naming.titleDownload': 'Herunterladen',
+  'naming.titleExportStep': 'Als STEP exportieren',
+  'naming.titleExportStl': 'Als STL exportieren',
   'stl.title': 'STL exportieren',
   'stl.bodies': 'Körper',
   'stl.files': 'Dateien',
@@ -822,11 +830,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'loft.points': 'Punkte',
   'loft.firstPoint': 'Erster Punkt',
   'loft.firstPointHint':
-    'Optional: einen Vertex, einen Punkt einer Skizze oder einer Konstruktionskurve oder den Ursprung vor dem ' +
+    'Optional: einen Eckpunkt, einen Punkt einer Skizze oder einer Konstruktionskurve oder den Ursprung vor dem ' +
     'ersten Querschnitt wählen: Die Ausformung beginnt dort in einer Spitze.',
   'loft.lastPoint': 'Letzter Punkt',
   'loft.lastPointHint':
-    'Optional: einen Vertex, einen Punkt einer Skizze oder einer Konstruktionskurve oder den Ursprung nach dem ' +
+    'Optional: einen Eckpunkt, einen Punkt einer Skizze oder einer Konstruktionskurve oder den Ursprung nach dem ' +
     'letzten Querschnitt wählen: Die Ausformung endet dort in einer Spitze.',
   'toolBody.operationSection': 'Ergebnis',
   'toolBody.operation': 'Operation',
@@ -996,7 +1004,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'plane.angle': 'Winkel',
   'plane.otherBisector': 'Die andere Ebene dazwischen',
   'pointChoice.hint':
-    'Einen Vertex, einen Punkt einer Skizze oder einer Konstruktionskurve, einen Konstruktionspunkt oder den Ursprung wählen.',
+    'Einen Eckpunkt, einen Punkt einer Skizze oder einer Konstruktionskurve, einen Konstruktionspunkt oder den Ursprung wählen.',
   'point.definitionSection': 'Definition',
   'point.curve': 'Kurve',
   'point.curveHint': 'Eine Kante, eine Kurve einer Skizze oder eine Konstruktionskurve wählen.',
@@ -1397,13 +1405,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'pattern.extent.spacing': 'Abstand und Anzahl',
   'pattern.extent.upTo': 'Bis Referenz',
   'pattern.reference': 'Referenz',
-  'pattern.referenceHint': 'Einen Vertex, einen Punkt einer Skizze, eine ebene Fläche oder eine Ebene wählen.',
+  'pattern.referenceHint': 'Einen Eckpunkt, einen Punkt einer Skizze, eine ebene Fläche oder eine Ebene wählen.',
   'pattern.offset': 'Abstand zur Referenz',
   'pattern.given': 'Vorgegeben',
   'pattern.given.spacing': 'Abstand',
   'pattern.given.count': 'Anzahl der Instanzen',
   'pattern.from': 'Bezug am Seed',
-  'pattern.fromHint': 'Die Mitte des Seeds, oder einen Vertex oder einen Punkt einer Skizze wählen.',
+  'pattern.fromHint': 'Die Mitte des Seeds, einen Eckpunkt oder einen Punkt einer Skizze wählen.',
   'pattern.useSecond': 'Zweite Richtung',
   'pattern.seedOnly': 'Nur das Original mustern',
   'pattern.symmetric': 'Symmetrisch',
@@ -1582,7 +1590,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'und Punkte, bei einer Kante ihre Abtastung.',
   'debug.inspector': 'Inspector',
   'debug.inspectHint':
-    'Eine Face, eine Edge oder einen Vertex des Modells wählen, um zu sehen, was der Kernel darüber weiß.',
+    'Eine Fläche, eine Kante oder einen Eckpunkt des Modells wählen, um zu sehen, was der Kernel darüber weiß.',
   'debug.showText': 'Bytes als Text zeigen',
   'debug.hideText': 'Bytes nicht mehr als Text zeigen',
   'debug.reading': 'Wird gelesen …',
@@ -1725,12 +1733,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'bleibt erhalten, bis das Bauteil geändert wird.',
   'notice.unreachable': 'Der Kernel ist nicht erreichbar.',
   'notice.unavailable': 'Der Kernel hat nicht verwertbar geantwortet.',
-  'notice.opened': 'Bauteil geöffnet.',
+  'notice.opened': 'Datei geöffnet.',
   'notice.stored': '„{name}“ ist im Browser gespeichert.',
   'notice.stlWritten': '„{file}“ geschrieben: {triangles} Dreiecke, höchstens {deviation} vom Modell entfernt.',
   'notice.libraryFailed.read': 'Die im Browser gespeicherten Bauteile ließen sich nicht lesen.',
   'notice.libraryFailed.write':
     'Der Browser hat die Änderung nicht gespeichert; sein Speicher ist eventuell voll oder deaktiviert.',
+  'notice.notOpened':
+    'Die Datei ist weder ein Bauteil noch eine Baugruppe, die sich öffnen lässt. Das geöffnete Dokument bleibt, wie es ist.',
   'notice.fileUnreadable': 'Die Datei ließ sich nicht lesen.',
   'notice.fileUnwritable': 'Die Datei „{file}“ ließ sich dort nicht speichern.',
   'notice.notLocated.refused':
@@ -1764,7 +1774,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'requestError.wrongState': 'Gerade nicht möglich ({code}).',
   'requestError.sessionLost': 'Der Kernel kennt die Session nicht mehr.',
   'requestError.stopped': 'Die Anfrage wurde abgebrochen.',
-  'requestError.internal': 'Interner Fehler des Kernels: {error}',
   'wrongState.SketchPlaced':
     'Die Skizze lässt sich nicht öffnen, weil ihre Fläche oder Ebene nicht zu finden oder nicht eben ist. Mit „Feature bearbeiten“ eine neue Lage wählen.',
 
@@ -1893,7 +1902,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'role.Side': 'Seitenfläche',
   'role.Start': 'Anfangsfläche',
   'role.End': 'Endfläche',
-  'role.Blend': 'Blend-Fläche',
+  'role.Blend': 'Übergangsfläche',
   'role.Inner': 'Innenfläche',
   'role.Front': 'Vorderfläche',
   'role.Back': 'Rückfläche',
@@ -2253,16 +2262,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Subd.ZeroVolume': 'Der geschlossene Käfig um {o0} schließt kein Volumen ein.',
   'error.Subd.FanUnsupported':
     'Keine Fläche deckt die Flächen um {o0} ab: Ein Eckpunkt im Inneren des Käfigs braucht drei Kanten.',
-  'error.Check.EdgeTooShort': 'Die Kante {o1} ist kürzer als die Mindestgröße ({n0} mm).',
-  'error.Check.LoopsCoincide': 'Die Fläche {o1} hat keine Breite: Zwei ihrer Ränder liegen entlang {o2} aufeinander.',
-  'error.Check.LoopsCross':
-    'Die Fläche {o1} begrenzt keinen Bereich: Ihre Ränder kreuzen sich dort, wo {o2} {o3} kreuzt.',
+  'error.Check.EdgeTooShort': '{o1} ist zu kurz für eine Kante ({n0} mm).',
+  'error.Check.LoopsCoincide': '{o1} hat keine Breite: Zwei ihrer Ränder liegen entlang {o2} aufeinander.',
+  'error.Check.LoopsCross': '{o1} begrenzt keinen Bereich: Ihre Ränder kreuzen sich dort, wo {o2} {o3} kreuzt.',
   'error.Check.MeetsItself':
     'Das Ergebnis würde in sich selbst laufen: {o1} und {o2} treffen sich, wo der Körper nicht verbunden ist.',
   'error.Check.MeetingUndecided':
     'Ob sich {o1} und {o2} des Ergebnisses treffen, lässt sich nicht entscheiden. Das Ergebnis ist also nicht gesichert richtig.',
-  'error.Check.FaceTooNarrow': 'Die Fläche {o0} ist schmaler als die Mindestgröße ({n0} mm).',
-  'error.Check.Waist': 'Die Fläche {o0} verengt sich auf {n0} mm, unter die Mindestgröße.',
   'error.Operation.Profile.GapAtCorner': 'Das Profil hat eine Lücke an einer Ecke.',
   'error.Operation.Sweep.TooShort': 'Das Profil bewegt sich eine zu kurze Strecke ({n0} mm).',
   'error.Operation.Sweep.CrossesAxis': 'Das Profil kreuzt die Achse. Das Profil auf einer Seite der Achse halten.',
@@ -2353,7 +2359,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Loft.GuideCorner':
     'Die Leitkurve hat eine Ecke, wo {o0} auf {o1} trifft. Die Kurven einer Leitkurve müssen tangential ineinander ' +
     'übergehen.',
-  'error.Operation.Offset.TooCurved': 'Der Versatz ist zu groß für die Krümmung der Fläche.',
   'error.Operation.Blend.LaminarEdge': '{o0} ist eine offene Kante und lässt sich nicht verrunden oder fasen.',
   'error.Operation.Blend.SlitEdge': '{o0} liegt zweimal in derselben Fläche und lässt sich nicht verrunden oder fasen.',
   'error.Operation.Blend.SmoothEdge': '{o0} ist glatt; es gibt nichts zu verrunden oder zu fasen.',
@@ -2374,32 +2379,31 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.TooBig': 'Der Radius oder Abstand ist entlang {o0} zu groß.',
   'error.Operation.Blend.UnresolvedSection': 'Der Querschnitt entlang {o0} konnte nicht bestimmt werden.',
   'error.Operation.Blend.Overflow':
-    'Die Verrundung oder Fase entlang {o0} läuft über die Kante {o1}, die sich nicht erhalten lässt. Einen anderen Überlauf oder ein kleineres Maß wählen.',
+    'Die Verrundung oder Fase entlang {o0} läuft über {o1}, die sich nicht erhalten lässt. Einen anderen Überlauf oder ein kleineres Maß wählen.',
   'error.Operation.Blend.TakesAnotherEdge':
-    'Die Verrundung oder Fase entlang {o0} passt nicht neben die Kante {o1}, die zwischen denselben Flächen liegt, aber nicht ausgewählt ist, und würde sie mit wegnehmen. Ein kleineres Maß wählen oder diese Kante mit auswählen.',
+    'Die Verrundung oder Fase entlang {o0} passt nicht neben {o1}, die zwischen denselben Flächen liegt, aber nicht ausgewählt ist, und würde sie mit wegnehmen. Ein kleineres Maß wählen oder diese Kante mit auswählen.',
   'error.Operation.Blend.CannotExtend':
     'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß kann helfen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
   'error.Operation.Blend.CornerFailed': 'Die Ecke bei {o0} ließ sich nicht bauen.',
   'error.Operation.Blend.IntersectionFailed': 'Ein Schnitt der Verrundung oder Fase ist gescheitert.',
   'error.Operation.Blend.WrongMaterial':
-    'Das Profil entlang {o0} durchstößt die Stützfläche {o1} und ändert den Körper auf der falschen Seite.',
+    'Das Profil entlang {o0} durchstößt {o1} und ändert den Körper auf der falschen Seite.',
   'error.Operation.Blend.UnverifiedBoundary':
     'Die Grenze der Verrundung oder Fase an {o0} konnte nicht geprüft werden.',
   'error.Operation.Blend.ToleranceExceeded': 'Die Verrundung oder Fase bräuchte eine Toleranz über der Obergrenze.',
   'error.Operation.Blend.BelowMinimumSize': '{o0} und {o1} kommen sich näher als die Mindestgröße.',
   'error.Operation.Blend.Unclosed':
-    'Die neuen Kanten lassen auf Fläche {o0} eine Lücke. Versuche eine kleinere Rundung oder Fase.',
+    'Die neuen Kanten lassen auf {o0} eine Lücke. Versuche eine kleinere Rundung oder Fase.',
   'error.Operation.Blend.Unclosed.noFace':
     'Die neuen Kanten lassen eine Lücke. Versuche eine kleinere Rundung oder Fase.',
-  'error.Operation.Blend.Breakthrough': 'Die Verrundung oder Fase bricht in die Fläche {o0} ein.',
+  'error.Operation.Blend.Breakthrough': 'Die Verrundung oder Fase bricht in {o0} ein.',
   'error.Operation.Blend.ConsumesBody':
     'Die Verrundung oder Fase entlang {o0} würde den ganzen Körper entfernen. Ein kleineres Maß wählen.',
   'error.Operation.Blend.SplitsBody':
     'Die Verrundung oder Fase entlang {o0} würde den Körper in getrennte Stücke teilen. Ein kleineres Maß wählen.',
   'error.Operation.Blend.NotManifold': 'Die Verrundung oder Fase hinterließe Kanten mit einer oder drei Flächen.',
   'error.Operation.Blend.Touching': 'Die Verrundung oder Fase berührt {o0} ohne gemeinsame Kante.',
-  'error.Operation.Blend.Unnamed': 'Interner Fehler: Eine Fläche der Verrundung oder Fase hat keinen Namen.',
   'error.Operation.Blend.Unsupported.RunOut':
     'Die Flächen entlang {o0} werden irgendwo tangential; so eine Verrundung oder Fase lässt sich noch nicht bauen.',
   'error.Operation.Blend.Unsupported.Surface':
@@ -2407,15 +2411,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.Unsupported.Overflow':
     'Die Verrundung oder Fase entlang {o0} würde als Klippenkante an {o1} entlangrollen; das lässt sich noch nicht bauen. Ein kleineres Maß wählen.',
   'error.Operation.Blend.Unsupported.Vertex':
-    'Die Blends lassen sich bei {o0} noch nicht verbinden: Eine Ecke, an der alle Kanten bearbeitet werden, entsteht nur als Kugel gleicher Radien oder als ebene Ecke von Fasen.',
+    'Die Verrundungen oder Fasen lassen sich bei {o0} noch nicht verbinden: Eine Ecke, an der alle Kanten bearbeitet werden, entsteht nur als Kugel gleicher Radien oder als ebene Ecke von Fasen.',
   'error.Operation.Blend.Unsupported.Support':
-    'Die Verrundung oder Fase entlang {o0} ginge über die glatte Kante {o1} von einer Fläche auf die nächste; das lässt sich noch nicht bauen.',
+    'Die Verrundung oder Fase entlang {o0} ginge über {o1}, die glatt ist, von einer Fläche auf die nächste; das lässt sich noch nicht bauen.',
   'error.Operation.Blend.Unsupported.Ring':
-    'Die Verrundung oder Fase der geschlossenen Kante {o0} wird unterwegs von etwas geschnitten; das lässt sich noch nicht bauen.',
+    'Die Verrundung oder Fase von {o0}, die geschlossen ist, wird unterwegs von etwas geschnitten; das lässt sich noch nicht bauen.',
   'error.Operation.Blend.Unsupported.Strip':
     'Auf {o0} liegt etwas, das die Verrundung oder Fase entfernen würde, etwa ein Loch oder eine andere Kante; das lässt sich noch nicht bauen.',
   'error.Operation.Blend.Unsupported.Fold':
-    'Die Verrundung oder Fase entlang {o0} ist größer als die Krümmung des Bogens, dem sie folgt, und die Blends daneben können dort nicht übernehmen; das lässt sich noch nicht bauen. Ein kleineres Maß wählen.',
+    'Die Verrundung oder Fase entlang {o0} ist größer als die Krümmung des Bogens, dem sie folgt, und die Verrundungen oder Fasen daneben können dort nicht übernehmen; das lässt sich noch nicht bauen. Ein kleineres Maß wählen.',
   'error.Operation.Blend.Unsupported.Crease':
     'Die Verrundung oder Fase kann den Knick quer zur Kette bei {o0} nicht überqueren, wo ein verdrehter Sweep über einen Sprung der Krümmung seines Pfads läuft.',
   'error.Operation.Boolean.OpenOperand': '{o0} ist nicht geschlossen.',
@@ -2430,7 +2434,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Boolean.Unresolved':
     'Die Schnitte entscheiden nicht, was von {o0} bleibt: Die Körper berühren sich zu knapp.',
   'error.Operation.Boolean.SeamedRing':
-    'Die geschlossene Edge {o0} hat eine Naht in ihrer Curve, über die hinweg sie nicht geschnitten werden kann.',
+    '{o0} ist geschlossen und hat eine Naht in ihrer Kurve, über die hinweg sie nicht geschnitten werden kann.',
   'error.Operation.Boolean.Touching': '{o0} und {o1} berühren sich ohne gemeinsame Kante.',
   'error.Operation.Boolean.IntersectionFailed.NotConverged': 'Der Schnitt von {o0} und {o1} ist gescheitert.',
   'error.Operation.Boolean.IntersectionFailed.Coincident':
@@ -2710,7 +2714,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.NotCubic':
     'Nur ein kubischer Kontrollpunkt-Spline wird ohne Formänderung zu einem Spline durch Punkte. {o0} ist nicht kubisch.',
   'error.Sketch.SpatialOnly': '{o0} gibt es nur in einer 3D-Skizze.',
-  'error.Sketch.InvalidSpline': 'Der Spline ist ungültig.',
   'error.Internal.InvalidId': 'Interner Fehler des Kernels (ungültige ID). Das Bauteil ist unverändert.',
   'error.Internal.LocalInvariant': 'Interner Fehler des Kernels (verletzte Topologie). Das Bauteil ist unverändert.',
   'error.Internal.Check': 'Interner Fehler des Kernels (ungültiges Ergebnis). Das Bauteil ist unverändert.',
@@ -2738,7 +2741,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'bug.uncaptured': 'Der Kernel konnte das Teil nicht festhalten.',
   'bug.objects': 'Objekte',
   'bug.objectsHint':
-    'Faces, Edges oder Vertices in der 3D-Ansicht anklicken, um sie zu markieren; ein zweiter Klick nimmt die ' +
+    'Flächen, Kanten oder Eckpunkte in der 3D-Ansicht anklicken, um sie zu markieren; ein zweiter Klick nimmt die ' +
     'Markierung weg.',
   'bug.kind.face': 'Face',
   'bug.kind.edge': 'Edge',
@@ -3076,39 +3079,39 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.parameter.Mark': 'markierter Punkt',
   'subd.parameter.Extent': 'Ausdehnung',
   'subd.parameter.FacesBetween': 'Anzahl der Flächen zwischen den Schnitten',
-  'subd.error.Cage.FaceTooFewCorners': 'Die Fläche {e0} hat weniger als drei Ecken.',
-  'subd.error.Cage.FaceTooManyCorners': 'Die Fläche {e0} hat mehr Ecken, als eine Fläche haben darf.',
-  'subd.error.Cage.FaceRepeatsVertex': 'Die Fläche {e0} besucht den Eckpunkt {e1} zweimal.',
-  'subd.error.Cage.FaceVertexMissing': 'Eine Ecke der Fläche {e0} ist kein Eckpunkt des Käfigs.',
-  'subd.error.Cage.FaceSideWithoutEdge': 'Eine Seite der Fläche {e0} hat keine Kante.',
-  'subd.error.Cage.EdgeEndsEqual': 'Beide Enden der Kante {e0} sind derselbe Eckpunkt.',
-  'subd.error.Cage.EdgeVertexMissing': 'Ein Ende der Kante {e0} ist kein Eckpunkt des Käfigs.',
-  'subd.error.Cage.DuplicateEdge': 'Die Kanten {e0} und {e1} verbinden dieselben zwei Eckpunkte.',
-  'subd.error.Cage.EdgeWithoutFaces': 'Keine Fläche hat die Kante {e0}.',
-  'subd.error.Cage.EdgeTooManyFaces': 'Mehr als zwei Flächen teilen die Kante {e0}.',
-  'subd.error.Cage.VertexIsolated': 'An dem Eckpunkt {e0} endet keine Kante.',
-  'subd.error.Cage.VertexNotAFan': 'Die Flächen um den Eckpunkt {e0} bilden keinen einzelnen Fächer.',
-  'subd.error.Cage.EdgeNotOriented': 'Die beiden Flächen der Kante {e0} laufen in derselben Richtung durch sie.',
-  'subd.error.Cage.ValenceTooHigh': 'Der Eckpunkt {e0} hat mehr Kanten, als ein Eckpunkt haben darf.',
-  'subd.error.Cage.PositionNotFinite': 'Eine Koordinate des Eckpunkts {e0} ist keine Zahl.',
-  'subd.error.Cage.PositionOutsideModel': 'Der Eckpunkt {e0} liegt außerhalb des Modellraums.',
-  'subd.error.Cage.SharpnessOutOfRange': 'Die Schärfe der Kante {e0} liegt außerhalb ihres Bereichs.',
-  'subd.error.Cage.Frozen': 'Die Operation würde den gesperrten Eckpunkt {e0} entfernen.',
+  'subd.error.Cage.FaceTooFewCorners': 'Die Fläche {i0} hat weniger als drei Ecken.',
+  'subd.error.Cage.FaceTooManyCorners': 'Die Fläche {i0} hat mehr Ecken, als eine Fläche haben darf.',
+  'subd.error.Cage.FaceRepeatsVertex': 'Die Fläche {i0} besucht den Eckpunkt {i1} zweimal.',
+  'subd.error.Cage.FaceVertexMissing': 'Eine Ecke der Fläche {i0} ist kein Eckpunkt des Käfigs.',
+  'subd.error.Cage.FaceSideWithoutEdge': 'Eine Seite der Fläche {i0} hat keine Kante.',
+  'subd.error.Cage.EdgeEndsEqual': 'Beide Enden der Kante {i0} sind derselbe Eckpunkt.',
+  'subd.error.Cage.EdgeVertexMissing': 'Ein Ende der Kante {i0} ist kein Eckpunkt des Käfigs.',
+  'subd.error.Cage.DuplicateEdge': 'Die Kanten {i0} und {i1} verbinden dieselben zwei Eckpunkte.',
+  'subd.error.Cage.EdgeWithoutFaces': 'Keine Fläche hat die Kante {i0}.',
+  'subd.error.Cage.EdgeTooManyFaces': 'Mehr als zwei Flächen teilen die Kante {i0}.',
+  'subd.error.Cage.VertexIsolated': 'An dem Eckpunkt {i0} endet keine Kante.',
+  'subd.error.Cage.VertexNotAFan': 'Die Flächen um den Eckpunkt {i0} bilden keinen einzelnen Fächer.',
+  'subd.error.Cage.EdgeNotOriented': 'Die beiden Flächen der Kante {i0} laufen in derselben Richtung durch sie.',
+  'subd.error.Cage.ValenceTooHigh': 'Der Eckpunkt {i0} hat mehr Kanten, als ein Eckpunkt haben darf.',
+  'subd.error.Cage.PositionNotFinite': 'Eine Koordinate des Eckpunkts {i0} ist keine Zahl.',
+  'subd.error.Cage.PositionOutsideModel': 'Der Eckpunkt {i0} liegt außerhalb des Modellraums.',
+  'subd.error.Cage.SharpnessOutOfRange': 'Die Schärfe der Kante {i0} liegt außerhalb ihres Bereichs.',
+  'subd.error.Cage.Frozen': 'Die Operation würde den gesperrten Eckpunkt {i0} entfernen.',
   'subd.error.Cage.SizeNotPositive': '{parameter} muss eine positive Zahl sein.',
   'subd.error.Cage.CountOutOfRange': '{parameter} liegt außerhalb des Bereichs.',
   'subd.error.Cage.ValueOutOfRange': '{parameter} liegt außerhalb des Bereichs.',
   'subd.error.Cage.TooFewElements': 'Die Operation braucht mindestens {n0} Elemente dieser Art.',
   'subd.error.Cage.NotManifold': 'Das Ergebnis wäre bei {e0} keine mannigfaltige Fläche.',
   'subd.error.Cage.StitchCounts': 'Die Ketten haben {n0} und {n1} Eckpunkte; ein Vernähen braucht gleich viele.',
-  'subd.error.Cage.RepeatedVertex': 'Der Eckpunkt {e0} kommt mehr als einmal vor.',
-  'subd.error.Cage.NotAChain': 'Die Eckpunkte {e0} und {e1} sind nicht durch eine Kante verbunden.',
-  'subd.error.Cage.NotBoundary': 'Die Kante {e0} liegt nicht am Rand des Käfigs.',
-  'subd.error.Cage.NotInner': 'Die Kante {e0} liegt am Rand; die Operation braucht eine Kante zwischen zwei Flächen.',
+  'subd.error.Cage.RepeatedVertex': 'Der Eckpunkt {i0} kommt mehr als einmal vor.',
+  'subd.error.Cage.NotAChain': 'Die Eckpunkte {i0} und {i1} sind nicht durch eine Kante verbunden.',
+  'subd.error.Cage.NotBoundary': 'Die Kante {i0} liegt nicht am Rand des Käfigs.',
+  'subd.error.Cage.NotInner': 'Die Kante {i0} liegt am Rand; die Operation braucht eine Kante zwischen zwei Flächen.',
   'subd.error.Cage.NotSeparated':
-    'Ein Schnitt an der Kante {e0} würde ihre Flächen nicht trennen: eine zweite Kante an einem ihrer Enden wählen.',
+    'Ein Schnitt an der Kante {i0} würde ihre Flächen nicht trennen: eine zweite Kante an einem ihrer Enden wählen.',
   'subd.error.Cage.WouldPinch': 'Das Verbinden der Flächen um {e0} würde die Fläche an diesem Eckpunkt einschnüren.',
-  'subd.error.Cage.NoCrossingEdge': 'Neben der Kette am Eckpunkt {e0} liegt keine Fläche.',
-  'subd.error.Cage.VertexNotOnEdge': 'Der Eckpunkt {e0} ist kein Ende der Kante {e1}.',
+  'subd.error.Cage.NoCrossingEdge': 'Neben der Kette am Eckpunkt {i0} liegt keine Fläche.',
+  'subd.error.Cage.VertexNotOnEdge': 'Der Eckpunkt {i0} ist kein Ende der Kante {i1}.',
   'subd.error.Cage.DegenerateFit':
     'Für die Eckpunkte gibt es keine beste Form: Sie fallen zusammen, liegen auf einer Geraden oder streuen gleichmäßig.',
   'subd.error.Cage.UnknownElement': 'Der Käfig hat kein Element {e0}.',
@@ -3117,53 +3120,53 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.error.Cage.RatioOutOfRange': '{parameter} liegt außerhalb des erlaubten Bereichs.',
   'subd.error.Cage.ZeroDirection': 'Eine Richtung hat die Länge null.',
   'subd.error.Cage.NoNormal':
-    'Die Flächen am Eckpunkt {e0} haben keine gemeinsame Normale, entlang der sich bewegen ließe.',
-  'subd.error.Cage.FaceWithoutNormal': 'Die Fläche {e0} hat keinen Flächeninhalt und daher keine Normale.',
-  'subd.error.Cage.Orientation': 'Im Ergebnis liefen Flächen in derselben Richtung durch die Kante {e0}.',
+    'Die Flächen am Eckpunkt {i0} haben keine gemeinsame Normale, entlang der sich bewegen ließe.',
+  'subd.error.Cage.FaceWithoutNormal': 'Die Fläche {i0} hat keinen Flächeninhalt und daher keine Normale.',
+  'subd.error.Cage.Orientation': 'Im Ergebnis liefen Flächen in derselben Richtung durch die Kante {i0}.',
   'subd.error.Cage.NoBoundary': 'Die Flächen bilden eine ganze geschlossene Komponente: Es gibt keinen Rand.',
-  'subd.error.Cage.InsetTooLarge': 'Der Einzug der Fläche {e0} ist zu groß: Ihre Kopien würden sich kreuzen.',
-  'subd.error.Cage.NoRing': 'Durch die Kante {e0} geht kein Flächenring.',
-  'subd.error.Cage.RingCrossesItself': 'Der Ring durch die Fläche {e0} kreuzt sich selbst.',
-  'subd.error.Cage.NoFaceBeside': 'Die Kante {e0} hat auf der gewählten Seite keine Fläche.',
+  'subd.error.Cage.InsetTooLarge': 'Der Einzug der Fläche {i0} ist zu groß: Ihre Kopien würden sich kreuzen.',
+  'subd.error.Cage.NoRing': 'Durch die Kante {i0} geht kein Flächenring.',
+  'subd.error.Cage.RingCrossesItself': 'Der Ring durch die Fläche {i0} kreuzt sich selbst.',
+  'subd.error.Cage.NoFaceBeside': 'Die Kante {i0} hat auf der gewählten Seite keine Fläche.',
   'subd.error.Cage.OffsetFace':
-    'Der Versatz der Fläche {e0} ist nicht möglich: Die gewählten Kanten lassen weniger als zwei Seiten übrig.',
-  'subd.error.Cage.OffsetTooLarge': 'Die Versätze an der Kante {e0} würden sich treffen oder kreuzen.',
+    'Der Versatz der Fläche {i0} ist nicht möglich: Die gewählten Kanten lassen weniger als zwei Seiten übrig.',
+  'subd.error.Cage.OffsetTooLarge': 'Die Versätze an der Kante {i0} würden sich treffen oder kreuzen.',
   'subd.error.Cage.NoCommonFace': 'Die Punkte {e0} und {e1} haben keine gemeinsame Fläche.',
-  'subd.error.Cage.SameEdge': 'Zwei Punkte liegen auf der Kante {e0}: Der Schnitt liefe an ihr entlang.',
+  'subd.error.Cage.SameEdge': 'Zwei Punkte liegen auf der Kante {i0}: Der Schnitt liefe an ihr entlang.',
   'subd.error.Cage.RepeatedPoint': 'Der Punkt {e0} ist zweimal hintereinander genannt.',
   'subd.error.Cage.ExactNeedsComponent':
-    'Eine exakte Unterteilung braucht ganze Komponenten: Die Komponente der Fläche {e0} hat Flächen, die nicht gewählt sind.',
-  'subd.error.Cage.BevelTooLarge': 'Die Fase der Kante {e0} ist breiter als die Flächen daneben.',
-  'subd.error.Cage.BevelBoundary': 'Die Kante {e0} liegt am Rand; eine Fase entsteht zwischen zwei Flächen.',
+    'Eine exakte Unterteilung braucht ganze Komponenten: Die Komponente der Fläche {i0} hat Flächen, die nicht gewählt sind.',
+  'subd.error.Cage.BevelTooLarge': 'Die Fase der Kante {i0} ist breiter als die Flächen daneben.',
+  'subd.error.Cage.BevelBoundary': 'Die Kante {i0} liegt am Rand; eine Fase entsteht zwischen zwei Flächen.',
   'subd.error.Cage.BridgeCounts': 'Die Seiten haben {n0} und {n1} Eckpunkte; eine Brücke braucht gleich viele.',
   'subd.error.Cage.BridgeKinds':
     'Die Seiten {e0} und {e1} sind nicht von einer Art: zwei Schleifen, zwei Ketten oder zwei Flächenmengen.',
-  'subd.error.Cage.NotALoop': 'Die Kante {e0} gehört zu keiner geschlossenen Schleife von Randkanten.',
+  'subd.error.Cage.NotALoop': 'Die Kante {i0} gehört zu keiner geschlossenen Schleife von Randkanten.',
   'subd.error.Cage.GridCount':
-    'Die Schleife durch die Kante {e0} hat eine Anzahl von Eckpunkten, die kein Gitter füllt.',
+    'Die Schleife durch die Kante {i0} hat eine Anzahl von Eckpunkten, die kein Gitter füllt.',
   'subd.error.Cage.SymmetryAnchorMissing': 'Die Symmetrie nennt die Fläche {n0}, die der Käfig nicht hat.',
-  'subd.error.Cage.SymmetryOverlap': 'Die Fläche {e0} liegt in einer Komponente, die schon symmetrisch ist.',
-  'subd.error.Cage.SymmetryVertexOutside': 'Der Eckpunkt {e0} liegt außerhalb des Grundbereichs seiner Symmetrie.',
+  'subd.error.Cage.SymmetryOverlap': 'Die Fläche {i0} liegt in einer Komponente, die schon symmetrisch ist.',
+  'subd.error.Cage.SymmetryVertexOutside': 'Der Eckpunkt {i0} liegt außerhalb des Grundbereichs seiner Symmetrie.',
   'subd.error.Cage.SymmetryVertexOffPlane':
-    'Der Eckpunkt {e0} liegt nahe an einer Ebene seiner Symmetrie, aber nicht auf ihr.',
-  'subd.error.Cage.SymmetryFaceInPlane': 'Die Fläche {e0} liegt in einer Ebene ihrer Symmetrie.',
+    'Der Eckpunkt {i0} liegt nahe an einer Ebene seiner Symmetrie, aber nicht auf ihr.',
+  'subd.error.Cage.SymmetryFaceInPlane': 'Die Fläche {i0} liegt in einer Ebene ihrer Symmetrie.',
   'subd.error.Cage.SymmetryBroken':
-    'Der Eckpunkt {e0} hat auf der anderen Halbebene seiner Symmetrie keinen genauen Partner.',
+    'Der Eckpunkt {i0} hat auf der anderen Halbebene seiner Symmetrie keinen genauen Partner.',
   'subd.error.Cage.SymmetryNotExpandable': 'Die Bilder von {e0} ergäben keinen gültigen Käfig.',
   'subd.error.Cage.PlanesNotPerpendicular': 'Die Ebenen einer Spiegelsymmetrie müssen senkrecht aufeinander stehen.',
   'subd.error.Cage.SymmetryConflict': 'Die Operation hat bei {e0} Komponenten mit verschiedenen Symmetrien verbunden.',
-  'subd.error.Cage.NothingKept': 'Von der Komponente der Fläche {e0} bleibt im Bereich der Symmetrie nichts übrig.',
-  'subd.error.Cage.NoSymmetry': 'Die Komponente der Fläche {e0} hat keine Symmetrie.',
+  'subd.error.Cage.NothingKept': 'Von der Komponente der Fläche {i0} bleibt im Bereich der Symmetrie nichts übrig.',
+  'subd.error.Cage.NoSymmetry': 'Die Komponente der Fläche {i0} hat keine Symmetrie.',
   'subd.error.Cage.NoSuchImage': 'Das Element {e0} hat kein solches Bild.',
   'subd.error.Cage.NoSurface':
     'Die Hülle hat bei {e0} keine Fläche, daher läuft nichts, was ihre Grenzpunkte oder Normalen braucht.',
-  'subd.error.Cage.Unreachable': 'Der Eckpunkt {e0} erreicht sein Ziel mit den freien Eckpunkten nicht.',
+  'subd.error.Cage.Unreachable': 'Der Eckpunkt {i0} erreicht sein Ziel mit den freien Eckpunkten nicht.',
   'subd.error.Cage.PullDiverged':
-    'Die Ziele des Ziehens setzen sich nicht: Der Eckpunkt {e0} hat sich in der letzten Runde am meisten bewegt.',
-  'subd.error.Cage.NoTarget': 'Es gibt kein Ziel, zu dem der Eckpunkt {e0} gezogen werden kann.',
+    'Die Ziele des Ziehens setzen sich nicht: Der Eckpunkt {i0} hat sich in der letzten Runde am meisten bewegt.',
+  'subd.error.Cage.NoTarget': 'Es gibt kein Ziel, zu dem der Eckpunkt {i0} gezogen werden kann.',
   'subd.error.Cage.NotMappable':
     '{parameter} lässt sich nicht auf das Bild übertragen, an dem die Operation angegeben ist.',
-  'subd.error.Cage.SymmetricComponent': 'Die Komponente der Fläche {e0} hat eine Symmetrie: Sie zuerst aufheben.',
+  'subd.error.Cage.SymmetricComponent': 'Die Komponente der Fläche {i0} hat eine Symmetrie: Sie zuerst aufheben.',
   'subd.error.Cage.CurveNotMeasurable':
     'Die Länge von {parameter} ließ sich nicht bestimmen, sie kann nicht in gleiche Teile geteilt werden.',
   'subd.error.Cage.CurveTooShort': '{parameter} ist für die Anzahl der Flächen zu kurz.',
@@ -3180,10 +3183,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.error.Cage.ZeroVolume': 'Das geschlossene Ergebnis schließt kein Volumen ein.',
   'subd.error.Cage.NotFourSided':
     'Fläche {n0} benötigt vier verbundene Seiten oder zwei glatte geschlossene Ränder, die einen Ring bilden.',
-  'subd.error.Cage.NotARow': 'Am Eckpunkt {e0} gibt es keine Reihe von Vierecken neben dem Rand.',
+  'subd.error.Cage.NotARow': 'Am Eckpunkt {i0} gibt es keine Reihe von Vierecken neben dem Rand.',
   'subd.error.Cage.TargetEmpty':
     'Das Ziel hat zwischen den Punkten, die den beiden Enden der Kette am nächsten liegen, keine Ausdehnung.',
-  'subd.error.Cage.NoTangentPlane': 'Die Fläche neben dem Ziel hat nahe dem Eckpunkt {e0} keine Tangentialebene.',
+  'subd.error.Cage.NoTangentPlane': 'Die Fläche neben dem Ziel hat nahe dem Eckpunkt {i0} keine Tangentialebene.',
   'subd.error.Cage.TargetMismatch':
     'Das Ziel passt nicht zur Kette: Eine geschlossene Kette braucht ein geschlossenes Ziel ohne Ecken.',
   'subd.error.Cage.ShapeOutsideModel': 'Die Form passt nicht in den Modellraum.',

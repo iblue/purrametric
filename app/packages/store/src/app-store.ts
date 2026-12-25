@@ -956,6 +956,17 @@ function withQuality(
 }
 
 /**
+ * Whether the kernel refused `body` because the content to open is none it reads: what the application asks for with
+ * a document is right by itself, so that only the content can be wrong.
+ */
+function isUnreadContent(body: Revived<RequestBody>, error: Revived<RequestError>): boolean {
+  return (
+    error.type === 'badRequest' &&
+    (body.type === 'openPart' || (body.type === 'assembly' && body.request.type === 'openAssembly'))
+  );
+}
+
+/**
  * Creates the store and its kernel client.
  *
  * # Preconditions
@@ -1307,7 +1318,7 @@ export function createApp(dependencies: AppDependencies): App {
       followInspection(body.type, outcome.body);
       reportTranslation(outcome.body);
     } else if (outcome.kind === 'failed' && reportRefusal) {
-      notify('error', refusalNotice(outcome.error));
+      notify('error', isUnreadContent(body, outcome.error) ? { kind: 'notOpened' } : refusalNotice(outcome.error));
     } else if (outcome.kind === 'unavailable') {
       notify('error', { kind: 'unavailable' });
     }

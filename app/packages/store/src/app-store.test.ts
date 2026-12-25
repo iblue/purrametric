@@ -1963,6 +1963,8 @@ describe('documents', () => {
     kernel.opensParts = false;
     await app.actions.openStored('Gear');
     expect(app.store.getState().document).toEqual(BRACKET);
+    // What is wrong is the content, not what the application asked.
+    expect(messages(app).at(-1)).toEqual({ kind: 'notOpened' });
   });
 
   it('opens a file with its name, not stored, and starts a new part unnamed', async () => {
