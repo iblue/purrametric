@@ -17,7 +17,7 @@ use crate::sketch::Sketch;
 use crate::solve::DragPull;
 use crate::system::System;
 use crate::test_support::{
-    SOLVED, arc, assert_rows_match_quotients, circle, constrain, empty, entity, fix, ground, line, named, point,
+    arc, assert_rows_match_quotients, circle, constrain, empty, entity, fix, ground, line, named, point,
 };
 
 /// The fullnesses the tests go through.

@@ -6,7 +6,7 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{Curve, CurveEval};
-use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec2, Vec3, sin_cos};
+use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec2, sin_cos};
 
 use crate::conic_tests::{Implicit, by_name, conic, curve_of, fullness, points};
 use crate::constraint::{Constraint, GeometricConstraint as G};
