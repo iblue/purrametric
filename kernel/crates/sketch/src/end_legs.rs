@@ -34,14 +34,24 @@ enum Fate {
 
 impl Sketch {
     /// Whether nothing holds the handle `far` of the spline `spline` but its leg from `end`: it is not held, nothing but
-    /// the spline and the leg is built on it, and no constraint names it but with `end`, which tells the direction or
-    /// the length of the leg. Such a handle can move along the leg.
+    /// the spline and the leg is built on it, no pattern turns about it, and no constraint names it but with `end`, which
+    /// tells the direction or the length of the leg; nor does anything but its pattern hold what repeats it. Such a
+    /// handle can move along the leg, and takes its instances along ([`Sketch::instances_behind`]).
     ///
     /// # Cost
-    /// O(entities + constraints).
+    /// O(i · (points + entities + constraints)) for the i points of instances that follow it.
     pub(crate) fn is_of_leg_alone(&self, spline: EntityId, [end, far]: [SketchPointId; 2]) -> bool {
         let names_end = |c: ConstraintId| self.constraint(c).constraint.points().contains(&end);
-        !self.is_built_beside(spline, far) && self.constraints_on_point(far).into_iter().all(names_end)
+        let repeats = |e: EntityId| self.entity(e).instance.is_some() && self.constraints_on_entity(e).is_empty();
+        let is_of_pattern_alone = |instance: SketchPointId| {
+            !self.is_center_of_pattern(instance)
+                && self.constraints_on_point(instance).is_empty()
+                && self.entities_on_point(instance).into_iter().all(repeats)
+        };
+        !self.is_built_beside(spline, far)
+            && !self.is_center_of_pattern(far)
+            && self.constraints_on_point(far).into_iter().all(names_end)
+            && self.instances_behind(far).into_iter().all(is_of_pattern_alone)
     }
 
     /// Whether the point `point` of the spline `spline` stays without it: it is held, or an entity other than the spline

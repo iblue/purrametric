@@ -18,6 +18,7 @@ use crate::entity::{
 };
 use crate::error::SketchError;
 use crate::id::SketchObject;
+use crate::pattern::PatternSpec;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{
     Mantle, SOLVED, build, circle_edits, condition, created, entity_id, ground, line_edits, named, position,
@@ -1200,4 +1201,47 @@ fn a_relation_that_goes_on_from_the_handle_does_not_turn_the_leg() {
         let moved = p.position.dist(position(&bridged, &p.name));
         assert!(moved < 1e-9, "{:?} moved by {moved}", p.name);
     }
+}
+
+#[test]
+fn a_leg_that_turns_takes_its_instances_along() {
+    // The spline with the handle of its end, repeated about the origin, one instance of it again about a point away,
+    // and a line from its end that the leg is to run on from.
+    let about = |seed: SketchRef, center: SketchRef| SketchEdit::AddPattern {
+        seeds: vec![seed],
+        layout: PatternSpec::Circular {
+            center,
+            count: 3,
+            turn: None,
+        },
+        skipped: Vec::new(),
+    };
+    let show = SketchEdit::ShowHandle {
+        entity: created(4, 0),
+        end: END,
+    };
+    let more = [vec![show], line_from(6, END, 30.0, 5.0)].concat();
+    let (s, c) = with_spline(more);
+    let (spline, straight) = (&c[4][0], &c[7][0]);
+    let origin = named(&s.point(s.origin()).name);
+    let (s, _) = s.edit(&[about(named(spline), origin)]).expect("repeats");
+    let instance = s.instances_of_entity(entity_id(&s, spline))[0].0;
+    let away = SketchEdit::AddPoint {
+        position: Vec3::new(60.0, 40.0, 0.0),
+    };
+    let again = about(named(&s.entity(instance).name), created(0, 0));
+    let (s, _) = s.edit(&[away, again]).expect("repeats");
+    let (after, _) = s.edit(&[tangent(named(spline), named(straight))]).expect("holds");
+    let handle = &c[5][0];
+    for (_, p) in s.points().filter(|(_, p)| p.instance.is_none() && p.name != *handle) {
+        let moved = p.position.dist(position(&after, &p.name));
+        assert!(moved < 1e-9, "{:?} moved by {moved}", p.name);
+    }
+    let length = |s: &Sketch| position(s, handle).dist(position(s, &c[3][0]));
+    assert!(
+        (length(&s) - length(&after)).abs() < 1e-9,
+        "{} {}",
+        length(&s),
+        length(&after)
+    );
 }

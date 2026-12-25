@@ -105,11 +105,12 @@ impl Sketch {
     /// Of two legs that both start anew against each other, the one whose handle has the earlier name stays; of several
     /// relations of one leg, the one with the curve of the earliest name gives the direction. The solver applies every
     /// constraint from there, also those of the handle. On a Surface Sketch the right angle is that of its flat, which
-    /// the solve corrects to that on the Faces. The copies of a handle on other turns start with it.
+    /// the solve corrects to that on the Faces. The copies of a handle on other turns and its instances start with it.
     ///
     /// # Cost
     /// One scan of the entities and, with handles, one of the constraints, O(log h) per lookup and O(h) space for h
-    /// handles; per leg that starts anew the curve it is related to and one projection onto it.
+    /// handles; per leg that starts anew the curve it is related to and one projection onto it, and one scan of the
+    /// points for each of its instances.
     pub(crate) fn handle_starts(&self, before: &Sketch) -> BTreeMap<SketchPointId, Vec3> {
         let mut ends = BTreeMap::new();
         for (id, entity) in self.own_entities().filter(|(_, e)| e.instance.is_none()) {
@@ -157,10 +158,18 @@ impl Sketch {
                 starts.insert(handle, (other_name, place));
             }
         }
+        let on_turns = |(handle, (_, place)): (_, (_, Vec3))| self.place_on_every_turn(handle, place);
+        let mut starts: BTreeMap<SketchPointId, Vec3> = starts.into_iter().flat_map(on_turns).collect();
+        let instances: Vec<SketchPointId> = starts.keys().flat_map(|&p| self.instances_behind(p)).collect();
+        if !instances.is_empty() {
+            let mut turned = self.clone();
+            for (&point, &place) in &starts {
+                turned.set_position(point, place);
+            }
+            turned.place_images(instances.iter().copied(), self);
+            starts.extend(instances.into_iter().map(|p| (p, turned.point(p).position)));
+        }
         starts
-            .into_iter()
-            .flat_map(|(handle, (_, place))| self.place_on_every_turn(handle, place))
-            .collect()
     }
 
     /// The entity as a leg of a spline whose handles `ends` holds: a line from the end of the spline to the handle, in

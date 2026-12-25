@@ -450,8 +450,9 @@ impl Sketch {
     /// piece has those of the original: so it is the original there. At a cut the piece gets a handle with its leg
     /// where its derivative there puts it ([`Sketch::put_handle`]); where the original ends, the end stays as it was: a
     /// natural end natural, and a handle moved towards its end by the share of the parameter of the original the piece
-    /// takes, as the parameter of the piece runs over it from 0 to 1 again. A handle something else is on or holds
-    /// ([`Sketch::is_of_leg_alone`]), e.g. that of an instance, stays where it is, and the piece gets one of its own.
+    /// takes, as the parameter of the piece runs over it from 0 to 1 again, and its instances with it. A handle something
+    /// else is on or holds ([`Sketch::is_of_leg_alone`]), e.g. that of an instance, stays where it is, and the piece gets
+    /// one of its own.
     ///
     /// # Preconditions
     /// `from` lies before `to` on the curve, of a closed curve at most a period before it.
@@ -513,6 +514,8 @@ impl Sketch {
                     handles[k] = Some(match own {
                         Some(handle) => {
                             self.set_position(handle, place);
+                            let signs = self.clone();
+                            self.place_images(self.instances_behind(handle), &signs);
                             self.carry_leg(original, [end.point, handle], handle);
                             handle
                         }

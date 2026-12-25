@@ -4,7 +4,7 @@
 
 use pm_numerics::{Motion2, equal_exact};
 
-use crate::entity::TurnCopy;
+use crate::entity::{SketchPoint, TurnCopy};
 use crate::id::{EntityId, SketchPointId};
 use crate::pattern::InstanceOf;
 use crate::sketch::Sketch;
@@ -58,6 +58,22 @@ impl Sketch {
         let of_motion = self.motion_of_instance(image, self);
         let of_motion = of_motion.iter().flat_map(|motion| motion.points());
         self.original_of_image(image).into_iter().chain(of_motion).collect()
+    }
+
+    /// The points of instances that repeat `point`, directly or as a point of another instance, each after the one it
+    /// repeats.
+    ///
+    /// # Cost
+    /// O(i · points) for i instances found.
+    pub(crate) fn instances_behind(&self, point: SketchPointId) -> Vec<SketchPointId> {
+        let mut found = vec![point];
+        let mut next = 0;
+        while let Some(&of) = found.get(next) {
+            let repeats = |p: &SketchPoint| p.instance.is_some_and(|instance| instance.of == of);
+            found.extend(self.points().filter(|(_, p)| repeats(p)).map(|(id, _)| id));
+            next += 1;
+        }
+        found.split_off(1)
     }
 
     /// Puts every one of `images` where its original lies under its motion, one after the other: the originals and the

@@ -1,6 +1,7 @@
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
 use pm_geometry::{Continuity, CubicEnds, CurveEval};
 use pm_naming::Name;
+use pm_numerics::Vec3;
 
 use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
@@ -9,8 +10,9 @@ use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
+use crate::pattern::PatternSpec;
 use crate::sketch::Sketch;
-use crate::test_support::{condition, constrain, dimension, empty, entity, line, named, point};
+use crate::test_support::{condition, constrain, created, dimension, empty, entity, line, named, point};
 
 /// How far a place on a curve that is to be the old one may lie beside it, in mm.
 const SAME: f64 = 1e-6;
@@ -385,6 +387,91 @@ fn a_handle_that_something_else_is_built_on_stays_and_the_piece_gets_one_of_its_
         .expect("the piece at the end");
     let [_, own] = after.entity(piece).geometry.leg_pairs()[0];
     assert_ne!(own, handle);
+}
+
+/// Three instances in all of `seed` about `center`.
+fn repeated(seed: SketchRef, center: SketchRef) -> SketchEdit {
+    SketchEdit::AddPattern {
+        seeds: vec![seed],
+        layout: PatternSpec::Circular {
+            center,
+            count: 3,
+            turn: None,
+        },
+        skipped: Vec::new(),
+    }
+}
+
+/// The sketch with its spline `spline` split in the middle, whose pieces and their instances lie on the splines of
+/// `s`, one instance on each.
+fn split_with_its_instances(s: &Sketch, spline: EntityId) -> Sketch {
+    let old = curve(s, spline);
+    let split = SketchEdit::Split {
+        entity: name(s, spline),
+        at: SplitPlace::Nearest(old.curve.eval(0.5 * (old.t0 + old.t1))),
+    };
+    let (after, _) = s.edit(&[split]).expect("splits");
+    let was: Vec<EntityCurve> = splines(s).into_iter().map(|e| curve(s, e)).collect();
+    let is: Vec<EntityCurve> = splines(&after).into_iter().map(|e| curve(&after, e)).collect();
+    assert_eq!(is.len(), 2 * was.len());
+    for new in is {
+        let places: Vec<_> = (0..=20)
+            .map(|k| new.curve.eval(new.t0 + (new.t1 - new.t0) * f64::from(k) / 20.0))
+            .collect();
+        let is_on = |old: &EntityCurve| {
+            let away = |&p| old.curve.project(p, old.t0, old.t1).1;
+            places.iter().map(away).all(|away| away < SAME)
+        };
+        assert_eq!(was.iter().filter(|old| is_on(old)).count(), 1);
+    }
+    after
+}
+
+#[test]
+fn the_instances_of_a_handle_go_with_it_when_its_spline_is_cut() {
+    // An instance that is repeated itself is solved for, from where the cut puts it.
+    let (s, spline, _) = through_points();
+    let center = named(&s.point(s.origin()).name);
+    let (s, _) = s.edit(&[repeated(name(&s, spline), center)]).expect("repeats");
+    let instance = name(&s, s.instances_of_entity(spline)[0].0);
+    let add = SketchEdit::AddPoint {
+        position: Vec3::new(60.0, 40.0, 0.0),
+    };
+    let (s, _) = s.edit(&[add, repeated(instance, created(0, 0))]).expect("repeats");
+    let after = split_with_its_instances(&s, spline);
+    let handles: Vec<SketchPointId> = s.entity(spline).geometry.leg_pairs().iter().map(|leg| leg[1]).collect();
+    for (id, point) in s
+        .points()
+        .filter(|(id, p)| p.instance.is_none() && !handles.contains(id))
+    {
+        assert!(after.point(id).position.dist(point.position) < SAME, "{:?}", point.name);
+    }
+}
+
+#[test]
+fn a_handle_a_pattern_turns_about_or_whose_instance_is_built_on_stays() {
+    let (s, spline, _) = through_points();
+    let handle = s.entity(spline).geometry.leg_pairs()[0][1];
+    let center = named(&s.point(handle).name);
+    let (about_it, _) = s.edit(&[repeated(name(&s, spline), center)]).expect("repeats");
+    let origin = named(&s.point(s.origin()).name);
+    let (repeated, _) = s.edit(&[repeated(name(&s, spline), origin)]).expect("repeats");
+    let instance = repeated.instances_behind(handle)[0];
+    let mut built_on = repeated.clone();
+    let away = point(&mut built_on, 8.0, -60.0);
+    let hanging = line(&mut built_on, instance, away);
+    let after = split_with_its_instances(&about_it, spline);
+    assert!(after.point(handle).position.dist(s.point(handle).position) < SAME);
+    // No pattern repeats the old handle any more: the line keeps a point of its own there.
+    let after = split_with_its_instances(&built_on, spline);
+    let [was, is] = [&built_on, &after].map(|s| {
+        let ends = s.entity(hanging).geometry.points();
+        ends.into_iter().map(|p| s.point(p).position).collect::<Vec<_>>()
+    });
+    assert!(
+        was.iter().zip(&is).all(|(was, is)| was.dist(*is) < SAME),
+        "{was:?} {is:?}"
+    );
 }
 
 #[test]
