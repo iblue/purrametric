@@ -2367,11 +2367,11 @@ impl Coded for DriverRefusal {
                 data.objects([dimension]);
                 error.describe(data);
             }
-            DriverRefusal::OutOfRange { dimension, range } => {
-                data.objects([dimension]);
+            DriverRefusal::OutOfRange { object, range } => {
+                data.objects([object]);
                 SketchError::OutOfRange(*range).describe(data);
             }
-            DriverRefusal::Count { pattern, error } => {
+            DriverRefusal::Pattern { pattern, error } => {
                 data.objects([pattern]);
                 error.describe(data);
             }

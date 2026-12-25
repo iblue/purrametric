@@ -35,7 +35,7 @@ const PATTERN: SketchPatternView = {
     first: { step: { entity: 75, dimension: 76, spacing: 'step' }, count: 3 },
     second: null,
   },
-  expressions: { first: null, second: null },
+  expressions: { first: null, second: null, distance: null },
   skipped: [{ first: 3, second: 1 }],
   instances: [
     { index: { first: 2, second: 1 }, position: [130, 40, 0] },
@@ -62,7 +62,10 @@ function repeated(sketch: SketchView): SketchView {
 
 /** The sketch with the line and its pattern, whose number of instances follows a variable. */
 function driven(sketch: SketchView): SketchView {
-  return { ...repeated(sketch), patterns: [{ ...PATTERN, expressions: { first: 'rows', second: null } }] };
+  return {
+    ...repeated(sketch),
+    patterns: [{ ...PATTERN, expressions: { first: 'rows', second: null, distance: null } }],
+  };
 }
 
 /**
@@ -122,6 +125,27 @@ const VALUES: Readonly<Record<string, { readonly value: number; readonly namesVa
   '=rows': { value: 5, namesVariable: true },
   '=2 * 3': { value: 6, namesVariable: false },
 };
+
+/** The test kernel `inner` whose sketch has the line drawn, so that a click finds it. */
+function seeing(inner: (request: Request) => ScriptedAnswer) {
+  return (request: Request): ScriptedAnswer => {
+    const answered = inner(request);
+    if (answered.kind !== 'ok' || answered.body.type !== 'sketch') {
+      return answered;
+    }
+    const before = answered.buffers ?? new Uint8Array();
+    const ends = new Float32Array(LINE.points.flatMap(({ position }) => position));
+    const buffers = new Uint8Array(before.length + ends.byteLength);
+    buffers.set(before);
+    buffers.set(new Uint8Array(ends.buffer), before.length);
+    const polylines = [{ $buffer: 'f32' as const, offset: before.length, len: ends.length }];
+    const { sketch } = answered.body;
+    const entities = sketch.entities.map((entity) =>
+      entity.name === LINE.entity.name ? { ...entity, polylines } : entity,
+    );
+    return { ...answered, buffers, body: { ...answered.body, sketch: { ...sketch, entities } } };
+  };
+}
 
 /** The test kernel `inner` that also evaluates the expressions of `VALUES`. */
 function evaluating(inner: (request: Request) => ScriptedAnswer) {
@@ -191,7 +215,9 @@ describe('the page of a new pattern', () => {
     fireEvent.focus(count);
     fireEvent.change(count, { target: { value: '=rows' } });
     // The kernel evaluates the text again with every preview, whatever number goes with it.
-    await waitFor(() => expect(previews().at(-1)).toMatchObject({ expressions: { first: '=rows', second: null } }));
+    await waitFor(() =>
+      expect(previews().at(-1)).toMatchObject({ expressions: { first: '=rows', second: null, distance: null } }),
+    );
     await waitFor(() => expect(previews().at(-1)).toMatchObject({ layout: { first: { count: 5 } } }));
     fireEvent.blur(count);
     await waitFor(() => expect(count).toHaveProperty('value', '5'));
@@ -203,6 +229,38 @@ describe('the page of a new pattern', () => {
     fireEvent.change(count, { target: { value: '4' } });
     await waitFor(() =>
       expect(previews().at(-1)).toMatchObject({ layout: { first: { count: 4 } }, expressions: { first: null } }),
+    );
+  });
+
+  it('shows where the instances along a curve go, the distance only while they lie by one', async () => {
+    const shell = await openSketchShell(seeing(evaluating(previewing())));
+    await act(async () => shell.app.actions.select([60]));
+    fireEvent.click(barCommand(t('token.CurvePattern')));
+    await screen.findByText(t('pattern.seedSection'));
+    const last = () => shell.transport.requestsOf('previewSketch').at(-1)?.ops[0];
+    // Along the line itself, where the box of the curve waits for the click.
+    expect(last()).toBeUndefined();
+    fireEvent.pointerMove(shell.overlay, pointerAt(100, 55));
+    fireEvent.pointerDown(shell.overlay, pointerAt(100, 55));
+    fireEvent.pointerUp(shell.overlay, pointerAt(100, 55));
+    const evenly = { type: 'alongCurve', path: named(60), spacing: { type: 'even' }, reverse: false, turned: true };
+    await waitFor(() => expect(last()).toMatchObject({ layout: evenly }));
+    expect(screen.queryByRole('textbox', { name: t('sketch.pattern.distance') })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: t('sketch.pattern.fromEnd') }));
+    fireEvent.change(screen.getByRole('combobox', { name: t('pattern.spacingMode') }), {
+      target: { value: 'distance' },
+    });
+    fireEvent.change(screen.getByRole('combobox', { name: t('sketch.pattern.orientation') }), {
+      target: { value: 'shifted' },
+    });
+    const distance = field('sketch.pattern.distance');
+    fireEvent.focus(distance);
+    fireEvent.change(distance, { target: { value: '=rows' } });
+    await waitFor(() =>
+      expect(last()).toMatchObject({
+        layout: { spacing: { type: 'distance', distance: 5 }, reverse: true, turned: false },
+        expressions: { first: null, second: null, distance: '=rows' },
+      }),
     );
   });
 

@@ -54,7 +54,8 @@ export type SketchToolId =
   | 'bridge'
   | 'mirror'
   | 'linearPattern'
-  | 'circularPattern';
+  | 'circularPattern'
+  | 'curvePattern';
 
 /**
  * What a line being drawn starts on: an existing point, if it starts at one, and the curves its start lies on, each as

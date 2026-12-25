@@ -244,7 +244,7 @@ impl Sketch {
             || self.is_center_of_pattern(p)
     }
 
-    /// True if a constraint, a copy on another turn or a pattern that repeats it or lies about it uses the entity: it
+    /// True if a constraint, a copy on another turn or a pattern that repeats it or follows it uses the entity: it
     /// cannot go without them.
     ///
     /// # Cost
@@ -253,7 +253,7 @@ impl Sketch {
         !self.constraints_on_entity(e).is_empty()
             || !self.copies_of_entity(e).is_empty()
             || self.is_seed(e)
-            || self.is_axis_of_pattern(e)
+            || self.is_guide_of_pattern(e)
     }
 
     /// Marks the points and entities of a content that are copies on another turn, all of which are in the sketch

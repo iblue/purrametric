@@ -7,7 +7,7 @@ import type { InstanceIndex } from "./InstanceIndex";
 import type { NameId } from "./NameId";
 import type { ShapeSpec } from "./ShapeSpec";
 import type { SketchChamferSpec } from "./SketchChamferSpec";
-import type { SketchCountExpressions } from "./SketchCountExpressions";
+import type { SketchPatternExpressions } from "./SketchPatternExpressions";
 import type { SketchPatternSpec } from "./SketchPatternSpec";
 import type { SketchRef } from "./SketchRef";
 import type { SplitPlaceSpec } from "./SplitPlaceSpec";
@@ -127,9 +127,9 @@ seeds: Array<SketchRef>,
  */
 layout: SketchPatternSpec, 
 /**
- * The expressions of its numbers of instances; missing for none.
+ * The expressions of its numbers; missing for none.
  */
-expressions: SketchCountExpressions, 
+expressions: SketchPatternExpressions, 
 /**
  * The instances not to make.
  */
@@ -147,9 +147,9 @@ seeds: Array<SketchRef>,
  */
 layout: SketchPatternSpec, 
 /**
- * The expressions of its numbers of instances from now on; missing for none, also where it followed one.
+ * The expressions of its numbers from now on; missing for none, also where it followed one.
  */
-expressions: SketchCountExpressions, 
+expressions: SketchPatternExpressions, 
 /**
  * The instances not to make from now on.
  */

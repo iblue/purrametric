@@ -18,7 +18,7 @@ use crate::constraint::Constraint;
 use crate::derivation::{Derivation, DerivationKind};
 use crate::entity::{EntityGeometry, TurnCopy};
 use crate::error::SketchError;
-use crate::pattern::{CountExpressions, PatternLayout, Steps};
+use crate::pattern::{PatternExpressions, PatternLayout, Steps};
 use crate::place::{FacesMemory, KeptPlaces, KeptTurns, PointPlace};
 use crate::sketch::{Sketch, SketchSpace};
 
@@ -85,7 +85,7 @@ pub struct ContentPattern {
     /// Where its instances lie.
     pub layout: PatternLayout<Name, Name>,
     /// The expressions that its numbers of instances follow.
-    pub expressions: CountExpressions,
+    pub expressions: PatternExpressions,
     /// The instances that are not made, ascending.
     pub skipped: Vec<Steps>,
     /// The entities of instances that the user took over, by their seeds.
@@ -408,7 +408,7 @@ impl Sketch {
             sketch.check_constraint(&sketch.constraint(id).constraint)?;
         }
         sketch.release_relations();
-        if sketch.has_driven_count() {
+        if sketch.has_driven_pattern() {
             // Checked, but kept as stored: a number may have changed since the instances were made.
             sketch.clone().settle_patterns()?;
         } else {

@@ -86,6 +86,8 @@ export interface MeasureFieldProps {
    * only takes the value of what is typed, e.g. outside the part.
    */
   readonly number?: Revived<FeatureParameter> | undefined;
+  /** What keeps the expression the value follows, for one that is none of a feature, e.g. of a pattern of a sketch. */
+  readonly driver?: NumberDriver;
 }
 
 /**
@@ -427,6 +429,7 @@ export function MeasureField({
   leading,
   invalid = false,
   number,
+  driver,
 }: MeasureFieldProps) {
   const t = useTranslate();
   const locale = useUi((state) => state.locale);
@@ -434,6 +437,7 @@ export function MeasureField({
   const entry = useNumberEntry({
     kind: numberKind(unit),
     number,
+    driver,
     value,
     absent,
     format,

@@ -293,12 +293,14 @@ fn follower_moves(sketch: &Sketch, system: &System, free: &Freedom, point: Sketc
         .expect("a follower is a point of an instance")
         .of;
     let at = |p: SketchPointId| sketch.point(p).position;
-    let moved = motion.moved(at(of), at);
+    let mut by_points = Vec::new();
+    let moved = motion.moved(at(of), at, |p, derivative| by_points.push((p, derivative)));
+    by_points.push((of, moved.by_original));
     let coordinates = 0..system.dimension();
     coordinates.clone().any(|row| {
-        let derivatives: Vec<(usize, f64)> = std::iter::once((of, moved.by_original))
-            .chain(moved.by_points())
-            .flat_map(|(p, derivative)| {
+        let derivatives: Vec<(usize, f64)> = by_points
+            .iter()
+            .flat_map(|&(p, derivative)| {
                 let (column, by) = (system.point_column(p), derivative.row(row));
                 coordinates.clone().map(move |k| (column + k, by[k]))
             })

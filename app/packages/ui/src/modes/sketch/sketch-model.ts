@@ -385,11 +385,22 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
 }
 
 /**
- * The entities that are the steps of a pattern: a construction line per direction, or the construction arc of its turn.
+ * The entities that are the steps of a pattern: a construction line per direction, or the construction arc of its turn;
+ * none of a pattern along a curve, which has none.
  */
 export function stepsOf({ layout }: Revived<SketchPatternView>): readonly NameId[] {
-  const steps = layout.type === 'linear' ? [layout.first.step, layout.second?.step] : [layout.turn];
-  return steps.flatMap((step) => (step ? [step.entity] : []));
+  const steps = () => {
+    switch (layout.type) {
+      case 'linear':
+        return [layout.first.step, layout.second?.step];
+      case 'circular':
+      case 'circularAboutLine':
+        return [layout.turn];
+      case 'alongCurve':
+        return [];
+    }
+  };
+  return steps().flatMap((step) => (step ? [step.entity] : []));
 }
 
 /**

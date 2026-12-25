@@ -469,6 +469,10 @@ const SKETCH_COMMANDS: readonly Command[] = [
     ...toolCommand('circularPattern', 'sketchCircularPattern', 'token.CircularPattern', 'tip.tool.circularPattern'),
     searchLabel: 'tool.circularPattern',
   },
+  {
+    ...toolCommand('curvePattern', 'sketchCurvePattern', 'token.CurvePattern', 'tip.tool.curvePattern'),
+    searchLabel: 'tool.curvePattern',
+  },
   command({
     id: 'construction',
     independent: true,
@@ -1255,7 +1259,7 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
       label: 'panel.modify',
       sections: [
         ['tool.trim', 'tool.split', 'tool.extend', 'tool.fillet', 'tool.chamfer', 'tool.bridge', 'deleteSelection'],
-        ['tool.mirror', 'tool.linearPattern', 'tool.circularPattern'],
+        ['tool.mirror', 'tool.linearPattern', 'tool.circularPattern', 'tool.curvePattern'],
         ['showHandles', 'tool.insertSplinePoint', 'raiseSplineDegree', 'convertSpline'],
       ],
       promoted: ['tool.trim', 'tool.extend', 'tool.fillet'],

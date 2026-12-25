@@ -136,6 +136,9 @@ describe('openingPattern', () => {
     const layout = { type: 'circularAboutLine', axis: LINE_1, count: 3, turn: null } as const;
     const aboutLine = { ...PATTERN_SKETCH, patterns: [{ ...PATTERN.view, layout }] };
     expect(openingPattern(PATTERN.name, aboutLine)?.sketchTool).toBe('circularPattern');
+    const path = { type: 'alongCurve', path: LINE_1, count: 3, spacing: { type: 'even' } } as const;
+    const curved = { ...PATTERN.view, layout: { ...path, reverse: false, turned: true } };
+    expect(openingPattern(PATTERN.name, { patterns: [curved] })?.sketchTool).toBe('curvePattern');
     expect(openingPattern(PATTERN.name, TEST_SKETCH)).toBeNull();
   });
 });
@@ -146,11 +149,8 @@ describe('patternOnPage', () => {
     expect(patternOnPage({ sketchTool: 'line', sketchPattern: NEW })).toBeNull();
     expect(patternOnPage({ sketchTool: 'circularPattern', sketchPattern: NEW })).toBeNull();
     expect(patternOnPage({ sketchTool: 'linearPattern', sketchPattern: null })).toBeNull();
-    expect([isPatternTool('linearPattern'), isPatternTool('circularPattern'), isPatternTool('mirror')]).toEqual([
-      true,
-      true,
-      false,
-    ]);
+    const tools = ['linearPattern', 'circularPattern', 'curvePattern', 'mirror'] as const;
+    expect(tools.map(isPatternTool)).toEqual([true, true, true, false]);
   });
 });
 
@@ -179,7 +179,7 @@ describe('a double click with the select tool', () => {
 });
 
 /** A tool of a pattern on its page: what the page holds goes on with every effect, as the controller carries it out. */
-function onPage(kind: 'linear' | 'circular', draft: PatternDraft, activeField: string) {
+function onPage(kind: 'linear' | 'circular' | 'curve', draft: PatternDraft, activeField: string) {
   const tool = instantiate(patternTool(kind));
   let held = draft;
   const carryOut = (asked: readonly ToolEffect[]) => {
@@ -247,6 +247,12 @@ describe('an undo on the page of a pattern', () => {
     expect(center.held().layout).not.toEqual(about.layout);
     center.undo();
     expect(center.held().layout).toEqual(about.layout);
+    const over = newPattern('curve', [CIRCLE], TEST_LOOKUP);
+    const path = onPage('curve', over, 'patternPath');
+    path.press(curve(LINE_1));
+    expect(path.held().layout).toMatchObject({ path: { name: LINE_1 } });
+    path.undo();
+    expect(path.held().layout).toEqual(over.layout);
   });
 
   it('forgets a click on what the sketch no longer holds, and all on a pattern that is read again', () => {

@@ -5,7 +5,7 @@
 //! uses. A sequence depends on its number only, so that one that fails is found again. Every build runs the first ones,
 //! and [`many_spatial_sequences_are_told`] any others.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
@@ -26,14 +26,16 @@ use crate::entity::{
 use crate::error::SketchError;
 use crate::id::{EntityId, PatternId, SketchPointId};
 use crate::pattern::{
-    AngularStep, LinearDirection, LinearStep, PatternAngle, PatternAxis, PatternDirection, PatternLayout, PatternSpec,
-    Spacing, StepSpec, Steps,
+    AngularStep, CurveDirection, CurveSpacing, LinearDirection, LinearStep, PatternAngle, PatternAxis,
+    PatternDirection, PatternLayout, PatternSpec, Spacing, StepSpec, Steps,
 };
 use crate::sequence_tests::{Doing, chosen};
 use crate::shape::Shape;
 use crate::sight::{DEPTH_WEIGHT, Pointer};
 use crate::sketch::{Sketch, SketchSpace};
-use crate::test_support::{Nowhere, created, ground, named, sketch_name};
+use crate::test_support::{
+    Nowhere, created, goes_with_a_path, ground, motion_along, named, sketch_name, takes_others_with_a_path,
+};
 
 /// How many sequences run: enough for every act with every other, and few enough for a test of every build.
 const SEQUENCES: u64 = 60;
@@ -642,6 +644,20 @@ impl Hand {
         }
     }
 
+    /// A layout along a curve of the sketch, evenly over it or by a distance, which can lead beyond its end.
+    fn along(&mut self, path: &Name) -> PatternSpec<SketchRef, SketchRef> {
+        PatternSpec::Along(CurveDirection {
+            path: named(path),
+            count: 2 + self.below(4) as u32,
+            spacing: match self.once_in(2) {
+                true => CurveSpacing::Even,
+                false => CurveSpacing::Distance(self.random.between(0.05, 0.4) * ROOM),
+            },
+            reverse: self.once_in(2),
+            turned: self.once_in(2),
+        })
+    }
+
     /// Another layout of a pattern of its kind, with its step where it has one or with a new one, about the same line
     /// or another, and one instance skipped or none.
     fn lay_out_again(&mut self, s: &Sketch) -> Option<SketchEdit> {
@@ -668,6 +684,13 @@ impl Hand {
                 };
                 self.turn(&axis, is_kept)
             }
+            PatternLayout::Along(along) => {
+                let path = match self.once_in(2) {
+                    true => s.entity(along.path).name.clone(),
+                    false => self.entity(s, is_curve)?,
+                };
+                self.along(&path)
+            }
         };
         let skipped = if self.once_in(2) { vec![(2, 1)] } else { Vec::new() };
         Some(SketchEdit::SetPattern {
@@ -679,8 +702,8 @@ impl Hand {
         })
     }
 
-    /// A pattern of up to two entities the user drew, about a line of the sketch, in a row along one or along x, or in
-    /// a grid; none where there are patterns enough.
+    /// A pattern of up to two entities the user drew, about a line of the sketch, along one of its curves, in a row
+    /// along a line or along x, or in a grid; none where there are patterns enough.
     fn repeat(&mut self, s: &Sketch) -> Option<SketchEdit> {
         if s.patterns().count() == MOST_PATTERNS {
             return None;
@@ -690,7 +713,10 @@ impl Hand {
             .filter(|(_, e)| is_curve(&e.geometry) && !e.is_taken() && !e.construction);
         let drawn: Vec<Name> = drawn.map(|(_, e)| e.name.clone()).collect();
         let seeds: BTreeSet<Name> = [self.of(&drawn)?, self.of(&drawn)?].into();
-        let layout = if self.once_in(2) {
+        let layout = if self.once_in(3) {
+            let path = self.entity(s, is_curve)?;
+            self.along(&path)
+        } else if self.once_in(2) {
             let axis = self.entity(s, is_line)?;
             self.turn(&axis, false)
         } else {
@@ -1042,6 +1068,7 @@ fn motion_of(s: &Sketch, layout: &PatternLayout<SketchPointId, EntityId>, steps:
             };
             Transform::from_rotation_about(from, along, angle)
         }
+        PatternLayout::Along(along) => motion_along(s, along, steps.first),
     }
 }
 
@@ -1078,9 +1105,12 @@ fn assert_sound(s: &Sketch, case: &str) {
             );
         }
     }
+    let mut motions: BTreeMap<_, Transform> = BTreeMap::new();
     for (id, p) in s.points() {
         let Some(instance) = p.instance else { continue };
-        let motion = motion_of(s, &s.pattern(instance.pattern).layout, instance.steps);
+        let motion = motions
+            .entry((instance.pattern, instance.steps))
+            .or_insert_with(|| motion_of(s, &s.pattern(instance.pattern).layout, instance.steps));
         let beside = place(s, id).dist(motion.apply_point(place(s, instance.of)));
         assert!(
             beside <= OFF,
@@ -1116,9 +1146,9 @@ fn assert_follows(before: &Sketch, after: &Sketch, held: &Name, to: Vec3, sight:
 /// At how many places along a curve a cut is checked.
 const PLACES: u32 = 12;
 
-/// Checks a cut from `before` to `after`: no point the sketch keeps moves, and what is left of the curve lies where it
-/// did, all of it after a split. After an extension that is what was there, on what is there now, unless something
-/// else is on the end.
+/// Checks a cut from `before` to `after`: no point the sketch keeps moves but those of instances along the curve, and
+/// what is left of the curve lies where it did, all of it after a split. After an extension that is what was there, on
+/// what is there now, unless something else is on the end.
 fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
     let (SketchEdit::Split { entity, .. } | SketchEdit::Trim { entity, .. } | SketchEdit::Extend { entity, .. }) = edit
     else {
@@ -1159,7 +1189,7 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
                 ends.contains(&before.root_of(p))
                     && (!before.constraints_on_point(p).is_empty() || on_it.len() > 1 || on_it.iter().any(is_bound))
             }));
-    if is_held {
+    if is_held || takes_others_with_a_path(before, after) {
         return;
     }
     // The derivative by the parameter of a piece is less than that of the whole, so a handle goes along its leg towards
@@ -1189,7 +1219,10 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
     };
     // The images of an end that is extended go with it.
     let goes = |p: SketchPointId| extended.is_some_and(|end| before.point(before.root_of(p)).name == *end);
-    for (_, p) in before.points().filter(|&(id, _)| !goes(id)) {
+    for (_, p) in before
+        .points()
+        .filter(|&(id, _)| !goes(id) && !goes_with_a_path(before, after, id))
+    {
         let Ok(id) = after.point_id(&p.name) else { continue };
         let moved = place(after, id).dist(p.position);
         // The middle of an arc goes to the middle of what it is after.

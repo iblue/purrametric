@@ -435,6 +435,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die gewählten Elemente entlang einer oder zweier Richtungen wiederholen. Der Abstand bleibt als Bemaßung, die Anzahl ist änderbar.',
   'tip.tool.circularPattern':
     'Die gewählten Elemente um einen Punkt wiederholen, über die volle Drehung oder um einen Winkel. Die Anzahl ist änderbar.',
+  'tip.tool.curvePattern':
+    'Die gewählten Elemente entlang einer Kurve wiederholen, gleichmäßig oder im Abstand, mitgedreht oder nicht. Die Anzahl ist änderbar.',
   'tip.constraint.horizontal': 'Linien waagerecht machen oder Punkte auf gleiche Höhe bringen.',
   'tip.constraint.vertical': 'Linien senkrecht machen oder Punkte übereinander bringen.',
   'tip.constraint.depth': 'Linien entlang z legen oder Punkte entlang z hintereinander bringen (3D-Skizze).',
@@ -490,6 +492,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.mirror': 'Elemente spiegeln',
   'tool.linearPattern': 'Lineares Skizzenmuster',
   'tool.circularPattern': 'Kreisförmiges Skizzenmuster',
+  'tool.curvePattern': 'Skizzenmuster entlang einer Kurve',
 
   'constraint.horizontal': 'Waagerecht',
   'constraint.vertical': 'Senkrecht',
@@ -660,8 +663,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.pattern.center': 'Mittelpunkt',
   'sketch.pattern.centerHint': 'Einen Punkt anklicken, oder einen Kreis oder Bogen für seinen Mittelpunkt.',
   'sketch.pattern.axisHint': 'Eine Linie oder gerade Kante anklicken, um die gedreht wird.',
+  'sketch.pattern.path': 'Kurve',
+  'sketch.pattern.pathHint': 'Eine Linie, einen Bogen, einen Spline oder eine Kante anklicken, der das Muster folgt.',
+  'sketch.pattern.fromEnd': 'Vom Ende der Kurve aus',
   'sketch.pattern.spacing.step': 'Bis zur nächsten',
   'sketch.pattern.spacing.whole': 'Bis zur letzten',
+  'sketch.pattern.spacing.even': 'Gleichmäßig über die Kurve',
+  'sketch.pattern.spacing.distance': 'Im Abstand',
+  'sketch.pattern.orientation': 'Ausrichtung',
+  'sketch.pattern.orientation.turned': 'Mit der Kurve gedreht',
+  'sketch.pattern.orientation.shifted': 'Wie das Original',
   'sketch.pattern.fullTurn': 'Volle Drehung',
   'sketch.pattern.distance': 'Abstand',
   'sketch.pattern.angle': 'Winkel',
@@ -1543,6 +1554,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Anklicken, was das aktive Feld aufnimmt. Ein Klick auf den Marker einer Instanz überspringt sie oder holt sie zurück. Dann Enter drücken.',
   'hint.tool.circularPattern':
     'Anklicken, was das aktive Feld aufnimmt. Ein Klick auf den Marker einer Instanz überspringt sie oder holt sie zurück. Dann Enter drücken.',
+  'hint.tool.curvePattern':
+    'Anklicken, was das aktive Feld aufnimmt. Ein Klick auf den Marker einer Instanz überspringt sie oder holt sie zurück. Dann Enter drücken.',
 
   'status.coordinates': 'X {x}   Y {y}',
   'status.coordinatesInSpace': 'X {x}   Y {y}   Z {z}',
@@ -1882,6 +1895,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.MeowNurbs': 'meowNURBS',
   'token.LinearPattern': 'Lineares Muster',
   'token.CircularPattern': 'Kreismuster',
+  'token.CurvePattern': 'Muster entlang einer Kurve',
   'token.Instance': 'Instanz',
   'token.Transform': 'Transformation',
   'token.Text': 'Text',

@@ -11,25 +11,28 @@ use pm_numerics::{
 use crate::curve::arc_normal;
 use crate::entity::{ArcEntity, EntityGeometry, SketchPoint, TurnCopy};
 use crate::id::{EntityId, PatternId, SketchPointId};
-use crate::pattern::{Axis, InstanceOf};
+use crate::pattern::{Axis, InstanceMotion, InstanceOf, PlacedPaths};
 use crate::sketch::Sketch;
 
 impl Sketch {
     /// The original of an image, with the motion that takes it to the image where the points of the motion lie now;
     /// none for what is no image, and for a copy on another turn where the sketch does not go around any more. The
-    /// sense of a step is taken from `signs` ([`Sketch::instance_motion`]).
+    /// sense of a step is taken from `signs` and the curves patterns go along from `paths` ([`Sketch::motion_to`]).
     fn original_and_motion<T>(
         &self,
         copy: Option<TurnCopy<T>>,
         instance: Option<InstanceOf<T>>,
         signs: &Sketch,
+        paths: &mut PlacedPaths,
     ) -> Option<(T, Transform)> {
         if let Some(copy) = copy {
             return Some((copy.of, self.turn_motion()?.power(copy.turn).in_space()));
         }
         let instance = instance?;
-        let motion = self.instance_motion(self.pattern(instance.pattern), instance.steps, signs);
-        Some((instance.of, motion.motion(|p| self.point(p).position)))
+        Some((
+            instance.of,
+            self.motion_to(instance.pattern, instance.steps, signs, paths),
+        ))
     }
 
     /// The entity whose image `entity` is, with the motion that takes it there; none for an entity that is no image.
@@ -41,7 +44,7 @@ impl Sketch {
     /// The entity exists in this sketch.
     pub(crate) fn motion_of_image(&self, entity: EntityId, signs: &Sketch) -> Option<(EntityId, Transform)> {
         let entity = self.entity(entity);
-        self.original_and_motion(entity.copy, entity.instance, signs)
+        self.original_and_motion(entity.copy, entity.instance, signs, &mut PlacedPaths::default())
     }
 
     /// The point whose image `point` is; none for a point that is no image.
@@ -54,14 +57,14 @@ impl Sketch {
         of_copy.or(point.instance.map(|instance| instance.of))
     }
 
-    /// The points the place of an image follows from: its original and, of an instance, the points of the step or the
-    /// centre of its pattern; none for a point that is no image.
+    /// The points the place of an image follows from: its original and, of an instance, the points of the step, the
+    /// axis or the curve of its pattern; none for a point that is no image.
     ///
     /// # Preconditions
     /// The point exists in this sketch.
     pub(crate) fn followed_by_image(&self, image: SketchPointId) -> Vec<SketchPointId> {
         let of_motion = self.motion_of_instance(image, self);
-        let of_motion = of_motion.iter().flat_map(|motion| motion.points());
+        let of_motion = of_motion.iter().flat_map(InstanceMotion::points);
         self.original_of_image(image).into_iter().chain(of_motion).collect()
     }
 
@@ -91,9 +94,10 @@ impl Sketch {
     /// # Cost
     /// O(points), with a motion for each.
     pub(crate) fn place_images(&mut self, images: impl IntoIterator<Item = SketchPointId>, signs: &Sketch) {
+        let mut paths = PlacedPaths::default();
         for id in images {
             let point = self.point(id);
-            let Some((of, motion)) = self.original_and_motion(point.copy, point.instance, signs) else {
+            let Some((of, motion)) = self.original_and_motion(point.copy, point.instance, signs, &mut paths) else {
                 continue;
             };
             let place = motion.apply_point(self.point(of).position);
@@ -135,7 +139,7 @@ impl Sketch {
 
     /// Puts the images that a change left behind where they go, and the middles of the arcs that end there halfway
     /// ([`Sketch::halve_arcs_at`]): those of the points `moved`, and those whose motion takes them elsewhere now, as
-    /// their pattern has another number of instances. An image that takes part in a solve with
+    /// their pattern has another number of instances or its curve was cut. An image that takes part in a solve with
     /// unknowns of its own would hold back what it repeats and what its motion follows from if it began where that was.
     ///
     /// # Parameters
@@ -156,12 +160,13 @@ impl Sketch {
             return false;
         }
         let signs = self.signs_since(before);
+        let mut paths = PlacedPaths::default();
         let mut gone = moved.clone();
         let mut has_moved = false;
         for image in images {
             let point = self.point(image);
             let was = point.position;
-            let Some((of, motion)) = self.original_and_motion(point.copy, point.instance, &signs) else {
+            let Some((of, motion)) = self.original_and_motion(point.copy, point.instance, &signs, &mut paths) else {
                 continue;
             };
             let place = motion.apply_point(self.point(of).position);
@@ -190,7 +195,7 @@ impl Sketch {
     }
 
     /// The images of the sketch, each after what its place follows from ([`Sketch::followed_by_image`]): its original,
-    /// and the points of the step and the axis of its pattern, which may be images themselves.
+    /// and the points of the step, the axis or the curve of its pattern, which may be images themselves.
     ///
     /// # Cost
     /// O(points), and per image O(images its pattern follows from).
@@ -203,8 +208,7 @@ impl Sketch {
                     .layout
                     .steps()
                     .flat_map(|&step| self.entity(step).geometry.points());
-                let of_axis = pattern.layout.axis().map(|axis| self.turn_axis(axis));
-                let points = of_axis.iter().flat_map(|axis| axis.points()).chain(of_steps);
+                let points = self.points_of_guide(&pattern.layout).into_iter().chain(of_steps);
                 (id, points.filter(is_image).collect())
             })
             .collect();

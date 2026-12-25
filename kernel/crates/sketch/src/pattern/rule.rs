@@ -35,8 +35,8 @@ impl Sketch {
     /// the user on the same points (module doc), with its relations; a circle keeps the radius of its seed by an
     /// `EqualRadius`. The legs of a spline or a conic in that instance come with it, as they go with it. What repeats
     /// the replaced one in a later pattern repeats the new one, with the relations on it, and a pattern about the
-    /// replaced one lies about the new one; a point that lay on it as the
-    /// image of one a cut took off, e.g. of a sharp corner, and that such a pattern repeats as well, is held on it.
+    /// replaced one lies about the new one; a point that lay on it as the image of one a cut took off, e.g. of a sharp
+    /// corner, and that such a pattern repeats as well, is held on it.
     ///
     /// # Errors
     /// [`SketchError::StepOfPattern`] with a step.
@@ -139,7 +139,7 @@ impl Sketch {
 
     /// Puts `pieces` in the place of the entity `old` in every pattern that repeats it, also among what the user took
     /// over: each piece has the instances `old` had. A pattern about `old` lies about the first of them, which goes the
-    /// same way.
+    /// same way, and one along it goes along the piece it began on.
     ///
     /// # Preconditions
     /// There is a piece; every one runs along `old` in its direction.
@@ -147,14 +147,15 @@ impl Sketch {
     /// # Cost
     /// O(patterns · seeds).
     pub(crate) fn replace_in_patterns(&mut self, old: EntityId, pieces: &[EntityId]) {
-        let about: Vec<PatternId> = self
-            .patterns()
-            .filter(|(_, p)| p.layout.axis() == Some(&PatternAxis::Line(old)))
-            .map(|(id, _)| id)
-            .collect();
-        for id in about {
-            if let PatternLayout::Circular { axis, .. } = &mut self.patterns_arena_mut().get_mut(id).layout {
-                *axis = PatternAxis::Line(pieces[0]);
+        let of_old = self.patterns().filter(|(_, p)| p.layout.guide() == Some(&old));
+        let followed: Vec<PatternId> = of_old.map(|(id, _)| id).collect();
+        for id in followed {
+            match &mut self.patterns_arena_mut().get_mut(id).layout {
+                PatternLayout::Circular { axis, .. } => *axis = PatternAxis::Line(pieces[0]),
+                PatternLayout::Along(along) => {
+                    along.path = pieces[if along.reverse { pieces.len() - 1 } else { 0 }];
+                }
+                PatternLayout::Linear { .. } => unreachable!("a linear pattern follows its steps alone"),
             }
         }
         for id in self.patterns_with(&[old]) {

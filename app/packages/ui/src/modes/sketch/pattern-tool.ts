@@ -1,7 +1,7 @@
-// The tools of the patterns of the sketch, linear and circular: while the page of a pattern is open, clicks pick what
-// its active field takes, and a click on the marker of an instance skips it or brings it back. What the page holds is
-// the kernel's preview all the time, wherever the pointer is; Enter makes it.
-import type { NameId, Revived, SketchView } from '@purrametric/protocol';
+// The tools of the patterns of the sketch, linear, circular and along a curve: while the page of a pattern is open,
+// clicks pick what its active field takes, and a click on the marker of an instance skips it or brings it back. What
+// the page holds is the kernel's preview all the time, wherever the pointer is; Enter makes it.
+import type { NameId, Revived, SketchPatternView, SketchView } from '@purrametric/protocol';
 import type { Op } from '@purrametric/store';
 
 import { toggledSkip } from '../../features/pattern-instances';
@@ -35,11 +35,20 @@ import {
 const TOOLS = {
   linear: 'linearPattern',
   circular: 'circularPattern',
+  curve: 'curvePattern',
 } as const satisfies { readonly [K in PatternKind]: SketchToolId };
+
+/** The kind of a pattern as its page tells them apart, by the layout the sketch reports. */
+const KINDS = {
+  linear: 'linear',
+  circular: 'circular',
+  circularAboutLine: 'circular',
+  alongCurve: 'curve',
+} as const satisfies { readonly [K in SketchPatternView['layout']['type']]: PatternKind };
 
 /** Whether `tool` is one that holds a pattern (see `UiState.sketchPattern`). */
 export function isPatternTool(tool: SketchToolId): boolean {
-  return tool === TOOLS.linear || tool === TOOLS.circular;
+  return tool === TOOLS.linear || tool === TOOLS.circular || tool === TOOLS.curve;
 }
 
 /**
@@ -51,8 +60,7 @@ export function openingPattern(
   { patterns }: Pick<Revived<SketchView>, 'patterns'>,
 ): Pick<UiState, 'sketchTool' | 'editedPattern' | 'dimension'> | null {
   const view = patterns.find((pattern) => pattern.name === name);
-  const kind = view?.layout.type === 'linear' ? 'linear' : 'circular';
-  return view ? { sketchTool: TOOLS[kind], editedPattern: name, dimension: null } : null;
+  return view ? { sketchTool: TOOLS[KINDS[view.layout.type]], editedPattern: name, dimension: null } : null;
 }
 
 /**

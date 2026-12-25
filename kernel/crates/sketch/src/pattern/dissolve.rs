@@ -32,7 +32,7 @@ use crate::quantity::Axis;
 use crate::sketch::Sketch;
 
 use super::settle::{EntityImages, Images};
-use super::{SketchPattern, Steps};
+use super::{PlacedPaths, SketchPattern, Steps};
 
 /// A relation of an instance: the condition, with its expression where it has one.
 type Relation = (Constraint<SketchPointId, EntityId>, Option<Expression>);
@@ -153,8 +153,9 @@ impl Sketch {
         let extents = along_axes.map(|on_axis| self.extent_of(&on_axis));
         let extent = largest_exact(extents, 0.0, "an extent for a tolerance, of which any would do");
         let mut relations: Vec<Relation> = Vec::new();
+        let mut paths = PlacedPaths::default();
         for steps in pattern.made() {
-            let motion = self.motion_to(id, steps);
+            let motion = self.motion_to(id, steps, self, &mut paths);
             let mut frame = Frame::default();
             // Lines the frame holds, once those along an axis of the sketch are in it.
             let mut turned: Vec<(Axis, EntityId)> = Vec::new();

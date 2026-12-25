@@ -178,7 +178,7 @@ pub fn dimension_expression(text: &str, values: &VariableValues) -> Result<(Opti
 }
 
 /// The expression typed for a number of instances of the open sketch and its value under `values`: the expression where
-/// it names a variable, none where it names none, for [`pm_sketch::CountExpressions`].
+/// it names a variable, none where it names none, for [`pm_sketch::PatternExpressions`].
 ///
 /// # Errors
 /// [`Refusal::Expression`] for a text that does not parse, an expression without a value, and one whose value is no
@@ -191,6 +191,24 @@ pub fn count_expression(text: &str, values: &VariableValues) -> Result<(Option<E
     match NumberKind::Count.accept(value) {
         Ok(Number::Count(count)) => Ok((expression, count)),
         Ok(Number::Real(_)) => unreachable!("a count is accepted as a count"),
+        Err(error) => Err(Refusal::Expression { number: None, error }),
+    }
+}
+
+/// The expression typed for a length of a pattern of the open sketch and its value under `values`, in mm, as
+/// [`count_expression`] gives them for a number of instances.
+///
+/// # Errors
+/// [`Refusal::Expression`] for a text that does not parse, an expression without a value, and one whose value is no
+/// length.
+///
+/// # Cost
+/// A parse and an evaluation.
+pub fn length_expression(text: &str, values: &VariableValues) -> Result<(Option<Expression>, f64), Refusal> {
+    let (expression, value) = dimension_expression(text, values)?;
+    match NumberKind::Length.accept(value) {
+        Ok(Number::Real(length)) => Ok((expression, length)),
+        Ok(Number::Count(_)) => unreachable!("a length is no count"),
         Err(error) => Err(Refusal::Expression { number: None, error }),
     }
 }

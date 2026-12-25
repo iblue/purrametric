@@ -28,8 +28,8 @@ use pm_protocol::sketch::{
     ConstraintSpec as C, DerivationKindSpec, ShapeSpec, SketchChamferSpec, SketchOp, SketchRef as R, SplitPlaceSpec,
 };
 use pm_protocol::sketch_pattern::{
-    SketchAngularStepSpec, SketchCountExpressions, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternSpec,
-    SketchSpacing, SketchTurnSpec,
+    SketchAngularStepSpec, SketchCurveSpacing, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternExpressions,
+    SketchPatternSpec, SketchSpacing, SketchTurnSpec,
 };
 use pm_sketch::{
     Constraint, DerivationKind, Entity, EntityGeometry, EntityId, GeometricConstraint, PatternAxis, PatternId,
@@ -695,7 +695,7 @@ impl Hand {
         all.iter().map(|name| play.bench().n(name)).collect()
     }
 
-    /// A pattern, linear or about a point.
+    /// A pattern, linear, about a point or along a curve.
     fn pattern(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Option<SketchOp> {
         let entities = self.entities(play, s);
         let spacing = if self.once_in(2) {
@@ -704,7 +704,11 @@ impl Hand {
             SketchSpacing::Whole
         };
         let count = 2 + self.below(3) as u32;
-        let layout = if self.once_in(2) {
+        let layout = if self.once_in(3) {
+            let path = self.path(s, input)?;
+            let path = play.bench().n(&path);
+            self.along(path, count)
+        } else if self.once_in(2) {
             let along = self.straight(s, input).filter(|_| self.once_in(2));
             let along = along.map(|name| play.bench().n(&name));
             let step = SketchLinearStepSpec::New {
@@ -732,20 +736,54 @@ impl Hand {
         Some(SketchOp::AddPattern {
             seeds: entities,
             layout,
-            expressions: self.expressions(),
+            expressions: self.expressions(&layout),
             skipped: Vec::new(),
         })
     }
 
-    /// What the number of instances of a pattern follows: the variable `n` or nothing.
-    fn expressions(&mut self) -> SketchCountExpressions {
-        SketchCountExpressions {
-            first: self.once_in(2).then(|| "=n".to_string()),
-            second: None,
+    /// A curve of the sketch or an edge of the model for a pattern to go along.
+    fn path(&mut self, s: &Sketch, input: &State) -> Option<Name> {
+        match self.once_in(3) {
+            true => self.object(input, EntityKind::Edge),
+            false => self.entity(s, |_| true),
         }
     }
 
-    /// Another number of instances for one of the patterns, or the variable it follows.
+    /// `count` instances along the curve `path`.
+    fn along(&mut self, path: R, count: u32) -> SketchPatternSpec {
+        let distance = self.random.between(0.06 * self.paper, 0.5 * self.paper);
+        SketchPatternSpec::AlongCurve {
+            path,
+            count,
+            spacing: match self.once_in(2) {
+                true => SketchCurveSpacing::Even,
+                false => SketchCurveSpacing::Distance { distance },
+            },
+            reverse: self.once_in(3),
+            turned: self.once_in(2),
+        }
+    }
+
+    /// What the numbers of a pattern of the layout `layout` follow: the number of instances the variable `n` or
+    /// nothing, a distance along a curve the variable `v` or nothing.
+    fn expressions(&mut self, layout: &SketchPatternSpec) -> SketchPatternExpressions {
+        let first = self.once_in(2).then(|| "=n".to_string());
+        let distance = match layout {
+            SketchPatternSpec::AlongCurve {
+                spacing: SketchCurveSpacing::Distance { distance },
+                ..
+            } => self.once_in(2).then(|| format!("=v * {distance}")),
+            _ => None,
+        };
+        SketchPatternExpressions {
+            first,
+            second: None,
+            distance,
+        }
+    }
+
+    /// Another number of instances for one of the patterns, or the variable it follows; for one along a curve also
+    /// another way of spacing and turning the instances.
     fn recount(&mut self, play: &mut Play, s: &Sketch) -> Option<SketchOp> {
         let all: Vec<PatternId> = s.patterns().map(|(id, _)| id).collect();
         let pattern = s.pattern(self.of(&all)?);
@@ -754,8 +792,16 @@ impl Hand {
             Spacing::Whole => SketchSpacing::Whole,
         };
         let count = 1 + self.below(5) as u32;
+        let along = match pattern.layout {
+            PatternLayout::Along(along) => {
+                let path = play.bench().n(&s.entity(along.path).name);
+                Some(self.along(path, count))
+            }
+            _ => None,
+        };
         let mut n = |name: &Name| play.bench().n(name);
         let layout = match pattern.layout {
+            PatternLayout::Along(_) => along.expect("made above"),
             PatternLayout::Linear { first, second: None } => SketchPatternSpec::Linear {
                 first: SketchDirectionSpec {
                     step: SketchLinearStepSpec::Kept,
@@ -782,7 +828,7 @@ impl Hand {
             pattern: n(&pattern.name),
             seeds: pattern.seeds.iter().map(|&seed| n(&s.entity(seed).name)).collect(),
             layout,
-            expressions: self.expressions(),
+            expressions: self.expressions(&layout),
             skipped: Vec::new(),
         })
     }

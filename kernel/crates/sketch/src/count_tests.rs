@@ -13,7 +13,8 @@ use crate::entity::{EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, PatternId, SketchObject};
 use crate::pattern::{
-    CountExpressions, LinearStep, MAX_PATTERN_INSTANCES, PatternDirection, PatternSpec, Spacing, StepSpec,
+    LinearStep, MAX_PATTERN_INSTANCES, PatternDirection, PatternExpressions, PatternNumbers, PatternSpec, Spacing,
+    StepSpec,
 };
 use crate::pattern_tests::{about, add, change, edited, instance, instances, kept_row, repeated, row};
 use crate::sketch::Sketch;
@@ -25,23 +26,33 @@ fn expression(text: &str) -> Expression {
 }
 
 /// What the numbers of a pattern follow, by the texts.
-fn follows(first: Option<&str>, second: Option<&str>) -> CountExpressions {
-    CountExpressions {
+fn follows(first: Option<&str>, second: Option<&str>) -> PatternExpressions {
+    PatternExpressions {
         first: first.map(expression),
         second: second.map(expression),
+        distance: None,
     }
 }
 
 /// The sketch with the pattern following these expressions.
-fn following(s: &Sketch, id: PatternId, expressions: CountExpressions) -> Sketch {
-    s.with_count_expressions(&[(s.pattern(id).name.clone(), expressions)])
+fn following(s: &Sketch, id: PatternId, expressions: PatternExpressions) -> Sketch {
+    s.with_pattern_expressions(&[(s.pattern(id).name.clone(), expressions)])
         .expect("numbers the pattern has")
 }
 
 /// The sketch with other numbers of the pattern, as the variables of the part give them.
 fn counted(s: &Sketch, id: PatternId, counts: (u32, u32)) -> Sketch {
-    s.with_counts(&[(s.pattern(id).name.clone(), counts)])
-        .expect("numbers of instances")
+    with_counts(s, &s.pattern(id).name, counts).expect("numbers of instances")
+}
+
+/// The sketch with other numbers of instances of the pattern of this name, which keeps its distance if it has one.
+fn with_counts(s: &Sketch, pattern: &Name, counts: (u32, u32)) -> Result<Sketch, SketchError> {
+    let id = s.pattern_id(pattern)?;
+    let numbers = PatternNumbers {
+        counts,
+        ..s.pattern(id).layout.numbers()
+    };
+    s.with_pattern_numbers(&[(pattern.clone(), numbers)])
 }
 
 /// The sketch as its feature regenerates it.
@@ -53,10 +64,10 @@ fn regenerated(s: &Sketch) -> Sketch {
 /// numbers alone change until then, so that with those it had it is the sketch it was, and it is read as it is stored.
 ///
 /// # Errors
-/// Those of [`Sketch::with_counts`] and of the solve.
+/// Those of [`Sketch::with_pattern_numbers`] and of the solve.
 pub(crate) fn recounted(s: &Sketch, pattern: &Name, counts: (u32, u32)) -> Result<Sketch, SketchError> {
     let id = s.pattern_id(pattern).expect("a pattern of the sketch");
-    let fresh = s.with_counts(&[(pattern.clone(), counts)])?;
+    let fresh = with_counts(s, pattern, counts)?;
     assert_eq!(fresh.pattern(id).layout.counts(), counts);
     let back = counted(&fresh, id, s.pattern(id).layout.counts());
     assert_eq!(back.content(), s.content());
@@ -263,7 +274,7 @@ fn a_sketch_whose_number_changed_is_stored_as_it_is_and_regenerates_the_same() {
         assert_same(&regenerated(&opened), &regenerated(&set), &format!("{count}, opened"));
     }
     // Without an expression no number changes but by an edit, and what is stored is brought up to date at once.
-    let plain = counted(&following(&s, id, CountExpressions::default()), id, (2, 1));
+    let plain = counted(&following(&s, id, PatternExpressions::default()), id, (2, 1));
     let opened = read(&plain).expect("a content the sketch gave");
     assert_eq!(instances(&opened).len(), 2);
 }
@@ -295,7 +306,7 @@ fn an_edit_gives_the_numbers_their_expressions_and_takes_them() {
     assert_eq!(named_after.pattern(id).expressions, follows(Some("=n+1"), None));
     // A number that is given without one stops following it.
     let typed = edited(&s, change(&s, kept_row(6), &[]));
-    assert_eq!(typed.pattern(id).expressions, CountExpressions::default());
+    assert_eq!(typed.pattern(id).expressions, PatternExpressions::default());
     assert_eq!(typed.pattern(id).layout.counts(), (6, 1));
 }
 
@@ -313,7 +324,7 @@ fn numbers_and_expressions_a_pattern_cannot_have_are_refused() {
             limit: MAX_PATTERN_INSTANCES,
         })
     };
-    let set = |name: &Name, counts| s.with_counts(&[(name.clone(), counts)]).err();
+    let set = |name: &Name, counts| with_counts(&s, name, counts).err();
     assert_eq!(set(&own, (0, 1)), count(0));
     assert_eq!(
         set(&own, (MAX_PATTERN_INSTANCES + 1, 1)),
@@ -322,7 +333,7 @@ fn numbers_and_expressions_a_pattern_cannot_have_are_refused() {
     assert_eq!(set(&own, (MAX_PATTERN_INSTANCES, 1)), None);
     assert_eq!(set(&line, (2, 1)), Some(SketchError::WrongEntityKind(line.clone())));
     assert_eq!(set(&unknown, (2, 1)), Some(SketchError::Unknown(unknown.clone())));
-    let follow = |name: &Name, expressions| s.with_count_expressions(&[(name.clone(), expressions)]).err();
+    let follow = |name: &Name, expressions| s.with_pattern_expressions(&[(name.clone(), expressions)]).err();
     let both = follows(Some("=n"), Some("=rows"));
     assert_eq!(
         follow(&own, both.clone()),
@@ -333,7 +344,7 @@ fn numbers_and_expressions_a_pattern_cannot_have_are_refused() {
         Some(SketchError::WrongEntityKind(line.clone()))
     );
     assert_eq!(
-        follow(&unknown, CountExpressions::default()),
+        follow(&unknown, PatternExpressions::default()),
         Some(SketchError::Unknown(unknown))
     );
     // The same in a content.

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use pm_expression::{Expression, ExpressionError, Number, NumberKind, VariableError, VariableValues};
 use pm_naming::Name;
 use pm_numerics::compare_exact;
-use pm_sketch::{CountExpressions, Sketch, SketchError, SketchPattern, ValueRange};
+use pm_sketch::{PatternExpressions, PatternNumbers, Sketch, SketchError, SketchPattern, ValueRange};
 
 use crate::feature::Feature;
 use crate::parameter::FeatureParameter;
@@ -41,16 +41,17 @@ pub enum DriverRefusal {
         /// Why, with places in the text of the expression.
         error: ExpressionError,
     },
-    /// The value of the expression of a dimension lies outside the range of the dimension.
+    /// The value of the expression of a dimension, or of how far apart the instances of a pattern lie along a curve,
+    /// lies outside its range.
     OutOfRange {
-        /// The dimension.
-        dimension: Name,
+        /// The dimension or the pattern.
+        object: Name,
         /// The range it leaves.
         range: ValueRange,
     },
-    /// The expression of a number of instances of a pattern of the sketch has no value that is a number of instances,
-    /// e.g. as it is not whole.
-    Count {
+    /// The expression of a number of a pattern of the sketch has no value of it, e.g. as a number of instances is not
+    /// whole.
+    Pattern {
         /// The pattern.
         pattern: Name,
         /// Why, with places in the text of the expression.
@@ -194,10 +195,10 @@ impl Feature {
     /// The feature with the values of its drivers and of the expressions of its sketch under `values`, where any
     /// differs from the number it drives: each driven number is set to the value of its expression as its kind accepts
     /// it ([`NumberKind::accept`]), each driven dimension of the sketch it edits to the value of its expression
-    /// ([`Sketch::with_values`], which solves nothing), and each driven number of instances of a pattern of it
-    /// ([`Sketch::with_counts`], which makes no instance). Nothing else changes, and nothing is computed. A number
-    /// differs if it is not the same number exactly, since the stored one came from the same deterministic evaluation
-    /// of the same expression under the table it was set with.
+    /// ([`Sketch::with_values`], which solves nothing), and each driven number of a pattern of it
+    /// ([`Sketch::with_pattern_numbers`], which makes no instance). Nothing else changes, and nothing is computed. A
+    /// number differs if it is not the same number exactly, since the stored one came from the same deterministic
+    /// evaluation of the same expression under the table it was set with.
     ///
     /// # Parameters
     /// - `values`: the values of the variables of the part.
@@ -207,13 +208,13 @@ impl Feature {
     ///
     /// # Errors
     /// [`DriverRefusal::Missing`] for a driver of a number the feature does not have; [`DriverRefusal::Number`],
-    /// [`DriverRefusal::Dimension`] and [`DriverRefusal::Count`] for an expression without a value of its number
+    /// [`DriverRefusal::Dimension`] and [`DriverRefusal::Pattern`] for an expression without a value of its number
     /// ([`pm_expression::Expression::evaluate`], [`NumberKind::accept`]); [`DriverRefusal::OutOfRange`] for a value
-    /// outside the range of its dimension; [`DriverRefusal::InstanceCount`] for a pattern with no or too many
-    /// instances.
+    /// outside the range of its dimension or of a distance; [`DriverRefusal::InstanceCount`] for a pattern with no or
+    /// too many instances.
     ///
     /// # Cost
-    /// One evaluation per driver, per driven dimension and per driven number of instances, a clone of the feature where
+    /// One evaluation per driver, per driven dimension and per driven number of a pattern, a clone of the feature where
     /// a number changes and of the sketch per changed dimension and pattern (O(1) each).
     ///
     /// # Examples
@@ -285,7 +286,7 @@ impl Feature {
                 if differs(Number::Real(new), Number::Real(current)) {
                     sketch = sketch.with_values(&[(dimension(), new)]).map_err(|e| match e {
                         SketchError::OutOfRange(range) => DriverRefusal::OutOfRange {
-                            dimension: dimension(),
+                            object: dimension(),
                             range,
                         },
                         other => unreachable!("the name of a dimension of the sketch: {other:?}"),
@@ -294,9 +295,9 @@ impl Feature {
                 }
             }
             for (_, pattern) in stored.patterns() {
-                let counts = counts_under(pattern, values)?;
-                if counts != pattern.layout.counts() {
-                    sketch = with_counts(&sketch, &pattern.name, counts)?;
+                let numbers = numbers_under(pattern, values)?;
+                if has_other_numbers(numbers, pattern.layout.numbers()) {
+                    sketch = with_numbers(&sketch, &pattern.name, numbers)?;
                     is_new = true;
                 }
             }
@@ -352,59 +353,88 @@ pub(crate) fn renamed_in(sketch: &Sketch, renames: &[(&str, &str)]) -> Option<Sk
             Some((c.name.clone(), Some(expression.renamed(renames))))
         })
         .collect();
-    let of_counts: Vec<(Name, CountExpressions)> = sketch
+    let of_patterns: Vec<(Name, PatternExpressions)> = sketch
         .patterns()
         .filter(|(_, p)| p.expressions.iter().any(is_renamed))
         .map(|(_, p)| (p.name.clone(), p.expressions.map(|e| e.renamed(renames))))
         .collect();
-    (!of_dimensions.is_empty() || !of_counts.is_empty()).then(|| {
+    (!of_dimensions.is_empty() || !of_patterns.is_empty()).then(|| {
         sketch
             .with_expressions(&of_dimensions)
-            .and_then(|sketch| sketch.with_count_expressions(&of_counts))
+            .and_then(|sketch| sketch.with_pattern_expressions(&of_patterns))
             .expect("the driven dimensions and patterns of a sketch take expressions")
     })
 }
 
-/// The numbers of instances of `pattern` under `values`: those of its expressions, and as they are where they follow
-/// none.
+/// The numbers of `pattern` under `values`: those of its expressions, and as they are where they follow none.
 ///
 /// # Errors
-/// [`DriverRefusal::Count`] for an expression without a value that is a count.
-fn counts_under(pattern: &SketchPattern, values: &VariableValues) -> Result<(u32, u32), DriverRefusal> {
-    let (first, second) = pattern.layout.counts();
+/// [`DriverRefusal::Pattern`] for an expression without a value of its number, e.g. for instances that are no count.
+fn numbers_under(pattern: &SketchPattern, values: &VariableValues) -> Result<PatternNumbers, DriverRefusal> {
+    let refused = |error| DriverRefusal::Pattern {
+        pattern: pattern.name.clone(),
+        error,
+    };
     let count = |expression: &Option<Expression>, current: u32| {
         let Some(expression) = expression else {
             return Ok(current);
         };
-        match accepted(expression, NumberKind::Count, values) {
-            Ok(Number::Count(count)) => Ok(count),
-            Ok(Number::Real(_)) => unreachable!("a count is accepted as a count"),
-            Err(error) => Err(DriverRefusal::Count {
-                pattern: pattern.name.clone(),
-                error,
-            }),
+        match accepted(expression, NumberKind::Count, values).map_err(refused)? {
+            Number::Count(count) => Ok(count),
+            Number::Real(_) => unreachable!("a count is accepted as a count"),
         }
     };
-    let CountExpressions {
-        first: of_first,
-        second: of_second,
+    let length = |expression: &Option<Expression>, current: f64| {
+        let Some(expression) = expression else {
+            return Ok(current);
+        };
+        match accepted(expression, NumberKind::Length, values).map_err(refused)? {
+            Number::Real(length) => Ok(length),
+            Number::Count(_) => unreachable!("a length is no count"),
+        }
+    };
+    let PatternExpressions {
+        first,
+        second,
+        distance,
     } = &pattern.expressions;
-    Ok((count(of_first, first)?, count(of_second, second)?))
+    let now = pattern.layout.numbers();
+    Ok(PatternNumbers {
+        counts: (count(first, now.counts.0)?, count(second, now.counts.1)?),
+        distance: now.distance.map(|current| length(distance, current)).transpose()?,
+    })
 }
 
-/// `sketch` with these numbers of instances of its pattern named `pattern`.
+/// Whether one of the numbers is another one, exactly, as for the numbers of a feature.
+fn has_other_numbers(new: PatternNumbers, current: PatternNumbers) -> bool {
+    let is_other_distance = match (new.distance, current.distance) {
+        (Some(new), Some(current)) => differs(Number::Real(new), Number::Real(current)),
+        (None, None) => false,
+        (Some(_), None) | (None, Some(_)) => unreachable!("other values give no pattern a distance or take it"),
+    };
+    new.counts != current.counts || is_other_distance
+}
+
+/// `sketch` with these numbers of its pattern named `pattern`.
 ///
 /// # Errors
-/// [`DriverRefusal::InstanceCount`] for none or too many.
-fn with_counts(sketch: &Sketch, pattern: &Name, counts: (u32, u32)) -> Result<Sketch, DriverRefusal> {
-    sketch.with_counts(&[(pattern.clone(), counts)]).map_err(|e| match e {
-        SketchError::InstanceCount { count, limit } => DriverRefusal::InstanceCount {
-            pattern: pattern.clone(),
-            count,
-            limit,
-        },
-        other => unreachable!("the name of a pattern of the sketch: {other:?}"),
-    })
+/// [`DriverRefusal::InstanceCount`] for no or too many instances; [`DriverRefusal::OutOfRange`] for a distance that is
+/// not above 0.
+fn with_numbers(sketch: &Sketch, pattern: &Name, numbers: PatternNumbers) -> Result<Sketch, DriverRefusal> {
+    sketch
+        .with_pattern_numbers(&[(pattern.clone(), numbers)])
+        .map_err(|e| match e {
+            SketchError::InstanceCount { count, limit } => DriverRefusal::InstanceCount {
+                pattern: pattern.clone(),
+                count,
+                limit,
+            },
+            SketchError::OutOfRange(range) => DriverRefusal::OutOfRange {
+                object: pattern.clone(),
+                range,
+            },
+            other => unreachable!("the name of a pattern of the sketch: {other:?}"),
+        })
 }
 
 /// The value of `expression` under `values` as a number of `kind`.

@@ -901,9 +901,7 @@ impl Sketch {
             for c in self.constraints_on_entity(entity) {
                 self.check_constraint(&self.constraint(c).constraint)?;
             }
-            if self.is_axis_of_pattern(entity) {
-                self.line(entity)?;
-            }
+            self.check_guide(entity)?;
         }
         Ok((taken, update))
     }

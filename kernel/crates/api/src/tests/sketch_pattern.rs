@@ -5,8 +5,8 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_protocol::feature::InstanceIndex;
 use pm_protocol::sketch::SketchChamferSpec;
 use pm_protocol::sketch_pattern::{
-    SketchAngularStepSpec, SketchCountExpressions, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternLayoutView,
-    SketchPatternSpec, SketchPatternView, SketchSpacing, SketchTurnSpec,
+    SketchAngularStepSpec, SketchCurveSpacing, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternExpressions,
+    SketchPatternLayoutView, SketchPatternSpec, SketchPatternView, SketchSpacing, SketchTurnSpec,
 };
 
 use pm_protocol::variables::VariableView;
@@ -97,6 +97,11 @@ fn ends_of(view: &SketchView, line: NameId) -> [Vec3; 2] {
     };
     let place = |name: NameId| view.points.iter().find(|p| p.name == name).expect("an end").position;
     [start, end].map(|end| Vec3::from(place(end)))
+}
+
+/// The places of the markers of the first pattern.
+fn places(view: &SketchView) -> Vec<[f64; 3]> {
+    view.patterns[0].instances.iter().map(|i| i.position).collect()
 }
 
 /// The first of the two ends of a line.
@@ -546,13 +551,6 @@ fn a_ring_about_an_edge_of_the_model_in_a_3d_sketch_is_previewed_made_changed_sa
         ops: vec![ring.clone()],
     }));
     let made = apply(&mut ui, ring);
-    let places = |view: &SketchView| {
-        view.patterns[0]
-            .instances
-            .iter()
-            .map(|i| i.position)
-            .collect::<Vec<_>>()
-    };
     assert_eq!(places(&made), places(&preview));
     let SketchPatternLayoutView::CircularAboutLine {
         axis,
@@ -681,6 +679,138 @@ fn a_pattern_lies_about_a_point_in_a_plane_and_about_a_line_in_space() {
         ops: vec![repeat(&[seed], about(line))],
     });
     assert_eq!(code(refused), "Sketch.SpatialOnly");
+}
+
+#[test]
+fn a_pattern_along_an_edge_of_the_model_is_previewed_made_changed_saved_and_opened() {
+    let mut ui = Ui::new();
+    let (opened, upright) = spatial_sketch_beside_a_block(&mut ui);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops: slanted_line() }));
+    let seed = drawn.created[2][0];
+    let along = |path: NameId, count, spacing, reverse| SketchPatternSpec::AlongCurve {
+        path: by_name(path),
+        count,
+        spacing,
+        reverse,
+        turned: true,
+    };
+    let add = repeat(&[seed], along(upright[0], 3, SketchCurveSpacing::Even, false));
+    let (preview, _) = sketch(ui.send(RequestBody::PreviewSketch { ops: vec![add.clone()] }));
+    let made = apply(&mut ui, add);
+    assert_eq!(places(&preview), places(&made));
+    let layout = made.patterns[0].layout;
+    let SketchPatternLayoutView::AlongCurve { path, .. } = layout else {
+        panic!("a pattern along a curve, got {layout:?}");
+    };
+    // The edge is taken along as reference geometry; the last of three lies its whole way on.
+    let line = made.entities.iter().find(|e| e.name == path).expect("the curve");
+    assert!(line.derivation.is_some());
+    let [from, to] = ends_of(&made, path);
+    let shifted = |view: &SketchView, k: u32| {
+        let copy = instance(view, seed, k).expect("an instance");
+        start_of(view, copy) - start_of(view, seed)
+    };
+    assert!(shifted(&made, 3).coincides(to - from, LINEAR_RESOLUTION));
+    // By a distance from its other end.
+    let distance = SketchCurveSpacing::Distance { distance: 1.5 };
+    let changed = apply(&mut ui, change(&made, along(path, 5, distance, true), &[index(2, 1)]));
+    assert_eq!(
+        changed.patterns[0].layout,
+        SketchPatternLayoutView::AlongCurve {
+            path,
+            count: 5,
+            spacing: distance,
+            reverse: true,
+            turned: true,
+        }
+    );
+    let back = (from - to).normalized().expect("a direction");
+    assert!(shifted(&changed, 5).coincides(back * 6.0, LINEAR_RESOLUTION));
+    assert_eq!(instance(&changed, seed, 2), None);
+    let (undone, _) = sketch(ui.send(RequestBody::UndoSketch));
+    assert_eq!((&undone.entities, &undone.patterns), (&made.entities, &made.patterns));
+    sketch(ui.send(RequestBody::RedoSketch));
+    // Saved and opened, everything lies where it lay, and the file is written the same again.
+    let feature = opened.feature;
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file");
+    };
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert_eq!(reopened.features[2].status, FeatureStatus::Ok);
+    let ReplyBody::PartFile { content: again } = ui.send(RequestBody::SavePart) else {
+        panic!("a file");
+    };
+    assert_eq!(content, again);
+    let (view, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    assert_eq!(places(&view), places(&changed));
+    assert_eq!(view.patterns[0].layout, changed.patterns[0].layout);
+}
+
+#[test]
+fn a_distance_along_a_curve_follows_the_table() {
+    let mut ui = Ui::new();
+    let (feature, seed, made) = driven_row(&mut ui);
+    // Along the seed of the row itself.
+    let along = |spacing| SketchPatternSpec::AlongCurve {
+        path: by_name(seed),
+        count: 3,
+        spacing,
+        reverse: false,
+        turned: false,
+    };
+    let by = |text: &str| SketchPatternExpressions {
+        first: None,
+        second: None,
+        distance: Some(text.to_string()),
+    };
+    let distance = SketchCurveSpacing::Distance { distance: 1.0 };
+    let row = named_pattern(&made);
+    let mut refused = |op: SketchOp| ui.refused(RequestBody::EditSketch { ops: vec![op] });
+    for text in ["=-n", "=n-4"] {
+        let error = refused(following(repeat(&[seed], along(distance)), by(text)));
+        assert!(
+            matches!(error, RequestError::Sketch { ref error } if error.code == "Sketch.OutOfRange.Positive"),
+            "{text}: {error:?}"
+        );
+    }
+    let evenly = refused(following(repeat(&[seed], along(SketchCurveSpacing::Even)), by("=n")));
+    assert!(matches!(evenly, RequestError::BadRequest { .. }), "{evenly:?}");
+    let made = apply(&mut ui, following(repeat(&[seed], along(distance)), by("=n/2")));
+    let curved = |view: &SketchView| {
+        let pattern = view
+            .patterns
+            .iter()
+            .find(|p| p.name != row)
+            .expect("the pattern along the curve");
+        let SketchPatternLayoutView::AlongCurve {
+            spacing: SketchCurveSpacing::Distance { distance },
+            ..
+        } = pattern.layout
+        else {
+            panic!("a distance, got {:?}", pattern.layout);
+        };
+        let far = Vec3::from(pattern.instances[1].position) - start_of(view, seed);
+        assert!((far.length() - 2.0 * distance).abs() < LINEAR_RESOLUTION, "{far:?}");
+        (distance, pattern.expressions.distance.clone())
+    };
+    assert_eq!(curved(&made), (2.0, Some("n/2".to_string())));
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    part(ui.send(variable("n", "5", &[])));
+    assert_eq!(curved(&looked_at(&mut ui, feature)), (2.5, Some("n/2".to_string())));
+    part(ui.send(variable("k", "6", &[["n", "k"]])));
+    assert_eq!(curved(&looked_at(&mut ui, feature)), (3.0, Some("k/2".to_string())));
+}
+
+/// The name of the only pattern.
+fn named_pattern(view: &SketchView) -> NameId {
+    let [pattern] = &view.patterns[..] else {
+        panic!("one pattern, got {:?}", view.patterns);
+    };
+    pattern.name
 }
 
 #[test]
@@ -830,10 +960,18 @@ fn row_of(count: u32) -> SketchPatternSpec {
 
 /// The operation with these expressions for the numbers of the pattern.
 fn follow(op: SketchOp, first: Option<&str>, second: Option<&str>) -> SketchOp {
-    let given = SketchCountExpressions {
-        first: first.map(str::to_string),
-        second: second.map(str::to_string),
-    };
+    following(
+        op,
+        SketchPatternExpressions {
+            first: first.map(str::to_string),
+            second: second.map(str::to_string),
+            distance: None,
+        },
+    )
+}
+
+/// The operation with these expressions for the numbers of the pattern.
+fn following(op: SketchOp, given: SketchPatternExpressions) -> SketchOp {
     match op {
         SketchOp::AddPattern {
             seeds, layout, skipped, ..

@@ -16,7 +16,7 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, Matrix, Polynomial, Vec2, Vec3, Vector, atan2, classify, compare_exact, sqrt,
+    ANGULAR_RESOLUTION, Comparison, Mat3, Matrix, Polynomial, Vec2, Vec3, Vector, atan2, classify, compare_exact, sqrt,
 };
 
 use pm_geometry::representative_from;
@@ -362,6 +362,22 @@ impl<'a> Rows<'a> {
         self.next
     }
 
+    /// Starts the next `dimension` rows, those of the coordinates of a vector, whose derivatives and residuals are
+    /// given through the returned reference.
+    ///
+    /// # Preconditions
+    /// So many rows are left.
+    pub(crate) fn vector(&mut self, dimension: usize) -> VectorRows<'_> {
+        let first = self.next;
+        self.next += dimension;
+        VectorRows {
+            residuals: self.residuals,
+            jacobian: self.jacobian,
+            first,
+            dimension,
+        }
+    }
+
     /// Starts the next row with its residual; its derivatives are added through the returned reference.
     ///
     /// # Preconditions
@@ -374,6 +390,35 @@ impl<'a> Rows<'a> {
             jacobian: self.jacobian,
             row,
         }
+    }
+}
+
+/// The rows of a condition on a vector, one per coordinate.
+pub(crate) struct VectorRows<'a> {
+    residuals: &'a mut Vector,
+    jacobian: &'a mut Matrix,
+    first: usize,
+    dimension: usize,
+}
+
+impl VectorRows<'_> {
+    /// Adds `factor` times the derivative of the vector by the point whose first coordinate is in `column`.
+    pub(crate) fn by_point(&mut self, factor: f64, column: usize, derivative: &Mat3) {
+        for k in 0..self.dimension {
+            let row = derivative.row(k);
+            for j in 0..self.dimension {
+                self.jacobian[(self.first + k, column + j)] += factor * row[j];
+            }
+        }
+    }
+
+    /// Sets the residual of row `k`, the coordinate `k` of the vector.
+    ///
+    /// # Preconditions
+    /// `k` is less than the number of rows.
+    pub(crate) fn set_residual(&mut self, k: usize, value: f64) {
+        assert!(k < self.dimension, "a row per coordinate");
+        self.residuals[self.first + k] = value;
     }
 }
 

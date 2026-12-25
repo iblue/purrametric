@@ -72,6 +72,7 @@ export const SPATIAL_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'extend',
   'linearPattern',
   'circularPattern',
+  'curvePattern',
   'fillet',
   'chamfer',
   'bridge',
@@ -137,6 +138,8 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(patternTool('linear'));
     case 'circularPattern':
       return instantiate(patternTool('circular'));
+    case 'curvePattern':
+      return instantiate(patternTool('curve'));
     case 'bridge':
       return instantiate(BRIDGE_TOOL);
   }

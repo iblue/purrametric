@@ -27,6 +27,8 @@ import { editInTurn } from './edit-in-turn';
 import {
   changedPattern,
   type CircularDraft,
+  type CurveDraft,
+  type CurveSpacing,
   type DirectionDraft,
   directionIn,
   keptByDirection,
@@ -43,6 +45,7 @@ import {
   type TurnKind,
   turnKind,
   withCircular,
+  withCurve,
   withDirection,
   withSecond,
   withSpacing,
@@ -58,6 +61,18 @@ const SPACINGS: readonly ChoiceOption<StepDraft['spacing']>[] = [
 
 /** How a circular pattern spreads, in the order the page lists it. */
 const TURNS: readonly ChoiceOption<TurnKind>[] = [{ value: 'full', label: 'sketch.pattern.fullTurn' }, ...SPACINGS];
+
+/** How far apart the instances along a curve lie, in the order the page lists it. */
+const CURVE_SPACINGS: readonly ChoiceOption<CurveSpacing>[] = [
+  { value: 'even', label: 'sketch.pattern.spacing.even' },
+  { value: 'distance', label: 'sketch.pattern.spacing.distance' },
+];
+
+/** How the instances along a curve lie to what is repeated, in the order the page lists it. */
+const ORIENTATIONS: readonly ChoiceOption<'turned' | 'shifted'>[] = [
+  { value: 'turned', label: 'sketch.pattern.orientation.turned' },
+  { value: 'shifted', label: 'sketch.pattern.orientation.shifted' },
+];
 
 /** Properties of the size of a step. */
 interface StepSizeProps {
@@ -89,7 +104,7 @@ function StepSize({ step, kept, unit, change }: StepSizeProps) {
   );
 }
 
-/** What of a direction or of a circular layout says how many instances there are. */
+/** What of a direction or of a layout says how many instances there are. */
 type Counted = Pick<DirectionDraft, 'count' | 'countExpression'>;
 
 /** Properties of the number of instances. */
@@ -99,8 +114,8 @@ interface CountProps {
 }
 
 /**
- * The number of instances along a direction or about the axis, what is repeated included, or an expression of variables
- * it follows.
+ * The number of instances along a direction or a curve or about the axis, what is repeated included, or an expression
+ * of variables it follows.
  */
 function Count({ counted: { count, countExpression }, change }: CountProps) {
   return (
@@ -187,12 +202,12 @@ function LinearSections({ draft, change }: PartProps) {
 
 /** Where the instances of a circular pattern go: what they turn about, how they spread, the angle and their number. */
 function CircularSection({ draft, change, layout }: PartProps & { readonly layout: CircularDraft }) {
-  const { axis } = patternFields(draft);
+  const { guide } = patternFields(draft);
   const { turn } = layout;
   const set = (edit: (now: CircularDraft) => CircularDraft) => change((now) => withCircular(now, edit));
   return (
     <Section title="pm.parameters" icon="sketchCircularPattern">
-      {axis && <PatternBox draft={draft} change={change} field={axis} />}
+      {guide && <PatternBox draft={draft} change={change} field={guide} />}
       <ChoiceField
         label="pattern.spacingMode"
         value={turnKind(layout)}
@@ -208,6 +223,58 @@ function CircularSection({ draft, change, layout }: PartProps & { readonly layou
         />
       )}
       <Count counted={layout} change={(counted) => set((now) => ({ ...now, ...counted }))} />
+    </Section>
+  );
+}
+
+/** Where the instances along a curve go: the curve and the end they begin at, how far apart, how turned, how many. */
+function CurveSection({ draft, change, layout }: PartProps & { readonly layout: CurveDraft }) {
+  const { guide } = patternFields(draft);
+  const set = (changed: Partial<CurveDraft>) => change((now) => withCurve(now, (held) => ({ ...held, ...changed })));
+  return (
+    <Section title="pm.parameters" icon="sketchCurvePattern">
+      {guide && <PatternBox draft={draft} change={change} field={guide} />}
+      <CheckField
+        label="sketch.pattern.fromEnd"
+        checked={layout.reverse}
+        change={(reverse) => {
+          set({ reverse });
+        }}
+      />
+      <ChoiceField
+        label="pattern.spacingMode"
+        value={layout.spacing}
+        options={CURVE_SPACINGS}
+        change={(spacing) => {
+          set({ spacing });
+        }}
+      />
+      {layout.spacing === 'distance' && (
+        <MeasureField
+          label="sketch.pattern.distance"
+          unit="length"
+          range="positive"
+          value={layout.size}
+          change={(size) => {
+            set({ size });
+          }}
+          driver={{
+            expression: layout.sizeExpression,
+            change: (sizeExpression) => {
+              set({ sizeExpression });
+            },
+          }}
+        />
+      )}
+      <ChoiceField
+        label="sketch.pattern.orientation"
+        value={layout.turned ? 'turned' : 'shifted'}
+        options={ORIENTATIONS}
+        change={(orientation) => {
+          set({ turned: orientation === 'turned' });
+        }}
+      />
+      <Count counted={layout} change={set} />
     </Section>
   );
 }
@@ -269,11 +336,9 @@ export function PatternPage({ draft }: { readonly draft: PatternDraft }) {
       <Section title="pattern.seedSection" icon="select">
         <PatternBox draft={draft} change={change} field={patternFields(draft).seeds} />
       </Section>
-      {layout.kind === 'linear' ? (
-        <LinearSections draft={draft} change={change} />
-      ) : (
-        <CircularSection draft={draft} change={change} layout={layout} />
-      )}
+      {layout.kind === 'linear' && <LinearSections draft={draft} change={change} />}
+      {layout.kind === 'circular' && <CircularSection draft={draft} change={change} layout={layout} />}
+      {layout.kind === 'curve' && <CurveSection draft={draft} change={change} layout={layout} />}
       <Section title="pattern.skipSection" icon={command.icon}>
         <SkipList
           skip={skipped}

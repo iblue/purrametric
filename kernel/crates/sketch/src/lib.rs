@@ -154,6 +154,8 @@ mod count_tests;
 #[cfg(test)]
 mod curve_on_faces_tests;
 #[cfg(test)]
+mod curve_pattern_tests;
+#[cfg(test)]
 mod detach_tests;
 #[cfg(test)]
 mod dissolve_tests;
@@ -236,9 +238,9 @@ pub use loops::{EntityPiece, SketchLoop, SketchSegment};
 pub use offset::AreaBeside;
 pub use path::SketchPath;
 pub use pattern::{
-    AngularDirection, AngularStep, CountExpressions, InstanceOf, LinearDirection, LinearStep, MAX_PATTERN_INSTANCES,
-    PatternAngle, PatternAxis, PatternDirection, PatternLayout, PatternPlace, PatternSpec, SketchPattern, Spacing,
-    StepSpec, Steps,
+    AngularDirection, AngularStep, CurveDirection, CurveSpacing, InstanceOf, LinearDirection, LinearStep,
+    MAX_PATTERN_INSTANCES, PatternAngle, PatternAxis, PatternDirection, PatternExpressions, PatternLayout,
+    PatternNumbers, PatternPlace, PatternSpec, SketchPattern, Spacing, StepSpec, Steps,
 };
 pub use pieces::SketchPiece;
 pub use place::{FacesLaidFlat, KeptTurns, PointPlace, SurfacePlace};

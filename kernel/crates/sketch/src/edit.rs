@@ -26,7 +26,7 @@ use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, PatternId, SketchPointId};
-use crate::pattern::{CountExpressions, PatternSpec};
+use crate::pattern::{PatternExpressions, PatternSpec};
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::solve::{Diagnosis, solve};
@@ -282,7 +282,7 @@ pub enum SketchEdit {
         layout: PatternSpec<SketchRef, SketchRef>,
         /// The expressions that the numbers of the layout follow, whose values they hold; none of a second number the
         /// layout does not have.
-        expressions: CountExpressions,
+        expressions: PatternExpressions,
         /// The instances not to make, by their index from 1.
         skipped: Vec<(u32, u32)>,
     },
@@ -297,7 +297,7 @@ pub enum SketchEdit {
         layout: PatternSpec<SketchRef, SketchRef>,
         /// The expressions that the numbers of the layout follow from now on, as for `AddPattern`: a number without one
         /// stops following any.
-        expressions: CountExpressions,
+        expressions: PatternExpressions,
         /// The instances not to make from now on, by their index from 1.
         skipped: Vec<(u32, u32)>,
     },

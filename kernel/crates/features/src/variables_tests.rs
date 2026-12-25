@@ -232,7 +232,7 @@ fn a_dimension_out_of_its_range_is_refused_and_leaves_the_part() {
         VariableRefusal::Feature {
             feature: block.part.features()[0].name().clone(),
             refusal: DriverRefusal::OutOfRange {
-                dimension: block.width.clone(),
+                object: block.width.clone(),
                 range: ValueRange::NonNegative,
             },
         }

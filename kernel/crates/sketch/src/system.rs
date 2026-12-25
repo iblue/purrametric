@@ -48,8 +48,8 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_numerics::{
-    LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, equal_exact, larger_exact, part_bounds,
-    smaller_exact,
+    LINEAR_RESOLUTION, Mat3, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, equal_exact, larger_exact,
+    part_bounds, smaller_exact,
 };
 
 use pm_geometric_algorithms::CurveFoot;
@@ -578,11 +578,12 @@ enum Equation {
         value: f64,
     },
     /// The coordinates of point − motion(original): a point of an instance of a pattern at its original
-    /// moved to the instance, with the points of the step as unknowns ([`InstanceMotion::moved`]).
+    /// moved to the instance, with the points of the step, the axis or the curve as unknowns
+    /// ([`InstanceMotion::moved`]). `motion` indexes the motions of the system.
     InInstance {
         point: usize,
         original: usize,
-        motion: InstanceMotion<usize>,
+        motion: usize,
     },
     /// Continuity of `order` (1, 2 or 3) of two curves at their common point, by their jets there (`a` and `b` index
     /// the jets of the system), both running to the sides their curves come from: the components across the tangent
@@ -646,10 +647,16 @@ impl Equation {
         }
     }
 
-    /// Stage 2: writes the residuals and the rows of the Jacobian at `at`, with `jets` the jets of the system and
-    /// `curves` the fixed curves of the
-    /// system.
-    fn evaluate(&self, at: At<'_>, curves: &[Arc<Curve>], jets: &[Jet], rows: &mut Rows<'_>) {
+    /// Stage 2: writes the residuals and the rows of the Jacobian at `at`, with `curves` the fixed curves, `jets` the
+    /// jets and `motions` the motions of instances of the system.
+    fn evaluate(
+        &self,
+        at: At<'_>,
+        curves: &[Arc<Curve>],
+        jets: &[Jet],
+        motions: &[InstanceMotion<usize>],
+        rows: &mut Rows<'_>,
+    ) {
         match *self {
             Equation::Arc {
                 center,
@@ -841,16 +848,14 @@ impl Equation {
                 motion,
             } => {
                 let place = |column: usize| at.point(column).value;
-                let moved = motion.moved(place(original), place);
+                let mut rows = rows.vector(at.dimension);
+                rows.by_point(1.0, point, &Mat3::IDENTITY);
+                let moved = motions[motion].moved(place(original), place, |column, derivative| {
+                    rows.by_point(-1.0, column, &derivative);
+                });
+                rows.by_point(-1.0, original, &moved.by_original);
                 for k in 0..at.dimension {
-                    let mut row = rows.row(at.x[point + k] - moved.place[k]);
-                    row.grad(1.0, &Grad::unit(point + k));
-                    let by = std::iter::once((original, moved.by_original)).chain(moved.by_points());
-                    for (column, derivative) in by {
-                        for j in 0..at.dimension {
-                            row.grad(-derivative.row(k)[j], &Grad::unit(column + j));
-                        }
-                    }
+                    rows.set_residual(k, at.x[point + k] - moved.place[k]);
                 }
             }
             Equation::SamePlace { a, b } => {
@@ -1138,6 +1143,8 @@ pub(crate) struct System {
     /// The jets of the conditions of continuity, by the index in their equation: two per condition, apart from the
     /// equations, whose other kinds are far smaller.
     jets: Vec<Jet>,
+    /// The motions of the instances that something holds, by the index in their equation.
+    motions: Vec<InstanceMotion<usize>>,
 }
 
 impl System {
@@ -1304,6 +1311,7 @@ impl System {
             owners: Vec::new(),
             curves: Vec::new(),
             jets: Vec::new(),
+            motions: Vec::new(),
         };
         // A rigid motion keeps an arc an arc: an entity of an instance needs no equation of its own. Nor does an edge
         // of the model that is held point by point; on a way that takes the model back it would contradict its points,
@@ -1392,12 +1400,14 @@ impl System {
                     .instance
                     .expect("a point with a motion is of an instance")
                     .of;
+                let motion = motion.map(|p| builder.column(p));
+                builder.motions.push(motion);
                 builder.push(
                     None,
                     Equation::InInstance {
                         point: builder.column(id),
                         original: builder.column(of),
-                        motion: motion.map(|p| builder.column(p)),
+                        motion: builder.motions.len() - 1,
                     },
                 );
             }
@@ -1437,7 +1447,8 @@ impl System {
         for (id, c) in sketch.constraints() {
             builder.constraint(id, &c.constraint);
         }
-        let (equations, owners, curves, jets) = (builder.equations, builder.owners, builder.curves, builder.jets);
+        let (equations, owners) = (builder.equations, builder.owners);
+        let (curves, jets, motions) = (builder.curves, builder.jets, builder.motions);
         System {
             dimension,
             metric,
@@ -1449,6 +1460,7 @@ impl System {
             owners,
             curves,
             jets,
+            motions,
         }
     }
 
@@ -1611,6 +1623,7 @@ impl System {
             owners: Vec::new(),
             curves: Vec::new(),
             jets: Vec::new(),
+            motions: Vec::new(),
         };
         builder.on_curve(None, point, curve);
         let (_, jacobian) = self.evaluated(&builder.equations, builder.owners.len(), &state);
@@ -1658,7 +1671,7 @@ impl System {
             metric: self.metric.as_deref(),
         };
         for e in equations {
-            e.evaluate(at, &self.curves, &self.jets, &mut rows);
+            e.evaluate(at, &self.curves, &self.jets, &self.motions, &mut rows);
         }
         assert_eq!(rows.written(), count, "every equation writes its rows");
         (residuals, jacobian)
@@ -1688,6 +1701,8 @@ struct Builder<'a> {
     curves: Vec<Arc<Curve>>,
     /// The jets of the equations so far.
     jets: Vec<Jet>,
+    /// The motions of the instances of the equations so far.
+    motions: Vec<InstanceMotion<usize>>,
 }
 
 impl Builder<'_> {

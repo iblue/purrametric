@@ -2,7 +2,7 @@
 import type { InstanceIndex } from "./InstanceIndex";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
 import type { NameId } from "./NameId";
-import type { SketchCountExpressions } from "./SketchCountExpressions";
+import type { SketchPatternExpressions } from "./SketchPatternExpressions";
 import type { SketchPatternLayoutView } from "./SketchPatternLayoutView";
 
 /**
@@ -22,9 +22,9 @@ seeds: Array<NameId>,
  */
 layout: SketchPatternLayoutView, 
 /**
- * The expressions the numbers of instances of the layout follow.
+ * The expressions the numbers of the layout follow.
  */
-expressions: SketchCountExpressions, 
+expressions: SketchPatternExpressions, 
 /**
  * The instances it leaves out; one beyond its number acts again when the number grows.
  */

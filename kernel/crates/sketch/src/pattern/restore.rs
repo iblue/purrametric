@@ -31,8 +31,9 @@ impl Sketch {
     /// seeds, one whose step is no line or, about an axis, no arc about it, one about an entity that is no line, one
     /// without a second direction whose number along it follows an expression, and with an object that repeats another
     /// in its own place or more than [`MOST_STEPS`] away; [`SketchError::PlanarOnly`] with a pattern about a point in a
-    /// spatial sketch, [`SketchError::SpatialOnly`] with one about a line in a planar one;
-    /// [`SketchError::NotRepeatable`] with a fixed curve among the seeds; those of [`Steps::check`].
+    /// spatial sketch, [`SketchError::SpatialOnly`] with one about a line in a planar one; those of
+    /// [`Sketch::check_along`]; [`SketchError::NotRepeatable`] with a fixed curve among the seeds; those of
+    /// [`Steps::check`].
     pub(crate) fn restore_patterns(
         &mut self,
         patterns: Vec<ContentPattern>,
@@ -65,7 +66,10 @@ impl Sketch {
                 }
                 (Some(PatternAxis::Center(_)), SketchSpace::Planar) | (None, _) => {}
             }
-            if pattern.expressions.second.is_some() && !layout.has_second() {
+            if let PatternLayout::Along(along) = &layout {
+                self.check_along(along)?;
+            }
+            if !layout.has_numbers_for(&pattern.expressions) {
                 return wrong();
             }
             let skipped: BTreeSet<Steps> = pattern.skipped.iter().copied().collect();

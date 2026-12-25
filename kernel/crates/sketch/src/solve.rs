@@ -746,7 +746,7 @@ impl Sketch {
     fn step_run_back(&self, signs: &Sketch) -> Option<&Name> {
         let steps = self.patterns().filter_map(|(_, pattern)| match &pattern.layout {
             PatternLayout::Circular { turn, .. } => turn.as_ref().map(|turn| turn.step),
-            PatternLayout::Linear { .. } => None,
+            PatternLayout::Linear { .. } | PatternLayout::Along(_) => None,
         });
         let mut run_back = steps.filter(|&step| self.runs_back(step, signs));
         run_back.next().map(|step| &self.entity(step).name)
@@ -771,8 +771,8 @@ impl Sketch {
     }
 
     /// Solves every constraint from the stored state as the start, the steps of its patterns laid out by their
-    /// dimensions and their instances where these take them ([`Sketch::lay_out_followers`]), and returns the sketch with
-    /// the solved coordinates and radii. The analysis stays that of the last structural change. The sketch feature
+    /// dimensions and their instances where these take them ([`Sketch::lay_out_followers`]), and returns the sketch
+    /// with the solved coordinates and radii. The analysis stays that of the last structural change. The sketch feature
     /// solves at every regeneration through [`Sketch::with_derived`], which is this solve for a sketch without
     /// derivations: because the stored state is the start and the solver is deterministic, a sketch solved while it was
     /// edited comes out the same.

@@ -88,7 +88,12 @@ async function option(page: Page, label: string, chosen: string, at = 0): Promis
 }
 
 /** Selects the entity at `at` and opens the page of a new pattern of it. */
-async function patternOf(page: Page, toPage: ToPage, at: Position, tool: 'linearPattern' | 'circularPattern') {
+async function patternOf(
+  page: Page,
+  toPage: ToPage,
+  at: Position,
+  tool: 'linearPattern' | 'circularPattern' | 'curvePattern',
+) {
   await choose(page, 'tool.select');
   await addToSelection(page, toPage, at);
   await choose(page, `tool.${tool}`);
@@ -277,6 +282,91 @@ test('a circle is spread about a point, over the full turn and by an angle', asy
   await page.screenshot({ path: testInfo.outputPath('angle.png') });
   await ok(page);
   expect((await content(page)).regions).toBe(2);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+/** The place at an angle in degrees on the circle about the origin with the radius `radius`. */
+function around(radius: number, degrees: number): Position {
+  const angle = (degrees * Math.PI) / 180;
+  return [radius * Math.cos(angle), radius * Math.sin(angle)];
+}
+
+/** What the operation `op` of an edit made. */
+const made = (op: number) => ({ type: 'created' as const, op, index: 0 });
+
+/** Adds the arc about the origin from the angle 0 over a quarter turn without the pointer. */
+async function addQuarter(page: Page, radius: number): Promise<void> {
+  const places: Position[] = [[0, 0], around(radius, 0), around(radius, 45), around(radius, 90)];
+  const ops: Op[] = [
+    ...places.map(([x, y]): Op => ({ type: 'addPoint', position: [x, y, 0] })),
+    {
+      type: 'addEntity',
+      geometry: { type: 'arc', center: made(0), start: made(1), mid: made(2), end: made(3) },
+      construction: false,
+    },
+  ];
+  await page.evaluate(async (edit) => {
+    await window.purrametric?.actions.editSketch(edit);
+  }, ops);
+  await settled(page);
+}
+
+test('a circle is spread along an arc, evenly and by a distance, turned with it and shifted', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  const [radius, beside] = [40, 50];
+  await addQuarter(page, radius);
+  await addCircle(page, [beside, 0], 4);
+  const before = await content(page);
+  await patternOf(page, toPage, [beside + 4, 0], 'curvePattern');
+  // No curve is proposed: the box of the curve waits for the click.
+  await expect(page.locator('.pm-ok')).toBeDisabled();
+  await clickAt(page, toPage, around(radius, 20));
+  await enter(page, 'Instances', 3);
+  await expectCircles(page, [around(beside, 90), around(beside, 45), around(beside, 0)]);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('along-an-arc.png') });
+
+  // Shifted, the seed keeps its way from the start of the arc.
+  await option(page, 'Orientation', 'As the original');
+  const shifted = (degrees: number): Position => {
+    const [x, y] = around(radius, degrees);
+    return [x + beside - radius, y];
+  };
+  await expectCircles(page, [shifted(90), shifted(45), shifted(0)]);
+  await option(page, 'Orientation', 'Turned with the curve');
+
+  // A sixth of a half turn from one to the next, and from the other end of the arc clockwise.
+  await option(page, 'Spacing', 'By a distance');
+  await field(page, 'Distance').fill(`=${radius} * pi / 6`);
+  await expectCircles(page, [around(beside, 60), around(beside, 30), around(beside, 0)]);
+  await page.getByRole('checkbox', { name: 'From the end of the curve', exact: true }).check();
+  await expectCircles(page, [around(beside, -60), around(beside, -30), around(beside, 0)]);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('from-its-end.png') });
+  const preview = await content(page);
+  await ok(page);
+  const pattern = await content(page);
+  expect(pattern).toEqual({ ...preview, previewed: 0, regions: pattern.regions });
+
+  // A click on an instance opens the page as it was left.
+  const { x, y } = toPage([beside * 0.5 + 4, -beside * Math.sin(Math.PI / 3)]);
+  await choose(page, 'tool.select');
+  await page.mouse.dblclick(x, y);
+  await expect(page.getByText(PAGE)).toBeVisible();
+  await expect(field(page, 'Instances')).toHaveValue('3');
+  await expect(page.getByRole('checkbox', { name: 'From the end of the curve', exact: true })).toBeChecked();
+  await enter(page, 'Instances', 2);
+  await expectCircles(page, [around(beside, -30), around(beside, 0)]);
+  await ok(page);
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  await undo.click();
+  await expect.poll(() => content(page)).toEqual(pattern);
+  await undo.click();
+  await expect.poll(() => content(page)).toEqual(before);
   expect((await snapshot(page)).notices).toEqual([]);
 });
 

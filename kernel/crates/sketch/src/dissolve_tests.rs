@@ -47,7 +47,7 @@ fn dissolved(s: &Sketch, id: PatternId) -> Sketch {
 pub(crate) fn assert_stays(s: &Sketch, after: &Sketch, id: PatternId, off: f64, case: &str) {
     let is_needed = |step: EntityId| {
         s.patterns()
-            .any(|(_, p)| p.seeds.contains(&step) || p.layout.axis() == Some(&PatternAxis::Line(step)))
+            .any(|(_, p)| p.seeds.contains(&step) || p.layout.guide() == Some(&step))
     };
     let of_pattern = s.pattern(id).layout.steps().copied();
     let steps: Vec<EntityId> = of_pattern.filter(|&step| !is_needed(step)).collect();

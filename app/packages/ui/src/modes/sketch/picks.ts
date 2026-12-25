@@ -1,6 +1,6 @@
 // What the tools that make images of entities take from the pointer and from the selection (Mirror, the patterns): the
-// entities to make images of, a line, and a point.
-import type { NameId } from '@purrametric/protocol';
+// entities to make images of, a line, a curve to go along, and a point.
+import type { NameId, SketchEntityView } from '@purrametric/protocol';
 import { named, type Ref, turned } from '@purrametric/store';
 
 import { outsideKind, type Seen, type SketchLookup } from './sketch-model';
@@ -52,6 +52,34 @@ export function isLine(name: NameId, lookup: SketchLookup): boolean {
 /** The line under the pointer (see `isLine`); none for others. */
 export function lineUnder(hit: SketchHit | null, lookup: SketchLookup): Seen | null {
   return hit?.kind === 'curve' && isLine(hit.name, lookup) ? { name: hit.name, turn: hit.turn } : null;
+}
+
+/** The kinds of entities of a sketch a pattern goes along. */
+const PATHS: ReadonlySet<SketchEntityView['geometry']['type']> = new Set([
+  'line',
+  'arc',
+  'interpolatingSpline',
+  'controlPointSpline',
+  'fixedCurve',
+]);
+
+/**
+ * Whether a pattern goes along `name`: a line, an arc, a spline or a fixed curve of the sketch, or an edge or a curve
+ * outside it that becomes one. A closed circle and an ellipse are none.
+ */
+export function isPath(name: NameId, lookup: SketchLookup): boolean {
+  const outside = lookup.outside(name);
+  if (outside) {
+    const kind = outsideKind(outside, lookup.sketch.space);
+    return kind === 'line' || kind === 'fixedCurve' || (kind === 'round' && 'closed' in outside && !outside.closed);
+  }
+  const type = lookup.entity(name)?.geometry.type;
+  return type !== undefined && PATHS.has(type);
+}
+
+/** The curve under the pointer that a pattern goes along (see `isPath`); none for others. */
+export function pathUnder(hit: SketchHit | null, lookup: SketchLookup): Seen | null {
+  return hit?.kind === 'curve' && isPath(hit.name, lookup) ? { name: hit.name, turn: hit.turn } : null;
 }
 
 /** A point picked as a centre: the reference an operation names it by, and the object the page lists it as. */

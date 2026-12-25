@@ -1,4 +1,4 @@
-//! Patterns: entities of a sketch repeated along one or two directions, or about an axis.
+//! Patterns: entities of a sketch repeated along one or two directions, about an axis, or along a curve.
 //!
 //! **A pattern is its seeds, its step and its number** ([`SketchPattern`]). It is an object of the sketch and owns its
 //! instances: every instance that is not skipped has, per seed, one entity of the kind of the seed on the images of its
@@ -9,12 +9,15 @@
 //! **The step is geometry the user sees:** a construction line from a point of the seed to where that point lies in the
 //! next instance (or in the last one), or a construction arc about the axis. What drives it are ordinary relations: a
 //! dimension of its length or its opening, and its direction. A circular pattern without a step divides the full turn.
+//! Along a curve the user sees the curve itself: there is no step, and the pattern keeps the distance as a number.
 //!
 //! | Layout | Where the instance (i, j) has the point S |
 //! |---|---|
 //! | linear | S + (i − 1) · u₁ + (j − 1) · u₂, u = B − A for a step from A to B, or (B − A) / (n − 1) over the whole row |
 //! | circular | S turned about the axis by (i − 1) times the opening of the step, or its (n − 1)-th part |
 //! | circular, full turn | S turned about the axis by (i − 1) · 2π / n |
+//! | along a curve | S carried along the curve from its start, by (i − 1) times a distance or by (i − 1) / (n − 1) of
+//! its length, around a closed one by (i − 1) / n (`pattern/along.rs`) |
 //!
 //! The steps of a linear pattern go any way in a spatial sketch. A circular pattern of the plane lies about a point,
 //! the centre of the arc of its step, and one of a spatial sketch about a line ([`PatternAxis`]). The arc of its step
@@ -30,7 +33,9 @@
 //! that lies where its start P lies in the next instance. Its image in the instance i is the image of P in the instance
 //! i + 1, and the teeth are one chain that shares its points; in a full turn the last one ends on P. A point of an
 //! instance is therefore known by its original and its steps from it ([`InstanceOf`]), which may lead one beyond the
-//! number. The end of a step that spans one instance is the image of its start, and no other point is made there.
+//! number. The end of a step that spans one instance is the image of its start, and no other point is made there. Along
+//! a curve the motions do not add up, two of one step are not one of two: a seed does not end on an instance of itself
+//! there ([`PatternLayout::adds_up`]).
 //!
 //! **A number of instances may follow an expression** of the variables of the part, as a dimension may
 //! (`pattern/count.rs`). Other values of the variables change the number alone; the instances are brought up to date
@@ -40,16 +45,18 @@
 //! extent of an instance makes an entity of the user in its place, and deleting an entity of an instance skips the
 //! instance. After every batch the instances are brought up to date (`pattern/settle.rs`).
 
-mod count;
+mod along;
 mod dissolve;
 mod make;
 mod motion;
+mod numbers;
 mod restore;
 mod rule;
 mod settle;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
+use std::sync::Arc;
 
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -64,10 +71,12 @@ use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, PatternId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
 
-pub use count::CountExpressions;
+use along::{Along, Reach};
+pub(crate) use along::{PlacedPath, PlacedPaths};
 pub use make::{AngularStep, LinearStep, PatternAngle, PatternDirection, PatternSpec, StepSpec};
 use motion::StepShift;
 pub(crate) use motion::{Axis, InstanceMotion, TurnAxis};
+pub use numbers::{PatternExpressions, PatternNumbers};
 
 /// The most instances of one pattern, the seed and the skipped ones included. A regeneration, the regions and the
 /// picture grow with their number; a typing error of a few digits must not stop the application. A hundred by ten holes
@@ -241,6 +250,48 @@ impl<P, E> PatternAxis<P, E> {
     }
 }
 
+/// How far apart the instances along a curve lie.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CurveSpacing {
+    /// Evenly over the whole curve: the first instance where the pattern begins and the last at the other end, around a
+    /// closed curve as far from the last to the first as between any two.
+    Even,
+    /// This length along the curve from one instance to the next. Beyond the end of an open curve they go on straight
+    /// along its tangent, around a closed one they go on around.
+    Distance(f64),
+}
+
+/// How the instances of a pattern lie along a curve: what lies where the pattern begins on it is carried along it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurveDirection<E> {
+    /// The curve: a line, an arc, a spline or a curve of the model.
+    pub path: E,
+    /// The number of instances, the seed included: at least 1.
+    pub count: u32,
+    /// How far apart they lie.
+    pub spacing: CurveSpacing,
+    /// From the end of the curve towards its start.
+    pub reverse: bool,
+    /// The instances turn with the tangent of the curve; else they are shifted.
+    pub turned: bool,
+}
+
+impl<E> CurveDirection<E> {
+    /// The same along what `entity` makes of the curve, or the error of that.
+    ///
+    /// # Errors
+    /// Those of `entity`.
+    pub(crate) fn try_map<F, X>(&self, entity: impl FnOnce(&E) -> Result<F, X>) -> Result<CurveDirection<F>, X> {
+        Ok(CurveDirection {
+            path: entity(&self.path)?,
+            count: self.count,
+            spacing: self.spacing,
+            reverse: self.reverse,
+            turned: self.turned,
+        })
+    }
+}
+
 /// Where the instances of a pattern lie. `P` refers to a point and `E` to an entity, as in [`Constraint`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PatternLayout<P, E> {
@@ -260,6 +311,8 @@ pub enum PatternLayout<P, E> {
         /// The step; none divides the full turn.
         turn: Option<AngularDirection<E>>,
     },
+    /// Along a curve.
+    Along(CurveDirection<E>),
 }
 
 impl<P, E> PatternLayout<P, E> {
@@ -267,15 +320,23 @@ impl<P, E> PatternLayout<P, E> {
     pub fn counts(&self) -> (u32, u32) {
         match self {
             PatternLayout::Linear { first, second } => (first.count, second.as_ref().map_or(FIRST_INDEX, |s| s.count)),
-            PatternLayout::Circular { count, .. } => (*count, FIRST_INDEX),
+            PatternLayout::Circular { count, .. } | PatternLayout::Along(CurveDirection { count, .. }) => {
+                (*count, FIRST_INDEX)
+            }
         }
     }
 
-    /// The same layout with other numbers of instances.
+    /// The same layout with other numbers.
     ///
     /// # Preconditions
-    /// The second number is 1 without a second direction.
-    fn with_counts(self, (first_count, second_count): (u32, u32)) -> PatternLayout<P, E> {
+    /// The second number of instances is 1 without a second direction, and there is a distance where the layout has
+    /// one.
+    fn with_numbers(self, numbers: PatternNumbers) -> PatternLayout<P, E> {
+        let (first_count, second_count) = numbers.counts;
+        assert!(
+            numbers.distance.is_some() == self.distance().is_some(),
+            "a distance for a layout that has one, and none for another"
+        );
         match self {
             PatternLayout::Linear {
                 first,
@@ -308,6 +369,25 @@ impl<P, E> PatternLayout<P, E> {
                     turn,
                 }
             }
+            PatternLayout::Along(along) => {
+                assert!(second_count == FIRST_INDEX, "a pattern along a curve has one number");
+                PatternLayout::Along(CurveDirection {
+                    count: first_count,
+                    spacing: numbers.distance.map_or(CurveSpacing::Even, CurveSpacing::Distance),
+                    ..along
+                })
+            }
+        }
+    }
+
+    /// The length along a curve from one instance to the next, of a pattern that has one.
+    pub fn distance(&self) -> Option<f64> {
+        match self {
+            PatternLayout::Along(along) => match along.spacing {
+                CurveSpacing::Distance(distance) => Some(distance),
+                CurveSpacing::Even => None,
+            },
+            PatternLayout::Linear { .. } | PatternLayout::Circular { .. } => None,
         }
     }
 
@@ -321,15 +401,42 @@ impl<P, E> PatternLayout<P, E> {
         let (first, second) = match self {
             PatternLayout::Linear { first, second } => (Some(&first.step), second.as_ref().map(|s| &s.step)),
             PatternLayout::Circular { turn, .. } => (turn.as_ref().map(|t| &t.step), None),
+            PatternLayout::Along(_) => (None, None),
         };
         first.into_iter().chain(second)
     }
 
-    /// What the instances of a circular pattern lie about; none of a linear one.
+    /// What the instances of a circular pattern lie about; none of another one.
     pub fn axis(&self) -> Option<&PatternAxis<P, E>> {
         match self {
-            PatternLayout::Linear { .. } => None,
+            PatternLayout::Linear { .. } | PatternLayout::Along(_) => None,
             PatternLayout::Circular { axis, .. } => Some(axis),
+        }
+    }
+
+    /// The entity of the user that the instances follow, which is no step: the line a circular pattern lies about, the
+    /// curve a pattern goes along. Without it the pattern goes.
+    pub fn guide(&self) -> Option<&E> {
+        match self {
+            PatternLayout::Circular {
+                axis: PatternAxis::Line(line),
+                ..
+            } => Some(line),
+            PatternLayout::Along(along) => Some(&along.path),
+            PatternLayout::Circular {
+                axis: PatternAxis::Center(_),
+                ..
+            }
+            | PatternLayout::Linear { .. } => None,
+        }
+    }
+
+    /// Whether the motion of so many steps and then of more is that of all of them. Along a curve it is not: how a step
+    /// goes depends on where on the curve it begins.
+    pub(crate) fn adds_up(&self) -> bool {
+        match self {
+            PatternLayout::Linear { .. } | PatternLayout::Circular { .. } => true,
+            PatternLayout::Along(_) => false,
         }
     }
 
@@ -338,6 +445,7 @@ impl<P, E> PatternLayout<P, E> {
         match self {
             PatternLayout::Linear { .. } => Token::LinearPattern,
             PatternLayout::Circular { .. } => Token::CircularPattern,
+            PatternLayout::Along(_) => Token::CurvePattern,
         }
     }
 
@@ -381,6 +489,7 @@ impl<P, E> PatternLayout<P, E> {
                     None => None,
                 },
             },
+            PatternLayout::Along(along) => PatternLayout::Along(along.try_map(entity)?),
         })
     }
 }
@@ -390,10 +499,12 @@ impl<P, E> PatternLayout<P, E> {
 /// Invariants: there is at least one seed, each once; seeds, steps and axis exist, are no instances of this or a
 /// later pattern, and lie on none of its instances' points that follow from themselves; the axis is a point in a planar
 /// sketch and a line in a spatial one; the steps are lines, or an arc about the axis, its centre the point that the
-/// axis is or a point held on the line; every number is at least 1 and there are at most [`MAX_PATTERN_INSTANCES`]
-/// instances; the seed is not skipped; only a number there is follows an expression. Established by the edits that make
-/// and change a pattern and by the settling after every batch. A number that follows an expression holds its value
-/// under the variables of the part, which the part establishes.
+/// axis is or a point held on the line; the curve a pattern goes along is a line, an arc, a spline or a curve of the
+/// model, no seed ends on a point of an instance there, and a distance is longer than the linear resolution; every
+/// number is at least 1 and there are at most [`MAX_PATTERN_INSTANCES`] instances; the seed is not skipped; only a
+/// number there is follows an expression. Established by the edits that make and change a pattern and by the settling
+/// after every batch. A number that follows an expression holds its value under the variables of the part, which the
+/// part establishes.
 ///
 /// # Cost
 /// 120 bytes; on the heap 4 per seed, and in trees 8 per skipped instance and 12 per entity taken over.
@@ -405,8 +516,8 @@ pub struct SketchPattern {
     pub seeds: Vec<EntityId>,
     /// Where the instances lie.
     pub layout: PatternLayout<SketchPointId, EntityId>,
-    /// The expressions that the numbers of instances of the layout follow.
-    pub expressions: CountExpressions,
+    /// The expressions that the numbers of the layout follow.
+    pub expressions: PatternExpressions,
     /// The instances that are not made. One beyond the number stays here and acts again when the number grows.
     pub skipped: BTreeSet<Steps>,
     /// The entities of instances that an edit made entities of the user, by their seeds: the pattern makes none there.
@@ -539,15 +650,12 @@ impl Sketch {
         self.patterns().any(|(_, p)| p.seeds.contains(&entity))
     }
 
-    /// Whether a pattern repeats the entity or lies about it: without it the pattern would lose a seed or go.
+    /// Whether a pattern repeats the entity or follows it: without it the pattern would lose a seed or go.
     ///
     /// # Cost
     /// O(seeds of the patterns).
     fn is_needed_by_a_pattern(&self, entity: EntityId) -> bool {
-        self.is_seed(entity)
-            || self
-                .patterns()
-                .any(|(_, p)| p.layout.axis() == Some(&PatternAxis::Line(entity)))
+        self.is_seed(entity) || self.is_guide_of_pattern(entity)
     }
 
     /// Whether an instance of a pattern has an image of the point.
@@ -627,13 +735,12 @@ impl Sketch {
             .any(|(_, p)| p.layout.axis() == Some(&PatternAxis::Center(point)))
     }
 
-    /// Whether a circular pattern lies about the entity, a line.
+    /// Whether a circular pattern lies about the entity or a pattern goes along it ([`PatternLayout::guide`]).
     ///
     /// # Cost
     /// O(patterns).
-    pub(crate) fn is_axis_of_pattern(&self, entity: EntityId) -> bool {
-        self.patterns()
-            .any(|(_, p)| p.layout.axis() == Some(&PatternAxis::Line(entity)))
+    pub(crate) fn is_guide_of_pattern(&self, entity: EntityId) -> bool {
+        self.patterns().any(|(_, p)| p.layout.guide() == Some(&entity))
     }
 
     /// The axis with the points it follows from.
@@ -650,6 +757,19 @@ impl Sketch {
                     to: line.end,
                 }
             }
+        }
+    }
+
+    /// The points of what the instances of `layout` follow besides its steps: of the axis or of the curve they go
+    /// along.
+    ///
+    /// # Preconditions
+    /// The layout is one of this sketch, and what it follows exists.
+    pub(crate) fn points_of_guide(&self, layout: &PatternLayout<SketchPointId, EntityId>) -> Vec<SketchPointId> {
+        match (layout.axis(), layout.guide()) {
+            (Some(axis), _) => self.turn_axis(axis).points().collect(),
+            (None, Some(&path)) => self.entity(path).geometry.points(),
+            (None, None) => Vec::new(),
         }
     }
 
@@ -871,11 +991,12 @@ impl Sketch {
                 .expect("every entity a pattern repeats has a point"),
         };
         let at = self.point(anchor).position;
+        let mut paths = PlacedPaths::default();
         std::iter::once(Steps::SEED)
             .chain(pattern.places())
             .map(|steps| PatternPlace {
                 index: steps.index(),
-                position: self.place_in(id, at, steps),
+                position: self.motion_to(id, steps, self, &mut paths).apply_point(at),
                 skipped: pattern.skipped.contains(&steps),
             })
             .collect()
@@ -901,12 +1022,13 @@ impl Sketch {
     /// The motion from the seed of a pattern to the instance `steps` away, by the points it follows from.
     ///
     /// # Parameters
-    /// - `signs`: the sketch that says in which sense the arc of a step runs: in a change that of
-    ///   [`Sketch::signs_since`], as the points of the step may be moved one after the other, and the sense they have
-    ///   between is none of the step; this sketch itself where nothing changes.
+    /// - `signs`: the sketch that says in which sense the arc of a step runs, and where the points of a curve lie that
+    ///   its own nodes belong to: in a change that of [`Sketch::signs_since`], as the points of the step may be moved
+    ///   one after the other, and the sense they have between is none of the step; this sketch itself where nothing
+    ///   changes.
     ///
     /// # Preconditions
-    /// `signs` has the points of the step.
+    /// `signs` has the points of the step and of the curve.
     pub(crate) fn instance_motion(
         &self,
         pattern: &SketchPattern,
@@ -948,6 +1070,25 @@ impl Sketch {
                 axis: self.turn_axis(axis),
                 angle: std::f64::consts::TAU * (f64::from(steps.first) / f64::from(*count)),
             },
+            PatternLayout::Along(along) => {
+                let (geometry, laid) = self.path_with_nodes(along.path, signs);
+                let gaps = match geometry.ends() {
+                    Some((start, end)) if start != end => along.count - FIRST_INDEX,
+                    // Around a curve that comes back to its start there is one more, from the last instance to the
+                    // first.
+                    Some(_) | None => along.count,
+                };
+                InstanceMotion::Along(Along {
+                    path: Arc::new(geometry),
+                    laid: laid.map(Arc::new),
+                    reach: match along.spacing {
+                        CurveSpacing::Distance(distance) => Reach::Length(f64::from(steps.first) * distance),
+                        CurveSpacing::Even => Reach::Share(f64::from(steps.first) / f64::from(gaps.max(1))),
+                    },
+                    reverse: along.reverse,
+                    turned: along.turned,
+                })
+            }
         }
     }
 
@@ -984,7 +1125,8 @@ impl Sketch {
     /// This sketch, as it goes into the solve of a change, with the points of the steps about an axis, and those of the
     /// axis, where `before` has them: the places the sense of a step is taken from, the same the equations take their
     /// signs from ([`crate::system`]). A point `before` does not have, e.g. the new end of an arc whose old one was
-    /// removed, is where the solve starts with it.
+    /// removed, is where the solve starts with it. A spline that a pattern goes along has the nodes that go with where
+    /// its points lie in it.
     ///
     /// # Cost
     /// O(patterns), and a copy of the sketch, which shares what does not change.
@@ -1004,6 +1146,13 @@ impl Sketch {
                 }
             }
         }
+        let paths = self.patterns().filter_map(|(_, pattern)| match pattern.layout {
+            PatternLayout::Along(along) => Some(along.path),
+            PatternLayout::Linear { .. } | PatternLayout::Circular { .. } => None,
+        });
+        for path in paths {
+            signs.carry_nodes_of(path, before, self);
+        }
         signs
     }
 
@@ -1020,15 +1169,29 @@ impl Sketch {
         Some(self.instance_motion(self.pattern(instance.pattern), instance.steps, signs))
     }
 
-    /// Where the place `at` of the seed lies in the instance `steps` away, the step taken as it stands.
-    fn place_in(&self, pattern: PatternId, at: Vec3, steps: Steps) -> Vec3 {
-        self.motion_to(pattern, steps).apply_point(at)
-    }
-
-    /// The motion from the seed to the instance `steps` away, the step taken as it stands.
-    fn motion_to(&self, pattern: PatternId, steps: Steps) -> Transform {
-        self.instance_motion(self.pattern(pattern), steps, self)
-            .motion(|p| self.point(p).position)
+    /// The motion from the seed to the instance `steps` away where the points it follows from lie now.
+    ///
+    /// # Parameters
+    /// - `signs`: as for [`Sketch::instance_motion`].
+    /// - `paths`: the curves the patterns of this sketch go along, kept from one call to the next.
+    ///
+    /// # Cost
+    /// O(1); along a curve that of [`Along::motion_kept`].
+    pub(crate) fn motion_to(
+        &self,
+        pattern: PatternId,
+        steps: Steps,
+        signs: &Sketch,
+        paths: &mut PlacedPaths,
+    ) -> Transform {
+        let at = |p: SketchPointId| self.point(p).position;
+        match self.instance_motion(self.pattern(pattern), steps, signs) {
+            InstanceMotion::Along(along) => {
+                let motion = along.motion_kept((pattern, steps), at, paths);
+                motion.unwrap_or(Transform::IDENTITY)
+            }
+            motion => motion.motion(at),
+        }
     }
 
     /// The points of instances that need no unknown of their own: those that nothing but instances uses and that are
@@ -1071,12 +1234,7 @@ impl Sketch {
             }
         }
         for (_, pattern) in self.patterns() {
-            for p in pattern
-                .layout
-                .axis()
-                .into_iter()
-                .flat_map(|axis| self.turn_axis(axis).points())
-            {
+            for p in self.points_of_guide(&pattern.layout) {
                 followers.remove(&p);
             }
         }

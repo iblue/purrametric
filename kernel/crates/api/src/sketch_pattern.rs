@@ -5,21 +5,22 @@ use pm_expression::{Expression, VariableValues};
 use pm_protocol::feature::{InstanceIndex, InstanceMarkerView};
 use pm_protocol::sketch::SketchRef as WireRef;
 use pm_protocol::sketch_pattern::{
-    InstanceOfView, SketchAngularStepSpec, SketchCountExpressions, SketchDirectionSpec, SketchDirectionView,
-    SketchLinearStepSpec, SketchPatternLayoutView, SketchPatternSpec, SketchPatternView, SketchSpacing, SketchStepView,
-    SketchTurnSpec,
+    InstanceOfView, SketchAngularStepSpec, SketchCurveSpacing, SketchDirectionSpec, SketchDirectionView,
+    SketchLinearStepSpec, SketchPatternExpressions, SketchPatternLayoutView, SketchPatternSpec, SketchPatternView,
+    SketchSpacing, SketchStepView, SketchTurnSpec,
 };
 use pm_sketch::{
-    AngularStep, CountExpressions, EntityId, InstanceOf, LinearDirection, LinearStep, PatternAngle, PatternAxis,
-    PatternDirection, PatternId, PatternLayout, PatternSpec, Sketch, SketchRef, Spacing, StepSpec,
+    AngularStep, CurveDirection, CurveSpacing, EntityId, InstanceOf, LinearDirection, LinearStep, PatternAngle,
+    PatternAxis, PatternDirection, PatternExpressions, PatternId, PatternLayout, PatternSpec, Sketch, SketchRef,
+    Spacing, StepSpec,
 };
 
 use crate::errors::Refusal;
 use crate::names::NameTable;
-use crate::variables::count_expression;
+use crate::variables::{count_expression, length_expression};
 
-/// What a pattern of an operation refers to: the lines its directions run along, and its centre or the line it lies
-/// about. Its seeds are entities of the sketch.
+/// What a pattern of an operation refers to: the lines its directions run along, its centre, the line it lies about or
+/// the curve it goes along. Its seeds are entities of the sketch.
 pub(crate) fn outside_of(layout: &SketchPatternSpec) -> Vec<WireRef> {
     let along = |direction: &SketchDirectionSpec| match direction.step {
         SketchLinearStepSpec::Kept => None,
@@ -30,9 +31,9 @@ pub(crate) fn outside_of(layout: &SketchPatternSpec) -> Vec<WireRef> {
             .into_iter()
             .chain(second.as_ref().and_then(along))
             .collect(),
-        SketchPatternSpec::Circular { center: axis, .. } | SketchPatternSpec::CircularAboutLine { axis, .. } => {
-            vec![*axis]
-        }
+        SketchPatternSpec::Circular { center: guide, .. }
+        | SketchPatternSpec::CircularAboutLine { axis: guide, .. }
+        | SketchPatternSpec::AlongCurve { path: guide, .. } => vec![*guide],
     }
 }
 
@@ -58,7 +59,7 @@ pub(crate) fn pattern_of(
         if value.is_finite() {
             Ok(value)
         } else {
-            Err(Refusal::BadRequest(format!("a step of {value}")))
+            Err(Refusal::BadRequest(format!("a step or a distance of {value}")))
         }
     };
     let direction = |d: &SketchDirectionSpec| {
@@ -112,29 +113,53 @@ pub(crate) fn pattern_of(
             count: *count,
             turn: turn.as_ref().map(angle).transpose()?,
         },
+        SketchPatternSpec::AlongCurve {
+            path,
+            count,
+            spacing,
+            reverse,
+            turned,
+        } => PatternSpec::Along(CurveDirection {
+            path: reference(path)?,
+            count: *count,
+            spacing: match *spacing {
+                SketchCurveSpacing::Even => CurveSpacing::Even,
+                SketchCurveSpacing::Distance { distance } => CurveSpacing::Distance(finite(distance)?),
+            },
+            reverse: *reverse,
+            turned: *turned,
+        }),
     })
 }
 
-/// The numbers of instances `layout` gets from the expressions of an operation, under `values`, and what they follow
-/// afterwards: an expression that names a variable, none where it names none and only its value counts.
+/// The numbers `layout` gets from the expressions of an operation, under `values`, and what they follow afterwards: an
+/// expression that names a variable, none where it names none and only its value counts.
 ///
 /// # Parameters
 /// - `layout`: the layout of the operation; a number with an expression takes its value.
 /// - `texts`: the expressions as typed.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] for an expression of a number the layout does not have; those of [`count_expression`].
+/// [`Refusal::BadRequest`] for an expression of a number the layout does not have; those of [`count_expression`] and
+/// [`length_expression`].
 ///
 /// # Cost
 /// A parse and an evaluation per expression.
-pub(crate) fn counts_of(
+pub(crate) fn numbers_of(
     layout: &mut PatternSpec<SketchRef, SketchRef>,
-    texts: &SketchCountExpressions,
+    texts: &SketchPatternExpressions,
     values: &VariableValues,
-) -> Result<CountExpressions, Refusal> {
-    let (first, second) = match layout {
-        PatternSpec::Linear { first, second } => (&mut first.count, second.as_mut().map(|d| &mut d.count)),
-        PatternSpec::Circular { count, .. } => (count, None),
+) -> Result<PatternExpressions, Refusal> {
+    let (first, second, distance) = match layout {
+        PatternSpec::Linear { first, second } => (&mut first.count, second.as_mut().map(|d| &mut d.count), None),
+        PatternSpec::Circular { count, .. } => (count, None, None),
+        PatternSpec::Along(along) => {
+            let distance = match &mut along.spacing {
+                CurveSpacing::Distance(distance) => Some(distance),
+                CurveSpacing::Even => None,
+            };
+            (&mut along.count, None, distance)
+        }
     };
     let follow = |count: &mut u32, text: &Option<String>| {
         let Some(text) = text else {
@@ -144,7 +169,7 @@ pub(crate) fn counts_of(
         *count = value;
         Ok(expression)
     };
-    Ok(CountExpressions {
+    Ok(PatternExpressions {
         first: follow(first, &texts.first)?,
         second: match second {
             Some(second) => follow(second, &texts.second)?,
@@ -154,6 +179,19 @@ pub(crate) fn counts_of(
                 ));
             }
             None => None,
+        },
+        distance: match (distance, &texts.distance) {
+            (Some(distance), Some(text)) => {
+                let (expression, value) = length_expression(text, values)?;
+                *distance = value;
+                expression
+            }
+            (None, Some(_)) => {
+                return Err(Refusal::BadRequest(
+                    "an expression for a distance along a curve the pattern does not have".to_string(),
+                ));
+            }
+            (_, None) => None,
         },
     })
 }
@@ -253,6 +291,16 @@ fn pattern_view(sketch: &Sketch, id: PatternId, names: &mut NameTable) -> Sketch
                 },
             }
         }
+        PatternLayout::Along(along) => SketchPatternLayoutView::AlongCurve {
+            path: names.id(&sketch.entity(along.path).name),
+            count: along.count,
+            spacing: match along.spacing {
+                CurveSpacing::Even => SketchCurveSpacing::Even,
+                CurveSpacing::Distance(distance) => SketchCurveSpacing::Distance { distance },
+            },
+            reverse: along.reverse,
+            turned: along.turned,
+        },
     };
     SketchPatternView {
         name: names.id(&pattern.name),
@@ -262,9 +310,10 @@ fn pattern_view(sketch: &Sketch, id: PatternId, names: &mut NameTable) -> Sketch
             .map(|&seed| names.id(&sketch.entity(seed).name))
             .collect(),
         layout,
-        expressions: SketchCountExpressions {
+        expressions: SketchPatternExpressions {
             first: text_of(&pattern.expressions.first),
             second: text_of(&pattern.expressions.second),
+            distance: text_of(&pattern.expressions.distance),
         },
         skipped: pattern.skipped.iter().map(|steps| index_view(steps.index())).collect(),
         // The seed comes first and is none to pick.

@@ -5,6 +5,8 @@
 //! (the points named by their IDs), and inside the system of equations, where the point has unknowns and is held at the
 //! motion of its original (the points named by their columns).
 //!
+//! What an instance along a curve goes by is in `pattern/along.rs`.
+//!
 //! A shift goes any way. A turn goes about an axis ([`TurnAxis`]): that of the plane, along z through its centre, or a
 //! line in space. Both are the same turn; they differ in the points the axis follows from.
 
@@ -12,8 +14,10 @@ use pm_numerics::{Mat3, Transform, Vec3, sin_cos};
 
 use crate::quantity::{guarded_inverse, opening, runs_right_handed};
 
+use super::along::Along;
+
 /// The motion from the seed of a pattern to one of its instances, by the points it follows from; `K` names a point.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum InstanceMotion<K> {
     /// p ↦ p + Σ timesₖ · (toₖ − fromₖ): so many times along the step of each direction.
     Shift {
@@ -32,6 +36,8 @@ pub(crate) enum InstanceMotion<K> {
     },
     /// p turned about the axis by a fixed `angle`, right-handed, in rad: a share of the full turn.
     Share { axis: TurnAxis<K>, angle: f64 },
+    /// p carried along a curve.
+    Along(Along<K>),
 }
 
 /// A multiple of the step of one direction of a linear pattern.
@@ -173,37 +179,21 @@ impl Axis {
 /// The derivative of a point by another one: its rows are the derivatives of x, y and z.
 pub(crate) type Derivative = Mat3;
 
-/// The most points a motion follows from: the ends of two steps, or those of an axis and of a step.
-const MOST_POINTS: usize = 4;
-
-/// A point under a motion, with its derivatives by its original and by the points the motion follows from.
+/// A point under a motion, with its derivative by its original.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Moved<K> {
+pub(crate) struct Moved {
     pub place: Vec3,
     /// By the original: the rotation of the motion.
     pub by_original: Derivative,
-    by_points: [Option<(K, Derivative)>; MOST_POINTS],
-}
-
-impl<K: Copy> Moved<K> {
-    /// The derivatives by the points the motion follows from, each with its point.
-    pub fn by_points(&self) -> impl Iterator<Item = (K, Derivative)> + '_ {
-        self.by_points.iter().flatten().copied()
-    }
-}
-
-/// The derivative of a point that moves by `rate` per unit of a quantity whose derivative by a point is `gradient`.
-fn outer(rate: Vec3, gradient: Vec3) -> Derivative {
-    Mat3::from_rows(gradient * rate.x, gradient * rate.y, gradient * rate.z)
 }
 
 /// How the angle of a turn follows from the ends of an arc about its axis.
-struct Lead {
+pub(super) struct Lead {
     /// The derivatives of the angle from the start to the end by the places of the two.
-    by_start: Vec3,
-    by_end: Vec3,
+    pub by_start: Vec3,
+    pub by_end: Vec3,
     /// Its derivative by the direction of the axis.
-    by_direction: Vec3,
+    pub by_direction: Vec3,
 }
 
 impl Lead {
@@ -218,7 +208,7 @@ impl Lead {
     ///
     /// The lever of a point p from the origin a of the axis is p − a without its part along the direction d. Tilting d
     /// by δ moves the lever by −((p − a) · d) δ across the axis, and the angle by the gradient of the angle times that.
-    fn of(axis: &Axis, start: Vec3, end: Vec3) -> Lead {
+    pub fn of(axis: &Axis, start: Vec3, end: Vec3) -> Lead {
         let (by_start, by_end) = (-axis.angle_gradient(start), axis.angle_gradient(end));
         let along = |p: Vec3| (p - axis.origin).dot(axis.direction);
         Lead {
@@ -240,13 +230,14 @@ struct Turned<K> {
 }
 
 impl<K: Copy> Turned<K> {
-    /// The point `original` under the turn, with its derivatives; by the ends of the arc if it has some.
+    /// The point `original` under the turn, with its derivatives; by the ends of the arc if it has some. Those by the
+    /// points go to `each`.
     ///
     /// With d the direction of the axis and q the way to the original from its origin a, the place is a + q cos φ +
     /// (d × q) sin φ + d (d · q) (1 − cos φ). It moves along d × (place − a) with the angle φ. A shift of the axis
     /// takes a along, and with it the ends of the arc the other way. Each point of a line tilts d by its part across it
     /// over the length of the line: that moves the last two terms, and the angle.
-    fn moved(&self, original: Vec3, ends: Option<(K, K)>) -> Moved<K> {
+    fn moved(&self, original: Vec3, ends: Option<(K, K)>, each: &mut impl FnMut(K, Derivative)) -> Moved {
         let Axis {
             origin,
             direction,
@@ -261,46 +252,47 @@ impl<K: Copy> Turned<K> {
             by_end,
             by_direction,
         } = self.lead;
-        let by_origin = Mat3::IDENTITY - rotation + outer(rate, -(by_start + by_end));
-        let [first, second] = match self.about {
-            TurnAxis::Center(center) => [Some((center, by_origin)), None],
+        let by_origin = Mat3::IDENTITY - rotation + Mat3::outer_product(rate, -(by_start + by_end));
+        match self.about {
+            TurnAxis::Center(center) => each(center, by_origin),
             TurnAxis::Line { from, to } => {
                 let way = original - origin;
                 let (sin, cos) = sin_cos(self.angle);
                 let tilted = Mat3::cross_product(way) * -sin
-                    + (Mat3::IDENTITY * direction.dot(way) + outer(direction, way)) * (1.0 - cos)
-                    + outer(rate, by_direction);
-                let across = (Mat3::IDENTITY - outer(direction, direction)) * inverse;
+                    + (Mat3::IDENTITY * direction.dot(way) + Mat3::outer_product(direction, way)) * (1.0 - cos)
+                    + Mat3::outer_product(rate, by_direction);
+                let across = (Mat3::IDENTITY - Mat3::outer_product(direction, direction)) * inverse;
                 let by_tilt = tilted * across;
-                [Some((from, by_origin - by_tilt)), Some((to, by_tilt))]
+                each(from, by_origin - by_tilt);
+                each(to, by_tilt);
             }
-        };
-        let [start, end] = match ends {
-            Some((start, end)) => [Some((start, outer(rate, by_start))), Some((end, outer(rate, by_end)))],
-            None => [None, None],
-        };
+        }
+        if let Some((start, end)) = ends {
+            each(start, Mat3::outer_product(rate, by_start));
+            each(end, Mat3::outer_product(rate, by_end));
+        }
         Moved {
             place,
             by_original: rotation,
-            by_points: [first, second, start, end],
         }
     }
 }
 
 impl<K: Copy> InstanceMotion<K> {
-    /// The points the motion follows from.
-    pub fn points(&self) -> impl Iterator<Item = K> + use<K> {
-        let ends = |s: StepShift<K>| [Some(s.from), Some(s.to)];
-        let of_axis = |axis: TurnAxis<K>| {
-            let mut points = axis.points();
-            [points.next(), points.next()]
-        };
-        let ([a, b], [c, d]): ([Option<K>; 2], [Option<K>; 2]) = match *self {
-            InstanceMotion::Shift { first, second } => (ends(first), second.map_or([None, None], ends)),
-            InstanceMotion::Turn { axis, start, end, .. } => (of_axis(axis), [Some(start), Some(end)]),
-            InstanceMotion::Share { axis, .. } => (of_axis(axis), [None, None]),
-        };
-        [a, b, c, d].into_iter().flatten()
+    /// The points the motion follows from, the ends of a step after those of the axis; one may come twice.
+    ///
+    /// # Cost
+    /// One allocation.
+    pub fn points(&self) -> Vec<K> {
+        match self {
+            InstanceMotion::Shift { first, second } => {
+                let steps = std::iter::once(first).chain(second);
+                steps.flat_map(|step| [step.from, step.to]).collect()
+            }
+            InstanceMotion::Turn { axis, start, end, .. } => axis.points().chain([*start, *end]).collect(),
+            InstanceMotion::Share { axis, .. } => axis.points().collect(),
+            InstanceMotion::Along(along) => along.points(),
+        }
     }
 
     /// The same motion with every point named by `f`.
@@ -332,17 +324,22 @@ impl<K: Copy> InstanceMotion<K> {
                 axis: axis.map(&f),
                 angle: *angle,
             },
+            InstanceMotion::Along(along) => InstanceMotion::Along(along.map(f)),
         }
     }
 
-    /// The motion where its points lie `at`.
+    /// The motion where its points lie `at`. Where these give a path no curve, or one without a length, nothing says
+    /// where the instance lies: the entity is refused, and until then the instance is where the seed is.
+    ///
+    /// # Cost
+    /// O(1); along a curve that of [`Along::motion`].
     pub fn motion(&self, at: impl Fn(K) -> Vec3) -> Transform {
         let shift = |s: &StepShift<K>| (at(s.to) - at(s.from)) * s.times;
-        match *self {
+        match self {
             InstanceMotion::Shift { first, second } => {
-                Transform::from_translation(shift(&first) + second.as_ref().map_or(Vec3::ZERO, shift))
+                Transform::from_translation(shift(first) + second.as_ref().map_or(Vec3::ZERO, shift))
             }
-            InstanceMotion::Turn {
+            &InstanceMotion::Turn {
                 axis,
                 start,
                 end,
@@ -352,31 +349,29 @@ impl<K: Copy> InstanceMotion<K> {
                 let axis = axis.placed(&at);
                 axis.turn(times * sense * axis.opening(at(start), at(end), sense))
             }
-            InstanceMotion::Share { axis, angle } => axis.placed(&at).turn(angle),
+            InstanceMotion::Share { axis, angle } => axis.placed(&at).turn(*angle),
+            InstanceMotion::Along(along) => along.motion(at).unwrap_or(Transform::IDENTITY),
         }
     }
 
-    /// The point `original` under the motion where its points lie `at`, with its derivatives.
+    /// The point `original` under the motion where its points lie `at`, with its derivative by the original. Those by
+    /// the points of the motion go to `each`, one after the other; a point that comes twice has their sum.
     ///
     /// # Cost
-    /// O(1), without allocation.
-    pub fn moved(&self, original: Vec3, at: impl Fn(K) -> Vec3 + Copy) -> Moved<K> {
-        match *self {
+    /// O(1), without allocation; along a curve that of [`Along::moved`].
+    pub fn moved(&self, original: Vec3, at: impl Fn(K) -> Vec3 + Copy, mut each: impl FnMut(K, Derivative)) -> Moved {
+        match self {
             InstanceMotion::Shift { first, second } => {
-                let ends = |s: StepShift<K>| {
-                    [
-                        Some((s.from, Mat3::IDENTITY * -s.times)),
-                        Some((s.to, Mat3::IDENTITY * s.times)),
-                    ]
-                };
-                let ([a, b], [c, d]) = (ends(first), second.map_or([None, None], ends));
+                for step in std::iter::once(first).chain(second) {
+                    each(step.from, Mat3::IDENTITY * -step.times);
+                    each(step.to, Mat3::IDENTITY * step.times);
+                }
                 Moved {
                     place: self.motion(at).apply_point(original),
                     by_original: Mat3::IDENTITY,
-                    by_points: [a, b, c, d],
                 }
             }
-            InstanceMotion::Turn {
+            &InstanceMotion::Turn {
                 axis: about,
                 start,
                 end,
@@ -391,9 +386,9 @@ impl<K: Copy> InstanceMotion<K> {
                     times,
                     lead: Lead::of(&axis, at(start), at(end)),
                 };
-                turned.moved(original, Some((start, end)))
+                turned.moved(original, Some((start, end)), &mut each)
             }
-            InstanceMotion::Share { axis: about, angle } => {
+            &InstanceMotion::Share { axis: about, angle } => {
                 let turned = Turned {
                     about,
                     axis: about.placed(at),
@@ -401,8 +396,12 @@ impl<K: Copy> InstanceMotion<K> {
                     times: 0.0,
                     lead: Lead::NONE,
                 };
-                turned.moved(original, None)
+                turned.moved(original, None, &mut each)
             }
+            InstanceMotion::Along(along) => along.moved(original, at, &mut each).unwrap_or(Moved {
+                place: original,
+                by_original: Mat3::IDENTITY,
+            }),
         }
     }
 }
@@ -421,6 +420,17 @@ mod tests {
         Vec3::new(2.0, 5.0, -2.0),
         Vec3::new(-3.0, 4.0, 1.0),
     ];
+
+    /// The point `p` under the motion with its derivatives by the points of it.
+    fn moved_with(
+        motion: &InstanceMotion<usize>,
+        p: Vec3,
+        at: impl Fn(usize) -> Vec3 + Copy,
+    ) -> (Moved, Vec<(usize, Derivative)>) {
+        let mut by_points = Vec::new();
+        let moved = motion.moved(p, at, |k, derivative| by_points.push((k, derivative)));
+        (moved, by_points)
+    }
 
     fn motions() -> Vec<InstanceMotion<usize>> {
         let step = |from, to, times| StepShift { from, to, times };
@@ -565,7 +575,7 @@ mod tests {
                 times,
                 sense,
             };
-            let (a, b) = (motions()[center].moved(p, at), about.moved(p, at));
+            let (a, b) = (moved_with(&motions()[center], p, at).0, moved_with(&about, p, at).0);
             assert!(a.place.coincides(b.place, 1e-12), "{:?} against {:?}", a.place, b.place);
         }
     }
@@ -576,8 +586,8 @@ mod tests {
             axis: TurnAxis::Line { from: 0, to: 1 },
             angle: 1.0,
         };
-        let moved = motion.moved(PLACES[2], |k| if k == 1 { PLACES[0] } else { PLACES[k] });
-        assert!(moved.place.is_finite() && moved.by_points().all(|(_, d)| d.values.iter().all(|v| v.is_finite())));
+        let (moved, by) = moved_with(&motion, PLACES[2], |k| if k == 1 { PLACES[0] } else { PLACES[k] });
+        assert!(moved.place.is_finite() && by.iter().all(|(_, d)| d.values.iter().all(|v| v.is_finite())));
     }
 
     #[test]
@@ -587,7 +597,7 @@ mod tests {
         const NEAR: f64 = 1e-8;
         let p = Vec3::new(4.0, 4.0, 7.0);
         for m in motions() {
-            let moved = m.moved(p, |k| PLACES[k]);
+            let (moved, by_points) = moved_with(&m, p, |k| PLACES[k]);
             assert!(moved.place.coincides(m.motion(|k| PLACES[k]).apply_point(p), 1e-12));
             let quotient = |place: &dyn Fn(f64) -> Vec3| (place(H) - place(-H)) * (0.5 / H);
             for (axis, e) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
@@ -599,10 +609,10 @@ mod tests {
                         m.motion(|i| PLACES[i] + if i == k { e * h } else { Vec3::ZERO })
                             .apply_point(p)
                     });
-                    let sum = moved
-                        .by_points()
-                        .filter(|&(i, _)| i == k)
-                        .fold(Vec3::ZERO, |sum, (_, d)| sum + column(d));
+                    let sum = by_points
+                        .iter()
+                        .filter(|&&(i, _)| i == k)
+                        .fold(Vec3::ZERO, |sum, &(_, d)| sum + column(d));
                     assert!(
                         sum.coincides(by_k, NEAR),
                         "{m:?} by point {k}: {sum:?} against {by_k:?}"
@@ -615,9 +625,9 @@ mod tests {
     #[test]
     fn the_points_a_motion_follows_from_are_those_it_has_derivatives_by() {
         for m in motions() {
-            let mut points: Vec<usize> = m.points().collect();
-            let moved = m.moved(Vec3::new(4.0, 4.0, 7.0), |k| PLACES[k]);
-            let mut by: Vec<usize> = moved.by_points().map(|(k, _)| k).collect();
+            let mut points = m.points();
+            let (_, by_points) = moved_with(&m, Vec3::new(4.0, 4.0, 7.0), |k| PLACES[k]);
+            let mut by: Vec<usize> = by_points.into_iter().map(|(k, _)| k).collect();
             for named in [&mut points, &mut by] {
                 named.sort();
                 named.dedup();

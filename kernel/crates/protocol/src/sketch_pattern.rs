@@ -1,8 +1,10 @@
-//! Patterns of a sketch: entities repeated along one or two directions, about a point, or in a 3D sketch about a line.
+//! Patterns of a sketch: entities repeated along one or two directions, about a point, in a 3D sketch about a line, or
+//! along a curve.
 //!
 //! A pattern is an object of the sketch that owns its instances: points and entities of the sketch like any other, each
 //! marked with what it repeats ([`InstanceOfView`]). Its step is geometry of the sketch, a construction line or arc,
-//! whose dimension is the spacing: it is edited there like every dimension. An operation gives the whole pattern anew
+//! whose dimension is the spacing: it is edited there like every dimension. A pattern along a curve has none and keeps
+//! its distance itself. An operation gives the whole pattern anew
 //! ([`SketchPatternSpec`]); a change of one keeps the steps it has.
 
 use serde::{Deserialize, Serialize};
@@ -84,6 +86,22 @@ pub struct SketchTurnSpec {
     pub spacing: SketchSpacing,
 }
 
+/// How far apart the instances of a pattern lie along a curve.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SketchCurveSpacing {
+    /// Evenly over the whole curve: on an open one the last instance lies at its end, around a closed one the way from
+    /// the last to the first is as long as every other.
+    Even,
+    /// By a length along the curve; beyond the end of an open one on along its tangent there, around a closed one on
+    /// around.
+    Distance {
+        /// The length from one instance to the next, in mm: above 0.
+        distance: f64,
+    },
+}
+
 /// Where the instances of a pattern are to lie.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -116,19 +134,37 @@ pub enum SketchPatternSpec {
         /// The step; none divides the full turn.
         turn: Option<SketchTurnSpec>,
     },
+    /// Along a curve: what lies where the pattern begins on it is carried along it.
+    AlongCurve {
+        /// The curve: a line, an arc or a spline of the sketch, or an edge or a curve outside it, whose reference
+        /// geometry the sketch takes.
+        path: SketchRef,
+        /// The number of instances, the seed included: at least 1.
+        count: u32,
+        /// How far apart they lie.
+        spacing: SketchCurveSpacing,
+        /// From the end of the curve towards its start.
+        reverse: bool,
+        /// The instances turn with the tangent of the curve; else they are shifted.
+        turned: bool,
+    },
 }
 
-/// The expressions of variables of the part that the numbers of instances of a pattern follow. In an operation the
+/// The expressions of variables of the part that the numbers of a pattern follow. In an operation the
 /// kernel evaluates them, and each number is the value of its expression, not the one the layout gives; one that names
 /// no variable leaves only its value. The kernel reports those the numbers follow afterwards.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct SketchCountExpressions {
-    /// That of the number along the first direction, or about the point or the line; none if it follows none.
+pub struct SketchPatternExpressions {
+    /// That of the number along the first direction, about the point or the line, or along the curve; none if it
+    /// follows none.
     pub first: Option<String>,
     /// That of the number along the second direction; none if it follows none or there is no second direction.
     pub second: Option<String>,
+    /// That of the distance along a curve; none if it follows none or the layout has no distance.
+    #[serde(default)]
+    pub distance: Option<String>,
 }
 
 /// What a point or an entity of an instance repeats: it follows it.
@@ -169,7 +205,7 @@ pub struct SketchDirectionView {
 }
 
 /// Where the instances of a pattern lie, as the sketch has it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum SketchPatternLayoutView {
@@ -198,6 +234,19 @@ pub enum SketchPatternLayoutView {
         /// The step; none where the pattern divides the full turn.
         turn: Option<SketchStepView>,
     },
+    /// Along a curve.
+    AlongCurve {
+        /// The curve.
+        path: NameId,
+        /// The number of instances, the seed included.
+        count: u32,
+        /// How far apart they lie.
+        spacing: SketchCurveSpacing,
+        /// From the end of the curve towards its start.
+        reverse: bool,
+        /// The instances turn with the tangent of the curve; else they are shifted.
+        turned: bool,
+    },
 }
 
 /// A pattern of the open sketch.
@@ -211,8 +260,8 @@ pub struct SketchPatternView {
     pub seeds: Vec<NameId>,
     /// Where its instances lie.
     pub layout: SketchPatternLayoutView,
-    /// The expressions the numbers of instances of the layout follow.
-    pub expressions: SketchCountExpressions,
+    /// The expressions the numbers of the layout follow.
+    pub expressions: SketchPatternExpressions,
     /// The instances it leaves out; one beyond its number acts again when the number grows.
     pub skipped: Vec<InstanceIndex>,
     /// Every instance within its number but the seed, skipped ones included, for the user to pick as one to skip or to

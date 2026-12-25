@@ -5,7 +5,7 @@
 //! [`many_sequences_are_told`] any others.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 use std::ops::Range;
 
@@ -26,11 +26,12 @@ use crate::entity::{CircleEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::pattern::{
-    AngularStep, LinearStep, PatternAngle, PatternAxis, PatternDirection, PatternLayout, PatternSpec, Spacing, StepSpec,
+    AngularStep, CurveDirection, CurveSpacing, LinearStep, PatternAngle, PatternAxis, PatternDirection, PatternLayout,
+    PatternSpec, Spacing, StepSpec,
 };
 use crate::shape::Shape;
 use crate::sketch::Sketch;
-use crate::test_support::{created, empty, named};
+use crate::test_support::{created, empty, goes_with_a_path, motion_along, named, takes_others_with_a_path};
 
 /// How many sequences run: enough for every edit with every other, and few enough for a test of every build.
 const SEQUENCES: u64 = 80;
@@ -393,7 +394,9 @@ impl Hand {
     /// A pattern, linear or about a point.
     fn pattern(&mut self, s: &Sketch) -> Option<SketchEdit> {
         let seeds = self.entities(s, 4)?;
-        let layout = if self.once_in(2) {
+        let layout = if self.once_in(3) {
+            self.along(s)?
+        } else if self.once_in(2) {
             PatternSpec::Linear {
                 first: self.direction(false),
                 second: self.once_in(3).then(|| self.direction(false)),
@@ -421,22 +424,42 @@ impl Hand {
         })
     }
 
-    /// Another number of instances for one of the linear patterns, and what it skips.
+    /// A layout along one of the entities.
+    fn along(&mut self, s: &Sketch) -> Option<PatternSpec<SketchRef, SketchRef>> {
+        Some(PatternSpec::Along(CurveDirection {
+            path: self.entity(s, |_| true)?,
+            count: 1 + self.below(6) as u32,
+            spacing: match self.once_in(2) {
+                true => CurveSpacing::Even,
+                false => CurveSpacing::Distance(self.random.between(0.05, 0.6) * PAPER),
+            },
+            reverse: self.once_in(2),
+            turned: self.once_in(2),
+        }))
+    }
+
+    /// Another number of instances for one of the linear patterns, or another way along a curve for one of those along
+    /// one, and what it skips.
     fn change_pattern(&mut self, s: &Sketch) -> Option<SketchEdit> {
         let all: Vec<_> = s
             .patterns()
-            .filter(|(_, p)| matches!(p.layout, PatternLayout::Linear { .. }))
+            .filter(|(_, p)| !matches!(p.layout, PatternLayout::Circular { .. }))
             .map(|(id, _)| id)
             .collect();
         let pattern = s.pattern(self.of(&all)?);
         let two = pattern.layout.steps().count() > 1;
+        let layout = if let PatternLayout::Along(_) = pattern.layout {
+            self.along(s)?
+        } else {
+            PatternSpec::Linear {
+                first: self.direction(true),
+                second: two.then(|| self.direction(true)),
+            }
+        };
         Some(SketchEdit::SetPattern {
             pattern: named(&pattern.name),
             seeds: pattern.seeds.iter().map(|&e| named(&s.entity(e).name)).collect(),
-            layout: PatternSpec::Linear {
-                first: self.direction(true),
-                second: two.then(|| self.direction(true)),
-            },
+            layout,
             expressions: Default::default(),
             skipped: if self.once_in(3) { vec![(3, 1)] } else { Vec::new() },
         })
@@ -739,6 +762,12 @@ fn motion(s: &Sketch, layout: &PatternLayout<SketchPointId, EntityId>, (i, j): (
             };
             Motion2::rotation_about(place(s, *center), angle)
         }
+        PatternLayout::Along(along) => {
+            let motion = motion_along(s, along, i - 1);
+            let x = motion.apply_vector(Vec3::X);
+            Motion2::rotation_about(Vec2::ZERO, atan2(x.y, x.x))
+                .then(&Motion2::translation(motion.apply_point(Vec3::ZERO).xy()))
+        }
     }
 }
 
@@ -749,7 +778,10 @@ fn is_collapsed(s: &Sketch) -> bool {
     let small = |a: SketchPointId, b: SketchPointId| apart(place(s, a), place(s, b)) < 100.0 * LINEAR_RESOLUTION;
     s.entities().any(|(_, e)| match &e.geometry {
         EntityGeometry::Line(l) => small(l.start, l.end),
-        EntityGeometry::Arc(a) => small(a.start, a.mid) || small(a.mid, a.end) || small(a.start, a.center),
+        // One whose ends lie on each other goes back the way it came, and has no curve for a pattern to go along.
+        EntityGeometry::Arc(a) => {
+            small(a.start, a.mid) || small(a.mid, a.end) || small(a.start, a.center) || small(a.start, a.end)
+        }
         EntityGeometry::Circle(c) => c.radius < 100.0 * LINEAR_RESOLUTION,
         EntityGeometry::Conic(c) => {
             let chord = [place(s, c.start), place(s, c.end)];
@@ -768,10 +800,14 @@ fn is_collapsed(s: &Sketch) -> bool {
 fn assert_sound(s: &Sketch, case: &str) {
     // A place of an instance is off by what its step is off, as many times as it is steps away.
     let allowed = |(i, j): (u32, u32)| OFF * f64::from(i.max(j));
+    let mut motions: BTreeMap<_, Motion2> = BTreeMap::new();
     for (_, p) in s.points() {
         let Some(instance) = p.instance else { continue };
         let index = instance.steps.index();
-        let moved = motion(s, &s.pattern(instance.pattern).layout, index).apply(place(s, instance.of));
+        let moved = motions
+            .entry((instance.pattern, index))
+            .or_insert_with(|| motion(s, &s.pattern(instance.pattern).layout, index))
+            .apply(place(s, instance.of));
         let away = apart(moved, p.position.xy());
         assert!(
             away <= allowed(index),
@@ -853,7 +889,8 @@ fn slide_along_legs(s: &Sketch) -> f64 {
 
 /// Checks what an edit leaves alone. Every pattern stays, unless what it repeats is removed. A corner that is cut, an
 /// image and a pattern are added to what is solved already, so that every point stays where it is and every relation
-/// there; a corner that is cut and a pattern, held by their dimensions, leave the sketch the freedom it has.
+/// there; a corner that is cut and a pattern, held by their dimensions, leave the sketch the freedom it has. The
+/// instances along a curve that is cut go with it, and what is held by them.
 fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     let Act::Edit(edits) = act else { return };
     if let SketchEdit::DissolvePattern {
@@ -869,7 +906,10 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
         SketchEdit::RemoveEntity { .. } | SketchEdit::SetPattern { .. }
     ) {
         let kept: BTreeSet<&Name> = after.patterns().map(|(_, p)| &p.name).collect();
-        for (_, pattern) in before.patterns().filter(|_| !cuts_the_leg_of_a_seed(before, &edits[0])) {
+        for (_, pattern) in before
+            .patterns()
+            .filter(|_| !cuts_the_leg_of_a_pattern(before, &edits[0]))
+        {
             assert!(kept.contains(&pattern.name), "{case}: {:?} is gone", pattern.name);
         }
     }
@@ -891,8 +931,9 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     };
     let mut has_joined = false;
     let slides = slide_along_legs(before);
+    let takes_others = takes_others_with_a_path(before, after);
     for (id, p) in before.points() {
-        if has_moved_along(id) {
+        if has_moved_along(id) || goes_with_a_path(before, after, id) {
             continue;
         }
         let Ok(now) = after.point_id(&p.name) else {
@@ -908,7 +949,7 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
             SketchEdit::Mirror { .. } => STAYS_AT_A_TOUCH,
             _ => OFF,
         } + slides;
-        assert!(moved <= stays, "{case}: {:?} moves by {moved}", p.name);
+        assert!(moved <= stays || takes_others, "{case}: {:?} moves by {moved}", p.name);
     }
     let kept: BTreeSet<&Name> = after.constraints().map(|(_, c)| &c.name).collect();
     for (_, c) in before.constraints() {
@@ -986,9 +1027,9 @@ fn assert_kept(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     }
 }
 
-/// Whether the edit cuts a conic one of whose legs a pattern repeats: the legs go with the conic, and with the last
-/// seed the pattern does, and what repeats that.
-fn cuts_the_leg_of_a_seed(s: &Sketch, edit: &SketchEdit) -> bool {
+/// Whether the edit cuts a conic one of whose legs a pattern repeats or goes along: the legs go with the conic, and
+/// with the last seed or its curve the pattern does, and what repeats that.
+fn cuts_the_leg_of_a_pattern(s: &Sketch, edit: &SketchEdit) -> bool {
     let (SketchEdit::Trim { entity, .. } | SketchEdit::Split { entity, .. }) = edit else {
         return false;
     };
@@ -1004,7 +1045,8 @@ fn cuts_the_leg_of_a_seed(s: &Sketch, edit: &SketchEdit) -> bool {
             .any(|&end| [(end, c.apex), (c.apex, end)].contains(&(l.start, l.end))),
         _ => false,
     };
-    s.patterns().any(|(_, p)| p.seeds.iter().any(|&seed| is_leg(seed)))
+    s.patterns()
+        .any(|(_, p)| p.seeds.iter().chain(p.layout.guide()).any(|&line| is_leg(line)))
 }
 
 /// Names what is being done where the sketch itself panics, which does not know it.

@@ -46,7 +46,7 @@ use pm_sketch::{
 use crate::errors::Refusal;
 use crate::evaluate::kernel_level;
 use crate::names::NameTable;
-use crate::sketch_pattern::{counts_of, instance_view, outside_of, pattern_of, pattern_views, skipped_of};
+use crate::sketch_pattern::{instance_view, numbers_of, outside_of, pattern_of, pattern_views, skipped_of};
 use crate::variables::dimension_expression;
 use crate::views::default_quality;
 
@@ -489,7 +489,7 @@ impl<'a> Translation<'a> {
                 let mut layout = pattern_of(layout, true, r)?;
                 SketchEdit::AddPattern {
                     seeds: self.sources(seeds, at, ops)?,
-                    expressions: counts_of(&mut layout, expressions, self.scope.values)?,
+                    expressions: numbers_of(&mut layout, expressions, self.scope.values)?,
                     layout,
                     skipped: skipped_of(skipped)?,
                 }
@@ -505,7 +505,7 @@ impl<'a> Translation<'a> {
                 SketchEdit::SetPattern {
                     pattern: self.reference_within(pattern, at, ops)?,
                     seeds: self.sources(seeds, at, ops)?,
-                    expressions: counts_of(&mut layout, expressions, self.scope.values)?,
+                    expressions: numbers_of(&mut layout, expressions, self.scope.values)?,
                     layout,
                     skipped: skipped_of(skipped)?,
                 }
