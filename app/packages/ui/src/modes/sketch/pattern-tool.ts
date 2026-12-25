@@ -11,10 +11,13 @@ import {
   existingPattern,
   firstField,
   newPattern,
+  type PatternClick,
   type PatternDraft,
   patternField,
   type PatternKind,
   patternOps,
+  revisedPattern,
+  withoutClick,
 } from './pattern-draft';
 import { imageSources } from './picks';
 import type { SketchLookup } from './sketch-model';
@@ -76,9 +79,17 @@ function left(draft: PatternDraft, { lookup }: ToolContext): readonly ToolEffect
   return [{ type: 'select', names: seedsThere(draft, lookup), toggle: false }, { type: 'exitTool' }];
 }
 
-/** The step of a tool that keeps nothing itself: what its page holds is the state of the page. */
-function still(effects: readonly ToolEffect[]): ToolStep<null> {
-  return { state: null, effects };
+/**
+ * The clicks whose picks the page holds, the last one last. The pattern itself is the state of the page, which changes
+ * it as well.
+ */
+type PatternClicks = readonly PatternClick[];
+
+const NO_CLICKS: PatternClicks = [];
+
+/** The step of the tool as it begins, before any click. */
+function opened(effects: readonly ToolEffect[]): ToolStep<PatternClicks> {
+  return { state: NO_CLICKS, effects };
 }
 
 /**
@@ -104,26 +115,27 @@ function ready(draft: PatternDraft | null): readonly Op[] | null {
  * is repeated, or with the pattern that exists it was chosen for, and then no field takes the clicks until the user
  * activates one. Enter, or OK on the page, makes the pattern as one step of the history; Escape, or Cancel, drops it.
  */
-export function patternTool(kind: PatternKind): SketchTool<null> {
+export function patternTool(kind: PatternKind): SketchTool<PatternClicks> {
   return {
     id: TOOLS[kind],
-    initial: () => null,
+    initial: () => NO_CLICKS,
     begin({ editedPattern, selection, lookup }) {
       const edited = lookup.sketch.patterns.find(({ name }) => name === editedPattern);
       if (editedPattern !== null && !edited) {
         // It went before the tool began, e.g. by an undo.
-        return still([{ type: 'exitTool' }]);
+        return opened([{ type: 'exitTool' }]);
       }
       const draft = edited
         ? existingPattern(edited, lookup)
         : newPattern(kind, imageSources(selection, lookup), lookup);
-      return still([
+      return opened([
         { type: 'select', names: [], toggle: false },
         { type: 'pattern', draft, field: edited ? null : firstField(draft) },
       ]);
     },
-    handle(_state, event, context) {
+    handle(clicks, event, context) {
       const draft = context.pattern;
+      const still = (effects: readonly ToolEffect[]): ToolStep<PatternClicks> => ({ state: clicks, effects });
       if (draft === null) {
         return still(event.type === 'escape' ? [{ type: 'exitTool' }] : []);
       }
@@ -140,7 +152,12 @@ export function patternTool(kind: PatternKind): SketchTool<null> {
         }
         case 'down': {
           const next = pressed(draft, event, context);
-          return still(next ? [{ type: 'pattern', draft: next, field: context.activeField }] : []);
+          return next
+            ? {
+                state: [...clicks, { before: draft, after: next }],
+                effects: [{ type: 'pattern', draft: next, field: context.activeField }],
+              }
+            : still([]);
         }
         case 'move':
         case 'up':
@@ -155,6 +172,19 @@ export function patternTool(kind: PatternKind): SketchTool<null> {
     preview: () => NO_PREVIEW,
     anchor: () => null,
     marksSnap: () => false,
+    back: (clicks) => (clicks.length > 0 ? clicks.slice(0, -1) : null),
+    undone(clicks, { pattern, activeField }) {
+      const click = clicks.at(-1);
+      return pattern && click ? [{ type: 'pattern', draft: withoutClick(pattern, click), field: activeField }] : [];
+    },
+    // The page reads a pattern that exists from the sketch again (see `revisedPattern`), without what was clicked.
+    revised: (clicks, lookup) =>
+      clicks.flatMap(({ before, after }) => {
+        const [was, became] = [before, after].map((draft) =>
+          draft.pattern === null ? revisedPattern(draft, lookup) : null,
+        );
+        return was && became ? [{ before: was, after: became }] : [];
+      }),
     prefers(_state, { pattern, activeField, lookup }) {
       const takes = pattern && patternField(pattern, activeField)?.takes;
       return takes ? (name) => takes(name, lookup) : null;

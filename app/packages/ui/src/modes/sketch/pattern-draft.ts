@@ -125,6 +125,56 @@ export function changedPattern(draft: PatternDraft, change: Partial<PatternDraft
   return { ...draft, ...change, changed: true };
 }
 
+/** What a click in the view changed of a pattern: the pattern as the page held it before the click and after it. */
+export interface PatternClick {
+  readonly before: PatternDraft;
+  readonly after: PatternDraft;
+}
+
+/** What is picked now without what a click added to `before` to make it `after`, and with what the click took out. */
+function withoutChange<T>(
+  now: readonly T[],
+  { before, after }: { readonly before: readonly T[]; readonly after: readonly T[] },
+  same: (a: T, b: T) => boolean,
+): readonly T[] {
+  const isIn = (picks: readonly T[], pick: T) => picks.some((other) => same(other, pick));
+  return [
+    ...now.filter((pick) => isIn(before, pick) || !isIn(after, pick)),
+    ...before.filter((pick) => !isIn(after, pick) && !isIn(now, pick)),
+  ];
+}
+
+/**
+ * The draft with a click taken back: what it picked is out, what it took out or replaced is there again. What was
+ * changed on the page since, e.g. a number, stays.
+ *
+ * # Cost
+ * O(picks²).
+ */
+export function withoutClick(draft: PatternDraft, { before, after }: PatternClick): PatternDraft {
+  const { layout } = draft;
+  const seeds = withoutChange(
+    draft.seeds,
+    { before: before.seeds, after: after.seeds },
+    (a: NameId, b: NameId) => a === b,
+  );
+  const skipped = withoutChange(draft.skipped, { before: before.skipped, after: after.skipped }, sameInstance);
+  const direction = (slot: PatternSlot): DirectionDraft | null => {
+    const [now, was, became] = [draft, before, after].map((held) => directionIn(held, slot));
+    return now && was && became && was.along !== became.along ? { ...now, along: was.along } : (now ?? null);
+  };
+  const turnedBack = (): PatternLayoutDraft => {
+    if (layout.kind === 'linear') {
+      return { ...layout, first: direction('first') ?? layout.first, second: direction('second') };
+    }
+    const [was, became] = [before.layout, after.layout];
+    return was.kind === 'circular' && became.kind === 'circular' && was.axis !== became.axis
+      ? { ...layout, axis: was.axis }
+      : layout;
+  };
+  return changedPattern(draft, { seeds, skipped, layout: turnedBack() });
+}
+
 /** A new direction, horizontal as the first and vertical as the second. */
 const NEW_DIRECTION: DirectionDraft = {
   along: null,

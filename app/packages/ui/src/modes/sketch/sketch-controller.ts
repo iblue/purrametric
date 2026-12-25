@@ -881,10 +881,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   /** Takes back the last click the tool holds (see `UiState.sketchBack`), in its turn. */
   const goBack = () =>
     inItsTurn(() => {
-      step(taker, () => {
-        taker.goBack();
-        return [];
-      });
+      step(taker, (known) => taker.goBack(known));
       viewer.requestPaint();
     });
 
