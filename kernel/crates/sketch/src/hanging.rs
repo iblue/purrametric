@@ -1,9 +1,10 @@
 //! What hangs together in a sketch: the points that the entities on them connect.
 //!
-//! An entity holds its points together, with two exceptions. The step of a pattern connects none: it keeps its
-//! direction where the seed it starts at turns. And a spline bends: where its one end stays, only the half next to the
-//! other one goes along with that ([`EntityGeometry::halves`]). The legs of a spline connect nothing the spline does
-//! not.
+//! An entity holds its points together, with three exceptions. One that a derivation yields connects none: the model
+//! puts each of its points in its place, whatever the others do, so what hangs on two corners of a face does not hang
+//! together by the edge between them. The step of a pattern connects none: it keeps its direction where the seed it
+//! starts at turns. And a spline bends: where its one end stays, only the half next to the other one goes along with
+//! that ([`EntityGeometry::halves`]). The legs of a spline connect nothing the spline does not.
 //!
 //! The sharp corner a chamfer or a fillet left behind is a point of its segments still: it lies on their curves beyond
 //! the ends they were cut back to ([`Sketch::cut_corners`]) and connects as those do.
@@ -39,7 +40,7 @@ impl<'a> Hanging<'a> {
         };
         let mut on: BTreeMap<SketchPointId, Vec<EntityId>> = BTreeMap::new();
         for (id, entity) in sketch.entities() {
-            if !sketch.is_step(id) && !is_leg(entity) {
+            if !entity.is_taken() && !sketch.is_step(id) && !is_leg(entity) {
                 for point in entity.geometry.points() {
                     on.entry(point).or_default().push(id);
                 }
@@ -139,12 +140,14 @@ impl<'a> Hanging<'a> {
 
 #[cfg(test)]
 mod tests {
+    use pm_numerics::Vec3;
+
     use super::*;
     use crate::chamfer::ChamferSize;
     use crate::constraint::GeometricConstraint;
     use crate::edit::SketchEdit;
     use crate::entity::ControlPointSplineEntity;
-    use crate::test_support::{condition, empty, entity, line, named, point};
+    use crate::test_support::{condition, empty, entity, line, named, point, with_model};
 
     /// Points at 0 to `count` − 1 along x.
     fn points(s: &mut Sketch, count: u32) -> Vec<SketchPointId> {
@@ -174,6 +177,20 @@ mod tests {
         assert_eq!(hanging.groups(), expected.map(BTreeSet::from_iter));
         assert_eq!(hanging.on(points[4]).len(), 2);
         assert!(hanging.on(points[3]).is_empty());
+    }
+
+    #[test]
+    fn an_edge_of_the_model_connects_nothing() {
+        // A line on either end of the edge.
+        let (mut s, taken) = with_model(&[(1, Vec3::ZERO, Vec3::X * 10.0)]);
+        let edge = s.entity(taken[0]).geometry.line().clone();
+        let far = points(&mut s, 2);
+        let lines = [(edge.start, far[0]), (edge.end, far[1])].map(|(a, b)| line(&mut s, a, b));
+        let hanging = Hanging::of(&s);
+        assert_eq!(hanging.on(edge.start), &lines[..1]);
+        let all = |p| hanging.with([p], |_, _| true, |_| false);
+        assert_eq!(all(edge.start), BTreeSet::from([edge.start, far[0]]));
+        assert_eq!(all(edge.end), BTreeSet::from([edge.end, far[1]]));
     }
 
     #[test]

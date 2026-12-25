@@ -1,13 +1,13 @@
 //! Tests of the metric of the sketch on a flattening: the flat's own on a patch that unrolls, the metric of the Face on
 //! a strained one, continuous across the boundary, its derivatives, and its turns.
 
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use pm_geometry::{Frame, MetricForm, MetricLength, PlaneMetric, Surface, SurfaceEval, SymmetricForm2};
 use pm_numerics::{CONSTRAINT_RESOLUTION, QuadratureTarget, TENTH, Vec2, Vec3};
 
-use super::tests::{cylinder_band, lane, torus_band};
+use super::tests::{around, cylinder_band, torus_band};
 use super::*;
 
 /// The largest difference of the entries of two forms.
@@ -25,7 +25,7 @@ fn cap() -> (Arc<Flattening>, Surface) {
     let patch = FlatPatch {
         surface: sphere.clone(),
         against: false,
-        loops: vec![vec![lane(Vec2::new(0.0, FRAC_PI_2 - 0.5), Vec2::X, TAU, false, None)]],
+        loops: vec![vec![around(Vec2::new(0.0, FRAC_PI_2 - 0.5), Vec2::X, false)]],
         winds: Some(0),
     };
     let origin = FlatOrigin {

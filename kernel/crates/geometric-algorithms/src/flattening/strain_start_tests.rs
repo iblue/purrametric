@@ -10,7 +10,7 @@ use pm_numerics::{Box2, Twist2, Vec2, Vec3};
 use super::super::FlatPatch;
 use super::super::region::PatchRegion;
 use super::super::strain_tests::{region_of, sphere_patch, start, torus_ring};
-use super::super::tests::{biquadratic, flight_box, lane, patch, screw_flight, segment};
+use super::super::tests::{around, biquadratic, flight_box, patch, screw_flight, segment};
 use super::equations_tests::problem;
 use super::*;
 
@@ -157,7 +157,7 @@ fn the_pole_line_of_a_cap_that_winds_is_the_centre_of_its_turn() {
     let cap = PatchRegion::new(&FlatPatch {
         surface: sphere.clone(),
         against: false,
-        loops: vec![vec![lane(Vec2::new(0.0, FRAC_PI_2 - CAP), Vec2::X, TAU, false, None)]],
+        loops: vec![vec![around(Vec2::new(0.0, FRAC_PI_2 - CAP), Vec2::X, false)]],
         winds: Some(0),
     });
     let integrated = Development::integrated(

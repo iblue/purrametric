@@ -663,7 +663,7 @@ fn fitted_copy<'s>(
     match (faces, stored.boundary()) {
         (None, None) | (Some(_), Some(_)) => Ok(Cow::Borrowed(stored)),
         (Some(faces), None) => {
-            let content = stored.content().on_faces(name, faces.turns().motion());
+            let content = stored.content().on_faces(name, faces.turns());
             Ok(Cow::Owned(Sketch::from_content(name.clone(), frame, content)?))
         }
         (None, Some(_)) => Ok(Cow::Owned(stored.off_faces().0)),
@@ -677,7 +677,7 @@ fn linked_content(source: &SketchEntry, name: &Name, faces: Option<&SurfacePlace
     let content = content.renamed(&source.name, name);
     match faces {
         None => content,
-        Some(faces) => content.on_faces(name, faces.turns().motion()),
+        Some(faces) => content.on_faces(name, faces.turns()),
     }
 }
 

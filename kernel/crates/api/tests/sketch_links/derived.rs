@@ -2,15 +2,11 @@
 //! ([`DERIVED_LINKS`]), the offset of a whole face, the silhouette of a column and the boundary of the Faces of a
 //! Surface Sketch in tests of their own.
 
-use std::f64::consts::PI;
-
-use pm_features::prelude::*;
-use pm_features::{Feature, SketchFeature, SketchPlacement, SurfacePlacement, resolve_faces};
 use pm_geometry::CurveEval;
-use pm_naming::{Name, Reference, Token};
+use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3};
 use pm_protocol::sketch::{ConstraintSpec as C, DerivationKindSpec, SketchOp, SketchRef as R};
-use pm_sketch::{EntityGeometry, Sketch, SketchObject, SurfacePlace};
+use pm_sketch::{EntityGeometry, Sketch, SketchObject};
 
 use crate::bench::{Bench, circle, con, created, derive, face, geometry, line, position, pt};
 use crate::link::{Link, Target, View, by, is_near, near};
@@ -315,34 +311,14 @@ fn what_hangs_on_the_silhouette_of_a_column_follows_both_its_sides() {
     });
 }
 
-/// A Surface Sketch on the mantle of the column of `model`, its origin on the side away from the seam.
-fn sketch_on_the_mantle(model: &mut Model) -> Name {
-    let state = model.bench.part.current().clone();
-    let mantle = Reference::new(&state, face(&state, Token::Side, 0)).expect("a face");
-    let faces = vec![mantle];
-    let found = resolve_faces(&faces, &state).expect("there")[0][0];
-    let surface = state.world().face(found).surface().clone();
-    let origin = SurfacePlace {
-        face: 0,
-        parameters: surface.carried(Vec2::new(PI, 0.0)),
-    };
-    let placement = std::sync::Arc::new(
-        SurfacePlacement::new(&state, &resolve_faces(&faces, &state).expect("there"), &origin).expect("lies flat"),
-    );
-    let name = model.bench.part.new_feature_name(Token::Sketch);
-    let sketch = Sketch::new_on_faces(name.clone(), placement.frame(), placement.clone(), placement.boundary())
-        .expect("the boundary");
-    let feature = SketchFeature::placed(name.clone(), SketchPlacement::Faces { faces, origin }, sketch);
-    model.bench.insert(Feature::Sketch(feature));
-    model.bench.update().expect("a Surface Sketch");
-    name
-}
-
 #[test]
 fn what_hangs_on_the_boundary_of_a_surface_sketch_follows_the_rims_of_its_mantle() {
     let scene = cylinder();
     let mut model = (scene.build)(scene.start);
-    let sketch = sketch_on_the_mantle(&mut model);
+    // The origin lies on the side away from the seam.
+    let mantle = model.bench.face_ref(Token::Side, 0);
+    let away = Vec3::new(scene.start[0] - scene.start[2], scene.start[1], 0.0);
+    let sketch = model.bench.sketch_on_faces(vec![mantle], away);
     let solved = model.bench.solved(&sketch).clone();
     // The rims, laid flat as lines around the mantle, by their height.
     let mut rims: Vec<(f64, Name)> = Vec::new();

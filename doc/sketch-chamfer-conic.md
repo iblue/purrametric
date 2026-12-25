@@ -115,7 +115,7 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 | delete | yes | its legs go with it, and its points that nothing else uses |
 | Mirror, Pattern | yes | four points like any others, and its legs with it |
 | 3D sketch | refused, `PlanarOnly` | the tools of the planar sketch; the equations would hold in space with one row more |
-| Surface Sketch | yes, in the flat | affine, no length in it |
+| Surface Sketch | yes, in the flat | affine, no length in it. Laid on changed Faces its ends and its apex are carried as every point is, and its shoulder goes with them (principle 8) |
 
 ### What else in the sketch meets it
 

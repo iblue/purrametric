@@ -11,15 +11,15 @@ use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
-    DerivationKind, Derived, EntityCurve, EntityGeometry, Sketch, SketchEdit, SketchError, SketchObject, SketchPointId,
-    SketchSpace, SurfacePlace,
+    DerivationKind, Derived, EntityCurve, EntityGeometry, OffsetSides, Sketch, SketchEdit, SketchError, SketchObject,
+    SketchPointId, SketchSpace, SurfacePlace,
 };
 
 use crate::loft_tests::above_top;
 use crate::prelude::*;
 use crate::surface_sketch_tests::{
-    CARRIED, HEIGHT, RADIUS, cylinder, from_axis, is_curve_over, length, line_edits, middle_of, rounded_block,
-    surface_sketch,
+    CARRIED, HEIGHT, RADIUS, SLOT_LENGTH, SLOT_RADIUS, cylinder, from_axis, is_curve_over, length, line_edits,
+    middle_of, rounded_block, slot, surface_sketch,
 };
 use crate::tests::{circle, face_reference, near, sketch_on, solved_sketch};
 use crate::tool::{ProfileResult, ToolOperation};
@@ -548,15 +548,54 @@ fn convert_lays_an_edge_of_the_faces_into_the_flat_and_offset_offsets_it_there()
         near(from_axis(middle), RADIUS) && near(middle.dot(Vec3::Z), HEIGHT),
         "{middle:?}"
     );
-    // Offset into the mantle, in the flat: the same line, 0.5 nearer the origin or farther from it.
+    // Offset away from the lid, into the mantle, in the flat: the same line, 0.5 nearer the origin.
     part.remove(sketch);
-    let edits = [derivation(DerivationKind::offset(0.5).expect("an offset"), vec![lid])];
+    let edits = [derivation(
+        DerivationKind::offset(0.5, OffsetSides::AwayFromAreas).expect("an offset"),
+        vec![lid],
+    )];
     let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("offsets");
     let (entities, _) = yielded(&part, sketch);
     assert_eq!(entities.len(), 1);
     let (_, _, offset) = &entities[0];
     let at_offset = offset.curve.eval(offset.t0);
-    assert!(near((at_offset.y - HEIGHT / 2.0).abs(), 0.5), "{at_offset:?}");
+    assert!(near(at_offset.y, HEIGHT / 2.0 - 0.5), "{at_offset:?}");
+}
+
+#[test]
+fn the_offset_of_two_faces_of_a_band_goes_away_from_them_in_the_flat() {
+    // Two neighbouring walls of a slot, taken in either order: their common edge goes away from the first of them, and
+    // the edges above and below go beyond the band.
+    let (mut part, at, faces) = slot();
+    let origin = middle_of(&part, at, &faces[0], 0);
+    let mut across = Vec::new();
+    for order in [[0, 1], [1, 0]] {
+        let kind = DerivationKind::offset(0.5, OffsetSides::AwayFromAreas).expect("an offset");
+        let sources = order.map(|k: usize| faces[k].clone()).to_vec();
+        let (sketch, _) =
+            surface_sketch(&mut part, faces.clone(), origin, &[derivation(kind, sources)]).expect("offsets");
+        let (entities, _) = yielded(&part, sketch);
+        let middles: Vec<Vec3> = entities
+            .iter()
+            .filter(|(_, geometry, _)| matches!(geometry, EntityGeometry::Line(_)))
+            .map(|(_, _, c)| (c.curve.eval(c.t0) + c.curve.eval(c.t1)) * 0.5)
+            .collect();
+        assert_eq!(middles.len(), 7, "{middles:?}");
+        let beyond = middles.iter().filter(|m| near(m.y.abs(), HEIGHT / 2.0 + 0.5)).count();
+        assert_eq!(beyond, 4, "above and below both walls: {middles:?}");
+        let mut upright: Vec<f64> = middles.iter().filter(|m| near(m.y, 0.0)).map(|m| m.x).collect();
+        upright.sort_by(f64::total_cmp);
+        across.push(upright);
+        part.remove(sketch);
+    }
+    // The outer edges go outward either way, and the one between them to the one or to the other side.
+    let [first, second] = [&across[0], &across[1]];
+    assert!(near(first[0], second[0]) && near(first[2], second[2]), "{across:?}");
+    assert!(near((first[1] - second[1]).abs(), 1.0), "{across:?}");
+    assert!(
+        near(first[2] - first[0], PI * SLOT_RADIUS + SLOT_LENGTH + 1.0),
+        "{across:?}"
+    );
 }
 
 #[test]

@@ -499,7 +499,7 @@ fn curves_that_meet_in_a_point_new_to_the_sketch_had_no_sides_before() {
             })
         };
         let (after, new) = before.edit(&[at(20.0, 7.0), on(3), on(6)]).expect("solves");
-        assert!(after.hinges(&before, Among::All).is_empty());
+        assert!(after.hinges((&before).into(), Among::All).is_empty());
         let [p, a, b] = [&new[0][0], &c[1][0], &c[5][0]].map(|name| position(&after, name));
         assert!((p - a).cross(b - a).length() / (b - a).length() < ALIKE);
     }
@@ -525,8 +525,12 @@ fn curves_that_meet_in_a_point_that_was_on_one_of_them_had_no_sides_before() {
         let [end, on] = [4, 3].map(|edit: usize| SketchRef::Name(c[edit][0].clone()));
         let onto = condition(G::PointOnCurve { point: end, curve: on });
         let (after, _) = before.edit(&[onto]).expect("solves");
-        assert!(after.hinges(&before, Among::All).is_empty());
-        assert_eq!(after.hinges(&after, Among::All).len(), 1, "from now on they have");
+        assert!(after.hinges((&before).into(), Among::All).is_empty());
+        assert_eq!(
+            after.hinges((&after).into(), Among::All).len(),
+            1,
+            "from now on they have"
+        );
     }
 }
 
@@ -552,10 +556,13 @@ fn an_edge_that_is_new_to_the_sketch_has_not_moved() {
     let (after, _) = before
         .edit(&[second, line(SketchRef::Name(c[1][0].clone()), joint())])
         .expect("solves");
-    let hinges = after.hinges(&before, Among::All);
+    let hinges = after.hinges((&before).into(), Among::All);
     assert_eq!(hinges.len(), 1);
     for turning in Turning::ALL {
-        assert!(after.turned(&before, &hinges, &[], turning).is_none(), "{turning:?}");
+        assert!(
+            after.turned((&before).into(), &hinges, &[], turning).is_none(),
+            "{turning:?}"
+        );
     }
 }
 
@@ -624,7 +631,10 @@ fn a_curve_cut_back_from_a_joint_still_leaves_it_to_the_side_it_did() {
                     .expect("drawn as it is held");
                 let named = |k: usize| SketchRef::Name(names[k][0].clone());
                 let (after, _) = s.edit(&[cut(named(0), named(4))]).expect("the corner is cut");
-                assert!(after.hinges(&s, Among::All).iter().all(|h| !h.has_flipped), "{case}");
+                assert!(
+                    after.hinges((&s).into(), Among::All).iter().all(|h| !h.has_flipped),
+                    "{case}"
+                );
                 for (id, p) in s.points() {
                     assert!(
                         after.point(id).position.dist(p.position) < ALIKE,
@@ -665,7 +675,10 @@ fn a_curve_trimmed_to_a_joint_inside_it_still_leaves_it_to_the_side_it_did() {
             pick: Vec3::new(x, 5.0, 0.0),
         };
         let (after, _) = s.edit(&[trim]).expect("trimmed");
-        assert!(after.hinges(&s, Among::All).iter().all(|h| !h.has_flipped), "{x}");
+        assert!(
+            after.hinges((&s).into(), Among::All).iter().all(|h| !h.has_flipped),
+            "{x}"
+        );
         for k in [2, 3] {
             let place = |s: &Sketch| position(s, &names[k][0]);
             assert!(place(&after).dist(place(&s)) < ALIKE, "{x}");
@@ -705,7 +718,11 @@ fn a_cut_corner_on_a_line_that_runs_on_turns_along_with_the_edge_however_far_it_
                     let moved = s
                         .with_derived(&[taken(SketchSpace::Planar, edge_kind, &motion)], &Nowhere)
                         .unwrap_or_else(|e| panic!("{case}: {e:?}"));
-                    let flipped = moved.hinges(&s, Among::All).iter().filter(|h| h.has_flipped).count();
+                    let flipped = moved
+                        .hinges((&s).into(), Among::All)
+                        .iter()
+                        .filter(|h| h.has_flipped)
+                        .count();
                     let overturned = moved.overturned_corners(&s).len();
                     assert_eq!((flipped, overturned), (0, 0), "{case}");
                     // Where the edge turns by more than a right angle and stays near, all of it goes along as drawn.

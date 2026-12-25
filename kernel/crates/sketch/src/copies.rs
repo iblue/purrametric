@@ -17,11 +17,10 @@
 //! entity takes the copies of the points of its original again; a copy whose original is gone goes, with what needs
 //! it; a copy that nothing uses goes.
 
-use pm_geometry::CurveEval;
 use pm_naming::Name;
 use pm_numerics::Motion2;
 
-use crate::entity::{EntityGeometry, FixedCurveEntity, TurnCopy};
+use crate::entity::{EntityGeometry, TurnCopy};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
@@ -252,6 +251,34 @@ impl Sketch {
         !self.constraints_on_entity(e).is_empty() || !self.copies_of_entity(e).is_empty() || self.is_seed(e)
     }
 
+    /// Counts the turns of the copies the other way: a copy k turns on becomes one −k turns on, for an R that is the
+    /// inverse of the one before. Every copy stays where it is.
+    ///
+    /// # Cost
+    /// O(points + entities).
+    pub(crate) fn count_turns_the_other_way(&mut self) {
+        let points: Vec<_> = self.points().filter_map(|(id, p)| Some((id, p.copy?))).collect();
+        for (id, copy) in points {
+            self.set_point_copy(
+                id,
+                TurnCopy {
+                    turn: -copy.turn,
+                    ..copy
+                },
+            );
+        }
+        let entities: Vec<_> = self.entities().filter_map(|(id, e)| Some((id, e.copy?))).collect();
+        for (id, copy) in entities {
+            self.set_entity_copy(
+                id,
+                TurnCopy {
+                    turn: -copy.turn,
+                    ..copy
+                },
+            );
+        }
+    }
+
     /// Rᵗᵘʳⁿ, the motion of the turn `turn` of the sketch.
     ///
     /// # Errors
@@ -304,17 +331,7 @@ impl Sketch {
             EntityGeometry::Text(_) | EntityGeometry::FixedPlane(_) => {
                 return Err(SketchError::WrongEntityKind(original.name));
             }
-            EntityGeometry::FixedCurve(f) => EntityGeometry::FixedCurve(FixedCurveEntity {
-                curve: std::sync::Arc::new(
-                    f.curve
-                        .similar(&motion.in_space())
-                        .expect("a rigid motion moves every curve, keeping its parameter"),
-                ),
-                t0: f.t0,
-                t1: f.t1,
-                ends: f.ends,
-                on_faces: f.on_faces.clone(),
-            }),
+            EntityGeometry::FixedCurve(f) => EntityGeometry::FixedCurve(f.moved(&motion.in_space())),
             EntityGeometry::Point(_)
             | EntityGeometry::Line(_)
             | EntityGeometry::Circle(_)
