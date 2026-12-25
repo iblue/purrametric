@@ -90,8 +90,8 @@ describe('The editor of a dimension in the view', () => {
   });
 
   it('leaves a value that is shown rounded as it is where nothing else is typed', async () => {
-    const { field, overlay, values, user } = await editing(60.123);
-    expect(field).toHaveProperty('value', '60.12');
+    const { field, overlay, values, user } = await editing(60.123_456);
+    expect(field).toHaveProperty('value', '60.1235');
     await user.keyboard('{Enter}');
     expect(screen.queryByRole('dialog')).toBeNull();
     fireEvent.doubleClick(overlay, pointerAt(-50, -40));

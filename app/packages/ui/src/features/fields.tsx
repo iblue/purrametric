@@ -18,7 +18,7 @@ import {
 
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { errorMessage } from '../i18n/errors';
-import { formatNumber, type MessageKey, messageText } from '../i18n/i18n';
+import { formatEntry, formatNumber, type MessageKey, messageText } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 import { inTurn } from '../sketch-turn';
 import {
@@ -301,8 +301,12 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
         untakenEntries: new Set([...untakenEntries].filter((other) => other !== id)),
       }));
   }, [ui, waits, id]);
-  const driven = focused ? null : expression;
-  const shownText = driven === null || value === null ? text : format(value);
+  // Out of the field an expression shows its value; one with an error has none and stays as it was typed, or, where it
+  // was not typed here, is shown as for editing.
+  const left = focused ? null : expression;
+  const driven = error === null ? left : null;
+  const shownText =
+    driven !== null && value !== null ? format(value) : left !== null && plainText ? drivenText(left) : text;
   return {
     input: {
       ref: setElement,
@@ -432,7 +436,7 @@ export function MeasureField({
 }: MeasureFieldProps) {
   const t = useTranslate();
   const locale = useUi((state) => state.locale);
-  const format = (wire: number) => formatNumber(locale, displayValue(unit, wire));
+  const format = (wire: number) => formatEntry(locale, displayValue(unit, wire));
   const refusal = rangeRefusal(range);
   // The degree sign follows its number without a space, every other unit after one.
   const bound = (wire: number) => `${format(wire)}${unit === 'angle' ? '' : ' '}${t(UNIT_LABELS[unit])}`;
@@ -474,8 +478,10 @@ export function MeasureField({
             placeholder={absent === undefined ? undefined : format(absent.shown)}
           />
           <ErrorPlaceMark text={entry.shown} place={entry.place} scrolled={entry.scrolled} />
-          <DrivenMark entry={entry} />
-          <span className="pm-unit">{t(UNIT_LABELS[unit])}</span>
+          <span className="pm-unit">
+            <DrivenMark entry={entry} />
+            {t(UNIT_LABELS[unit])}
+          </span>
         </span>
       </span>
     </div>
@@ -557,7 +563,9 @@ export function WholeNumberField({
             inputMode="numeric"
           />
           <ErrorPlaceMark text={entry.shown} place={entry.place} scrolled={entry.scrolled} />
-          <DrivenMark entry={entry} />
+          <span className="pm-unit">
+            <DrivenMark entry={entry} />
+          </span>
         </span>
       </span>
     </div>
@@ -772,6 +780,8 @@ export function ChoiceField<T extends string>({
   const t = useTranslate();
   // Not a wrapping label: a click on the label would also press a button in front of the list.
   const id = useId();
+  const textOf = (option: ChoiceOption<T> | CodeOption<T>) => ('code' in option ? option.code : t(option.label));
+  const shown = options.find((option) => option.value === value);
   return (
     <div className={`pm-row${stacked ? ' stacked' : ''}`}>
       <label className="pm-label" htmlFor={id}>
@@ -783,6 +793,8 @@ export function ChoiceField<T extends string>({
           id={id}
           className={`pm-input${invalid ? ' invalid' : ''}`}
           aria-invalid={invalid}
+          // The closed list cuts an option that is longer than the field.
+          title={shown === undefined ? undefined : textOf(shown)}
           value={value}
           onChange={(event) => {
             const chosen = options.find((option) => option.value === event.target.value);
@@ -794,7 +806,7 @@ export function ChoiceField<T extends string>({
           {groupedOptions(options).map(({ group, members }) => {
             const listed = members.map((option) => (
               <option key={option.value} value={option.value}>
-                {'code' in option ? option.code : t(option.label)}
+                {textOf(option)}
               </option>
             ));
             return group === null ? (

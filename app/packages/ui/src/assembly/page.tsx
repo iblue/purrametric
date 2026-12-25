@@ -916,7 +916,7 @@ function InterferencePage({ page }: { readonly page: AssemblyPage & { kind: 'int
           </button>
         </div>
       </Section>
-      <div aria-live="polite" aria-busy={check?.pending === true}>
+      <div className="pm-sec-body" aria-live="polite" aria-busy={check?.pending === true}>
         {check?.pending === true && <p className="evaluate-hint">{t('interf.pending')}</p>}
         {check !== null && !check.pending && answer === null && (
           <p className="evaluate-hint">{t('interf.unavailable')}</p>
@@ -1321,6 +1321,22 @@ function MatePage({ page }: { readonly page: AssemblyPage & { kind: 'mate' } }) 
           );
         })}
         <KindValues draft={draft} setDraft={setDraft} completed={completed} />
+        {(draft.alignment !== null || completed?.alignment != null) && (
+          <ChoiceField
+            label="mate.alignment"
+            value={draft.alignment ?? AUTO}
+            options={ALIGNMENT_OPTIONS}
+            change={(value) => setDraft({ ...draft, alignment: value === AUTO ? null : value })}
+          />
+        )}
+        {(draft.side !== null || completed?.side != null) && (
+          <ChoiceField
+            label="mate.side"
+            value={draft.side ?? AUTO}
+            options={sides}
+            change={(value) => setDraft({ ...draft, side: value === AUTO ? null : value })}
+          />
+        )}
       </Section>
       {measure !== null && (
         <Section title={draft.kind.type === 'angle' ? 'mate.angle' : 'mate.distance'} icon="dimension">
@@ -1355,22 +1371,6 @@ function MatePage({ page }: { readonly page: AssemblyPage & { kind: 'mate' } }) 
             </>
           )}
         </Section>
-      )}
-      {(draft.alignment !== null || completed?.alignment != null) && (
-        <ChoiceField
-          label="mate.alignment"
-          value={draft.alignment ?? AUTO}
-          options={ALIGNMENT_OPTIONS}
-          change={(value) => setDraft({ ...draft, alignment: value === AUTO ? null : value })}
-        />
-      )}
-      {(draft.side !== null || completed?.side != null) && (
-        <ChoiceField
-          label="mate.side"
-          value={draft.side ?? AUTO}
-          options={sides}
-          change={(value) => setDraft({ ...draft, side: value === AUTO ? null : value })}
-        />
       )}
     </>
   );

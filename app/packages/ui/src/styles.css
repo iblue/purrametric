@@ -167,6 +167,9 @@ button {
   font: inherit;
   font-weight: 600;
   width: min(380px, 40vw);
+  /* It gives way before the buttons beside it leave the window. */
+  min-width: 80px;
+  flex-shrink: 1;
   padding: 4px 12px;
   border: 1px solid var(--accent);
   border-radius: 4px;
@@ -456,6 +459,7 @@ button {
 }
 .cm-search-none {
   padding: 8px;
+  overflow-wrap: anywhere;
   color: var(--text-2);
 }
 
@@ -828,14 +832,13 @@ button {
 }
 /* The mark of a number that follows an expression of variables, inside its field before the unit. */
 .pm-driven {
-  position: absolute;
-  right: 24px;
-  top: 50%;
-  transform: translateY(-50%);
+  margin-right: 3px;
   color: var(--accent);
-  font-size: 12px;
   font-weight: 600;
-  pointer-events: none;
+}
+/* A field whose number has the mark keeps its text clear of it. */
+.pm-unit-input:has(.pm-driven) .pm-input {
+  padding-right: 44px;
 }
 .pm-preview {
   padding: 8px 10px;
@@ -1108,6 +1111,10 @@ button {
   padding: 3px;
   cursor: pointer;
 }
+/* Only a list scrolls: the hint of an empty field is shown whole. */
+.pm-selbox:has(> .pm-selhint) {
+  max-height: none;
+}
 .pm-selbox.active {
   background: #fff0f6;
   border-color: #d0558f;
@@ -1139,7 +1146,7 @@ button {
   white-space: nowrap;
 }
 .pm-selhint {
-  color: #8c95a1;
+  color: var(--text-2);
   font-style: italic;
   padding: 6px 4px;
 }
@@ -1413,6 +1420,8 @@ button {
   border-radius: 6px;
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.2);
   max-width: 520px;
+  /* A long name without spaces breaks where the toast ends. */
+  overflow-wrap: anywhere;
   cursor: pointer;
   --accent: #6aa8ff;
 }
@@ -1887,11 +1896,17 @@ button {
 .toggle-switch.on .toggle-knob {
   transform: translateX(14px);
 }
-/* A choice of a few options as joined buttons. */
+/* A row with such a choice: the label gives way to it, down to its longest word. */
+.pm-row:has(> .pm-field > .segmented) > .pm-label {
+  flex-shrink: 1;
+}
+.pm-row > .pm-field:has(> .segmented) {
+  flex: 1 0 auto;
+}
+/* A choice of a few options as joined buttons, never narrower than their names. */
 .segmented {
   display: inline-flex;
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 auto;
   padding: 2px;
   gap: 2px;
   background: var(--panel-2);
@@ -1902,7 +1917,6 @@ button {
   flex: 1;
   display: grid;
   place-items: center;
-  min-width: 0;
   padding: 3px 6px;
   border: none;
   border-radius: 4px;
@@ -1910,8 +1924,6 @@ button {
   color: var(--text-2);
   font-size: 12px;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
 }
 .segment svg {

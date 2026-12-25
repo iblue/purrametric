@@ -1,6 +1,7 @@
 import { PROTOCOL_VERSION, SUBD_ERROR_CODES, SUBD_FEATURE_CODES, SUBD_PARAMETERS } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
+import { plainNumber } from '../features/expression';
 import {
   errorMessage,
   noticeMessage,
@@ -12,7 +13,9 @@ import {
 import {
   DEFAULT_LOCALE,
   DICTIONARIES,
+  formatEntry,
   formatNumber,
+  formatRoundedEntry,
   formatMeasures,
   formatTime,
   formatTurn,
@@ -569,6 +572,19 @@ describe('translate', () => {
     expect(formatNumber('en', 0.0006)).toBe('0.0006');
     expect(formatNumber('de', 0.005_63)).toBe('0,0056');
     expect(formatNumber('en', 0.000_000_9)).toBe('0');
+  });
+
+  it('writes a number into a field as the field reads it, with the digits it was typed with', () => {
+    for (const locale of LOCALES) {
+      for (const value of [1234.5, 3.175, -0.0006, 0, 9.999999, 1e6]) {
+        const read = plainNumber(formatEntry(locale, value));
+        expect(read).toBeCloseTo(value, 4);
+        expect(plainNumber(formatRoundedEntry(locale, value))).not.toBeNull();
+      }
+    }
+    expect(formatEntry('de', 1234.5)).toBe('1234,5');
+    expect(formatEntry('en', 9.999999)).toBe('10');
+    expect(formatRoundedEntry('en', 1234.567)).toBe('1234.57');
   });
 
   it('shows a negative value that rounds to 0 without a sign, and any other with it', () => {
