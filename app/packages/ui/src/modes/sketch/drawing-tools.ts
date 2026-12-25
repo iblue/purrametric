@@ -278,6 +278,8 @@ export const LINE_TOOL: SketchTool<LineState> = {
     const last = chain.findLast(({ held }) => held !== null);
     return { start: last?.held ?? null, chain: chain.map(({ start, held }) => held ?? start) };
   },
+  // Every start after the first is the end of a segment, which the undo of the sketch takes back.
+  back: ({ start, chain }) => (start !== null && chain.length === 1 ? NO_CHAIN : null),
 };
 
 /** The clicks a tool collected, in order. */
@@ -292,6 +294,11 @@ function repeats(clicks: Clicks, position: SketchPosition, context: ToolContext)
 /** The clicks as far as the sketch still holds what they snapped to (see `heldBy`). */
 function heldClicks(clicks: Clicks, lookup: SketchLookup): Clicks {
   return clicks.map((click) => heldBy(lookup, click));
+}
+
+/** The clicks without the last one, or null without any (see `SketchTool.back`). */
+function withoutLast(clicks: Clicks): Clicks | null {
+  return clicks.length > 0 ? clicks.slice(0, -1) : null;
 }
 
 /**
@@ -342,10 +349,12 @@ function shapeTool<C extends Clicks>(
     draft,
     preview: (state, cursor) => (cursor && view.preview?.(state, cursor)) ?? NO_PREVIEW,
     anchor: (state) => view.anchor?.(state) ?? null,
+    held: (state) => state.at(-1)?.position ?? null,
     snapScope: (state) => (view.lastSetsValue && complete(state) ? ONLY_POINTS : WHOLE_SCOPE),
     lineFrom: (state) => view.lineFrom?.(state) ?? null,
     excluded: (state) => (view.lastSetsValue && complete(state) ? excludingPointsOf(state) : NOTHING_EXCLUDED),
     revised: heldClicks,
+    back: withoutLast,
   };
 }
 
@@ -601,6 +610,7 @@ export const ARC_TOOL: SketchTool<ArcState> = {
     center: state.center && heldBy(lookup, state.center),
     start: state.start && heldBy(lookup, state.start),
   }),
+  back: ({ center, start }) => (start ? { ...NO_ARC, center } : center && NO_ARC),
 };
 
 /** The state of the tangent arc tool: where the arc starts and how it leaves there, once that is placed. */
@@ -694,6 +704,7 @@ export const TANGENT_ARC_TOOL: SketchTool<TangentArcState> = {
     state.start && state.leaving && (lookup.entity(state.leaving.curve) ?? lookup.outside(state.leaving.curve))
       ? { ...state, start: heldBy(lookup, state.start) }
       : NO_TANGENT_ARC,
+  back: ({ start }) => start && NO_TANGENT_ARC,
 };
 
 /**
@@ -875,6 +886,7 @@ function splineTool(kind: SplineKind): SketchTool<Clicks> {
     anchor: (state) => state.at(-1)?.position ?? null,
     placed: (state) => [closingPoint(kind, state)].filter((position) => position !== null),
     revised: heldClicks,
+    back: withoutLast,
   };
 }
 

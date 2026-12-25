@@ -878,6 +878,24 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     });
   };
 
+  /** Takes back the last click the tool holds (see `UiState.sketchBack`), in its turn. */
+  const goBack = () =>
+    inItsTurn(() => {
+      step(taker, () => {
+        taker.goBack();
+        return [];
+      });
+      viewer.requestPaint();
+    });
+
+  /** Says whether an undo takes back a click of the tool (see `UiState.sketchBack`), after its state changed. */
+  const syncBack = () => {
+    const sketchBack = taker.canGoBack() ? goBack : null;
+    if (ui.getState().sketchBack !== sketchBack) {
+      ui.setState({ sketchBack });
+    }
+  };
+
   /**
    * Has the active tool take over a change of the sketch's history that no batch of a tool made (an undo, a redo, a
    * command), which also ended the preview in the kernel: what the tool and the pointer hold of the sketch may be gone.
@@ -895,6 +913,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       const leaves = pattern === null && patternOnPage(ui.getState()) !== null;
       ui.setState({ sketchPattern: pattern, ...(leaves && { sketchTool: 'select' }) });
     }
+    syncBack();
     syncPreview();
   };
 
@@ -921,6 +940,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     const open = sketch();
     if (open) {
       asTaken(() => apply(does(context(open, settings)), of));
+      syncBack();
       syncPreview();
       syncSnapPoints();
     }
@@ -1216,6 +1236,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         unwrapped: null,
         sketchTurn: null,
         sketchKey: null,
+        sketchBack: null,
         sketchRefused: null,
         sketchPattern: null,
         // The tool of a pattern is nothing without the pattern it holds.

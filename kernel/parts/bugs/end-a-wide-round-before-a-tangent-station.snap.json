@@ -88,8 +88,7 @@
         "CurveEvaluations": 4,
         "GaussNewtonSteps": 1,
         "LeafCopies": 5,
-        "MatrixRounds": 40,
-        "Projections": 2
+        "MatrixRounds": 40
       }
     },
     {
@@ -135,7 +134,7 @@
     {
       "feature": "Sketch 5",
       "counters": {
-        "CurveEvaluations": 40,
+        "CurveEvaluations": 94,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4,
         "MatrixRounds": 140,

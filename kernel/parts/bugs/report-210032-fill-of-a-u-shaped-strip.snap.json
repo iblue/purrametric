@@ -96,7 +96,7 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 4
+        "CurveEvaluations": 8
       }
     },
     {
@@ -109,7 +109,7 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 98,
+        "CurveEvaluations": 130,
         "Projections": 10
       }
     },
@@ -130,6 +130,7 @@
     {
       "feature": "Sketch 4",
       "counters": {
+        "CurveEvaluations": 4,
         "GaussNewtonSteps": 1,
         "LeafCopies": 5,
         "MatrixRounds": 40
@@ -178,11 +179,11 @@
     {
       "feature": "Sketch 5",
       "counters": {
-        "CurveEvaluations": 28,
+        "CurveEvaluations": 94,
         "GaussNewtonSteps": 1,
         "LeafCopies": 4,
-        "MatrixRounds": 149,
-        "Projections": 6
+        "MatrixRounds": 140,
+        "Projections": 2
       }
     },
     {

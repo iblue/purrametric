@@ -2,26 +2,35 @@
 // commands Undo and Redo walk while the mode is open. A mode that has none (the model, a feature's page) does not appear.
 import type { App, AppState, Mode } from '@purrametric/store';
 
+import type { UiState } from '../ui-store';
+
 /** The history of a mode: whether there is a step to go back or forward to, and going. */
 export interface ModeHistory {
-  canUndo(state: AppState): boolean;
+  canUndo(state: AppState, uiState: UiState): boolean;
   canRedo(state: AppState): boolean;
-  undo(app: App): Promise<void>;
-  redo(app: App): Promise<void>;
+  undo(app: App, uiState: UiState): void;
+  redo(app: App): void;
 }
 
 /** The histories of the modes that have one of their own. */
 export const MODE_HISTORY: Readonly<Partial<Record<Mode['kind'], ModeHistory>>> = {
   sketch: {
-    canUndo: (state) => state.sketch?.canUndo ?? false,
+    // The clicks a tool holds are the last things the user did: they go before the steps of the sketch.
+    canUndo: (state, { sketchBack }) => sketchBack !== null || (state.sketch?.canUndo ?? false),
     canRedo: (state) => state.sketch?.canRedo ?? false,
-    undo: (app) => app.actions.undoSketch(),
-    redo: (app) => app.actions.redoSketch(),
+    undo(app, { sketchBack }) {
+      if (sketchBack) {
+        sketchBack();
+      } else {
+        void app.actions.undoSketch();
+      }
+    },
+    redo: (app) => void app.actions.redoSketch(),
   },
   subd: {
     canUndo: (state) => state.subd?.canUndo ?? false,
     canRedo: (state) => state.subd?.canRedo ?? false,
-    undo: (app) => app.actions.undoSubd(),
-    redo: (app) => app.actions.redoSubd(),
+    undo: (app) => void app.actions.undoSubd(),
+    redo: (app) => void app.actions.redoSubd(),
   },
 };
