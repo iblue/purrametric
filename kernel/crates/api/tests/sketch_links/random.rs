@@ -40,7 +40,7 @@ use pm_topology::FaceId;
 use crate::bench::{Bench, FOUND, TOP, bugs_written, circle, created, derive, line, rectangle, said};
 use crate::is_same_within;
 use crate::on_faces::{cone, slotted_column, three_walls};
-use crate::relations::{has_collapsed, off, osculate};
+use crate::relations::{hangs_on_a_short_line, has_collapsed, off, osculate};
 use crate::scene::{Model, SPACE, Scene, block};
 use crate::shape::{Image, Shape};
 use crate::space::pt;
@@ -49,6 +49,11 @@ use crate::space::pt;
 /// circle and a line it touches, the residual grows with the square of the distance from the solution: the linear
 /// resolution times a lever of the sketches, 1e-6 · 50, is reached at the root of it, 7e-3.
 const RESTS: f64 = 1e-2;
+
+/// How far a sketch may lie from where it was after a change of the model that was taken back, in mm, where a constraint
+/// takes its direction from a line of nearly no length ([`hangs_on_a_short_line`]): a micrometre, a hundred times what
+/// it may otherwise.
+const FOUND_ON_A_SHORT_LINE: f64 = 100.0 * FOUND;
 
 /// How much the fullness of a conic that nothing asks for another one may differ after an act: the linear resolution
 /// on a triangle a hundredth of a millimetre high.
@@ -1415,8 +1420,12 @@ fn fuller(before: Option<&Sketch>, is: Option<&Sketch>) -> Option<String> {
 /// small steps, it leads elsewhere.
 fn led(before: &Play, play: &Play, done: &Done, regenerated: &Result<(), FeatureFailure>) -> Result<(), String> {
     let content = |play: &Play| play.solved().map(Sketch::content);
+    let found = match before.solved().is_some_and(hangs_on_a_short_line) {
+        true => FOUND_ON_A_SHORT_LINE,
+        false => FOUND,
+    };
     let is_as = |a: &Option<SketchContent>, b: &Option<SketchContent>| match (a, b) {
-        (Some(a), Some(b)) => is_same_within(a, b, FOUND),
+        (Some(a), Some(b)) => is_same_within(a, b, found),
         (a, b) => a.is_none() == b.is_none(),
     };
     let mut again = play.clone();

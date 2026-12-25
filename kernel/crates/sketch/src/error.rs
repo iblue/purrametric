@@ -31,6 +31,9 @@ pub enum SketchError {
     /// no valid curve at its solved position (a length or a radius below the linear resolution, or a curve whose area
     /// or length does not converge).
     Degenerate(Name),
+    /// The constraint takes the direction of this line, and the line has none: its ends lie at one place, e.g. a line
+    /// drawn from the origin to a vertex of the model that lies there.
+    NoDirection(Name),
     /// The value of a dimension lies outside the range of its kind, e.g. an angle between two lines above a half turn,
     /// or is not finite.
     OutOfRange(ValueRange),
@@ -192,6 +195,7 @@ impl SketchError {
             E::Unknown(name) => E::Unknown(f(name)),
             E::WrongEntityKind(name) => E::WrongEntityKind(f(name)),
             E::Degenerate(name) => E::Degenerate(f(name)),
+            E::NoDirection(name) => E::NoDirection(f(name)),
             E::WrongQuantity { dimension, found } => E::WrongQuantity {
                 dimension: f(dimension),
                 found,

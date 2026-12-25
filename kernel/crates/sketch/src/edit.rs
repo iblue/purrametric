@@ -403,9 +403,10 @@ impl Sketch {
     /// holds in a cusp alone ([`Sketch::new_cusp`]). Underdetermined is no error.
     /// Where an entity that has a size has none with the edits, [`SketchError::Overconstrained`] with the constraints
     /// that hold it at nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]), and so where a
-    /// curve is lost with them, e.g. a spline that would run back on itself. Where a curve of a Surface Sketch comes to
-    /// lie over itself, [`SketchError::OverlapsItself`] ([`Sketch::winding`]). A piece the batch cut off an entity of
-    /// this sketch is not there after a refusal: the error names the entity.
+    /// curve is lost with them, e.g. a spline that would run back on itself. Where a constraint of the edits takes the
+    /// direction of a line without a length, [`SketchError::NoDirection`] ([`Sketch::undirected`]). Where a curve of a
+    /// Surface Sketch comes to lie over itself, [`SketchError::OverlapsItself`] ([`Sketch::winding`]). A piece the
+    /// batch cut off an entity of this sketch is not there after a refusal: the error names the entity.
     ///
     /// # Cost
     /// The edits (each O(1) to O(entities + constraints)), one solve and one QR decomposition of the Jacobian,
@@ -434,9 +435,14 @@ impl Sketch {
     /// [`Sketch::edit`], an error naming the objects of the working copy.
     fn edited(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let (work, created) = self.applied(edits)?;
-        let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts)
-            .map_err(|refusal| self.told(refusal, &work, edits, &created))?;
+        let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts).map_err(|refusal| {
+            self.undirected(&work)
+                .unwrap_or_else(|| self.told(refusal, &work, edits, &created))
+        })?;
         if let Some(refusal) = self.collapsing(&work, &solved, edits, &created) {
+            return Err(refusal);
+        }
+        if let Some(refusal) = self.undirected(&solved.sketch) {
             return Err(refusal);
         }
         if let Some(cusp) = solved.sketch.new_cusp(self) {
