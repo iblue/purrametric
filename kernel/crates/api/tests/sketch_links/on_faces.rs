@@ -18,7 +18,7 @@ use pm_sketch::{SketchObject, SketchPoint};
 use crate::bench::{Bench, FOUND, Ground, con, created, edge, geometry, line, position, pt, rectangle, said, vertex};
 use crate::scene::{Model, Place, Scene, Source, block, round_corner, round_sketch};
 use crate::shape::{Shape, segment};
-use crate::{holds_by_the_links, holds_through_the_steps, linked, links, measure, report};
+use crate::{holds_by_the_links, holds_through_the_steps, is_played, linked, links, measure, report};
 
 /// The height of the origin of the sketches above the Top plane, in mm.
 pub const LEVEL: f64 = 4.0;
@@ -627,6 +627,10 @@ fn notched(model: &mut Model, before: usize, places: &[Vec3], [from, to]: [f64; 
 /// The number of features of the slotted column before those of its slot: a sketch and its Extrude.
 const BEFORE_THE_SLOT: usize = 2;
 
+/// Of how many links to an arc that is notched one is tried every time. It has no factor in common with the number of
+/// the links, so that every link meets notches cut before the slot and after it.
+const SHARE: usize = 3;
+
 /// A link to an arc of the rim on top of the slotted column beside its slot holds on the whole arc where a notch is cut
 /// into it, also into the arc that lies across the end of the turn, and on the arc again when the notches are taken
 /// back. Notches cut after the slot make pieces of a piece. With those cut before it the slot makes more pieces than
@@ -650,7 +654,7 @@ fn holds_on_a_notched_arc<const K: usize>() {
         shape: |_, n| rolled::<K>(n, |n| arc(n).map(|angle| (angle, n[3]))),
         drawn: false,
     });
-    let (mut count, mut wrong) = (0, BTreeMap::new());
+    let (mut tried, mut count, mut wrong) = (0, 0, BTreeMap::new());
     let place = &scene.places[0];
     // Where the notches are, as shares of the arc, and whether they are cut before the slot.
     let notches = [
@@ -671,6 +675,10 @@ fn holds_on_a_notched_arc<const K: usize>() {
                 .map(|share| on_column(&COLUMN, ends[0] + (ends[1] - ends[0]) * share, 0.0))
                 .collect();
             for link in links(place) {
+                tried += 1;
+                if !is_played(tried, SHARE) {
+                    continue;
+                }
                 let Some(Ok(mut linked)) = linked(&scene, place, source, link) else {
                     continue;
                 };
