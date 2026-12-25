@@ -330,7 +330,7 @@ describe('constraintOps at an end of a spline through points', () => {
 
   it('makes an arc of a 3D sketch tangent to a curve that shares an end with it alone', () => {
     const spatial = lookupSketch({ ...SMOOTH_SKETCH, space: 'spatial' }, TEST_OUTSIDE);
-    const ends = (name: NameId) => {
+    const ends = (name: NameId): readonly NameId[] => {
       const geometry = spatial.entity(name)?.geometry;
       return geometry === undefined ? [] : (curveEnds(geometry) ?? []);
     };

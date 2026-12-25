@@ -1449,6 +1449,9 @@ impl Coded for SketchError {
             SketchError::NotOnEntity { point, entity } => {
                 data.segment("NotOnEntity").objects([point, entity]);
             }
+            SketchError::NoSharedEnd { a, b } => {
+                data.segment("NoSharedEnd").objects([a, b]);
+            }
             SketchError::NoIntersection(name) => {
                 data.segment("NoIntersection").objects([name]);
             }

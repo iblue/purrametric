@@ -56,6 +56,14 @@ pub enum SketchError {
         /// The entity.
         entity: Name,
     },
+    /// The constraint relates the two curves at an end of both, and they share none: the tangency of an arc in a spatial
+    /// sketch, where curves that do not meet have no plane in common to touch in.
+    NoSharedEnd {
+        /// The first curve.
+        a: Name,
+        /// The second curve.
+        b: Name,
+    },
     /// `trim` and `extend`: no intersection with another entity or with the target.
     NoIntersection(Name),
     /// `regions` and `trim`: the intersection of two entities did not converge, or they touch at a node to second
@@ -96,9 +104,8 @@ pub enum SketchError {
     /// as its origin.
     Origin,
     /// The entity, shape or operation exists only in a planar sketch, and the sketch is spatial: a circle, an ellipse,
-    /// a conic, a text, a shape other than an arc, a mirror, a pattern about a point, a derivation other than Convert
-    /// and the tangency of an arc anywhere but at an end it shares, which work in the plane. The entity or the one
-    /// operated on, if there is one.
+    /// a conic, a text, a shape other than an arc, a mirror, a pattern about a point and a derivation other than Convert,
+    /// which work in the plane. The entity or the one operated on, if there is one.
     PlanarOnly(Option<Name>),
     /// The constraint exists only in a spatial sketch, and the sketch is planar: along the z axis and the distance in
     /// z, which a planar sketch, whose points have z = 0, has not. The line or the first point it refers to.
@@ -192,6 +199,7 @@ impl SketchError {
                 point: f(point),
                 entity: f(entity),
             },
+            E::NoSharedEnd { a, b } => E::NoSharedEnd { a: f(a), b: f(b) },
             E::NoIntersection(name) => E::NoIntersection(f(name)),
             E::IntersectionFailed { a, b } => E::IntersectionFailed { a: f(a), b: f(b) },
             E::Crowded(names) => E::Crowded(all(names)),

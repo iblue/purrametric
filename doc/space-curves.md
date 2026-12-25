@@ -44,7 +44,7 @@ Written naively in three components, the planar equations would not survive: a c
 | collinear | 2 (both points of b on the line of a) | 4 |
 | tangent, line and arc at a common point | 1 (radius ⊥ line) | 2: radius ⊥ line, and the line in the plane of the arc |
 | tangent, two arcs at a common point | 1 (centres and point on a line) | 2: the tangents at the point parallel |
-| tangent anywhere (line and circle, two circles) | as now | – (no circles in space; an arc is tangent in space only at an end it shares, otherwise `PlanarOnly`) |
+| tangent anywhere (line and circle, two circles) | as now | – (no circles in space; an arc is tangent in space only at an end it shares, otherwise `NoSharedEnd`) |
 | G2, G3 of lines and arcs at a common point | as now (lines straight on, arcs one centre) | lines straight on: 2; arcs one centre (3) and one plane (1: the normal of b across the tangent of a), because in space two arcs about one centre through one point are tangent only in one plane |
 | concentric | 2 | 3 (the same centre; arcs in different planes stay allowed) |
 | equal length, equal radius | 1 | 1 |
