@@ -647,6 +647,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     return {
       suppressed: pointer.suppressSnap,
       excluded: of.excluded(known),
+      keepsLevel: of.keepsLevel(known),
       placed: of.placed(),
       alignWith: originShown ? [{ name: known.origin, turn: 0, position: [0, 0, 0] }, ...remembered] : remembered,
       directions:

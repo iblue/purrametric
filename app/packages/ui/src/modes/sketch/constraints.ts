@@ -146,7 +146,8 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * - parallel, collinear, equal length: two or more lines, each related to one of them;
  * - perpendicular: two lines; or an open spline through points with the line or the spline through points it ends on
  *   (see `atSplineEnd`);
- * - tangent: two curves, at least one of them round; or two curves of the sketch that are tangent at a point of both
+ * - tangent: two curves, at least one of them round, in a 3D sketch an arc only with a curve that shares an end with it
+ *   (see `isArcApart`); or two curves of the sketch that are tangent at a point of both
  *   (see `smoothAtEnd`): a spline by control points with a curve that continues it at an end they share, a fixed curve
  *   with a line or an arc at a point the sketch puts on both, never two fixed curves, which both come from the model;
  *   a conic at an end of it that lies on a line, a circle, an arc, a fixed curve or another conic; or an open spline
@@ -187,12 +188,33 @@ export function constraintOps(kind: ConstraintKind, selection: readonly NameId[]
   if (kind === 'curvatureContinuous' || kind === 'g3') {
     return added(smoothAtEnd(kind, selection, lookup), lookup);
   }
+  if (kind === 'tangent' && isArcApart(selection, lookup)) {
+    return [];
+  }
   const general = conditions(kind, selection, lookup);
   // Tangency of round curves is general, tangency at an end applies to the curves that have their tangent only there,
   // and a spline through points takes a relation of direction at its end: no two of them hold for one selection.
   const atCommonEnd = kind === 'tangent' ? smoothAtEnd(kind, selection, lookup) : [];
   const atEndOfSpline = kind === 'tangent' || kind === 'perpendicular' ? atSplineEnd(kind, selection, lookup) : [];
   return added([...general, ...atCommonEnd, ...atEndOfSpline], lookup);
+}
+
+/**
+ * Whether a selection is an arc of a 3D sketch and another curve of it that shares no end with it. In space curves that
+ * do not meet have no plane in common in which one could touch the other, so the kernel takes the tangency of an arc
+ * only at an end of both. A fixed curve is none of these: its tangent is taken at any point the sketch puts on both.
+ */
+function isArcApart(selection: readonly NameId[], lookup: SketchLookup): boolean {
+  const [a, b] = selection.map((name) => lookup.entity(name)?.geometry);
+  if (lookup.sketch.space !== 'spatial' || selection.length !== 2 || a === undefined || b === undefined) {
+    return false;
+  }
+  const pair = [a, b];
+  return (
+    pair.some(({ type }) => type === 'arc') &&
+    !pair.some(({ type }) => type === 'fixedCurve') &&
+    sharedEnd(a, b) === null
+  );
 }
 
 /** The operations that add constraints, but for those the sketch has already (see `hasRelation`). */

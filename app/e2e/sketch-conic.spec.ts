@@ -282,7 +282,7 @@ test('Escape drops the clicks at every stage and then the tool, and leaves nothi
   }
 });
 
-test('conics are drawn by clicks faster than the kernel answers, and one again after an undo', async ({
+test('conics are drawn by clicks faster than the kernel answers, and an undo takes back a click before a conic', async ({
   page,
   kernel,
 }, testInfo) => {
@@ -317,14 +317,20 @@ test('conics are drawn by clicks faster than the kernel answers, and one again a
   await viewShown(page);
   await page.screenshot({ path: testInfo.outputPath('two.png') });
 
-  // An undo in the middle of the tool takes the last conic back, and the clicks made since go on.
-  await clickAt(page, toPage, [70, -50]);
-  await clickAt(page, toPage, [-66, -52]);
+  // An undo in the middle of the tool takes back the last click alone, and the conic goes on from the one before.
+  await clickAt(page, toPage, [70, 60]);
+  await clickAt(page, toPage, [-20, 90]);
   await page.keyboard.press('Control+z');
-  await expect.poll(async () => (await conics(page)).length).toBe(1);
-  await clickAt(page, toPage, [10, -84]);
-  await clickAt(page, toPage, [4, -66]);
-  expect(await conics(page)).toHaveLength(2);
+  await clickAt(page, toPage, [-66, 72]);
+  await clickAt(page, toPage, [10, 94]);
+  await clickAt(page, toPage, [4, 76]);
+  await expect.poll(async () => (await conics(page)).length).toBe(3);
+  const third = (await conics(page))[2];
+  expect(third && Math.hypot(...minus(third.start, [70, 60]))).toBeLessThan(1);
+  expect(third && Math.hypot(...minus(third.end, [-66, 72]))).toBeLessThan(1);
+  // With no click held it takes back the conic.
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await conics(page)).length).toBe(2);
   expect((await snapshot(page)).notices).toEqual([]);
 });
 

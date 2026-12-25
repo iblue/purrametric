@@ -169,7 +169,7 @@ fn the_sizes_of_the_places_and_the_sketch() {
             size_of::<Option<crate::place::FacesMemory>>(),
             size_of::<Sketch>()
         ),
-        (64, 72, 80, 24, 944)
+        (64, 72, 80, 24, 992)
     );
 }
 

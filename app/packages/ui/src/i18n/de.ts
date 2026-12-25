@@ -2639,6 +2639,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Stelle auf einer Kurve und das Rho eines Kegelschnitts liegen zwischen den Enden, über 0 und unter 1.',
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
+  'error.Sketch.NoSharedEnd':
+    '{o0} und {o1} haben kein gemeinsames Ende. In einer 3D-Skizze wird ein Bogen nur zu einer Kurve tangential, die an einem seiner Enden beginnt oder endet.',
   'error.Sketch.NoIntersection': '{o0} trifft dort auf nichts, woran getrimmt oder bis wohin verlängert werden könnte.',
   'error.Sketch.IntersectionFailed':
     'Der Schnitt von {o0} und {o1} ist gescheitert. Wo sie dicht nebeneinander her laufen, eines auf das andere legen oder sie auseinanderschieben.',

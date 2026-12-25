@@ -1936,7 +1936,8 @@ impl Sketch {
                     curve(curve_a)?;
                     curve(curve_b)?;
                     if !self.has_contact(constraint) {
-                        return Err(SketchError::PlanarOnly(Some(self.entity(curve_b).name.clone())));
+                        let [a, b] = [curve_a, curve_b].map(|curve| self.entity(curve).name.clone());
+                        return Err(SketchError::NoSharedEnd { a, b });
                     }
                     Ok(())
                 }

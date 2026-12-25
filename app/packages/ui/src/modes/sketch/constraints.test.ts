@@ -2,7 +2,7 @@ import type { NameId, Revived, SketchView } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { type ConstraintKind, constraintOps } from './constraints';
-import { lookupSketch, type ViewGeometry } from './sketch-model';
+import { curveEnds, lookupSketch, type ViewGeometry } from './sketch-model';
 import { LINE_1, MODEL, TEST_OUTSIDE, TEST_SKETCH } from './sketch.fixture';
 
 /** The curves of the sketch of the tests of smoothness, which meet at their ends as named. */
@@ -326,6 +326,27 @@ describe('constraintOps at an end of a spline through points', () => {
       [SMOOTH.through, MODEL.helix],
     ]) {
       expect([selection, smooth('perpendicular', selection)]).toEqual([selection, []]);
+    }
+  });
+
+  it('makes an arc of a 3D sketch tangent to a curve that shares an end with it alone', () => {
+    const spatial = lookupSketch({ ...SMOOTH_SKETCH, space: 'spatial' }, TEST_OUTSIDE);
+    const ends = (name: NameId): readonly NameId[] => {
+      const geometry = spatial.entity(name)?.geometry;
+      return geometry === undefined ? [] : (curveEnds(geometry) ?? []);
+    };
+    const others = [LINE_1, SMOOTH.line, 8, SMOOTH.through, SMOOTH.throughB].filter((name) => name !== SMOOTH.arc);
+    const meeting = others.filter((name) => ends(name).some((end) => ends(SMOOTH.arc).includes(end)));
+    // Both kinds of pair are among them.
+    expect(meeting.length).toBeGreaterThan(0);
+    expect(meeting.length).toBeLessThan(others.length);
+    for (const other of others) {
+      const selection = [SMOOTH.arc, other];
+      expect([other, smooth('tangent', selection).length]).toEqual([other, 1]);
+      expect([other, constraintOps('tangent', selection, spatial).length]).toEqual([
+        other,
+        meeting.includes(other) ? 1 : 0,
+      ]);
     }
   });
 

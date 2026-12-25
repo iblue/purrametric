@@ -2509,6 +2509,8 @@ export const en = {
     'A place along a curve and the rho of a conic lie between the ends, above 0 and below 1.',
   'error.Sketch.NotAChain': '{objects} do not form one chain. Choose lines and arcs that follow each other.',
   'error.Sketch.NotOnEntity': '{o0} does not lie on {o1}.',
+  'error.Sketch.NoSharedEnd':
+    '{o0} and {o1} share no end. In a 3D sketch an arc is made tangent only to a curve that begins or ends where it does.',
   'error.Sketch.NoIntersection': '{o0} meets nothing there to be trimmed at or extended to.',
   'error.Sketch.IntersectionFailed':
     'The intersection of {o0} and {o1} failed. Where they run closely along each other, put one onto the other or move them apart.',

@@ -791,11 +791,49 @@ fn the_radius_and_the_opening_of_an_arc_in_space_are_held() {
 fn an_arc_in_space_is_tangent_only_at_an_end_it_shares() {
     let mut edits = tilted_arc_edits(0, 0.0, 2.0, None);
     edits.extend(line_edits(5, Vec3::new(4.0, -6.0, 9.0), Vec3::new(9.0, -6.0, 9.0)));
-    edits.push(condition(G::Tangent {
-        curve_a: created(7, 0),
-        curve_b: created(4, 0),
-    }));
-    assert!(matches!(spatial().edit(&edits), Err(SketchError::PlanarOnly(Some(_)))));
+    let (sketch, made) = spatial().edit(&edits).expect("two curves that do not meet");
+    let [line, arc] = [&made[7][0], &made[4][0]];
+    let tangent = condition(G::Tangent {
+        curve_a: SketchRef::Name(line.clone()),
+        curve_b: SketchRef::Name(arc.clone()),
+    });
+    let refused = SketchError::NoSharedEnd {
+        a: line.clone(),
+        b: arc.clone(),
+    };
+    assert_eq!(sketch.edit(&[tangent]).err(), Some(refused));
+}
+
+#[test]
+fn a_spline_that_ends_inside_an_arc_in_space_is_refused_with_both_and_not_with_its_leg() {
+    let mut edits = tilted_arc_edits(0, 0.0, 2.0, None);
+    let through = [
+        on_tilted_circle(0.5),
+        Vec3::new(20.0, 3.0, 9.0),
+        Vec3::new(30.0, -4.0, 2.0),
+    ];
+    edits.extend(through.map(|position| SketchEdit::AddPoint { position }));
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: (5..8).map(|edit| created(edit, 0)).collect(),
+            ends: CubicEnds::Open([None, None]),
+            nodes: None,
+        }),
+        construction: false,
+    });
+    let (sketch, made) = spatial().edit(&edits).expect("a spline from a place of the arc");
+    let [spline, arc] = [&made[8][0], &made[4][0]];
+    for (a, b) in [(spline, arc), (arc, spline)] {
+        let tangent = condition(G::Tangent {
+            curve_a: SketchRef::Name(a.clone()),
+            curve_b: SketchRef::Name(b.clone()),
+        });
+        let refused = SketchError::NoSharedEnd {
+            a: a.clone(),
+            b: b.clone(),
+        };
+        assert_eq!(sketch.edit(&[tangent]).err(), Some(refused));
+    }
 }
 
 #[test]

@@ -1299,6 +1299,15 @@ pub struct SketchPointView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<NameId>>")]
     pub held_on: Vec<NameId>,
+    /// The point that stands for those that have the same x as this one wherever the sketch goes, itself among them:
+    /// two points of a planar sketch keep the same x where this is the same. A relation that says so says nothing new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub same_x: Option<NameId>,
+    /// The same for y.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub same_y: Option<NameId>,
     /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
     pub derivation: Option<NameId>,
     /// The point it is the copy of on another turn of a Surface Sketch: it follows its original.
