@@ -23,7 +23,7 @@ use pm_numerics::{
     classify, compare_with_tolerance, cos, larger_exact, sin, sin_cos, sqrt, tan,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendKind, BlendSide, BodyId, Direction, EdgeId, EdgeRef, FaceId, Facing, VertexId, World};
+use pm_topology::{BlendKind, BlendSide, BodyId, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
 use std::collections::BTreeMap;
 
@@ -6882,49 +6882,27 @@ fn a_chamfer_whose_contact_runs_onto_an_older_round_is_not_supported_yet() {
 }
 
 #[test]
-fn a_chamfer_measured_from_its_edge_goes_around_a_smaller_round_in_its_way() {
-    // The upper front edge of a cube has a round of 1, the vertical edge beside it gets a chamfer of 3 by 2: longer than
-    // the round, over which the chain goes on. The body is that of the opposite order.
-    let edge_along = |world: &World, body: BodyId, line: &dyn Fn(Vec3) -> f64| {
-        let on_the_line = |p: Vec3| line(p) < 1e-9;
-        let of_the_body = world.body(body).edges();
-        let on_it = |e: &EdgeRef<'_>| on_the_line(e.curve().eval(e.t0())) && on_the_line(e.curve().eval(e.t1()));
-        of_the_body
-            .filter(on_it)
-            .map(|e| e.id())
-            .next()
-            .expect("an edge on the line")
-    };
-    let chamfered = |world: &mut World, body: BodyId| {
-        let edge = edge_along(world, body, &|p| p.x.abs() + p.y.abs());
-        let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([3.0, 2.0])));
-        blend_sections(world, body, &[(vec![edge], section)], BlendOptions::default()).expect("the chamfer");
-        name_all(world);
-    };
-    let rounded = |world: &mut World, body: BodyId| {
-        let edge = edge_along(world, body, &|p| p.y.abs() + (p.z - 10.0).abs());
-        fillet(world, body, &[(vec![edge], 1.0)]).expect("the round");
-        name_all(world);
-    };
-    let volumes = [true, false].map(|round_first| {
-        let mut world = World::new();
-        let body = cube(&mut world);
-        name_all(&mut world);
-        if round_first {
-            rounded(&mut world, body);
-            chamfered(&mut world, body);
-        } else {
-            chamfered(&mut world, body);
-            rounded(&mut world, body);
-        }
-        assert_eq!(world.deep_check(Some(body)), vec![]);
-        world
-            .body(body)
-            .mass_properties(VOLUME_TARGET)
-            .expect("converges")
-            .volume
-    });
-    assert!((volumes[0] - volumes[1]).abs() < 1e-6, "{volumes:?}");
+fn a_chamfer_measured_from_its_edge_goes_on_around_a_round_smaller_than_it() {
+    // The upper front edge of a cube has a round of 1. The vertical edge that ends at it gets a chamfer of 3 on the side
+    // x = 0 by 2 on the front, and its chain goes on over the arc of the round and along the upper edge of that side.
+    // Behind the arc the contact lines of both straight edges cross on the side, and their chamfers meet in an edge from
+    // there to the apex of the arc.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let upper = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    fillet(&mut world, body, &[(vec![upper], 1.0)]).expect("the round");
+    name_all(&mut world);
+    let vertical = edge_between(&world, body, Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 9.0));
+    let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([3.0, 2.0])));
+    let chamfered =
+        blend_sections(&mut world, body, &[(vec![vertical], section)], BlendOptions::default()).expect("the chamfer");
+    assert_eq!(chamfered.faces.len(), 3);
+    // At the depth x behind the side the slice of the cube keeps d = 3 · (1 − x / 2) off both edges. Its corner of the
+    // radius 1 leaves out c = 1 − π/4 of the square, and c · (1 − d)² of what is left where d < 1. Over x from 0 to 2,
+    // so 2/3 of the integral over d from 0 to 3, the chamfer takes away 100 − c − (10 − d)² + c · max(1 − d, 0)².
+    let c = spandrel(1.0);
+    let lost = 2.0 / 3.0 * (90.0 - 9.0 - 3.0 * c + c / 3.0);
+    assert_valid_with_volume(&mut world, body, 1000.0 - 10.0 * c - lost);
 }
 
 #[test]

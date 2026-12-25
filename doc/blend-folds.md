@@ -18,6 +18,7 @@ What follows from it:
 - Nothing jumps at the size at which the fold begins. There the contact Curve of the arc on the inner side is a point, and as the size grows, that point opens into the end of the band of the arc below the Face and the crossing of the contact Curves beside it on the Face, with the sharp Edge between them.
 - What the blend takes away never falls as its size grows, since every cross section of the smaller blend lies in that of the larger.
 - A contact point beyond the axis is a point of the continued Face like any other. That it lies there is no reason to refuse the blend.
+- The arc that an older, smaller round leaves in a chain is an arc like any other. With the upper front Edge of a cube rounded by 1, a chamfer of 3 by 2 of the vertical Edge beside it goes on over the arc of the round and along the upper Edge of the side. The round is not taken out for it, which is done only where a blend fails on the Body as it is ([An older round in the way](chamfer-lengths.md#an-older-round-in-the-way)). A chamfer that is to end at the round is asked for without the Edges that go on tangentially.
 
 The other way to read the size was to end the chain at the joint before the arc, with a wall or a flat end Face. It is not taken where the chain goes on beyond the arc: at the size of the arc the shape would jump, from a chain that runs around the corner to one that stops before it.
 
