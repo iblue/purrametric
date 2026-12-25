@@ -14,6 +14,7 @@ import {
   PROTOCOL_VERSION,
   type Request,
   type SketchDisplay,
+  type SketchEntityView,
   type SketchView,
   type SnapPointView,
   type SurroundingObjectView,
@@ -763,6 +764,48 @@ describe('createApp', () => {
     }));
     await app.actions.editSketch([]);
     expect(app.store.getState().notices.at(-1)?.message).toEqual({ kind: 'requestFailed', error, unmade: [NEW] });
+  });
+
+  it('names the edge whose image a refused batch would have made, and an image the sketch holds as it is', async () => {
+    const { app, kernel, transport } = await started();
+    await openNewSketch(app);
+    const { sketch } = kernel;
+    if (sketch === null) {
+      throw new Error('the kernel opened the sketch');
+    }
+    const [EDGE, TAKEN, NEW, CENTRE, DERIVATION] = [80, 81, 82, 83, 84];
+    const image: SketchEntityView = {
+      name: TAKEN,
+      geometry: { type: 'line', start: 50, end: 50 },
+      construction: true,
+      defined: true,
+      polylines: [],
+      derivation: DERIVATION,
+      copy: null,
+      instance: null,
+    };
+    transport.setScript(() => ({
+      kind: 'ok',
+      body: { type: 'sketch', sketch: { ...sketch, entities: [image] }, views: [] },
+    }));
+    await app.actions.editSketch([]);
+    const created = (id: number, role: string): NameNode => ({
+      id,
+      body: { type: 'created', creator: DERIVATION, role, sources: [EDGE] },
+    });
+    transport.setScript(() => ({
+      kind: 'failed',
+      error: {
+        type: 'sketch',
+        error: { code: 'Sketch.NoSharedEnd', objects: [NEW, TAKEN, CENTRE], numbers: [], position: null },
+      },
+      names: [created(NEW, 'Projected'), created(TAKEN, 'Projected'), created(CENTRE, 'Center')],
+    }));
+    await app.actions.editSketch([]);
+    expect(app.store.getState().notices.at(-1)?.message).toMatchObject({
+      error: { error: { objects: [EDGE, TAKEN, CENTRE] } },
+      unmade: [],
+    });
   });
 
   it('keeps selected and hovered what the sketch and the model before it hold after a change of its history', async () => {
