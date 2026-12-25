@@ -14,7 +14,7 @@ use pm_expression::{Expression, Quantity, Value};
 use pm_geometry::CurveEval;
 use pm_naming::Name;
 use pm_numerics::{
-    CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, SplitMix64, Vec2, Vec3, atan2, second_order_reach, sin_cos,
+    CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, SplitMix64, Vec2, Vec3, atan2, second_order_reach, sin_cos, sqrt,
 };
 
 use crate::chamfer::ChamferSize;
@@ -989,9 +989,14 @@ const ASIDE: [f64; 5] = [0.0, 1.0, 5.0, 20.0, 60.0];
 /// How often each distance of [`ASIDE`] is tried around the sketch before and around the one after an edit.
 const TRIED: u32 = 4;
 
-/// How many of a thousand edits of a sketch with a conic may turn one over that need not: what the starts of the
-/// solver leave, with a reserve of twice that. The conics lie in a drawing in which up to five hang on one another.
-const NEEDLESS_IN_A_THOUSAND: usize = 4;
+/// The part of the edits of a sketch with a conic that turn one over that need not: what the starts of the solver leave,
+/// counted over 14,000 edits. The conics lie in a drawing in which up to five hang on one another.
+const NEEDLESS: f64 = 0.0022;
+
+/// How many times its spread a count of rare cases may lie above what is expected of it. The spread is the root of the
+/// expected number, so that the few edits of every build are held to what so few can tell, and a long run to the part
+/// itself.
+const SPREADS: f64 = 3.0;
 
 /// How many curves leave another one to another side in `after` than in `before`, and how many cut corners lie on their
 /// other side.
@@ -1065,10 +1070,13 @@ impl Played {
         self
     }
 
-    /// Fails if more than [`NEEDLESS_IN_A_THOUSAND`] of the edits turned a conic over that need not.
+    /// Fails if clearly more than the part [`NEEDLESS`] of the edits turned a conic over that need not ([`SPREADS`]).
     fn assert_few_needless(&self) {
-        let most = self.with_a_conic * NEEDLESS_IN_A_THOUSAND;
-        assert!(self.needless.len() * 1000 <= most, "{self}");
+        let expected = self.with_a_conic as f64 * NEEDLESS;
+        assert!(
+            self.needless.len() as f64 <= expected + SPREADS * sqrt(expected),
+            "{self}"
+        );
     }
 }
 
