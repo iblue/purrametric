@@ -102,7 +102,8 @@ use super::definition::{Chain, works_at};
 use super::sheet::{AcrossTheData, CornerOn, RimUses, Sheet, SheetCurve, SheetCurveKind, inside};
 use super::sheet_body::{Collapses, SheetBody};
 use super::trace::{
-    EndAttachment, PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, growing_band, in_strip, mitre_ends,
+    EndAttachment, PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, ball_crosses, growing_band, in_strip,
+    mitre_ends,
 };
 use super::{BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support_by, second_rim};
 use crate::OperationsWorld;
@@ -1447,7 +1448,7 @@ pub(super) fn boundary<'a>(
         &mut sheet_body,
         (&mut cuts, &splits_piece),
         &mitres_beyond,
-        &support_pieces,
+        (&support_pieces, &points),
         &names,
     )?;
     // A region incident on a temporary end has no opposite use there. Its other Lanes
@@ -5112,6 +5113,88 @@ fn off_its_face(world: &World, cut: &SewCut, support_pieces: &BTreeMap<FaceId, V
     imprinted_faces(world, support_pieces, &f).all(|face| face.classify(middle) == Containment::Outside)
 }
 
+/// A cut of a piece off its Face ([`off_its_face`]) that bounds only what the cuts on their Faces leave of the piece.
+struct LaterCut<'c> {
+    cut: &'c SewCut,
+    /// The cuts on their Faces it crosses between the ends of both: where one of them bounds the piece, it does not.
+    crossed: Vec<&'c SewCut>,
+}
+
+/// The cuts of one piece in the order in which they bound it: those that do whatever the others do, and those that come
+/// after them. A cut off its Face, on the continuation of its Surface ([`off_its_face`]), that crosses a cut on its
+/// Face between the ends of both comes after it: two such cuts are no chords of one region together. The Face is there
+/// and bounds the piece, the continuation beyond the other Face is not. E.g. a round that ends at the smooth Edge
+/// between its wall and the cylinder of a rounded corner: beyond that Edge the cylinder goes on inside the round,
+/// across the whole of it to beyond the wall at its other end.
+///
+/// # Parameters
+/// - `cuts`: the cuts of the piece, and whether all of them off their Faces come later: those of a piece with a mitre
+///   beyond its Edge.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] if the crossing of two cuts fails.
+///
+/// # Cost
+/// A classification per cut; one intersection of two Curves per cut off its Face and cut on its Face whose boxes meet.
+fn behind_cuts_on_faces<'c>(
+    world: &World,
+    traced: &Traced,
+    points: &[SewPoint],
+    (cuts, all_later): (Vec<&'c SewCut>, bool),
+    support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
+) -> Result<(Vec<&'c SewCut>, Vec<LaterCut<'c>>), BlendError> {
+    let off: Vec<bool> = cuts
+        .iter()
+        .map(|cut| off_its_face(world, cut, support_pieces))
+        .collect();
+    let on_faces = || cuts.iter().zip(&off).filter(|&(_, &off)| !off).map(|(&cut, _)| cut);
+    let (mut first, mut later) = (Vec::with_capacity(cuts.len()), Vec::new());
+    for (&cut, &beyond) in cuts.iter().zip(&off) {
+        let mut crossed = Vec::new();
+        for other in on_faces().filter(|_| beyond) {
+            let blend = |cut: &SewCut| traced.pieces[cut.piece].edge;
+            if cross_between_their_ends(points, cut, other)
+                .map_err(|why| failed(blend(cut), SewPartner::Sheet(BlendCell::Blend(blend(other))), why))?
+            {
+                crossed.push(other);
+            }
+        }
+        if (beyond && all_later) || !crossed.is_empty() {
+            later.push(LaterCut { cut, crossed });
+        } else {
+            first.push(cut);
+        }
+    }
+    Ok((first, later))
+}
+
+/// Whether two cuts cross each other at a point that is no end of either: a crossing within the tolerances of an end is
+/// that end. A cut that touches the other stays on its side of it, and a closed cut has no end.
+///
+/// # Errors
+/// [`IntersectionError`] if the intersection of both Curves fails.
+///
+/// # Cost
+/// Two boxes; where they meet one intersection of two Curves.
+fn cross_between_their_ends(points: &[SewPoint], a: &SewCut, b: &SewCut) -> Result<bool, IntersectionError> {
+    let along = |cut: &SewCut| cut.curve.bounding_box(cut.t0, cut.t1).expanded(cut.deviation);
+    if !along(a).intersects(&along(b)) {
+        return Ok(false);
+    }
+    let tol = floored_tolerance(a.deviation) + floored_tolerance(b.deviation);
+    let x = a.curve.intersect_curve(&b.curve, a.t0, a.t1, b.t0, b.t1, tol)?;
+    let at_an_end = |position: Vec3| {
+        [a, b]
+            .into_iter()
+            .flat_map(|cut| cut.ends)
+            .flatten()
+            .any(|end| points[end].position.coincides(position, points[end].tol + tol))
+    };
+    Ok(x.points
+        .iter()
+        .any(|p| p.contact == Contact::Transversal && !at_an_end(p.position)))
+}
+
 /// Partition every piece on the sheet before the wall edits. A cut can bound a
 /// chord of either participant. Its unused copies on the sheet are discarded,
 /// while its Edge on the Body remains available to the walls.
@@ -5120,14 +5203,14 @@ fn off_its_face(world: &World, cut: &SewCut, support_pieces: &BTreeMap<FaceId, V
 /// As for the partition by chords and the imprint of rings.
 ///
 /// # Cost
-/// O(K log K) to index K cuts plus the partitions and imprints on each piece.
+/// O(K log K) to index K cuts plus their order ([`behind_cuts_on_faces`]), the partitions and imprints on each piece.
 fn split_at_cuts(
     world: &mut World,
     traced: &Traced,
     sheet_body: &mut SheetBody,
     (cuts, splits_piece): (&mut [SewCut], &[bool]),
     mitres_beyond: &[bool],
-    support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
+    (support_pieces, points): (&BTreeMap<FaceId, Vec<FaceId>>, &[SewPoint]),
     names: &[Name],
 ) -> Result<Vec<Region>, BlendError> {
     let mut by_piece = vec![Vec::new(); traced.sheet.pieces.len()];
@@ -5151,14 +5234,14 @@ fn split_at_cuts(
             regions.push(Region { piece, face });
             continue;
         }
-        let (on_faces, off_faces): (Vec<_>, Vec<_>) = if in_mitres_beyond.contains(&piece) {
-            on_piece
-                .into_iter()
-                .partition(|c| !off_its_face(world, c, support_pieces))
-        } else {
-            (on_piece, Vec::new())
-        };
-        let partition = split_region(world, face, piece, &on_faces, &off_faces)?;
+        let (first, later) = behind_cuts_on_faces(
+            world,
+            traced,
+            points,
+            (on_piece, in_mitres_beyond.contains(&piece)),
+            support_pieces,
+        )?;
+        let partition = split_region(world, face, piece, &first, &later)?;
         let faces = sheet_body.replace_piece(world, &traced.sheet, piece, &names[piece], partition.regions);
         regions.extend(
             imprint_rings(world, faces, partition.rings)?
@@ -5939,6 +6022,8 @@ impl SewCut {
     /// Whether a cut on an established wall path keeps its side right up to a tangent joint.
     /// At the joint the wedge normal and wall normal are parallel. The rate at which they
     /// separate across the cut must resolve the same side as the interior of this interval.
+    /// The ball of the band touches the wall at the joint as well. Where it crosses the wall there, as a ball does that
+    /// touches a smaller round from inside, it cannot roll on, and the joint is none.
     ///
     /// # Preconditions
     /// The cut joins this wall to its band, and `j` is 0 for the start or 1 for the end.
@@ -5970,7 +6055,9 @@ impl SewCut {
             return false;
         };
         let tol = self.deviation + LINEAR_RESOLUTION;
-        if !side.is_parallel_within(normal, piece.radius, tol) {
+        if !side.is_parallel_within(normal, piece.radius, tol)
+            || ball_crosses(wall, self.on_other.eval(t), piece.convex, piece.radius)
+        {
             return false;
         }
         // Differentiate side · (normal × tangent). The term containing the turn of the cut
@@ -6340,7 +6427,8 @@ fn imprint_rings(world: &mut World, faces: Vec<FaceId>, rings: Vec<Vec<LaneSpec>
     Ok(split)
 }
 
-/// Plan the chords of the piece and collect the rings on the resulting Faces.
+/// Plan the chords of the piece and collect the rings on the resulting Faces. The cuts `later` may end a chord only
+/// where the cuts `cuts` alone end none, and no longer once a cut they cross is part of one.
 ///
 /// # Errors
 /// A cut without an unambiguous region leaves an unresolved attachment.
@@ -6349,7 +6437,7 @@ fn split_region(
     face: FaceId,
     piece: usize,
     cuts: &[&SewCut],
-    later: &[&SewCut],
+    later: &[LaterCut<'_>],
 ) -> Result<Partition, BlendError> {
     let face = world.face(face);
     let surface = face.surface();
@@ -6381,7 +6469,7 @@ fn split_region(
     // The cuts that may end a chord, those of `cuts` the first `first` of them.
     let mut open: Vec<LaneSpec> = Vec::new();
     let mut first = 0;
-    for (k, c) in cuts.iter().chain(later).enumerate() {
+    for (k, &c) in cuts.iter().chain(later.iter().map(|l| &l.cut)).enumerate() {
         let lane = lane_of(c);
         if c.ends.is_none() {
             rings.push(vec![lane]);
@@ -6390,6 +6478,13 @@ fn split_region(
             if k < cuts.len() {
                 first += 1;
             }
+        }
+    }
+    // The Edges of the later cuts that go with the Edge of a cut that crosses them.
+    let mut ruled_out: BTreeMap<EdgeId, Vec<EdgeId>> = BTreeMap::new();
+    for l in later {
+        for c in &l.crossed {
+            ruled_out.entry(lane_of(c).edge).or_default().push(lane_of(l.cut).edge);
         }
     }
     let facing = face.facing();
@@ -6408,7 +6503,8 @@ fn split_region(
             break;
         };
         // The chord can come from a prefix of the open cuts. Retire
-        // exactly its arcs from the full list, preserving both groups.
+        // exactly its arcs and what they rule out from the full list,
+        // preserving both groups.
         let mut used = vec![false; open.len()];
         let chord: Vec<_> = path
             .into_iter()
@@ -6417,6 +6513,15 @@ fn split_region(
                 if forward { open[k].clone() } else { open[k].reversed() }
             })
             .collect();
+        let gone: Vec<EdgeId> = chord
+            .iter()
+            .filter_map(|lane| ruled_out.get(&lane.edge))
+            .flatten()
+            .copied()
+            .collect();
+        for (used, lane) in used.iter_mut().zip(&open) {
+            *used |= gone.contains(&lane.edge);
+        }
         first -= used[..first].iter().filter(|&&took| took).count();
         let mut occupied = used.into_iter();
         open.retain(|_| !occupied.next().expect("one entry per open cut"));
@@ -8044,6 +8149,56 @@ mod tests {
             let whole = split_cuts(vec![line_cut()], &[], &g, |_, _| stays);
             assert_eq!(whole.len(), usize::from(stays));
         }
+    }
+
+    #[test]
+    fn two_cuts_cross_where_they_meet_between_the_ends_of_both_and_neither_at_an_end_nor_where_they_touch() {
+        let line = |from: Vec3, to: Vec3, ends: [usize; 2]| {
+            let along = to - from;
+            let curve = Curve::Line(Line::new(from, along.normalized().expect("two points")));
+            cut(curve, 0.0, along.length(), Some(ends))
+        };
+        let crosses = |b: SewCut, ends: [Vec3; 2]| {
+            let points: Vec<super::SewPoint> = [Vec3::ZERO, Vec3::X * LENGTH]
+                .into_iter()
+                .chain(ends)
+                .map(|position| super::SewPoint {
+                    position,
+                    tol: TOL,
+                    vertex: None,
+                    on_edge: None,
+                    hint: false,
+                })
+                .collect();
+            let both = [(&line_cut(), &b), (&b, &line_cut())]
+                .map(|(a, b)| super::cross_between_their_ends(&points, a, b).expect("the intersection"));
+            assert_eq!(both[0], both[1], "in either order");
+            both[0]
+        };
+        let straight = |from: Vec3, to: Vec3| crosses(line(from, to, [2, 3]), [from, to]);
+        let at = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+        assert!(straight(at(3.0, -1.0), at(4.0, 1.0)), "in the middle of both");
+        assert!(!straight(at(3.0, 1.0), at(4.0, 2.0)), "apart");
+        assert!(!straight(at(0.0, 0.0), at(4.0, 2.0)), "a common end");
+        assert!(
+            !straight(at(3.0, 0.0), at(4.0, 2.0)),
+            "an end of the one inside the other"
+        );
+        assert!(!straight(at(3.0, -TOL), at(3.0, 2.0)), "an end within the tolerances");
+        assert!(
+            !straight(at(LENGTH, -1.0), at(LENGTH, 1.0)),
+            "through the end of the other"
+        );
+
+        let ring = |centre: f64| {
+            let frame = Frame::new(at(5.0, centre), Vec3::Z, Vec3::X).expect("not parallel");
+            cut(Curve::Circle(Circle::new(frame, 1.0)), 0.0, TAU, None)
+        };
+        assert!(crosses(ring(0.5), [Vec3::ZERO; 2]), "a closed cut across the other");
+        assert!(
+            !crosses(ring(1.0), [Vec3::ZERO; 2]),
+            "a closed cut that touches the other"
+        );
     }
 
     #[test]

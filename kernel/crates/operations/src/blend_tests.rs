@@ -9493,3 +9493,65 @@ fn a_curved_rim_that_turns_along_the_edge_carries_no_end_face() {
         }
     }
 }
+
+#[test]
+fn a_round_from_a_wall_to_a_smooth_edge_is_the_same_in_whatever_order_the_faces_were_made() {
+    // The top edge at y = 20 from the wall x = 0 to the arc of radius 14 that rounds the corner, without the arc. At
+    // the smooth edge at x = 6 the round runs on over the cylinder of the corner until its contacts leave it. That
+    // cylinder also goes on the other way, inside the round and beyond the wall x = 0, across the end the round has
+    // there. At the depth s below the wall the round takes the height r − √(r² − (r − s)²) over the length
+    // 6 + √(R² − (R − s)²); with s = r·(1 − cos φ).
+    const LENGTH: f64 = 6.0;
+    const CORNER: f64 = 14.0;
+    const R: f64 = 2.5;
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let corners = [p(0.0, 0.0), p(20.0, 0.0), p(20.0, 6.0), p(LENGTH, 20.0), p(0.0, 20.0)];
+    let mut segments: Vec<ProfileSegment> = (0..corners.len())
+        .map(|k| segment(corners[k], corners[(k + 1) % corners.len()], k as u32 + 1))
+        .collect();
+    segments[2] = ProfileSegment {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(p(LENGTH, 6.0), Vec3::Z, Vec3::X).expect("not parallel"),
+            CORNER,
+        )),
+        t0: 0.0,
+        t1: PI / 2.0,
+        direction: Direction::Along,
+        name: Name::numbered(None, Token::Circle, 3),
+    };
+    let at = |angle: f64| {
+        let (s, c) = sin_cos(angle);
+        let depth = R * (1.0 - c);
+        let along = LENGTH + sqrt(CORNER * CORNER - (CORNER - depth) * (CORNER - depth));
+        (R - R * s) * along * R * s
+    };
+    let part = Quadrature::integrate(at, 0.0, PI / 2.0, VOLUME_TARGET).expect("a smooth integrand converges");
+    let expected = 10.0 * (400.0 - (1.0 - PI / 4.0) * CORNER * CORNER) - part;
+
+    for first in 0..corners.len() {
+        let mut loops = [ProfileLoop {
+            segments: segments.clone(),
+            corners: corners.to_vec(),
+        }];
+        loops[0].segments.rotate_left(first);
+        loops[0].corners.rotate_left(first);
+        let mut world = World::new();
+        let body = extruded(&mut world, 1, 0.0, &loops, 10.0);
+        name_all(&mut world);
+        let edge = edge_between(&world, body, Vec3::new(0.0, 20.0, 10.0), Vec3::new(LENGTH, 20.0, 10.0));
+        let options = BlendOptions {
+            propagation: Propagation::None,
+            ..BlendOptions::default()
+        };
+        fillet_with(&mut world, body, &[(vec![edge], R)], options)
+            .unwrap_or_else(|error| panic!("from the segment {first}: {error:?}"));
+        let body_ref = world.body(body);
+        let counts = (
+            body_ref.faces().count(),
+            body_ref.edges().count(),
+            body_ref.vertices().count(),
+        );
+        assert_eq!(counts, (8, 18, 12), "from the segment {first}");
+        assert_valid_with_volume(&mut world, body, expected);
+    }
+}
