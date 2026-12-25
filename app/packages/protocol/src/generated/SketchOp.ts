@@ -134,7 +134,7 @@ skipped: Array<InstanceIndex>, } | { "type": "setPattern",
  */
 pattern: SketchRef, 
 /**
- * The entities it repeats from now on, at least one.
+ * The entities it repeats from now on, at least one; a conic it does not repeat yet brings its legs.
  */
 seeds: Array<SketchRef>, 
 /**

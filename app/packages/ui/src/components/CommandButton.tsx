@@ -49,7 +49,8 @@ const LOOKS: Readonly<
 
 /**
  * The button of a command. It renders again when its command becomes enabled or disabled, active or not, or the
- * language changes, not on other changes of the state; a click runs the command on the state of the click.
+ * language changes, not on other changes of the state; a click runs the command on the state of the click, and gives up
+ * the focus for one that takes the keys.
  */
 export const CommandButton = memo(function CommandButton({ id, look }: CommandButtonProps) {
   const command = commandById(id);
@@ -73,7 +74,12 @@ export const CommandButton = memo(function CommandButton({ id, look }: CommandBu
       aria-label={label}
       aria-keyshortcuts={command.shortcut ? ariaKeyShortcuts(command.shortcut) : undefined}
       aria-pressed={active}
-      onClick={() => command.run(current())}
+      onClick={(event) => {
+        if (command.takesKeys) {
+          event.currentTarget.blur();
+        }
+        command.run(current());
+      }}
     >
       <Icon name={command.icon} />
       {LOOKS[look].labelled && <span>{label}</span>}

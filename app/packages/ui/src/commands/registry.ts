@@ -312,6 +312,7 @@ function toolCommand(tool: SketchToolId, icon: IconName, label: MessageKey, tip:
     tip,
     ...(shortcut ? { shortcut } : {}),
     independent: true,
+    takesKeys: true,
     enabled: (context) => inSketchOf(context, !SPATIAL_TOOLS.has(tool), false),
     active: ({ uiState }) => uiState.sketchTool === tool,
     run: ({ ui }) => ui.setState({ sketchTool: tool, dimension: null, editedPattern: null }),

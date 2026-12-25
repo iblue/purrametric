@@ -6,7 +6,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { RECENT_COMMANDS_KEY } from '../commands/recent-commands';
+import { COMMAND_TAB_PANELS, commandById } from '../commands/registry';
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
+import { openSketchShell } from '../modes/sketch/sketch-shell.fixture';
 import type { Preferences } from '../ui-store';
 import { MemoryPreferences, renderShell, ViewerDouble } from './shell.fixture';
 
@@ -203,6 +205,44 @@ describe('the menu of a panel', () => {
     const del = screen.getByRole('menuitem', { name: new RegExp(t('subd.cmd.delete')) });
     fireEvent.click(del);
     expect(screen.getByRole('menu', { name: t('panel.modify') })).toBeDefined();
+  });
+});
+
+describe('a tool of the sketcher chosen on the bar', () => {
+  /** The panels of the tab of the sketch, each with the tools in its menu. */
+  const panels = COMMAND_TAB_PANELS.sketch.map((panel) => ({
+    name: t(panel.label),
+    tools: panel.sections.flat().filter((id) => id.startsWith('tool.')),
+  }));
+
+  it('leaves the keys to the view, from the menu of its panel and from its button', async () => {
+    await openSketchShell();
+    for (const { name, tools } of panels) {
+      for (const id of tools) {
+        fireEvent.click(nameOf(name));
+        const item = within(screen.getByRole('menu', { name })).getByRole('menuitem', {
+          name: t(commandById(id).label),
+        });
+        fireEvent.click(item);
+        expect(screen.queryByRole('menu')).toBeNull();
+        expect([id, document.activeElement]).toEqual([id, document.body]);
+        // It is the first button of the panel now, or was a button before.
+        const button = within(panelNamed(name)).getByRole('button', { name: t(commandById(id).label) });
+        expect([id, button.getAttribute('aria-pressed')]).toEqual([id, 'true']);
+        button.focus();
+        fireEvent.click(button);
+        expect([id, document.activeElement]).toEqual([id, document.body]);
+      }
+    }
+    expect(panels.flatMap(({ tools }) => tools)).toHaveLength(27);
+  });
+
+  it('is the only kind of command that does: a switch gives the focus back to the name of its panel', async () => {
+    await openSketchShell();
+    const aids = t('panel.aids');
+    fireEvent.click(nameOf(aids));
+    fireEvent.click(screen.getByRole('menuitem', { name: t('command.grid') }));
+    expect(document.activeElement).toBe(nameOf(aids));
   });
 });
 

@@ -25,6 +25,16 @@ pub(crate) struct Hanging<'a> {
     corners: BTreeMap<EntityId, Vec<SketchPointId>>,
 }
 
+/// Points that hang together ([`Hanging::groups`]).
+#[derive(Debug, PartialEq)]
+pub(crate) struct HangingGroup {
+    /// The points, at least one.
+    pub points: BTreeSet<SketchPointId>,
+    /// The points at which the group ends: an entity connects each with one of `points`. Another group may end there as
+    /// well.
+    pub held_at: BTreeSet<SketchPointId>,
+}
+
 impl<'a> Hanging<'a> {
     /// The connections of `sketch`.
     ///
@@ -120,19 +130,29 @@ impl<'a> Hanging<'a> {
     }
 
     /// The points of the sketch in groups that hang together, a point alone included, in the order of their first
-    /// points.
+    /// points. Every point but those at which the groups end is in one group.
+    ///
+    /// # Parameters
+    /// - `ends`: whether the groups end at a point: what hangs together through such points alone is in groups of its
+    ///   own.
     ///
     /// # Cost
     /// O(log points) per point of every entity.
-    pub fn groups(&self) -> Vec<BTreeSet<SketchPointId>> {
+    pub fn groups(&self, ends: impl Fn(SketchPointId) -> bool) -> Vec<HangingGroup> {
         let mut seen: BTreeSet<SketchPointId> = BTreeSet::new();
         let mut groups = Vec::new();
         for (point, _) in self.sketch.points() {
-            if !seen.contains(&point) {
-                let group = self.with([point], |_, _| true, |_| false);
-                seen.extend(&group);
-                groups.push(group);
+            if ends(point) || seen.contains(&point) {
+                continue;
             }
+            let points = self.with([point], |p, _| !ends(p), |_| false);
+            let reached = points.iter().flat_map(|&p| {
+                let entities = self.on(p).iter();
+                entities.flat_map(move |&entity| self.along_with(entity, p, |_| false))
+            });
+            let held_at = reached.filter(|&p| ends(p)).collect();
+            seen.extend(&points);
+            groups.push(HangingGroup { points, held_at });
         }
         groups
     }
@@ -168,13 +188,26 @@ mod tests {
     fn points_hang_together_by_their_entities() {
         let (s, points) = chained();
         let hanging = Hanging::of(&s);
+        let group = |points: &[SketchPointId], held_at: &[SketchPointId]| HangingGroup {
+            points: points.iter().copied().collect(),
+            held_at: held_at.iter().copied().collect(),
+        };
         let expected = [
-            vec![s.origin()],
-            vec![points[0], points[6]],
-            vec![points[1], points[2], points[4], points[5]],
-            vec![points[3]],
+            group(&[s.origin()], &[]),
+            group(&[points[0], points[6]], &[]),
+            group(&[points[1], points[2], points[4], points[5]], &[]),
+            group(&[points[3]], &[]),
         ];
-        assert_eq!(hanging.groups(), expected.map(BTreeSet::from_iter));
+        assert_eq!(hanging.groups(|_| false), expected);
+        // The chain is 1–4–5–2: ended at 5 it falls into two groups that are held there, and 3 alone is in none.
+        let ended = hanging.groups(|p| p == points[5] || p == points[3]);
+        let expected = [
+            group(&[s.origin()], &[]),
+            group(&[points[0], points[6]], &[]),
+            group(&[points[1], points[4]], &[points[5]]),
+            group(&[points[2]], &[points[5]]),
+        ];
+        assert_eq!(ended, expected);
         assert_eq!(hanging.on(points[4]).len(), 2);
         assert!(hanging.on(points[3]).is_empty());
     }
@@ -265,6 +298,6 @@ mod tests {
             hanging.with([points[5], points[0]], |_, _| true, stays),
             set(&[0, 1, 2, 3, 4, 5, 6])
         );
-        assert_eq!(hanging.groups().len(), 2, "the origin and the rest");
+        assert_eq!(hanging.groups(|_| false).len(), 2, "the origin and the rest");
     }
 }
