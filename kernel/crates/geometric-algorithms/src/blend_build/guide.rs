@@ -1653,7 +1653,8 @@ mod tests {
         let points = path.map(in_space);
         let ends = CubicEnds::Open([start.map(in_space), None]);
         let spine = NurbsCurve::interpolating(&centripetal_nodes(&points), &points, ends).expect("distinct points");
-        let motion = SweepMotion::minimizing(Curve::Nurbs(Arc::new(spine)), (0.0, 1.0), 0.0, Twist::Rate(0.0));
+        let motion =
+            SweepMotion::minimizing(Curve::Nurbs(Arc::new(spine)), (0.0, 1.0), 0.0, Twist::Rate(0.0)).expect("no cusp");
         let end = motion.transform(1.0);
         let at_start = profile(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes"));
         let frame = Frame::new(

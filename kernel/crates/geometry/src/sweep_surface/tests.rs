@@ -1013,7 +1013,7 @@ fn axis_legs_spine() -> Curve {
 #[test]
 fn a_span_whose_bound_is_loose_over_the_whole_is_halved_until_each_piece_bounds_the_turn() {
     let spine = axis_legs_spine();
-    let motion = SweepMotion::minimizing(spine.clone(), (0.0, 1.0), 1.0, Twist::Rate(0.0));
+    let motion = SweepMotion::minimizing(spine.clone(), (0.0, 1.0), 1.0, Twist::Rate(0.0)).expect("no cusp");
     // Over the whole span the bound says nothing; over its halves the box of P′ stays off the origin.
     let (whole, lower, upper) = (
         motion.turn_bound(0.0, 1.0),
@@ -1025,7 +1025,7 @@ fn a_span_whose_bound_is_loose_over_the_whole_is_halved_until_each_piece_bounds_
         lower < whole && upper < whole && lower.is_finite() && upper.is_finite(),
         "{lower}, {upper}"
     );
-    let (_, binormal) = motion.axes(spine.derivative(1.0).normalized().expect("a tangent"));
+    let (_, binormal) = motion.axes(1.0, spine.derivative(1.0).normalized().expect("a tangent"));
     let s = SweepSurface::along(ring_about(&spine, binormal, 1.0, 2.0), motion);
     let (_, vs) = s.spans(Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)));
     // The tangent turns by half a turn: a few spans, where the equal parts of the bound over the span were 10⁴³.
@@ -1044,7 +1044,7 @@ fn carried_velocity(m: &SweepMotion, local: Vec3, v: f64) -> Vec3 {
     let f = m.moving(v, 1);
     let r = f.fixed(local);
     let g = (f.point[1] + f.omega[0].cross(r)) * (1.0 / f.point[1].length());
-    let (normal, binormal) = m.axes(f.tangent);
+    let (normal, binormal) = m.axes(v, f.tangent);
     Vec3::new(g.dot(normal), g.dot(binormal), g.dot(f.tangent))
 }
 
@@ -1071,7 +1071,7 @@ fn the_velocity_and_the_normal_speed_of_carried_points_lie_in_their_ranges() {
                 // The normal turns with the frame and the twist: in space c1·n_x + c2·n_y + T·n_z.
                 let f = m.moving(v, 0);
                 let n = f.fixed(normal);
-                let (normal_axis, binormal_axis) = m.axes(f.tangent);
+                let (normal_axis, binormal_axis) = m.axes(v, f.tangent);
                 let along = g.x * n.dot(normal_axis) + g.y * n.dot(binormal_axis) + g.z * n.dot(f.tangent);
                 assert!(
                     speed.lo() - 1e-12 <= along && along <= speed.hi() + 1e-12,
@@ -1094,7 +1094,7 @@ fn the_formulas_of_a_spine_across_its_direction_are_the_general_ones() {
         assert!(fixed.lies_across(), "{s}");
         let general = SweepMotion::with_binormal(
             fixed.spine().clone(),
-            fixed.direction(),
+            Reference::Whole(fixed.direction()),
             (Binormal::Turning, Range::ALL),
             at,
             fixed.twist(),
@@ -1175,7 +1175,13 @@ fn a_spine_in_its_plane_within_the_linear_resolution_has_the_axes_of_the_general
         tangent.dot(Vec3::Z).abs() > ANGULAR_RESOLUTION,
         "the tangent leans on the plane"
     );
-    let general = SweepMotion::with_binormal(spine, Vec3::Z, (Binormal::Turning, Range::ALL), at, Twist::Rate(0.0));
+    let general = SweepMotion::with_binormal(
+        spine,
+        Reference::Whole(Vec3::Z),
+        (Binormal::Turning, Range::ALL),
+        at,
+        Twist::Rate(0.0),
+    );
     let (a, b) = (fixed.start(), general.start());
     assert_eq!((a.x(), a.y(), a.z()), (b.x(), b.y(), b.z()));
     assert_eq!(a.z(), tangent);
@@ -1246,7 +1252,7 @@ fn along_a_helix_about_the_direction_the_frame_points_at_the_axis_and_turns_abou
     assert!(!m.lies_across());
     for t in [1.0, 2.3, 4.0, 7.5] {
         let f = m.moving(t, 1);
-        let (normal, binormal) = m.axes(f.tangent);
+        let (normal, binormal) = m.axes(t, f.tangent);
         let (sin, cos) = sin_cos(t);
         let inward = Vec3::new(-cos, -sin, 0.0);
         assert!(
@@ -1378,7 +1384,7 @@ fn only_the_frame_by_the_axis_of_a_helix_on_a_cylinder_without_twist_is_a_screw(
         "across the axis"
     );
     // Over a range of the helix whose tangents keep within a right angle of their middle.
-    let minimizing = SweepMotion::minimizing(helix, (at - 0.05, at + 0.05), at, Twist::Rate(0.0));
+    let minimizing = SweepMotion::minimizing(helix, (at - 0.05, at + 0.05), at, Twist::Rate(0.0)).expect("no cusp");
     assert_eq!(minimizing.screw(), None, "rotation-minimizing");
     let cone = Curve::Surface(Arc::new(SurfaceCurve::helix(
         &frame, radius, height, turns, false, 0.25,
@@ -1466,9 +1472,9 @@ fn minimizing_sweeps() -> Vec<(SweepSurface, f64)> {
         (Twist::Rate(0.6), space_spine(), 0.4),
         (Twist::Rate(0.3), two_span_space_spine(), 0.25),
     ] {
-        let motion = || SweepMotion::minimizing(spine.clone(), (0.0, 1.0), at, twist);
+        let motion = || SweepMotion::minimizing(spine.clone(), (0.0, 1.0), at, twist).expect("no cusp");
         let probe = motion();
-        let (_, binormal) = probe.axes(spine.derivative(at).normalized().expect("a tangent"));
+        let (_, binormal) = probe.axes(at, spine.derivative(at).normalized().expect("a tangent"));
         for profile in [ring_about(&spine, binormal, at, 0.4), oblique_about(&spine, at)] {
             out.push((SweepSurface::along(profile, motion()), at));
         }
@@ -1483,7 +1489,7 @@ fn along_a_spine_in_a_plane_the_minimizing_frame_is_the_frame_of_the_plane() {
     for (spine, normal) in [(circle_spine(), Vec3::Z), (nurbs_spine(), Vec3::Z)] {
         let plane = SweepMotion::new(spine.clone(), normal, 0.3, Twist::Rate(0.0));
         assert_eq!(
-            SweepMotion::minimizing(spine.clone(), (0.1, 0.7), 0.3, Twist::Rate(0.0)),
+            SweepMotion::minimizing(spine.clone(), (0.1, 0.7), 0.3, Twist::Rate(0.0)).expect("no cusp"),
             plane,
             "in a plane the minimizing motion is made as the frame of the plane"
         );
@@ -1491,7 +1497,7 @@ fn along_a_spine_in_a_plane_the_minimizing_frame_is_the_frame_of_the_plane() {
         let reference = spine.tangent_cone(0.1, 0.7).axis().any_perpendicular();
         let minimizing = SweepMotion::with_binormal(
             spine.clone(),
-            reference,
+            Reference::Whole(reference),
             (Binormal::Minimizing, Range::ALL),
             0.3,
             Twist::Rate(0.0),
@@ -1510,24 +1516,23 @@ fn along_a_spine_in_a_plane_the_minimizing_frame_is_the_frame_of_the_plane() {
 #[test]
 fn the_minimizing_frame_does_not_turn_about_the_tangent_and_matches_double_reflection() {
     for spine in [space_spine(), two_span_space_spine()] {
-        minimizing_frame_against_double_reflection(&spine);
+        minimizing_frame_against_double_reflection(&spine, (0.0, 1.0));
     }
 }
 
-/// The minimizing motion along `spine` over its domain [0, 1] against the frame carried by double reflection.
-fn minimizing_frame_against_double_reflection(spine: &Curve) {
-    let (t0, t1) = (0.0, 1.0);
-    let m = SweepMotion::minimizing(spine.clone(), (t0, t1), t0, Twist::Rate(0.0));
+/// The minimizing motion along `spine` over the range [t0, t1] against the frame carried by double reflection.
+fn minimizing_frame_against_double_reflection(spine: &Curve, (t0, t1): (f64, f64)) {
+    let m = SweepMotion::minimizing(spine.clone(), (t0, t1), t0, Twist::Rate(0.0)).expect("no cusp");
     assert!(!m.lies_across(), "a spine in space");
-    for v in [0.2, 0.5, 0.9] {
+    for v in [0.2, 0.5, 0.9].map(|part| t0 + (t1 - t0) * part) {
         let f = m.moving(v, 1);
         assert!(f.omega[0].dot(f.tangent).abs() < 1e-12, "no turn about T at {v}");
         let p1 = spine.derivative(v);
         let expected = p1.cross(spine.derivatives(v, 2).at(2)) * (1.0 / p1.dot(p1));
         assert!(f.omega[0].dist(expected) < 1e-12, "ω = T × T′ at {v}");
     }
-    // The frame carried by double reflection on 4000 steps, against the motion at the end.
-    let steps = 4000;
+    // The frame carried by double reflection on 4000 steps per unit, against the motion at the end.
+    let steps = (4000.0 * (t1 - t0)) as usize;
     let start = m.start();
     let mut normal = start.x();
     let (mut x, mut tangent) = (spine.eval(t0), start.z());
@@ -1564,12 +1569,12 @@ fn a_minimizing_sweep_lies_where_its_profile_is_given_and_its_derivatives_match_
 fn the_minimizing_frame_is_continuous_across_a_knot_of_its_spine() {
     // ψ is kept per span: on both sides of the knot at 0.5 the motion carries a point to the same place, and its turn
     // about the tangent matches the frame carried over the knot.
-    let m = SweepMotion::minimizing(two_span_space_spine(), (0.0, 1.0), 0.25, Twist::Rate(0.3));
+    let m = SweepMotion::minimizing(two_span_space_spine(), (0.0, 1.0), 0.25, Twist::Rate(0.3)).expect("no cusp");
     let p = Vec3::new(0.4, -0.3, 0.2);
     let step = 1e-9;
     let (before, after) = (m.transform(0.5 - step), m.transform(0.5 + step));
     assert!(before.apply_point(p).dist(after.apply_point(p)) < 1e-7);
-    let behind = SweepMotion::minimizing(two_span_space_spine(), (0.0, 1.0), 0.75, Twist::Rate(0.3));
+    let behind = SweepMotion::minimizing(two_span_space_spine(), (0.0, 1.0), 0.75, Twist::Rate(0.3)).expect("no cusp");
     let (before, after) = (behind.transform(0.5 - step), behind.transform(0.5 + step));
     assert!(
         before.apply_point(p).dist(after.apply_point(p)) < 1e-7,
@@ -1593,7 +1598,7 @@ fn closed_space_spine() -> Curve {
 fn a_minimizing_motion_ends_where_its_reference_would_lie_along_a_tangent() {
     let spine = closed_space_spine();
     let (t0, t1) = (0.0, 0.25);
-    let motion = SweepMotion::minimizing(spine.clone(), (t0, t1), t0, Twist::Rate(0.0));
+    let motion = SweepMotion::minimizing(spine.clone(), (t0, t1), t0, Twist::Rate(0.0)).expect("no cusp");
     let (lo, hi) = motion.reach().ends();
     // The reach holds the range, goes on beyond it, and keeps the angle of the reference to the tangents.
     assert!(lo < t0 && hi > t1 && hi - lo < 1.0, "[{lo}, {hi}]");
@@ -1627,7 +1632,7 @@ fn a_minimizing_motion_ends_where_its_reference_would_lie_along_a_tangent() {
         assert!(step < 100.0 * (t[1] - t[0]), "{t:?}");
     }
     // The surface ends there with the reason, and has no period along a part of its spine.
-    let binormal = motion.axes(spine.derivative(t0).normalized().expect("a tangent")).1;
+    let binormal = motion.axes(t0, spine.derivative(t0).normalized().expect("a tangent")).1;
     let surface = SweepSurface::along(ring_about(&spine, binormal, t0, 0.4), motion);
     let domain = surface.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 1.0)));
     assert_eq!((domain.range.min.y, domain.range.max.y), (lo, hi));
@@ -1653,6 +1658,225 @@ fn the_bounds_of_a_minimizing_sweep_hold() {
         check_enclosures_shrink(&s, near, 3);
         check_surface_transform(&s, &motion(), 0.4, at - 0.2);
         check_surface_transform(&s, &reflection(), 2.0, at + 0.3);
+    }
+}
+
+/// A spline through ten places on a rising spiral of radius 10, which winds a turn and three quarters: its tangents
+/// have no direction across all of them.
+fn winding_spine() -> Curve {
+    let nodes: Vec<f64> = (0..10).map(f64::from).collect();
+    let points: Vec<Vec3> = nodes
+        .iter()
+        .map(|&t| Vec3::new(10.0 * cos(1.2 * t), 10.0 * sin(1.2 * t), t + 0.4 * sin(2.0 * t)))
+        .collect();
+    let ends = crate::CubicEnds::Open([None, None]);
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::interpolating(&nodes, &points, ends).expect("regular"),
+    ))
+}
+
+/// Sweeps with a minimizing frame whose reference changes along the spine: along the winding spine with and without
+/// twist, from its start and from its middle, and around the closed one.
+fn long_sweeps() -> Vec<(SweepSurface, f64)> {
+    [
+        (winding_spine(), (0.0, 9.0), 0.0, Twist::Rate(0.0)),
+        (winding_spine(), (0.0, 9.0), 4.3, Twist::Rate(0.05)),
+        (
+            closed_space_spine(),
+            (0.0, 1.0),
+            0.0,
+            Twist::Turns { turns: 0, runs: 1 },
+        ),
+        (
+            closed_space_spine(),
+            (0.3, 1.3),
+            0.3,
+            Twist::Turns { turns: 1, runs: 2 },
+        ),
+    ]
+    .into_iter()
+    .map(|(spine, range, at, twist)| {
+        let motion = SweepMotion::minimizing(spine.clone(), range, at, twist).expect("no cusp");
+        assert!(
+            matches!(motion.reference, Reference::Sections(_)),
+            "the tangents turn too far"
+        );
+        let binormal = motion.start().y();
+        (SweepSurface::along(ring_about(&spine, binormal, at, 0.8), motion), at)
+    })
+    .collect()
+}
+
+#[test]
+fn a_reference_that_changes_carries_the_minimizing_frame() {
+    minimizing_frame_against_double_reflection(&winding_spine(), (0.0, 9.0));
+    minimizing_frame_against_double_reflection(&closed_space_spine(), (0.0, 1.0));
+}
+
+#[test]
+fn a_spine_that_is_a_cusp_but_for_the_resolution_has_no_minimizing_frame() {
+    // The curve in the plane has a cusp in its middle, which its height opens to a turn.
+    let motion = |height: f64| {
+        let points = vec![
+            Vec3::ZERO,
+            Vec3::new(100.0, 100.0, height),
+            Vec3::new(0.0, 100.0, -height),
+            Vec3::new(100.0, 0.0, 0.0),
+        ];
+        let spine = Curve::Nurbs(Arc::new(NurbsCurve::bezier(points).expect("regular")));
+        SweepMotion::minimizing(spine, (0.0, 1.0), 0.0, Twist::Rate(0.0))
+    };
+    assert!(motion(1.0).is_some());
+    assert!(motion(0.01).is_some());
+    assert!(
+        motion(1e-5).is_none(),
+        "half a turn within a ten-millionth of the range"
+    );
+}
+
+#[test]
+fn the_frame_by_the_reference_is_the_same_on_both_sides_of_a_change() {
+    for (s, _) in long_sweeps() {
+        let m = s.motion();
+        let sections = m.reference.sections_over(Range::new(-1.5, 6.0));
+        assert!(sections.len() > 3, "{} sections", sections.len());
+        for pair in sections.windows(2) {
+            assert_eq!(pair[0].range.hi(), pair[1].range.lo(), "the sections follow each other");
+            let v = pair[1].range.lo();
+            let tangent = m.spine().derivative(v).normalized().expect("a tangent");
+            let [before, after] = [pair[0], pair[1]].map(|section| normal_by(section.direction, tangent));
+            let turn = after.angle_about(before, tangent);
+            let expected = if pair[1].round > pair[0].round {
+                m.reference.round().expect("a closed spine").turn
+            } else {
+                0.0
+            };
+            assert!((turn - expected).abs() < 1e-12, "at {v}: {turn} against {expected}");
+        }
+        // Every tangent of a section keeps the angle to its direction.
+        for section in &sections {
+            let part = section
+                .range
+                .meet_exact(Range::new(-1.5, 6.0))
+                .expect("a section that meets the range");
+            for v in part_bounds(part.lo(), part.hi(), 20) {
+                let lean = m
+                    .spine()
+                    .derivative(v)
+                    .normalized()
+                    .expect("a tangent")
+                    .dot(section.direction);
+                assert!(lean.abs() < sin(SECTION_CONE) + 1e-9, "{lean} at {v}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sweep_whose_reference_changes_is_smooth_there() {
+    for (s, at) in long_sweeps() {
+        for u in [0.0, 1.0, 2.5, 4.0] {
+            assert!(s.eval(u, at).dist(s.profile().eval(u)) < 1e-12, "{s}");
+        }
+        let (lo, hi) = (at - 0.1, at + 0.95);
+        let changes = s.motion().reference.changes(Range::new(lo, hi));
+        for v in changes.iter().copied().chain([at + 0.35, at + 0.8]) {
+            let (before, after) = (s.eval(1.3, v - 1e-9), s.eval(1.3, v + 1e-9));
+            assert!(before.dist(after) < 1e-6, "{s} at {v}");
+            // At a knot of the spine its third derivative jumps, and the differences across it say nothing.
+            if s.spine().span_at(v).0.to_bits() != s.spine().span_at(v - 1e-3).0.to_bits() {
+                continue;
+            }
+            check_surface_derivatives(&s, 1.3, v);
+            check_fourth_derivatives(&s, 1.3, v);
+        }
+    }
+}
+
+#[test]
+fn the_bounds_of_a_sweep_hold_across_the_changes_of_its_reference() {
+    for (s, at) in long_sweeps() {
+        // The closed spine turns its tangent once around per unit, the winding one by about a radian.
+        let scale = if s.spine().period().is_some() { 1.0 / TAU } else { 1.0 };
+        let range = Range::new(at - 0.2 * scale, at + 5.0 * scale);
+        for v in s.motion().reference.changes(range) {
+            for reach in [0.3, 0.05, 0.004].map(|reach| reach * scale) {
+                let region = Box2::new(Vec2::new(0.2, v - 0.7 * reach), Vec2::new(1.1, v + reach));
+                check_surface_bounds(&s, region);
+            }
+            let region = Box2::new(Vec2::new(0.2, v - 0.01 * scale), Vec2::new(0.6, v + 0.02 * scale));
+            // Across a knot of the spine its third derivative jumps, and the higher ones have no bound.
+            if s.spine().spans(region.min.y, region.max.y).len() == 2 {
+                check_higher_derivative_bounds(&s, region);
+            }
+        }
+        check_surface_transform(&s, &motion(), 0.4, at + 4.0 * scale);
+        check_surface_transform(&s, &reflection(), 2.0, at + 1.9 * scale);
+        // A range over many changes has a box that holds the surface over it.
+        let long = Box2::new(Vec2::new(0.0, at), Vec2::new(TAU, at + 6.0 * scale));
+        let hull = s.bounding_box(long);
+        for (u, v) in
+            part_bounds(0.0, TAU, 12).flat_map(|u| part_bounds(long.min.y, long.max.y, 40).map(move |v| (u, v)))
+        {
+            assert!(hull.contains(s.eval(u, v)), "{s} at ({u}, {v})");
+        }
+    }
+}
+
+#[test]
+fn a_minimizing_sweep_around_a_closed_spine_closes() {
+    for (s, at) in long_sweeps() {
+        let (Twist::Turns { runs, .. }, Some(period)) = (s.twist(), s.spine().period()) else {
+            assert_eq!(s.periods().1, None, "{s}");
+            continue;
+        };
+        let round = f64::from(runs) * period;
+        assert_eq!(s.periods().1, Some(round));
+        assert!(s.motion().reach().is_all() && !s.motion().untwisted());
+        for (u, dv) in [(0.0, 0.0), (1.0, 0.4), (2.5, 0.999_999), (4.0, -0.3)] {
+            for k in [-2.0, 1.0, 3.0] {
+                let (a, b) = (s.eval(u, at + dv), s.eval(u, at + dv + k * round));
+                assert!(a.dist(b) < 1e-9, "{s}: {a:?} against {b:?}");
+            }
+        }
+        // By the image under a reflection the profile turns the other way.
+        let image = s.motion().similar(&reflection()).expect("a spline has an image");
+        assert!((image.rate() + s.motion().rate()).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn motions_along_parts_of_one_spine_move_alike() {
+    let along = |range: (f64, f64), at: f64, rate: f64| {
+        SweepMotion::minimizing(winding_spine(), range, at, Twist::Rate(rate)).expect("no cusp")
+    };
+    let (whole, part) = (along((0.0, 9.0), 0.0, 0.1), along((4.0, 5.0), 4.5, 0.1));
+    assert!(whole.moves_as(&part) && whole != part);
+    assert!(!whole.moves_as(&along((0.0, 9.0), 0.0, 0.2)), "another twist");
+    let p = Vec3::new(3.0, -2.0, 1.0);
+    let carried = |m: &SweepMotion| m.transform(4.9).apply_point(m.transform(4.1).inverse().apply_point(p));
+    assert!(carried(&whole).dist(carried(&part)) < 1e-9);
+    let by_direction = SweepMotion::new(space_spine(), Vec3::Z, 0.0, Twist::Rate(0.0));
+    assert!(
+        !by_direction
+            .moves_as(&SweepMotion::minimizing(space_spine(), (0.0, 1.0), 0.0, Twist::Rate(0.0)).expect("no cusp"))
+    );
+}
+
+#[test]
+fn a_minimizing_motion_over_a_long_part_of_a_closed_spine_ends_beyond_it() {
+    // Three quarters of the closed spine: no whole period, so the motion has ends, and a reach beyond them.
+    let motion = SweepMotion::minimizing(closed_space_spine(), (0.1, 0.85), 0.1, Twist::Rate(0.0)).expect("no cusp");
+    let (lo, hi) = motion.reach().ends();
+    assert!(
+        lo < 0.1 && hi > 0.85 && lo.is_finite() && hi.is_finite(),
+        "[{lo}, {hi}]"
+    );
+    let whole = SweepMotion::minimizing(closed_space_spine(), (0.1, 1.1), 0.1, Twist::Rate(0.0)).expect("no cusp");
+    let p = Vec3::new(10.0, 1.0, 0.0);
+    for v in part_bounds(lo, hi, 50) {
+        let (a, b) = (motion.transform(v).apply_point(p), whole.transform(v).apply_point(p));
+        assert!(a.dist(b) < 1e-9, "at {v}: {a:?} against {b:?}");
     }
 }
 

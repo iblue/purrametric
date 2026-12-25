@@ -207,7 +207,8 @@ impl ChainCarriage {
             }
             for (lo, hi) in ascending {
                 let (from, to) = if p.reversed { (hi, lo) } else { (lo, hi) };
-                let motion = SweepMotion::minimizing(p.curve.clone(), (lo, hi), from, Twist::Rate(rate));
+                let motion = SweepMotion::minimizing(p.curve.clone(), (lo, hi), from, Twist::Rate(rate))
+                    .expect("one direction serves the tangents of a part");
                 let next = entry.then(&motion.transform(to));
                 // The motion starts at `from`, so its signed arc length at `to` is the length of the part.
                 let run = motion.spine_length(to).abs();

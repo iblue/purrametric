@@ -141,9 +141,9 @@ impl<'a> Fitted<'a> {
         let carried = motion.carried(cell, a, b)?;
         let marked = motion.carried(&Box3::from_point(self.mark), a, b)?;
         let axes = motion.axes_over(a, b).columns;
-        let twist = motion.twist_range(a, b);
+        let twist = carried.turning.twist;
         let tangent = axes[2];
-        let [wn, wb, wt] = carried.rates;
+        let [wn, wb, wt] = carried.turning.rates;
         let omega = in_space(&axes, wn, wb, wt);
         // The offset of a carried point from the point of the spine, and its derivative: y′ = ω × y.
         let offset = |c: &CarriedBox| {
@@ -176,7 +176,7 @@ impl<'a> Fitted<'a> {
         let per = scale.reciprocal();
         let turn = UpperBound::matrix_norm_over(std::array::from_fn(|i| similarity[i].times(per).ranges(1)));
         let growth = scale.derivative(1).over(scale.value()).largest_magnitude();
-        let rate = UpperBound::length_over(carried.rates).value() + turn.value() + growth;
+        let rate = UpperBound::length_over(carried.turning.rates).value() + turn.value() + growth;
         let finite = rate.is_finite() && velocity.iter().all(|c| c.lo().is_finite() && c.hi().is_finite());
         finite.then(|| Row {
             axes,
@@ -251,6 +251,10 @@ impl CellMotion for Fitted<'_> {
             .plus(e[1].times(row.velocity[1]))
             .plus(e[2].times(row.velocity[2]));
         Some((speed, row.rate))
+    }
+
+    fn halvings_to_spans(&self, along: Range) -> usize {
+        self.motion.halvings_to_spans(along)
     }
 
     fn velocity_across(&self, cell: &Box3, tangent: [Range; 3], a: f64, b: f64) -> Option<([Range; 3], [Range; 3])> {

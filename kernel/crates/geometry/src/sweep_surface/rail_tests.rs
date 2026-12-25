@@ -348,7 +348,7 @@ fn the_enclosure_holds_the_speed_along_a_curve_in_space_with_a_twist_as_well() {
     let helix = Curve::Surface(std::sync::Arc::new(SurfaceCurve::helix(
         &frame, 2.0, 6.0, 2.5, false, 0.0,
     )));
-    let motion = SweepMotion::minimizing(helix, (0.0, 0.05), 0.0, Twist::Rate(0.3));
+    let motion = SweepMotion::minimizing(helix, (0.0, 0.05), 0.0, Twist::Rate(0.3)).expect("no cusp");
     let path_length = motion.spine_length(0.05);
     let mark = Vec3::new(2.3, 0.4, 0.2);
     let rail = legs_through(&[mark, Vec3::new(2.0, 0.9, 0.9), Vec3::new(1.5, 1.4, 1.7)]);

@@ -761,7 +761,7 @@ fn tilt_between(motion: &SweepMotion, local: &Transform, a: f64, b: f64) -> f64 
         let spine = motion.spine();
         let p = local.apply_point(spine.eval(v));
         let tangent = spine.derivative(v).normalized().expect("a helix has a tangent");
-        let (normal, binormal) = motion.axes(tangent);
+        let (normal, binormal) = motion.axes(v, tangent);
         let radial = Vec3::new(p.x, p.y, 0.0)
             .normalized()
             .expect("a helix lies off its axis");
@@ -863,14 +863,14 @@ fn path_of_vertex(world: &World, p: &Profile, v: VertexId, place: &Transform, mo
 
 /// The motion of a sweep along the curve of `s` from its parameter `at`, twisted by `twist`, with the frame by
 /// `direction` ([`SweepMotion::new`]) or, without one, the frame that does not turn about the tangent
-/// ([`SweepMotion::minimizing`], over the range of `s`).
+/// ([`SweepMotion::minimizing`], over the range of `s`); none where that frame has none, along a spline that turns round
+/// in a cusp but for the linear resolution.
 ///
 /// # Preconditions
-/// Those of the constructor taken; a segment without a direction lies in a plane or has a reference
-/// ([`SweepMotion::has_reference`]).
-fn carrying(s: &ChainPiece, direction: Option<Vec3>, at: f64, twist: Twist) -> SweepMotion {
+/// Those of the constructor taken.
+fn carrying(s: &ChainPiece, direction: Option<Vec3>, at: f64, twist: Twist) -> Option<SweepMotion> {
     match direction {
-        Some(d) => SweepMotion::new(s.curve.clone(), d, at, twist),
+        Some(d) => Some(SweepMotion::new(s.curve.clone(), d, at, twist)),
         None => SweepMotion::minimizing(s.curve.clone(), (s.t0, s.t1), at, twist),
     }
 }
@@ -913,7 +913,8 @@ impl Motion {
     /// NURBS curve, rational or not, whose tangent cone is wider than a right angle: its tangent may turn by more than
     /// half a turn, and the side faces of one segment could then run through each other, which nothing checks.
     /// [`SweepError::TangentAlongDirection`] for a segment other than a line without twist whose tangent runs along the
-    /// direction somewhere ([`CurveEval::tangent_along`]), where its frame is not defined.
+    /// direction somewhere ([`CurveEval::tangent_along`]), where its frame is not defined. [`SweepError::Folds`] for one
+    /// that turns round in a cusp but for the linear resolution.
     fn of(k: usize, s: &ChainPiece, direction: Option<Vec3>, twist: Twist) -> Result<Motion, SweepError> {
         let index = u32::try_from(k).expect("a path has fewer than 2³² segments");
         let unsupported = Err(SweepError::UnsupportedPath(index));
@@ -941,7 +942,8 @@ impl Motion {
             return Err(SweepError::TangentAlongDirection(index));
         }
         let (at, to) = (s.start_parameter(), s.end_parameter());
-        let motion = carrying(s, direction, at, twist);
+        // A cusp has its centre of curvature on the path, where every profile folds.
+        let motion = carrying(s, direction, at, twist).ok_or(SweepError::Folds(index))?;
         if let Curve::Circle(circle) = &s.curve
             && untwisted(twist)
             && motion.lies_across()
@@ -2281,7 +2283,9 @@ fn twist_of(world: &World, p: &Profile, path: &SweepPath) -> Result<(SweepPath, 
         .ok_or(SweepError::TwistDoesNotClose)?;
     let twist = Twist::Turns { turns, runs };
     let (at, to) = (segment.start_parameter(), segment.end_parameter());
-    let around = carrying(segment, path.directions[0], at, twist).transform(to);
+    let around = carrying(segment, path.directions[0], at, twist)
+        .ok_or(SweepError::Folds(0))?
+        .transform(to);
     let orbits = profile_orbits(world, p, (&around, to - at), runs, tol).ok_or(SweepError::TwistDoesNotClose)?;
     path.twist = (TAU * f64::from(turns) - holonomy * f64::from(runs)) / (f64::from(runs) * length);
     Ok((path, twist, orbits))

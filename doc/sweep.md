@@ -121,6 +121,31 @@ Who carries the deviation: the sweep builds every Face, Edge and Vertex on the o
 
 A closed path brings the profile back turned about the tangent at its start by the twist over its length and by the turn its frames gather around it: none for a path in a plane, whose frames turn about its normal alone; in space the pieces in different planes, the corners about different axes and the frame that does not turn about the tangent turn it about the path as they go round. The path closes where both together make whole turns (within the tolerance at the lever of the profile), and the rate is set so that they do exactly. The feature makes up for the turn of the frames by the least twist that does, spread evenly over the path, so that the twist given counts on top of it and a path without one closes; a path with a corner takes no twist, and keeps the turn of its frames. Where the path does not close, it fails as a twist that does not close (`TwistDoesNotClose`), and the feature unites the halves of the path cut open at the profile.
 
+### 7. The frame along a spline whose tangents turn far
+
+**One side Face per segment and Edge of the profile, however far the segment turns.** The alternative, a side Face per piece of the segment whose tangents turn less than a right angle, is not taken: the number of pieces changes when the user drags the spline, so Faces and Edges would appear and vanish, and with them the references of a Fillet or a sketch on them; and every tube would have seams that mean nothing.
+
+The frame that carries the profile is given by a direction d: N = (d × T)/|d × T|, B = T × N. Where the segment has a direction (the normal of its plane, the one the user chose), the frame is defined along the whole segment, and nothing depends on how far the tangents turn. The frame that does not turn about the tangent takes d as a reference alone: it is the frame by d, turned about T by ψ(v) = −∫ (d · T)(T′ · N)/|d × T| ds, and the motion does not depend on d. But the frame by d is defined only where no tangent runs along d, so one d serves tangents within a cone narrower than a right angle, not more. The rule:
+
+1. **The reference changes along the spine.** The range of the segment is divided into sections with a direction each (`Reference::Sections`). The division is one of the calculation, not of the topology: no Face, Edge or name knows of it.
+2. **The frame by the reference does not jump where it changes.** At the start of a section the new direction is the one across the axis of the tangents of that section that gives the same N as the old one: d = ± N × a. So the frame, ψ and all enclosures go on from one section to the next as if there were one reference, and the angular velocity, from which every derivative comes, holds no d at all (ω = T × T′).
+3. **Around a closed spine it jumps once.** After one round the frame by the reference comes back turned against the one it started with by an angle δ, which no choice of directions avoids: the frame that does not turn about the tangent comes back turned itself, by β = ψ over a round, modulo whole turns. ψ jumps by δ there, at the place where the profile lies, so that the motion is continuous and repeats itself with every round.
+4. **A closed segment closes by its structure.** `Twist::Turns` with k turns over n rounds means the angle 2π · k/n against the frame at the start after every round, so the motion makes up for β: the rate is 2π · k/(n · L) − β/L.
+
+| Segment | Reference | Beyond its ends |
+|---|---|---|
+| line, arc, ellipse, spline in a plane | the normal of the plane, along the whole spine | the whole spine |
+| with a direction chosen, or a helix about its axis | that direction, along the whole spine | the whole spine |
+| spline in space, tangents within 85° of an axis | one direction across that axis | as far as the direction keeps 5° to the tangents, at most 8 times the range |
+| spline in space, tangents that turn further | halved until the tangents of each section lie within 45° of an axis, one direction each | the same, from the direction of the first and the last section |
+| closed spline in space, over a whole round | the same from the place of the profile on, the sections repeat with every round | without end |
+| part of a closed spline | as an open spline | as an open spline |
+| spline in space that turns round within 2⁻²⁰ of its range: a cusp but for the linear resolution | none, as the frame behind it could stand either way; refused as `Folds`, since the centre of curvature lies on the path there | |
+
+The 45° of a section: the frame by d then turns about T at most as fast as T turns, so the bounds of that turn, which every enclosure of the side Face takes, stay of the order of the curvature. At 85° they are eleven times as large. A segment that one direction serves keeps it, with the 85° it always had, so that its sweep is the same to the last digit.
+
+What reads the reference, and what the change costs there: the evaluation of a place (the direction at v, a binary search among the sections), the integral of ψ (one more piece per change), the box of the frame over a range, its rates and the range of ψ (the hull over the sections that meet the range, as the frame goes on between them; one section in all but few ranges of a search). The derivatives, their enclosures, the fits for STEP, offsets and Fillets take ω and the frame and see no change. Two motions along one spline are the same motion whatever ranges they were made for (`SweepMotion::moves_as`).
+
 ## Cases
 
 | Case | Result | Error |
