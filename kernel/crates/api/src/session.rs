@@ -1240,7 +1240,7 @@ impl SessionState {
         // The solved sketch has its derivations up to date with the model.
         let solved = part.state_after(at).and_then(|s| s.sketch(f.name()));
         let (sketch, faces) = match solved {
-            Some(entry) => (entry.sketch.clone(), entry.faces_shared()),
+            Some(entry) => (f.with_its_expressions(&entry.sketch), entry.faces_shared()),
             None => f
                 .edited_sketch_placed(&base)
                 .map_err(|_| Refusal::WrongState("SketchPlaced"))?,

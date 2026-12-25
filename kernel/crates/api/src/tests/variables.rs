@@ -596,13 +596,39 @@ fn a_change_of_the_table_is_one_step_of_the_history_and_waits_for_the_open_sketc
         quality: None,
     }));
     assert_eq!(renamed.features[1].drivers, typed(FeatureParameter::Extent, "height"));
+    // Neither do the dimensions of a sketch lose it, though no value changed: the sketch opens with the new name, and
+    // closes with it.
+    let sketch_feature = renamed.features[0].name;
+    let named = |expressions: Vec<(NameId, Option<String>)>| -> Vec<String> {
+        expressions
+            .into_iter()
+            .filter_map(|(_, expression)| expression)
+            .collect()
+    };
+    let before = named(dimension_expressions(&mut ui, sketch_feature));
+    part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::SetVariables {
+            variables: vec![row("width", "20"), row("height", "4"), row("d", "25")],
+            renames: vec![["w".to_string(), "width".to_string()]],
+        },
+        quality: None,
+    }));
+    let after: Vec<String> = before.iter().map(|e| e.replace('w', "width")).collect();
+    assert_ne!(before, after);
+    for _ in 0..2 {
+        assert_eq!(named(dimension_expressions(&mut ui, sketch_feature)), after);
+    }
     // While a sketch is open the table waits.
     sketch(ui.send(RequestBody::OpenSketch {
         feature: renamed.features[0].name,
         quality: None,
     }));
     assert!(matches!(
-        ui.refused(set_variables(vec![row("w", "20"), row("height", "5"), row("d", "25")])),
+        ui.refused(set_variables(vec![
+            row("width", "20"),
+            row("height", "5"),
+            row("d", "25")
+        ])),
         RequestError::WrongState { .. }
     ));
 }

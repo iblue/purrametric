@@ -10,7 +10,7 @@ use std::sync::Arc;
 use pm_expression::{Expression, ExpressionError, Number, NumberKind, VariableError, VariableValues};
 use pm_naming::Name;
 use pm_numerics::compare_exact;
-use pm_sketch::{SketchError, ValueRange};
+use pm_sketch::{Sketch, SketchError, ValueRange};
 
 use crate::feature::Feature;
 use crate::parameter::FeatureParameter;
@@ -313,6 +313,28 @@ impl Feature {
             feature.set_edited_sketch(Arc::new(sketch));
         }
         Some(feature)
+    }
+
+    /// `solved`, the edited sketch of the feature ([`Feature::edited_sketch`]) as the state after it holds it, with the
+    /// expressions its dimensions have in the feature now. They differ after a variable was renamed: that changes the
+    /// feature and no value, and leaves the state as it was ([`crate::Part::set_variables`]).
+    ///
+    /// # Preconditions
+    /// `solved` is the edited sketch of this feature, solved.
+    ///
+    /// # Cost
+    /// O(log n) and the copy of the constraint per dimension with an expression.
+    pub fn with_its_expressions(&self, solved: &Sketch) -> Sketch {
+        let expressions: Vec<(Name, Option<Expression>)> = self
+            .edited_sketch()
+            .into_iter()
+            .flat_map(Sketch::constraints)
+            .filter(|(_, c)| c.expression.is_some())
+            .map(|(_, c)| (c.name.clone(), c.expression.clone()))
+            .collect();
+        solved
+            .with_expressions(&expressions)
+            .expect("the solved sketch has the dimensions of the stored one")
     }
 }
 
