@@ -7,7 +7,7 @@
 //! that meet at a vertex of the model meet at a point of the sketch, in whichever order they were taken. What several
 //! derivations yield goes when the last of them goes, and an entity bounds regions if one of them yields it as more
 //! than construction geometry. An offset is geometry of its own, which no other derivation yields, and shares nothing,
-//! nor does a held derivation, whose objects stay while those of the others move.
+//! nor does a held derivation, whose objects stay while those of the others move ([`crate::linked`]).
 //!
 //! **An object goes on** as long as what it was taken from exists, whatever that is called now: [`tracked`] finds for
 //! every object the one the derivation yields for it now. It keeps its ID, and with it the constraints on it and the
@@ -136,10 +136,29 @@ impl Sketch {
             derived.len(),
             "one yield per derivation of the sketch that is not held"
         );
-        let mut work = self.clone();
         let yields: Vec<(DerivationId, &Derived)> = ids.into_iter().zip(derived).collect();
         let relate = |had: &Name, now: &Name| had.relate(now, locator).relation;
-        let (_, update) = work.bring_up_to_date(&yields, &relate)?;
+        self.brought_up_to_date(solved, &yields, &relate)
+    }
+
+    /// This sketch with the derivations of `yields` brought up to date with what they yield now and solved, the sides
+    /// those of `solved` ([`Sketch::with_derived_after`]); every other derivation keeps what it yields.
+    ///
+    /// # Parameters
+    /// - `solved`: the sketch as it was solved last.
+    /// - `yields`: the derivations to bring up to date, in their order, each with what it yields now.
+    /// - `relate`: how the object of today with the second name relates to the one the sketch knows by the first.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::with_derived`].
+    pub(crate) fn brought_up_to_date(
+        &self,
+        solved: &Sketch,
+        yields: &[(DerivationId, &Derived)],
+        relate: &impl Fn(&Name, &Name) -> Relation,
+    ) -> Result<Sketch, SketchError> {
+        let mut work = self.clone();
+        let (_, update) = work.bring_up_to_date(yields, relate)?;
         let mut changed = update.changed;
         work.lay_out_steps(solved);
         if work.settle_patterns()? {
@@ -801,7 +820,7 @@ fn unrelated(_: &Name, _: &Name) -> Relation {
 
 impl Sketch {
     /// Whether an entity all of `derivations` yield is construction geometry: if each of them yields such.
-    fn is_construction_of(&self, derivations: &[DerivationId]) -> bool {
+    pub(crate) fn is_construction_of(&self, derivations: &[DerivationId]) -> bool {
         derivations.iter().all(|&d| self.derivation(d).construction)
     }
 
@@ -1492,6 +1511,16 @@ impl Sketch {
     fn free_name_of(&self, id: DerivationId, key: &DerivedKey) -> Name {
         let stem = Name::created(self.derivation(id).name.clone(), key.role, key.sources.clone());
         free_name(&stem, self.name(), key.rank, |name| self.object(name).is_err())
+    }
+
+    /// The name after the derivation `id` of another object at the place of the one of a derivation named `name`: in the
+    /// role, from the sources and with the rank that one has, or the next rank that is free.
+    ///
+    /// # Preconditions
+    /// A derivation gave the name.
+    pub(crate) fn name_after(&self, id: DerivationId, name: &Name) -> Name {
+        let had = TakenName::of(name).expect("an object of a derivation has the name a derivation gave it");
+        self.free_name_of(id, &DerivedKey::of_rank(had.role, had.sources, had.rank))
     }
 
     /// What the points `derived` yields are found by, named after the derivation `id`.

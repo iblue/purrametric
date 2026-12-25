@@ -79,6 +79,7 @@ mod history;
 mod id;
 mod images;
 mod lengths;
+mod linked;
 mod loops;
 mod mirror;
 mod offset;
@@ -145,6 +146,8 @@ mod end_relation_tests;
 #[cfg(test)]
 mod fixed_curve_tests;
 #[cfg(test)]
+mod linked_tests;
+#[cfg(test)]
 mod metric_tests;
 #[cfg(test)]
 mod mirror_tests;
@@ -208,6 +211,7 @@ pub use fillet::FILLET_CREATES;
 pub use graph::{Arrangement, ArrangementEdge, EntityIntersection, OtherCurve};
 pub use history::SketchHistory;
 pub use id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, SketchPointId};
+pub use linked::Followed;
 pub use loops::{EntityPiece, SketchLoop, SketchSegment};
 pub use offset::AreaBeside;
 pub use path::SketchPath;

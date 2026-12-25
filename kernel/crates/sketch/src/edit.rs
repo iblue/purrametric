@@ -25,7 +25,7 @@ use crate::curve::beyond_resolution;
 use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
-use crate::id::{ConstraintId, EntityId, SketchPointId};
+use crate::id::{ConstraintId, DerivationId, EntityId, SketchPointId};
 use crate::pattern::PatternSpec;
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
@@ -352,6 +352,15 @@ pub enum SketchEdit {
     /// Delete a derivation with its entities and the constraints on them; a point of it the user still uses becomes
     /// a point of the user.
     RemoveDerivation {
+        /// The derivation.
+        derivation: SketchRef,
+    },
+    /// Hold a derivation: it keeps what it yields, fixed where it is, and no longer follows its sources (see
+    /// [`crate::linked`]). Fills a gap: the user breaks the link of what the sketch took from outside. The constraints
+    /// on it stay; an object it shares with derivations that go on following stays theirs, and it gets one of its own
+    /// there. One that is held already is refused with [`SketchError::Held`], the boundary of a Surface Sketch with
+    /// [`SketchError::Origin`].
+    HoldDerivation {
         /// The derivation.
         derivation: SketchRef,
     },
@@ -1226,21 +1235,36 @@ impl Sketch {
                 self.remove_derivation(id);
                 Ok(Vec::new())
             }
+            SketchEdit::HoldDerivation { derivation } => {
+                let id = self.followed_derivation(derivation, created)?;
+                self.hold_derivation(id);
+                Ok(Vec::new())
+            }
             SketchEdit::SetDerivationKind {
                 derivation,
                 kind,
                 derived,
             } => {
-                let id = self.derivation_id(&self.reference(derivation, created)?)?;
-                if self.boundary() == Some(id) {
-                    return Err(SketchError::Origin);
-                }
-                if self.derivation(id).held {
-                    return Err(SketchError::Held(self.derivation(id).name.clone()));
-                }
+                let id = self.followed_derivation(derivation, created)?;
                 self.set_derivation_kind(id, *kind, derived)?;
                 Ok(Vec::new())
             }
+        }
+    }
+
+    /// The derivation a reference names that follows its sources.
+    ///
+    /// # Errors
+    /// Those of the reference; [`SketchError::Origin`] for the boundary of a Surface Sketch, [`SketchError::Held`] for a
+    /// held derivation.
+    fn followed_derivation(&self, derivation: &SketchRef, created: &[Vec<Name>]) -> Result<DerivationId, SketchError> {
+        let id = self.derivation_id(&self.reference(derivation, created)?)?;
+        if self.boundary() == Some(id) {
+            return Err(SketchError::Origin);
+        }
+        match self.derivation(id) {
+            held if held.held => Err(SketchError::Held(held.name.clone())),
+            _ => Ok(id),
         }
     }
 
