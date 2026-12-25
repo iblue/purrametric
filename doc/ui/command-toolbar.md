@@ -117,6 +117,7 @@ The widths are those of the check above.
 ## Keys and names for assistive technology
 
 - Space and Enter belong to a focused control, which they press: the keys of the 3D view and of the shortcuts do not take them, so that the name of a panel opens its menu in every mode.
+- A tool of the sketcher takes Enter and Escape itself (`takesKeys` of its command), so the focus leaves the menu or the button it is chosen in, and the keys reach the view at once. After every other command run from a menu the focus returns to the name of the panel.
 - The panel is a group named by the panel; its name button is named "{panel}, all commands", so that it never has the name of a command (the panel Sketch beside the command Sketch).
 - Every promoted button and every item keeps the accessible name of its command, wherever the command is shown.
 - The menu is `role="menu"` named by its panel; its columns are groups.

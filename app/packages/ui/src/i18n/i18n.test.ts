@@ -64,6 +64,16 @@ describe('the dictionaries', () => {
     }
   });
 
+  it('say what the user can do in the one line the status bar has', () => {
+    // A window 1400 px wide leaves the hint about 1040 px of the line, and a character takes up to 6.2 px of it.
+    const longest = 168;
+    for (const locale of LOCALES) {
+      const hints = ENGLISH.filter(isMessageKey).filter((key) => key.startsWith('hint.'));
+      const cut = hints.filter((key) => DICTIONARIES[locale][key].length > longest);
+      expect([locale, cut]).toEqual([locale, []]);
+    }
+  });
+
   it('have no empty text', () => {
     for (const locale of LOCALES) {
       for (const text of Object.values(DICTIONARIES[locale])) {
@@ -240,6 +250,17 @@ describe('the codes of a Surface Sketch', () => {
   });
 });
 
+describe('the refusal of a change of a sketch that what holds already forbids', () => {
+  it('names every constraint the change contradicts, in both languages', () => {
+    const error = { code: 'Sketch.Against', objects: [3, 4], numbers: [], position: null };
+    for (const locale of LOCALES) {
+      const text = messageText(errorMessage(locale, error, nameOf));
+      expect(text).toContain('#3');
+      expect(text).toContain('#4');
+    }
+  });
+});
+
 describe('the codes of the mirror of a sketch', () => {
   it('have a text in both languages, and an edge outside the sketch is told to be converted first', () => {
     for (const locale of LOCALES) {
@@ -306,9 +327,9 @@ describe('the codes of a Move Face', () => {
       'Operation.Offset.SurfaceEnds',
       'Operation.Offset.Collapses',
       'Operation.Offset.VertexSplits',
+      'Operation.Offset.OverlapsAtRim',
       'Operation.Offset.EdgeLost',
       'Operation.Offset.Steps',
-      'Operation.Offset.SideLeans',
       'Operation.Offset.Crosses',
       'Operation.Offset.LoopsPass',
       'Operation.Offset.Unclosed',

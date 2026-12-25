@@ -1,15 +1,12 @@
-description = "Bug report 2026-11-25-213724: three faces of the rounded loft of height 106 from a circle to a rectangle, as a sheet, thickened by 2 (Thicken 1). At a corner of its boundary the vertex splits in the skin; the rim edge there is a line on the curved side of the loft, whose image runs on beyond its end. The ruled surface between the edge and its image by equal shares of their ranges would lie 0.0064 mm beside the lines along the normals of the loft, so the Thicken is refused. With that surface it was a solid of 16 Faces and 66,026.8 mm³. Failed with a panic, then with VertexSplits, then cleanly with SideFails."
-# To be built again: the solid exists, with side Faces along the normals. The refusal is no proof.
-
-[fails]
-feature = "Thicken 1"
-error = "Operation.Thicken.SideLeans"
+description = "Bug report 2026-11-25-213724: three faces of the rounded loft of height 106 from a circle to a rectangle, as a sheet, thickened by 2 (Thicken 1). At a corner of its boundary the offsets of two faces part; the rim edge there is a line on the curved side of the loft. The side over it stands on the normals of the loft and ends with its edge, and the mitre in the plane across the sharp edge closes the corner. Failed with a panic, then with VertexSplits, SideFails and SideLeans."
 
 [[bodies]]
 name = "Loft 1 · Body()"
 shells = 1
-faces = 3
-edges = 10
-vertices = 8
+faces = 16
+edges = 34
+vertices = 20
 genus = 0
-area = 32496.843334458732
+volume = 66026.84654622627
+area = 67745.50477581294
+centroid = [-0.6191152010091643, 0.6369332488283543, 53.083229728562955]

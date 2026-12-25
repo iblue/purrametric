@@ -1507,13 +1507,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Das Ende einer Linie oder eines Bogens oder eine beliebige Stelle einer Kurve anklicken, dann das Ende des Bogens.',
   'hint.tool.threePointArc': 'Anfang und Ende anklicken, dann einen Punkt, durch den der Bogen läuft.',
   'hint.tool.conic':
-    'Anfang und Ende anklicken, dann die Spitze, in der sich die Tangenten beider Enden treffen, dann einen Punkt, der ' +
-    'bestimmt, wie voll die Kurve ist: Rho reicht von 0 an der geraden Linie bis 1 an der Spitze.',
+    'Anfang und Ende anklicken, dann die Spitze, in der sich ihre Tangenten treffen, dann einen Punkt, der bestimmt, wie voll die Kurve ist (Rho von 0 bis 1).',
   'hint.tool.text': 'Klicken, wo der Text beginnt, dann tippen. Der Punkt über dem Anfang dreht und skaliert den Text.',
   'hint.tool.spline':
     'Die Punkte anklicken, durch die die Kurve läuft; Doppelklick, Enter oder Esc beendet sie, ein Klick auf den ersten Punkt schließt sie.',
   'hint.tool.controlPointSpline':
-    'Die Kontrollpunkte anklicken; Doppelklick, Enter oder Esc beendet den Spline, ein Klick auf den ersten Punkt schließt ihn. Der Grad wird unten eingestellt; solange es wenige Punkte sind, ist er um eins kleiner als ihre Zahl.',
+    'Kontrollpunkte anklicken; Doppelklick, Enter oder Esc beendet den Spline, ein Klick auf den ersten schließt ihn. Der Grad (unten) bleibt unter der Zahl der Punkte.',
   'hint.tool.point': 'Klicken, um einen Punkt zu setzen.',
   'hint.tool.dimension':
     'Kreis, Bogen oder Kegelschnitt, zwei Punkte, Punkt und Linie oder zwei Linien anklicken; für die Länge einer Linie diese anklicken und dann daneben klicken.',
@@ -1528,7 +1527,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.extend':
     'Eine Linie oder einen Bogen nahe dem Ende anklicken, das verlängert werden soll, dann die Kurve, bis zu der es reichen soll.',
   'hint.tool.bridge':
-    'Anklicken, wo die Brücke eine Kurve verlässt, an ihrem Ende oder unterwegs, dann, wo sie auf eine andere Kurve trifft. Stetigkeit und Spannung jedes Endes unten einstellen; die Spannung bleibt als Bemaßung der Brücke.',
+    'Anklicken, wo die Brücke eine Kurve verlässt (am Ende oder unterwegs) und wo sie die andere trifft. Stetigkeit und Spannung unten; die Spannung bleibt als Bemaßung.',
   'hint.tool.mirror':
     'Elemente wählen, Enter drücken, dann eine Linie der Skizze oder des Modells anklicken. Spiegelbilder und Originale folgen einander.',
   'hint.tool.linearPattern':
@@ -2437,11 +2436,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Thicken.Collapses': '{o0} behielte keine Länge: Die Dicke ist zu groß für die Flächen daneben.',
   'error.Operation.Thicken.VertexSplits':
     'Die versetzten Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
+  'error.Operation.Thicken.OverlapsAtRim':
+    'Bei {o0} trifft eine Kante auf den Rand der Fläche. Die versetzten Flächen neben ihr überlappen sich dort auf eine Weise, die sich noch nicht bauen lässt.',
   'error.Operation.Thicken.EdgeLost': 'Die versetzten Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
   'error.Operation.Thicken.Steps':
     'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden weit versetzt: Ihre Offsets treffen sich nicht mehr.',
-  'error.Operation.Thicken.SideLeans':
-    'Die Seitenfläche entlang {o0} ist gekrümmt und müsste schräg enden, weil daneben eine scharfe Kante der Fläche endet. Das kann der Kernel noch nicht genau bauen.',
   'error.Operation.Thicken.LayersCross':
     'Die beiden Schichten von {o0} schneiden sich. Verringere die Dicke oder wechsle die Seite.',
   'error.Operation.Thicken.Crosses':
@@ -2552,11 +2551,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.Collapses': '{o0} behielte keine Länge: Die Flächen daneben werden zu weit verschoben.',
   'error.Operation.Offset.VertexSplits':
     'Die verschobenen Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
+  'error.Operation.Offset.OverlapsAtRim':
+    'Bei {o0} trifft eine Kante auf den Rand der Fläche. Die verschobenen Flächen neben ihr überlappen sich dort auf eine Weise, die sich noch nicht bauen lässt.',
   'error.Operation.Offset.EdgeLost': 'Die verschobenen Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
   'error.Operation.Offset.Steps':
     'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden verschoben: Verschoben treffen sie sich nicht mehr.',
-  'error.Operation.Offset.SideLeans':
-    'Die Stufenfläche entlang {o0} ist gekrümmt und müsste schräg enden, weil daneben eine scharfe Kante endet. Das kann der Kernel noch nicht genau bauen.',
   'error.Operation.Offset.Crosses':
     'Die verschobenen Flächen bei {o0} und {o1} schneiden sich: Das Ergebnis würde sich selbst durchdringen.',
   'error.Operation.Offset.LoopsPass':
@@ -2609,6 +2608,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Achse einer Bohrung lässt sich noch nicht mit {o0} schneiden.',
   'error.Sketch.Overconstrained.one': 'Die Skizze ist überbestimmt: {o0} widerspricht dem, was schon gilt.',
   'error.Sketch.Overconstrained.other': 'Die Skizze ist überbestimmt: {objects} widersprechen sich.',
+  'error.Sketch.Against': 'Die Skizze wäre überbestimmt: Die Änderung widerspricht {objects}.',
   'error.Sketch.ArcDiameterTooSmall':
     'Die festen Endpunkte von {o0} liegen weiter auseinander als der Durchmesser. Den Radius vergrößern oder einen Endpunkt lösen.',
   'error.Sketch.NotConverged': 'Die Skizze ließ sich nicht lösen.',

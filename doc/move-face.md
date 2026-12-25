@@ -78,16 +78,15 @@ Status: drafted and signed off on 2026-12-11 by delegation of the user (the requ
 | Cone | the apex ↦ its image, the axis direction a ↦ R a; the half angle stays | the turn about the axis, the scaling about the apex | the Cone turned by Q and shifted so that its apex lies at the image of the apex |
 | Sphere | the centre m ↦ A(m), the radius r ↦ k r | every turn about the centre | the Sphere of radius k r shifted to A(m), its frame not turned |
 | Torus | the centre m ↦ A(m), the axis direction a ↦ R a, both radii times k | the turn about the axis | the Torus of the radii k R and k r, turned by Q and shifted to A(m) |
-| every other kind (NURBS, extrusion, sweep, loft, offset) | – | nothing known | `similar(A)` where it keeps the parameters (a rigid motion, or a scaling of a Surface no parameter of which is a length); otherwise none |
+| Extrusion | the section curve c ↦ A(c), the direction a ↦ R a | the shift along the direction, the scaling along it | the extrusion of A(c) along R a, shifted back along R a by as much as A moves p₀ along it; the length along the direction stays a parameter, so under a scaling a place (u, v) slides along R a. None under a scaling where the parameter of the section is a length |
+| every other kind (NURBS, sweep, loft, offset) | – | nothing known | `similar(A)` where it keeps the parameters (a rigid motion, or a scaling of a Surface no parameter of which is a length); otherwise none |
 | a blend (a round, a chamfer, a corner of blends) | – | – | none of its own: taken out and built again (rule 2 of the rounds) |
-
-Known limit: an extrusion Surface slides along its direction and is not in the table of the kinds that do; a shift along that direction moves its points along it. At sharp Edges the result is the same solid; a neighbour tangent to it gets a step.
 
 **What a Face does under the image.**
 
 | Situation | Result |
 |---|---|
-| the image is the Surface itself and d = 0: G moves no point of the box of the Face by more than the linear resolution, and no radius changes by more (a shift in a Plane or along a Cylinder, a turn about the normal of a Plane, about the axis of a Cylinder, a Cone or a Torus, about the centre of a Sphere, a scaling about a point of a Plane) | the Face does not move: `FaceImage::identity()` |
+| the image is the Surface itself and d = 0: G moves no point of the box of the Face by more than the linear resolution, and no radius changes by more (a shift in a Plane or along a Cylinder or the direction of an extrusion, a turn about the normal of a Plane, about the axis of a Cylinder, a Cone or a Torus, about the centre of a Sphere, a scaling about a point of a Plane) | the Face does not move: `FaceImage::identity()` |
 | every chosen Face of a solid so | the solid stays as it is; no failure, and no solid is replaced |
 | the image is another Surface, or d > 0 | the Face on the image at the distance d: `FaceImage::onto(image, identity)` at d along the normal of the image, out of the material, into it with `flip` |
 | the Surface has no image (the last row but one of the table above) | `Operation.Image.Surface` with the Face, as a Transform of a body fails for it |

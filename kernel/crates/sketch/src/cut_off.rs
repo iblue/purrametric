@@ -167,18 +167,26 @@ impl Sketch {
     }
 
     /// [`Sketch::hold_on`] for a point that was cut off the entity of `piece`; none if the piece does not say any more
-    /// where its carrier runs there. The four points of a conic give all of it, but where they lie much closer to each
-    /// other than to the point, what they are rounded by puts it elsewhere.
+    /// where its carrier runs there ([`Sketch::tells_carrier_at`]).
     fn hold_on_carrier(&mut self, point: SketchPointId, piece: EntityId) -> Option<Name> {
-        if let EntityGeometry::Conic(conic) = &self.entity(piece).geometry {
-            let conic = conic.map(|&p| self.point(p).position);
-            let away = conic.distance_from_whole(self.point(point).position);
-            match classify(away, CONSTRAINT_RESOLUTION) {
-                Comparison::Greater => return None,
-                Comparison::Less | Comparison::Within => {}
-            }
+        self.tells_carrier_at(piece, point)
+            .then(|| self.hold_on(point, piece))
+            .flatten()
+    }
+
+    /// Whether `piece`, a piece of an entity on whose curve `point` lies, still says that its carrier runs there. The
+    /// four points of a conic give all of it, but where they lie much closer to each other than to the point, what they
+    /// are rounded by puts it elsewhere. Every other piece shares its carrier or lies on a straight line.
+    pub(crate) fn tells_carrier_at(&self, piece: EntityId, point: SketchPointId) -> bool {
+        let EntityGeometry::Conic(conic) = &self.entity(piece).geometry else {
+            return true;
+        };
+        let conic = conic.map(|&p| self.point(p).position);
+        let away = conic.distance_from_whole(self.point(point).position);
+        match classify(away, CONSTRAINT_RESOLUTION) {
+            Comparison::Greater => false,
+            Comparison::Less | Comparison::Within => true,
         }
-        self.hold_on(point, piece)
     }
 
     /// The relations on the point `turns` lists on every turn it has a copy on, ascending by ID, each with its
@@ -199,7 +207,7 @@ impl Sketch {
         self.refuse_lost_copies()?;
         let mut settled = self.clone();
         settled.settle_patterns()?;
-        let system = System::new(&settled, &settled);
+        let system = System::new(&settled);
         let mut holds: Vec<Hold> = relations
             .into_iter()
             .map(|relation| Hold {

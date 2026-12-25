@@ -574,6 +574,47 @@ test('the solid on a conic and its fullness come back out of a file', async ({ p
   expect((await snapshot(page)).notices).toEqual(['stored', 'opened']);
 });
 
+test('a tool that does not take a conic says so at the click, and leaves the sketch as it is', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await addLine(page, [-90, -60], START);
+  const placed = await drawConic(page, toPage, [START, END, APEX, HALF_WAY]);
+  await page.keyboard.press('Escape');
+  const drawn = await openSketchView(page);
+  // The corner with the line, a place on the conic away from its points and legs, and one in its second half, whose end
+  // is extended to the line.
+  const clicks: readonly (readonly [tool: string, at: readonly Position[]])[] = [
+    ['tool.fillet', [START]],
+    ['tool.chamfer', [START]],
+    ['tool.insertSplinePoint', [placeOn(placed, 0.25)]],
+    ['tool.extend', [placeOn(placed, 0.75), [-75, -45]]],
+  ];
+  // A message that is told already is not told again, so each is dismissed before the next tool.
+  const told = page.getByRole('alert').filter({ hasText: 'Conic 1 of Sketch 1 is of the wrong kind for this.' });
+  for (const [tool, at] of clicks) {
+    // oxlint-disable-next-line no-await-in-loop
+    await choose(page, tool);
+    for (const place of at) {
+      // oxlint-disable-next-line no-await-in-loop
+      await clickAt(page, toPage, place);
+    }
+    // oxlint-disable-next-line no-await-in-loop
+    await expect(told).toBeVisible();
+    // oxlint-disable-next-line no-await-in-loop
+    await page.screenshot({ path: testInfo.outputPath(`${tool}.png`) });
+    // oxlint-disable-next-line no-await-in-loop
+    await told.click();
+    // oxlint-disable-next-line no-await-in-loop
+    await expect(told).toHaveCount(0);
+  }
+  const after = await openSketchView(page);
+  expect(after.entities.map(({ name }) => name)).toEqual(drawn.entities.map(({ name }) => name));
+  expect(await conic(page)).toEqual(placed);
+});
+
 test('the tool and the dimension speak German', async ({ page, kernel }, testInfo) => {
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);

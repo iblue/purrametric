@@ -24,7 +24,11 @@
 //! of the flattening, named by their Faces: a reflection, and two independent ways that go around, are `NoFlattening`
 //! (a sheet without two sides, two bands).
 //!
-//! **Frame.** The tangent plane at the origin: its point on the Faces, x along S_u there, z the normal of its Face on
+//! **Origin.** A place like every other: on the first Face of its reference that holds it, else beyond the first whose
+//! Surface goes on to it (a hole cut where the origin is, a Face that became shorter), from which the flat is laid out
+//! all the same. It is lost where no Surface of the reference has data for it, and at the apex of a cone.
+//!
+//! **Frame.** The tangent plane at the origin: its point on the Surface, x along S_u there, z the normal of its Face on
 //! the side the Face faces, so that y = z × x, as the flat lays them out.
 //!
 //! **Boundary.** The images on the main turn of the lanes that join nothing, each the entity of its curve in the flat,
@@ -60,11 +64,11 @@ use pm_geometric_algorithms::{
 use pm_geometry::{Curve, CurveEval, Frame, PCurve, PCurveEval, Plane, PlaneMetric, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, compare_exact, compare_with_tolerance, same_parameter,
+    Box3, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, compare_exact, compare_with_tolerance, same_parameter,
 };
 use pm_oriented_geometry::SmoothNeighbours;
 use pm_oriented_geometry::prelude::*;
-use pm_sketch::{CurveOnFaces, Derived, FacesLaidFlat, PointPlace, SurfacePlace};
+use pm_sketch::{CurveOnFaces, Derived, DerivedKey, FacesLaidFlat, PointPlace, Sketch, SourceInUse, SurfacePlace};
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, Facing, GenusError, LaneId, LaneRef, World};
 
 use crate::derive::boundary_derived;
@@ -179,8 +183,9 @@ impl SurfacePlacement {
     /// [`FeatureError::Parameter`] with [`ParameterError::NotTangent`], [`ParameterError::NoSmoothCover`],
     /// [`ParameterError::NoFlattening`], [`ParameterError::DevelopmentsDoNotFit`], [`ParameterError::FlatteningOverlaps`],
     /// [`ParameterError::FlatteningFolds`] or [`ParameterError::FlatteningFails`] (module doc); [`FeatureError::Reference`] with
-    /// [`ReferenceError::Lost`] for the reference of the origin if none of its Faces holds the origin, its parameters
-    /// carried to the Surface of each ([`pm_geometry::Surface::parameters_of`]).
+    /// [`ReferenceError::Lost`] for the reference of the origin if none of its Surfaces has data for the origin, its
+    /// parameters carried to it ([`pm_geometry::Surface::parameters_of`]), or if that lies at the apex of a cone or
+    /// beyond it.
     ///
     /// # Preconditions
     /// `origin.face` indexes `faces`; every reference resolved to at least one Face.
@@ -216,12 +221,18 @@ impl SurfacePlacement {
             }
         }
         let refs: Vec<FaceRef<'_>> = placed.iter().map(|(f, _)| world.face(*f)).collect();
-        let (origin_patch, origin_uv) = placed
+        let places: Vec<(usize, Vec2)> = placed
             .iter()
             .enumerate()
             .filter(|(_, (_, p))| p.reference as usize == reference)
             .map(|(f, (face, _))| (f, world.face(*face).surface().parameters_of(&origin.parameters)))
-            .find(|&(f, uv)| holds_place(world.face(placed[f].0), uv))
+            .filter(|&(f, uv)| refs[f].surface().evaluated_at(uv))
+            .collect();
+        let is_held = |&&(f, uv): &&(usize, Vec2)| !matches!(refs[f].classify(uv), Containment::Outside);
+        let &(origin_patch, origin_uv) = places
+            .iter()
+            .find(is_held)
+            .or(places.first())
             .ok_or(FeatureError::Reference(reference, ReferenceError::Lost))?;
         let lever = lever(&refs);
         let (patches, joins) = patches_and_joins(&refs, lever);
@@ -298,9 +309,10 @@ impl SurfacePlacement {
             FlatteningError::NotComputed(f) => parameter(ParameterError::FlatteningFails {
                 face: placed[f].1.name.clone(),
             }),
+            FlatteningError::OriginBeyondApex => FeatureError::Reference(reference, ReferenceError::Lost),
         })?;
         let frame = origin_frame(refs[origin_patch], origin_uv);
-        let boundary = boundary_derived(state, &refs, &flattening)?;
+        let boundary = boundary_derived(state, &refs, &flattening, &[], &[])?;
         Ok(SurfacePlacement {
             flattening,
             faces: placed.into_iter().map(|(_, p)| p).collect(),
@@ -388,18 +400,62 @@ impl SurfacePlacement {
         self.frame
     }
 
-    /// What the boundary derivation of the sketch yields now (module doc).
+    /// What the boundary derivation of a new sketch yields (module doc): every Edge on the main turn at its middle.
+    /// [`SurfacePlacement::boundary_for`] for that of a sketch that has it already.
     pub fn boundary(&self) -> &Derived {
         &self.boundary
     }
 
-    /// The image of the point `p` of the flat on the Faces: the point of the Surface over its parameters, with its
-    /// place; none where `p` lies beyond the Faces or beyond the reach of the flat.
+    /// What the boundary derivation of the sketch `sketch` yields now: as [`SurfacePlacement::boundary`], every Edge
+    /// the sketch has on the turn nearest to where the sketch has it ([`Sketch::turned_sources`]), with the wholes of
+    /// the Edges the sketch uses that are in several pieces now ([`Derived::wholes`]).
+    ///
+    /// # Parameters
+    /// - `sketch`: the sketch as it was solved last.
+    /// - `state`: the state this placement was made in.
+    ///
+    /// # Errors
+    /// [`ParameterError::FlatteningFails`] naming the Face of an Edge whose image on another turn cannot be fitted.
+    ///
+    /// # Preconditions
+    /// The Faces of this placement live in `state` ([`SurfacePlacement::new`]).
     ///
     /// # Cost
-    /// That of [`Flattening::place_of`] and one evaluation of the Surface.
+    /// A clone of the boundary; where an Edge lies on another turn or one that is used is not there under its name, a
+    /// name lookup per Face and the boundary derived again.
+    pub(crate) fn boundary_for(&self, sketch: &Sketch, state: &State) -> Result<Derived, FeatureError> {
+        let turned = sketch.turned_sources(sketch.boundary(), &self.boundary, &self.flattening.turns(), state);
+        let in_use = sketch.boundary().map_or(Vec::new(), |id| sketch.sources_in_use(id));
+        // An Edge in one piece under its name, one the sketch knows in several, or a Vertex.
+        let is_there = |used: &SourceInUse| {
+            let is_of_it = |key: &DerivedKey| matches!(&key.sources[..], [source] if *source == used.name);
+            match self.boundary.entities.iter().filter(|e| is_of_it(&e.key)).count() {
+                0 => self.boundary.points.iter().any(|p| is_of_it(&p.key)),
+                1 => true,
+                _ => used.ranked,
+            }
+        };
+        if turned.is_empty() && in_use.iter().all(is_there) {
+            return Ok(self.boundary.clone());
+        }
+        let faces: Vec<FaceRef<'_>> = self
+            .faces
+            .iter()
+            .map(|placed| match state.locate(&placed.name) {
+                Some(Located::Face(id)) => state.world().face(id),
+                _ => panic!("the Faces of a placement live in the state it was made in"),
+            })
+            .collect();
+        boundary_derived(state, &faces, &self.flattening, &turned, &in_use)
+    }
+
+    /// The image of the point `p` of the flat on the Faces, their Edges included: the point of the Surface over its
+    /// parameters, with its place; none where `p` lies beyond the Faces or beyond the reach of the flat.
+    ///
+    /// # Cost
+    /// That of [`Flattening::place_with_edges`] and one evaluation of the Surface.
     pub fn point(&self, p: Vec2) -> Option<(Vec3, FlatPlace)> {
-        let place = self.flattening.place_of(p, None).filter(|place| place.on_patch)?;
+        let place = self.flattening.place_with_edges(p)?;
         let surface = &self.flattening.patches()[place.patch].surface;
         Some((surface.eval(place.uv.x, place.uv.y), place))
     }
@@ -651,7 +707,7 @@ impl SurfacePlacement {
     }
 
     /// The image in the flat of the curve `pcurve` in the parameter plane of patch `f` over `range`, on the main turn
-    /// at its parameter `at` ([`Flattening::image_of`]).
+    /// at its parameter `at`, a closed curve where it `closes` ([`Flattening::image_of`]).
     ///
     /// # Errors
     /// [`ParameterError::FlatteningFails`] naming the Face where the image cannot be fitted.
@@ -667,9 +723,10 @@ impl SurfacePlacement {
         pcurve: &PCurve,
         range: (f64, f64),
         at: f64,
+        closes: bool,
     ) -> Result<FlatImage, FeatureError> {
         self.flattening
-            .image_of(f, pcurve, range, at)
+            .image_of(f, pcurve, range, at, closes)
             .map_err(|_| self.flattening_fails(f))
     }
 
@@ -783,13 +840,6 @@ impl FacesLaidFlat for SurfacePlacement {
     }
 }
 
-/// Whether `face` holds the place `uv` of the parameter plane of its Surface, inside or on its boundary. Parameters
-/// carried from another Surface can lie beyond the domain of this one, where no Face holds them.
-fn holds_place(face: FaceRef<'_>, uv: Vec2) -> bool {
-    let is_defined = !face.surface().domain(Box2::new(uv, uv)).range.is_empty();
-    is_defined && !matches!(face.classify(uv), Containment::Outside)
-}
-
 /// The error of a parameter of the feature.
 fn parameter(error: ParameterError) -> FeatureError {
     FeatureError::Parameter(error)
@@ -881,6 +931,7 @@ fn flat_lane(lane: LaneRef<'_>, shift: Vec2) -> FlatLane {
         range: (edge.t0(), edge.t1()),
         backwards: lane.direction() == Direction::Against,
         join: None,
+        ring: edge.is_ring(),
     }
 }
 

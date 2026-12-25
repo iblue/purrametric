@@ -35,6 +35,12 @@
 //! start values come from both curves, so that the search does not depend on which curve comes first or how their
 //! sizes compare.
 //!
+//! A start value knows the other curve by its nearest place, on whichever branch that lies. Between start values where
+//! the nearest place may change the branch, as where a spline turns sharply beside itself or beside the other curve,
+//! the stretches of both curves that come near each other are scanned against each other alone ([`gaps`]), so that no
+//! crossing is lost behind a nearer branch. A crossing that only one of the two scans finds divides the gap of the
+//! other one in which it lies, so that a second one beside it there is found as well.
+//!
 //! A line or a circle and a curve known to lie in a common plane (curves of the parameter plane, see
 //! [`intersect_pcurve`], or the curves of a sketch, see [`intersect_curve_in_plane`]) take, in place of the start
 //! values of the line or the circle, the roots and the extrema of the signed distance of the curve from it between the
@@ -43,13 +49,6 @@
 //! intersection curve), while the signed distance needs only the curve; its extrema find where two crossings lie
 //! closer than two start values of the curve (a shallow cut, or a flat crossing beside a common end), which the
 //! distance without sign misses.
-//!
-//! Two other curves known to lie in a common plane keep the distance without sign, but each lies to the left or to the
-//! right of the other as this runs, and changes the side where it crosses it. Where the sides at two neighbouring start
-//! values do not fit to the crossings found between them, there is one more, which is sought by the side
-//! ([`crossing_beside`]): beside a sharp bend two crossings lie closer than two start values of both curves. What is
-//! still missed is an even number of crossings between two start values at which neither the slope of the distance nor
-//! the side tells anything, as in the tip of a narrow arc that folds back onto itself.
 
 use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
@@ -64,11 +63,14 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
-    compare_exact, compare_parameters, equal_exact, is_finite_range, is_tangent_within, larger_exact,
-    nearest_approaches, parameter_resolution_at, part_bound, same_parameter, smaller_exact, smallest_exact, sqrt,
-    total_order_key,
+    compare_exact, compare_parameters, compare_with_tolerance, equal_exact, is_finite_range, is_tangent_within,
+    larger_exact, nearest_approaches, parameter_resolution_at, part_bound, same_parameter, smaller_exact,
+    smallest_exact, sqrt, total_order_key,
 };
 
+mod gaps;
+
+use self::gaps::{Gap, Gaps, Passings, Seen, ascending};
 use crate::create;
 use crate::curve_distance::{
     PreparedCurve, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between, project, separation,
@@ -696,16 +698,18 @@ fn approaches(
     let windows = scan(
         spans_a,
         (&onto_b, &near_b, None),
-        (within, Scan::Covered, None),
+        (within, Scan::Covered),
         |t, s| candidates.push((t, s)),
         |_, _| {},
+        |_| {},
     )?;
     scan(
         spans_b,
         (&onto_a, &Reach::within(spans_a, &windows), None),
-        (within, Scan::Covered, None),
+        (within, Scan::Covered),
         |s, t| candidates.push((t, s)),
         |_, _| {},
+        |_| {},
     )?;
     let mut found: Vec<(f64, f64, f64)> = candidates
         .into_iter()
@@ -1264,11 +1268,14 @@ impl Pair<'_> {
     /// beyond the tolerance on either side, cut to the range of `a` (on a range of a whole period of a closed `a` the
     /// steps are not cut, and the result is taken into the range). Found by the golden section, [`TOUCH_SECTIONS`]
     /// times; the parameter of `b` at it by projection. The touch lies where the curves come closest, as the closed
-    /// forms place it, not where a start value happened to meet the curves.
+    /// forms place it, not where a start value happened to meet the curves; at an end of a range that lies on that
+    /// stretch, if they come as close there ([`Pair::end_as_close_as`]): the distance grows by the square of the way
+    /// beside the least one, so it tells the place only to the root of its accuracy, more than the tolerance where the
+    /// curves bend nearly alike, while an end is known.
     ///
     /// # Cost
-    /// [`TOUCH_SECTIONS`] + 2 projections onto `b` within a window, mostly by Newton from the foot before, and one onto the
-    /// whole range.
+    /// [`TOUCH_SECTIONS`] + 2 projections onto `b` within a window, mostly by Newton from the foot before, one onto the
+    /// whole range, and those of the ends.
     fn touch(&self, (t, s): (f64, f64), side: Vec3, beyond: [Option<f64>; 2]) -> (f64, f64) {
         let whole_turn = self
             .a
@@ -1294,6 +1301,7 @@ impl Pair<'_> {
         if compare_exact(lo, hi, "the ends of a stretch as cut, a single point where equal") != Ordering::Less {
             return (t, s);
         }
+        let stretch = (lo, hi);
         // Each probe projected onto b within a window around s that holds the feet of the stretch, from the foot of the
         // probe before, as the probe of the contact projects.
         let reach = PROBE_WINDOW * (hi - lo) * self.a.derivative(t).length() / self.b.derivative(s).length();
@@ -1329,18 +1337,20 @@ impl Pair<'_> {
             }
         }
         let middle = (lo + hi) / 2.0;
-        let middle = if whole_turn {
-            clamp_periodic(middle, self.t0, self.t1, self.a.period())
-        } else {
-            middle
+        // A stretch of a whole turn is not cut to the range.
+        let in_range = |x: f64| match whole_turn {
+            true => clamp_periodic(x, self.t0, self.t1, self.a.period()),
+            false => x,
         };
+        let middle = in_range(middle);
         let (sm, _) = project(self.b, self.a.eval(middle), self.s0, self.s1);
         // The touch must still be one: where the minimum leaves the tolerance (it cannot within a touch), the point found.
-        if self.a.eval(middle).coincides(self.b.eval(sm), self.tol) {
-            (middle, sm)
-        } else {
-            (t, s)
-        }
+        let closest = match self.a.eval(middle).coincides(self.b.eval(sm), self.tol) {
+            true => (middle, sm),
+            false => (t, s),
+        };
+        self.end_as_close_as(closest, stretch)
+            .map_or(closest, |(t, s)| (in_range(t), s))
     }
 
     /// The contact of two curves from their separations `before` and `after` on both sides of a common point, each at
@@ -1922,6 +1932,7 @@ impl Pair<'_> {
             (Curve::Circle(circle), Some(normal)) => Some((Signed::Circle(circle), normal)),
             _ => None,
         };
+        let (mut gaps_a, mut gaps_b) = (Gaps::default(), Gaps::default());
         let first = match in_plane {
             Some((signed, normal)) => signed_scan(
                 (signed, (self.t0, self.t1), near_a),
@@ -1933,11 +1944,13 @@ impl Pair<'_> {
             None => scan(
                 spans_a,
                 (onto_b, near_b, None),
-                (self.tol, way, self.plane),
+                (self.tol, way),
                 |t, s| candidates.push((t, s)),
                 |lo, hi| runs.push((lo, hi)),
+                |gap| gaps_a.push(gap),
             )?,
         };
+        let by_a = 0..candidates.len();
         let within_a;
         let (near, within) = match in_plane {
             Some(_) => (near_a, Some(&first[..])),
@@ -1950,9 +1963,10 @@ impl Pair<'_> {
         scan(
             spans_b,
             (onto_a, near, within),
-            (self.tol, way, self.plane),
+            (self.tol, way),
             |s, t| candidates.push((t, s)),
             |lo, hi| mapped.push((lo, hi)),
+            |gap| gaps_b.push(gap),
         )?;
         for (lo, hi) in mapped {
             self.carry_run(onto_a, (lo, hi), &mut runs);
@@ -1987,6 +2001,13 @@ impl Pair<'_> {
             .filter(|&(lo, hi)| (self.may_end_overlap(lo) && self.may_end_overlap(hi)) || self.lies_over_run(lo, hi))
             .filter_map(|(lo, hi)| self.overlap(lo, hi))
             .collect();
+        // The scan of the signed distance of a line or a circle has no gaps: it has no foot that could jump.
+        if in_plane.is_none() {
+            gaps_a.leave_out(&overlaps);
+            let by_b = by_a.end..candidates.len();
+            self.beside_meetings((onto_a, &gaps_a), (onto_b, &gaps_b), [by_a, by_b], &mut candidates)?;
+            self.unseen((&gaps_a, &gaps_b), &mut candidates)?;
+        }
         if self.uncovered_endpoints(&candidates, &overlaps) {
             overlaps.extend(self.endpoint_overlaps(onto_a, onto_b));
         }
@@ -2073,12 +2094,9 @@ impl Pair<'_> {
     /// # Cost
     /// O(candidates · overlaps), two evaluations per uncovered endpoint candidate, no allocation.
     fn uncovered_endpoints(&self, candidates: &[(f64, f64)], overlaps: &[CurveOverlap]) -> bool {
-        let (whole_a, whole_b) = self.whole_ranges();
         let mut first = None;
         for &(t, s) in candidates {
-            let end_a = !whole_a && (same_parameter(t, self.t0) || same_parameter(t, self.t1));
-            let end_b = !whole_b && (same_parameter(s, self.s0) || same_parameter(s, self.s1));
-            if !(end_a || end_b)
+            if !self.is_at_an_end((t, s))
                 || overlaps
                     .iter()
                     .any(|o| Range::new(o.t0, o.t1).holds(t) == Placement::Within)
@@ -2329,9 +2347,47 @@ impl Pair<'_> {
         level && !curved
     }
 
-    /// Joins points between which the curves stay within the tolerance into one tangential point in the middle of
-    /// the chain: the curves cut each other less deeply than the tolerance there, the case the closed forms report
-    /// as one touch where they come closest.
+    /// Whether the place (t, s) lies at an end of the range of one of the curves. A seam of a full turn is no end.
+    ///
+    /// # Cost
+    /// O(1).
+    fn is_at_an_end(&self, (t, s): (f64, f64)) -> bool {
+        let (whole_a, whole_b) = self.whole_ranges();
+        !whole_a && (same_parameter(t, self.t0) || same_parameter(t, self.t1))
+            || !whole_b && (same_parameter(s, self.s0) || same_parameter(s, self.s1))
+    }
+
+    /// Of the ends of the ranges that lie on the stretch [lo, hi] of `a` within the tolerance of the other curve, the
+    /// one where the curves come closest, if they come as close there as at the place (t, s) of the stretch as far as
+    /// distances are known ([`PROJECTION_TARGET`]).
+    ///
+    /// # Cost
+    /// A projection per end.
+    fn end_as_close_as(&self, (t, s): (f64, f64), (lo, hi): (f64, f64)) -> Option<(f64, f64)> {
+        let (whole_a, whole_b) = self.whole_ranges();
+        let stretch = Range::new(lo, hi);
+        let of_a = [self.t0, self.t1]
+            .into_iter()
+            .filter(|&end| !whole_a && stretch.holds(end) == Placement::Within)
+            .map(|end| (end, project(self.b, self.a.eval(end), self.s0, self.s1).0));
+        let of_b = [self.s0, self.s1]
+            .into_iter()
+            .filter(|_| !whole_b)
+            .map(|end| (project(self.a, self.b.eval(end), lo, hi).0, end));
+        let apart = |(t, s): (f64, f64)| self.a.eval(t).dist(self.b.eval(s));
+        let (end, distance) = of_a
+            .chain(of_b)
+            .map(|end| (end, apart(end)))
+            .min_by(|x, y| closer(x.1, y.1))?;
+        is_as_close(distance, apart((t, s))).then_some(end)
+    }
+
+    /// Joins points between which the curves stay within the tolerance into one tangential point: the curves cut each
+    /// other less deeply than the tolerance there, the case the closed forms report as one touch where they come
+    /// closest. It lies in the middle of the chain, but at an end of one of the curves where one is in the chain and
+    /// they come as close there as at its other points ([`is_as_close`]), of several such ends at the closest: curves
+    /// that leave a common end along each other lie within the tolerance beside it, far longer than that where they
+    /// bend alike, and a caller who knows the end would take a place beside it for another one.
     fn join_shallow(&self, mut points: Vec<CurvePoint>) -> Vec<CurvePoint> {
         points.sort_by(|x, y| {
             compare_exact(
@@ -2352,18 +2408,34 @@ impl Pair<'_> {
         };
         let mut joined: Vec<CurvePoint> = Vec::with_capacity(points.len());
         let mut chain_start: Option<f64> = None;
+        // The places of the chain with the distances of the curves there, the closest first.
+        let mut places: Vec<((f64, f64), f64)> = Vec::new();
         for p in points {
+            // From the place of the chain so far, which lies in it.
             let close = joined.last().is_some_and(|last: &CurvePoint| within(last.t, p.t));
             if !close {
                 chain_start = Some(p.t);
+                places.clear();
+            }
+            places.push(((p.t, p.s), p.position.dist(self.b.eval(p.s))));
+            places.sort_by(|x, y| closer(x.1, y.1));
+            if !close {
                 joined.push(p);
                 continue;
             }
-            let start = chain_start.expect("a chain starts with the first point");
-            let middle = (start + p.t) / 2.0;
-            let (s, _) = project(self.b, self.a.eval(middle), self.s0, self.s1);
+            let end = places
+                .iter()
+                .find(|&&(at, distance)| self.is_at_an_end(at) && is_as_close(distance, places[0].1));
+            let at = end.map_or_else(
+                || {
+                    let start = chain_start.expect("a chain starts with the first point");
+                    let middle = (start + p.t) / 2.0;
+                    (middle, project(self.b, self.a.eval(middle), self.s0, self.s1).0)
+                },
+                |&(at, _)| at,
+            );
             if let Some(last) = joined.last_mut() {
-                *last = self.point((middle, s), Contact::Tangential);
+                *last = self.point(at, Contact::Tangential);
             }
         }
         // On a closed curve over a whole period the last and the first point may be one touch across the seam; the
@@ -2413,7 +2485,8 @@ enum Scan {
 /// and the runs (lo, hi) of the general way: the separations at those ends of the range of `a` that lie in a group of
 /// spans near `b` are candidates; within every group the windows where `a` may come within the tolerance of `b`
 /// ([`windows`] with the distance D(t) of a(t) from `b`) are scanned at their ends and at the start values of the
-/// sampled scan in them ([`scan_values`]). Returns the windows, ascending. `way` is [`Scan::Covered`] but in the tests.
+/// sampled scan in them ([`scan_values`]), and what lies between those values is told to `gap`, ascending. Returns the
+/// windows, ascending. `way` is [`Scan::Covered`] but in the tests.
 ///
 /// Only the spans of `a` whose box, widened by the tolerance, meets `near`, where `b` lies near `a` ([`Reach`]), and
 /// that meet one of the intervals `within` where given, are scanned, each group of such spans in a row for itself
@@ -2434,8 +2507,6 @@ enum Scan {
 /// are therefore those of the sampled scan: the candidates and the runs are the same within the target of their root
 /// searches, and their treatment after the scan is unchanged.
 ///
-/// `plane` is the unit normal of a plane both curves lie in, if known ([`scan_values`] tells their sides by it).
-///
 /// # Errors
 /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
 ///
@@ -2446,9 +2517,10 @@ enum Scan {
 fn scan(
     a: &SpanBoxes,
     (b, near, within): (&PreparedCurve, &Reach, Option<&[(f64, f64)]>),
-    (tol, way, plane): (f64, Scan, Option<Vec3>),
+    (tol, way): (f64, Scan),
     mut candidate: impl FnMut(f64, f64),
     mut run: impl FnMut(f64, f64),
+    mut gap: impl FnMut(Gap),
 ) -> Result<Vec<(f64, f64)>, IntersectionError> {
     let (curve, (t0, t1)) = (a.curve(), a.range());
     let separation = |t: f64| separation(curve, b, t);
@@ -2476,8 +2548,8 @@ fn scan(
                 curve,
                 (&evaluate, &separation),
                 &window_values(w, &samples),
-                (tol, plane),
-                (&mut candidate, &mut run),
+                tol,
+                (&mut candidate, &mut run, &mut gap),
             )?;
         }
         scanned.extend(windows);
@@ -2817,6 +2889,15 @@ fn closer(x: f64, y: f64) -> Ordering {
     )
 }
 
+/// Whether two curves that lie `distance` apart at one place come as close there as at another one where they lie
+/// `least` apart, as far as distances are known: each comes from a projection to its target ([`PROJECTION_TARGET`]).
+fn is_as_close(distance: f64, least: f64) -> bool {
+    match compare_with_tolerance(distance, least, PROJECTION_TARGET) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
+}
+
 /// True if the candidate `i` of `candidates` (sorted by t, then s) is the same as an earlier one: both parameters
 /// within the parameter resolution of it ([`same_parameter`]). The earlier ones with the same t lie right before it,
 /// as the candidates are sorted by t, so the search stops at the first earlier t that is not the same.
@@ -2842,17 +2923,15 @@ fn repeats_earlier(candidates: &[(f64, f64)], i: usize) -> bool {
 /// value that is a nearest approach of the distance by its slope ([`nearest_approaches`] with
 /// [`Separation::slope_side`]: flat over the shorter of its gaps, between a falling and a rising slope), and every
 /// minimum of the distance between neighbouring values whose slopes lie beyond their tolerance (from falling to rising,
-/// refined by the safeguarded root search), is a candidate (t, s), and so is the place between neighbouring values
-/// without such slopes where the offset from the foot vanishes along that of the first, if the curves pass each other
-/// between them ([`Separation::is_opposite`], both beyond the tolerance and on a way no shorter than both distances: a
-/// value beside the largest distance between two crossings, where the distance falls to it over the first crossing, or
-/// runs flat at it, and the slopes tell nothing of the crossing). With the unit normal `plane` of a plane both curves
-/// lie in, whether they pass each other tells the side of the other curve instead ([`Separation::beside`]), whose
-/// signed distance vanishes at the place, and the crossing beside a minimum is a candidate as well where the sides tell
-/// that there is one more ([`crossing_beside`]). Every stretch of neighbouring values within the tolerance that holds
-/// at least two start values is a run (lo, hi), its ends refined to where the distance reaches the tolerance, or the
-/// first or the last value where the stretch begins or ends with it. A run reaches the end of a group only at the end
-/// of the range of `a`, where it ends there.
+/// refined by the safeguarded root search), is a candidate (t, s), and so is every place between neighbouring values,
+/// or between them and the minimum found there, where the curves pass each other from one side to the other
+/// ([`Passings::between`]: e.g. beside the largest distance between two crossings, where the distance falls to it over
+/// the first crossing, or runs flat at it, and the slopes tell nothing of the crossing); every stretch of neighbouring
+/// values within the tolerance that holds at least two start values is a run (lo, hi), its ends refined to where the
+/// distance reaches the tolerance, or the first or the last value where the stretch begins or ends with it. A run
+/// reaches the end of a group only at the end of the range of `a`, where it ends there. Every stretch between two
+/// neighbouring places at which the separation is known in the end, the values, the minima and the passings, is a gap,
+/// told ascending.
 ///
 /// Where the curves run on each other over a stretch, D′ vanishes there up to its rounding, and the root search of a
 /// minimum returns some change of sign of that rounding within the stretch, not its start. The ends of a stretch
@@ -2863,15 +2942,19 @@ fn repeats_earlier(candidates: &[(f64, f64)], i: usize) -> bool {
 /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
 ///
 /// # Cost
-/// A separation per value not known yet, a root search per minimum, per passing and per refined end of a run, with
-/// `plane` the cost of [`crossing_beside`] twice per minimum; four allocations (the separations, the sides, the
-/// parameters and the approaches).
+/// A separation per value not known yet, a root search per minimum, per passing and per refined end of a run; four
+/// allocations (the separations, the sides, the parameters and the approaches) and one more per pair of values between
+/// which a place is found.
 fn scan_values(
     a: &Curve,
     (evaluate, separation): (&impl Fn(f64) -> Separation, &impl Fn(f64) -> Separation),
     values: &[(f64, bool)],
-    (tol, plane): (f64, Option<Vec3>),
-    (candidate, run): (&mut impl FnMut(f64, f64), &mut impl FnMut(f64, f64)),
+    tol: f64,
+    (candidate, run, gap): (
+        &mut impl FnMut(f64, f64),
+        &mut impl FnMut(f64, f64),
+        &mut impl FnMut(Gap),
+    ),
 ) -> Result<(), IntersectionError> {
     let seps: Vec<Separation> = values.iter().map(|&(t, _)| evaluate(t)).collect();
     let n = values.len();
@@ -2880,7 +2963,6 @@ fn scan_values(
         let s = separation(x);
         (s.slope, s.curvature)
     };
-    let gap = |i: usize, j: usize| at(j) - at(i);
     // The distance against the target: within it the curves meet at the value, which is a candidate of its own.
     let sides: Vec<Comparison> = seps.iter().map(|s| classify(s.distance, PROJECTION_TARGET)).collect();
     let approaches = nearest_approaches(
@@ -2890,29 +2972,7 @@ fn scan_values(
     );
     // A distance, not negative, against the tolerance: within it the curves meet there.
     let meets = |i: usize| classify(seps[i].distance, tol) == Comparison::Within;
-    // Whether the curve lies on opposite sides of the other at two places: in a plane by the side of the other as it
-    // runs, in space by the offsets from it, which about a sharp bend are not opposite where the sides are.
-    let are_opposite = |x: &Separation, y: &Separation| match plane.map(|normal| x.beside(normal).zip(y.beside(normal)))
-    {
-        Some(Some((x, y))) => classify(x, PROJECTION_TARGET).is_opposite(classify(y, PROJECTION_TARGET)),
-        Some(None) | None => x.is_opposite(y),
-    };
-    // Whether the curves may pass each other between the values i and i + 1. Not from a value where they meet: its side
-    // is that of rounding, or the crossing beside it lies within the tolerance of it. And not over a way shorter than
-    // both distances, which a meeting on it would take: there the foot jumps, e.g. to the next turn of a helix.
-    let passes = |i: usize| {
-        let (x, y) = (&seps[i], &seps[i + 1]);
-        !meets(i)
-            && !meets(i + 1)
-            && are_opposite(x, y)
-            && a.derivative_bound(at(i), at(i + 1)).is_none_or(|speed| {
-                compare_exact(
-                    x.distance + y.distance,
-                    speed * gap(i, i + 1),
-                    "two distances against a bound of the way between them; a tie is searched",
-                ) != Ordering::Greater
-            })
-    };
+    let passings = Passings { a, separation, tol };
     for i in 0..n {
         match sides[i] {
             Comparison::Less | Comparison::Within => candidate(at(i), seps[i].s),
@@ -2923,7 +2983,7 @@ fn scan_values(
             }
         }
         if i + 1 < n {
-            let lever = gap(i, i + 1);
+            let lever = at(i + 1) - at(i);
             let falls_and_rises = match (seps[i].slope_side(lever), seps[i + 1].slope_side(lever)) {
                 (Comparison::Less, Comparison::Greater) => true,
                 // A slope within its tolerance: the extremum of the gap lies at that value, a candidate there.
@@ -2931,32 +2991,25 @@ fn scan_values(
                 (Comparison::Less, Comparison::Less)
                 | (Comparison::Greater, Comparison::Less | Comparison::Greater) => false,
             };
+            let (lo, hi): (Seen, Seen) = ((at(i), seps[i]), (at(i + 1), seps[i + 1]));
+            let mut found: Vec<Seen> = Vec::new();
             if falls_and_rises {
                 let t = Roots::find_in(slope, at(i), at(i + 1), 0.0)
                     .map_err(|_| IntersectionError::NotConverged(a.eval(at(i))))?;
-                let found = separation(t);
-                candidate(t, found.s);
-                if let Some(normal) = plane {
-                    for end in [i, i + 1] {
-                        if let Some(t) =
-                            crossing_beside(a, separation, (tol, normal), (t, &found), (at(end), &seps[end]))?
-                        {
-                            candidate(t, separation(t).s);
-                        }
-                    }
-                }
-            } else if passes(i) {
-                let towards = seps[i].offset * (1.0 / seps[i].distance);
-                let across = |x: f64| {
-                    let s = separation(x);
-                    match plane {
-                        Some(normal) => signed_distance(a, x, &s, normal),
-                        None => (s.offset.dot(towards), a.derivatives(x, 1).at(1).dot(towards)),
-                    }
-                };
-                let t = Roots::find_in(across, at(i), at(i + 1), PROJECTION_TARGET)
-                    .map_err(|_| IntersectionError::NotConverged(a.eval(at(i))))?;
-                candidate(t, separation(t).s);
+                let least = (t, separation(t));
+                found.push(least);
+                passings.between(lo, least, &mut found)?;
+                passings.between(least, hi, &mut found)?;
+            } else {
+                passings.between(lo, hi, &mut found)?;
+            }
+            for &(t, there) in &found {
+                candidate(t, there.s);
+            }
+            let mut last = lo;
+            for next in ascending(found).into_iter().chain([hi]) {
+                gap(Gap::between(&last, &next));
+                last = next;
             }
         }
     }
@@ -2989,85 +3042,6 @@ fn scan_values(
         i = j + 1;
     }
     Ok(())
-}
-
-/// The signed distance of the curve `a` at x from another in a plane with the unit normal `normal`
-/// ([`Separation::beside`]), from its separation `s` there, and the derivative of it: the foot moves along the other
-/// curve, so only the way of `a` across it counts. Where the other curve has no direction, the distance, which does not
-/// change.
-///
-/// # Cost
-/// A derivative of `a`.
-fn signed_distance(a: &Curve, x: f64, s: &Separation, normal: Vec3) -> (f64, f64) {
-    match s.left(normal) {
-        Some(left) => (s.offset.dot(left), a.derivatives(x, 1).at(1).dot(left)),
-        None => (s.distance, 0.0),
-    }
-}
-
-/// The place between `t`, an extremum of the distance of the curve `a` from another in a plane with the unit normal
-/// `normal`, and a value `end` of the scan beside it, where `a` crosses the other curve once more: `a` leaves t on one
-/// side of the other curve ([`signed_distance`]) and lies on the other side at the value. Of two crossings closer than
-/// two values the slopes of the distance bracket one alone, or the largest distance between the two; the sides then do
-/// not fit to one crossing.
-///
-/// On which side `a` leaves t tells its way across the other curve where they meet there, else the side it lies on.
-/// None where the sides fit, where one is not told (the curves touch at t, or meet at the value) and where no place on
-/// the side `a` leaves to is found on the way farther than `tol` from the extremum: a crossing nearer to it is the same
-/// point. Two crossings more on the way fit to the sides as none do.
-///
-/// # Parameters
-/// - `separation`: that of `a` from the other curve.
-/// - `tol`: how close two points are one.
-/// - `t`, `end`: the two places, each with its separation.
-///
-/// # Errors
-/// [`IntersectionError::NotConverged`] if the root search fails (only for values that are not numbers).
-///
-/// # Cost
-/// O(1) where the sides fit, with two derivatives of `a`; else a separation per halving of the way, at most log₂ of its
-/// length over `tol`, and a root search.
-fn crossing_beside(
-    a: &Curve,
-    separation: &impl Fn(f64) -> Separation,
-    (tol, normal): (f64, Vec3),
-    (t, found): (f64, &Separation),
-    (end, there): (f64, &Separation),
-) -> Result<Option<f64>, IntersectionError> {
-    let side = |distance: f64| classify(distance, PROJECTION_TARGET);
-    let signed = |x: f64| signed_distance(a, x, &separation(x), normal);
-    let (distance, rate) = signed_distance(a, t, found, normal);
-    let leaves = match side(found.distance) {
-        // The way across the other curve that the derivative at the meeting makes up to the value.
-        Comparison::Less | Comparison::Within => side(rate * (end - t)),
-        Comparison::Greater => side(distance),
-    };
-    let reaches = side(signed_distance(a, end, there, normal).0);
-    if !leaves.is_opposite(reaches) {
-        return Ok(None);
-    }
-    // From the value towards t up to a place on the side `a` leaves to: the crossing lies between it and the last place
-    // on the side of the value. A place where the curves meet has no side and bounds nothing.
-    let at = a.eval(t);
-    let (mut near, mut last) = (t + (end - t) / 2.0, end);
-    loop {
-        if a.eval(near).coincides(at, tol) {
-            return Ok(None);
-        }
-        match side(signed(near).0) {
-            Comparison::Within => {}
-            here if here.is_opposite(reaches) => break,
-            Comparison::Less | Comparison::Greater => last = near,
-        }
-        near = t + (near - t) / 2.0;
-    }
-    let (lo, hi) = match compare_exact(near, last, "two places of a halving, which differ") {
-        Ordering::Less | Ordering::Equal => (near, last),
-        Ordering::Greater => (last, near),
-    };
-    Roots::find_in(signed, lo, hi, PROJECTION_TARGET)
-        .map(Some)
-        .map_err(|_| IntersectionError::NotConverged(at))
 }
 
 /// Where a curve over its range lies near another, for telling which spans of the other come near it: a line as its
@@ -3446,7 +3420,8 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{
-        Cylinder, Ellipse, KnotVector, Line2, Nurbs, NurbsCurve2, ParameterAxis, Sphere, Surface, SurfaceEval,
+        Cylinder, Ellipse, KnotVector, Line2, Nurbs, NurbsCurve, NurbsCurve2, ParameterAxis, Sphere, Surface,
+        SurfaceEval,
     };
     use pm_numerics::{LINEAR_RESOLUTION, acos, cos, sin, sin_cos};
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
@@ -4250,6 +4225,51 @@ mod tests {
     }
 
     #[test]
+    fn curves_that_leave_a_common_end_along_each_other_meet_at_that_end() {
+        // A conic with its own tangents at its ends, as the legs of a conic of a sketch are, and with its mirror image
+        // across such a tangent: the curves stay within the tolerance over a stretch beside the end, far longer than
+        // the tolerance where the conic is large or nearly straight there.
+        let (start, apex, end) = (
+            Vec3::new(964.4, -1092.6, 0.0),
+            Vec3::ZERO,
+            Vec3::new(-1200.0, 300.0, 0.0),
+        );
+        for size in [1e-3, 0.1, 1.0, 30.0] {
+            for weight in [0.05, 1.0, 9.0, 49.0, 999.0] {
+                let conic = |start: Vec3, apex: Vec3, end: Vec3| {
+                    let [start, apex, end] = [start, apex, end].map(|p| p * size);
+                    Curve::Nurbs(Arc::new(NurbsCurve::conic(start, apex, end, weight).expect("regular")))
+                };
+                let whole = (0.0, 1.0);
+                let arc = conic(start, apex, end);
+                let axis = end.normalized().expect("a direction");
+                let image = conic(axis * (2.0 * start.dot(axis)) - start, apex, end);
+                let mut pairs = vec![(image, whole, end)];
+                for joint in [start, end] {
+                    let along = (apex - joint).normalized().expect("a direction");
+                    let leg = Curve::Line(Line::new(joint * size, along));
+                    pairs.push((leg, (0.0, joint.length() * size), joint));
+                }
+                for (other, range, joint) in pairs {
+                    for plane in [None, Some(Vec3::Z)] {
+                        for (x, y, of_x, of_y) in [(&arc, &other, whole, range), (&other, &arc, range, whole)] {
+                            let found = match plane {
+                                None => intersect_curve(x, y, of_x.0, of_x.1, of_y.0, of_y.1, TOL),
+                                Some(normal) => intersect_curve_in_plane(x, y, of_x, of_y, TOL, normal),
+                            };
+                            let found = found.expect("they meet");
+                            let what = format!("{size}, {weight}, {joint:?}, {plane:?}: {found:?}");
+                            assert!(found.overlaps.is_empty(), "{what}");
+                            assert_eq!(found.points.len(), 1, "{what}");
+                            assert!(found.points[0].position.coincides(joint * size, TOL), "{what}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_line_crosses_or_touches_an_ellipse() {
         let e = ellipse(1.0, 2.0, 3.0, 1.0);
         let full = (0.0, TAU);
@@ -4874,9 +4894,10 @@ mod tests {
             scan(
                 spans_a,
                 (&onto_b, &near, None),
-                (TOL, way, None),
+                (TOL, way),
                 |t, s| found.candidates.push((t, s)),
                 |lo, hi| found.runs.push((lo, hi)),
+                |_| {},
             )
             .expect("converges")
         });
@@ -4938,9 +4959,10 @@ mod tests {
             _ => scan(
                 spans_a,
                 (&onto_b, &near_b, None),
-                (TOL, Scan::Covered, None),
+                (TOL, Scan::Covered),
                 |_, _| (),
                 |_, _| (),
+                |_| (),
             ),
         }
         .expect("converges");
@@ -4958,9 +4980,10 @@ mod tests {
                 scan(
                     spans_b,
                     (&onto_a, near, within),
-                    (TOL, Scan::Covered, None),
+                    (TOL, Scan::Covered),
                     |s, t| found.candidates.push((s, t)),
                     |lo, hi| found.runs.push((lo, hi)),
+                    |_| {},
                 )
                 .expect("converges")
             });
@@ -5868,6 +5891,9 @@ mod tests {
         // Every second pair is a conic and its image at a line through it, which meet twice on the line, close to the
         // other two crossings at a sharp tip.
         const PAIRS: usize = 4000;
+        // Twice the area of a triangle, in mm², below which the pair is left out: the equation the crossings are
+        // counted by divides by it.
+        const FLAT: f64 = 0.5;
         let mut random = pm_numerics::SplitMix64::new(3);
         let (mut counted, mut wrong) = ([0; 5], Vec::new());
         for pair in 0..PAIRS {
@@ -5883,13 +5909,8 @@ mod tests {
             if pair % 4 == 3 {
                 (points, others, rho, other_rho) = (others, points, other_rho, rho);
             }
-            // A narrow arc folds back onto itself: between two start values the foot on it jumps from one end to the
-            // other, and two crossings lie between them that no slope and no side shows.
-            let is_narrow = |[start, apex, end]: [Vec2; 3]| {
-                let longer = (apex - start).length().max((apex - end).length());
-                (end - start).length() < 0.5 * longer || (apex - start).cross(end - start).abs() < 5.0
-            };
-            if is_narrow(points) || is_narrow(others) {
+            let is_flat = |[start, apex, end]: [Vec2; 3]| (apex - start).cross(end - start).abs() < FLAT;
+            if is_flat(points) || is_flat(others) {
                 continue;
             }
             let (a, b) = (conic(points, rho), conic(others, other_rho));

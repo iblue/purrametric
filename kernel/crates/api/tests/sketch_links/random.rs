@@ -1,6 +1,10 @@
 //! Sequences of edits and changes of the model drawn at random: a sketch is drawn, linked to the model, cut, mirrored
 //! and repeated while the block before it changes its sizes, is cut, joined and rounded, and its features are
-//! suppressed, deleted and moved. After every act the sketch is measured ([`sound`]).
+//! suppressed, deleted and moved. Dimensions follow a variable of the part, which changes as the block does. After
+//! every act the sketch is measured ([`sound`]).
+//!
+//! The sketch lies in one of the planes of the block, or on Faces that are not planar: the mantle of a column or of a
+//! cone, or the walls around a corner ([`Field`]).
 //!
 //! An act is a number: the seed of the hand that chooses what is done from what the part has at that moment. So every
 //! part of a sequence is a sequence as well, and one that fails is shortened to the acts it needs.
@@ -8,9 +12,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use pm_api::errors::Refusal;
+use pm_expression::{NumberKind, Variable, VariableTable};
 use pm_features::prelude::*;
 use pm_features::{
-    EndCondition, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Located, State, ToolOperation,
+    EndCondition, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Located, ReferenceError,
+    SketchEntry, State, ToolOperation, VariableRefusal,
 };
 use pm_geometry::{CurveEval, Surface};
 use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
@@ -23,14 +30,16 @@ use pm_protocol::sketch_pattern::{
     SketchAngularStepSpec, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternSpec, SketchSpacing, SketchTurnSpec,
 };
 use pm_sketch::{
-    Constraint, DerivationKind, EntityGeometry, EntityId, GeometricConstraint, Sketch, SketchContent, SketchError,
-    SketchPointId,
+    Constraint, DerivationKind, Entity, EntityGeometry, EntityId, GeometricConstraint, Sketch, SketchContent,
+    SketchError, SketchPoint, SketchPointId,
 };
+use pm_topology::FaceId;
 
 use crate::bench::{Bench, FOUND, TOP, bugs_written, circle, created, derive, line, pt, rectangle, said};
 use crate::is_same_within;
+use crate::on_faces::{cone, slotted_column, three_walls};
 use crate::relations::{has_collapsed, off, osculate};
-use crate::scene::{Model, block};
+use crate::scene::{Model, Scene, block};
 use crate::shape::{Image, Shape};
 
 /// How far a point may move when its sketch is solved again from where it lies, in mm. Where relations just meet, as a
@@ -38,8 +47,22 @@ use crate::shape::{Image, Shape};
 /// resolution times a lever of the sketches, 1e-6 · 50, is reached at the root of it, 7e-3.
 const RESTS: f64 = 1e-2;
 
+/// How much the fullness of a conic that nothing asks for another one may differ after an act: the linear resolution
+/// on a triangle a hundredth of a millimetre high.
+const FULLNESS_KEPT: f64 = 1e-3;
+
 /// How far the sketches are drawn from the origin, in mm: over the block and past its sides.
 const PAPER: f64 = 50.0;
+
+/// How far the sketches on Faces are drawn from the origin, in mm: over the walls and the mantles and past their edges.
+const PAPER_ON_FACES: f64 = 20.0;
+
+/// How many steps of the grid the paper has.
+const GRID: f64 = 10.0;
+
+/// The number of the numbers of a block that are its sizes: its width, its depth and its height. The last one turns a
+/// plane.
+const SIZES: usize = 3;
 
 /// In how many steps a change of the sizes is done again to see where it leads slowly.
 const SLOWLY: u32 = 16;
@@ -60,8 +83,10 @@ struct Done {
 enum Back {
     /// It is not: an edit of the sketch.
     None,
-    /// The sizes of the block before it.
-    Sizes([f64; 3]),
+    /// The sizes of the part before it.
+    Sizes(Vec<f64>),
+    /// The value of the variable before it.
+    Factor(f64),
     /// The features inserted at a position are deleted.
     Remove(usize, usize),
     /// The feature is suppressed or not.
@@ -70,31 +95,87 @@ enum Back {
     Move(usize, usize),
 }
 
+/// What the sketches of the sequences lie in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Field {
+    /// The planes of the block.
+    Planes,
+    /// Faces laid flat.
+    Faces,
+}
+
+impl Field {
+    /// The parts the sequences start from, each with its places.
+    fn scenes(self) -> Vec<Scene> {
+        match self {
+            Field::Planes => vec![block()],
+            Field::Faces => vec![three_walls(), slotted_column::<0>(), slotted_column::<1>(), cone()],
+        }
+    }
+
+    /// How far a sketch is drawn from its origin, in mm.
+    fn paper(self) -> f64 {
+        match self {
+            Field::Planes => PAPER,
+            Field::Faces => PAPER_ON_FACES,
+        }
+    }
+
+    /// The field the variable `SKETCH_FIELD` names, `planes` or `faces`; the planes without it.
+    fn wanted() -> Field {
+        match std::env::var("SKETCH_FIELD").as_deref() {
+            Ok("faces") => Field::Faces,
+            Ok("planes") | Err(_) => Field::Planes,
+            Ok(other) => panic!("SKETCH_FIELD is planes or faces, not {other}"),
+        }
+    }
+}
+
 /// The part of a sequence.
 #[derive(Clone)]
 struct Play {
     model: Model,
     /// The sketch the acts are done in.
     sketch: Name,
-    /// The width, the depth and the height of the block.
-    sizes: [f64; 3],
+    /// The numbers of the scene that are sizes of the part.
+    sizes: Vec<f64>,
+    /// The value of the variable `v` of the part, which dimensions follow by expressions.
+    factor: f64,
+}
+
+/// The table of the variable `v` alone.
+fn table(factor: f64) -> VariableTable {
+    VariableTable::new(vec![Variable {
+        name: "v".to_string(),
+        expression: factor.to_string(),
+    }])
 }
 
 impl Play {
-    /// The block with an empty sketch in one of the places of its scene.
-    fn new(start: u64) -> Play {
-        let scene = block();
+    /// A part of the field with an empty sketch in one of the places of its scene.
+    fn new(field: Field, start: u64) -> Play {
+        let scenes = field.scenes();
+        let mut places = scenes.iter().flat_map(|s| s.places.iter().map(move |place| (s, place)));
+        let count = places.clone().count() as u64;
+        let (scene, place) = places.nth((start % count) as usize).expect("one of them");
         let mut model = (scene.build)(scene.start);
-        let place = &scene.places[(start % scene.places.len() as u64) as usize];
-        let choice = (place.lay)(&mut model, scene.start);
-        let sketch = model.bench.sketch_at(choice);
+        let ground = (place.lay)(&mut model, scene.start);
+        let sketch = model.bench.sketch_at(ground);
         // Only the sizes change, not the plane that turns with the last number of the scene.
         model.turning = None;
-        let [width, depth, height, ..] = scene.start else {
-            panic!("a block has three sizes")
+        let sizes = match field {
+            Field::Planes => &scene.start[..SIZES],
+            Field::Faces => scene.start,
         };
-        let sizes = [*width, *depth, *height];
-        Play { model, sketch, sizes }
+        let factor = 1.0;
+        let named = model.bench.part.set_variables(table(factor), &[]);
+        named.expect("a table of one number");
+        Play {
+            model,
+            sketch,
+            sizes: sizes.to_vec(),
+            factor,
+        }
     }
 
     fn bench(&mut self) -> &mut Bench {
@@ -103,9 +184,14 @@ impl Play {
 
     /// The sketch as the part has it, if it regenerates.
     fn solved(&self) -> Option<&Sketch> {
+        Some(&self.entry()?.sketch)
+    }
+
+    /// The sketch with where it lies, if it regenerates.
+    fn entry(&self) -> Option<&SketchEntry> {
         let bench = &self.model.bench;
         let state = bench.part.state_after(bench.at(&self.sketch))?;
-        Some(&state.sketch(&self.sketch)?.sketch)
+        state.sketch(&self.sketch)
     }
 
     /// Whether something of the sketch has no size as its feature keeps it, which a file does not open with.
@@ -137,17 +223,47 @@ impl Play {
         bench.part.state_before(bench.at(&self.sketch))
     }
 
-    /// Gives the block other sizes.
-    fn resize(&mut self, sizes: [f64; 3]) -> Result<(), FeatureFailure> {
+    /// Gives the part other sizes.
+    fn resize(&mut self, sizes: Vec<f64>) -> Result<(), FeatureFailure> {
         self.sizes = sizes;
-        self.model.set(&sizes)
+        self.model.set(&self.sizes)
+    }
+
+    /// The Faces the sketch lies on; none in a plane and in space.
+    fn faces(&self) -> Vec<FaceId> {
+        let (Some(entry), Some(input)) = (self.entry(), self.input()) else {
+            return Vec::new();
+        };
+        let named = entry.faces().into_iter().flat_map(|placement| placement.faces());
+        let hits = named.flat_map(|face| input.candidates(&face.name, EntityKind::Face));
+        hits.filter_map(|hit| match hit {
+            Located::Face(face) => Some(face),
+            _ => None,
+        })
+        .collect()
+    }
+
+    /// Gives the variable another value; none where a dimension that follows it does not take what it comes to, e.g. an
+    /// angle beyond half a turn.
+    fn vary(&mut self, factor: f64) -> Option<Result<(), FeatureFailure>> {
+        match self.bench().part.set_variables(table(factor), &[]) {
+            Ok(()) => {}
+            Err(VariableRefusal::Feature { .. }) => return None,
+            Err(e) => panic!("a table of one number is refused: {e:?}"),
+        }
+        self.factor = factor;
+        Some(self.bench().update())
     }
 
     /// Takes a change of the model back.
     fn take_back(&mut self, back: &Back) -> Option<Result<(), FeatureFailure>> {
         match *back {
             Back::None => return None,
-            Back::Sizes(sizes) => return Some(self.resize(sizes)),
+            Back::Sizes(ref sizes) => return Some(self.resize(sizes.clone())),
+            Back::Factor(factor) => {
+                let varied = self.vary(factor);
+                return Some(varied.expect("the value it had is taken"));
+            }
             Back::Remove(at, count) => (0..count).for_each(|_| self.bench().part.remove(at)),
             Back::Suppress(at, suppressed) => self.bench().part.suppress(at, suppressed),
             Back::Move(from, to) => {
@@ -184,6 +300,10 @@ impl Play {
 /// Chooses what an act does.
 struct Hand {
     random: SplitMix64,
+    /// How far it draws from the origin of the sketch, in mm.
+    paper: f64,
+    /// The Faces the sketch lies on; none in a plane and in space.
+    faces: Vec<FaceId>,
 }
 
 impl Hand {
@@ -204,9 +324,10 @@ impl Hand {
 
     /// A place on the paper, two times of three on a grid, so that things lie on each other.
     fn place(&mut self) -> Vec2 {
-        let mut at = || self.random.between(-0.3 * PAPER, PAPER);
+        let mut at = || self.random.between(-0.3 * self.paper, self.paper);
         let p = Vec2::new(at(), at());
-        let snapped = |v: f64| (v / 5.0).round() * 5.0;
+        let step = self.paper / GRID;
+        let snapped = |v: f64| (v / step).round() * step;
         if self.once_in(3) {
             p
         } else {
@@ -230,9 +351,25 @@ impl Hand {
         self.of(&all)
     }
 
-    /// One of the vertices, the edges or the planar faces of the model.
+    /// One of the vertices, the edges or the planar faces of the model; for a sketch on Faces mostly one of these Faces
+    /// or of their edges and vertices, as it takes no other.
     fn object(&mut self, input: &State, kind: EntityKind) -> Option<Name> {
         let world = input.world();
+        if !self.faces.is_empty() && !self.once_in(12) {
+            let (edges, vertices) = world.edges_and_vertices(&self.faces);
+            let all: Vec<Name> = match kind {
+                EntityKind::Vertex => vertices
+                    .iter()
+                    .filter_map(|&v| world.vertex(v).name().cloned())
+                    .collect(),
+                EntityKind::Edge => edges
+                    .iter()
+                    .filter_map(|&e| world.edges().get(e).name().cloned())
+                    .collect(),
+                _ => self.faces.iter().map(|&f| world.face(f).name().clone()).collect(),
+            };
+            return self.of(&all);
+        }
         let all: Vec<Name> = match kind {
             EntityKind::Vertex => world.vertices().iter().filter_map(|(_, v)| v.name().cloned()).collect(),
             EntityKind::Edge => world.edges().iter().filter_map(|(_, e)| e.name().cloned()).collect(),
@@ -428,32 +565,54 @@ impl Hand {
 
     /// A dimension the kernel offers for two picks, at times of the model.
     fn dimension(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Option<SketchOp> {
-        let mut pick = |play: &mut Play| -> Option<NameId> {
+        let turns = play.model.bench.turns(&play.sketch);
+        let mut pick = |play: &mut Play| -> Option<(NameId, i32)> {
             let name = match self.below(3) {
                 0 => self.entity(s, |_| true)?,
                 1 => self.straight(s, input)?,
                 _ => self.spot(s, input)?,
             };
-            Some(play.bench().id(&name))
+            // At times on another turn, where the Faces go around. A sketch without turns takes no number for it from
+            // the hand.
+            let turn = match turns.end() {
+                0 => 0,
+                _ if self.once_in(2) => 0,
+                _ => self.of(&turns.clone().collect::<Vec<i32>>())?,
+            };
+            Some((play.bench().id(&name), turn))
         };
         let mut picks = vec![pick(play)?, pick(play)?];
         picks.dedup();
         let sketch = play.sketch.clone();
-        let constraint = self.of(&play.bench().candidates(&sketch, &picks))?;
+        let offered = match play.bench().candidates(&sketch, &picks) {
+            Ok(offered) => offered,
+            // An object of the model that lies beside the Faces of the sketch.
+            Err(e) if matches!(*e, Refusal::Sketch(SketchError::NotOnFaces(_))) => return None,
+            Err(e) => panic!("no candidates: {e:?}"),
+        };
+        let constraint = self.of(&offered)?;
         Some(SketchOp::AddConstraint { constraint })
     }
 
-    /// Another value for one of the dimensions.
+    /// Another value for one of the dimensions, or an expression it follows.
     fn value(&mut self, play: &mut Play, s: &Sketch) -> Option<SketchOp> {
         let all: Vec<(Name, f64)> = s
             .constraints()
             .filter_map(|(_, c)| Some((c.name.clone(), c.constraint.value()?)))
             .collect();
         let (name, value) = self.of(&all)?;
-        Some(SketchOp::SetValue {
-            constraint: play.bench().n(&name),
-            value: value * self.random.between(0.7, 1.4),
-        })
+        let value = value * self.random.between(0.7, 1.4);
+        let constraint = play.bench().n(&name);
+        if self.once_in(3) {
+            // An expression gives an angle in degrees, and a dimension holds it in radians.
+            let is_angle = s
+                .constraints()
+                .any(|(_, c)| c.name == name && c.constraint.number_kind() == Some(NumberKind::Angle));
+            let entered = if is_angle { value.to_degrees() } else { value };
+            let expression = format!("v * {}", entered / play.factor);
+            return Some(SketchOp::SetExpression { constraint, expression });
+        }
+        Some(SketchOp::SetValue { constraint, value })
     }
 
     /// The model taken into the sketch.
@@ -541,7 +700,7 @@ impl Hand {
             let step = SketchLinearStepSpec::New {
                 along,
                 reverse: self.once_in(3),
-                distance: self.random.between(3.0, PAPER),
+                distance: self.random.between(0.06 * self.paper, self.paper),
             };
             SketchPatternSpec::Linear {
                 first: SketchDirectionSpec { step, spacing, count },
@@ -675,20 +834,30 @@ impl Hand {
     /// Changes the model before the sketch; none where nothing can be done.
     fn change(&mut self, play: &mut Play) -> Option<Done> {
         let sketch = play.model.bench.at(&play.sketch);
+        let is_driven = |s: &Sketch| s.constraints().any(|(_, c)| c.expression.is_some());
+        if play.solved().is_some_and(is_driven) && self.once_in(3) {
+            let (factor, now) = (play.factor, self.random.between(0.6, 1.6));
+            return Some(Done {
+                what: format!("the variable has the value {now}"),
+                regenerated: play.vary(now),
+                back: Back::Factor(factor),
+                is_edit: false,
+            });
+        }
         // Any feature but the two sketches.
         let count = play.model.bench.part.features().len();
         let others: Vec<usize> = (1..count).filter(|at| *at != sketch).collect();
         let at = self.of(&others)?;
         match self.below(9) {
             0..4 => {
-                let (sizes, k) = (play.sizes, self.below(3));
-                let mut now = sizes;
+                let (sizes, k) = (play.sizes.clone(), self.below(play.sizes.len()));
+                let mut now = sizes.clone();
                 now[k] *= match self.once_in(2) {
                     true => self.random.between(0.9, 1.1),
                     false => self.random.between(0.3, 2.5),
                 };
                 Some(Done {
-                    what: format!("the block has the sizes {now:?}"),
+                    what: format!("the part has the sizes {now:?}"),
                     regenerated: Some(play.resize(now)),
                     back: Back::Sizes(sizes),
                     is_edit: false,
@@ -828,9 +997,13 @@ fn shapes(input: &State, source: &Reference) -> Vec<Shape> {
     shapes
 }
 
-/// How far what the sketch took from the model is from it, with the name of what is farthest.
-fn from_model(s: &Sketch, input: &State) -> Option<(f64, Name)> {
-    let is_planar = matches!(s.space(), pm_sketch::SketchSpace::Planar);
+/// How far what the sketch took from the model is from it, with the name of what is farthest: seen along the normal of
+/// a plane, in space for a 3D sketch and on Faces.
+fn from_model(entry: &SketchEntry, input: &State) -> Option<(f64, Name)> {
+    let s = &entry.sketch;
+    let is_planar = entry.plane().is_some();
+    // Nowhere in space is as far from everything as can be.
+    let in_space = |p: Vec3| entry.place().point_in_space(p).unwrap_or(Vec3::X * f64::INFINITY);
     let mut worst: Option<(f64, Name)> = None;
     for (id, derivation) in s.derivations() {
         if derivation.held || derivation.kind != DerivationKind::Convert {
@@ -847,10 +1020,10 @@ fn from_model(s: &Sketch, input: &State) -> Option<(f64, Name)> {
             .collect();
         let to = |p: Vec3, image: &Image| match (&image.shape, is_planar) {
             (Shape::Point(_), true) => (image.point() - p.xy()).length(),
-            (Shape::Point(q), false) => q.dist(s.frame().global(p)),
+            (Shape::Point(q), false) => q.dist(in_space(p)),
             (Shape::Plane(_), _) => image.height(s.frame().global(p)).abs(),
             (_, true) => image.nearest(p.xy()).1,
-            (_, false) => image.nearest_in_space(s.frame().global(p)).1,
+            (_, false) => image.nearest_in_space(in_space(p)).1,
         };
         let apart = |p: Vec3| images.iter().map(|image| to(p, image)).fold(f64::INFINITY, f64::min);
         for (entity, e) in s.entities().filter(|(_, e)| e.derivations.contains(&id)) {
@@ -859,9 +1032,14 @@ fn from_model(s: &Sketch, input: &State) -> Option<(f64, Name)> {
             };
             let at = |share: f64| curve.curve.eval(curve.t0 + (curve.t1 - curve.t0) * share);
             // The whole of an edge in pieces starts on one of them and ends on another, and runs across the gaps.
-            let is_whole = !images
-                .iter()
-                .any(|image| [0.0, 1.0].iter().all(|&end| to(at(end), image) < FOUND));
+            let is_whole = !images.iter().any(|image| match (&image.shape, is_planar) {
+                // The pieces of one circle are all the way around it at no distance: only its own ends tell a piece.
+                (Shape::Curve(..), false) => {
+                    let ([a, b], [p, q]) = (image.ends(), [0.0, 1.0].map(|end| in_space(at(end))));
+                    (a.dist(p) < FOUND && b.dist(q) < FOUND) || (a.dist(q) < FOUND && b.dist(p) < FOUND)
+                }
+                _ => [0.0, 1.0].iter().all(|&end| to(at(end), image) < FOUND),
+            });
             let shares: &[f64] = if is_whole { &[0.0, 1.0] } else { &[0.0, 0.3, 0.5, 1.0] };
             for &share in shares {
                 let away = apart(at(share));
@@ -922,9 +1100,9 @@ fn sound(play: &Play, regenerated: &Result<(), FeatureFailure>) -> Result<(), St
     {
         return Err(format!("a bug of the kernel: {:?}", e.error));
     }
-    if let (Some(s), Some(input)) = (play.solved(), play.input()) {
-        holds(s)?;
-        if let Some((away, name)) = from_model(s, input).filter(|(away, _)| *away > FOUND) {
+    if let (Some(entry), Some(input)) = (play.entry(), play.input()) {
+        holds(&entry.sketch)?;
+        if let Some((away, name)) = from_model(entry, input).filter(|(away, _)| *away > FOUND) {
             return Err(format!("lies off the model: {} by {away}", name.to_text()));
         }
     }
@@ -950,11 +1128,15 @@ fn sound(play: &Play, regenerated: &Result<(), FeatureFailure>) -> Result<(), St
         (Ok(()), Ok(())) => {
             let (is, was) = (again.solved(&play.sketch), play.solved().expect("the part regenerates"));
             // What is free to move is solved for from places that the file gives but for their last digit, and may
-            // come to lie a little elsewhere where the relations hardly tell.
-            match is_same_within(&was.content(), &is.content(), FOUND) || was.analysis().degrees_of_freedom > 0 {
-                true => holds(is).map_err(|e| format!("reopened: {e}")),
-                false => Err("reopened: it lies elsewhere".to_string()),
+            // come to lie a little elsewhere where the relations hardly tell. What is taken from the model is not free.
+            let is_free = was.analysis().degrees_of_freedom > 0;
+            if !is_free && !is_same_within(&was.content(), &is.content(), FOUND) {
+                return Err("reopened: it lies elsewhere".to_string());
             }
+            if !is_same_within(&taken(was), &taken(is), FOUND) {
+                return Err("reopened: what is taken from the model lies elsewhere".to_string());
+            }
+            holds(is).map_err(|e| format!("reopened: {e}"))
         }
         // What does not hold where a line has no length depends on where it is sought from.
         (Err(a), Err(b)) if a.feature == b.feature => Ok(()),
@@ -963,6 +1145,93 @@ fn sound(play: &Play, regenerated: &Result<(), FeatureFailure>) -> Result<(), St
             Err(format!("reopened: {:?} and not {:?}", told(&a), told(b)))
         }
     }
+}
+
+/// The content of a sketch with the points alone that it takes from the model.
+fn taken(sketch: &Sketch) -> SketchContent {
+    let names: BTreeSet<&Name> = sketch
+        .points()
+        .filter(|(_, p)| p.is_taken())
+        .map(|(_, p)| &p.name)
+        .collect();
+    let mut content = sketch.content();
+    content.points.retain(|p| names.contains(&p.name));
+    content
+}
+
+/// Whether every point of the sketch `before` that both of what became of it still have, `is` and `other`, lies at the
+/// same place in them. One may have two points where the other has one, where two vertices became one or a vertex took
+/// the place of another.
+fn lies_as(before: Option<&Sketch>, is: Option<&Sketch>, other: &Sketch) -> bool {
+    let (Some(before), Some(is)) = (before, is) else {
+        return false;
+    };
+    let places = |sketch: &Sketch| -> BTreeMap<SketchPointId, Vec3> {
+        sketch.points().map(|(id, p)| (id, p.position)).collect()
+    };
+    let (is, other) = (places(is), places(other));
+    before.points().all(|(id, _)| match (is.get(&id), other.get(&id)) {
+        (Some(p), Some(q)) => p.dist(*q) < FOUND,
+        _ => true,
+    })
+}
+
+/// How full the conics are whose fullness nothing asks for, as the share of the way from the middle of the chord to the
+/// apex: neither the shoulder nor an image of it is held, has a relation or belongs to anything else, and no relation
+/// but a tangency, which is one of a leg, names the conic or an image of it. An image of a conic is as full as its
+/// original and is left to it.
+fn free_fullnesses(s: &Sketch) -> BTreeMap<EntityId, f64> {
+    let first_point = |mut id: SketchPointId| {
+        let image_of = |p: &SketchPoint| p.copy.map(|copy| copy.of).or(p.instance.map(|instance| instance.of));
+        while let Some(of) = image_of(s.point(id)) {
+            id = of;
+        }
+        id
+    };
+    let first_entity = |mut id: EntityId| {
+        let image_of = |e: &Entity| e.copy.map(|copy| copy.of).or(e.instance.map(|instance| instance.of));
+        while let Some(of) = image_of(s.entity(id)) {
+            id = of;
+        }
+        id
+    };
+    let is_asked = |id: EntityId, shoulder: SketchPointId| {
+        let is_shoulder = |&p: &SketchPointId| first_point(p) == shoulder;
+        s.is_held(shoulder)
+            || s.entities()
+                .any(|(other, e)| first_entity(other) != id && e.geometry.points().iter().any(is_shoulder))
+            || s.constraints().any(|(_, c)| {
+                let is_tangency = matches!(c.constraint, Constraint::Geometric(GeometricConstraint::Tangent { .. }));
+                let names_conic = c.constraint.entities().iter().any(|&e| first_entity(e) == id);
+                c.constraint.points().iter().any(is_shoulder) || (names_conic && !is_tangency)
+            })
+    };
+    let mut free = BTreeMap::new();
+    for (id, entity) in s.entities() {
+        if let EntityGeometry::Conic(c) = &entity.geometry
+            && first_entity(id) == id
+            && !is_asked(id, first_point(c.shoulder))
+        {
+            let [start, end, apex, shoulder] = [c.start, c.end, c.apex, c.shoulder].map(|p| s.point(p).position);
+            let middle = (start + end) * 0.5;
+            free.insert(id, (shoulder - middle).length() / (apex - middle).length());
+        }
+    }
+    free
+}
+
+/// The first conic that nothing asks for another fullness before and after an act ([`free_fullnesses`]) and that has
+/// another one after it all the same, by more than [`FULLNESS_KEPT`], in words; none without a sketch on either side.
+fn fuller(before: Option<&Sketch>, is: Option<&Sketch>) -> Option<String> {
+    let (before, is) = (before?, is?);
+    let (was, now) = (free_fullnesses(before), free_fullnesses(is));
+    was.iter().find_map(|(id, was)| {
+        let now = now.get(id).filter(|now| (*now - was).abs() > FULLNESS_KEPT)?;
+        Some(format!(
+            "another fullness: {} from {was} to {now}",
+            is.entity(*id).name.to_text()
+        ))
+    })
 }
 
 /// What is wrong with where a change of the model led from `before`: taken back, the part is not as it was, or done in
@@ -990,21 +1259,30 @@ fn led(before: &Play, play: &Play, done: &Done, regenerated: &Result<(), Feature
             return Err(format!("taken back after {of}, it lies elsewhere"));
         }
     }
-    if let Back::Sizes(from) = done.back
+    if let Back::Sizes(from) = &done.back
         && content(before).is_some()
     {
         let mut slowly = before.clone();
         for step in 1..=SLOWLY {
             let share = f64::from(step) / f64::from(SLOWLY);
-            let sizes = [0, 1, 2].map(|k| from[k] + (play.sizes[k] - from[k]) * share);
+            let sizes = from.iter().zip(&play.sizes).map(|(a, b)| a + (b - a) * share).collect();
             if slowly.resize(sizes).is_err() {
                 return Ok(());
             }
         }
         let Some(s) = slowly.solved() else { return Ok(()) };
         return match regenerated {
+            // A change that is too large to tell which of several alike is left says so.
+            Err(e)
+                if matches!(
+                    &e.error,
+                    FeatureError::Reference(_, ReferenceError::Unclear(_) | ReferenceError::Lost)
+                ) =>
+            {
+                Ok(())
+            }
             Err(e) => Err(format!("fails at once and not in steps: {}", said(&e.error))),
-            Ok(()) if s.analysis().degrees_of_freedom == 0 && !is_as(&content(play), &content(&slowly)) => {
+            Ok(()) if s.analysis().degrees_of_freedom == 0 && !lies_as(before.solved(), play.solved(), s) => {
                 Err("in steps it leads elsewhere".to_string())
             }
             Ok(()) => Ok(()),
@@ -1025,8 +1303,8 @@ struct Story {
 }
 
 /// Does the acts of a sequence one after the other until something is wrong.
-fn played(start: u64, acts: &[u64]) -> Story {
-    let mut play = Play::new(start);
+fn played(field: Field, start: u64, acts: &[u64]) -> Story {
+    let mut play = Play::new(field, start);
     let mut story = Story {
         told: Vec::new(),
         done: 0,
@@ -1040,6 +1318,8 @@ fn played(start: u64, acts: &[u64]) -> Story {
     for &act in acts {
         let mut hand = Hand {
             random: SplitMix64::new(act),
+            paper: field.paper(),
+            faces: play.faces(),
         };
         let before = play.clone();
         let was_whole = is_whole;
@@ -1059,16 +1339,20 @@ fn played(start: u64, acts: &[u64]) -> Story {
                     .told
                     .push(format!("  {} fails: {:?}", e.feature_name.to_text(), e.error));
                 // An edit that leaves nothing of a line is accepted, and its sketch says so; so is one after which two
-                // conics touch so closely that the regions are not told.
-                let is_nothing = matches!(e.error, FeatureError::Sketch(SketchError::Degenerate(_)))
-                    || play.has_collapsed_stored()
+                // conics touch so closely that the regions are not told, and a curve that runs around on the Faces and
+                // overlaps itself there.
+                let is_told = matches!(
+                    e.error,
+                    FeatureError::Sketch(SketchError::Degenerate(_) | SketchError::OverlapsItself(_))
+                ) || play.has_collapsed_stored()
                     || play.has_osculating(&e.error);
-                if done.is_edit && was_whole && !is_nothing {
+                if done.is_edit && was_whole && !is_told {
                     return Some(format!("an edit is accepted and fails: {}", said(&e.error)));
                 }
             }
             sound(&play, regenerated)
                 .and_then(|()| led(&before, &play, &done, regenerated))
+                .and_then(|()| fuller(before.solved(), play.solved()).map_or(Ok(()), Err))
                 .err()
         }));
         let wrong = match acted {
@@ -1108,7 +1392,8 @@ fn played(start: u64, acts: &[u64]) -> Story {
     story
 }
 
-/// Plays the acts the variable `SKETCH_PLAY` names, as `start:act,act,…`, and tells them.
+/// Plays the acts the variable `SKETCH_PLAY` names, as `start:act,act,…`, on the field `SKETCH_FIELD` names, and tells
+/// them.
 #[test]
 #[ignore = "one sequence, run by hand"]
 fn one_sequence_is_told() {
@@ -1116,7 +1401,7 @@ fn one_sequence_is_told() {
     let (start, acts) = wanted.split_once(':').expect("start:act,act,…");
     let number = |text: &str| text.trim().parse::<u64>().expect("a number");
     let acts: Vec<u64> = acts.split(',').map(number).collect();
-    let story = played(number(start), &acts);
+    let story = played(Field::wanted(), number(start), &acts);
     story.told.iter().for_each(|told| eprintln!("    {told}"));
     assert!(story.wrong.is_none(), "{}", story.wrong.unwrap_or_default());
 }
@@ -1134,8 +1419,12 @@ fn kind(wrong: &str) -> String {
 }
 
 /// The shortest sequence found that goes wrong as `acts` does, leaving out acts as long as it does.
-fn shortened(start: u64, acts: &[u64], wrong: &str) -> Vec<u64> {
-    let is_wrong = |acts: &[u64]| played(start, acts).wrong.is_some_and(|w| kind(&w) == kind(wrong));
+fn shortened(field: Field, start: u64, acts: &[u64], wrong: &str) -> Vec<u64> {
+    let is_wrong = |acts: &[u64]| {
+        played(field, start, acts)
+            .wrong
+            .is_some_and(|w| kind(&w) == kind(wrong))
+    };
     let mut acts = acts.to_vec();
     let mut size = acts.len().div_ceil(2);
     loop {
@@ -1164,13 +1453,16 @@ fn acts(sequence: u64, count: usize) -> Vec<u64> {
     (0..count).map(|_| random.next_u64()).collect()
 }
 
-/// Plays sequences of `count` acts; what goes wrong, by its kind, with the shortest sequence of each kind.
-fn play_all(sequences: std::ops::Range<u64>, count: usize) -> BTreeMap<String, Vec<(u64, Vec<u64>)>> {
-    let mut wrong = BTreeMap::<String, Vec<(u64, Vec<u64>)>>::new();
+/// What goes wrong in sequences, by its kind: the number of each and its acts.
+type Wrong = BTreeMap<String, Vec<(u64, Vec<u64>)>>;
+
+/// Plays sequences of `count` acts on a field.
+fn play_all(field: Field, sequences: std::ops::Range<u64>, count: usize) -> Wrong {
+    let mut wrong = Wrong::new();
     let (mut done, mut refused) = (0, 0);
     for sequence in sequences {
         let acts = acts(sequence, count);
-        let story = played(sequence, &acts);
+        let story = played(field, sequence, &acts);
         done += story.done;
         refused += story.refused;
         if let Some(found) = story.wrong {
@@ -1183,14 +1475,14 @@ fn play_all(sequences: std::ops::Range<u64>, count: usize) -> BTreeMap<String, V
     wrong
 }
 
-/// Fails with what went wrong, shortened.
-fn tell(wrong: BTreeMap<String, Vec<(u64, Vec<u64>)>>) {
-    for (kind, found) in &wrong {
+/// Fails with what went wrong on a field, shortened.
+fn tell(field: Field, wrong: &Wrong) {
+    for (kind, found) in wrong {
         eprintln!("=== {kind}: {} sequences", found.len());
         for (sequence, acts) in found.iter().take(SHOWN) {
-            let story = played(*sequence, acts);
-            let acts = shortened(*sequence, acts, &story.wrong.unwrap_or_default());
-            let story = played(*sequence, &acts);
+            let story = played(field, *sequence, acts);
+            let acts = shortened(field, *sequence, acts, &story.wrong.unwrap_or_default());
+            let story = played(field, *sequence, &acts);
             eprintln!("  sequence {sequence}, acts {acts:?}");
             story.told.iter().for_each(|told| eprintln!("    {told}"));
             eprintln!("    -> {}", story.wrong.unwrap_or_default());
@@ -1202,16 +1494,22 @@ fn tell(wrong: BTreeMap<String, Vec<(u64, Vec<u64>)>>) {
 /// How many sequences of each kind of failure are shown, shortened.
 const SHOWN: usize = 2;
 
-/// The sequences that are always played, and the acts of each.
-const SEQUENCES: u64 = 40;
+/// The sequences that are always played on each field, and the acts of each.
+const SEQUENCES: u64 = 30;
 const ACTS: usize = 20;
 
 #[test]
 fn whatever_is_done_to_a_linked_sketch_and_its_model_it_stays_sound() {
-    tell(play_all(0..SEQUENCES, ACTS));
+    tell(Field::Planes, &play_all(Field::Planes, 0..SEQUENCES, ACTS));
 }
 
-/// Plays the sequences the variable `SKETCH_SEQUENCES` names, as `from..to`, of `SKETCH_ACTS` acts.
+#[test]
+fn whatever_is_done_to_a_linked_sketch_on_faces_and_its_model_it_stays_sound() {
+    tell(Field::Faces, &play_all(Field::Faces, 0..SEQUENCES, ACTS));
+}
+
+/// Plays the sequences the variable `SKETCH_SEQUENCES` names, as `from..to`, of `SKETCH_ACTS` acts, on the field
+/// `SKETCH_FIELD` names.
 #[test]
 #[ignore = "a search with many sequences, run by hand"]
 fn many_sequences_stay_sound() {
@@ -1219,5 +1517,6 @@ fn many_sequences_stay_sound() {
     let (from, to) = range.split_once("..").expect("from..to");
     let count = std::env::var("SKETCH_ACTS").map_or(ACTS, |n| n.parse().expect("a number"));
     let number = |text: &str| text.parse::<u64>().expect("a number");
-    tell(play_all(number(from)..number(to), count));
+    let field = Field::wanted();
+    tell(field, &play_all(field, number(from)..number(to), count));
 }

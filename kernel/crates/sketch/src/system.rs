@@ -46,12 +46,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use pm_numerics::{LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, larger_exact, smaller_exact};
+use pm_numerics::{
+    LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, larger_exact, part_bounds, smaller_exact,
+};
 
 use pm_geometric_algorithms::CurveFoot;
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
 use pm_geometry::{Curve, CurveEval, PlaneMetric, unroll};
 
+use crate::before::Before;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
@@ -297,6 +300,10 @@ const PLANAR_ROWS: usize = 2;
 
 /// The orders of a jet: the place itself and its first three derivatives, which G3 takes.
 const JET_ORDERS: usize = 4;
+
+/// The chords of equal steps of the parameter whose length stands for that of a fixed curve where it scales a row
+/// ([`Builder::scale_of`]): enough that an S and a loop are not cut short by more than a few percent.
+const SCALE_CHORDS: usize = 16;
 
 /// A curve at one place as continuity there and a point held there take it: its first three derivatives by a parameter
 /// that runs from that place to the side its curve comes from (into the curve at an end, see [`Builder::sides`] inside
@@ -1192,29 +1199,29 @@ impl System {
         })
     }
 
-    /// The system of `sketch`, its stored state as the start. A fixed point stays at its position in `before`, the
-    /// sketch before the change being solved (edits, or derivations brought up to date), so that the change cannot
-    /// move it; a point new in `sketch` stays where it was created. Signs are taken from `before` as well, where the
-    /// objects existed there (see the module).
+    /// The system of `sketch` as it is, not after a change: [`System::after`] with the sketch itself before it.
     ///
     /// # Preconditions
     /// The invariants of the sketch hold (the kinds of every constraint were checked when it was added).
     ///
     /// # Cost
     /// O(points + entities + constraints · log points).
-    pub(crate) fn new(sketch: &Sketch, before: &Sketch) -> System {
-        System::with_pulled(sketch, before, &[])
+    pub(crate) fn new(sketch: &Sketch) -> System {
+        System::after(sketch, sketch.into(), &[])
     }
 
-    /// The system of `sketch` as [`System::new`] builds it, in which every one of `pulled` has unknowns, also a point
-    /// of an instance that nothing else holds: what a drag pulls.
+    /// The system of `sketch`, its stored state as the start. A fixed point stays at its position in `before`, the
+    /// sketch before the change being solved (edits, or derivations brought up to date), so that the change cannot
+    /// move it; a point new in `sketch` stays where it was created. Signs are taken from `before` as well, where the
+    /// objects existed there (see the module). Every one of `pulled` has unknowns, also a point of an instance that
+    /// nothing else holds: what a drag pulls.
     ///
     /// # Preconditions
-    /// Those of [`System::new`]; the points exist in the sketch.
+    /// Those of [`System::new`]; the points of `pulled` exist in the sketch.
     ///
     /// # Cost
     /// That of [`System::new`].
-    pub(crate) fn with_pulled(sketch: &Sketch, before: &Sketch, pulled: &[SketchPointId]) -> System {
+    pub(crate) fn after(sketch: &Sketch, before: Before<'_>, pulled: &[SketchPointId]) -> System {
         let dimension = sketch.dimension();
         let metric = sketch.metric();
         assert!(
@@ -1246,25 +1253,30 @@ impl System {
                 }
             }
         }
-        let mut signs = start.clone();
-        for (&id, &c) in &points {
-            if let Some(p) = before.try_point(id) {
-                for k in 0..dimension {
-                    signs[c + k] = p.position[k];
+        let as_in = |before: &Sketch| {
+            let mut values = start.clone();
+            for (&id, &c) in &points {
+                if let Some(p) = before.try_point(id) {
+                    for k in 0..dimension {
+                        values[c + k] = p.position[k];
+                    }
                 }
             }
-        }
+            for (&id, &c) in &radii {
+                if let Some(EntityGeometry::Circle(k)) = before.try_entity(id).map(|e| &e.geometry) {
+                    values[c] = k.radius;
+                }
+            }
+            values
+        };
+        let (mut signs, mut places) = (as_in(before.solved), as_in(before.laid));
         // Signs see the leg the solve starts from.
-        for (handle, position) in sketch.tangent_starts(before) {
+        for (handle, position) in sketch.tangent_starts(before.solved) {
             let column = points[&handle];
             for k in 0..dimension {
                 start[column + k] = position[k];
                 signs[column + k] = position[k];
-            }
-        }
-        for (&id, &c) in &radii {
-            if let Some(EntityGeometry::Circle(k)) = before.try_entity(id).map(|e| &e.geometry) {
-                signs[c] = k.radius;
+                places[column + k] = position[k];
             }
         }
         let mut builder = Builder {
@@ -1276,6 +1288,7 @@ impl System {
             radii: &radii,
             start: &start,
             signs: &signs,
+            places: &places,
             equations: Vec::new(),
             owners: Vec::new(),
             curves: Vec::new(),
@@ -1351,7 +1364,7 @@ impl System {
             }
         }
         // A point of an instance lies at its original moved to the instance, owned by no constraint either.
-        let of_steps = sketch.signs_since(before);
+        let of_steps = sketch.signs_since(before.solved);
         for &id in points.keys() {
             if let Some(motion) = sketch.motion_of_instance(id, &of_steps) {
                 let of = sketch
@@ -1439,9 +1452,32 @@ impl System {
         Vector::from_values(self.start.clone())
     }
 
+    /// The unknowns as they stand in `sketch`: the places of its points and the radii of its circles.
+    ///
+    /// # Preconditions
+    /// `sketch` has the points and circles of the sketch of the system.
+    ///
+    /// # Cost
+    /// O(unknowns · log(points + entities)).
+    pub(crate) fn state_of(&self, sketch: &Sketch) -> Vector {
+        let mut state = Vector::zeros(self.unknowns());
+        for (point, column) in self.point_columns() {
+            let place = sketch.point(point).position;
+            for k in 0..self.dimension {
+                state[column + k] = place[k];
+            }
+        }
+        for (circle, column) in self.radius_columns() {
+            let EntityGeometry::Circle(circle) = &sketch.entity(circle).geometry else {
+                unreachable!("only a circle has a radius among the unknowns");
+            };
+            state[column] = circle.radius;
+        }
+        state
+    }
+
     /// The start with every point and radius that the model holds in `sketch`, the sketch of the system, where it is in
-    /// `was`, the one in which what hangs on them lay with them; and with a point that a conic has got in the place of
-    /// another one, as the two were merged, where that one is there. The start itself where `was` is that sketch.
+    /// `was`, the one in which what hangs on them lay with them. The start itself where `was` is that sketch.
     ///
     /// # Cost
     /// O(points + entities).
@@ -1459,20 +1495,31 @@ impl System {
                 start[c] = circle.radius;
             }
         }
-        for (id, entity) in sketch.entities() {
-            let there = was.try_entity(id).map(|e| &e.geometry);
-            let (EntityGeometry::Conic(now), Some(EntityGeometry::Conic(there))) = (&entity.geometry, there) else {
-                continue;
-            };
-            let replaced = now.to_array().into_iter().zip(there.to_array()).filter(|(a, b)| a != b);
-            for (point, old) in replaced.filter(|&(point, _)| self.has_unknowns(point)) {
-                let (c, place) = (self.point_column(point), was.point(old).position);
-                for k in 0..self.dimension {
-                    start[c + k] = place[k];
-                }
+        start
+    }
+
+    /// Puts into `state` the points of an entity that it has in the place of others where these are in `was`: `points`
+    /// are the points it has in the sketch of the system, each with the one it had there in `was`. Two points that were
+    /// merged are apart in it as they were, as far as the entity goes.
+    ///
+    /// # Preconditions
+    /// `was` has the second of each pair.
+    ///
+    /// # Cost
+    /// O(points).
+    pub(crate) fn put_where_replaced(
+        &self,
+        state: &mut Vector,
+        points: impl IntoIterator<Item = (SketchPointId, SketchPointId)>,
+        was: &Sketch,
+    ) {
+        let replaced = points.into_iter().filter(|(now, there)| now != there);
+        for (point, old) in replaced.filter(|&(point, _)| self.has_unknowns(point)) {
+            let (c, place) = (self.point_column(point), was.point(old).position);
+            for k in 0..self.dimension {
+                state[c + k] = place[k];
             }
         }
-        start
     }
 
     /// The constraint of a row; empty for an implicit equation of an entity.
@@ -1546,14 +1593,17 @@ struct Builder<'a> {
     /// The metric of the sketch; none for the flat's own.
     metric: Option<&'a dyn PlaneMetric>,
     sketch: &'a Sketch,
-    before: &'a Sketch,
+    before: Before<'a>,
     points: &'a BTreeMap<SketchPointId, usize>,
     radii: &'a BTreeMap<EntityId, usize>,
     /// The values the solve starts from.
     start: &'a [f64],
-    /// The values signs are taken from: the start, with the positions and radii of `before` where the objects existed
-    /// there.
+    /// The values signs are taken from: the start, with the positions and radii of `before` as it was solved where the
+    /// objects existed there.
     signs: &'a [f64],
+    /// The same of `before` where it lies in the coordinates of the start: what is measured against a fixed curve,
+    /// which lies in these coordinates.
+    places: &'a [f64],
     equations: Vec<Equation>,
     owners: Vec<Option<ConstraintId>>,
     /// The fixed curves of the equations so far.
@@ -1638,6 +1688,15 @@ impl Builder<'_> {
         }
     }
 
+    /// The unknowns where the sketch lay before the change.
+    fn places(&self) -> At<'_> {
+        At {
+            x: self.places,
+            dimension: self.dimension,
+            metric: self.metric,
+        }
+    }
+
     /// The unknowns where the solve starts.
     fn starts(&self) -> At<'_> {
         At {
@@ -1654,7 +1713,7 @@ impl Builder<'_> {
 
     /// A point, of which `point` is the column of the x coordinate, on a fixed curve: on a periodic curve all around,
     /// as a point on an arc lies on its circle; on another over the range of the entity, beyond its ends on the
-    /// tangent there, as a point on a line lies on its extension. Its foot where signs are taken from by the general
+    /// tangent there, as a point on a line lies on its extension. Its foot where it lay before by the general
     /// projection (over a period of a periodic curve), the range of the search a period around it on a periodic
     /// curve, and the components across the tangent there.
     ///
@@ -1666,21 +1725,22 @@ impl Builder<'_> {
         Equation::OnFixedCurve { foot, across }
     }
 
-    /// The foot of the point of column `point` on the fixed curve `f`, as the equations seek it: where signs are taken
-    /// from by the general projection (over a period of a periodic curve), and then over a period around it on a
+    /// The foot of the point of column `point` on the fixed curve `f`, as the equations seek it: from where the point
+    /// lay before by the general projection (over a period of a periodic curve), and then over a period around it on a
     /// periodic curve, over the range of the entity on another. Takes the curve into the curves of the system.
     ///
     /// # Cost
     /// One general projection (see [`GeometricAlgorithmsCurve::project`]).
     fn foot_on(&mut self, point: usize, f: &FixedCurveEntity<SketchPointId>) -> FootColumns {
         let curve = &f.curve;
+        let from = self.places().point(point).value;
         let (start, t0, t1) = match curve.period() {
             Some(period) => {
                 let (lo, hi) = curve.defined_range(curve.period_start());
-                let (start, _) = curve.project(self.at(point), lo, hi);
+                let (start, _) = curve.project(from, lo, hi);
                 (start, start - period / 2.0, start + period / 2.0)
             }
-            None => (curve.project(self.at(point), f.t0, f.t1).0, f.t0, f.t1),
+            None => (curve.project(from, f.t0, f.t1).0, f.t0, f.t1),
         };
         self.curves.push(curve.clone());
         FootColumns {
@@ -1769,15 +1829,16 @@ impl Builder<'_> {
     }
 
     /// The common point of two curves ([`Sketch::common_point`]), at which tangency and continuity are formulated
-    /// whenever there is one, not only at a shared end. This is no choice among solutions: tangent curves meet only
-    /// at their point of contact (lines: lie on each other), so a point on both is that point. Formulated anywhere
-    /// instead, "distance equal to a radius" would have a double root there: the distance of the centre from a line
-    /// through a point of the circle is r·cos θ for the angle θ between the line and the tangent at that point, so the
-    /// residual is about −r·θ²/2, never positive, with a vanishing gradient in θ. Its row equals that of the point on
-    /// the circle, so the system is singular at the solution: the analysis counts a degree of freedom too many, and
-    /// the solver, which sees no first-order effect of turning the line, lowers the residual by shrinking the radius
-    /// and stops with the angle still open by about √(2·target/r). Two circles with a point on both behave the same
-    /// way. At the common point the conditions have simple roots and independent rows.
+    /// whenever there is one, not only at a shared end: also at one that the model puts on both as the sketch lies now.
+    /// This is no choice among solutions: tangent curves meet only at their point of contact (lines: lie on each other),
+    /// so a point on both is that point. Formulated anywhere instead, "distance equal to a radius" would have a double
+    /// root there: the distance of the centre from a line through a point of the circle is r·cos θ for the angle θ
+    /// between the line and the tangent at that point, so the residual is about −r·θ²/2, never positive, with a
+    /// vanishing gradient in θ. Its row equals that of the point on the circle, so the system is singular at the
+    /// solution: the analysis counts a degree of freedom too many, and the solver, which sees no first-order effect of
+    /// turning the line, lowers the residual by shrinking the radius and stops with the angle still open by about
+    /// √(2·target/r). Two circles with a point on both behave the same way. At the common point the conditions have
+    /// simple roots and independent rows.
     ///
     /// # Cost
     /// That of [`Sketch::common_point`].
@@ -1913,7 +1974,7 @@ impl Builder<'_> {
 
     /// Continuity of `order` (1 for tangency, 2 or 3) at the common point. With a spline by control points every order
     /// from 1 on by the rows of [`Equation::EndContinuity`] from the jets there ([`Builder::jets_at`]), scaled by the
-    /// length of the shorter curve where signs are taken from (at least the linear resolution). Otherwise two lines
+    /// length of the shorter curve ([`Builder::scale_of`], at least the linear resolution). Otherwise two lines
     /// continue straight, two arcs share their centre, in space also their plane (the tangent of the one in the plane
     /// of the other); for them G3 is G2, because their curvature is constant.
     fn continuous(&mut self, owner: ConstraintId, a: EntityId, b: EntityId, order: usize) {
@@ -1924,8 +1985,8 @@ impl Builder<'_> {
             self.jets.extend([ja, jb]);
             let (ja, jb) = (self.jets.len() - 2, self.jets.len() - 1);
             let length = smaller_exact(
-                self.curve_length(a),
-                self.curve_length(b),
+                self.scale_of(a),
+                self.scale_of(b),
                 "lengths of the state the system is built from, the scale of rows: at a tie either",
             );
             let length = larger_exact(
@@ -2001,7 +2062,8 @@ impl Builder<'_> {
 
     /// The jets of the curves `a` and `b` at their common point ([`Builder::common_point`]): of a curve that ends there
     /// running into it, of one that holds the point at a fraction of its range ([`Builder::sides`]) running to the side
-    /// opposite the other's tangent where signs are taken from, the branch the state decides.
+    /// opposite the other's tangent where signs are taken from, against a fixed curve where the sketch lay: the branch
+    /// the state decides.
     ///
     /// # Preconditions
     /// Both are lines, arcs, conics, fixed curves or splines by control points with a common point, an end of at least
@@ -2011,9 +2073,14 @@ impl Builder<'_> {
             .common_point(a, b)
             .expect("continuous curves have a common point, as the kinds of a constraint are checked");
         let (pa, pb) = (self.sides(a, joint), self.sides(b, joint));
+        let is_fixed = |e: EntityId| matches!(self.geometry(e), EntityGeometry::FixedCurve(_));
+        let state = match is_fixed(a) || is_fixed(b) {
+            true => self.places(),
+            false => self.signs(),
+        };
         let facing = |e: EntityId, t: f64, other: &Jet| {
             let forward = self.jet_of(e, joint, t, 1.0);
-            let along = forward.derivatives(self.signs())[0].dot(other.derivatives(self.signs())[0]);
+            let along = forward.derivatives(state)[0].dot(other.derivatives(state)[0]);
             self.jet_of(e, joint, t, -sign_of(along))
         };
         match (pa, pb) {
@@ -2114,15 +2181,30 @@ impl Builder<'_> {
         }
     }
 
-    /// The length of the curve of `e` in the sketch the system is built from; where its points give none there, as the
-    /// model moved some of them, that before the change; 0 where it has none in both.
-    fn curve_length(&self, e: EntityId) -> f64 {
-        let length_in = |sketch: &Sketch| {
-            sketch.try_entity(e)?;
-            let curve = sketch.entity_curve(e).ok().flatten()?;
-            curve.curve.length(curve.t0, curve.t1).ok()
+    /// The length that scales a row of the curve of `e`: of the chain of the points that give the curve, from its start
+    /// to its end (over the middle of an arc, the apex of a conic, the control points of a spline), in the sketch the
+    /// system is built from; of a fixed curve that of [`SCALE_CHORDS`] chords. It is of the order of the length of the
+    /// curve, and there also where the points give no curve or one whose length no integral reaches: a spline that
+    /// turns back in a cusp, a conic whose apex the model moved onto its chord. 0 only where all the points lie on each
+    /// other.
+    ///
+    /// # Preconditions
+    /// `e` is a line, an arc, a conic, a fixed curve or a spline by control points, as the kinds of a constraint are
+    /// checked.
+    ///
+    /// # Cost
+    /// O(points of the curve), an allocation for them; for a fixed curve [`SCALE_CHORDS`] + 1 evaluations.
+    fn scale_of(&self, e: EntityId) -> f64 {
+        let at = |p: &SketchPointId| self.sketch.point(*p).position;
+        let chain: Vec<Vec3> = match self.geometry(e) {
+            EntityGeometry::Line(l) => [l.start, l.end].iter().map(at).collect(),
+            EntityGeometry::Arc(a) => [a.start, a.mid, a.end].iter().map(at).collect(),
+            EntityGeometry::Conic(c) => [c.start, c.apex, c.end].iter().map(at).collect(),
+            EntityGeometry::ControlPointSpline(s) => s.points.iter().map(at).collect(),
+            EntityGeometry::FixedCurve(f) => part_bounds(f.t0, f.t1, SCALE_CHORDS).map(|t| f.curve.eval(t)).collect(),
+            _ => unreachable!("continuity takes lines, arcs, conics, fixed curves and splines by control points"),
         };
-        length_in(self.sketch).or_else(|| length_in(self.before)).unwrap_or(0.0)
+        chain.windows(2).map(|w| w[0].dist(w[1])).sum()
     }
 
     /// The straight direction of `e` in a condition at the point `common`: of a line its own; of a conic the leg from
@@ -2325,8 +2407,8 @@ impl Builder<'_> {
                     }
                 },
                 G::Fix { point } => {
-                    let source = if self.before.has_point(point) {
-                        self.before
+                    let source = if self.before.laid.has_point(point) {
+                        self.before.laid
                     } else {
                         self.sketch
                     };

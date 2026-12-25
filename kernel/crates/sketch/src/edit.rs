@@ -18,7 +18,6 @@ use pm_geometry::{CubicEnds, CurveEval};
 use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{Vec3, compare_exact};
 
-use crate::analysis::analyze;
 use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
@@ -274,7 +273,7 @@ pub enum SketchEdit {
     /// dimension (of an arc the dimension alone). The instances are there for the next edit, by their names
     /// ([`Sketch::instance_name`]). Only in a planar sketch.
     AddPattern {
-        /// The seeds, at least one: entities whose points define them, so no fixed curve.
+        /// The seeds, at least one: entities whose points define them, so no fixed curve. A conic brings its legs.
         seeds: Vec<SketchRef>,
         /// Where the instances lie; every step is new.
         layout: PatternSpec<SketchRef, SketchRef>,
@@ -286,7 +285,7 @@ pub enum SketchEdit {
     SetPattern {
         /// The pattern.
         pattern: SketchRef,
-        /// The seeds from now on.
+        /// The seeds from now on. A conic the pattern does not repeat yet brings its legs.
         seeds: Vec<SketchRef>,
         /// The layout from now on, with the steps it keeps and new ones.
         layout: PatternSpec<SketchRef, SketchRef>,
@@ -363,7 +362,8 @@ pub enum SketchEdit {
     SetDerivationKind {
         /// The derivation.
         derivation: SketchRef,
-        /// What it does now, of the same token as before (see [`DerivationKind::token`]).
+        /// What it does now, of the same token as before (see [`DerivationKind::token`]), an offset with the same rule
+        /// for its sides ([`DerivationKind::in_place_of`]).
         kind: DerivationKind,
         /// What it yields then, with the invariants of [`Derived`].
         derived: Derived,
@@ -386,8 +386,11 @@ impl Sketch {
     ///
     /// # Errors
     /// The first error of an edit (see the single methods), or of the solve: [`SketchError::Overconstrained`] with
-    /// the contradicting constraints, [`SketchError::NotConverged`]. Underdetermined is no error. A piece the batch cut
-    /// off an entity of this sketch is not there after a refusal: the error names the entity.
+    /// the contradicting constraints, [`SketchError::Against`] with those of this sketch that a constraint contradicts
+    /// which a tool of the batch made ([`Sketch::told`]), [`SketchError::NotConverged`]. Underdetermined is no error.
+    /// Where an entity that has a size has none with the edits, [`SketchError::Overconstrained`] with the constraints
+    /// that hold it at nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]). A piece the
+    /// batch cut off an entity of this sketch is not there after a refusal: the error names the entity.
     ///
     /// # Cost
     /// The edits (each O(1) to O(entities + constraints)), one solve and one QR decomposition of the Jacobian,
@@ -415,6 +418,23 @@ impl Sketch {
 
     /// [`Sketch::edit`], an error naming the objects of the working copy.
     fn edited(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
+        let (work, created) = self.applied(edits)?;
+        let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts)
+            .map_err(|refusal| self.told(refusal, &work, edits, &created))?;
+        if let Some(refusal) = self.collapsing(&work, &solved, edits, &created) {
+            return Err(refusal);
+        }
+        Ok((solved.analyzed(), created))
+    }
+
+    /// The working copy with `edits` in it, not solved, and per edit the names of what it created.
+    ///
+    /// # Errors
+    /// The first error of an edit (see the single methods).
+    ///
+    /// # Cost
+    /// The edits, each O(1) to O(entities + constraints).
+    fn applied(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let mut work = self.clone();
         let mut created: Vec<Vec<Name>> = Vec::with_capacity(edits.len());
         for edit in edits {
@@ -428,11 +448,54 @@ impl Sketch {
             work.release_relations();
         }
         work.settle_copies()?;
-        let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
-        let analysis = analyze(&solved.sketch, &solved.system, &solved.jacobian);
-        let mut sketch = solved.sketch;
-        sketch.set_analysis(analysis);
-        Ok((sketch, created))
+        Ok((work, created))
+    }
+
+    /// The sketch solved with other values of its dimensions, for a regeneration, e.g. of an instance of a pattern that
+    /// varies them. As [`Sketch::edit`] with a [`SketchEdit::SetValue`] each, except that it is not refused where an
+    /// entity can only have no size with them: nobody is there to take a refusal, and what needs the entity says that
+    /// it fails.
+    ///
+    /// # Parameters
+    /// - `values`: the dimensions by name, each with its new value.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::with_values`] and of [`Sketch::solve`].
+    ///
+    /// # Cost
+    /// That of [`Sketch::edit`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{Constraint, Sketch, SketchObject, ValueConstraint};
+    /// # use pm_geometry::Frame;
+    /// # use pm_naming::{Name, Token};
+    ///
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// # let sketch = Sketch::new(Name::numbered(None, Token::Sketch, 1), frame);
+    /// let (sketch, a) = sketch.add_point(Vec3::new(0.0, 0.0, 0.0))?;
+    /// let (sketch, b) = sketch.add_point(Vec3::new(10.0, 0.0, 0.0))?;
+    /// let distance = ValueConstraint::PointPointDistance { a: a.clone(), b: b.clone(), value: 10.0 };
+    /// let (sketch, distance) = sketch.add_constraint(Constraint::Value(distance))?;
+    /// let varied = sketch.solved_with_values(&[(distance, 25.0)])?;
+    /// let at = |name| match varied.object(name) {
+    ///     Ok(SketchObject::Point(p)) => varied.point(p).position,
+    ///     _ => unreachable!(),
+    /// };
+    /// assert!((at(&a).dist(at(&b)) - 25.0).abs() < 1e-6);
+    /// # Ok::<(), pm_sketch::SketchError>(())
+    /// ```
+    pub fn solved_with_values(&self, values: &[(Name, f64)]) -> Result<Sketch, SketchError> {
+        let edits: Vec<SketchEdit> = values
+            .iter()
+            .map(|(name, value)| SketchEdit::SetValue {
+                constraint: SketchRef::Name(name.clone()),
+                value: *value,
+            })
+            .collect();
+        let (work, _) = self.applied(&edits)?;
+        Ok(solve(&work, self.into(), &[], Diagnosis::Conflicts)?.analyzed())
     }
 
     /// Adds a point and returns its name, e.g. Sketch 1 / Point 7. Its z is discarded.
@@ -619,10 +682,10 @@ impl Sketch {
     }
 
     /// The sketch with the values of the named dimensions set and nothing else changed: nothing is solved, the analysis
-    /// stays that of the last structural change, and no point moves but the end of the step of a pattern, which goes to
-    /// the new spacing so that the solve leaves the seeds where they are. Fills a gap: the variables of a part set the
+    /// stays that of the last structural change, and no point moves. Fills a gap: the variables of a part set the
     /// values of the dimensions they drive into a sketch feature, which solves with them when it regenerates, from the
-    /// positions it stores.
+    /// positions it stores: as these are still those of the last solve, it tells what the change does to a conic, a
+    /// cut corner or a curve that leaves another one.
     ///
     /// # Parameters
     /// - `values`: the dimensions by name, each with its new value in the unit of the dimension (mm, rad, plain).
@@ -664,7 +727,6 @@ impl Sketch {
         for (name, value) in values {
             sketch.put_value(name, *value)?;
         }
-        sketch.lay_out_steps(self);
         Ok(sketch)
     }
 
@@ -1336,6 +1398,16 @@ impl Sketch {
         })
     }
 
+    /// The legs the spline or the conic `entity` has ([`EntityGeometry::leg_pairs`], [`Sketch::leg`]); none for any other
+    /// kind.
+    ///
+    /// # Cost
+    /// O(legs · points of all entities).
+    pub(crate) fn legs_of(&self, entity: EntityId) -> Vec<EntityId> {
+        let pairs = self.entity(entity).geometry.leg_pairs();
+        pairs.into_iter().filter_map(|pair| self.leg(pair)).collect()
+    }
+
     /// Adds the legs the spline or the conic `entity` lacks ([`EntityGeometry::leg_pairs`]): a construction line on
     /// each of its pairs that no construction line joins yet. Returns their names; none for any other kind.
     ///
@@ -1564,28 +1636,32 @@ impl Sketch {
         Ok(())
     }
 
-    /// Whether two curves meet where continuity takes them by their derivatives: at an end they share, or at an end of
-    /// the one that a `CurveFraction` holds inside the other (the contact of a bridge there), where the parameter of
-    /// the other is known.
+    /// The point where two curves meet so that continuity takes them by their derivatives: an end they share, else an end
+    /// of the one that a `CurveFraction` holds inside the other (the contact of a bridge there), where the parameter of
+    /// the other is known. An end that lies on the other curve in another way is none, as its parameter there is not
+    /// known.
+    ///
+    /// # Returns
+    /// The point, of several the first along `a`, then along `b`; none if the curves do not meet.
+    ///
+    /// # Cost
+    /// O(constraints).
+    pub(crate) fn meeting_point(&self, a: EntityId, b: EntityId) -> Option<SketchPointId> {
+        let kind = |e: EntityId| &self.entity(e).geometry;
+        kind(a).shared_end(kind(b)).or_else(|| {
+            [(a, b), (b, a)].into_iter().find_map(|(x, y)| {
+                let (start, end) = kind(x).ends()?;
+                [start, end].into_iter().find(|&p| self.fraction_of(p, y).is_some())
+            })
+        })
+    }
+
+    /// Whether two curves meet where continuity takes them by their derivatives ([`Sketch::meeting_point`]).
     ///
     /// # Cost
     /// O(constraints).
     pub(crate) fn meet(&self, a: EntityId, b: EntityId) -> bool {
-        let kind = |e: EntityId| &self.entity(e).geometry;
-        let held = |p: SketchPointId, c: EntityId| {
-            self.constraints().any(|(_, k)| {
-                matches!(
-                    k.constraint,
-                    Constraint::Value(ValueConstraint::CurveFraction { point, curve, .. }) if point == p && curve == c
-                )
-            })
-        };
-        kind(a).shared_end(kind(b)).is_some()
-            || [(a, b), (b, a)].into_iter().any(|(x, y)| {
-                kind(x)
-                    .ends()
-                    .is_some_and(|(start, end)| held(start, y) || held(end, y))
-            })
+        self.meeting_point(a, b).is_some()
     }
 
     /// Whether a relation that the solver formulates at a point of both its curves has that point, its contact:

@@ -182,7 +182,7 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 8 | a drag of an instance | pulls its point; seed and step follow, as far as they are free |
 | 9 | a dimension or relation on an instance, also between two of them | allowed; it moves the seed and the step (principle 3) |
 | 10 | trim, split, extend, fillet, chamfer on an instance | its entity becomes one of the user (principle 5) |
-| 11 | the same on a seed | every instance follows (principle 5); where something of the user hangs on the sharp corner of an instance (an end, a dimension, a relation), that corner stays there as the one of the seed does, also in an instance of an instance, where that is an entity of the user by now, and where the end of a step stands for the corner |
+| 11 | the same on a seed | every instance follows (principle 5); where something of the user hangs on the sharp corner of an instance (an end, a dimension, a relation), that corner stays there as the one of the seed does. That holds in a later pattern as well, also where it repeats an entity the user took over in that instance (10), and where the end of a step stands for the corner |
 | 12 | insert a point into a spline, raise its degree, convert it, change a text, on an instance | refused, naming the seed to change |
 | 13 | a text as a seed | allowed: a rigid motion keeps it a text |
 | 14 | a fixed curve as a seed | refused (`NotRepeatable`): its curve would move with unknowns, and the relations on a fixed curve take it as constant |
@@ -203,6 +203,7 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 29 | the source of a seed or of the centre is gone | the sketch reports it (`Lost`), naming it, instead of repeating less without a word |
 | 30 | a seed becomes a curve its points do not define | reported (`NotRepeatable`) |
 | 31 | a curve of the user runs on from an instance or stands on it, and the seed turns, or a new number of the step takes the instance past its other end | the curve goes along with the instance and keeps its side, the seed stays where the user or the model has it ([sketch-solver.md](sketch-solver.md), 7) |
+| 32 | a conic as a seed | brings its two legs, selected or not, each once: every instance shows its triangle, as the image of a mirror does. The pieces of one whose legs are seeds have their legs repeated as well, and a conic the user takes over in an instance (10) takes its legs there along. A pattern that has the conic already keeps the seeds it is given: legs left out stay out, and one stored without them stays as it is |
 
 ### Errors
 
@@ -293,3 +294,4 @@ Also measured: an arc and its image have as many degrees of freedom as the arc a
 4. **Dissolve a pattern** into free entities.
 5. **Patterns along a curve** and in the 3D sketch.
 6. **A face as a seed.** The outline of a face that was converted is repeated line by line, so an edge the face gets later is not in the instances (case 28), and a contour that needs it is open there.
+7. **The legs of a spline.** The handles and the control polygon of a spline are repeated only where they are selected with it, unlike the legs of a conic (case 32) and unlike in a mirror. To bring them, every edit of the points of a spline has to give its new legs to the patterns, as the cut into pieces does.

@@ -188,6 +188,35 @@ impl Plane {
         }
     }
 
+    /// Which way the polygon `corners`, whose corners lie in the plane, runs around its normal: `Greater`
+    /// counterclockwise, `Less` clockwise, and `Within` where it encloses no area that stands out of corners that may
+    /// lie off by `tol`: an area of at most the tolerance along its whole length.
+    ///
+    /// # Cost
+    /// O(corners), a square root per side.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane};
+    /// use pm_numerics::{Comparison, Vec3};
+    ///
+    /// let ground = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let mut corners = [Vec3::ZERO, Vec3::X, Vec3::X + Vec3::Y];
+    /// assert_eq!(ground.turn_of(&corners, 1e-9), Comparison::Greater);
+    /// corners.reverse();
+    /// assert_eq!(ground.turn_of(&corners, 1e-9), Comparison::Less);
+    /// // Three corners on a line enclose nothing.
+    /// assert_eq!(ground.turn_of(&[Vec3::ZERO, Vec3::X, Vec3::X * 2.0], 1e-9), Comparison::Within);
+    /// ```
+    pub fn turn_of(&self, corners: &[Vec3], tol: f64) -> Comparison {
+        let next = corners.iter().cycle().skip(1);
+        let around: f64 = corners.iter().zip(next).map(|(a, b)| a.dist(*b)).sum();
+        classify(
+            Vec3::area_vector(corners.iter().copied()).dot(self.frame().z()),
+            tol * around,
+        )
+    }
+
     /// The signed distance s along `direction` from `point` to this plane: point + s · direction lies on it, s = (o −
     /// point) · z / (direction · z) with the origin o and the normal z.
     ///
@@ -455,6 +484,28 @@ mod tests {
         assert!(Plane::across(point, Vec3::ZERO, beside).is_none());
         assert!(Plane::across(point, along, Vec3::ZERO).is_none());
         assert!(Plane::across(point, along, along * -2.0).is_none());
+    }
+
+    #[test]
+    fn a_polygon_turns_around_the_normal_of_its_plane_or_encloses_nothing() {
+        // A dart in a plane askew to the axes: its reflex corner does not change the sign of its area.
+        let plane = plane_at(Vec3::new(3.0, -1.0, 2.0), Vec3::new(1.0, 2.0, -2.0) * (1.0 / 3.0));
+        let at = |(u, v): (f64, f64)| plane.eval(u, v);
+        let mut dart = [(0.0, 0.0), (4.0, -1.0), (1.0, 1.0), (-1.0, 4.0)].map(at);
+        assert_eq!(plane.turn_of(&dart, 1e-6), Comparison::Greater);
+        // Whichever corner comes first.
+        dart.rotate_left(2);
+        assert_eq!(plane.turn_of(&dart, 1e-6), Comparison::Greater);
+        dart.reverse();
+        assert_eq!(plane.turn_of(&dart, 1e-6), Comparison::Less);
+        // Seen against the normal it turns the other way.
+        let back = plane_at(plane.frame().origin(), -plane.frame().z());
+        assert_eq!(back.turn_of(&dart, 1e-6), Comparison::Greater);
+        // A strip of 10 by half the tolerance is a line, one of 10 by four times the tolerance is an area.
+        let strip = |width: f64| [(0.0, 0.0), (10.0, 0.0), (10.0, width), (0.0, width)].map(at);
+        assert_eq!(plane.turn_of(&strip(5e-7), 1e-6), Comparison::Within);
+        assert_eq!(plane.turn_of(&strip(4e-6), 1e-6), Comparison::Greater);
+        assert_eq!(plane.turn_of(&[], 1e-6), Comparison::Within);
     }
 
     #[test]

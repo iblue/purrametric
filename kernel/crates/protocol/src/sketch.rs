@@ -144,10 +144,10 @@ pub enum SketchOp {
         line: SketchRef,
     },
     /// Repeat entities of the sketch along one or two directions or about a point. The pattern owns its instances:
-    /// points and entities of the sketch that follow their originals. Creates the pattern, then per direction its step,
-    /// a construction line or arc, with its new points (its end; of an arc its middle and its end), its direction and
-    /// its dimension (of an arc the dimension alone). An object of the model before the sketch is no seed: it is
-    /// converted first.
+    /// points and entities of the sketch that follow their originals. A conic brings its legs. Creates the pattern,
+    /// then per direction its step, a construction line or arc, with its new points (its end; of an arc its middle and
+    /// its end), its direction and its dimension (of an arc the dimension alone). An object of the model before the
+    /// sketch is no seed: it is converted first.
     AddPattern {
         /// The entities, at least one.
         seeds: Vec<SketchRef>,
@@ -161,7 +161,7 @@ pub enum SketchOp {
     SetPattern {
         /// The pattern.
         pattern: SketchRef,
-        /// The entities it repeats from now on, at least one.
+        /// The entities it repeats from now on, at least one; a conic it does not repeat yet brings its legs.
         seeds: Vec<SketchRef>,
         /// Where the instances lie from now on, with the steps it keeps and new ones.
         layout: SketchPatternSpec,
@@ -304,8 +304,8 @@ pub enum SketchChamferSpec {
 pub enum DerivationKindSpec {
     /// The orthogonal projection into the plane of the sketch (Convert Entities).
     Convert,
-    /// The projection moved sideways (Offset Entities): outward of a closed chain and to the left of an open one for
-    /// a positive distance.
+    /// The projection moved sideways (Offset Entities): for a positive distance outward of a closed chain, and an open
+    /// one away from the first of the faces and regions among the sources that lies on one side of it.
     Offset {
         /// The distance in millimetres with the side as its sign, not zero.
         distance: f64,

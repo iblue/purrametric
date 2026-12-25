@@ -59,9 +59,11 @@ function OpenMenu({ label, sections, layout, onChosen, anchor, onClose }: OpenMe
           label={label}
           onChoose={(id) => {
             onChosen?.(id);
-            // The focus returns first: a command that moves it on (a page that takes a field) does so after.
-            onClose(true);
-            commandById(id).run(context);
+            const command = commandById(id);
+            // The focus returns first: a command that moves it on (a page that takes a field) does so after. One that
+            // takes the keys leaves it to the page, where they reach the view.
+            onClose(!command.takesKeys);
+            command.run(context);
           }}
           onClose={() => onClose(true)}
         />

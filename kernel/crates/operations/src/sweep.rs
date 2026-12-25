@@ -1833,7 +1833,7 @@ fn sheet_arises_once(world: &World, curves: &CurveProfile, p: &Profile, vector: 
                 .iter()
                 .map(|step| EdgeImage::itself(world, step.edge))
                 .collect();
-            if let Some((a, b)) = contour_meeting(world, contour, &images, |p| p, &|_, _, _| true) {
+            if let Some((a, b)) = contour_meeting(world, contour, &images, p.normal, |p| p, &|_, _, _| true) {
                 return Err(SweepError::CrossesItself(images[a].edge, images[b].edge));
             }
         }
@@ -1886,7 +1886,7 @@ fn sheet_arises_once(world: &World, curves: &CurveProfile, p: &Profile, vector: 
                 }
             }
         };
-        if let Some((a, b)) = contour_meeting(world, contour, &images, onto, &counts) {
+        if let Some((a, b)) = contour_meeting(world, contour, &images, plane.frame().z(), onto, &counts) {
             return Err(SweepError::CrossesItself(images[a].edge, images[b].edge));
         }
     }
@@ -2004,12 +2004,16 @@ impl<'w> EdgeImage<'w> {
 /// deviation of the image) whose vertices lie at `onto` of the points of the vertices ([`first_meeting`], with
 /// `counts`): the indices of the steps.
 ///
+/// # Preconditions
+/// The images lie in one plane with the unit normal `normal`, each within its tolerance.
+///
 /// # Cost
 /// That of [`first_meeting`] for the images.
 fn contour_meeting(
     world: &World,
     contour: &CurveContour,
     images: &[EdgeImage<'_>],
+    normal: Vec3,
     onto: impl Fn(Vec3) -> Vec3,
     counts: &dyn Fn(usize, usize, Meeting<'_>) -> bool,
 ) -> Option<(usize, usize)> {
@@ -2047,7 +2051,7 @@ fn contour_meeting(
             }
         })
         .collect();
-    first_meeting(&spans, &joints, counts)
+    first_meeting(&spans, &joints, normal, counts)
 }
 
 /// The product of the profile `p` with the translation by `vector`: one body, a solid for a profile with a face, a

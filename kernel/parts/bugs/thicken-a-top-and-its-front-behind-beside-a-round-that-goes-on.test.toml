@@ -1,0 +1,23 @@
+description = "The top of a block, 37 by 30 mm, its front of 37 by 20 mm and the round of radius 13 mm in which the top goes on, thickened by 2 mm behind, into the block. The front ends where the round begins, and the round reaches 10 mm farther to the front. The wall over the round ends beside the one over the front in the plane across the Edge between the top and the front."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 20
+vertices = 13
+genus = 0
+volume = 31149.291584566752
+area = 6564.278669161685
+centroid = [25.515094614738654, 9.669509613327211, 16.436516069758834]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 19
+genus = 0
+volume = 5059.964473723102
+area = 5515.362697409257
+centroid = [26.295313511662126, 15.07331096469318, 20.17549530329935]

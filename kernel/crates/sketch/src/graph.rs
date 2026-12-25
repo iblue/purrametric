@@ -27,9 +27,12 @@
 //!    no points of the sketch), the intersection points and the marks; two that lie at most the linear resolution
 //!    apart are one node (connected components). Its position is that of the sketch point with the smallest ID among
 //!    them, otherwise that of the first end of a stroke, otherwise that of the first intersection point, otherwise
-//!    that of the first mark. An intersection at the end of a curve thereby becomes its end point. A member farther
-//!    than the linear resolution from its node (a chain of close points) is `Crowded`. A curve passes every node
-//!    that lies on it within the linear resolution.
+//!    that of the first mark. An intersection at the end of a curve thereby becomes its end point. A curve passes
+//!    every node that lies on it within the linear resolution. A member farther than the linear resolution from its
+//!    node lies at the end of a chain of close points. An intersection there is one at the node if both its curves
+//!    pass the node: two curves that meet at a flat angle leave each other at a place that is only as sure as the
+//!    rounding over the angle, and several that lie on each other each find another one. Any other member there is
+//!    `Crowded`.
 //! 4. **Edges:** every curve is cut at the parameters of its nodes; each piece between consecutive nodes is an edge,
 //!    directed like the entity. A closed curve without nodes is one edge without nodes. For the regions, pieces lying
 //!    on each other are one edge with several entities; its direction and curve are those of the entity with the
@@ -96,6 +99,66 @@ pub struct OtherCurve {
     pub t1: f64,
     /// The curve runs in the direction of the edge.
     pub same: bool,
+}
+
+impl ArrangementEdge {
+    /// The same edge as a piece of another curve that lies on it: over the range of that curve and in its direction,
+    /// with the curve it was given by among the others.
+    ///
+    /// # Parameters
+    /// - `k`: the position of the curve in [`ArrangementEdge::others`].
+    ///
+    /// # Preconditions
+    /// `k` is a position in `others`.
+    ///
+    /// # Cost
+    /// O(`others`), with an allocation for them.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::{ArrangementEdge, OtherCurve};
+    ///
+    /// // A piece of curve 0 from node 5 to node 6, on which curve 3 runs the other way.
+    /// let back = OtherCurve { curve: 3, t0: 7.0, t1: 9.0, same: false };
+    /// let edge = ArrangementEdge { curve: 0, t0: 0.0, t1: 2.0, from: Some(5), to: Some(6), others: vec![back] };
+    /// let on = edge.on_other(0);
+    /// assert_eq!((on.curve, on.t0, on.t1, on.from, on.to), (3, 7.0, 9.0, Some(6), Some(5)));
+    /// assert_eq!(on.others, [OtherCurve { curve: 0, t0: 0.0, t1: 2.0, same: false }]);
+    /// ```
+    pub fn on_other(&self, k: usize) -> ArrangementEdge {
+        let to = self.others[k];
+        let (from, end) = if to.same {
+            (self.from, self.to)
+        } else {
+            (self.to, self.from)
+        };
+        // Two curves run the same way where both run along the edge or both against it.
+        let mut others: Vec<OtherCurve> = self
+            .others
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| i != k)
+            .map(|(_, other)| OtherCurve {
+                same: other.same == to.same,
+                ..*other
+            })
+            .collect();
+        others.push(OtherCurve {
+            curve: self.curve,
+            t0: self.t0,
+            t1: self.t1,
+            same: to.same,
+        });
+        others.sort_by_key(|other| other.curve);
+        ArrangementEdge {
+            curve: to.curve,
+            t0: to.t0,
+            t1: to.t1,
+            from,
+            to: end,
+            others,
+        }
+    }
 }
 
 /// The graph of the curves of a sketch (see the module, steps 1 to 4): its curves, its nodes and its edges, the
@@ -384,7 +447,10 @@ impl Sketch {
         } = joined_points(&positions);
         let mut crowded_nodes = vec![false; nodes.len()];
         for (i, &c) in crowded.iter().enumerate() {
-            crowded_nodes[node_of[i]] |= c;
+            crowded_nodes[node_of[i]] |= c && !(first_hit..first_mark).contains(&i);
+        }
+        for (c, list) in occurrences.iter_mut().enumerate() {
+            passes_at_nodes(&curves[c].curve, list, (&nodes, &node_of), &crowded, &mut crowded_nodes);
         }
         let mut names: Vec<Name> = occurrences
             .iter()
@@ -505,6 +571,55 @@ pub(crate) fn joined_points(positions: &[Vec3]) -> JoinedPoints {
         node_of,
         nodes,
         crowded,
+    }
+}
+
+/// Step 3, the intersections at the end of a chain of close points: moves each pass of `curve` in `list` that is an
+/// item of `crowded` to where the curve passes the node of the item, of `nodes` by `node_of`: where another of its
+/// passes is, or the place next to the node if that lies within the linear resolution of it. Marks the node in
+/// `crowded_nodes` if the curve does not pass it there. The ends of the curve stay.
+///
+/// # Cost
+/// O(passes of the curve) and a projection for each pass that is crowded.
+fn passes_at_nodes(
+    curve: &EntityCurve,
+    list: &mut [Occurrence],
+    (nodes, node_of): (&[Vec3], &[usize]),
+    crowded: &[bool],
+    crowded_nodes: &mut [bool],
+) {
+    let period = curve.t1 - curve.t0;
+    for i in 0..list.len() {
+        let Occurrence { t, item, end } = list[i];
+        if end || !crowded[item] {
+            continue;
+        }
+        let node = node_of[item];
+        // On a closed curve the pass at the node may be written across the seam.
+        let beside = |there: f64| match curve.closed {
+            true => representative_from(there, t - period / 2.0, period),
+            false => there,
+        };
+        // The same pass, not another one of a curve that comes back to the node: the curve is no farther from the node
+        // halfway than at the intersection.
+        let away = curve.curve.eval(t).dist(nodes[node]);
+        let is_same_pass = |there: f64| curve.curve.eval((t + there) / 2.0).coincides(nodes[node], away);
+        let passed = list
+            .iter()
+            .filter(|o| node_of[o.item] == node && !crowded[o.item])
+            .map(|o| beside(o.t))
+            .find(|&there| is_same_pass(there));
+        let there = passed.or_else(|| {
+            let (there, distance) = curve.curve.project(nodes[node], curve.t0, curve.t1);
+            match classify(distance, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => Some(beside(there)).filter(|&there| is_same_pass(there)),
+                Comparison::Greater => None,
+            }
+        });
+        match there {
+            Some(there) => list[i].t = there,
+            None => crowded_nodes[node] = true,
+        }
     }
 }
 
@@ -764,10 +879,10 @@ fn self_hits(arranged: &NamedCurve, space: SketchSpace) -> Result<Vec<(f64, f64,
 }
 
 /// Step 4 for one curve: its edges between consecutive nodes, appended to `edges`. Consecutive passes of the same node
-/// are one where the curve stays at the node between them (its middle lies within the linear resolution of the node,
-/// `nodes` their positions), as where two intersections find one point at parameters a little apart; a curve that
-/// leaves the node and comes back (a spline that crosses itself) passes it twice, with the loop between them as an
-/// edge.
+/// are one where the curve stays there between them (its middle lies within the linear resolution of the node, `nodes`
+/// their positions, or of the first pass, as the node may lie that far off the curve), as where two intersections find
+/// one point at parameters a little apart; a curve that leaves the node and comes back (a spline that crosses itself)
+/// passes it twice, with the loop between them as an edge.
 fn cut_curve(
     c: usize,
     curve: &EntityCurve,
@@ -790,12 +905,10 @@ fn cut_curve(
         .then(b.end.cmp(&a.end))
         .then(a.item.cmp(&b.item))
     });
-    // Whether the curve stays at the node `item` from t to s: its middle within the linear resolution of the node.
+    // Whether the curve stays at the node `item` from t to s.
     let stays = |t: f64, s: f64, item: usize| {
-        curve
-            .curve
-            .eval((t + s) / 2.0)
-            .coincides(nodes[item], LINEAR_RESOLUTION)
+        let middle = curve.curve.eval((t + s) / 2.0);
+        middle.coincides(nodes[item], LINEAR_RESOLUTION) || middle.coincides(curve.curve.eval(t), LINEAR_RESOLUTION)
     };
     // Consecutive passes of the same node where the curve stays there are one; an end of the curve gives its exact
     // parameter.

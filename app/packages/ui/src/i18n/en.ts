@@ -1456,14 +1456,12 @@ export const en = {
   'hint.tool.arc': 'Click the centre, the start and the end. The pointer’s motion sets the direction.',
   'hint.tool.tangentArc': 'Click the end of a line or an arc, or anywhere on a curve, then the end of the arc.',
   'hint.tool.conic':
-    'Click the start and the end, then the apex, where the tangents at both ends meet, then a point that sets how full ' +
-    'the curve is: rho goes from 0 at the straight line to 1 at the apex.',
+    'Click the start and the end, then the apex, where the tangents at both ends meet, then a point that sets how full the curve is (rho, from 0 to 1).',
   'hint.tool.spline':
     'Click the points the curve runs through; a double click, Enter or Esc ends it, a click on the first point ' +
     'closes it.',
   'hint.tool.controlPointSpline':
-    'Click the control points; a double click, Enter or Esc ends the spline, a click on the first point closes it. ' +
-    'The degree is set below; while there are few points it is their number less one.',
+    'Click the control points; a double click, Enter or Esc ends the spline, a click on the first closes it. The degree is set below; it stays below the number of points.',
   'hint.tool.text': 'Click where the text begins, then type. The point above the start turns and scales the text.',
   'hint.tool.threePointArc': 'Click the start and the end, then a point the arc runs through.',
   'hint.tool.point': 'Click to place a point.',
@@ -1480,7 +1478,7 @@ export const en = {
     'Click a corner where two lines meet. The first distance lies on the line nearer to the pointer. The original corner stays as a point on both lines.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
   'hint.tool.bridge':
-    'Click where the bridge leaves a curve, at its end or along it, then where it meets another curve. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
+    'Click where the bridge leaves a curve, at its end or along it, then where it meets another. Continuity and tension are set below; the tension stays as a dimension.',
   'hint.tool.mirror':
     'Select entities, press Enter, then click a line of the sketch or of the model. Images and originals follow each other.',
   'hint.tool.linearPattern':
@@ -2327,11 +2325,11 @@ export const en = {
   'error.Operation.Thicken.Collapses': '{o0} would keep no length: the thickness is too large for the faces beside it.',
   'error.Operation.Thicken.VertexSplits':
     'The offset faces no longer meet in one point at {o0}: a new edge would have to appear there.',
+  'error.Operation.Thicken.OverlapsAtRim':
+    'At {o0} an edge meets the boundary of the surface. The offset faces beside it overlap there in a way that cannot be built yet.',
   'error.Operation.Thicken.EdgeLost': 'The offset faces at {o0} no longer meet along an edge.',
   'error.Operation.Thicken.Steps':
     'The faces at {o0} meet smoothly but move by different distances: their offsets no longer meet.',
-  'error.Operation.Thicken.SideLeans':
-    'The side face along {o0} is curved and would have to end at a slant, because a sharp edge of the surface ends beside it. The kernel cannot build that exactly yet.',
   'error.Operation.Thicken.LayersCross':
     'The two layers of {o0} cut through each other. Reduce the thickness or change the side.',
   'error.Operation.Thicken.Crosses': 'The offsets of {o0} and {o1} cut each other: the solid would run through itself.',
@@ -2430,11 +2428,11 @@ export const en = {
   'error.Operation.Offset.Collapses': '{o0} would keep no length: the faces beside it are moved too far.',
   'error.Operation.Offset.VertexSplits':
     'The moved faces no longer meet in one point at {o0}: a new edge would have to appear there.',
+  'error.Operation.Offset.OverlapsAtRim':
+    'At {o0} an edge meets the boundary of the surface. The moved faces beside it overlap there in a way that cannot be built yet.',
   'error.Operation.Offset.EdgeLost': 'The moved faces at {o0} no longer meet along an edge.',
   'error.Operation.Offset.Steps':
     'The faces at {o0} meet smoothly but are moved differently: moved, they no longer meet.',
-  'error.Operation.Offset.SideLeans':
-    'The step face along {o0} is curved and would have to end at a slant, because a sharp edge ends beside it. The kernel cannot build that exactly yet.',
   'error.Operation.Offset.Crosses':
     'The moved faces at {o0} and {o1} cut each other: the result would run through itself.',
   'error.Operation.Offset.LoopsPass': 'The edges of {o0} would pass each other: the face is moved too far.',
@@ -2480,6 +2478,7 @@ export const en = {
     'The axis of a hole cannot be intersected with {o0} yet.',
   'error.Sketch.Overconstrained.one': 'The sketch is over constrained: {o0} contradicts what already holds.',
   'error.Sketch.Overconstrained.other': 'The sketch is over constrained: {objects} contradict each other.',
+  'error.Sketch.Against': 'The sketch would be over constrained: the change contradicts {objects}.',
   'error.Sketch.ArcDiameterTooSmall':
     'The fixed endpoints of {o0} are farther apart than its diameter. Increase the radius or release an endpoint.',
   'error.Sketch.NotConverged': 'The sketch could not be solved.',

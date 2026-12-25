@@ -499,7 +499,7 @@ fn curves_that_meet_in_a_point_new_to_the_sketch_had_no_sides_before() {
             })
         };
         let (after, new) = before.edit(&[at(20.0, 7.0), on(3), on(6)]).expect("solves");
-        assert!(after.hinges(&before, Among::All).is_empty());
+        assert!(after.hinges((&before).into(), Among::All).is_empty());
         let [p, a, b] = [&new[0][0], &c[1][0], &c[5][0]].map(|name| position(&after, name));
         assert!((p - a).cross(b - a).length() / (b - a).length() < ALIKE);
     }
@@ -525,8 +525,12 @@ fn curves_that_meet_in_a_point_that_was_on_one_of_them_had_no_sides_before() {
         let [end, on] = [4, 3].map(|edit: usize| SketchRef::Name(c[edit][0].clone()));
         let onto = condition(G::PointOnCurve { point: end, curve: on });
         let (after, _) = before.edit(&[onto]).expect("solves");
-        assert!(after.hinges(&before, Among::All).is_empty());
-        assert_eq!(after.hinges(&after, Among::All).len(), 1, "from now on they have");
+        assert!(after.hinges((&before).into(), Among::All).is_empty());
+        assert_eq!(
+            after.hinges((&after).into(), Among::All).len(),
+            1,
+            "from now on they have"
+        );
     }
 }
 
@@ -552,10 +556,13 @@ fn an_edge_that_is_new_to_the_sketch_has_not_moved() {
     let (after, _) = before
         .edit(&[second, line(SketchRef::Name(c[1][0].clone()), joint())])
         .expect("solves");
-    let hinges = after.hinges(&before, Among::All);
+    let hinges = after.hinges((&before).into(), Among::All);
     assert_eq!(hinges.len(), 1);
     for turning in Turning::ALL {
-        assert!(after.turned(&before, &hinges, &[], turning).is_none(), "{turning:?}");
+        assert!(
+            after.turned((&before).into(), &hinges, &[], turning).is_none(),
+            "{turning:?}"
+        );
     }
 }
 
@@ -566,6 +573,117 @@ enum CutAt {
     Joint,
     /// At the other end of that line.
     FarEnd,
+}
+
+#[test]
+fn a_curve_cut_back_from_a_joint_still_leaves_it_to_the_side_it_did() {
+    // Two lines make a corner, a construction line stands there on one of them at a right angle or runs on from the
+    // other one.
+    // Whichever way the lines are drawn, cutting the corner moves none of the three, and turns nothing over.
+    let chamfer = |corner, first| SketchEdit::Chamfer {
+        corner,
+        first,
+        size: ChamferSize::Equal { distance: 2.0 },
+    };
+    let fillet = |corner, _| SketchEdit::Fillet { corner, radius: 2.0 };
+    let along = |k: usize, corner: SketchRef, turned: bool| match turned {
+        true => line(corner, created(k, 0)),
+        false => line(created(k, 0), corner),
+    };
+    let relations = |[down, back, third]: [SketchRef; 3]| {
+        [
+            G::Perpendicular {
+                line_a: third.clone(),
+                line_b: down.clone(),
+            },
+            G::Collinear {
+                line_a: back.clone(),
+                line_b: third,
+            },
+            G::Perpendicular {
+                line_a: down,
+                line_b: back,
+            },
+        ]
+    };
+    for turned in [[false, false], [false, true], [true, false], [true, true]] {
+        for (r, relation) in relations([4, 5, 6].map(|k| created(k, 0))).into_iter().enumerate() {
+            for cut in [&chamfer as &dyn Fn(SketchRef, SketchRef) -> SketchEdit, &fillet] {
+                let case = format!("{turned:?}, relation {r}");
+                let edits = [
+                    at(10.0, 20.0),
+                    at(10.0, -3.0),
+                    at(-35.0, 20.0),
+                    at(50.0, 20.0),
+                    along(1, created(0, 0), turned[0]),
+                    along(2, created(0, 0), turned[1]),
+                    SketchEdit::AddEntity {
+                        geometry: EntityGeometry::Line(LineEntity {
+                            start: created(0, 0),
+                            end: created(3, 0),
+                        }),
+                        construction: true,
+                    },
+                    condition(relation.clone()),
+                ];
+                let (s, names) = Sketch::new(sketch_name(), ground())
+                    .edit(&edits)
+                    .expect("drawn as it is held");
+                let named = |k: usize| SketchRef::Name(names[k][0].clone());
+                let (after, _) = s.edit(&[cut(named(0), named(4))]).expect("the corner is cut");
+                assert!(
+                    after.hinges((&s).into(), Among::All).iter().all(|h| !h.has_flipped),
+                    "{case}"
+                );
+                for (id, p) in s.points() {
+                    assert!(
+                        after.point(id).position.dist(p.position) < ALIKE,
+                        "{case}: {:?}",
+                        p.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_curve_trimmed_to_a_joint_inside_it_still_leaves_it_to_the_side_it_did() {
+    // A line stands inside another one, which is trimmed there on either side and ends at the joint then.
+    let edits = [
+        at(-20.0, 5.0),
+        at(30.0, 5.0),
+        at(4.0, 5.0),
+        at(4.0, 25.0),
+        line(created(0, 0), created(1, 0)),
+        line(created(2, 0), created(3, 0)),
+        condition(G::PointOnCurve {
+            point: created(2, 0),
+            curve: created(4, 0),
+        }),
+        condition(G::Perpendicular {
+            line_a: created(5, 0),
+            line_b: created(4, 0),
+        }),
+    ];
+    let (s, names) = Sketch::new(sketch_name(), ground())
+        .edit(&edits)
+        .expect("drawn as it is held");
+    for x in [-10.0, 20.0] {
+        let trim = SketchEdit::Trim {
+            entity: SketchRef::Name(names[4][0].clone()),
+            pick: Vec3::new(x, 5.0, 0.0),
+        };
+        let (after, _) = s.edit(&[trim]).expect("trimmed");
+        assert!(
+            after.hinges((&s).into(), Among::All).iter().all(|h| !h.has_flipped),
+            "{x}"
+        );
+        for k in [2, 3] {
+            let place = |s: &Sketch| position(s, &names[k][0]);
+            assert!(place(&after).dist(place(&s)) < ALIKE, "{x}");
+        }
+    }
 }
 
 #[test]
@@ -600,7 +718,11 @@ fn a_cut_corner_on_a_line_that_runs_on_turns_along_with_the_edge_however_far_it_
                     let moved = s
                         .with_derived(&[taken(SketchSpace::Planar, edge_kind, &motion)], &Nowhere)
                         .unwrap_or_else(|e| panic!("{case}: {e:?}"));
-                    let flipped = moved.hinges(&s, Among::All).iter().filter(|h| h.has_flipped).count();
+                    let flipped = moved
+                        .hinges((&s).into(), Among::All)
+                        .iter()
+                        .filter(|h| h.has_flipped)
+                        .count();
                     let overturned = moved.overturned_corners(&s).len();
                     assert_eq!((flipped, overturned), (0, 0), "{case}");
                     // Where the edge turns by more than a right angle and stays near, all of it goes along as drawn.

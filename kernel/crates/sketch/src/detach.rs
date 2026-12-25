@@ -18,8 +18,8 @@
 //! copy is made. The content is then renamed to the copy ([`SketchContent::renamed`]) and, for a copy on Faces, made a
 //! Surface Sketch again ([`SketchContent::on_faces`]).
 
+use pm_geometric_algorithms::Turns;
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::Motion2;
 
 use crate::content::{
     ContentConstraint, ContentDerivation, ContentEntity, ContentFaces, ContentInstance, ContentPattern, ContentPoint,
@@ -28,6 +28,7 @@ use crate::content::{
 use crate::derivation::DerivationKind;
 use crate::entity::{EntityGeometry, FixedCurveEntity, TurnCopy};
 use crate::id::{EntityId, SketchPointId};
+use crate::place::KeptTurns;
 use crate::sketch::{Sketch, SketchSpace};
 
 /// What a copy of a sketch does not keep of its source as it is ([`Sketch::copy_content`]), by the names of the
@@ -336,14 +337,14 @@ impl SketchContent {
         }
     }
 
-    /// The content as a Surface Sketch on Faces that go around by `turn_motion` (none where they do not): with a
+    /// The content as a Surface Sketch on Faces whose flat goes around by `turns`: with a
     /// boundary that yields nothing yet, which its feature brings up to date from its Faces at its first regeneration
     /// as at every one, and without places, so that its points keep their positions when the feature lays it on its
     /// Faces. A copy of a sketch onto Faces is made so.
     ///
     /// # Parameters
     /// - `sketch`: the name of the sketch the content is for, the owner of the boundary.
-    /// - `turn_motion`: R, the motion by which the flat of the Faces goes around; none where it does not.
+    /// - `turns`: how the flat of the Faces goes around.
     ///
     /// # Preconditions
     /// The content is planar, on no Faces and without a boundary, as [`Sketch::copy_content`] gives it, and named for
@@ -351,7 +352,7 @@ impl SketchContent {
     ///
     /// # Cost
     /// O(1).
-    pub fn on_faces(mut self, sketch: &Name, turn_motion: Option<Motion2>) -> SketchContent {
+    pub fn on_faces(mut self, sketch: &Name, turns: Turns) -> SketchContent {
         assert!(
             self.space == SketchSpace::Planar
                 && self.faces.is_none()
@@ -366,7 +367,9 @@ impl SketchContent {
             construction: false,
             held: false,
         });
-        self.faces = Some(ContentFaces { turn_motion });
+        self.faces = Some(ContentFaces {
+            turns: KeptTurns::Known(turns),
+        });
         self
     }
 }

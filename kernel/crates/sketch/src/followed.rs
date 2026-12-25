@@ -14,6 +14,12 @@
 //! hang together by entities has a rigid motion as a whole among the unknowns, at a small part of the cost of its
 //! points: what is free moves and turns first, and deforms only as far as the equations ask for it.
 //!
+//! **A group ends at a point that cannot move:** the origin, a point of the model, one that a constraint fixes. What
+//! hangs together through such a point alone is in groups of its own, for the one does not have to go where the other
+//! goes. A group is held there: it turns about the point for nothing, and what its motion takes the point off its
+//! place costs what the way of a point does. So a line from the origin turns about it, and another line from the origin
+//! stays where it is.
+//!
 //! **Where it starts.** Where the solve does: points the model moved lie at their new places there, and what hangs on
 //! them does not. That tears a conic: a chord moved past the apex has it on its other side by then, so the conic is
 //! lost before anything is solved. Then the way starts with all that the model holds where it was, and what the conic
@@ -23,7 +29,11 @@
 //! A point of a group lies at x + t + R(q) · v − v: x its own unknowns, t and q the motion of the group and v its place
 //! at the start seen from the middle of the group. R(q) is the rotation of the quaternion q = (a, b) of any length,
 //! R(q) v = v + 2 (a (b × v) + b × (b × v)) / (a² + b²), which is smooth for every rotation. In the plane b lies along
-//! z.
+//! z. The shoulder of a conic goes with its triangle as that comes to lie, and what it is off its place there turns with
+//! the group. A point at which the group is held is moved by its own unknowns alone, as the model moves it, so that the
+//! equations see every point in one place, whatever the groups do. What the motion of the group takes the point off that
+//! place is an unknown w per group and point, with the equation w = t + R(q) · v − v − (x − x₀) of its own; only the cost
+//! of w ties the group to the point.
 //!
 //! **Special positions.** Where two lines at a right angle become parallel, or parallel ones perpendicular, turning
 //! changes nothing at first order, but shrinking does. What holds in general is therefore asked at a place beside the
@@ -32,16 +42,19 @@
 //! it is sought once more with the first part starting beside it, which tells the side on which it leaves, while what
 //! would vanish keeps its shape.
 
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, Comparison, DRAG_WEIGHT, GaussNewton, GaussNewtonResult,
-    LINEAR_RESOLUTION, Matrix, SolveError, Vec3, Vector, classify, compare_with_tolerance, cos, larger_exact, sin,
+    ANGULAR_RESOLUTION, Box3, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, DRAG_WEIGHT, GaussNewton,
+    GaussNewtonResult, LINEAR_RESOLUTION, Matrix, SolveError, Vec3, Vector, classify, compare_with_tolerance, cos,
+    larger_exact, second_order_reach, sin,
 };
 
 use crate::entity::{ConicEntity, EntityGeometry};
-use crate::hanging::Hanging;
-use crate::id::{EntityId, SketchPointId};
+use crate::hanging::{Hanging, HangingGroup};
+use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::quantity::{self, Axis};
 use crate::shoulder::Shoulders;
 use crate::sketch::Sketch;
@@ -78,6 +91,12 @@ const ASIDE: f64 = 0.05;
 /// The angle between the directions in which neighbouring points are moved beside their places, in rad: the golden
 /// angle, π · (3 − √5), whose multiples lie along no direction twice, so that no two points of a line move alike.
 const ASIDE_TURN: f64 = 2.399_963_229_728_653;
+
+/// How many times farther apart than a double root at nothing leaves them two points are placed to ask whether their
+/// distance is free ([`is_rest_of_nothing`]): ten times, where the equation of the square is off by a hundred times the
+/// resolution. That is far more than a solve can hide in the other equations, and still short, half a millimetre in a
+/// sketch of a metre.
+const WELL_BEYOND: f64 = 10.0;
 
 /// A size an entity cannot do without: one of size 0 is degenerate. By the columns of the unknowns, those of a point by
 /// that of its first coordinate.
@@ -200,6 +219,27 @@ impl Size {
             false => Fate::Stays,
         }
     }
+
+    /// How the size changes with the unknowns, at `x`, in a sketch of `dimension` coordinates per point. A distance of
+    /// nothing changes in no direction, and what makes the triangle of a conic one is no length: nothing is told of it.
+    fn gradient(self, x: &Vector, dimension: usize) -> Vector {
+        let mut gradient = Vector::zeros(x.len());
+        match self {
+            Size::Radius(column) => gradient[column] = 1.0,
+            Size::Distance(a, b) => {
+                let way = way(x, dimension, a, b);
+                if exceeds(way.length(), LINEAR_RESOLUTION) {
+                    let along = way * (1.0 / way.length());
+                    for k in 0..dimension {
+                        gradient[a + k] = -along[k];
+                        gradient[b + k] = along[k];
+                    }
+                }
+            }
+            Size::Side(_) | Size::Between(_) => {}
+        }
+        gradient
+    }
 }
 
 /// Where the point at column `c` lies, the unknowns at `x`, in a sketch of `dimension` coordinates per point.
@@ -263,14 +303,246 @@ fn free_along(system: &System, x: &Vector, sizes: &[(usize, usize, Vec3)]) -> Ve
     free(&held, &gradients)
 }
 
-/// Where the way of [`followed`] starts: the start of `system`, or the start as it lay in `was`
-/// ([`System::start_as_it_lay`]) if that has a point of one of the conics among `sizes` elsewhere. Then the change tore
-/// that conic: some of its points are where they went and the others where they were.
+/// The sizes of the entities of the user, each with its entity. An entity of an instance has the size of its original.
+///
+/// # Cost
+/// O(entities).
+fn own_sizes(sketch: &Sketch, system: &System) -> Vec<(EntityId, Size)> {
+    sketch
+        .entities()
+        .filter(|(_, e)| !e.is_taken() && e.copy.is_none() && e.instance.is_none())
+        .flat_map(|(id, e)| {
+            Size::of(&e.geometry, id, system)
+                .into_iter()
+                .map(move |size| (id, size))
+        })
+        .collect()
+}
+
+/// The entities of `sizes` that vanish from `start` to `x` (see the module), one per size that does.
+///
+/// # Cost
+/// O(sizes) where enough is left of each; else that of [`free_along`].
+fn vanishing(system: &System, sizes: &[(EntityId, Size)], start: &Vector, x: &Vector) -> Vec<EntityId> {
+    let (mut vanishing, mut little, mut of) = (Vec::new(), Vec::new(), Vec::new());
+    for &(entity, size) in sizes {
+        match (size.fate(start, x, system.dimension()), size) {
+            (Fate::Stays, _) => {}
+            (Fate::Dwindles(along), Size::Distance(a, b)) => {
+                little.push((a, b, along));
+                of.push(entity);
+            }
+            (Fate::Vanishes | Fate::Dwindles(_), _) => vanishing.push(entity),
+        }
+    }
+    if !little.is_empty() {
+        let is_free = free_along(system, x, &little);
+        let left = of.into_iter().zip(&little).zip(is_free);
+        vanishing.extend(left.filter_map(|((entity, &distance), is_free)| {
+            (is_free || is_rest_of_nothing(system, x, distance)).then_some(entity)
+        }));
+    }
+    vanishing
+}
+
+/// Whether what is left at `x`, a solution, of the distance of the points at the columns `a` and `b` along the unit
+/// vector `along` is nothing up to the accuracy of a solve.
+///
+/// An equation can hold for a distance of nothing alone and change by its square, e.g. that of the middle of an arc on
+/// the middle of a side whose corner is one end of the arc: how far the arc is high over its chord. A solve stops where
+/// the square is within its target, by the root of that before nothing ([`second_order_reach`]). So the constraints
+/// hold as well with both points at one place, and do not with the points well farther apart ([`WELL_BEYOND`]). A
+/// distance they determine otherwise, however short, does not become nothing without breaking one, and one that is free
+/// can as well be longer.
+///
+/// # Cost
+/// O(points); for a distance within that reach one or two solves of the system with an equation more per coordinate.
+fn is_rest_of_nothing(system: &System, x: &Vector, (a, b, along): (usize, usize, Vec3)) -> bool {
+    let dimension = system.dimension();
+    let points = Box3::from_points(system.point_columns().map(|(_, column)| place(x, dimension, column)));
+    let reach = second_order_reach(1.0 / points.diagonal(), CONSTRAINT_RESOLUTION);
+    if exceeds(way(x, dimension, a, b).length(), reach) {
+        return false;
+    }
+    let weights = Vector::from_values(vec![1.0; system.unknowns()]);
+    // Whether the constraints hold with the points apart by this length, near to where they are.
+    let holds_with = |length: f64| {
+        let evaluate = |x: &Vector| {
+            let (residuals, jacobian) = system.evaluate(x);
+            let (mut r, mut rows) = (residuals.values().to_vec(), jacobian.values().to_vec());
+            for k in 0..dimension {
+                r.push(x[b + k] - x[a + k] - length * along[k]);
+                let mut row = Vector::zeros(system.unknowns());
+                (row[a + k], row[b + k]) = (-1.0, 1.0);
+                rows.extend(row.values());
+            }
+            let rows = Matrix::from_rows(r.len(), system.unknowns(), rows);
+            (Vector::from_values(r), rows)
+        };
+        let found = GaussNewton::solve(
+            evaluate,
+            x.clone(),
+            x,
+            &weights,
+            CONSTRAINT_TARGET,
+            CONSTRAINT_RESOLUTION,
+        );
+        found.is_ok_and(|found| {
+            let moved = (0..x.len()).map(|i| (found.x[i] - x[i]).abs());
+            moved.into_iter().all(|moved| !exceeds(moved, WELL_BEYOND * reach))
+        })
+    };
+    holds_with(0.0) && !holds_with(WELL_BEYOND * reach)
+}
+
+/// The entities of the user that vanish from `before` to `after` (see the module), one per size that does.
+///
+/// # Preconditions
+/// Both have the same points, entities and constraints.
+///
+/// # Cost
+/// That of the system; where little is left of a size, that of [`free_along`] more.
+pub(crate) fn vanished(before: &Sketch, after: &Sketch) -> Vec<EntityId> {
+    let system = System::after(after, before.into(), &[]);
+    let (was, is) = (system.state_of(before), system.state_of(after));
+    vanishing(&system, &own_sizes(after, &system), &was, &is)
+}
+
+/// An entity of which nothing is left in a solution.
+pub(crate) struct Collapse {
+    /// The entity.
+    pub(crate) entity: EntityId,
+    /// The constraints that hold its size at nothing, ascending; empty where none are found.
+    pub(crate) held_by: Vec<ConstraintId>,
+}
+
+/// The first entity of the user that has a size in `before`, or where it is new in `sketch`, and none in `solution`, a
+/// solution of `sketch`, with the constraints that let it have none. One a point of which was merged into another point
+/// has the size it had with its own. A conic whose apex lies on the other side of its chord is there; one whose
+/// shoulder does not lie between the chord and the apex is not.
+///
+/// Constraints that contradict each other for every line of some length hold for one of none. So its length depends on
+/// them, as a condition does on those it contradicts: asked beside the start, where nothing is at a right angle by
+/// chance ([`moved_beside`]). Of constraints that say the same, the earlier ones are named.
+///
+/// # Parameters
+/// - `sketch`: `before` with the change, not solved.
+/// - `system`: the system `solution` was found with.
+///
+/// # Preconditions
+/// `solution` has the points, entities and constraints of `sketch`.
+///
+/// # Cost
+/// O(entities · log entities), and O(points) per entity with another point than before; where little is left of a size
+/// that of [`is_rest_of_nothing`] more; for an entity that collapses, two evaluations and that of
+/// [`Matrix::rows_giving`].
+pub(crate) fn collapse(sketch: &Sketch, before: &Sketch, solution: &Sketch, system: &System) -> Option<Collapse> {
+    let (start, x) = (system.state_of(sketch), system.state_of(solution));
+    let start_of = |entity: EntityId| {
+        let was = before.try_entity(entity).map(|e| e.geometry.points());
+        let is = sketch.entity(entity).geometry.points();
+        match was.filter(|was| was.len() == is.len() && *was != is) {
+            Some(was) => {
+                let mut own = start.clone();
+                system.put_where_replaced(&mut own, is.into_iter().zip(was), before);
+                Cow::Owned(own)
+            }
+            None => Cow::Borrowed(&start),
+        }
+    };
+    let is_lost = |start: &Vector, size: Size| match (size, size.fate(start, &x, system.dimension())) {
+        (Size::Side(_), _) | (_, Fate::Stays) => false,
+        (_, Fate::Vanishes) => true,
+        (Size::Distance(a, b), Fate::Dwindles(along)) => is_rest_of_nothing(system, &x, (a, b, along)),
+        (Size::Radius(_) | Size::Between(_), Fate::Dwindles(_)) => unreachable!("only a distance dwindles"),
+    };
+    let (entity, size, start) = own_sizes(sketch, system).into_iter().find_map(|(entity, size)| {
+        let start = start_of(entity);
+        is_lost(&start, size).then_some((entity, size, start))
+    })?;
+    let beside = moved_beside(system, &Group::all(sketch, system, &start, &[]), &start);
+    let gradient = size.gradient(&beside, system.dimension());
+    let rows = system.evaluate(&beside).1.rows_giving(&gradient);
+    let held_by = owners(system, rows.into_iter().flatten());
+    Some(Collapse { entity, held_by })
+}
+
+/// The constraints the rows `rows` of `system` belong to, ascending, each once.
+fn owners(system: &System, rows: impl Iterator<Item = usize>) -> Vec<ConstraintId> {
+    let mut owners: Vec<ConstraintId> = rows.filter_map(|row| system.owner(row)).collect();
+    owners.sort_unstable();
+    owners.dedup();
+    owners
+}
+
+/// The other constraints of `sketch` that the constraints `of` contradict where no solution is found: those a row of
+/// one of them depends on, beside the start (as [`collapse`] asks) or, if none does there, at the start itself. Of
+/// constraints that say the same, the earlier ones are named.
+///
+/// # Parameters
+/// - `before`: the sketch before the change, from which the signs and the places of fixed points are taken.
+///
+/// # Returns
+/// The constraints, ascending; none if the rows depend on others only elsewhere.
+///
+/// # Cost
+/// The system, up to three evaluations and that of [`Matrix::rows_giving`] per row of `of`.
+pub(crate) fn contradicted(sketch: &Sketch, before: &Sketch, of: &[ConstraintId]) -> Vec<ConstraintId> {
+    let system = System::after(sketch, before.into(), &[]);
+    let start = system.start();
+    let beside = moved_beside(&system, &Group::all(sketch, &system, &start, &[]), &start);
+    let columns: Vec<usize> = (0..system.unknowns()).collect();
+    for place in [&beside, &start] {
+        let (_, jacobian) = system.evaluate(place);
+        let mut rows = Vec::new();
+        for &constraint in of {
+            let (own, others): (Vec<usize>, Vec<usize>) =
+                (0..jacobian.rows()).partition(|&row| system.owner(row) == Some(constraint));
+            let held = jacobian.submatrix(&others, &columns);
+            for row in own {
+                let row = Vector::from_values(jacobian.row(row).to_vec());
+                rows.extend(held.rows_giving(&row).into_iter().flatten().map(|k| others[k]));
+            }
+        }
+        if !rows.is_empty() {
+            return owners(&system, rows.into_iter());
+        }
+    }
+    Vec::new()
+}
+
+/// Where a way starts ([`beginning`]).
+struct Beginning {
+    /// The places of all points and the radii.
+    start: Vector,
+    /// The points that lie where a conic had another one.
+    replaced: Vec<Replaced>,
+}
+
+/// A point that a conic has got in the place of another one, as the two were merged. It lies at the start of a way
+/// where the conic had that one.
+struct Replaced {
+    /// The points of the conic that have unknowns, by the columns of their first coordinates, and the point.
+    conic: Vec<usize>,
+    column: usize,
+    /// Where the conic had the other one.
+    there: Vec3,
+    /// Where the point lies for everything else that is on it.
+    beside: Vec3,
+}
+
+/// Where the way of [`followed`] starts: the start of `system`, or if the change tore one of the conics among `sizes`,
+/// so that some of its points are where they went and the others where they were, the start as it lay in `was`: with
+/// what the model holds where it was ([`System::start_as_it_lay`]), and with a point that a conic has got in the place
+/// of another one where the conic had that one.
 ///
 /// # Cost
 /// O(points + entities) where there are conics among `sizes`, else that of a copy of the start.
-fn beginning(sketch: &Sketch, was: &Sketch, system: &System, sizes: &[(EntityId, Size)]) -> Vector {
-    let start = system.start();
+fn beginning(sketch: &Sketch, was: &Sketch, system: &System, sizes: &[(EntityId, Size)]) -> Beginning {
+    let as_the_solve = Beginning {
+        start: system.start(),
+        replaced: Vec::new(),
+    };
     let conics: Vec<ConicEntity<usize>> = sizes
         .iter()
         .filter_map(|&(_, size)| match size {
@@ -279,20 +551,69 @@ fn beginning(sketch: &Sketch, was: &Sketch, system: &System, sizes: &[(EntityId,
         })
         .collect();
     if conics.is_empty() {
-        return start;
+        return as_the_solve;
     }
-    let as_it_lay = system.start_as_it_lay(sketch, was);
+    let dimension = system.dimension();
+    let mut start = system.start_as_it_lay(sketch, was);
+    let mut replaced = Vec::new();
+    for (id, entity) in sketch.entities() {
+        let there = was.try_entity(id).map(|e| &e.geometry);
+        let (EntityGeometry::Conic(now), Some(EntityGeometry::Conic(there))) = (&entity.geometry, there) else {
+            continue;
+        };
+        let has_unknowns = |&(point, _): &(SketchPointId, SketchPointId)| system.has_unknowns(point);
+        let points: Vec<(SketchPointId, SketchPointId)> = now
+            .to_array()
+            .into_iter()
+            .zip(there.to_array())
+            .filter(has_unknowns)
+            .collect();
+        for (point, old) in points.iter().filter(|(point, old)| point != old) {
+            let column = system.point_column(*point);
+            replaced.push(Replaced {
+                conic: points.iter().map(|&(p, _)| system.point_column(p)).collect(),
+                column,
+                there: was.point(*old).position,
+                beside: place(&start, dimension, column),
+            });
+        }
+    }
+    for replaced in &replaced {
+        for k in 0..dimension {
+            start[replaced.column + k] = replaced.there[k];
+        }
+    }
     let is_elsewhere = |column: usize| {
-        let [a, b] = [&start, &as_it_lay].map(|x| place(x, system.dimension(), column));
+        let [a, b] = [&as_the_solve.start, &start].map(|x| place(x, dimension, column));
         !a.coincides(b, CONSTRAINT_RESOLUTION)
     };
     match conics
         .iter()
         .any(|conic| conic.to_array().into_iter().any(is_elsewhere))
     {
-        true => as_it_lay,
-        false => start,
+        true => Beginning { start, replaced },
+        false => as_the_solve,
     }
+}
+
+/// A course on which [`followed`] seeks a solution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Course {
+    /// From the start, what would vanish held where its size is an unknown of its own. The radius of a circle moves as
+    /// readily as its centre and gives way where a line it touches moves past the centre: held, it lets the centre
+    /// move. So does the shoulder of a conic in its triangle, where it is drawn past the chord or the apex: held, it
+    /// takes the triangle along.
+    Held,
+    /// From beside the start, which tells the side to turn to, the distances of what would vanish kept as well.
+    HeldBeside,
+    /// From the start with nothing held: where the rest cannot give way, e.g. as all corners of a conic are fixed, a
+    /// size that is held moves less than the solve tells from a condition that says nothing new.
+    GivingWay,
+}
+
+impl Course {
+    /// Every one, in the order they are tried.
+    const ALL: [Course; 3] = [Course::Held, Course::HeldBeside, Course::GivingWay];
 }
 
 /// The solution followed from the start of a solve, where the direct one is none, or takes an entity of the user to
@@ -313,8 +634,8 @@ fn beginning(sketch: &Sketch, was: &Sketch, system: &System, sizes: &[(EntityId,
 /// # Cost
 /// O(entities) where the direct solve found a solution in which enough is left of every size. Else a decomposition to
 /// tell what is free ([`free_along`]) or in contradiction, and nothing more where the constraints determine what is
-/// short or contradict each other; else up to twice the steps of [`GaussNewton::follow`] with four further unknowns per
-/// group of points, seven in space.
+/// short or contradict each other; else up to three times the steps of [`GaussNewton::follow`] ([`Course`]) with four
+/// further unknowns per group of points and two per point it is held at, in space seven and three.
 pub(crate) fn followed(
     sketch: &Sketch,
     was: &Sketch,
@@ -324,42 +645,14 @@ pub(crate) fn followed(
     direct: Option<&Vector>,
     bounds: (f64, f64),
 ) -> Option<GaussNewtonResult> {
-    let dimension = system.dimension();
-    // An entity of an instance has the size of its original.
-    let own = sketch
-        .entities()
-        .filter(|(_, e)| !e.is_taken() && e.copy.is_none() && e.instance.is_none());
-    let sizes: Vec<(EntityId, Size)> = own
-        .flat_map(|(id, e)| {
-            Size::of(&e.geometry, id, system)
-                .into_iter()
-                .map(move |size| (id, size))
-        })
-        .collect();
-    let start = &beginning(sketch, was, system, &sizes);
-    // The entities that vanish in a solution, one per size that does.
-    let vanishing = |x: &Vector| -> Vec<EntityId> {
-        let (mut vanishing, mut little, mut of) = (Vec::new(), Vec::new(), Vec::new());
-        for &(entity, size) in &sizes {
-            match (size.fate(start, x, dimension), size) {
-                (Fate::Stays, _) => {}
-                (Fate::Dwindles(along), Size::Distance(a, b)) => {
-                    little.push((a, b, along));
-                    of.push(entity);
-                }
-                (Fate::Vanishes | Fate::Dwindles(_), _) => vanishing.push(entity),
-            }
-        }
-        if !little.is_empty() {
-            let is_free = free_along(system, x, &little);
-            vanishing.extend(
-                of.into_iter()
-                    .zip(is_free)
-                    .filter_map(|(entity, free)| free.then_some(entity)),
-            );
-        }
-        vanishing
-    };
+    let sizes = own_sizes(sketch, system);
+    // The start in the unknowns of the solve, and where every point is there, the shoulders in their triangles.
+    let Beginning {
+        start: own_start,
+        replaced,
+    } = &beginning(sketch, was, system, &sizes);
+    let start = &shoulders.carried(own_start);
+    let vanishing = |x: &Vector| vanishing(system, &sizes, start, x);
     let mut least = direct.map(vanishing);
     if least.as_ref().is_some_and(Vec::is_empty) {
         return None;
@@ -369,35 +662,43 @@ pub(crate) fn followed(
     if direct.is_none() && contradicts_itself(sketch, system, &system.start()) {
         return None;
     }
-    let mut carried = Carried::new(sketch, system, start, shoulders);
-    let beside = moved_beside(system, &carried.groups, start);
+    let groups = Group::all(sketch, system, start, replaced);
+    let mut carried = Carried::new(system, &groups, start, shoulders);
+    let mut beside = moved_beside(system, &groups, start);
+    shoulders.stay(&mut beside, own_start);
     let mut vanishes = least.clone().unwrap_or_default();
-    let mut weights = weights.clone();
+    let shapes = |of: &[EntityId]| -> Vec<Size> {
+        let shape = |&entity| Size::shape(&sketch.entity(entity).geometry, entity, system);
+        of.iter().flat_map(shape).collect()
+    };
+    let has_own_unknowns = |size: &Size| !size.own_unknowns(system.dimension()).is_empty();
+    let first_holds = shapes(&vanishes).iter().any(has_own_unknowns);
     let mut best = None;
-    for is_beside in [false, true] {
+    for course in Course::ALL {
         if least.as_ref().is_some_and(Vec::is_empty) {
             break;
         }
-        // The radius of a circle is an unknown of its own, which moves as readily as its centre and gives way where a
-        // line it touches moves past the centre: held, it lets the centre move. So does the shoulder of a conic in its
-        // triangle, where it is drawn past the chord or the apex: held, it takes the triangle along.
-        for &entity in &vanishes {
-            for size in Size::shape(&sketch.entity(entity).geometry, entity, system) {
-                for column in size.own_unknowns(dimension) {
+        let mut weights = weights.clone();
+        let from = match course {
+            Course::Held | Course::HeldBeside => {
+                let shapes = shapes(&vanishes);
+                for column in shapes.iter().flat_map(|size| size.own_unknowns(system.dimension())) {
                     weights[column] = DRAG_WEIGHT;
                 }
-            }
-        }
-        let from = match is_beside {
-            false => start,
-            true => {
-                for &entity in &vanishes {
-                    carried.keep(start, Size::shape(&sketch.entity(entity).geometry, entity, system));
+                if course == Course::Held {
+                    own_start
+                } else {
+                    carried.keep(start, &shapes);
+                    &beside
                 }
-                &beside
             }
+            Course::GivingWay if first_holds => {
+                carried.kept.clear();
+                own_start
+            }
+            Course::GivingWay => break,
         };
-        let Ok(found) = carried.follow(start, from, &weights, bounds) else {
+        let Ok(found) = carried.follow(own_start, from, &weights, bounds) else {
             continue;
         };
         let left = vanishing(&found.x);
@@ -419,7 +720,7 @@ pub(crate) fn followed(
 /// # Cost
 /// Three evaluations of the system and one decomposition of the rows that hold at the start.
 pub(crate) fn contradicts_itself(sketch: &Sketch, system: &System, start: &Vector) -> bool {
-    let beside = moved_beside(system, &Group::all(sketch, system, start), start);
+    let beside = moved_beside(system, &Group::all(sketch, system, start, &[]), start);
     is_contradiction(&system.evaluate(start).0, &system.evaluate(&beside).1)
 }
 
@@ -442,54 +743,143 @@ fn is_contradiction(residuals: &Vector, general: &Matrix) -> bool {
     free(&held, &gradients).contains(&false)
 }
 
-/// A group of points that hang together, with its motion.
+/// A group of points that hang together, by the columns of their first coordinates.
 struct Group {
-    /// Per point the column of its first coordinate and its place at the start seen from the middle of the group.
-    points: Vec<(usize, Vec3)>,
-    /// The column of the first of the further unknowns: the translation, a coordinate per dimension, then a and the
-    /// components of b ([`Group::turns`]).
-    first: usize,
-    /// The farthest a point of the group lies from its middle, at least the linear resolution: the length by which a
-    /// turn by the angle 1 moves it.
+    /// The points that move with it, at least one.
+    points: Vec<usize>,
+    /// The points at which it ends, as nothing moves them but the model and what fixes them, each with the place at which
+    /// the group has it at the start.
+    held_at: Vec<(usize, Vec3)>,
+    /// The middle of all of these at the start.
+    middle: Vec3,
+    /// The farthest one of them lies from the middle, at least the linear resolution: the length by which a turn by
+    /// the angle 1 moves it.
     reach: f64,
 }
 
 impl Group {
-    /// The points of `sketch` that hang together and have unknowns in `system`, two or more each, as they lie at
-    /// `start`.
-    fn all(sketch: &Sketch, system: &System, start: &Vector) -> Vec<Group> {
-        let dimension = system.dimension();
-        let mut groups = Vec::new();
-        for ids in Hanging::of(sketch).groups() {
+    /// The points of `sketch` that hang together and have unknowns in `system`, as they lie at `start`, up to the
+    /// points that cannot move; two or more each with these.
+    ///
+    /// # Parameters
+    /// - `replaced`: the points that lie at `start` where a conic had another one. For the group of that conic one at
+    ///   which it ends lies there, for every other where it is.
+    fn all(sketch: &Sketch, system: &System, start: &Vector, replaced: &[Replaced]) -> Vec<Group> {
+        let columns = |ids: BTreeSet<SketchPointId>| -> Vec<usize> {
             // What follows an instance has no unknowns and moves with its original.
             let ids = ids.into_iter().filter(|&p| system.has_unknowns(p));
-            let columns: Vec<usize> = ids.map(|p| system.point_column(p)).collect();
-            if columns.len() <= 1 {
-                continue;
+            ids.map(|p| system.point_column(p)).collect()
+        };
+        let fixed = sketch.points_fixed_by_constraints();
+        let ends = |p: SketchPointId| sketch.is_fixed(p) || fixed.contains(&p);
+        let at = |column: usize| place(start, system.dimension(), column);
+        let group = |HangingGroup { points, held_at }: HangingGroup| {
+            let points = columns(points);
+            let seen = |column: usize| {
+                let of_the_group = |replaced: &&Replaced| replaced.conic.iter().any(|c| points.contains(c));
+                let mut here = replaced.iter().filter(|replaced| replaced.column == column);
+                let own = here.clone().find(of_the_group).map(|replaced| replaced.there);
+                own.or_else(|| here.next().map(|replaced| replaced.beside))
+                    .unwrap_or_else(|| at(column))
+            };
+            let held_at: Vec<(usize, Vec3)> = columns(held_at).into_iter().map(|c| (c, seen(c))).collect();
+            let count = points.len() + held_at.len();
+            if points.is_empty() || count <= 1 {
+                return None;
             }
-            let at = |c: usize| Vec3::new(start[c], start[c + 1], if dimension == 3 { start[c + 2] } else { 0.0 });
-            let sum = columns.iter().fold(Vec3::ZERO, |sum, &c| sum + at(c));
-            let middle = sum * (1.0 / columns.len() as f64);
-            let points: Vec<(usize, Vec3)> = columns.into_iter().map(|c| (c, at(c) - middle)).collect();
-            let reach = points.iter().fold(LINEAR_RESOLUTION, |reach, (_, v)| {
+            let places = || points.iter().map(|&c| at(c)).chain(held_at.iter().map(|&(_, at)| at));
+            let middle = places().fold(Vec3::ZERO, |sum, at| sum + at) * (1.0 / count as f64);
+            let reach = places().fold(LINEAR_RESOLUTION, |reach, at| {
                 larger_exact(
                     reach,
-                    v.length(),
+                    at.dist(middle),
                     "the reach of a group, a scale of its turn: at a tie either",
                 )
             });
-            groups.push(Group {
+            Some(Group {
                 points,
-                first: system.unknowns() + groups.len() * Self::unknowns(dimension),
+                held_at,
+                middle,
                 reach,
-            });
+            })
+        };
+        Hanging::of(sketch).groups(ends).into_iter().filter_map(group).collect()
+    }
+}
+
+/// What moves with a group in a sketch of `dimension` coordinates per point, by its further unknowns: the translation,
+/// a coordinate per dimension, then a and the components of b ([`Motion::turns`]), then w per point it is held at.
+struct Motion {
+    /// The column of the first of them.
+    first: usize,
+    /// [`Group::reach`].
+    reach: f64,
+    /// What moves and turns with it: per point the column of its first coordinate and its place at the start seen from
+    /// the middle of the group.
+    points: Vec<(usize, Vec3)>,
+    /// What turns with it: per shoulder that goes with its triangle the column of its first coordinate and how far it
+    /// is off its place there at the start.
+    shoulders: Vec<(usize, Vec3)>,
+    held_at: Vec<HeldAt>,
+}
+
+/// A point at which a group is held.
+struct HeldAt {
+    /// The column of its first coordinate.
+    column: usize,
+    /// The place at which the group has it at the start, and that seen from the middle of the group.
+    start: Vec3,
+    place: Vec3,
+    /// The column of the first coordinate of w: what the motion of the group takes the point off its place.
+    way: usize,
+}
+
+impl Motion {
+    /// The motion of `group` by the unknowns from the column `first` on.
+    ///
+    /// # Parameters
+    /// - `start`: where the points lie at the start.
+    /// - `shoulders`: the shoulders that go with their triangles, each with the points of its conic and how far it is off
+    ///   its place at the start. One of a conic that hangs on the group is none of the points, also where it is fixed.
+    fn new(
+        group: &Group,
+        first: usize,
+        start: &Vector,
+        dimension: usize,
+        shoulders: &[(ConicEntity<usize>, Vec3)],
+    ) -> Motion {
+        let is_of_the_group = |conic: &ConicEntity<usize>| conic.to_array().iter().any(|c| group.points.contains(c));
+        let shoulders: Vec<(usize, Vec3)> = shoulders
+            .iter()
+            .filter(|(conic, _)| is_of_the_group(conic))
+            .map(|&(conic, off)| (conic.shoulder, off))
+            .collect();
+        let is_shoulder = |column: usize| shoulders.iter().any(|&(shoulder, _)| shoulder == column);
+        let ways = first + dimension + 1 + Self::turns(dimension).len();
+        let points = group.points.iter().filter(|&&column| !is_shoulder(column));
+        let held_at = group.held_at.iter().filter(|&&(column, _)| !is_shoulder(column));
+        Motion {
+            first,
+            reach: group.reach,
+            points: points
+                .map(|&column| (column, place(start, dimension, column) - group.middle))
+                .collect(),
+            held_at: held_at
+                .enumerate()
+                .map(|(k, &(column, start))| HeldAt {
+                    column,
+                    start,
+                    place: start - group.middle,
+                    way: ways + k * dimension,
+                })
+                .collect(),
+            shoulders,
         }
-        groups
     }
 
-    /// The number of the further unknowns of one group in a sketch of `dimension` coordinates per point.
-    fn unknowns(dimension: usize) -> usize {
-        dimension + 1 + Self::turns(dimension).len()
+    /// The column after its unknowns.
+    fn end(&self, dimension: usize) -> usize {
+        self.first + dimension + 1 + Self::turns(dimension).len() + self.held_at.len() * dimension
     }
 
     /// The axes a group turns about in a sketch of `dimension` coordinates per point.
@@ -498,6 +888,16 @@ impl Group {
             2 => &[Vec3::Z],
             _ => &[Vec3::X, Vec3::Y, Vec3::Z],
         }
+    }
+
+    /// The quaternion (a, b) at the unknowns `y`.
+    fn quaternion(&self, y: &Vector, dimension: usize) -> (f64, Vec3) {
+        let first = self.first + dimension;
+        let axes = Self::turns(dimension).iter();
+        let b = axes
+            .enumerate()
+            .fold(Vec3::ZERO, |b, (k, &axis)| b + axis * y[first + 1 + k]);
+        (y[first], b)
     }
 }
 
@@ -520,10 +920,12 @@ fn moved_beside(system: &System, groups: &[Group], start: &Vector) -> Vector {
     };
     let mut x = start.clone();
     for group in groups {
-        if !group.points.iter().any(|&(column, _)| acts_on(column)) {
+        if !group.points.iter().any(|&column| acts_on(column)) {
             continue;
         }
-        for (i, &(column, _)) in group.points.iter().enumerate() {
+        // The points it is held at count as the first ones, which stay: a line held at one end does not come to lie
+        // beside its place along x, in which it may run.
+        for (i, &column) in (group.held_at.len()..).zip(&group.points) {
             let turn = ASIDE_TURN * i as f64;
             // In space alternately above and below as well.
             let direction = [cos(turn), sin(turn), if i % 2 == 0 { 0.5 } else { -0.5 }];
@@ -539,7 +941,7 @@ fn moved_beside(system: &System, groups: &[Group], start: &Vector) -> Vector {
 struct Carried<'a> {
     system: &'a System,
     shoulders: &'a Shoulders,
-    groups: Vec<Group>,
+    motions: Vec<Motion>,
     /// Two points, by the columns of their first coordinates, and the distance they keep on the way.
     kept: Vec<(usize, usize, f64)>,
     /// The number of all unknowns.
@@ -551,7 +953,8 @@ impl<'a> Carried<'a> {
     /// [`CARRY_WEIGHT`].
     ///
     /// # Parameters
-    /// - `start`, `from`: the start and the place the first part starts from, in the unknowns of the system.
+    /// - `start`, `from`: the start and the place the first part starts from, in the unknowns of the solve, a shoulder
+    ///   by its own way in its triangle.
     /// - `weights`: the weights of the unknowns of the system.
     /// - `bounds`: the target and the accepted residual.
     ///
@@ -571,26 +974,35 @@ impl<'a> Carried<'a> {
         let evaluate = |y: &Vector| self.evaluate(y);
         let followed = GaussNewton::follow(evaluate, &start, &from, &weights, target, accepted)?;
         let x = self.positions(&followed.x);
-        let (_, jacobian) = self.system.evaluate(&x);
-        Ok(GaussNewtonResult { x, jacobian })
+        let (residuals, jacobian) = self.system.evaluate(&x);
+        let residual = residuals.max_abs();
+        Ok(GaussNewtonResult { x, jacobian, residual })
     }
 
-    /// The unknowns of `system` with those of the groups of `sketch`, which stand still at `start`.
-    fn new(sketch: &Sketch, system: &'a System, start: &Vector, shoulders: &'a Shoulders) -> Carried<'a> {
-        let groups = Group::all(sketch, system, start);
+    /// The unknowns of `system` with those of `groups`, which stand still at `start`: every point where it is there, the
+    /// shoulders in their triangles.
+    fn new(system: &'a System, groups: &[Group], start: &Vector, shoulders: &'a Shoulders) -> Carried<'a> {
+        let dimension = system.dimension();
+        let of_conics: Vec<(ConicEntity<usize>, Vec3)> = shoulders.off_their_places(start).collect();
+        let mut unknowns = system.unknowns();
+        let motions = groups.iter().map(|group| {
+            let motion = Motion::new(group, unknowns, start, dimension, &of_conics);
+            unknowns = motion.end(dimension);
+            motion
+        });
         Carried {
             system,
             shoulders,
-            unknowns: system.unknowns() + groups.len() * Group::unknowns(system.dimension()),
-            groups,
+            motions: motions.collect(),
             kept: Vec::new(),
+            unknowns,
         }
     }
 
     /// Keeps the distances among `sizes` as they are at `start`; the radius of a circle is an unknown, which its weight
     /// keeps.
-    fn keep(&mut self, start: &Vector, sizes: Vec<Size>) {
-        for size in sizes {
+    fn keep(&mut self, start: &Vector, sizes: &[Size]) {
+        for &size in sizes {
             if let Size::Distance(a, b) = size
                 && !self.kept.iter().any(|&(p, q, _)| (p, q) == (a, b))
             {
@@ -604,61 +1016,61 @@ impl<'a> Carried<'a> {
     fn start(&self, x: &Vector) -> Vector {
         let mut y = x.values().to_vec();
         y.resize(self.unknowns, 0.0);
-        for group in &self.groups {
-            y[group.first + self.system.dimension()] = 1.0;
+        for motion in &self.motions {
+            y[motion.first + self.system.dimension()] = 1.0;
         }
         Vector::from_values(y)
     }
 
     /// The weights of the unknowns: `own` those of the system, and per group [`CARRY_WEIGHT`] for a move and for a turn
-    /// that moves its farthest point as far. The quaternion of a turn by a small angle φ is (1, φ / 2 · axis).
+    /// that moves its farthest point as far, and for the way w off a point it is held at that of the point. The
+    /// quaternion of a turn by a small angle φ is (1, φ / 2 · axis).
     fn weights(&self, own: &Vector) -> Vector {
+        let dimension = self.system.dimension();
         let mut weights = own.values().to_vec();
-        for group in &self.groups {
-            let turn = CARRY_WEIGHT * (2.0 * group.reach) * (2.0 * group.reach);
-            weights.extend(std::iter::repeat_n(CARRY_WEIGHT, self.system.dimension()));
-            weights.extend(std::iter::repeat_n(
-                turn,
-                1 + Group::turns(self.system.dimension()).len(),
-            ));
+        for motion in &self.motions {
+            let turn = CARRY_WEIGHT * (2.0 * motion.reach) * (2.0 * motion.reach);
+            weights.extend(std::iter::repeat_n(CARRY_WEIGHT, dimension));
+            weights.extend(std::iter::repeat_n(turn, 1 + Motion::turns(dimension).len()));
+            for held in &motion.held_at {
+                weights.extend((held.column..held.column + dimension).map(|column| own[column]));
+            }
         }
         Vector::from_values(weights)
     }
 
-    /// The quaternion (a, b) of a group.
-    fn quaternion(&self, group: &Group, y: &Vector) -> (f64, Vec3) {
-        let first = group.first + self.system.dimension();
-        let axes = Group::turns(self.system.dimension()).iter();
-        let b = axes
-            .enumerate()
-            .fold(Vec3::ZERO, |b, (k, &axis)| b + axis * y[first + 1 + k]);
-        (y[first], b)
-    }
-
-    /// The unknowns of the system at `y`: every shoulder of a conic moved with its triangle, then every point with its
-    /// group.
+    /// The unknowns of the system at `y`: every point moved with its group, then every shoulder of a conic with its
+    /// triangle.
     fn positions(&self, y: &Vector) -> Vector {
         let dimension = self.system.dimension();
         let mut x: Vec<f64> = y.values()[..self.system.unknowns()].to_vec();
-        self.shoulders.carry(&mut x);
-        for group in &self.groups {
-            let (a, b) = self.quaternion(group, y);
-            for &(column, v) in &group.points {
+        for motion in &self.motions {
+            let (a, b) = motion.quaternion(y, dimension);
+            for &(column, v) in &motion.points {
                 let turned = Turned::of(a, b, v).by;
                 for k in 0..dimension {
-                    x[column + k] += y[group.first + k] + turned[k];
+                    x[column + k] += y[motion.first + k] + turned[k];
+                }
+            }
+            for &(column, off) in &motion.shoulders {
+                let turned = Turned::of(a, b, off).by;
+                for k in 0..dimension {
+                    x[column + k] += turned[k];
                 }
             }
         }
+        self.shoulders.carry(&mut x);
         Vector::from_values(x)
     }
 
-    /// The residuals of the system at `y`, then those of the lengths kept, with their derivatives by all unknowns.
+    /// The residuals of the system at `y`, then those of the lengths kept, then those of the ways off the points the
+    /// groups are held at, with their derivatives by all unknowns.
     fn evaluate(&self, y: &Vector) -> (Vector, Matrix) {
         let dimension = self.system.dimension();
         let x = self.positions(y);
         let (r, own) = self.system.evaluate(&x);
-        let rows = own.rows() + self.kept.len();
+        let ways: usize = self.motions.iter().map(|motion| motion.held_at.len() * dimension).sum();
+        let rows = own.rows() + self.kept.len() + ways;
         let mut residuals = r.values().to_vec();
         let mut jacobian = Matrix::zeros(rows, self.unknowns);
         for row in 0..own.rows() {
@@ -666,33 +1078,53 @@ impl<'a> Carried<'a> {
                 jacobian[(row, column)] = own[(row, column)];
             }
         }
-        for (row, &(a, b, length)) in (own.rows()..).zip(&self.kept) {
+        for &(a, b, length) in &self.kept {
             let (is, along) = quantity::length(way(&x, dimension, a, b));
+            let row = residuals.len();
             residuals.push(is - length);
             for k in 0..dimension {
                 jacobian[(row, a + k)] = -along[k];
                 jacobian[(row, b + k)] = along[k];
             }
         }
-        for group in &self.groups {
-            let (a, b) = self.quaternion(group, y);
-            for &(column, v) in &group.points {
-                let turned = Turned::of(a, b, v);
-                let by_axes = Group::turns(dimension).iter().map(|&axis| turned.by_axis(axis));
-                let by_turn: Vec<Vec3> = std::iter::once(turned.by_a()).chain(by_axes).collect();
+        for motion in &self.motions {
+            let (a, b) = motion.quaternion(y, dimension);
+            for held in &motion.held_at {
+                let turned = Turned::of(a, b, held.place);
+                for k in 0..dimension {
+                    let row = residuals.len();
+                    let by_the_group = y[motion.first + k] + turned.by[k];
+                    residuals.push(by_the_group - (x[held.column + k] - held.start[k]) - y[held.way + k]);
+                    jacobian[(row, held.way + k)] = -1.0;
+                    jacobian[(row, held.column + k)] = -1.0;
+                    jacobian[(row, motion.first + k)] = 1.0;
+                    for (i, d) in turned.by_quaternion(dimension).into_iter().enumerate() {
+                        jacobian[(row, motion.first + dimension + i)] = d[k];
+                    }
+                }
+            }
+        }
+        // First: a shoulder goes with its corners as the groups move these.
+        self.shoulders.by_own(&mut jacobian, rows);
+        for motion in &self.motions {
+            let (a, b) = motion.quaternion(y, dimension);
+            let turning = motion.points.iter().map(|&(column, v)| (column, v, true));
+            let turning = turning.chain(motion.shoulders.iter().map(|&(column, off)| (column, off, false)));
+            for (column, v, moves) in turning {
+                let by_turn = Turned::of(a, b, v).by_quaternion(dimension);
                 for row in 0..rows {
                     for k in 0..dimension {
                         let entry = jacobian[(row, column + k)];
-                        jacobian[(row, group.first + k)] += entry;
+                        if moves {
+                            jacobian[(row, motion.first + k)] += entry;
+                        }
                         for (i, d) in by_turn.iter().enumerate() {
-                            jacobian[(row, group.first + dimension + i)] += entry * d[k];
+                            jacobian[(row, motion.first + dimension + i)] += entry * d[k];
                         }
                     }
                 }
             }
         }
-        // Last: the motions of the groups move every point as it is, a shoulder among them.
-        self.shoulders.by_own(&mut jacobian, rows);
         (Vector::from_values(residuals), jacobian)
     }
 }
@@ -721,6 +1153,13 @@ impl Turned {
     /// The derivative of the way by a.
     fn by_a(&self) -> Vec3 {
         self.b.cross(self.v) * (2.0 * self.k) - self.by * (2.0 * self.a * self.k)
+    }
+
+    /// The derivatives of the way by a and by the components of b in a sketch of `dimension` coordinates per point
+    /// ([`Motion::turns`]).
+    fn by_quaternion(&self, dimension: usize) -> Vec<Vec3> {
+        let by_axes = Motion::turns(dimension).iter().map(|&axis| self.by_axis(axis));
+        std::iter::once(self.by_a()).chain(by_axes).collect()
     }
 
     /// The derivative of the way by the component of b along the unit vector `axis`.
@@ -773,7 +1212,7 @@ mod tests {
             shoulder,
         };
         let id = entity(&mut s, EntityGeometry::Conic(conic));
-        let system = System::new(&s, &s);
+        let system = System::new(&s);
         let before = system.start();
         let sizes = Size::shape(&s.entity(id).geometry, id, &system);
         let vanishes = |moved: &[(SketchPointId, f64, f64)]| {
@@ -823,37 +1262,108 @@ mod tests {
             );
             let (l, k) = (line(&mut s, a, b), line(&mut s, c, d));
             constrain(&mut s, Constraint::Geometric(G::Parallel { line_a: l, line_b: k }));
-            let system = System::new(&s, &s);
+            let system = System::new(&s);
             let start = system.start();
             let shoulders = Shoulders::new(&s, &s, &system, &[]);
-            let mut carried = Carried::new(&s, &system, &start, &shoulders);
+            let groups = Group::all(&s, &system, &start, &[]);
+            let mut carried = Carried::new(&system, &groups, &start, &shoulders);
             for line in [l, k] {
-                carried.keep(&start, Size::shape(&s.entity(line).geometry, line, &system));
+                carried.keep(&start, &Size::shape(&s.entity(line).geometry, line, &system));
             }
-            assert_eq!((carried.groups.len(), carried.kept.len()), (2, 2));
-            let mut y = carried.start(&start);
-            assert_eq!(
-                carried.positions(&y).values(),
-                start.values(),
-                "the groups stand still at the start"
+            assert_eq!((carried.motions.len(), carried.kept.len()), (2, 2));
+            check_derivatives(&carried, &start);
+        }
+    }
+
+    /// Checks that the groups stand still at `start` and that the derivatives of the residuals match difference quotients
+    /// where they moved and turned.
+    fn check_derivatives(carried: &Carried, start: &Vector) {
+        let mut y = carried.start(start);
+        assert_eq!(
+            carried.positions(&y).values(),
+            start.values(),
+            "the groups stand still at the start"
+        );
+        for i in carried.system.unknowns()..carried.unknowns {
+            y[i] += 0.1 + 0.05 * (i % 5) as f64;
+        }
+        let (_, jacobian) = carried.evaluate(&y);
+        let h = 1e-6;
+        for i in 0..carried.unknowns {
+            let shifted = |by: f64| {
+                let mut y = y.clone();
+                y[i] += by;
+                carried.evaluate(&y).0
+            };
+            let (plus, minus) = (shifted(h), shifted(-h));
+            for row in 0..jacobian.rows() {
+                let quotient = (plus[row] - minus[row]) / (2.0 * h);
+                assert!((jacobian[(row, i)] - quotient).abs() < 1e-6 * (1.0 + quotient.abs()));
+            }
+        }
+    }
+
+    #[test]
+    fn groups_end_at_a_fixed_point_and_each_is_held_there_by_itself() {
+        // From the origin and a fixed point a line each, from the origin a conic too: four groups.
+        let mut s = empty();
+        let origin = s.origin();
+        let [far, fixed, beside, end, apex] =
+            [(10.0, 0.0), (-20.0, 5.0), (-26.0, 13.0), (4.0, -9.0), (7.0, -2.0)].map(|(x, y)| point(&mut s, x, y));
+        let middle = ConicEntity {
+            start: s.point(origin).position,
+            end: s.point(end).position,
+            apex: s.point(apex).position,
+            shoulder: Vec3::ZERO,
+        };
+        let on_the_way = middle.at_fullness(0.6);
+        let shoulder = point(&mut s, on_the_way.x, on_the_way.y);
+        let turning = line(&mut s, origin, far);
+        line(&mut s, fixed, beside);
+        line(&mut s, origin, fixed);
+        entity(
+            &mut s,
+            EntityGeometry::Conic(ConicEntity {
+                start: origin,
+                end,
+                apex,
+                shoulder,
+            }),
+        );
+        constrain(&mut s, Constraint::Geometric(G::Fix { point: fixed }));
+        constrain(&mut s, Constraint::Geometric(G::VerticalLine { line: turning }));
+        let system = System::new(&s);
+        let (start, ones) = (system.start(), Vector::from_values(vec![1.0; system.unknowns()]));
+        let shoulders = Shoulders::new(&s, &s, &system, &[]);
+        let groups = Group::all(&s, &system, &start, &[]);
+        let columns = |points: &[SketchPointId]| -> Vec<usize> {
+            let columns = points.iter().map(|&p| system.point_column(p));
+            columns.collect()
+        };
+        let held_at = |g: &Group| g.held_at.iter().map(|&(column, _)| column).collect();
+        let found: Vec<(Vec<usize>, Vec<usize>)> = groups.iter().map(|g| (g.points.clone(), held_at(g))).collect();
+        let expected = [
+            (columns(&[far]), columns(&[origin])),
+            (columns(&[beside]), columns(&[fixed])),
+            (columns(&[end, apex, shoulder]), columns(&[origin])),
+        ];
+        assert_eq!(found, expected, "the line between the two fixed points hangs on none");
+        let mut carried = Carried::new(&system, &groups, &start, &shoulders);
+        check_derivatives(&carried, &start);
+        carried.keep(&start, &Size::shape(&s.entity(turning).geometry, turning, &system));
+        let from = moved_beside(&system, &groups, &start);
+        let found = carried.follow(&start, &from, &ones, (1e-8, 1e-7)).expect("a way");
+        let at = |p: SketchPointId| place(&found.x, 2, system.point_column(p));
+        assert!(
+            (at(far).length() - 10.0).abs() < 1e-6 && at(far).x.abs() < 1e-6,
+            "{:?}",
+            at(far)
+        );
+        for p in [origin, fixed, beside, end, apex, shoulder] {
+            assert!(
+                at(p).dist(s.point(p).position) < 1e-9,
+                "what the line does not ask for stays"
             );
-            for i in system.unknowns()..carried.unknowns {
-                y[i] += 0.1 + 0.05 * (i % 5) as f64;
-            }
-            let (_, jacobian) = carried.evaluate(&y);
-            let h = 1e-6;
-            for i in 0..carried.unknowns {
-                let shifted = |by: f64| {
-                    let mut y = y.clone();
-                    y[i] += by;
-                    carried.evaluate(&y).0
-                };
-                let (plus, minus) = (shifted(h), shifted(-h));
-                for row in 0..jacobian.rows() {
-                    let quotient = (plus[row] - minus[row]) / (2.0 * h);
-                    assert!((jacobian[(row, i)] - quotient).abs() < 1e-6 * (1.0 + quotient.abs()));
-                }
-            }
         }
     }
 
@@ -889,12 +1399,13 @@ mod tests {
                 line_b: across,
             }),
         );
-        let system = System::new(&s, &s);
+        let system = System::new(&s);
         let (start, ones) = (system.start(), Vector::from_values(vec![1.0; system.unknowns()]));
         let shoulders = Shoulders::new(&s, &s, &system, &[]);
-        let mut carried = Carried::new(&s, &system, &start, &shoulders);
-        carried.keep(&start, Size::shape(&s.entity(free).geometry, free, &system));
-        let beside = moved_beside(&system, &carried.groups, &start);
+        let groups = Group::all(&s, &system, &start, &[]);
+        let mut carried = Carried::new(&system, &groups, &start, &shoulders);
+        carried.keep(&start, &Size::shape(&s.entity(free).geometry, free, &system));
+        let beside = moved_beside(&system, &groups, &start);
         let found = carried.follow(&start, &beside, &ones, (1e-8, 1e-7)).expect("a way");
         let at = |p: SketchPointId| {
             let c = system.point_column(p);
@@ -1008,7 +1519,7 @@ mod tests {
 
     /// What [`followed`] finds where the direct solve of `s` ends, the solution of that solve if there is one.
     fn beyond_the_direct(s: &Sketch) -> (Option<Vector>, Option<Vector>) {
-        let system = System::new(s, s);
+        let system = System::new(s);
         let (start, ones) = (system.start(), Vector::from_values(vec![1.0; system.unknowns()]));
         let shoulders = Shoulders::new(s, s, &system, &[]);
         let evaluate = |x: &Vector| system.evaluate(x);
@@ -1115,7 +1626,7 @@ mod tests {
         for value in [10.0, 12.0] {
             constrain(&mut s, Constraint::Value(V::PointPointDistance { a, b, value }));
         }
-        let system = System::new(&s, &s);
+        let system = System::new(&s);
         let start = system.start();
         assert!(contradicts_itself(&s, &system, &start));
         // A dimensioned line perpendicular to a parallel one: at the start itself neither can change.
@@ -1126,7 +1637,7 @@ mod tests {
             constrain(&mut s, Constraint::Value(V::PointPointDistance { a, b, value }));
         }
         constrain(&mut s, Constraint::Geometric(G::Perpendicular { line_a, line_b }));
-        let system = System::new(&s, &s);
+        let system = System::new(&s);
         let start = system.start();
         let (residuals, at_start) = system.evaluate(&start);
         assert!(
@@ -1153,7 +1664,7 @@ mod tests {
                     false => Constraint::Geometric(G::VerticalLine { line }),
                 },
             );
-            let system = System::new(&s, &s);
+            let system = System::new(&s);
             let start = system.start();
             let (a, b) = (system.point_column(a), system.point_column(b));
             let along = way(&start, 2, a, b).normalized().expect("a line");

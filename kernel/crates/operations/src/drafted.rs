@@ -802,8 +802,8 @@ fn rail_pcurve(
             .fit_pcurve(vec![r0, r1], None, |t| Ok(cone.uv_of(rail.curve.eval(t), start))),
         Surface::Cone(_) | Surface::Sweep(_) => {
             let risen = (side.end.eval(at_vertex) - at_rim) * (rail.rise / draft.height);
-            let rate = risen * (1.0 / (r1 - r0));
-            Ok((PCurve::Line2(Line2::new(start - rate * r0, rate)), 0.0))
+            let line = Line2::over(start, risen, (r0, r1)).expect("a rail rises along the side it lies on");
+            Ok((PCurve::Line2(line), 0.0))
         }
         other => panic!("a drafted side face lies on a plane, a cone or a swept ruling, not on {other:?}"),
     }
@@ -867,7 +867,7 @@ fn check_end(
         })
     });
     let joints: Vec<SpanJoint> = rings.chain(corners_met).collect();
-    if let Some((i, j)) = first_meeting(&spans, &joints, &|_, _, _| true) {
+    if let Some((i, j)) = first_meeting(&spans, &joints, draft.normal, &|_, _, _| true) {
         return Err(SweepError::DraftCrosses(open[i], open[j]));
     }
     // The moved copies of the loops that stay open, each in the direction of travel of its loop.

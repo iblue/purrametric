@@ -109,13 +109,14 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 | `Rho` | yes | principle 3 |
 | radius, equal radius, concentric, arc angle | refused | it has none |
 | split, trim | yes | principle 5; two pieces that meet stay tangent there; `Rho` measures the extent of the original and goes, as `ArcAngle` does. A cut that would leave a piece without a curve, a few micrometres that are straight within the resolution, is refused with `Degenerate`, as of an arc |
-| extend | refused | as for ellipses and splines; only lines and arcs grow |
-| fillet, chamfer at its end | refused | corners of lines and arcs, of lines |
+| extend | refused, `WrongEntityKind`, naming the conic | as for ellipses and splines; only lines and arcs grow. The tool picks its end, and the click on the curve to extend it to says why it stays |
+| fillet, chamfer at its end | refused, `WrongEntityKind`, naming the conic | corners of lines and arcs, of lines. Such a corner is not marked, and a click on it says why, as of a corner with a curve of the model |
+| insert a point of a spline | refused, `WrongEntityKind`, naming the conic | it is no spline; a click on it says so, as on every other curve |
 | Offset | yes | a derivation, as of a spline |
 | delete | yes | its legs go with it, and its points that nothing else uses |
 | Mirror, Pattern | yes | four points like any others, and its legs with it |
 | 3D sketch | refused, `PlanarOnly` | the tools of the planar sketch; the equations would hold in space with one row more |
-| Surface Sketch | yes, in the flat | affine, no length in it |
+| Surface Sketch | yes, in the flat | affine, no length in it. Laid on changed Faces its ends and its apex are carried as every point is, and its shoulder goes with them (principle 8) |
 
 ### What else in the sketch meets it
 
@@ -126,7 +127,7 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 | one of its points is merged into a point far away, e.g. the shoulder into a vertex of the model | the conic goes there with its other points, on the side of the chord it had |
 | the image of a mirror | a conic with its own legs, held by its four points; mirrored again with its legs selected, nothing comes twice |
 | the instances of a pattern | conics with legs of their own; a `Rho` on any of them holds all, and a second one of another value is refused (`Overconstrained`) |
-| a piece is trimmed off, and something held the apex or the shoulder that is cut off | a point that did not lie on the curve is not put on the piece: its relations go, unless another entity or the model holds the point. What held an end or a point of the curve stays as `PointOnCurve`, as for an arc, unless the piece is so short that its points do not say any more how the conic runs there: of one of 14 micrometres the start of the whole, 64 mm away, lay 8 mm beside the curve through its points |
+| a piece is trimmed off, and something held the apex or the shoulder that is cut off | a point that did not lie on the curve is not put on the piece: its relations go, unless another entity or the model holds the point. What held an end or a point of the curve stays as `PointOnCurve`, as for an arc, unless the piece is so short that its points do not say any more how the conic runs there: of one of 14 micrometres the start of the whole, 64 mm away, lay 8 mm beside the curve through its points. By the same measure a point a relation holds on a conic that is cut goes to the first piece that still says it, and the relation where none does |
 | its fullness is changed from one end of the range to the other | the triangle stays, and so does the side of the chord it lies on |
 | the last click takes a point of the sketch | the conic passes through it, by `PointOnCurve`, as an arc by three points and a circle do; the corners stay |
 | places offered in the view | its four points, and its intersections with other curves; no middle and no centre, for which there is no relation |

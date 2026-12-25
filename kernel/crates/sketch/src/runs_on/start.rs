@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pm_geometry::CurveEval;
 use pm_numerics::{Transform, Vec3};
 
+use crate::before::Before;
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::hanging::Hanging;
 use crate::id::{EntityId, SketchPointId};
@@ -53,7 +54,7 @@ impl Turning {
 struct Start<'a> {
     /// The sketch as the solve would start from it, and as it was before the change.
     sketch: &'a Sketch,
-    before: &'a Sketch,
+    before: Before<'a>,
     hinges: &'a [Hinge],
     hanging: Hanging<'a>,
     /// Per point those that are held mirrored to it, each with the line they are mirrored at.
@@ -75,28 +76,21 @@ struct Start<'a> {
 }
 
 impl<'a> Start<'a> {
-    fn new(sketch: &'a Sketch, before: &'a Sketch, hinges: &'a [Hinge], from_the_model: bool) -> Start<'a> {
+    fn new(sketch: &'a Sketch, before: Before<'a>, hinges: &'a [Hinge], from_the_model: bool) -> Start<'a> {
         let mut mirrored: BTreeMap<SketchPointId, Vec<(SketchPointId, EntityId)>> = BTreeMap::new();
-        let mut fixed = BTreeSet::new();
         for (_, held) in sketch.constraints() {
-            match held.constraint {
-                Constraint::Geometric(G::Symmetric { a, b, line }) => {
-                    mirrored.entry(a).or_default().push((b, line));
-                    mirrored.entry(b).or_default().push((a, line));
-                }
-                Constraint::Geometric(G::Fix { point }) => {
-                    fixed.insert(point);
-                }
-                _ => {}
+            if let Constraint::Geometric(G::Symmetric { a, b, line }) = held.constraint {
+                mirrored.entry(a).or_default().push((b, line));
+                mirrored.entry(b).or_default().push((a, line));
             }
         }
         let steps = sketch.patterns().flat_map(|(_, pattern)| pattern.layout.steps());
         let ends_of_steps = steps.filter_map(|&step| sketch.entity(step).geometry.ends());
-        let laid_out = sketch.steps_laid_out(before).into_iter().map(|(point, _)| point);
+        let laid_out = sketch.steps_laid_out(before.solved).into_iter().map(|(point, _)| point);
         // One that is new to the sketch has not moved.
         let has_moved = |point: SketchPointId| {
-            let is_known = sketch.point(point).is_taken() && before.has_point(point);
-            is_known && !sketch.point_is_where_it_was(point, before)
+            let is_known = sketch.point(point).is_taken() && before.laid.has_point(point);
+            is_known && !sketch.point_is_where_it_was(point, before.laid)
         };
         let points = sketch.points().map(|(id, _)| id);
         let mut start = Start {
@@ -105,12 +99,12 @@ impl<'a> Start<'a> {
             hinges,
             hanging: Hanging::of(sketch),
             mirrored,
-            fixed,
+            fixed: sketch.points_fixed_by_constraints(),
             from_the_model,
             ends_of_steps: ends_of_steps.map(|(_, end)| end).collect(),
             laid_out: laid_out.collect(),
             laid: sketch.clone(),
-            signs: sketch.signs_since(before),
+            signs: sketch.signs_since(before.solved),
             carried: points.filter(|&point| from_the_model && has_moved(point)).collect(),
         };
         start.follow();
@@ -138,7 +132,7 @@ impl<'a> Start<'a> {
         let curve = hinge.joint.curves[k];
         let entity = self.sketch.entity(curve);
         if entity.is_taken() {
-            return self.from_the_model && !self.sketch.is_where_it_was(curve, self.before);
+            return self.from_the_model && !self.sketch.is_where_it_was(curve, self.before.laid);
         }
         let ends_there = |half: &Vec<SketchPointId>| half[0] == hinge.joint.point;
         let half = entity
@@ -149,14 +143,16 @@ impl<'a> Start<'a> {
     }
 
     /// How curve `k` of the hinge, which is carried, leaves its point: where the point is on it, and at the same
-    /// fraction of the curve as before where the point is none of its ends and was not carried itself.
+    /// fraction of the curve as before where the point was none of its ends and is not where it goes itself. In the
+    /// sense of before.
     fn leaving(&self, hinge: &Hinge, k: usize) -> Option<Leaving> {
         let (curve, point) = (hinge.joint.curves[k], hinge.joint.point);
-        if hinge.was[k].is_end || self.carried.contains(&point) {
-            return self.laid.leaving(curve, point);
+        let was = &hinge.was[k];
+        if was.end.is_some() || self.is_settled(point) {
+            return Some(self.laid.leaving(curve, point)?.in_the_sense_of(was));
         }
         let on = self.laid.entity_curve(curve).ok().flatten()?;
-        let t = on.parameter_at(hinge.was[k].fraction);
+        let t = on.parameter_at(was.fraction);
         Leaving::of(&on, t, on.curve.eval(t), None)
     }
 
@@ -223,7 +219,7 @@ impl<'a> Start<'a> {
         for point in group.into_iter().chain(pivot) {
             if !self.stands(point) {
                 let from = match self.laid_out.contains(&point) {
-                    true => self.before,
+                    true => self.before.laid,
                     false => self.sketch,
                 };
                 let place = motion.apply_point(from.point(point).position);
@@ -244,7 +240,7 @@ impl<'a> Start<'a> {
         mut motion: Transform,
     ) -> (EntityId, Option<SketchPointId>, Transform) {
         while let (Some((of, was)), Some((_, now))) = (
-            self.before.motion_of_image(curve, self.before),
+            self.before.laid.motion_of_image(curve, self.before.solved),
             self.laid.motion_of_image(curve, &self.signs),
         ) {
             let [image, original] = [curve, of].map(|e| self.sketch.entity(e).geometry.points());
@@ -332,7 +328,7 @@ impl<'a> Start<'a> {
 
     /// The way of a point from where it was before the change.
     fn way(&self, point: SketchPointId) -> Transform {
-        Transform::from_translation(self.laid.point(point).position - self.before.point(point).position)
+        Transform::from_translation(self.laid.point(point).position - self.before.laid.point(point).position)
     }
 
     /// Goes on from what is carried until nothing hangs on it any more: at every hinge where one curve is carried and
@@ -370,7 +366,7 @@ impl<'a> Start<'a> {
                 [false, true] => a[0],
                 _ => return false,
             };
-            self.before.has_point(far) && self.carry_from(&[id], Some(far), &self.way(far))
+            self.before.laid.has_point(far) && self.carry_from(&[id], Some(far), &self.way(far))
         })
     }
 
@@ -409,7 +405,7 @@ impl Sketch {
     /// O(hinges · (points · log points + constraints)) for every hinge at which something is carried.
     pub(crate) fn turned(
         &self,
-        before: &Sketch,
+        before: Before<'_>,
         hinges: &[Hinge],
         overturned: &[EntityId],
         turning: Turning,
@@ -430,7 +426,7 @@ impl Sketch {
             }
         }
         has_moved |= start.go_on();
-        start.laid.put_shoulders_in_their_triangles(before, &start.signs);
+        start.laid.put_shoulders_in_their_triangles(before.solved, &start.signs);
         has_moved.then_some(start.laid)
     }
 }

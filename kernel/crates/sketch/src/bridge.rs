@@ -243,10 +243,14 @@ impl Sketch {
             Constraint::Geometric(G::G3 { curve_a, curve_b }) => (curve_a, curve_b, 3),
             _ => return Vec::new(),
         };
-        let Some((spline, partner, joint)) = [(a, b), (b, a)]
-            .into_iter()
-            .find_map(|(s, p)| self.spline_end_at(s, p).map(|joint| (s, p, joint)))
-        else {
+        let Some(joint) = self.common_point(a, b) else {
+            return Vec::new();
+        };
+        let ends_there = |&(spline, _): &(EntityId, EntityId)| match &self.entity(spline).geometry {
+            geometry @ EntityGeometry::ControlPointSpline(_) => geometry.ends_at(&joint),
+            _ => false,
+        };
+        let Some((spline, partner)) = [(a, b), (b, a)].into_iter().find(ends_there) else {
             return Vec::new();
         };
         let placed = |s: &Sketch| match &s.entity(spline).geometry {
@@ -311,19 +315,6 @@ impl Sketch {
             }
         }
         raised
-    }
-
-    /// The end of the spline by control points `spline` at its common point with `partner`: an end it shares with an
-    /// end of `partner`, or one that a `CurveFraction` holds inside `partner`; none for any other entity.
-    fn spline_end_at(&self, spline: EntityId, partner: EntityId) -> Option<SketchPointId> {
-        let EntityGeometry::ControlPointSpline(_) = &self.entity(spline).geometry else {
-            return None;
-        };
-        let (first, last) = self.entity(spline).geometry.ends()?;
-        let other = &self.entity(partner).geometry;
-        [first, last].into_iter().find(|&end| {
-            other.ends().is_some_and(|(s, e)| s == end || e == end) || self.fraction_of(end, partner).is_some()
-        })
     }
 
     /// The fraction at which a `CurveFraction` holds `point` on `curve`, if one does.

@@ -206,9 +206,9 @@ fn every_length(metric: Option<Arc<dyn PlaneMetric>>) -> Sketch {
 
 #[test]
 fn in_the_flats_own_metric_every_length_is_the_planar_one() {
-    let planar = System::new(&every_length(None), &every_length(None));
+    let planar = System::new(&every_length(None));
     let flat = || every_length(Some(Arc::new(FlatMetric)));
-    let integrated = System::new(&flat(), &flat());
+    let integrated = System::new(&flat());
     let x = planar.start();
     let ((r0, j0), (r1, j1)) = (planar.evaluate(&x), integrated.evaluate(&x));
     assert_eq!(

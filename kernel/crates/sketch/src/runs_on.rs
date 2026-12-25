@@ -15,6 +15,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveEval;
 use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec3, classify, compare_with_tolerance, equal_exact};
 
+use crate::before::Before;
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::curve::EntityCurve;
 use crate::id::{EntityId, SketchPointId};
@@ -38,8 +39,8 @@ struct Leaving {
     at: Vec3,
     /// The direction there, a unit vector: into the curve where it ends at the point, else along it.
     along: Vec3,
-    /// Whether the curve ends there.
-    is_end: bool,
+    /// The end the curve has there: 1 if it starts there, −1 if it ends there; none for a place inside or beyond.
+    end: Option<f64>,
     /// The fraction of the range of the curve at which the point lies ([`EntityCurve::fraction_at`]).
     fraction: f64,
 }
@@ -48,10 +49,12 @@ struct Leaving {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Hinge {
     joint: Joint,
-    /// The side before; never `Within`.
+    /// The side before, as the sketch was solved; never `Within`.
     side: Comparison,
+    /// How they left it where the sketch lay before; as it was solved where one has no direction there.
     was: [Leaving; 2],
-    /// None where a curve has no direction there any more, as one that vanished.
+    /// In the sense of `was` ([`Leaving::in_the_sense_of`]). None where a curve has no direction there any more, as one
+    /// that vanished.
     now: Option<[Leaving; 2]>,
     /// The one of the curves that turned less, the first where neither did.
     turned_less: usize,
@@ -99,14 +102,25 @@ impl Leaving {
     /// How `curve` leaves the point at the parameter `t`, which lies `at`; none where it has no direction there.
     ///
     /// # Parameters
-    /// - `end`: 1 if the curve starts there, −1 if it ends there; none for a place inside.
+    /// - `end`: as the field.
     fn of(curve: &EntityCurve, t: f64, at: Vec3, end: Option<f64>) -> Option<Leaving> {
         Some(Leaving {
             at,
             along: (curve.curve.derivative(t) * end.unwrap_or(1.0)).normalized()?,
-            is_end: end.is_some(),
+            end,
             fraction: curve.fraction_at(t),
         })
+    }
+
+    /// The same with its direction told in the sense in which `was` tells it, how the curve left the point before a
+    /// change. The change may have cut the curve back from the point, or have let it end there: then it runs through
+    /// the point as before, but one of the two is told into the curve and the other along it.
+    fn in_the_sense_of(self, was: &Leaving) -> Leaving {
+        let along_the_curve = |leaving: &Leaving| leaving.end.unwrap_or(1.0);
+        Leaving {
+            along: self.along * (along_the_curve(&self) * along_the_curve(was)),
+            ..self
+        }
     }
 }
 
@@ -144,7 +158,8 @@ impl Sketch {
     }
 
     /// How the curve of `entity` leaves the point, which lies on it: at the fraction a dimension holds it at, else at
-    /// its foot on the curve; none for an entity without a curve or a direction there.
+    /// its foot on the curve, of a line or an arc also beyond its ends; none for an entity without a curve or a
+    /// direction there.
     fn leaving(&self, entity: EntityId, point: SketchPointId) -> Option<Leaving> {
         let curve = self.entity_curve(entity).ok().flatten()?;
         let at = self.point(point).position;
@@ -156,17 +171,19 @@ impl Sketch {
         }
         let t = match self.fraction_of(point, entity) {
             Some(fraction) => curve.parameter_at(fraction),
-            None => curve.curve.project(at, curve.t0, curve.t1).0,
+            None => match curve.foot_on_carrier(at) {
+                Some(foot) => foot,
+                None => curve.curve.project(at, curve.t0, curve.t1).0,
+            },
         };
         Leaving::of(&curve, t, at, None)
     }
 
-    /// How the curves of `joint` leave its point in this sketch; none where neither ends there, or where one of them
-    /// has no curve or no direction there.
+    /// How the curves of `joint` leave its point in this sketch; none where one of them has no curve or no direction
+    /// there.
     fn leavings(&self, joint: Joint) -> Option<[Leaving; 2]> {
         let [a, b] = joint.curves;
-        let both = [self.leaving(a, joint.point)?, self.leaving(b, joint.point)?];
-        both.iter().any(|leaving| leaving.is_end).then_some(both)
+        Some([self.leaving(a, joint.point)?, self.leaving(b, joint.point)?])
     }
 
     /// The joint as `before`, which has its curves, has it: at the same point; where that was made since, at the point
@@ -174,8 +191,7 @@ impl Sketch {
     /// it was not on both.
     fn joint_before(&self, joint: Joint, before: &Sketch) -> Option<Joint> {
         if before.try_point(joint.point).is_some() {
-            let was_on = |curve: &EntityId| before.is_on_curve(joint.point, *curve);
-            return joint.curves.iter().all(was_on).then_some(joint);
+            return before.is_on_both(joint.point, joint.curves).then_some(joint);
         }
         let [a, b] = joint.curves;
         let point = before.common_point(a, b)?;
@@ -189,13 +205,19 @@ impl Sketch {
     }
 
     /// Whether the entity is in `before` as it is here, with its points at the same places.
-    fn is_where_it_was(&self, entity: EntityId, before: &Sketch) -> bool {
+    pub(crate) fn is_where_it_was(&self, entity: EntityId, before: &Sketch) -> bool {
         let geometry = &self.entity(entity).geometry;
         before.try_entity(entity).is_some_and(|was| was.geometry == *geometry)
             && geometry
                 .points()
                 .iter()
                 .all(|&point| self.point_is_where_it_was(point, before))
+    }
+
+    /// Whether the joint, which this sketch and `before` have, lies in `before` as it does here.
+    fn has_joint_where(&self, joint: Joint, before: &Sketch) -> bool {
+        joint.curves.iter().all(|&curve| self.is_where_it_was(curve, before))
+            && self.point_is_where_it_was(joint.point, before)
     }
 
     /// Whether the point is in `before` at the same place as here.
@@ -210,30 +232,42 @@ impl Sketch {
     }
 
     /// The joints of this sketch where a curve left the other to a side in `before`, held there by the same constraint
-    /// at the same point ([`Sketch::joint_before`]), in the order of the constraints. Two curves that end there and are
-    /// held in one direction have a side only where they run on in one another, not folded back.
+    /// at the same point ([`Sketch::joint_before`]), at which one of the two ended, in the order of the constraints. A
+    /// curve cut back from the point since, as by a fillet or a chamfer, still leaves it. Two curves that end there and
+    /// are held in one direction have a side only where they run on in one another, not folded back.
     ///
     /// # Parameters
     /// - `among`: all of them, or those where one of the two curves moved.
     ///
     /// # Cost
     /// O(constraints), and per relation of the kinds of the module on curves `among` asks for their point
-    /// ([`Sketch::common_point`]) and their directions there, both here and in `before`.
-    pub(crate) fn hinges(&self, before: &Sketch, among: Among) -> Vec<Hinge> {
+    /// ([`Sketch::common_point`]) and their directions there, here and in `before` as it was solved, and as it is laid
+    /// where that differs.
+    pub(crate) fn hinges(&self, before: Before<'_>, among: Among) -> Vec<Hinge> {
         let hinge = |constraint: &Constraint<SketchPointId, EntityId>| {
             let (curves, _) = self.held_in_direction(constraint)?;
-            if among == Among::Moved && curves.iter().all(|&curve| self.is_where_it_was(curve, before)) {
+            if among == Among::Moved && curves.iter().all(|&curve| self.is_where_it_was(curve, before.laid)) {
                 return None;
             }
             let joint = self.joint(constraint)?;
+            let joint_before = self.joint_before(joint, before.solved)?;
+            let solved = before.solved.leavings(joint_before)?;
+            if solved.iter().all(|leaving| leaving.end.is_none()) {
+                return None;
+            }
+            // On the same Faces and in a plane the joint is laid as it was solved.
+            let was = match before.laid.has_joint_where(joint_before, before.solved) {
+                true => solved,
+                false => before.laid.leavings(joint_before).unwrap_or(solved),
+            };
             let now = self.leavings(joint);
-            let was = before.leavings(self.joint_before(joint, before)?)?;
+            let now = now.map(|now| [0, 1].map(|k| now[k].in_the_sense_of(&was[k])));
             let side_of = |leavings: [Leaving; 2]| joint.side(leavings.map(|leaving| leaving.along));
-            let was_side = side_of(was);
+            let was_side = side_of(solved);
             let had_side = match was_side {
                 Comparison::Less => true,
                 Comparison::Within => false,
-                Comparison::Greater => joint.across || !was.iter().all(|leaving| leaving.is_end),
+                Comparison::Greater => joint.across || !solved.iter().all(|leaving| leaving.end.is_some()),
             };
             had_side.then_some(Hinge {
                 joint,
@@ -253,7 +287,7 @@ impl Sketch {
             })
         };
         let held_before = self.constraints().filter(|(id, held)| {
-            let was = before.try_constraint(*id);
+            let was = before.solved.try_constraint(*id);
             was.is_some_and(|was| was.constraint == held.constraint)
         });
         held_before.filter_map(|(_, held)| hinge(&held.constraint)).collect()
