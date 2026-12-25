@@ -7,7 +7,7 @@
 // turn moved by the motion of the turn, and the relation it makes names the copy on turn k.
 import type { NameId, Revived, TurnView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import { nearestOnSegment, type ScreenPoint } from '@purrametric/viewer/api';
+import { nearestOnSegment, type ScreenPoint, vec3 } from '@purrametric/viewer/api';
 
 import { offTurn, onTurn, turnedDirection } from './flat';
 import { dot, onPlane, type Planar, sub, unit, X_DIRECTION } from './planar';
@@ -265,6 +265,52 @@ export function leavingPoint(point: Seen, lookup: SketchLookup, outside: Outside
         fixed: true,
       }
     : leavingOn(directionsAt(point, lookup, outside));
+}
+
+/** How an arc of a 3D sketch leaves a point: as `Leaving`, with the direction in the sketch's coordinates. */
+export interface LeavingInSpace extends Omit<Leaving, 'direction'> {
+  readonly direction: SketchPosition;
+}
+
+/**
+ * How an arc leaves a point of a 3D sketch: from the end of the first line or arc that ends there, away from it; none
+ * if none does.
+ *
+ * # Cost
+ * O(entities).
+ */
+export function leavingInSpace(point: NameId, lookup: SketchLookup): LeavingInSpace | null {
+  const previewed = new Set(lookup.sketch.previewed);
+  for (const { name, geometry } of lookup.sketch.entities) {
+    if (previewed.has(name) || (geometry.type !== 'line' && geometry.type !== 'arc')) {
+      continue;
+    }
+    if (geometry.start !== point && geometry.end !== point) {
+      continue;
+    }
+    const [start, end] = [lookup.position(geometry.start), lookup.position(geometry.end)];
+    const along = start && end && (geometry.type === 'line' ? vec3.sub(end, start) : null);
+    const forwards = along ?? (geometry.type === 'arc' ? alongArc(geometry, point, lookup) : null);
+    const length = forwards ? vec3.length(forwards) : 0;
+    if (forwards && length > 0) {
+      const direction = vec3.scale(forwards, (geometry.end === point ? 1 : -1) / length);
+      return { curve: name, turn: 0, direction, fixed: true };
+    }
+  }
+  return null;
+}
+
+/**
+ * The direction in which an arc of a 3D sketch runs through its end `point`, from its start through its middle, of any
+ * length: across its radius there and the normal of its three points. None without their positions.
+ */
+function alongArc(
+  { center, start, mid, end }: Extract<ViewGeometry, { type: 'arc' }>,
+  point: NameId,
+  lookup: SketchLookup,
+): SketchPosition | null {
+  const [at, c, s, m, e] = [point, center, start, mid, end].map((name) => lookup.position(name));
+  return at && c && s && m && e ? vec3.cross(vec3.cross(vec3.sub(m, s), vec3.sub(e, s)), vec3.sub(at, c)) : null;
 }
 
 /**

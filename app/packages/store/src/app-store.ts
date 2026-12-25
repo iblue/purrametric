@@ -736,14 +736,21 @@ export interface AppActions {
   snapPoints(anchor: SketchPosition | null): Promise<readonly Revived<SnapPointView>[] | null>;
   /**
    * Pulls a point of the open sketch towards a position, without a step in the history; only the newest waiting
-   * position is sent.
+   * position is sent. In a 3D sketch `sight` is the direction in which the position is seen: where the constraints keep
+   * the point off the position, it goes to that line of sight. None in every other sketch.
    */
-  dragPoint(point: NameId, target: SketchPosition): Promise<SketchOpResult>;
+  dragPoint(point: NameId, target: SketchPosition, sight: SketchPosition | null): Promise<SketchOpResult>;
   /**
    * Drags an entity of the open sketch from where it was grabbed towards a position, as `dragPoint` does for a point:
-   * a line moves with the pointer, a circle or an arc takes the radius out to it.
+   * a line moves with the pointer, a circle or an arc takes the radius out to it, or moves with it where its radius is
+   * held.
    */
-  dragEntity(entity: NameId, grab: SketchPosition, target: SketchPosition): Promise<SketchOpResult>;
+  dragEntity(
+    entity: NameId,
+    grab: SketchPosition,
+    target: SketchPosition,
+    sight: SketchPosition | null,
+  ): Promise<SketchOpResult>;
   /**
    * Ends a drag: the sketch as dragged, with a batch of operations applied to it, becomes one step of the history. The
    * operations are what letting go means, e.g. the relation with what a point was dropped on. If the kernel refuses them,
@@ -2476,15 +2483,19 @@ export function createApp(dependencies: AppDependencies): App {
       return outcome.kind === 'ok' && outcome.body.type === 'snapPoints' ? outcome.body.points : null;
     },
 
-    dragPoint(point, target) {
+    dragPoint(point, target, sight) {
       // A position the solver cannot reach while dragging is no error to report: the sketch stays as last solved.
-      return sketchRequest({ type: 'dragSketch', point, target }, { replace: DRAG_TAG }, false);
+      return sketchRequest(
+        { type: 'dragSketch', point, target: [...target], sight: sight && [...sight] },
+        { replace: DRAG_TAG },
+        false,
+      );
     },
 
-    dragEntity(entity, grab, target) {
+    dragEntity(entity, grab, target, sight) {
       // As for a point: a position the solver cannot reach while dragging is no error to report.
       return sketchRequest(
-        { type: 'dragSketchEntity', entity, grab: [...grab], target: [...target] },
+        { type: 'dragSketchEntity', entity, grab: [...grab], target: [...target], sight: sight && [...sight] },
         { replace: DRAG_TAG },
         false,
       );

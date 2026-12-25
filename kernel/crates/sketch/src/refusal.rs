@@ -14,7 +14,7 @@ use crate::solve::Solved;
 impl Sketch {
     /// Why the edits `edits` of this sketch are refused although `work`, the sketch with them, has the solution
     /// `solved`: an entity of the user that has a size in this sketch, or a new one that has one in `work`, has none
-    /// there ([`collapse`]).
+    /// there ([`collapse`]), or gives no curve any more, on which every condition holds ([`Sketch::lost_curve`]).
     ///
     /// # Parameters
     /// - `created`: per edit the names of what it created.
@@ -23,7 +23,7 @@ impl Sketch {
     /// [`SketchError::Overconstrained`] with the constraints that hold the size at nothing together: they contradict
     /// each other for an entity of any size. [`SketchError::Degenerate`] with the entity if one does so alone, e.g. a
     /// length of 0, if the user does not see one of them ([`Sketch::is_seen`]) or if none is found. None if every
-    /// entity keeps a size.
+    /// entity keeps a size and its curve.
     ///
     /// # Preconditions
     /// `solved` is a solution of `work`.
@@ -37,7 +37,10 @@ impl Sketch {
         edits: &[SketchEdit],
         created: &[Vec<Name>],
     ) -> Option<SketchError> {
-        let Collapse { entity, held_by } = collapse(work, self, &solved.sketch, &solved.system)?;
+        let Some(Collapse { entity, held_by }) = collapse(work, self, &solved.sketch, &solved.system) else {
+            let lost = solved.sketch.lost_curve(work)?;
+            return Some(SketchError::Degenerate(lost.clone()));
+        };
         let mut names: Vec<Name> = held_by.into_iter().map(|c| work.constraint(c).name.clone()).collect();
         names.sort();
         let is_told = names.len() > 1 && names.iter().all(|name| self.is_seen(name, edits, created));

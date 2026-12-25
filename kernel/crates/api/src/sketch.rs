@@ -40,8 +40,8 @@ use pm_sketch::{
     CopyLoss, CurveOnFaces, Derivation, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry,
     EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane,
     GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, OffsetSides, PointEntity,
-    Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace,
-    TextContent, TextEntity, ValueConstraint as V, snap_points,
+    Pointer, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind,
+    SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -1102,13 +1102,12 @@ fn outside_reference(name: &Name, names: &mut NameTable) -> Option<TurnedRef> {
 }
 
 /// The points of the open sketch's curves and of the curves outside it that the pointer snaps to, on the session's
-/// names. In a spatial sketch none: what [`snap_points`] offers (crossings, quadrants, tangent and perpendicular points,
-/// images of curves outside the plane) are points of a plane; a pointer in space snaps to the points of the sketch and
-/// to objects of the model it picks.
+/// names. In a spatial sketch only the points the curves outside it bring along, their middles and centres: the others
+/// [`snap_points`] offers (crossings, quadrants, tangent and perpendicular points) are points of a plane.
 ///
 /// # Parameters
 /// - `sketch`: the current state of the sketch's history.
-/// - `outside`: the curves of the model before the sketch, projected into its plane.
+/// - `outside`: the curves of the model before the sketch, as it takes them.
 /// - `anchor`: where a line being drawn starts, if one is.
 /// - `shown`: the turns of the flat of a Surface Sketch that the last view of it showed, on which the points are
 ///   offered; turn 0 alone for a sketch in a plane.
@@ -1129,9 +1128,6 @@ pub fn snap_point_views(
     shown: RangeInclusive<i32>,
     names: &mut NameTable,
 ) -> Result<Vec<SnapPointView>, Refusal> {
-    if sketch.space() == SketchSpace::Spatial {
-        return Ok(Vec::new());
-    }
     let anchor = anchor
         .map(|at| {
             let at = Vec3::from(at);
@@ -1142,7 +1138,12 @@ pub fn snap_point_views(
             }
         })
         .transpose()?;
-    let points = snap_points(&sketch.snap_curves(), outside, anchor, sketch.turns(), shown).map_err(Refusal::Sketch)?;
+    let points = match sketch.space() {
+        SketchSpace::Planar => {
+            snap_points(&sketch.snap_curves(), outside, anchor, sketch.turns(), shown).map_err(Refusal::Sketch)?
+        }
+        SketchSpace::Spatial => outside.iter().flat_map(|curve| curve.points.iter().cloned()).collect(),
+    };
     Ok(points
         .into_iter()
         .map(|point| SnapPointView {
@@ -1249,6 +1250,21 @@ pub(crate) fn label_of(label: [f64; 3], space: SketchSpace) -> Result<Vec3, Refu
     } else {
         Err(Refusal::BadRequest(format!("a label at {label:?}")))
     }
+}
+
+/// The pointer of a drag at `target`, seen along `sight` in a sketch in space, both in the sketch's coordinates.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a target or a line of sight that is not finite, and for one without a direction.
+pub fn pointer(target: [f64; 3], sight: Option<[f64; 3]>) -> Result<Pointer, Refusal> {
+    let at = Vec3::from(target);
+    let to = match sight.map(Vec3::from) {
+        None => Some(Pointer::from(at)),
+        Some(sight) if sight.is_finite() => Pointer::seen_along(at, sight),
+        Some(_) => None,
+    };
+    to.filter(|to| to.at().is_finite())
+        .ok_or_else(|| Refusal::BadRequest(format!("a pointer at {target:?} seen along {sight:?}")))
 }
 
 /// The name with this number.
@@ -1423,12 +1439,14 @@ fn shape_of<R, Q, T, X>(
             towards,
             end,
             counterclockwise,
+            normal,
         } => Shape::CenterArc {
             center: r(center)?,
             start: r(start)?,
             towards: Vec3::from(*towards),
             end: end.as_ref().map(&mut r).transpose()?,
             counterclockwise: *counterclockwise,
+            normal: Vec3::from(*normal),
         },
         ShapeSpec::Slot { first, second, width } => Shape::Slot {
             first: r(first)?,

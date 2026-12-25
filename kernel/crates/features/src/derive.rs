@@ -30,9 +30,9 @@
 //! straight edge or a line a line on the points of its ends, an edge on a circle that is not closed an arc on its
 //! centre, its ends and its middle (moved to fit its ends as in the plane). Every other curve (a closed circle, an
 //! ellipse, a NURBS curve, a curve on a surface) becomes a fixed curve of itself, with the points of its ends where it
-//! is not closed (an edge with one vertex ends there on both sides, with a corner or without); a curve on a surface is
-//! fitted, within the accuracy of the fits, by a NURBS curve of the same parameter. Offset, Intersection and Silhouette
-//! are projections onto the plane, which a spatial sketch has not.
+//! is not closed (an edge with one vertex ends there on both sides, with a corner or without), and beside it the centre
+//! of a circle or an ellipse; a curve on a surface is fitted, within the accuracy of the fits, by a NURBS curve of the
+//! same parameter. Offset, Intersection and Silhouette are projections onto the plane, which a spatial sketch has not.
 //!
 //! **In a Surface Sketch** (Convert, Offset): what lies on the Faces of the sketch comes into its flat through its
 //! curve in the parameter plane of its Face, laid by the map of the Face onto the main turn
@@ -429,7 +429,7 @@ impl Yield<'_> {
 
 impl Yield<'_> {
     /// Takes a curve as it is into a spatial sketch: a line, an arc or a fixed curve with its points (see the
-    /// module).
+    /// module), and beside a fixed curve on a circle or an ellipse its centre.
     ///
     /// # Errors
     /// [`ParameterError::ProjectionUnsupported`] for a curve that cannot be fitted ([`CurveSource::fitted`]).
@@ -463,7 +463,13 @@ impl Yield<'_> {
                     }),
                 );
             }
-            _ => self.fixed(&source)?,
+            _ => {
+                self.fixed(&source)?;
+                // A fixed curve is built on its ends alone: the centre of a conic stands beside it.
+                if let Some(center) = source.source_points(self.frame).center {
+                    self.derived.point(source.center.clone(), center);
+                }
+            }
         }
         Ok(())
     }
@@ -1343,11 +1349,12 @@ impl State {
         Ok(yielded.derived)
     }
 
-    /// The edges of this state and the curves of its shown sketches as curves a pointer in a planar sketch snaps to:
-    /// each as `Convert` projects it into the plane z = 0 of `frame`, named by the edge or the entity, with the points
-    /// of it an operation names by that object: the middle of a straight image, and the centre and the middle of the
-    /// curve where the projection yields them ([`State::point_in_role`]). So what is offered is what an operation that
-    /// names it gets. An object that cannot be projected, or is seen as a point, offers nothing.
+    /// The edges of this state and the curves of its shown sketches as curves a pointer in a sketch snaps to: each as
+    /// `Convert` takes it into the sketch, projected into the plane z = 0 of `frame` for a planar one and as it is for
+    /// a spatial one, named by the edge or the entity, with the points of it an operation names by that object: the
+    /// middle of a straight image, in space also that of a fixed curve with two ends, and the centre and the middle of
+    /// the curve where `Convert` yields them ([`State::point_in_role`]). So what is offered is what an operation that
+    /// names it gets. An object that cannot be taken, or is seen as a point, offers nothing.
     ///
     /// An operation takes the first curve for an object whose image is in several pieces, so that one is offered.
     ///
@@ -1355,7 +1362,7 @@ impl State {
     /// the sketches that are not hidden.
     ///
     /// # Parameters
-    /// - `frame`: the frame of the sketch.
+    /// - `frame`, `space`: the frame and the kind of the sketch.
     /// - `hidden`: the names of the hidden features; a sketch among them offers nothing.
     ///
     /// # Returns
@@ -1363,9 +1370,9 @@ impl State {
     /// of their features, each ascending by the ID of the entity.
     ///
     /// # Cost
-    /// One projection per edge of the world and per curve of a shown sketch, O(sketches · hidden) to leave out the
-    /// hidden sketches; the list is allocated.
-    pub fn snap_curves(&self, frame: &Frame, hidden: &[&Name]) -> Vec<SnapCurve> {
+    /// One projection per edge of the world and per curve of a shown sketch, in space instead a few lengths of each
+    /// that is a fixed curve; O(sketches · hidden) to leave out the hidden sketches; the list is allocated.
+    pub fn snap_curves(&self, frame: &Frame, space: SketchSpace, hidden: &[&Name]) -> Vec<SnapCurve> {
         let edges = self.world().edges().iter().map(|(id, _)| Located::Edge(id));
         let entities = self
             .sketches()
@@ -1378,23 +1385,27 @@ impl State {
             });
         edges
             .chain(entities)
-            .filter_map(|object| self.snap_curve(object, frame))
+            .filter_map(|object| self.snap_curve(object, frame, space))
             .collect()
     }
 
-    /// The first curve `Convert` projects from `object` with the points an operation can name by it (see
+    /// The first curve `Convert` takes from `object` with the points an operation can name by it (see
     /// [`State::snap_curves`]); none for an object without an image or with a point as its image.
     ///
     /// # Preconditions
     /// `object` is an edge or an entity of a sketch with a curve.
-    fn snap_curve(&self, object: Located, frame: &Frame) -> Option<SnapCurve> {
+    fn snap_curve(&self, object: Located, frame: &Frame, space: SketchSpace) -> Option<SnapCurve> {
         let sources = self.sources_of(object, Target::Space).ok()?;
         let Source::Curve(curve) = sources.first()? else {
             return None;
         };
         let source = curve.source_points(frame);
         let is_straight = matches!(curve.curve, Curve::Line(_));
-        let derived = projection(sources, frame).ok()?;
+        let taken = match space {
+            SketchSpace::Planar => projection,
+            SketchSpace::Spatial => in_space,
+        };
+        let derived = taken(sources, frame).ok()?;
         let at = |&point: &usize| derived.points[point].position;
         let geometry = derived.entities.first()?.geometry.map(at);
         let name = self.name_of(object);
@@ -1412,6 +1423,13 @@ impl State {
                 let position = (line.start + line.end) * 0.5;
                 let seen = if is_straight { source.middle } else { position };
                 points.push(offered(position, seen, SnapKind::Midpoint { curve: name.clone() }));
+            }
+            // In a plane the middle of the image is that of no place of the curve a pointer could look for.
+            EntityGeometry::FixedCurve(fixed) if space == SketchSpace::Spatial && fixed.ends.is_some() => {
+                if let Ok(middle) = fixed.middle() {
+                    let position = fixed.curve.eval(middle);
+                    points.push(offered(position, position, SnapKind::Midpoint { curve: name.clone() }));
+                }
             }
             _ => {}
         }
