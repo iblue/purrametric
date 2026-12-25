@@ -208,6 +208,7 @@ fn least_turned_over(
             }
             (Again::Turned(turning), _) => sketch.turned(before, &hinges, &conics, turning),
             (_, Err(_)) => None,
+            (Again::TurnedBack, Ok((solved, _))) => solved.sketch.turned_back(sketch, before),
             (_, Ok((_, turned_over))) if turned_over.corners.is_empty() => None,
             (Again::CutFromItsStart, Ok((solved, turned_over))) => {
                 Some(best_start.cut_anew(before.laid, &solved.sketch, &turned_over.corners))
@@ -274,6 +275,9 @@ impl TurnedOver {
 enum Again {
     /// From the stored state with what hangs on a curve that changed its side turned along ([`Sketch::turned`]).
     Turned(Turning),
+    /// From the best solution so far with what flipped there turned back ([`Sketch::turned_back`]): the lengths the
+    /// change asks for hold there already, so that nothing short is overrun by what grows.
+    TurnedBack,
     /// From where the best solution so far was found from, with the corners it turned over cut anew
     /// ([`Sketch::cut_anew`]): the far ends of their segments are where the change found them.
     CutFromItsStart,
@@ -284,11 +288,12 @@ enum Again {
 impl Again {
     /// Every one, in the order they are tried. The corners come last: what hangs on a curve turns along with the
     /// corners in it, and a corner still turned over after that is cut anew where the turned solution has it.
-    const ALL: [Again; 6] = {
+    const ALL: [Again; 7] = {
         let [on_the_model, along, gave_way, turned_more] = Turning::ALL;
         [
             Again::Turned(on_the_model),
             Again::Turned(along),
+            Again::TurnedBack,
             Again::Turned(gave_way),
             Again::Turned(turned_more),
             Again::CutFromItsStart,

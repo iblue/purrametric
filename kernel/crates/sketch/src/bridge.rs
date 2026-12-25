@@ -247,12 +247,8 @@ impl Sketch {
     /// # Preconditions
     /// The constraint passed [`Sketch::check_constraint`].
     pub(crate) fn start_continuity(&mut self, constraint: &Constraint<SketchPointId, EntityId>) -> Vec<Name> {
-        use GeometricConstraint as G;
-        let (a, b, order) = match *constraint {
-            Constraint::Geometric(G::Tangent { curve_a, curve_b }) => (curve_a, curve_b, 1),
-            Constraint::Geometric(G::CurvatureContinuous { curve_a, curve_b }) => (curve_a, curve_b, 2),
-            Constraint::Geometric(G::G3 { curve_a, curve_b }) => (curve_a, curve_b, 3),
-            _ => return Vec::new(),
+        let Some(([a, b], order)) = constraint.smooth_joint() else {
+            return Vec::new();
         };
         let Some(joint) = self.common_point(a, b) else {
             return Vec::new();
@@ -276,58 +272,108 @@ impl Sketch {
                 Err(_) => break,
             }
         }
-        let EntityGeometry::ControlPointSpline(entity) = self.entity(spline).geometry.clone() else {
+        let legs = self.legs_from(spline, joint);
+        if let Some(leaving) = self.leaves_its_end(spline, joint) {
+            self.run_on([spline, partner], joint, order, leaving, &legs);
+        }
+        raised
+    }
+
+    /// The lengths of the legs of the control polygon of `spline` from its end `joint` on.
+    ///
+    /// # Preconditions
+    /// `spline` is an open spline by control points that ends at `joint`.
+    ///
+    /// # Cost
+    /// O(control points).
+    pub(crate) fn legs_from(&self, spline: EntityId, joint: SketchPointId) -> Vec<f64> {
+        let polygon = self.control_points_from(spline, joint);
+        let place = |point: SketchPointId| self.point(point).position;
+        polygon
+            .windows(2)
+            .map(|pair| place(pair[0]).dist(place(pair[1])))
+            .collect()
+    }
+
+    /// The control points of `spline` from its end `joint` on. Preconditions as [`Sketch::legs_from`].
+    pub(crate) fn control_points_from(&self, spline: EntityId, joint: SketchPointId) -> Vec<SketchPointId> {
+        let mut points = self.entity(spline).geometry.points();
+        if points[0] != joint {
+            points.reverse();
+        }
+        points
+    }
+
+    /// The derivative of `spline` at its end `joint`, running into it; none where it has no curve.
+    fn leaves_its_end(&self, spline: EntityId, joint: SketchPointId) -> Option<Vec3> {
+        let own = self.entity_curve(spline).ok().flatten()?;
+        Some(match own.start == Some(joint) {
+            true => own.curve.derivative(own.t0),
+            false => -own.curve.derivative(own.t1),
+        })
+    }
+
+    /// Bends the end `joint` of the spline by control points `spline` so that it runs on from the curve `partner` with a
+    /// continuity of order `order`: its first `order` points after that end go where the derivatives of the other curve
+    /// put them ([`bent_polygon`]), as many as the spline has besides its two ends. A point that is held stays.
+    ///
+    /// # Parameters
+    /// - `leaving`: a direction on the side to which the spline is to leave a partner that does not end at `joint`; one
+    ///   that ends there is run on from.
+    /// - `legs`: the lengths the legs of the control polygon are to have from that end on.
+    ///
+    /// # Returns
+    /// Those points; empty where the partner has no curve or does not run on there.
+    ///
+    /// # Preconditions
+    /// `spline` is an open one that ends at `joint`, which lies on `partner`; `legs` has a length per leg.
+    ///
+    /// # Cost
+    /// The curve of the partner, and O(degree²) for the basis of the spline at that end.
+    pub(crate) fn run_on(
+        &mut self,
+        [spline, partner]: [EntityId; 2],
+        joint: SketchPointId,
+        order: usize,
+        leaving: Vec3,
+        legs: &[f64],
+    ) -> Vec<SketchPointId> {
+        let EntityGeometry::ControlPointSpline(entity) = &self.entity(spline).geometry else {
             unreachable!("the spline of a continuity is one by control points")
         };
-        let (Some(own), Some(other)) = (
-            self.entity_curve(spline).ok().flatten(),
-            self.entity_curve(partner).ok().flatten(),
-        ) else {
-            return raised;
+        let Some(other) = self.entity_curve(partner).ok().flatten() else {
+            return Vec::new();
         };
-        let at_start = entity.points[0] == joint;
-        let (t_own, own_sense) = if at_start { (own.t0, 1.0) } else { (own.t1, -1.0) };
-        let leaving = own.curve.derivative(t_own) * own_sense;
         let (t, sense) = match other.start.zip(other.end) {
             Some((start, _)) if start == joint => (other.t0, 1.0),
             Some((_, end)) if end == joint => (other.t1, -1.0),
             _ => {
                 let Some(fraction) = self.fraction_of(joint, partner) else {
-                    return raised;
+                    return Vec::new();
                 };
                 let t = other.t0 + fraction * (other.t1 - other.t0);
-                // The other curve runs to the side opposite the spline's tangent, the branch the state decides.
+                // The other curve runs to the side opposite the spline.
                 (t, -sign_of(other.curve.derivative(t).dot(leaving)))
             }
         };
         let Some(jet) = arc_length_jet(&other, t, sense) else {
-            return raised;
+            return Vec::new();
         };
         let knots = entity
             .knot_vector()
             .expect("a spline of a sketch has valid knots, as its entity is checked");
-        let weights = end_basis(&knots, at_start);
-        let n = entity.points.len();
+        let weights = end_basis(&knots, entity.points[0] == joint);
         // The other end of the spline stays where it is: it is the joint of its own other end.
-        let k = order.min(entity.degree).min(n.saturating_sub(2));
-        let from_end = |r: usize| {
-            if at_start {
-                entity.points[r]
-            } else {
-                entity.points[n - 1 - r]
-            }
-        };
-        let at = self.point(joint).position;
-        let polygon: Vec<Vec3> = (0..=k).map(|r| self.point(from_end(r)).position).collect();
-        let legs: Vec<f64> = polygon.windows(2).map(|pair| pair[0].dist(pair[1])).collect();
-        let positions = bent_polygon(at, continued(jet), &legs, &weights, k);
-        for (r, &position) in positions.iter().enumerate().skip(1) {
-            let point = from_end(r);
+        let k = order.min(entity.degree).min(entity.points.len().saturating_sub(2));
+        let positions = bent_polygon(self.point(joint).position, continued(jet), legs, &weights, k);
+        let polygon = self.control_points_from(spline, joint);
+        let bent: Vec<SketchPointId> = polygon.into_iter().skip(1).take(k).collect();
+        for (&point, position) in bent.iter().zip(positions.into_iter().skip(1)) {
             if !self.is_held(point) {
                 self.set_position(point, position);
             }
         }
-        raised
+        bent
     }
 
     /// The fraction at which a `CurveFraction` holds `point` on `curve`, if one does.

@@ -1654,7 +1654,7 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::WrongEntityKind`] with the leg.
     fn refuse_own_leg(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
-        let Some([curve_a, curve_b]) = constraint.smooth_joint() else {
+        let Some(([curve_a, curve_b], _)) = constraint.smooth_joint() else {
             return Ok(());
         };
         for (spline, leg) in [(curve_a, curve_b), (curve_b, curve_a)] {

@@ -52,10 +52,21 @@ So where a curve leaves another one, at an end on it, to another side than befor
 
 1. **What hangs on what moved before the solve:** at every shared point where one curve moved and the other hangs on it, the other one, also where it did not change its side. What moved is a curve of the model, or an instance of a pattern whose step has a new number.
 2. **Along with the model, without a turn:** what hangs together with a curve that changed its side, and stands on a point of the model that moved, goes with that point and keeps its direction. This is for what stands on the model without a relation on its direction there.
-3. **What gave way:** at the points where a curve changed its side the one that turned less, or the other one if nothing of it can move.
-4. **The other one:** as 3, with the curve that turned more.
+3. **From the solution, turned back there** (`Sketch::turned_back`): everything lies as the best solution so far has it, and at the points where a curve changed its side one of the two is turned back (see below).
+4. **What gave way:** at the points where a curve changed its side the one that turned less, or the other one if nothing of it can move.
+5. **The other one:** as 4, with the curve that turned more.
 
-**From what is turned along it goes on** until nothing is left that hangs on it. Every point is moved once:
+**A joint that runs past a short leg.** Where a dimension makes two curves larger that run on in one another, their joint moves, and the closest solution leaves the points next to it about where they were. If the joint moves farther than the first leg of a spline, its handle or a short line is long, it runs past the other end of that, and the curve comes back on itself in a cusp. This is no rare case: a sketch drawn roughly and then dimensioned twice as large had one at every tangency of a spline that was tried. The starts that carry something along from the stored state (1, 2, 4, 5) do not help, as from there the joint has to go the same way again. In the solution the lengths hold already, so there only what flipped is turned back:
+
+| At the joint ends | What is turned back |
+|---|---|
+| a spline by control points | as many points after its end as the relation has orders, bent onto the other curve as when the relation is added ([space-curves.md](space-curves.md), principle 10) |
+| a spline through points, by its leg | its handle |
+| any other curve | what goes along with it, in the shape it had, by the table below |
+
+The legs of a spline are as long against the chord between its ends as they were: with a leg of its old length a spline that became a hundred times as large would turn at the joint as in a needle. Where both curves can be turned, the one is whose turn moves the points less, as the closest solution would; so a short line is turned and not the long one with all that hangs on it.
+
+**From what is turned along (1, 2, 4 and 5) it goes on** until nothing is left that hangs on it. Every point is moved once:
 
 | What | Goes along |
 |---|---|

@@ -213,7 +213,7 @@ fn a_relation_at_the_end_two_curves_with_both_ends_in_common_meet_first_stays_at
     let (converted, _) = related.edit(&[convert]).expect("converts");
     assert_on(&related, spline, &converted, &[spline]);
     let (_, held) = converted.constraints().next().expect("the relation stays");
-    let [_, leg] = held.constraint.smooth_joint().expect("a tangency");
+    let ([_, leg], _) = held.constraint.smooth_joint().expect("a tangency");
     assert_eq!(converted.common_point(other, leg), Some(joint));
 }
 

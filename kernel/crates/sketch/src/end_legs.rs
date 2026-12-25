@@ -116,7 +116,7 @@ impl Sketch {
         self.constraint(id)
             .constraint
             .smooth_joint()
-            .is_some_and(|[a, b]| (a == leg || b == leg) && self.common_point(a, b) == Some(far))
+            .is_some_and(|([a, b], _)| (a == leg || b == leg) && self.common_point(a, b) == Some(far))
     }
 
     /// The tangencies and continuities of the spline `spline` with another curve, each with the point at which it is
@@ -127,7 +127,7 @@ impl Sketch {
     pub(crate) fn smooth_joints_of(&self, spline: EntityId) -> Vec<(ConstraintId, SketchPointId)> {
         let on = self.constraints_on_entity(spline).into_iter();
         on.filter_map(|id| {
-            let [a, b] = self.constraint(id).constraint.smooth_joint()?;
+            let ([a, b], _) = self.constraint(id).constraint.smooth_joint()?;
             Some((id, self.common_point(a, b)?))
         })
         .collect()
@@ -153,7 +153,7 @@ impl Sketch {
         for &(id, joint) in joints {
             let there = legs.iter().find(|&&(end, _)| end == joint);
             let leg = there.and_then(|&(end, far)| self.leg([end, far]));
-            let (Some(leg), Some(curves)) = (leg, self.constraint(id).constraint.smooth_joint()) else {
+            let (Some(leg), Some((curves, _))) = (leg, self.constraint(id).constraint.smooth_joint()) else {
                 continue;
             };
             let [curve_a, curve_b] = curves.map(|e| if e == spline { leg } else { e });
