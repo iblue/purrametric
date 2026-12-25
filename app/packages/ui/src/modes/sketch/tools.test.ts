@@ -1727,6 +1727,7 @@ describe('SELECT_TOOL', () => {
           sources: [MODEL.face],
           construction: false,
           held: false,
+          link: null,
         },
       ],
     });

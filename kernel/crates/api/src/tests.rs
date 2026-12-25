@@ -41,6 +41,7 @@ mod assembly;
 mod evaluate;
 mod extrude_curves;
 mod import_codes;
+mod in_context_sketch;
 mod shared_stretches;
 mod sketch_conic;
 mod sketch_history;
@@ -11296,7 +11297,10 @@ fn sketch_beside_a_cylinder(ui: &mut Ui) -> SketchView {
 
 /// The points the kernel offers the pointer of the open sketch.
 fn snap_points_of(ui: &mut Ui, anchor: Option<[f64; 3]>) -> Vec<SnapPointView> {
-    let ReplyBody::SnapPoints { points } = ui.send(RequestBody::SnapPoints { anchor }) else {
+    let ReplyBody::SnapPoints { points } = ui.send(RequestBody::SnapPoints {
+        anchor,
+        around: Vec::new(),
+    }) else {
         panic!("snap points")
     };
     points

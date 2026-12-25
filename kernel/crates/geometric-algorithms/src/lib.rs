@@ -2046,12 +2046,36 @@ pub trait GeometricAlgorithmsSurface {
     /// ```
     fn offset(&self, distance: f64, region: Box2) -> Result<SurfaceOffset, SurfaceOffsetError>;
 
+    /// The signed distance from the surface along its normal to its centres of curvature, where it is curved the same
+    /// everywhere towards one side: of a cylinder to its axis, of a sphere to its centre, of a torus to the middle
+    /// circle of its tube, and of a round (a blend surface with a circle of one radius) to the centres of its balls.
+    ///
+    /// # Returns
+    /// The radius of that curvature, positive where the centres lie on the side the normal points to, negative where
+    /// they lie on the other. None for every other surface, also for one that has such a curvature in a part only (a
+    /// cone, a free-form surface) and for an offset surface, which lies on none of those named
+    /// ([`Surface::carries_offset`]), and for a round that has no cross section where it is asked for one.
+    ///
+    /// # Cost
+    /// O(1); for a round one cross section.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Cylinder, Frame, Plane, Surface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The normal of a cylinder points away from its axis.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// assert_eq!(Surface::Cylinder(Cylinder::new(frame, 3.0)).distance_to_centres(), Some(-3.0));
+    /// assert_eq!(Surface::Plane(Plane::new(frame)).distance_to_centres(), None);
+    /// ```
+    fn distance_to_centres(&self) -> Option<f64>;
+
     /// Whether the offset of the surface by `distance` is turned inside out at every point of it: the distance
     /// reaches a centre of curvature of the surface everywhere, or passes it. That holds for the surfaces curved the
-    /// same everywhere towards one side, moved to that side by their radius or more (within the linear resolution):
-    /// a cylinder towards its axis, a sphere towards its centre, a torus towards its middle circle by the radius of
-    /// its tube, and a round (a blend surface with a circle of one radius) towards the centres of its balls; an offset
-    /// surface is asked for its base by both distances. Such a surface has no offset anywhere
+    /// same everywhere towards one side, moved to that side by their radius or more, or to within the least size of a
+    /// feature of it ([`GeometricAlgorithmsSurface::distance_to_centres`]). Such a surface has no offset anywhere
     /// ([`GeometricAlgorithmsSurface::offset`] fails with [`SurfaceOffsetError::Focal`] over every region); a face
     /// on it keeps no region where its body is offset. False for every other surface, also where its offset is
     /// turned inside out in a part (a cone beyond its apex, a free-form surface beside a tight bend).
@@ -3323,6 +3347,10 @@ impl GeometricAlgorithmsSurface for Surface {
 
     fn offset(&self, distance: f64, region: Box2) -> Result<SurfaceOffset, SurfaceOffsetError> {
         surface_offset::offset(self, distance, region)
+    }
+
+    fn distance_to_centres(&self) -> Option<f64> {
+        surface_offset::distance_to_centres(self)
     }
 
     fn inverted_by(&self, distance: f64) -> bool {

@@ -164,6 +164,23 @@ describe('derivationOps', () => {
     ]);
   });
 
+  it('takes the objects of each component around by an operation of their own, those of the model by one', () => {
+    const component = new Map<number, string>([
+      [MODEL.vertex, '12'],
+      [MODEL.line, '14,15'],
+    ]);
+    const componentOf = (name: number) => component.get(name) ?? '';
+    const objects = [MODEL.face, MODEL.vertex, MODEL.line, MODEL.splineEnd];
+    expect(derivationOps(objects, MODEL_LOOKUP, { type: 'convert' }, false, componentOf)).toEqual(
+      [[MODEL.face, MODEL.splineEnd], [MODEL.vertex], [MODEL.line]].map((sources) => ({
+        type: 'derive',
+        kind: { type: 'convert' },
+        sources,
+        construction: false,
+      })),
+    );
+  });
+
   it('takes curves and points of earlier sketches, a curve the sketch has no entity for among them', () => {
     expect(derivationOps([MODEL.splineEnd], MODEL_LOOKUP, { type: 'convert' }, true)).toEqual([
       { type: 'derive', kind: { type: 'convert' }, sources: [MODEL.splineEnd], construction: true },

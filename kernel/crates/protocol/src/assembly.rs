@@ -232,7 +232,9 @@ pub enum AssemblyRequest {
         /// The quality of the meshes; none for the kernel's default.
         quality: Option<MeshQualityView>,
     },
-    /// Take the in-context values of a definition from their sources again, at the current poses.
+    /// Take the in-context values of a definition from their sources again, at the current poses: its planes, and what
+    /// its sketches took from other components. What cannot be brought up to date stays as it is and is among the
+    /// problems of the view ([`AssemblyView::problems`], `InContext.Lost.…`) as long as this step is shown.
     UpdateInContext {
         /// The definition.
         definition: u32,
@@ -1063,7 +1065,8 @@ pub struct AssemblyView {
     pub explodes: Vec<ExplodedViewView>,
     /// The exploded view shown, if one is.
     pub exploded: Option<NameId>,
-    /// Why patterns, mirrors or the exploded view shown place or move nothing.
+    /// Why patterns, mirrors or the exploded view shown place or move nothing, and which in-context values lost their
+    /// source or were not brought up to date.
     pub problems: Vec<ErrorView>,
     /// The part edited in context, if one is.
     pub editing: Option<InContextView>,

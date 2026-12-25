@@ -247,7 +247,10 @@ pub enum SketchOp {
         label: [f64; 3],
     },
     /// Take geometry from outside the sketch into it: faces (their edges), edges and vertices of the model before the
-    /// sketch, entities and points of earlier sketches. Creates the derivation, then its entities, then its points.
+    /// sketch, entities and points of earlier sketches; while the part is edited in the context of an assembly also
+    /// faces, edges and vertices of another component, by the names the sketch knows them by
+    /// ([`crate::part::RequestBody::SketchSurroundings`]). All sources are of one part. Creates the derivation, then
+    /// its entities, then its points.
     Derive {
         /// What the derivation does with its sources.
         kind: DerivationKindSpec,
@@ -260,6 +263,14 @@ pub enum SketchOp {
     /// becomes a point of the sketch.
     RemoveDerivation {
         /// The derivation.
+        derivation: SketchRef,
+    },
+    /// Break the link of a derivation: it no longer follows its sources, and everything it yields stays where it is,
+    /// fixed ([`SketchDerivationView::held`]). What it shared with another derivation is of each its own from then on.
+    /// Refused for the boundary of a Surface Sketch, for a derivation that is held already, and for a link to another
+    /// component that was made while the part was edited from another occurrence ([`SketchLinkView::from`]).
+    HoldDerivation {
+        /// The derivation, by its name: one the sketch has.
         derivation: SketchRef,
     },
     /// Change what a derivation does within its kind, e.g. the distance of an offset; it keeps its name, and what it
@@ -1314,9 +1325,36 @@ pub struct SketchDerivationView {
     pub sources: Vec<NameId>,
     /// Whether its entities are construction geometry.
     pub construction: bool,
-    /// Whether it is held: a copy of a sketch could not take its sources over, so it keeps what it yields where it is
-    /// and no longer follows the model.
+    /// Whether it is held: a copy of a sketch could not take its sources over, or its link was broken or lies in an
+    /// assembly, so it keeps what it yields where it is and does not follow the model.
     pub held: bool,
+    /// Its link to another component of the assembly the part is edited in, if it takes its geometry from one.
+    pub link: Option<SketchLinkView>,
+}
+
+/// The link of a derivation of the open sketch to another component of the assembly around: the sketch follows it when
+/// the in-context values of the part are updated ([`crate::assembly::AssemblyRequest::UpdateInContext`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SketchLinkView {
+    /// The component, from the root of the assembly down.
+    pub component: Vec<NameId>,
+    /// The occurrence the part was edited from when the link was made, where it is another one than now: the
+    /// derivation is held here, as its geometry lies where the component lies as seen from there. None for a link made
+    /// from the occurrence edited now.
+    pub from: Option<Vec<NameId>>,
+}
+
+/// An object of another component as the open sketch knows it, for the operations on the sketch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SurroundingObjectView {
+    /// The object in the meshes of the component's definition.
+    pub object: NameId,
+    /// The name the sketch knows it by.
+    pub known: NameId,
 }
 
 /// What a copy of a sketch does not keep of its source as it is, by the names of the source, for the user to confirm

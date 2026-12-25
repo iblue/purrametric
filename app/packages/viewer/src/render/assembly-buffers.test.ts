@@ -14,7 +14,7 @@ const IDENTITY: Pose = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0
 const SHIFTED: Pose = { ...IDENTITY, origin: [100, 0, 0] };
 
 function placement(definition: number, pose: Pose, change: Partial<Placement> = {}): Placement {
-  return { definition, pose, bodies: [], emphasis: null, look: null, ...change };
+  return { definition, pose, bodies: [], emphasis: null, look: null, known: null, ...change };
 }
 
 /** Definition 7, a cube and a sheet, and definition 8, a cube. */

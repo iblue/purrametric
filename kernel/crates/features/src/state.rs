@@ -38,6 +38,10 @@ pub enum SketchPlace<'a> {
     Faces(&'a SurfacePlacement),
 }
 
+/// A sketch where its feature places it: in its frame, with the Faces laid flat that place it if it lies on Faces (a
+/// Surface Sketch).
+pub type PlacedSketch = (Sketch, Option<Arc<SurfacePlacement>>);
+
 impl<'a> SketchPlace<'a> {
     /// The place of a sketch in `frame`, on the Faces `faces` where it is a Surface Sketch.
     pub fn of(frame: &'a Frame, faces: Option<&'a SurfacePlacement>) -> SketchPlace<'a> {

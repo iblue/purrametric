@@ -43,6 +43,7 @@ mod place;
 mod pose;
 mod rows;
 mod solve;
+mod surroundings;
 
 #[cfg(test)]
 mod advanced_tests;
@@ -52,6 +53,8 @@ mod cost_tests;
 mod element_tests;
 #[cfg(test)]
 mod foot_tests;
+#[cfg(test)]
+mod in_context_tests;
 #[cfg(test)]
 mod mechanical_tests;
 #[cfg(test)]
@@ -82,3 +85,4 @@ pub use occurrence::{Member, Occurrence, OccurrencePath, OccurrenceReference, Oc
 pub use place::MateSettings;
 pub use pose::Pose;
 pub use solve::{Anchor, ComponentState, MateSolution, MateStatus, SolveRequest};
+pub use surroundings::{Neighbour, SketchLink, Surroundings};

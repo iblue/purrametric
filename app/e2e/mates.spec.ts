@@ -9,7 +9,7 @@
 // the lower pin round by its ratio while the upper one is dragged through more than a turn.
 import type { Page } from '@playwright/test';
 
-import { insert, leftColumn, storePart } from './assembly';
+import { insert, leftColumn, moveAlongX, storePart } from './assembly';
 import { appUrl, choose, expect, fileCommand, settled, snapshot, test } from './fixtures';
 import { screenOf } from './subd';
 
@@ -185,11 +185,7 @@ test('a pin is mated into the hole of a plate, dragged along it, and the mates a
   await page.getByRole('treeitem', { name: /plate<1>/ }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Fix', exact: true }).click();
   await expect(page.getByRole('treeitem', { name: /plate<1>/ })).toContainText('(f)');
-  await page.getByRole('treeitem', { name: /pin<1>/ }).click();
-  await choose(page, 'moveComponent');
-  await leftColumn(page).getByRole('textbox', { name: 'X', exact: true }).fill(String(ASIDE));
-  await leftColumn(page).getByRole('button', { name: 'Move', exact: true }).click();
-  await leftColumn(page).getByRole('button', { name: 'OK', exact: true }).click();
+  await moveAlongX(page, 'pin<1>', ASIDE);
   await expect.poll(async () => (await pin(page))?.origin).toEqual([ASIDE, 0, 0]);
   const marker = page.getByRole('treeitem', { name: /pin<1>/ }).locator('.tree-tag');
   await expect(marker).toHaveAttribute('title', 'Under-defined: 6 degrees of freedom are left.');

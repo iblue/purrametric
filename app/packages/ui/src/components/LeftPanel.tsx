@@ -5,6 +5,7 @@
 import { modelAssembly } from '@purrametric/store';
 import { type ComponentType, useState } from 'react';
 
+import { AssemblyProblems } from '../assembly/AssemblyProblems';
 import { AssemblyTree } from '../assembly/AssemblyTree';
 import { useAppState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
@@ -137,6 +138,7 @@ export function LeftPanel() {
           <Icon name="edit" />
         </button>
       </div>
+      {tab === 'tree' && <AssemblyProblems />}
       {tab === 'pm' ? <FeatureSettings /> : assembly === null ? <FeatureTree /> : <AssemblyTree view={assembly.view} />}
     </aside>
   );

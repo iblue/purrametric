@@ -14,6 +14,7 @@ use crate::assembly::{
 use crate::build::Built;
 use crate::definition::{Content, Definition, DefinitionId, Source};
 use crate::error::{AssemblyError, Malformed};
+use crate::occurrence::OccurrencePath;
 use crate::place::Solved;
 use crate::pose::Pose;
 
@@ -393,8 +394,8 @@ impl AssemblyDocument {
         id
     }
 
-    /// Adds the mirror images the document needs and drops the definitions the root no longer reaches: the end of
-    /// every edit.
+    /// Adds the mirror images the document needs and drops the definitions the root no longer reaches and the
+    /// in-context links that hold nothing any more: the end of every edit.
     fn settle(&mut self) {
         loop {
             let mut wanted = Vec::new();
@@ -436,6 +437,7 @@ impl AssemblyDocument {
         if reached.len() != self.table.len() {
             Arc::make_mut(&mut self.table).retain(|e| reached.binary_search(&e.id).is_ok());
         }
+        self.settle_links();
     }
 
     /// Takes `incoming` into the document and returns its definition: an existing one as it is; a part or each
@@ -623,7 +625,8 @@ impl AssemblyDocument {
     }
 
     /// Gives the component `name` a new definition with the content, label and source of its old one, which then
-    /// goes its own way; the component keeps its name and instance number, so what refers to it still resolves.
+    /// goes its own way; the component keeps its name and instance number, so what refers to it still resolves. What
+    /// the part took in context while it was edited from this component follows its sources in the new definition.
     ///
     /// # Errors
     /// [`AssemblyError::UnknownName`].
@@ -652,6 +655,12 @@ impl AssemblyDocument {
             .find(|c| c.name == *name)
             .expect("found above");
         moved.definition = id;
+        let own = OccurrencePath::top(name.clone());
+        for link in root.links_mut() {
+            if link.definition == component.definition && link.edited_from == own {
+                link.definition = id;
+            }
+        }
         self.settle();
         Ok(id)
     }
@@ -804,7 +813,7 @@ impl AssemblyDocument {
     }
 
     /// Puts `part` in place of the part of the definition `id`, e.g. after an edit in context; every occurrence of
-    /// the definition shares it.
+    /// the definition shares it. The in-context links of what the part no longer has go.
     ///
     /// # Errors
     /// [`AssemblyError::NotAPartDefinition`] if `id` is no part of the document.
@@ -813,6 +822,7 @@ impl AssemblyDocument {
             return Err(AssemblyError::NotAPartDefinition { definition: id });
         }
         self.definition_mut(id).content = Content::Part(Box::new(part));
+        self.settle_links();
         Ok(())
     }
 

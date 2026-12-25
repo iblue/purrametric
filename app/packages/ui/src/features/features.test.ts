@@ -613,6 +613,7 @@ describe('dimensionBatch', () => {
       sources: [20],
       construction: false,
       held: false,
+      link: null,
     });
     expect(existing).toEqual({
       target: { kind: 'existingOffset', derivation: 30 },
@@ -631,7 +632,14 @@ describe('dimensionBatch', () => {
     const fresh = dimensionBatch(offsetDraft([20], false), '4', true);
     expect(fresh?.[0]?.type === 'derive' && fresh[0].kind).toEqual({ type: 'offset', distance: -4 });
     expect(
-      existingOffsetDraft({ name: 31, kind: { type: 'convert' }, sources: [20], construction: true, held: false }),
+      existingOffsetDraft({
+        name: 31,
+        kind: { type: 'convert' },
+        sources: [20],
+        construction: true,
+        held: false,
+        link: null,
+      }),
     ).toBeNull();
     // An offset held by a copy keeps what it yields.
     expect(
@@ -641,6 +649,7 @@ describe('dimensionBatch', () => {
         sources: [],
         construction: false,
         held: true,
+        link: null,
       }),
     ).toBeNull();
   });

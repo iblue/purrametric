@@ -34,6 +34,7 @@ pub mod names;
 pub mod session;
 pub mod sketch;
 mod sketch_pattern;
+mod sketch_sources;
 pub mod subd;
 pub mod subd_errors;
 pub mod subd_view;

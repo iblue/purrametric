@@ -25,7 +25,7 @@ use crate::local_sweep_tests::keep;
 use crate::prelude::*;
 use crate::tests::segment as side;
 use crate::tests::{segment, slot};
-use crate::{BoolOp, FaceImage, ProfileLoop, SkinCell, SkinError};
+use crate::{BoolOp, FaceImage, OffsetFacesError, ProfileLoop, SkinCell, SkinError};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -387,23 +387,68 @@ fn a_face_without_a_closed_form_lies_on_the_offset_surface_of_its_surface() {
     }
 }
 
+/// A sheet of one face on `surface`, over the first quarter of a turn along u and 30 along v, that faces as its surface
+/// does; its names have the number `number`.
+fn patch_of(world: &mut World, surface: Surface, number: u32) -> FaceId {
+    let corners = [(0.0, 0.0), (FRAC_PI_2, 0.0), (FRAC_PI_2, 30.0), (0.0, 30.0)].map(|(u, v)| Vec2::new(u, v));
+    let sheet = world
+        .surface_sheet(
+            surface,
+            &[corners.to_vec()],
+            Facing::Outward,
+            name(Token::Face, number),
+            name(Token::Body, number),
+        )
+        .expect("corners apart");
+    faces_of(world, sheet)[0]
+}
+
+#[test]
+fn nothing_is_left_of_faces_the_distance_turns_inside_out_and_the_widest_of_them_says_from_where_on() {
+    // Quarters of cylinders of the radii 5, 20 and 12 that face away from their common axis, and a flat face in a plane
+    // through it. Towards the axis by 20 or more nothing is left of any quarter, in whichever order they are given; by
+    // less, or with the flat face among them, something is left, and the failure is another one.
+    let about = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let mut world = World::new();
+    let quarters = [(5.0, 1), (20.0, 2), (12.0, 3)]
+        .map(|(radius, number)| patch_of(&mut world, Surface::Cylinder(Cylinder::new(about, radius)), number));
+    let flat = patch_of(&mut world, Surface::Plane(Plane::new(about)), 4);
+    let before = sizes(&world);
+    let [narrow, wide, middle] = quarters;
+    for (faces, distance) in [
+        (vec![narrow, wide, middle], -20.0),
+        (vec![wide, middle, narrow], -25.0),
+        (vec![middle, wide], -20.0),
+    ] {
+        let failed = world.offset_faces(&faces, distance, |_| name(Token::Body, 9));
+        assert_eq!(
+            failed,
+            Err(OffsetFacesError::NothingLeft {
+                face: wide,
+                reach: 20.0
+            }),
+            "{faces:?} by {distance}"
+        );
+    }
+    for (faces, distance) in [(vec![narrow, wide], -19.0), (vec![narrow, flat], -25.0)] {
+        let failed = world.offset_faces(&faces, distance, |_| name(Token::Body, 9));
+        assert_eq!(
+            failed,
+            Err(SkinError::SurfaceEnds(narrow).into()),
+            "{faces:?} by {distance}"
+        );
+    }
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
 #[test]
 fn a_surface_has_no_skin_beyond_its_centre_of_curvature() {
     // A quarter of a cylinder of radius 20 that faces away from its axis: towards the axis by 19 it is a cylinder of
     // radius 1, by 25 there is none.
     let quarter = |world: &mut World| {
         let about = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
-        world
-            .surface_sheet(
-                Surface::Cylinder(Cylinder::new(about, 20.0)),
-                &[[(0.0, 0.0), (FRAC_PI_2, 0.0), (FRAC_PI_2, 30.0), (0.0, 30.0)]
-                    .map(|(u, v)| Vec2::new(u, v))
-                    .to_vec()],
-                Facing::Outward,
-                name(Token::Face, 1),
-                name(Token::Body, 1),
-            )
-            .expect("corners apart")
+        let face = patch_of(world, Surface::Cylinder(Cylinder::new(about, 20.0)), 1);
+        world.face(face).body().id()
     };
     let mut world = World::new();
     let body = quarter(&mut world);
@@ -414,7 +459,7 @@ fn a_surface_has_no_skin_beyond_its_centre_of_curvature() {
     let face = faces_of(&world, body)[0];
     let before = sizes(&world);
     let failed = world.offset_faces(&[face], -25.0, |_| name(Token::Body, 9));
-    assert_eq!(failed, Err(SkinError::SurfaceEnds(face)));
+    assert_eq!(failed, Err(OffsetFacesError::NothingLeft { face, reach: 20.0 }));
     assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
 }
 
@@ -483,7 +528,7 @@ fn a_round_between_two_faces_of_a_sheet_is_not_dropped_from_its_rim() {
         .expect("the round");
     let before = sizes(&world);
     let failed = world.offset_faces(&faces, -12.0, |_| name(Token::Body, 9));
-    assert_eq!(failed, Err(SkinError::SurfaceEnds(round)));
+    assert_eq!(failed, Err(SkinError::SurfaceEnds(round).into()));
     assert_eq!(sizes(&world), before);
     // With one of the walls alone it is lost: the offset is that of the wall.
     let beside: Vec<FaceId> = faces
@@ -665,7 +710,7 @@ fn a_face_that_reaches_over_the_strip_beyond_its_edge_is_refused_at_the_vertex()
     let faces = faces_of(&world, fold);
     let before = sizes(&world);
     let failed = world.offset_faces(&faces, 1.0, |_| name(Token::Body, 9)).err();
-    let Some(SkinError::OverlapsAtRim(vertex)) = failed else {
+    let Some(OffsetFacesError::Skin(SkinError::OverlapsAtRim(vertex))) = failed else {
         panic!("the offset covers itself: {failed:?}");
     };
     assert!(
@@ -715,7 +760,7 @@ fn the_strips_beyond_two_edges_of_a_face_that_looks_inwards_are_refused_at_their
     let sheet = flat_faces(&mut world, &faces, false);
     let given = faces_of(&world, sheet);
     let failed = world.offset_faces(&given, 1.0, |_| name(Token::Body, 9)).err();
-    let Some(SkinError::OverlapsAtRim(vertex)) = failed else {
+    let Some(OffsetFacesError::Skin(SkinError::OverlapsAtRim(vertex))) = failed else {
         panic!("the strips share a square: {failed:?}");
     };
     assert!(
@@ -858,7 +903,7 @@ fn a_face_that_ends_in_the_plane_across_a_cut_hands_on_to_the_one_across_its_smo
     let faces = faces_of(&world, fold);
     let before = sizes(&world);
     let failed = world.offset_faces(&faces, -1.0, |_| name(Token::Body, 9));
-    let Err(SkinError::OverlapsAtRim(vertex)) = failed else {
+    let Err(OffsetFacesError::Skin(SkinError::OverlapsAtRim(vertex))) = failed else {
         panic!("the new fold crosses the edge: {failed:?}");
     };
     assert!(
@@ -933,7 +978,7 @@ fn a_rim_tangent_to_the_foot_of_a_round_wall_is_refused_at_its_vertex() {
     let faces = faces_of(&world, sheet);
     let before = sizes(&world);
     let failed = world.offset_faces(&faces, 1.0, |_| name(Token::Body, 9)).err();
-    let Some(SkinError::OverlapsAtRim(vertex)) = failed else {
+    let Some(OffsetFacesError::Skin(SkinError::OverlapsAtRim(vertex))) = failed else {
         panic!("the offsets end apart: {failed:?}");
     };
     assert!(world.vertex(vertex).point().coincides(p[0], LINEAR_RESOLUTION));
@@ -1047,7 +1092,7 @@ fn a_round_has_no_skin_where_its_band_folds_inside_the_face() {
     let face = faces_of(&world, body)[0];
     let before = sizes(&world);
     let failed = world.offset_faces(&[face], 5.0 * grows, |_| name(Token::Body, 9));
-    assert_eq!(failed, Err(SkinError::SurfaceEnds(face)));
+    assert_eq!(failed, Err(SkinError::SurfaceEnds(face).into()));
     assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
 }
 
@@ -1076,7 +1121,7 @@ fn a_round_whose_grown_edges_meet_on_the_axis_has_no_skin() {
     let face = faces_of(&world, body)[0];
     let before = sizes(&world);
     let failed = world.offset_faces(&[face], 5.0 * grows, |_| name(Token::Body, 9));
-    assert_eq!(failed, Err(SkinError::LoopsPass(face)));
+    assert_eq!(failed, Err(SkinError::LoopsPass(face).into()));
     assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
 }
 
@@ -1124,7 +1169,10 @@ fn a_wall_cut_away_from_both_sides_collapses() {
     let faces = faces_of(&world, body);
     let before = sizes(&world);
     let failed = world.offset_faces(&faces, -12.0, |_| name(Token::Body, 9));
-    assert!(matches!(failed, Err(SkinError::Collapses(_))), "{failed:?}");
+    assert!(
+        matches!(failed, Err(OffsetFacesError::Skin(SkinError::Collapses(_)))),
+        "{failed:?}"
+    );
     assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
 }
 
@@ -1419,7 +1467,10 @@ fn faces_that_form_a_saddle_split_no_vertex() {
     let faces = faces_of(&world, body);
     let before = sizes(&world);
     let failed = world.offset_faces(&faces, 1.0, |_| name(Token::Body, 9));
-    assert!(matches!(failed, Err(SkinError::VertexSplits(_))), "{failed:?}");
+    assert!(
+        matches!(failed, Err(OffsetFacesError::Skin(SkinError::VertexSplits(_)))),
+        "{failed:?}"
+    );
     assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
 }
 
