@@ -11154,6 +11154,88 @@ fn a_wire_swept_along_a_helix_is_a_spring_and_one_thicker_than_the_pitch_fails()
 }
 
 #[test]
+fn a_sweep_along_a_spline_that_crosses_itself_names_the_spline() {
+    use pm_protocol::sketch::SplineEndsSpec;
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let insert = |ui: &mut Ui, spec: FeatureSpec| {
+        part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec,
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }))
+        .0
+    };
+    let draw = |ui: &mut Ui, plane: BasePlane, ops: Vec<SketchOp>| {
+        let placement = PlaneChoice::Base { plane };
+        let with_sketch = insert(ui, FeatureSpec::Sketch { placement, flip: false });
+        let feature = with_sketch.features[with_sketch.features.len() - 1].name;
+        sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+        let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+        part(ui.send(RequestBody::FinishSketch { quality: None }));
+        drawn
+    };
+    // On Front, up from the origin and around a loop that crosses its own stem at about half its height.
+    let loop_points = [
+        [0.0, 0.0],
+        [0.0, 20.0],
+        [9.0, 32.0],
+        [18.0, 22.0],
+        [9.0, 12.0],
+        [-14.0, 11.0],
+    ];
+    let mut ops: Vec<SketchOp> = loop_points
+        .iter()
+        .map(|&[x, y]| SketchOp::AddPoint { position: [x, y, 0.0] })
+        .collect();
+    ops.push(SketchOp::AddEntity {
+        geometry: EntitySpec::InterpolatingSpline {
+            points: (0..6).map(created).collect(),
+            ends: SplineEndsSpec::Open { start: None, end: None },
+            nodes: None,
+        },
+        construction: false,
+    });
+    let spline = draw(&mut ui, BasePlane::Front, ops).entities[0].name;
+    let circle = vec![
+        SketchOp::AddPoint {
+            position: [0.0, 0.0, 0.0],
+        },
+        SketchOp::AddShape {
+            shape: ShapeSpec::Circle {
+                center: created(0),
+                on: [1.0, 0.0, 0.0],
+            },
+            construction: false,
+        },
+    ];
+    let region = draw(&mut ui, BasePlane::Top, circle).regions[0].name;
+    let failed = insert(
+        &mut ui,
+        FeatureSpec::Sweep {
+            profile: vec![region],
+            path: vec![spline],
+            twist: 0.0,
+            result: ProfileResult::Solid {
+                operation: ToolOperation::NewBody,
+            },
+            direction: None,
+        },
+    );
+    let FeatureStatus::Failed { error } = &failed.features[failed.features.len() - 1].status else {
+        panic!("a path through itself fails, got {:?}", failed.features.last());
+    };
+    assert_eq!(error.code, "Operation.Sweep.MeetsItself");
+    assert_eq!(error.objects, [spline]);
+    assert_eq!(error.numbers, [0.0, 0.0]);
+}
+
+#[test]
 fn a_plane_awaiting_its_line_is_refused_with_no_name() {
     let mut ui = Ui::new();
     ui.send(RequestBody::Hello {

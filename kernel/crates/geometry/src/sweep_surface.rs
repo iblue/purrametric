@@ -20,8 +20,9 @@
 //! closed form; it is the frame by a reference direction d across every tangent turned about T by
 //! ψ(v) = −∫ (d · T) (T′ · N) / |d × T| ds, M(v) = F(v) · Rot_z(θ(v) + ψ(v)) · F(at)⁻¹, and ψ is kept per span as the
 //! arc length is. On a spine in a plane it is the frame of the plane, which keeps its closed form. Where the tangents
-//! turn so far that no direction lies across all of them, d changes along the spine ([`Reference`]): from one section to
-//! the next such that the frame by d is the same on both sides of the change, so that F, ψ and M are continuous there.
+//! turn so far that no direction lies across all of them, d changes along the spine ([`Reference`]): from one section
+//! to the next such that the frame by d is the same on both sides of the change, so that F, ψ and M are continuous
+//! there.
 //!
 //! The sweep of a profile along a curve with a twist is no analytic surface; this type is exact and computes from its
 //! parts as the extrusion does: derivatives in closed form by the angular velocity of the frame, boxes and cones by
@@ -128,8 +129,8 @@ const SECTION_CONE: f64 = PI / 4.0;
 
 /// How often the range of a spine is halved at most to bring the tangents of a section into [`SECTION_CONE`]: 2²⁰
 /// sections are far beyond a spine whose tangent turns by a few turns. The tangent of a regular spine is continuous, so
-/// the cones narrow under halving; one that needs more turns round within a millionth of the range, as a spline does that
-/// is a cusp but for the linear resolution. Depends on nothing else.
+/// the cones narrow under halving; one that needs more turns round within a millionth of the range, as a spline does
+/// that is a cusp but for the linear resolution. Depends on nothing else.
 const SECTION_HALVINGS_MAX: usize = 20;
 
 /// How far beyond its range, in lengths of the range, a rotation-minimizing frame is kept at most
@@ -968,6 +969,12 @@ struct Turning {
 }
 
 impl Turning {
+    /// The largest rates at which the frame turns across the tangent and about it, the twist included.
+    fn across_and_about(&self) -> (UpperBound, UpperBound) {
+        let [n, b, t] = self.rates;
+        (UpperBound::length_over([n, b]), UpperBound::new(t.largest_magnitude()))
+    }
+
     /// The points of `local`, a box in the frame at the start of the motion, carried over the range.
     fn carry(&self, local: &Box3) -> CarriedBox {
         let [x, y, z] = [0, 1, 2].map(|i| Range::new(local.min.component(i), local.max.component(i)));
@@ -2955,8 +2962,8 @@ impl SweepMotion {
     /// clear is quartered. One over whose part of the spine the turn of the frame has no bound (a range over which the
     /// tangents turn so far that the box of P′ reaches the line of the direction) is halved along the spine alone, and
     /// so is one of a line with speeds to both sides: a line whose ends move to different sides folds, so only the part
-    /// of the spine can clear it. After [`FOLD_HALVINGS`] divisions, and as many more as halve the run down to the spans
-    /// of the spine, a cell that is still not clear folds.
+    /// of the spine can clear it. After [`FOLD_HALVINGS`] divisions, and as many more as halve the run down to the
+    /// spans of the spine, a cell that is still not clear folds.
     ///
     /// # Parameters
     /// - `curves`: the curves of the profile, where it lies before the motion.
@@ -3747,6 +3754,9 @@ impl fmt::Display for SweepSurface {
 
 mod rail;
 use rail::Fitted;
+
+mod sections;
+pub use sections::{CarriedProfile, CarriedSections, PlaneSide, SectionPlane};
 
 #[cfg(test)]
 mod tests;

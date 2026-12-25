@@ -189,10 +189,11 @@ impl SweepFeature {
     ///    open contour `SideEdge(point, entity of the path)`. Steps 7 and 8 unite solids, which sheets cannot be: a
     ///    sheet of several segments that runs through itself fails, and so does a closed path whose twist does not
     ///    close.
-    /// 7. **Crossing itself:** a tool of several segments whose faces cut each other
-    ///    ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crosses_itself`]) is built again as the union of the pieces of
-    ///    the path ([`SweepPath::pieces`]), with the edges where it runs through itself, and the feature warns
-    ///    ([`FeatureWarning::SweepSelfIntersecting`]).
+    /// 7. **Crossing itself:** a segment that brings the profile back to itself fails ([`SweepError::MeetsItself`]). A
+    ///    tool of several segments of which two that follow each other do so (the same error, with both) or whose faces
+    ///    cut each other elsewhere ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crosses_itself`]) is built as the
+    ///    union of the pieces of the path ([`SweepPath::pieces`]), with the edges where it runs through itself, and the
+    ///    feature warns ([`FeatureWarning::SweepSelfIntersecting`]).
     /// 8. **A twist that does not close:** a closed path whose twist, with the turn about the path its frames gather
     ///    around it in space, is no whole number of turns has no product with the profile
     ///    ([`SweepError::TwistDoesNotClose`]). The tool is then the union of the two halves
@@ -258,10 +259,9 @@ impl SweepFeature {
             start_of_profile(&sweep_path, crossing).map_err(|e| path_failure(OperationKind::Sweep, e, &names))?;
         let to_world = frame.to_world().then(&back);
         let plane = Plane::new(frame.transformed(&back));
-        let motion = ToolMotion::Path(&sweep_path, &names);
         let mut tools = Vec::with_capacity(profiles.len());
         for profile in &profiles {
-            let tool = match swept_tool(ctx, profile, &to_world, plane, motion, SideFaces::Merged) {
+            let tool = match swept_clear(ctx, profile, &to_world, plane, &sweep_path, &names) {
                 Err(FeatureError::Operation(failure))
                     if matches!(failure.error, OperationError::Sweep(SweepError::CrossesAxis(_)))
                         && matches!(self.result, ProfileResult::Solid(_))
@@ -281,15 +281,7 @@ impl SweepFeature {
                 }
                 tool => tool?,
             };
-            tools.push(through_itself(
-                ctx,
-                tool,
-                profile,
-                &to_world,
-                plane,
-                &sweep_path,
-                &names,
-            )?);
+            tools.push(tool);
         }
         operation.apply(ctx, &targets, &tools)
     }
@@ -762,38 +754,49 @@ fn united_halves(
         let names: Vec<Name> = half.segments.iter().map(|&k| names[k].clone()).collect();
         let place = frame.to_world().then(&half.place);
         let plane = Plane::new(frame.transformed(&half.place));
-        let motion = ToolMotion::Path(&half.path, &names);
-        let tool = swept_tool(ctx, profile, &place, plane, motion, SideFaces::Merged)?;
-        bodies.push(through_itself(ctx, tool, profile, &place, plane, &half.path, &names)?.body);
+        bodies.push(swept_clear(ctx, profile, &place, plane, &half.path, &names)?.body);
     }
     united(ctx, profile, &bodies)
 }
 
-/// `tool`, the sweep of `profile` along `path`, or, if it runs through itself, the union of the pieces of the path that
-/// replaces it, with a warning (see step 7 of [`SweepFeature::regenerate`]); `place` and `plane` as for the sweep.
+/// The sweep of `profile` along `path`, or, where two of its segments run through each other, the union of the pieces
+/// of the path that replaces it, with a warning (see step 7 of [`SweepFeature::regenerate`]); `place` carries the
+/// profile from the sketch to the start of the path in `plane`, `names` are the names of the segments.
 ///
 /// # Errors
-/// Those of [`united_pieces`].
+/// Those of [`swept_tool`], with [`SweepError::MeetsItself`] for a single segment that meets itself; those of
+/// [`united_pieces`].
 ///
 /// # Cost
-/// The check of the faces of the tool for a path of several segments, [`united_pieces`] if it crosses itself.
-fn through_itself(
+/// The sweep, the check of the faces of the tool for a path of several segments, [`united_pieces`] if it crosses
+/// itself.
+fn swept_clear(
     ctx: &mut Regeneration<'_>,
-    tool: Tool,
     profile: &SketchProfile,
     place: &Transform,
     plane: Plane,
     path: &SweepPath,
     names: &[Name],
 ) -> Result<Tool, FeatureError> {
-    if path.chain.pieces().len() == 1 || !ctx.state().world().body(tool.body).crosses_itself() {
-        return Ok(tool);
+    let motion = ToolMotion::Path(path, names);
+    match swept_tool(ctx, profile, place, plane, motion, SideFaces::Merged) {
+        Ok(tool) if path.chain.pieces().len() == 1 || !ctx.state().world().body(tool.body).crosses_itself() => {
+            return Ok(tool);
+        }
+        Ok(tool) => ctx.state_mut().world_mut().remove_body(tool.body),
+        Err(FeatureError::Operation(failure)) if is_between_segments(&failure.error) => {}
+        Err(error) => return Err(error),
     }
     ctx.warn(FeatureWarning::SweepSelfIntersecting {
         regions: profile.sources.clone(),
     });
-    ctx.state_mut().world_mut().remove_body(tool.body);
     united_pieces(ctx, profile, place, plane, path, names)
+}
+
+/// Whether a sweep failed because two different segments of its path bring the profile through itself, which its pieces
+/// replace.
+fn is_between_segments(error: &OperationError) -> bool {
+    matches!(error, OperationError::Sweep(SweepError::MeetsItself(segment, other)) if segment != other)
 }
 
 /// The tool of `profile` along `path` as the union of the pieces of the path (see step 7 of

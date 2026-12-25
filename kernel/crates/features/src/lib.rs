@@ -289,6 +289,8 @@ mod surface_sketch_use_tests;
 #[cfg(test)]
 mod surface_tests;
 #[cfg(test)]
+mod sweep_spline_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod thicken_tests;

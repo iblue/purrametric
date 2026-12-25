@@ -51,4 +51,7 @@ Over all part tests of the repository the check adds about half to the instructi
 ## What is not found
 
 - Two Faces that share an Edge or a Vertex and cut each other along a closed Curve inside both. The pair is not intersected.
+- A Face that cuts itself.
+
+  A sweep decides both for its own Faces before it builds them, from the motion of its profile ([sweep.md](sweep.md), section 8). They stay open for what is built on such a Face later: an offset or a shell of a tube whose turns lie closer to each other than twice the thickness.
 - Two Edges without a common Face that lie on each other from a shared Vertex on and part before either ends, if nothing else of the Body meets there. The intersection of the two Curves reports such a stretch as one touch, which is taken for the one at the Vertex.
