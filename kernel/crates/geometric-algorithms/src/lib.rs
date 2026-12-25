@@ -2042,13 +2042,13 @@ pub trait GeometricAlgorithmsSurface {
 
     /// The signed distance from the surface along its normal to its centres of curvature, where it is curved the same
     /// everywhere towards one side: of a cylinder to its axis, of a sphere to its centre, of a torus to the middle
-    /// circle of its tube, and of a round (a blend surface with a circle of one radius) to the centres of its balls; of
-    /// an offset surface what its own distance leaves of that of its base.
+    /// circle of its tube, and of a round (a blend surface with a circle of one radius) to the centres of its balls.
     ///
     /// # Returns
     /// The radius of that curvature, positive where the centres lie on the side the normal points to, negative where
     /// they lie on the other. None for every other surface, also for one that has such a curvature in a part only (a
-    /// cone, a free-form surface), and for a round that has no cross section where it is asked for one.
+    /// cone, a free-form surface) and for an offset surface, which lies on none of those named
+    /// ([`Surface::carries_offset`]), and for a round that has no cross section where it is asked for one.
     ///
     /// # Cost
     /// O(1); for a round one cross section.

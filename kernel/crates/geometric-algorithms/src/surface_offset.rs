@@ -470,8 +470,6 @@ pub(crate) fn distance_to_centres(surface: &Surface) -> Option<f64> {
         Surface::Cylinder(cylinder) => Some(-cylinder.frame().sigma() * cylinder.radius()),
         Surface::Sphere(sphere) => Some(-sphere.frame().sigma() * sphere.radius()),
         Surface::Torus(torus) => Some(-torus.frame().sigma() * torus.minor()),
-        // The points of an offset surface lie at its distance from its base along the same normal.
-        Surface::Offset(inner) => Some(distance_to_centres(inner.base())? - inner.distance()),
         Surface::Blend(blend) => {
             let radius = blend.section().constant_size()?;
             // A parameter at which the surface has a cross section by its definition.
@@ -485,7 +483,9 @@ pub(crate) fn distance_to_centres(surface: &Surface) -> Option<f64> {
             let (grow, _) = ball_growth(surface, blend, radius, radius, at).ok()?;
             Some(-grow)
         }
-        Surface::Plane(_)
+        // A surface with such centres has an offset of its own type, and carries no offset surface.
+        Surface::Offset(_)
+        | Surface::Plane(_)
         | Surface::Cone(_)
         | Surface::Nurbs(_)
         | Surface::Extrusion(_)
@@ -1363,17 +1363,15 @@ mod tests {
                 }
             }
         }
-        // The distance to the centres is the radius, on their side; an offset leaves of it what it has not taken.
+        // The distance to the centres is the radius, on their side.
         for frame in [frame(), mirrored()] {
-            let cylinder = Surface::Cylinder(Cylinder::new(frame, 5.0));
             let centres = -frame.sigma() * 5.0;
-            assert_eq!(distance_to_centres(&cylinder), Some(centres));
-            for distance in [2.0, -2.0] {
-                let base = cylinder.clone();
-                let over = Surface::Offset(Arc::new(OffsetSurface::on(base, distance).expect("a distance")));
-                let left = distance_to_centres(&over).expect("the offset of a cylinder");
-                assert!((left - (centres - distance)).abs() < 1e-12, "{left}");
-                assert!(inverted_by(&over, left) && !inverted_by(&over, 0.5 * left) && !inverted_by(&over, -left));
+            for surface in [
+                Surface::Cylinder(Cylinder::new(frame, 5.0)),
+                Surface::Sphere(Sphere::new(frame, 5.0)),
+                Surface::Torus(Torus::new(frame, 20.0, 5.0)),
+            ] {
+                assert_eq!(distance_to_centres(&surface), Some(centres), "{surface}");
             }
         }
         // A plane and a cone are inverted by no distance: a cone passes its apex in a part only.
