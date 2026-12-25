@@ -151,6 +151,16 @@ With the pointer beside the line but behind the first end, the arc that keeps th
 
 A solution that takes what is pulled farther from its target than it was is not the closest one, as the sketch before the step is a solution as well: it was found beyond a place the constraints pass once in a while, e.g. two lines at a rounded corner that come to lie parallel, with the sharp corner at infinity. It counts as none.
 
+**How far the rest goes.** What follows the pointer goes as far as the constraints make it, by the closest solution, and no farther. How many times as far as the pointer that is has no bound: the factor follows from the constraints alone, and it changes without a step from one that nobody notices to one that looks like a throw. What a bound would refuse is a drag that has a solution, and exactly one, and the usual ones among them:
+
+| What is pulled | What follows | How many times as far |
+|---|---|---|
+| a point of an arm near its fixed end | the far end of the arm | the length of the arm over the distance of the point from its fixed end |
+| the middle of the arc at a rounded corner between two lines that are held | the centre of the arc | 3.4 at 90° between the lines, 7.5 at 120°, 29 at 150° |
+| the shoulder of a conic whose apex and ρ are held | both ends, by the same way: the chord keeps its direction and its length | 1 / (1 − ρ): 2 at ρ = 0.5, 3.3 at 0.7, 10 at 0.9 |
+
+Nothing is thrown by it: a small step of the pointer moves everything by a small step, and the way back leads back to where it was. In space it is the depth alone that is told by how far the rest goes (below), since the pointer does not say it.
+
 **In space the pointer is a line of sight.** The user sees where the pointer is, not how far away. The application chooses a place on the line of sight (on the work plane, on an axis), and what is pulled goes there if everything else goes along with it. Everywhere else the line of sight comes first, and the depth of the place second:
 
 | Solution closest to the sketch with what is pulled at the place chosen | What is taken |

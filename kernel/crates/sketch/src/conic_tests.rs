@@ -849,6 +849,44 @@ fn a_drag_of_the_shoulder_changes_the_fullness_alone() {
     assert!((fullness(&dragged, id) - 0.4).abs() < 1e-7);
 }
 
+/// The middle of the chord lies on the line from the apex through the shoulder, 1 / (1 − ρ) times as far from the apex.
+#[test]
+fn the_ends_go_as_far_with_the_shoulder_as_a_held_fullness_and_a_held_apex_make_them_and_come_back() {
+    for rho in [0.2, 0.7, 0.9] {
+        let mut s = empty();
+        let id = slanted(&mut s, rho);
+        let c = points(&s, id);
+        fix(&mut s, c.apex);
+        constrain(&mut s, Constraint::Value(V::Rho { conic: id, value: rho }));
+        let s = solved(&s);
+        let shoulder = s.point(c.shoulder).name.clone();
+        let (from, way) = (s.point(c.shoulder).position, Vec3::new(1.5, -1.0, 0.0));
+        let dragged = s.drag(&shoulder, from + way).expect("it follows");
+        // It stays a little behind, the ends hold it back by how far they have to go.
+        assert!(
+            dragged.point(c.shoulder).position.dist(from + way) < 0.03 * way.length(),
+            "{rho}"
+        );
+        // Both ends by the same way: the chord neither turns nor gets longer.
+        let gone = dragged.point(c.shoulder).position - from;
+        for end in [c.start, c.end] {
+            let to = s.point(end).position + gone * (1.0 / (1.0 - rho));
+            let left = dragged.point(end).position.dist(to);
+            assert!(left < 1e-6, "{rho}: {left}");
+        }
+        assert_eq!(dragged.point(c.apex).position, s.point(c.apex).position);
+
+        let mut back = dragged;
+        for _ in 0..3 {
+            back = back.drag(&shoulder, from).expect("it comes back");
+        }
+        for end in [c.start, c.end] {
+            let left = back.point(end).position.dist(s.point(end).position);
+            assert!(left < 1e-3, "{rho}: {left}");
+        }
+    }
+}
+
 /// Without a dimension of the fullness: the shoulder is the middle of a line from the middle of the chord to the apex,
 /// so the conic is an arc of a parabola wherever its corners go.
 #[test]
