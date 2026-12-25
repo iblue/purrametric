@@ -9,7 +9,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, representative_from, unroll};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Range, Vec3, classify, compare_exact, compare_with_tolerance,
-    is_tangent_within, largest_exact, part_bound, smallest_exact,
+    is_tangent_within, largest_exact, part_bound, second_order_step, smallest_exact,
 };
 
 use crate::area_sense;
@@ -105,24 +105,37 @@ impl Departure<'_> {
     /// left of it, seen along both, `Less` to the right, `Within` if the two lie on each other within the constraint
     /// resolution as far as the shorter one goes.
     ///
-    /// The shorter piece is followed away from the point in steps that double, from the linear resolution on, until the
-    /// two have parted ([`PARTED`]); the side they have parted to tells. Closer to the point the side is noise: where
+    /// The shorter piece is followed away from the point in steps that double, from half the way on at which the angle
+    /// and the curvatures part the two, or from the linear resolution on where these do not over its length, until they
+    /// have parted ([`PARTED`]); the side they have parted to tells. Closer to the point the side is noise: where
     /// two curves touch or cross at a flat angle, the point is only as sure as the resolution over that angle. Farther
     /// away they may bend back and tell of something else. Where they part nowhere, the area between them does, over
     /// the length of the shorter one ([`area_sense`]): curves that close may change sides without a crossing that is
     /// told apart from a touch, and the area has the same sense from either end of both.
     ///
     /// # Cost
-    /// Per step an evaluation of the one and a projection onto the other, log₂(length / resolution) steps at most (20
-    /// for 10 m), and [`AREA_PARTS`] more where they part nowhere.
+    /// Per step an evaluation of the one and a projection onto the other: mostly two steps, log₂(length / resolution)
+    /// at most (20 for 10 m), and [`AREA_PARTS`] more where they part nowhere.
     fn side_of(&self, other: &Departure) -> Comparison {
         let is_shorter = self.is_shorter_than(other);
         let (followed, beside) = if is_shorter { (self, other) } else { (other, self) };
         // The side as seen from the piece `self`.
         let seen = |side: Comparison| if is_shorter { side } else { side.reverse() };
+        // Half the way at which the angle and the curvatures part them.
+        let angle = (unroll(other.angle, self.angle, TAU) - self.angle).abs();
+        let told = second_order_step(PARTED, -angle, (other.curvature - self.curvature).abs()) / 2.0;
+        let length = followed.length();
+        let start = match compare_exact(
+            told,
+            length,
+            "where a search starts: past the end of the piece the two orders tell nothing",
+        ) {
+            Ordering::Less => told,
+            Ordering::Equal | Ordering::Greater => LINEAR_RESOLUTION,
+        };
         let mut halvings = 0;
         let mut share = 1.0;
-        while classify(followed.length() * share, LINEAR_RESOLUTION) == Comparison::Greater {
+        while classify(length * share, start) == Comparison::Greater {
             halvings += 1;
             share /= 2.0;
         }
