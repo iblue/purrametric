@@ -12,7 +12,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, Frame};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Box2, Vec2, Vec3, asin, cos, sin, tan};
-use pm_protocol::sketch::ConstraintSpec as C;
+use pm_protocol::sketch::{ConstraintSpec as C, ShapeSpec, SketchOp};
 use pm_sketch::{SketchObject, SketchPoint};
 
 use crate::bench::{Bench, FOUND, Ground, con, created, edge, geometry, line, position, pt, rectangle, said, vertex};
@@ -427,8 +427,58 @@ fn a_circle_about_the_tip_of_a_cone_overlaps_itself() {
     }
 }
 
-/// The link that chamfers two lines at a vertex. A corner of the wall is an end of two sides of its boundary as well,
-/// and a chamfer takes a corner of two curves only.
+#[test]
+fn a_conic_as_narrow_as_a_needle_parts_the_faces_at_whose_corner_it_ends() {
+    /// The corner of the first wall at the round, in the flat.
+    const CORNER: Vec2 = Vec2 { x: ALONG, y: -LEVEL };
+    /// The conic begins beside the corner outside of the walls and comes back to it from within, its two sides a
+    /// fraction of a millimetre apart.
+    const START: Vec2 = Vec2 {
+        x: 7.038362,
+        y: -4.038362,
+    };
+    const APEX: Vec2 = Vec2 {
+        x: 1.259612,
+        y: 0.812644,
+    };
+    const RHO: f64 = 0.7428;
+    /// How many shapes it has, and by how much the apex moves along the wall from one to the next, in mm.
+    const SHAPES: u32 = 40;
+    const STEP: f64 = 0.01;
+    let scene = three_walls();
+    let mut model = (scene.build)(scene.start);
+    let ground = (scene.places[0].lay)(&mut model, scene.start);
+    let sketch = model.bench.sketch_at(ground);
+    let is_corner = |p: &&SketchPoint| p.is_taken() && p.position.dist(CORNER.with_z(0.0)) < FOUND;
+    let mut points = model.bench.solved(&sketch).points().map(|(_, p)| p);
+    let corner = points.find(is_corner).expect("a corner of the first wall").name.clone();
+    let mut wrong = Vec::new();
+    for shape in 0..SHAPES {
+        let apex = APEX + Vec2::X * (STEP * f64::from(shape));
+        let middle = (START + CORNER) * 0.5;
+        let shoulder = middle + (apex - middle) * RHO;
+        let mut bench = model.bench.reopened();
+        bench.update().expect("the walls");
+        let conic = SketchOp::AddShape {
+            shape: ShapeSpec::Conic {
+                start: created(0),
+                end: bench.n(&corner),
+                apex: created(1),
+                shoulder: [shoulder.x, shoulder.y, 0.0],
+            },
+            construction: false,
+        };
+        bench
+            .edit(&sketch, &[pt(START), pt(apex), conic])
+            .unwrap_or_else(|e| panic!("refused: {e:?}"));
+        if let Err(failure) = bench.update() {
+            wrong.push((shape, said(&failure.error)));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {SHAPES}: {:?}", wrong.len(), wrong[0]);
+}
+
+/// The link that chamfers two lines at a vertex.
 const AT_A_CORNER: &str = "chamfered at";
 
 #[test]
