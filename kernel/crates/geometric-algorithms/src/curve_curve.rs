@@ -152,8 +152,8 @@ impl Probe {
 ///
 /// `b` crosses `a` to its left and to its right in turn. So it is on the other side of `a` after them exactly if the
 /// first and the last go to the same side, however many lie between, and however often a scan has found one of them.
-/// Otherwise `b` has come back: beside the tip of a needle, or in a bend sharper than the tolerance, both legs cross `a`
-/// in one meeting, and each of them alone would be a crossing.
+/// Otherwise `b` has come back: beside the tip of a needle, or in a bend sharper than the tolerance, both legs cross
+/// `a` in one meeting, and each of them alone would be a crossing.
 #[derive(Clone, Copy, Debug)]
 struct Turns {
     first: (f64, Ordering),
