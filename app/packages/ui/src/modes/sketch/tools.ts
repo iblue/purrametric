@@ -297,8 +297,9 @@ export interface SketchTool<S> {
   /** The position the tool draws from, for aligning the pointer with it, or none. */
   anchor(state: S): SketchPosition | null;
   /**
-   * Where the tool took hold of what it moves (a pressed point, the place a pressed curve was grabbed): the work plane
-   * of a 3D sketch and the axes the pointer follows there pass through it while there is no anchor; none if not given.
+   * Where the tool took hold of what it moves (a pressed point, the place a pressed curve was grabbed), or the last
+   * place it was given for what it draws: the work plane of a 3D sketch and the axes the pointer follows there pass
+   * through it while there is no anchor; none if not given.
    */
   held?(state: S): SketchPosition | null;
   /** The way the drag of what the tool holds goes from there (see `DragWay`); none if it drags nothing or not given. */
@@ -338,6 +339,11 @@ export interface SketchTool<S> {
    * command: without what the sketch no longer holds, so that no later batch names it. The state itself if not given.
    */
   revised?(state: S, lookup: SketchLookup): S;
+  /**
+   * The state before the last click the tool holds and has sent nothing for, which an undo takes back before anything
+   * of the sketch; null if it holds none. Never one if not given: a tool that sends every click at once.
+   */
+  back?(state: S): S | null;
 }
 
 /** A tool together with its current state, so that tools of different state types can be held alike. */
@@ -372,6 +378,10 @@ export interface ToolInstance {
   placed(): readonly SketchPosition[];
   /** Takes over a change of the history of the sketch that no batch of the tool made (see `SketchTool.revised`). */
   revise(lookup: SketchLookup): void;
+  /** Whether the tool holds a click it can take back (see `SketchTool.back`). */
+  canGoBack(): boolean;
+  /** Takes back the last click the tool holds; nothing without one. */
+  goBack(): void;
 }
 
 /**
@@ -415,6 +425,10 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     placed: () => tool.placed?.(state) ?? [],
     revise(lookup) {
       state = tool.revised?.(state, lookup) ?? state;
+    },
+    canGoBack: () => (tool.back?.(state) ?? null) !== null,
+    goBack() {
+      state = tool.back?.(state) ?? state;
     },
   };
 }

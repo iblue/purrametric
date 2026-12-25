@@ -16,14 +16,21 @@
 //! one and the same solution that is sought where the constraints let it get there and where they keep it off, and
 //! nothing jumps as a drag comes from the one to the other.
 //!
+//! An arc that runs on from another curve comes out on the other side of the line it leaves along where the pointer
+//! crosses that. No way of its points leads there, so it is drawn anew ([`Sketch::with_arcs_anew`]).
+//!
 //! **Where a drag stops.** Where the target has no solution, the drag goes as far along the way as there is one. So it
 //! does before a curve is lost ([`Sketch::lost_curve`]): a line without a length is parallel and tangent to every other
 //! curve, an arc in space whose points lie on a straight line has its centre in every plane, and a spline that turns
-//! back in a point is not drawn. A pointer that goes on past such a place takes the spline past it.
+//! back in a point is not drawn. A pointer that goes on past such a place takes the spline past it. And so it does
+//! before nothing is left of an arc that runs on from another curve at one end, as with the pointer on the line along
+//! which that leaves.
 
 use pm_naming::Name;
 use pm_numerics::{Comparison, DRAG_WEIGHT, LINEAR_RESOLUTION, compare_with_tolerance, largest_exact, sqrt};
 
+use crate::arc_anew::{ArcFrom, Keeping};
+use crate::before::Before;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::vanished;
@@ -77,10 +84,10 @@ impl Sketch {
     /// ([`Sketch::dragged_to_places`]).
     ///
     /// Points whose targets have a line of sight are put on them where that is what the user sees as moving them:
-    /// the closest solution has them there ([`REACHED_SHARE`]), nothing goes much farther than they do
-    /// ([`GOES_ALONG`]), and nothing is lost. What is held together in a plane stays in it then as it is dragged along
-    /// it. Everywhere else they go to their lines of sight, and along these towards the targets as far as what follows
-    /// lets them.
+    /// the closest solution has them there ([`REACHED_SHARE`]), or the one with an arc drawn anew
+    /// ([`Sketch::dragged_anew`]), nothing else goes much farther than they do ([`GOES_ALONG`]), and nothing is lost.
+    /// What is held together in a plane stays in it then as it is dragged along it. Everywhere else they go to their
+    /// lines of sight, and along these towards the targets as far as what follows lets them.
     ///
     /// # Errors
     /// Those of [`Sketch::dragged_to_places`].
@@ -90,49 +97,80 @@ impl Sketch {
     /// the targets, and the former more where they are not taken.
     pub(crate) fn dragged(&self, pulls: &[DragPull]) -> Result<Sketch, SketchError> {
         let by_sight: Vec<DragPull> = pulls.iter().map(DragPull::by_sight).collect();
-        if by_sight != pulls
-            && let Ok(placed) = self.step(pulls)
-            && pulls.iter().all(|pull| self.has_reached(&placed, pull))
-            && self.goes_along(&placed, pulls)
-            && placed.losses(self) == 0
-        {
-            return Ok(placed);
+        if by_sight != pulls {
+            if let Ok(placed) = self.step(pulls)
+                && self.has_reached(&placed, pulls)
+                && self.goes_along(&placed, pulls, &[])
+                && placed.losses(self) == 0
+            {
+                return Ok(placed);
+            }
+            if let Some((dragged, anew)) = self.dragged_anew(pulls)
+                && self.goes_along(&dragged, pulls, &anew)
+            {
+                return Ok(dragged);
+            }
         }
         self.dragged_to_places(&by_sight)
     }
 
-    /// Whether `dragged`, the solution of a drag of this sketch, has a point that `pull` pulls to a place on its line
-    /// of sight there ([`REACHED_SHARE`]). Any other pull has none to reach.
-    fn has_reached(&self, dragged: &Sketch, pull: &DragPull) -> bool {
-        let DragPull::Point {
-            point,
-            target,
-            sight: Some(_),
-        } = *pull
-        else {
-            return true;
-        };
-        let off = dragged.point(point).position.dist(target);
-        let way = self.point(point).position.dist(target);
-        match compare_with_tolerance(off, REACHED_SHARE * way, LINEAR_RESOLUTION) {
-            Comparison::Less | Comparison::Within => true,
-            Comparison::Greater => false,
-        }
+    /// Whether `dragged`, the solution of a drag of this sketch, has everything that `pulls` pull at its target
+    /// ([`REACHED_SHARE`]).
+    fn has_reached(&self, dragged: &Sketch, pulls: &[DragPull]) -> bool {
+        pulls.iter().all(|pull| {
+            let (off, way) = (dragged.off_the_target(pull), self.off_the_target(pull));
+            match compare_with_tolerance(off, REACHED_SHARE * way, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
+        })
+    }
+
+    /// The solution with what `pulls` pull at its target and the arcs drawn anew to it that run on from another curve
+    /// ([`Sketch::with_arcs_anew`]), with these; none where it pulls at none, or where that is no solution in which
+    /// everything reaches its target and nothing is lost. What is left of an arc drawn anew is asked against how it was
+    /// drawn, as the sizes of a nearly straight one say nothing about what it becomes.
+    ///
+    /// # Cost
+    /// That of [`Sketch::with_arcs_anew`]; where an arc is drawn anew, that of [`Sketch::step`] and of
+    /// [`Sketch::losses`] more, twice where that with its radius is none.
+    fn dragged_anew(&self, pulls: &[DragPull]) -> Option<(Sketch, Vec<EntityId>)> {
+        let places = pulls.iter().filter_map(|pull| match *pull {
+            DragPull::Point { point, target, .. } => Some((point, target)),
+            DragPull::Line { point, through, .. } => Some((point, through)),
+            DragPull::Radius { .. } => None,
+        });
+        let places: Vec<_> = places.collect();
+        Keeping::ALL.into_iter().find_map(|keeping| {
+            let (start, anew) = self.with_arcs_anew(&places, keeping)?;
+            let dragged = self.step_from(&start, pulls).ok()?;
+            let is_left =
+                |before: &Sketch, asks: &dyn Fn(&EntityId) -> bool| !vanished(before, &dragged).iter().any(asks);
+            let is_sound = self.has_reached(&dragged, pulls)
+                && dragged.turned_over(self) == 0
+                && is_left(self, &|entity| !anew.contains(entity))
+                && is_left(&start, &|entity| anew.contains(entity));
+            is_sound.then_some((dragged, anew))
+        })
     }
 
     /// Whether no point goes farther from this sketch to `dragged` than [`GOES_ALONG`] times as far as the farthest of
-    /// those that `pulls` pull.
+    /// those that `pulls` pull, but for the centres and the middles of the arcs `anew`, which were drawn anew.
     ///
     /// # Cost
-    /// O(points).
-    fn goes_along(&self, dragged: &Sketch, pulls: &[DragPull]) -> bool {
+    /// O(points · arcs drawn anew).
+    fn goes_along(&self, dragged: &Sketch, pulls: &[DragPull], anew: &[EntityId]) -> bool {
+        let is_anew = |point: SketchPointId| {
+            let arcs = anew.iter().map(|&arc| self.entity(arc).geometry.arc());
+            arcs.into_iter().any(|arc| point == arc.center || point == arc.mid)
+        };
         let way = |point: SketchPointId| dragged.point(point).position.dist(self.point(point).position);
         let pulled = pulls.iter().filter_map(|pull| match pull {
             DragPull::Point { point, .. } | DragPull::Line { point, .. } => Some(way(*point)),
             DragPull::Radius { .. } => None,
         });
         let farthest = largest_exact(pulled, 0.0, "the longest of the ways of the points that are pulled");
-        self.points().all(|(point, _)| {
+        self.points().filter(|&(point, _)| !is_anew(point)).all(|(point, _)| {
             match compare_with_tolerance(way(point), GOES_ALONG * farthest, LINEAR_RESOLUTION) {
                 Comparison::Less | Comparison::Within => true,
                 Comparison::Greater => false,
@@ -169,35 +207,62 @@ impl Sketch {
         }
     }
 
-    /// The sketch with what `pulls` pull at its target, or as near to it as the constraints let it: the solution
-    /// closest to this sketch; where that loses something ([`Sketch::losses`]), the one at the end of the way of the
-    /// pointer ([`Sketch::along`]), if it loses less; where there is none, the one as far along that way as there is.
+    /// The sketch with what `pulls` pull at its target, or as near to it as the constraints let it. Of these the first
+    /// that there is:
+    ///
+    /// 1. The solution closest to this sketch, if it has everything at its target and loses nothing
+    ///    ([`Sketch::losses`]).
+    /// 2. If it loses something: the end of the way of the pointer ([`Sketch::along`]), if that has everything at its
+    ///    target and loses nothing.
+    /// 3. The solution with an arc drawn anew ([`Sketch::dragged_anew`]).
+    /// 4. The end of the way of the pointer, if it loses less than the closest solution, or, however far the way goes,
+    ///    where there is no closest solution or that strands an arc ([`Sketch::strands`]).
+    /// 5. The closest solution.
     ///
     /// # Errors
     /// Those of [`Sketch::step`] to the targets, where not even the first 64th of the way has a solution.
     ///
     /// # Cost
-    /// That of [`Sketch::step`] and of [`Sketch::losses`]; where something is lost, that of [`Sketch::along`] more.
+    /// That of [`Sketch::step`] and of [`Sketch::losses`]; where something is off its target or lost, that of
+    /// [`Sketch::dragged_anew`] more, and where something is lost, that of [`Sketch::along`] and of [`vanished`].
     fn dragged_to_places(&self, pulls: &[DragPull]) -> Result<Sketch, SketchError> {
+        let anew = || self.dragged_anew(pulls).map(|(dragged, _)| dragged);
         let direct = match self.step(pulls) {
             Ok(direct) => direct,
             Err(error) => {
-                return match self.along(pulls, |_| true) {
-                    (_, 0) => Err(error),
-                    (end, _) => Ok(end),
-                };
+                return anew().map_or_else(
+                    || match self.along(pulls, |_| true) {
+                        (_, 0) => Err(error),
+                        (end, _) => Ok(end),
+                    },
+                    Ok,
+                );
             }
         };
         let lost = direct.losses(self);
         if lost == 0 {
-            return Ok(direct);
+            return Ok(match self.has_reached(&direct, pulls) {
+                true => direct,
+                false => anew().unwrap_or(direct),
+            });
         }
-        let loses_less = |sketch: &Sketch| sketch.losses(self) < lost;
-        let (end, done) = self.along(pulls, loses_less);
-        Ok(match done == FINEST_PARTS && loses_less(&end) {
-            true => end,
-            false => direct,
-        })
+        let (end, done) = self.along(pulls, |sketch| sketch.losses(self) < lost);
+        let lost_at_the_end = match done {
+            FINEST_PARTS => end.losses(self),
+            _ => lost,
+        };
+        if lost_at_the_end == 0 && self.has_reached(&end, pulls) {
+            return Ok(end);
+        }
+        if let Some(anew) = anew() {
+            return Ok(anew);
+        }
+        Ok(
+            match lost_at_the_end < lost || self.strands(&self.arcs_from_one_end(), &direct) {
+                true => end,
+                false => direct,
+            },
+        )
     }
 
     /// The solution closest to this sketch with what `pulls` pull at its target.
@@ -210,7 +275,23 @@ impl Sketch {
     /// # Cost
     /// That of [`solve`].
     fn step(&self, pulls: &[DragPull]) -> Result<Sketch, SketchError> {
-        let solved = solve(self, self.into(), pulls, Diagnosis::Worst)?.sketch;
+        self.step_from(self, pulls)
+    }
+
+    /// The solution closest to `start`, this sketch with some of its points moved, with what `pulls` pull at its
+    /// target; a point that is fixed stays where it is in this sketch.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::step`].
+    ///
+    /// # Cost
+    /// That of [`solve`].
+    fn step_from(&self, start: &Sketch, pulls: &[DragPull]) -> Result<Sketch, SketchError> {
+        let before = Before {
+            solved: start,
+            laid: self,
+        };
+        let solved = solve(start, before, pulls, Diagnosis::Worst)?.sketch;
         if let Some(curve) = solved.lost_curve(|id| self.entity_curve(id).is_ok()) {
             return Err(SketchError::Degenerate(curve.clone()));
         }
@@ -259,7 +340,7 @@ impl Sketch {
     /// The way on which `pulls` pull straight from where they are to their targets, in parts of a sixteenth of it, each
     /// solved from the solution of the part before. A part in which something is lost, or which has no solution, is
     /// halved down to a 64th. The way ends before such a part that has no solution, or whose solution `goes_on`
-    /// refuses.
+    /// refuses, and before any in which an arc is stranded ([`Sketch::strands`]).
     ///
     /// # Returns
     /// The sketch where the way ends, and how many 64ths of it are done.
@@ -268,6 +349,7 @@ impl Sketch {
     /// That of [`Sketch::step`] and of [`Sketch::losses`] per part, at most three times [`FINEST_PARTS`], and `goes_on`
     /// per part of a 64th in which something is lost.
     fn along(&self, pulls: &[DragPull], goes_on: impl Fn(&Sketch) -> bool) -> (Sketch, u32) {
+        let runs_on = self.arcs_from_one_end();
         let mut now = self.clone();
         let (mut done, mut part) = (0, FIRST_PART);
         while done < FINEST_PARTS {
@@ -280,13 +362,26 @@ impl Sketch {
                 continue;
             }
             match next {
-                Ok(next) if !loses || goes_on(&next) => now = next,
+                Ok(next) if (!loses || goes_on(&next)) && !self.strands(&runs_on, &next) => now = next,
                 Ok(_) | Err(_) => break,
             }
             done += part;
             part = FIRST_PART;
         }
         (now, done)
+    }
+
+    /// Whether nothing is left in `dragged`, a solution of a drag of this sketch, of one of `arcs`, which run on from
+    /// another curve at one end ([`Sketch::arcs_from_one_end`]): nothing leads out of there.
+    ///
+    /// # Cost
+    /// That of [`vanished`], none without such arcs.
+    fn strands(&self, arcs: &[ArcFrom], dragged: &Sketch) -> bool {
+        if arcs.is_empty() {
+            return false;
+        }
+        let gone = vanished(self, dragged);
+        arcs.iter().any(|from| gone.contains(&from.arc))
     }
 
     /// `pulls` with their targets at the share `share` of the way to them from where this sketch has what they pull.
@@ -329,10 +424,19 @@ impl Sketch {
     /// # Cost
     /// The sum of those three.
     fn losses(&self, before: &Sketch) -> usize {
+        self.turned_over(before) + vanished(before, self).len()
+    }
+
+    /// The second and the third of the [`Sketch::losses`]: what is on another side than in `before`.
+    ///
+    /// # Preconditions
+    /// Those of [`Sketch::losses`].
+    ///
+    /// # Cost
+    /// The sum of those two.
+    fn turned_over(&self, before: &Sketch) -> usize {
         let flips = self.hinges(before.into(), Among::Moved);
-        flips.iter().filter(|hinge| hinge.has_flipped).count()
-            + self.overturned_corners(before).len()
-            + vanished(before, self).len()
+        flips.iter().filter(|hinge| hinge.has_flipped).count() + self.overturned_corners(before).len()
     }
 }
 

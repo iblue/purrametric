@@ -53,7 +53,7 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 4
+        "CurveEvaluations": 8
       }
     },
     {
@@ -63,15 +63,15 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 4
+        "CurveEvaluations": 8
       }
     },
     {
       "feature": "Sketch 3",
       "counters": {
-        "CurveEvaluations": 30,
+        "CurveEvaluations": 92,
         "LeafCopies": 2,
-        "MatrixRounds": 72,
+        "MatrixRounds": 48,
         "Projections": 4
       }
     },

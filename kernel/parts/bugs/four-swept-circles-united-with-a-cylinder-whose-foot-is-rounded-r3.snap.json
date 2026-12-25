@@ -61,7 +61,7 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 16,
+        "CurveEvaluations": 32,
         "GaussNewtonSteps": 1,
         "LeafCopies": 2,
         "MatrixRounds": 28
@@ -70,10 +70,10 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 51,
+        "CurveEvaluations": 243,
         "GaussNewtonSteps": 1,
         "LeafCopies": 7,
-        "MatrixRounds": 211,
+        "MatrixRounds": 186,
         "Projections": 15
       }
     },
@@ -110,7 +110,7 @@
     {
       "feature": "Sketch 3",
       "counters": {
-        "CurveEvaluations": 4
+        "CurveEvaluations": 8
       }
     },
     {

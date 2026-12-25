@@ -18,6 +18,8 @@ At 34 mm the [quintic fit](../kernel/crates/geometric-algorithms/src/blend_build
 
 The fit interpolates positions and first derivatives with C³ continuity and measures position and contact errors between nodes. Those errors cannot certify orientation. The open question is how to fit each span with the continuity of the actual contact and verify its orientation through a change of support. This requires comparing the fit with the section derivatives and checking the adjoining spans together. Skipping small cells in the fold check would hide the discrepancy.
 
+On a plate 20 × 40 × 40 whose top rim carries rounds of 2.5, one vertical Edge rounded with 5 gives either of two valid Bodies. The round either ends on the rounds of the rim, 11 Faces, or these are built again around it, 12 Faces. Moving the sketch by 10⁻¹² to 10⁻⁷ mm changes one into the other. The band crosses the continuations of both rounds of the rim below the rim, and these two cuts cross each other in a point that is no Vertex. [Which of them divides the band](#two-cuts-that-cross-on-a-band) follows the order of the Faces, and so do the regions. Where they do not close, the older rounds are built again. With 4 instead of 5 the round always ends on those of the rim. Dividing the cuts where they cross would settle the regions. Which of the two Bodies a round larger than the older one should give is a decision to be taken first, since it changes existing parts.
+
 ## Contacts at a wall
 
 A contact Curve ends where the wall caps it, as in the rule for closing the band. Its continuation supplies working room to intersect the Surfaces. Two continuations can return to the same support and meet well past both caps.
@@ -118,6 +120,22 @@ An earlier round can be split into several Faces with overlapping Surface extens
 
 Only the second case adds a point classification and, for an outside midpoint, one boundary search. Isolated intersection points still supply their own hints. The [Fillet on a cut wall](../kernel/parts/bugs/cap-a-fillet-outside-the-trim-of-a-neighbouring-round.test.toml) exercises the search across the periodic coordinate.
 
+## Two cuts that cross on a band
+
+A Face beside the strip can grow, and its Surface goes on beyond the Face. The search therefore also finds the cuts of the band with that continuation, as far as it runs. Such a cut can cross the whole band. A round that ends at the smooth Edge between its wall and the cylinder of a rounded corner is an example: beyond that Edge the cylinder goes on inside the round, up to beyond the wall in which the round ends on its other side. There it crosses the cut with that wall.
+
+Two cuts that cross between their ends cannot both divide the band. Which one does is a matter of what is there, never of the order in which the Faces are stored.
+
+| The two cuts | Which divides the band |
+| --- | --- |
+| Do not cross, or meet only at an end | Both, each where it runs from border to border. |
+| Cross, one of them on its Face, the other on the continuation beyond its Face | The one on its Face, and then the other does not. It does only where the one on its Face runs from no border to another. |
+| Cross, both on their Faces or both beyond | The first in the order of the cuts, see the [open points](#open-points). |
+
+A cut lies on its Face where its middle does. A cut beyond its Face whose box meets that of a cut on its Face costs one intersection of two Curves.
+
+The [round beside a rounded corner](../kernel/parts/bugs/round-that-ends-at-a-smooth-edge-to-a-rounded-corner.test.toml) shows it. A noise of 10⁻⁹ mm in its sketch changes nothing but the order of its Faces, and that decided whether the round was built.
+
 ## A wall tangent to a Fillet at a joint
 
 At the foot of a post tangent to the side wall of a plate, the two guide Edges share the cylindrical support. The top of the plate consists of separate Faces on opposite sides of the tangency. Both pieces of the round meet the continuation of the same wall at their common contact on the post.
@@ -147,6 +165,9 @@ The two normal velocities come from the second derivatives of the Surfaces. Reve
 | Transverse end | Use the side given by the end itself. |
 | Parallel normals, resolved departure, same side at the middle of the cut | Accept the side on this bounded branch. |
 | Unresolved velocity, higher order contact or conflicting sides | Refuse the wall path. |
+| The ball of the band crosses the wall at the joint: it lies beyond a centre of curvature of the wall | Refuse the wall path. The ball cannot roll on there. |
+
+The ball touches the wall at such a joint as well as the band does. In the end of a plate 10 thick whose rim carries a round of 2.5, both Edges are rounded with 5. The two bands meet on the round of the rim, in the middle of the end. There the ball lies in the material and is larger than the round it touches from inside. The bands do not close on that wall, and the older round is built again around the new one.
 
 This test concerns an already selected path. It cannot choose between competing branches or provide incidence to construct a new seam between walls. Its cost is constant per end.
 
@@ -301,6 +322,16 @@ Walk inwards to the original pair of supports. A change can lie before the origi
 ## A contact at the terminal station
 
 A guide ends at a Vertex. A contact Curve can exit its support at a separate Point on a rim Edge incident to that Vertex. The exit and the guide end are determined independently. If a point crossing near the station bounds the outside interval, compare the entire intervening contact segment with the sum of the contact and Edge tolerances. The diagonal of its box bounds its extent. Within that tolerance, use the measured crossing for the Lane and retain the terminal station for the section. A return to the same Point after a longer excursion, a crossing of a remote Edge and a run along the rim do not qualify.
+
+The same holds for the intervals between the crossings along a contact, on which the choice of its Face, of a cliff Edge and of a notch rests. Two places on a contact between which it covers no more than the sum of its own tolerance and that of the Edges crossed there are one place. An interval between them is the noise of a crossing and no part of the contact.
+
+| Two neighbouring places on the contact | Treatment |
+|---|---|
+| An end of the stretch asked about, and a crossing within the tolerances of it | The crossing lies at that end. |
+| Two crossings within the tolerances of each other | The first of them stands for both. |
+| Farther apart | An interval of its own, on the Face or off it by its middle. |
+
+The [boss beside the Edge of a block](../kernel/parts/bugs/round-below-a-boss-that-reaches-0-23-beyond-a-wall.test.toml) shows it: the contact crosses the Edge of the wall where the blended Edge starts. With the wall tilted by 10⁻¹⁰ mm the crossing lay 1.5 · 10⁻¹¹ mm inside the range of the Edge, and this interval was taken for a part of the contact on its Face.
 
 ## A chain that ends where the Edges go on
 

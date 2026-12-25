@@ -778,6 +778,113 @@ impl<P: InnerProductSpace> Nurbs<P> {
         }
     }
 
+    /// Whether `t` is a break of this curve, its ends included, and the curve an open C2 quintic
+    /// ([`Nurbs::c2_quintic_layout`]).
+    fn is_quintic_break(&self, t: f64) -> bool {
+        let at = |a: f64| compare_exact(a, t, "breaks of one curve") == Ordering::Equal;
+        !self.knots.is_periodic()
+            && self.c2_quintic_layout() == Ok(())
+            && self.knots.intervals().any(|(_, a, b)| at(a) || at(b))
+    }
+
+    /// The point and the first two derivatives at `t`.
+    fn jet_at(&self, t: f64) -> Join<P> {
+        let d = self.derivatives_at(t, 2);
+        [d[0], d[1], d[2]]
+    }
+
+    /// The breaks and the pieces of this curve up to its break `until`, then a quintic piece to each of `nodes` in
+    /// turn, each node with the length of the piece before it in the parameter.
+    ///
+    /// # Preconditions
+    /// `until` is a break of this open C2 quintic, its ends included; every length is positive.
+    fn pieces_through(&self, until: f64, nodes: &[(f64, Join<P>)]) -> (Vec<f64>, Vec<Coefficients<P>>) {
+        assert!(
+            self.is_quintic_break(until),
+            "pieces follow an open C2 quintic from a break, got {until}"
+        );
+        // A curve of which nothing is kept starts at `until`.
+        let (mut breaks, mut pieces) = (vec![self.knots.range().0], Vec::new());
+        for (span, _, b) in self.knots.intervals() {
+            if compare_exact(b, until, "breaks of one curve") != Ordering::Greater {
+                breaks.push(b);
+                pieces.push(self.piece_points(span));
+            }
+        }
+        let (mut at, mut last) = (until, self.jet_at(until));
+        for &(length, node) in nodes {
+            at += length;
+            breaks.push(at);
+            pieces.push(hermite_points(length, last, node));
+            last = node;
+        }
+        (breaks, pieces)
+    }
+
+    /// The curve up to its break `until`, then one quintic piece of the length `width` in the parameter to the node
+    /// `node`, at which it ends: C2, its breaks up to `until` at their parameters. E.g. a branch of an intersection
+    /// whose last points beside its end are not determined by the surfaces.
+    ///
+    /// # Parameters
+    /// - `until`: the break of this curve at which the piece starts; at its start the curve has no part in the result
+    ///   but the 2-jet there.
+    /// - `width`: the length of the piece.
+    /// - `node`: the point and the first two derivatives at the end.
+    ///
+    /// # Returns
+    /// The curve, bounded at both ends like this one.
+    ///
+    /// # Preconditions
+    /// The curve is an open C2 quintic ([`Nurbs::c2_quintic_layout`]) bounded at its end ([`Nurbs::bounded`]); `until`
+    /// is a break of it, its ends included; `width` is positive.
+    ///
+    /// # Errors
+    /// As for [`Nurbs::from_c2_quintics`].
+    ///
+    /// # Cost
+    /// The curve built anew.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{DomainLimit, NurbsCurve2, PCurveEval};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // A line at unit speed, its last three units run again to a point beside it.
+    /// let line = |a: f64| std::array::from_fn(|k| Vec2::new(a + k as f64, 2.0));
+    /// let curve = NurbsCurve2::from_c2_quintics(&[0.0, 5.0, 10.0], &[line(0.0), line(5.0)], None)
+    ///     .expect("regular")
+    ///     .bounded([DomainLimit::EndOfData; 2]);
+    /// let end = Vec2::new(8.0, 2.5);
+    /// let ended = curve.ended_at(5.0, 3.0, [end, Vec2::X, Vec2::ZERO]).expect("regular");
+    /// assert_eq!(PCurveEval::eval(&ended, 3.0), Vec2::new(3.0, 2.0));
+    /// assert!((PCurveEval::eval(&ended, 8.0) - end).length() < 1e-12);
+    /// ```
+    pub fn ended_at(&self, until: f64, width: f64, node: Join<P>) -> Result<Nurbs<P>, NurbsError> {
+        assert!(
+            matches!(self.ends[1], Some(CurveEnd::Bounded(_))),
+            "a curve that ends elsewhere has no extension of its former end"
+        );
+        let (breaks, pieces) = self.pieces_through(until, &[(width, node)]);
+        self.rebuilt(&breaks, &pieces, self.ends)
+    }
+
+    /// The open C2 quintic of `pieces` over `breaks`, with the parts per interval of this curve and the ends `ends`.
+    ///
+    /// # Errors
+    /// As for [`Nurbs::from_c2_quintics`].
+    fn rebuilt(
+        &self,
+        breaks: &[f64],
+        pieces: &[Coefficients<P>],
+        ends: [Option<CurveEnd<P>>; 2],
+    ) -> Result<Nurbs<P>, NurbsError> {
+        let whole = Nurbs::from_c2_quintics(breaks, pieces, None)?;
+        let knots = Arc::new(whole.knots.with_parts_per_interval(self.knots.parts_per_interval()));
+        let mut whole = whole.on_knots(&knots);
+        whole.set_ends(ends);
+        Ok(whole)
+    }
+
     /// The curve up to its break `until`, quintic pieces through the nodes `between`, then `next` from its break `from`:
     /// the pieces take the point and the first two derivatives of both curves at these breaks and those of the nodes, so
     /// the whole is C2. The breaks of this curve keep their parameters, those of `next` move to follow. E.g. the two
@@ -828,50 +935,22 @@ impl<P: InnerProductSpace> Nurbs<P> {
         next: &Nurbs<P>,
         from: f64,
     ) -> Result<Nurbs<P>, NurbsError> {
-        let quintic = |c: &Nurbs<P>| !c.knots.is_periodic() && c.c2_quintic_layout() == Ok(());
         assert!(
-            quintic(self) && quintic(next),
-            "a curve is bridged from one open C2 quintic to another"
+            next.is_quintic_break(from),
+            "a bridge ends at a break of an open C2 quintic, got {from}"
         );
         let order = |a: f64, b: f64| compare_exact(a, b, "breaks of one curve");
-        let is_break = |c: &Nurbs<P>, t: f64| {
-            c.knots
-                .intervals()
-                .any(|(_, a, b)| order(a, t) == Ordering::Equal || order(b, t) == Ordering::Equal)
-        };
-        assert!(
-            is_break(self, until) && is_break(next, from),
-            "a bridge starts and ends at breaks, got {until} and {from}"
-        );
-        let (mut breaks, mut pieces) = (vec![self.knots.range().0], Vec::new());
-        for (span, _, b) in self.knots.intervals() {
-            if order(b, until) != Ordering::Greater {
-                breaks.push(b);
-                pieces.push(self.piece_points(span));
-            }
-        }
-        let jet = |c: &Nurbs<P>, t: f64| {
-            let d = c.derivatives_at(t, 2);
-            [d[0], d[1], d[2]]
-        };
-        let (mut at, mut last) = (until, jet(self, until));
-        for &(length, node) in between.iter().chain(&[(width, jet(next, from))]) {
-            at += length;
-            breaks.push(at);
-            pieces.push(hermite_points(length, last, node));
-            last = node;
-        }
+        let arriving = (width, next.jet_at(from));
+        let nodes: Vec<(f64, Join<P>)> = between.iter().copied().chain([arriving]).collect();
+        let (mut breaks, mut pieces) = self.pieces_through(until, &nodes);
+        let at = *breaks.last().expect("the breaks of a curve");
         for (span, a, b) in next.knots.intervals() {
             if order(a, from) != Ordering::Less {
                 breaks.push(at + (b - from));
                 pieces.push(next.piece_points(span));
             }
         }
-        let whole = Nurbs::from_c2_quintics(&breaks, &pieces, None)?;
-        let knots = Arc::new(whole.knots.with_parts_per_interval(self.knots.parts_per_interval()));
-        let mut whole = whole.on_knots(&knots);
-        whole.set_ends([self.ends[0], next.ends[1]]);
-        Ok(whole)
+        self.rebuilt(&breaks, &pieces, [self.ends[0], next.ends[1]])
     }
 
     /// The ends of `ends` that are bounded, put on this curve of the same range: for a curve rebuilt from the data of
@@ -3794,10 +3873,74 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a bridge starts and ends at breaks")]
+    #[should_panic(expected = "pieces follow an open C2 quintic from a break")]
     fn a_bridge_from_within_a_piece_is_refused() {
         let c = NurbsCurve::from_c2_quintics(&[0.0, 1.0], &[parabola_piece(0.0, 1.0)], None).expect("regular");
         let _ = c.bridged(0.5, &[], 1.0, &c, 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "a bridge ends at a break of an open C2 quintic")]
+    fn a_bridge_into_a_piece_is_refused() {
+        let c = NurbsCurve::from_c2_quintics(&[0.0, 1.0], &[parabola_piece(0.0, 1.0)], None).expect("regular");
+        let _ = c.bridged(1.0, &[], 1.0, &c, 0.5);
+    }
+
+    /// Two pieces of a cubic over [0, 1] and [1, 2], which run on beyond both ends.
+    fn two_pieces() -> Nurbs<Vec3> {
+        let jet = |t: f64| {
+            [
+                Vec3::new(t, t * t * t, 0.0),
+                Vec3::new(1.0, 3.0 * t * t, 0.0),
+                Vec3::new(0.0, 6.0 * t, 0.0),
+            ]
+        };
+        let pieces = [
+            hermite_points(1.0, jet(0.0), jet(1.0)),
+            hermite_points(1.0, jet(1.0), jet(2.0)),
+        ];
+        Nurbs::from_c2_quintics(&[0.0, 1.0, 2.0], &pieces, None).expect("regular")
+    }
+
+    #[test]
+    fn a_curve_ended_at_a_node_keeps_its_data_before_it_and_takes_the_node() {
+        let c = two_pieces().bounded([DomainLimit::Singular, DomainLimit::EndOfData]);
+        let node = [Vec3::new(1.4, 1.1, 0.2), Vec3::X, Vec3::Z];
+        for until in [0.0, 1.0, 2.0] {
+            let ended = c.ended_at(until, 0.5, node).expect("regular");
+            assert_eq!(ended.knots().range(), (0.0, until + 0.5));
+            for k in 0..=10 {
+                let t = until * f64::from(k) / 10.0;
+                assert!(ended.eval(t).dist(c.eval(t)) < 1e-14, "at {t} before {until}");
+            }
+            // C2 at the break, and the node at the end.
+            let (before, at) = (c.derivatives_at(until, 2), ended.derivatives_at(until, 2));
+            let last = ended.derivatives_at(until + 0.5, 2);
+            for order in 0..=2 {
+                assert!(before[order].dist(at[order]) < 1e-11, "order {order} at {until}");
+                assert!(last[order].dist(node[order]) < 1e-11, "order {order} at the end");
+            }
+            // It ends for the reasons the curve ended.
+            let domain = ended.domain(f64::NEG_INFINITY, f64::INFINITY);
+            assert_eq!(
+                (domain.start, domain.end),
+                (Some(DomainLimit::Singular), Some(DomainLimit::EndOfData))
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "pieces follow an open C2 quintic from a break")]
+    fn ending_a_curve_from_a_place_that_is_no_break_is_a_bug() {
+        let _ = two_pieces()
+            .bounded([DomainLimit::EndOfData; 2])
+            .ended_at(0.5, 1.0, [Vec3::X, Vec3::X, Vec3::ZERO]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a curve that ends elsewhere has no extension of its former end")]
+    fn ending_a_curve_that_runs_on_beyond_its_end_is_a_bug() {
+        let _ = two_pieces().ended_at(1.0, 1.0, [Vec3::X, Vec3::X, Vec3::ZERO]);
     }
 
     #[test]
