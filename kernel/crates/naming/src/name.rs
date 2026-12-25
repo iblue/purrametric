@@ -498,7 +498,9 @@ impl Name {
     /// is replaced are shared, not rebuilt. A sub-name that occurs several times is replaced at every occurrence.
     ///
     /// The structure stays: an edge stays the edge between the replaced faces, a link stays on its replaced base, so
-    /// that, e.g., the edge between two faces of a feature is mapped by mapping the faces.
+    /// that, e.g., the edge between two faces of a feature is mapped by mapping the faces. The name of an object of
+    /// another component ([`Name::of_component`]) is replaced as a whole or stays: what it is made of are names of
+    /// another part.
     ///
     /// # Preconditions
     /// A replacement of a face, edge or vertex name is again such a name, and replacing keeps the faces of an edge (or
@@ -528,6 +530,9 @@ impl Name {
     pub fn substituted(&self, replace: &mut impl FnMut(&Name) -> Option<Name>) -> Name {
         if let Some(replaced) = replace(self) {
             return replaced;
+        }
+        if self.is_component_object() {
+            return self.clone();
         }
         let rebuilt = match &self.0.body {
             NameBody::Numbered { owner: None, .. } => None,
@@ -611,7 +616,8 @@ impl Name {
         })
     }
 
-    /// True if a key somewhere in the name, also in embedded names, is ambiguous.
+    /// True if a key somewhere in the name, also in embedded names, is ambiguous; one in the name of an object of
+    /// another component ([`Name::of_component`]) does not count.
     ///
     /// # Cost
     /// O(nodes of the name).
@@ -728,7 +734,8 @@ impl Name {
     }
 
     /// Every name of a feature (numbered without owner) that occurs in the name, sorted by name order, e.g. to check a
-    /// reordering of features.
+    /// reordering of features. The features in the name of an object of another component ([`Name::of_component`]) are
+    /// those of another part and do not count.
     ///
     /// # Cost
     /// O(nodes of the name), one allocation per traversal.
@@ -838,12 +845,13 @@ impl Name {
         }
     }
 
-    /// Visits every name in this name once, this one included, through bodies, links and evidence (not split groups).
+    /// Visits every name in this name once, this one included, through bodies, links and evidence (not split groups); an
+    /// object of another component is not looked into and not visited.
     fn walk(&self, mut visit: impl FnMut(&Name)) {
         let mut seen = BTreeSet::new();
         let mut stack = vec![self.clone()];
         while let Some(name) = stack.pop() {
-            if !seen.insert(name.address()) {
+            if name.is_component_object() || !seen.insert(name.address()) {
                 continue;
             }
             visit(&name);
