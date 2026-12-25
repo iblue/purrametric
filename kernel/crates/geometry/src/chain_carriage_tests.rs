@@ -3,14 +3,16 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
-use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3, atan2};
+use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3, atan2, part_bounds};
 
 use crate::chain_carriage::{CarriageError, ChainCarriage};
 use crate::curve::Curve;
 use crate::curve_chain::{ChainPiece, CurveChain};
 use crate::eval::CurveEval;
 use crate::frame::Frame;
+use crate::knots::KnotVector;
 use crate::line::Line;
+use crate::nurbs::NurbsCurve;
 use crate::surface_curve::SurfaceCurve;
 use crate::sweep_surface::{CarriedCurve, PlaneCrossing};
 use crate::test_support::{rounded_skew_quadrilateral, two_half_circles_and_a_line};
@@ -401,4 +403,95 @@ fn the_twist_that_closes_a_chain_is_part_of_the_motion_whose_side_of_a_plane_is_
         closed.plane_crossing(&from_the_start(-Vec3::Y, 0.9), Vec3::Z, None, tol),
         PlaneCrossing::Forward
     );
+}
+
+/// Checks the carriage along `curve` over [0, 1]: it takes the tangent along, and run from the other end it undoes
+/// itself, both to within `off`; false where neither way has one.
+fn is_carried_there_and_back(curve: &Curve, off: f64, case: &str) -> bool {
+    let run = |reversed: bool| {
+        let chain = CurveChain::new(vec![ChainPiece::new(curve.clone(), 0.0, 1.0, reversed)], false);
+        ChainCarriage::new(&chain)
+    };
+    let (there, back) = match (run(false), run(true)) {
+        (Ok(there), Ok(back)) => (there, back),
+        (there, back) => {
+            let refused = [there, back].map(|carriage| carriage.err());
+            assert_eq!(refused, [Some(CarriageError::Turnaround { piece: 0 }); 2], "{case}");
+            return false;
+        }
+    };
+    let tangent = |t: f64| curve.derivative(t).normalized().expect("a tangent");
+    let whole = there.end().then(&back.end());
+    for v in [Vec3::X, Vec3::Y, Vec3::Z] {
+        let left = whole.apply_vector(v).dist(v);
+        assert!(left < off, "{case}: {left} there and back");
+    }
+    for t in part_bounds(0.0, 1.0, 200) {
+        let turned = there.at(0, t).apply_vector(tangent(0.0)).dist(tangent(t));
+        assert!(turned < off, "{case} at {t}: {turned} off the tangent");
+    }
+    true
+}
+
+#[test]
+fn a_spline_in_space_that_turns_round_on_a_short_way_carries_its_frame() {
+    let spline = |points: [[f64; 3]; 4]| NurbsCurve::bezier(points.map(Vec3::from).to_vec());
+    // The frame of the part behind the turn is kept up to where it begins, at 800 radians per parameter.
+    let turned = spline([
+        [-6.32050184342264, -30.258503254258216, 17.512408495234283],
+        [-9.986894679372664, 40.48212939956997, 42.620872038517575],
+        [-61.26382703667509, -120.62588049198551, 234.65779233848303],
+        [77.48871470850293, 124.19876505923928, -256.48328849359757],
+    ]);
+    let turned = Curve::Nurbs(Arc::new(turned.expect("regular")));
+    assert!(is_carried_there_and_back(&turned, 1e-9, "the turn"));
+}
+
+#[test]
+fn a_spline_whose_last_span_is_a_ten_thousandth_of_a_millimetre_long_carries_its_frame() {
+    // The spline turns back into its last span, where its tangent is the difference of coordinates that agree in all
+    // but their last ten digits.
+    let inner = [0.32255267580577685, 0.6257345803414374, 0.9992708230433749];
+    let knots = [&[0.0; 4][..], &inner, &[1.0; 4]].concat();
+    let points = [
+        [0.0, 0.0, 0.0],
+        [14.11238154687743, -2.632261203057805, -10.393054315723846],
+        [41.489631240415896, -7.738704220867907, -30.555012248542553],
+        [36.34398951331076, 43.05663078618548, 36.893625752897336],
+        [15.360233157906496, 4.82045756122343, -33.26512945054312],
+        [15.38551807982796, 4.849874625605308, -33.217572187235874],
+        [15.38556734214675, 4.84993193852911, -33.21747953197385],
+    ];
+    let knots = KnotVector::new(3, knots, false).expect("ascending knots");
+    let spline = NurbsCurve::new(Arc::new(knots), points.map(Vec3::from).to_vec(), Vec::new());
+    let spline = Curve::Nurbs(Arc::new(spline.expect("regular")));
+    // The angle the rounding of the coordinates stands for over the last span.
+    assert!(is_carried_there_and_back(&spline, 1e-8, "the short span"));
+}
+
+#[test]
+fn a_spline_on_its_way_to_a_cusp_carries_its_frame_until_it_is_refused() {
+    // The curve in the plane has a cusp in its middle; the nearer its height brings it to that, the shorter the turn.
+    let heights = std::iter::successors(Some(100.0), |height| Some(height * 0.6));
+    let mut last = 0.0;
+    for height in heights.take(60) {
+        let cusp = NurbsCurve::bezier(vec![
+            Vec3::ZERO,
+            Vec3::new(100.0, 100.0, height),
+            Vec3::new(0.0, 100.0, -height),
+            Vec3::new(100.0, 0.0, 0.0),
+        ]);
+        // How well a tangent is known where the spine is as slow as in the middle.
+        let known = 1e-12 * (1.0 + 100.0 / height);
+        if let Ok(curve) = cusp
+            && is_carried_there_and_back(
+                &Curve::Nurbs(Arc::new(curve)),
+                1e-9 + known,
+                &format!("height {height}"),
+            )
+        {
+            last = height;
+        }
+    }
+    assert!(last < 0.01, "carried down to the height {last}");
 }

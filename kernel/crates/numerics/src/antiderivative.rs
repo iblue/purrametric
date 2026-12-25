@@ -16,7 +16,7 @@ const SAMPLES: usize = 16;
 /// The integral F(t) = ∫ f from `lo` to t over [lo, hi], a polynomial per piece (see the module).
 ///
 /// Invariant: the pieces cover [lo, hi] without gap or overlap in ascending order, at least one. Established by
-/// [`Antiderivative::of`].
+/// [`Antiderivative::of_known`].
 ///
 /// # Cost
 /// 160 bytes per piece; a place costs a binary search of the pieces and 17 multiplications.
@@ -80,6 +80,45 @@ impl Antiderivative {
     /// assert!((f.value(1.5) - (exp(1.5) - 1.0)).abs() < 1e-12);
     /// ```
     pub fn of(f: impl Fn(f64) -> f64, lo: f64, hi: f64, target: f64) -> Result<Antiderivative, SolveError> {
+        Antiderivative::of_known(|t| (f(t), 0.0), lo, hi, target)
+    }
+
+    /// [`Antiderivative::of`] for a function that is known only to a rounding, which may be coarser than the target
+    /// asks: a piece is also taken where what its polynomial leaves out is no more than the mean rounding of its
+    /// samples times its width. Halving it would find nothing but the rounding again.
+    ///
+    /// # Parameters
+    /// - `f`: per place the function and how far its value may lie from the exact one by rounding, not negative.
+    /// - `lo`: the lower end of the interval.
+    /// - `hi`: the upper end of the interval.
+    /// - `target`: the error allowed of the integral at any place, in its units, beside that of the rounding.
+    ///
+    /// # Returns
+    /// The integral; the same as [`Antiderivative::of`] where no rounding is coarser than the target.
+    ///
+    /// # Preconditions
+    /// Those of [`Antiderivative::of`].
+    ///
+    /// # Errors
+    /// Those of [`Antiderivative::of`].
+    ///
+    /// # Cost
+    /// That of [`Antiderivative::of`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Antiderivative;
+    ///
+    /// // 1 / t² beside 0, computed from a t that is known to 1e-16: 1e6 at the start, and known to 2e-4 there.
+    /// let f = Antiderivative::of_known(|t| (1.0 / (t * t), 2e-16 / (t * t * t)), 1e-3, 1.0, 1e-12).expect("smooth");
+    /// assert!((f.value(1.0) - 999.0).abs() < 1e-9);
+    /// ```
+    pub fn of_known(
+        f: impl Fn(f64) -> (f64, f64),
+        lo: f64,
+        hi: f64,
+        target: f64,
+    ) -> Result<Antiderivative, SolveError> {
         assert!(
             lo < hi && lo.is_finite() && hi.is_finite() && target > 0.0,
             "the integral over a finite interval lo < hi to a positive target"
@@ -93,7 +132,9 @@ impl Antiderivative {
         let mut made = 1;
         while let Some((a, b)) = pending.pop() {
             let (middle, half) = (a + (b - a) / 2.0, (b - a) / 2.0);
-            let samples: [f64; SAMPLES] = std::array::from_fn(|k| f(middle + half * basis[1][k]));
+            let known: [(f64, f64); SAMPLES] = std::array::from_fn(|k| f(middle + half * basis[1][k]));
+            let samples = known.map(|(value, _)| value);
+            let rounding = known.iter().map(|(_, rounding)| rounding).sum::<f64>() / SAMPLES as f64;
             let mut c = [0.0; SAMPLES + 2];
             for (j, row) in basis.iter().enumerate() {
                 let sum: f64 = row.iter().zip(&samples).map(|(t, v)| t * v).sum();
@@ -102,7 +143,7 @@ impl Antiderivative {
             let left_out = (c[SAMPLES - 2].abs() + c[SAMPLES - 1].abs()) * (b - a);
             let allowed = target * ((b - a) / (hi - lo));
             // A function that is not finite makes a NaN or an infinity here, which accepts no piece.
-            let accepted = left_out <= allowed;
+            let accepted = left_out <= allowed || left_out <= rounding * (b - a);
             let divisible = a < middle && middle < b;
             if !accepted {
                 if made >= QUADRATURE_MAX_INTERVALS || !divisible {
@@ -190,6 +231,29 @@ mod tests {
         for w in f.pieces.windows(2) {
             assert!((w[0].before + w[0].value(w[0].hi) - f.value(w[1].lo)).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn a_function_known_to_a_rounding_is_integrated_as_far_as_it_is_known() {
+        // A sine with an error that changes its sign from one number to the next.
+        let rounding = 1e-9;
+        let noisy = |t: f64| {
+            let sign = if t.to_bits().is_multiple_of(2) { 1.0 } else { -1.0 };
+            sin(t) + sign * rounding
+        };
+        assert_eq!(
+            Antiderivative::of(noisy, 0.0, 3.0, 1e-12),
+            Err(SolveError::NotConverged)
+        );
+        // The last two coefficients of the rounding are at most four times its mean.
+        let f = Antiderivative::of_known(|t| (noisy(t), 4.0 * rounding), 0.0, 3.0, 1e-12).expect("known well enough");
+        assert!((f.value(3.0) - (1.0 - cos(3.0))).abs() < 3.0 * rounding);
+        // Without a rounding it is the integral of the function to its target, to the last bit.
+        let smooth = |t: f64| exp(8.0 * t);
+        assert_eq!(
+            Antiderivative::of_known(|t| (smooth(t), 1e-16), 0.0, 2.0, 1e-6),
+            Antiderivative::of(smooth, 0.0, 2.0, 1e-6)
+        );
     }
 
     #[test]
