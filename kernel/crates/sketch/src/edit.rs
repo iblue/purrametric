@@ -1003,6 +1003,7 @@ impl Sketch {
                 }
                 self.check_constraint(&constraint)?;
                 self.refuse_own_center(&constraint, |p| p)?;
+                self.refuse_own_leg(&constraint)?;
                 let raised = self.start_continuity(&constraint);
                 let mut made = vec![self.insert_constraint(constraint).1];
                 made.extend(raised);
@@ -1635,6 +1636,28 @@ impl Sketch {
             let e = self.entity(curve);
             if e.geometry.center().is_some_and(|&c| renamed(c) == renamed(point)) {
                 return Err(SketchError::Degenerate(e.name.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses a tangency or a continuity of a spline by control points with a leg of its own, as one of a spline
+    /// through points is refused ([`Sketch::relate_spline_ends`]): the leg is its tangent already, and is shaped by the
+    /// points the continuity would move.
+    ///
+    /// Asked where a user relates two curves, not where a sketch is read: one that has such a relation opens.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] with the leg.
+    fn refuse_own_leg(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
+        let Some([curve_a, curve_b]) = constraint.smooth_joint() else {
+            return Ok(());
+        };
+        for (spline, leg) in [(curve_a, curve_b), (curve_b, curve_a)] {
+            if matches!(self.entity(spline).geometry, EntityGeometry::ControlPointSpline(_))
+                && self.legs_of(spline).contains(&leg)
+            {
+                return Err(SketchError::WrongEntityKind(self.entity(leg).name.clone()));
             }
         }
         Ok(())
