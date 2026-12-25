@@ -102,7 +102,8 @@ use super::definition::Chain;
 use super::sheet::{AcrossTheData, CornerOn, RimUses, Sheet, SheetCurve, SheetCurveKind, inside};
 use super::sheet_body::{Collapses, SheetBody};
 use super::trace::{
-    EndAttachment, PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, growing_band, in_strip, mitre_ends,
+    EndAttachment, PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, ball_crosses, growing_band, in_strip,
+    mitre_ends,
 };
 use super::{BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support_by, second_rim};
 use crate::OperationsWorld;
@@ -5948,6 +5949,8 @@ impl SewCut {
     /// Whether a cut on an established wall path keeps its side right up to a tangent joint.
     /// At the joint the wedge normal and wall normal are parallel. The rate at which they
     /// separate across the cut must resolve the same side as the interior of this interval.
+    /// The ball of the band touches the wall at the joint as well. Where it crosses the wall there, as a ball does that
+    /// touches a smaller round from inside, it cannot roll on, and the joint is none.
     ///
     /// # Preconditions
     /// The cut joins this wall to its band, and `j` is 0 for the start or 1 for the end.
@@ -5979,7 +5982,9 @@ impl SewCut {
             return false;
         };
         let tol = self.deviation + LINEAR_RESOLUTION;
-        if !side.is_parallel_within(normal, piece.radius, tol) {
+        if !side.is_parallel_within(normal, piece.radius, tol)
+            || ball_crosses(wall, self.on_other.eval(t), piece.convex, piece.radius)
+        {
             return false;
         }
         // Differentiate side · (normal × tangent). The term containing the turn of the cut

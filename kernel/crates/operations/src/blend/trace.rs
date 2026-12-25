@@ -545,7 +545,7 @@ pub(super) fn edge_blend(
             || !section.constant_size().is_some_and(|r| {
                 [left, right]
                     .into_iter()
-                    .any(|lane| ball_crosses_tip(lane, convex, at, r))
+                    .any(|lane| ball_crosses(lane.face(), lane.pcurve().eval(at), convex, r))
             })
         {
             return Err(stop);
@@ -555,14 +555,14 @@ pub(super) fn edge_blend(
     }
 }
 
-/// Whether the ball at the tangent end `at` lies beyond a centre of curvature of the support of `lane`. In that
-/// principal direction the Surface enters the ball. A singular chart or an unresolved curvature gives no proof.
+/// Whether the ball of the radius `radius` that touches `face` at `uv`, on the side of a blend of the convexity
+/// `convex`, crosses it there: it lies beyond a centre of curvature, and in that principal direction the Surface
+/// enters the ball, as a round smaller than the ball does from inside. A singular chart or an unresolved curvature
+/// gives no proof.
 ///
 /// # Cost
-/// One PCurve evaluation and the second derivatives of the Surface.
-fn ball_crosses_tip(lane: LaneRef<'_>, convex: bool, at: f64, radius: f64) -> bool {
-    let uv = lane.pcurve().eval(at);
-    let face = lane.face();
+/// The second derivatives of the Surface.
+pub(super) fn ball_crosses(face: FaceRef<'_>, uv: Vec2, convex: bool, radius: f64) -> bool {
     let surface = face.surface();
     let derivatives = surface.derivatives(uv.x, uv.y, 2);
     let (Some(normal), Some(forms)) = (derivatives.normal(), derivatives.fundamental_forms()) else {

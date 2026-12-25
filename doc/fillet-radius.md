@@ -147,6 +147,9 @@ The two normal velocities come from the second derivatives of the Surfaces. Reve
 | Transverse end | Use the side given by the end itself. |
 | Parallel normals, resolved departure, same side at the middle of the cut | Accept the side on this bounded branch. |
 | Unresolved velocity, higher order contact or conflicting sides | Refuse the wall path. |
+| The ball of the band crosses the wall at the joint: it lies beyond a centre of curvature of the wall | Refuse the wall path. The ball cannot roll on there. |
+
+The ball touches the wall at such a joint as well as the band does. In the end of a plate 10 thick whose rim carries a round of 2.5, both Edges are rounded with 5. The two bands meet on the round of the rim, in the middle of the end. There the ball lies in the material and is larger than the round it touches from inside. The bands do not close on that wall, and the older round is built again around the new one.
 
 This test concerns an already selected path. It cannot choose between competing branches or provide incidence to construct a new seam between walls. Its cost is constant per end.
 
