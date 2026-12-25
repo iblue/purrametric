@@ -1457,6 +1457,22 @@ impl CurveEval for SurfaceCurve {
         }
     }
 
+    /// The spans, cut where a NURBS curve in the parameter plane turns round ([`Nurbs::cut_where_it_turns`]), its
+    /// directions taken into space by the derivatives of the surface at the middle of each part: C′ = S_u · u′ +
+    /// S_v · v′ is short only where (u′, v′) is, on a regular surface.
+    fn speed_spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+        let spans = self.spans(t0, t1);
+        let PCurve::Nurbs2(c) = &self.pcurve else {
+            return spans;
+        };
+        c.cut_where_it_turns(spans, |a, b| {
+            let at = c.eval(a + (b - a) / 2.0);
+            let d = self.surface.derivatives(at.x, at.y, 1);
+            let (su, sv) = (d.at(1, 0), d.at(0, 1));
+            move |p: Vec2| su * p.x + sv * p.y
+        })
+    }
+
     /// That of its curve in the parameter plane, which keeps it under a similarity.
     fn parameter_is_length(&self) -> bool {
         false
@@ -1515,7 +1531,9 @@ mod tests {
         check_curve_bounds, check_curve_bounds_to_fourth, check_curve_derivative_bound, check_curve_derivative_box,
         check_curve_derivatives, check_curve_transform, motion,
     };
-    use crate::{Circle2, Cone, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve2, Plane, Sphere, Torus};
+    use crate::{
+        Circle2, Cone, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve, NurbsCurve2, Plane, Sphere, Torus,
+    };
 
     #[test]
     fn analytic_separation_requires_the_same_frequency_in_the_actual_parameter() {
@@ -1827,6 +1845,28 @@ mod tests {
             assert!(
                 (closed - quadrature).abs() < 1e-9 * closed,
                 "{closed} against {quadrature}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_spline_on_a_cylinder_that_turns_round_on_a_short_way_has_the_length_of_the_unrolled_one() {
+        // Out along a cylinder of the radius 20 and back, 10⁻⁴ wide, the turn beside the middle of the span; unrolled
+        // into a plane a curve keeps its length.
+        let radius = 20.0;
+        let cylinder = Surface::Cylinder(Cylinder::new(helix_frame(), radius));
+        for back in [0.1, 1.0, 2.2, 30.0] {
+            let unrolled = [(0.0, 0.0), (60.0, 80.0), (0.6 * back - 1e-4, 0.8 * back)];
+            let points = unrolled.map(|(x, y)| Vec2::new(x / radius, y)).to_vec();
+            let on = NurbsCurve2::bezier(points).expect("a regular curve");
+            let c = SurfaceCurve::new(cylinder.clone(), PCurve::Nurbs2(Arc::new(on)));
+            let flat =
+                NurbsCurve::bezier(unrolled.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec()).expect("a regular curve");
+            let length = c.length(0.0, 1.0).expect("converges");
+            let expected = flat.length(0.0, 1.0).expect("converges");
+            assert!(
+                (length - expected).abs() < 1e-8,
+                "{back} back: {length}, not {expected}"
             );
         }
     }

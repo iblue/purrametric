@@ -1741,7 +1741,8 @@ pub trait CurveEval {
     /// The arc length over [t0, t1] by the quadrature of |C′| per span, each with the target parameter resolution
     /// times the length of its chord: [`CurveEval::length`] of the curves without a closed form, and the general case
     /// against which a closed form is tested. The target is at least [`MODEL_SPACING`]: on a span a micrometre long far
-    /// from the origin the relative target would fall below the rounding of the points themselves.
+    /// from the origin the relative target would fall below the rounding of the points themselves. The spans are cut
+    /// where the curve turns round ([`CurveEval::speed_spans`]).
     ///
     /// # Preconditions
     /// The range is finite.
@@ -1752,8 +1753,23 @@ pub trait CurveEval {
     /// # Cost
     /// One allocation for the spans, the evaluations of the derivative that the quadrature needs per span.
     fn quadrature_length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
-        let spans = self.spans(t0, t1);
+        let spans = self.speed_spans(t0, t1);
         length_over_spans(&spans, |t| self.eval(t), |t| self.derivative(t).length())
+    }
+
+    /// The boundaries of the parts of [t0, t1] over which the speed |C′| is integrated, ascending, with t0 and t1: the
+    /// spans, and further ones where a type can turn round within a span on a way so short that all samples of a
+    /// quadrature may lie beside it (a NURBS curve and one on a surface along such a curve). There the speed falls to
+    /// nearly 0 and rises again, a kink; samples on one side of it are those of a straight line that goes on below 0,
+    /// and their estimate of the error is 0.
+    ///
+    /// # Preconditions
+    /// The range is finite.
+    ///
+    /// # Cost
+    /// That of [`CurveEval::spans`]; for the types that can turn round the hull of each part besides.
+    fn speed_spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+        self.spans(t0, t1)
     }
 
     /// The arc length over [t0, t1] and the first moment of the arc about the origin, ∫ C·|C′| dt: the centroid of the
@@ -1785,7 +1801,7 @@ pub trait CurveEval {
     /// assert!((moment * (1.0 / length) - Vec3::new(3.0, 0.0, 0.0)).length() < 1e-12);
     /// ```
     fn length_moment(&self, t0: f64, t1: f64) -> Result<(f64, Vec3), SolveError> {
-        let spans = self.spans(t0, t1);
+        let spans = self.speed_spans(t0, t1);
         let (mut length, mut moment) = (0.0, Vec3::ZERO);
         for w in spans.windows(2) {
             let from = self.eval(w[0]);

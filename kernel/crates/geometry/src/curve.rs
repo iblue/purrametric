@@ -402,6 +402,10 @@ impl CurveEval for Curve {
         each!(self, c => c.length(t0, t1))
     }
 
+    fn speed_spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+        each!(self, c => c.speed_spans(t0, t1))
+    }
+
     fn parameter_is_length(&self) -> bool {
         each!(self, c => c.parameter_is_length())
     }
