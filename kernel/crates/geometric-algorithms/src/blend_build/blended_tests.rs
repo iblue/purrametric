@@ -373,14 +373,14 @@ fn a_ball_wider_than_the_boss_crosses_the_axis_at_the_apex_of_its_band() {
     assert_eq!(with(4.0).apex(), None);
     let ball = with(radius);
     assert!(ball.touch(SupportSide::Right).and_then(Touch::point).is_some() && ball.apex().is_none());
-    // Beyond the axis by less than the minimum size, the contact circle on the top runs backwards below it: no
-    // section, while just beyond it the lemon folds.
-    let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
-    assert_eq!(
-        blend(radius + 0.5 * minimum),
-        Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0)))
-    );
-    assert!(with(radius + 2.0 * minimum).apex().is_some());
+    // From the axis on, within which the ball stands on it, the lemon folds; the contact on the top lies as far beyond
+    // the axis as the centre.
+    for past in [1.1 * ON_AXIS, 10.0 * ON_AXIS, 1.0] {
+        let lemon = with(radius + past);
+        let apex = lemon.apex().expect("the band crosses the axis once");
+        assert!((apex.beyond - past).abs() < 1e-12, "{past}: {}", apex.beyond);
+        assert!(lemon.band_folds(0.0, 1.0).is_some());
+    }
 }
 
 /// The blend of radius `radius` between a cylinder of radius `mantle` up to z = 10 and a cone at 45° above it
@@ -1789,13 +1789,15 @@ fn edge_case_4_an_offset_of_the_radius_of_a_rod_ends_in_an_apex_and_more_has_no_
     };
     assert!((circle.radius() - 2.0 * ON_AXIS).abs() < 1e-11);
     check_chord(&b, [&mantle, &top], [radius - 2.0 * ON_AXIS; 2], &AROUND, 1e-10);
-    // Beyond the axis: no second nappe, no lemon.
+    // Beyond the axis the band folds from the apex of its cone on, w − radius below the top.
     for w in [radius + 1.1 * ON_AXIS, radius + 0.1, 2.0 * radius] {
-        assert_eq!(
-            fold_convex(&mantle, &top, &rim, [w, w]),
-            Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0))),
+        let b = fold_convex(&mantle, &top, &rim, [w, w]).expect("the top goes on beyond the axis");
+        let apex = b.apex().expect("the chord crosses the axis");
+        assert!(
+            apex.position.dist(Vec3::new(0.0, 0.0, 3.0 + radius - w)) < 1e-12,
             "w = {w}"
         );
+        assert!(b.band_folds(0.0, 1.0).is_some(), "w = {w}");
     }
 }
 

@@ -51,8 +51,9 @@
 //! like a cap.
 //!
 //! A band that folds beyond the axis of its folded blend between two joints (an arc of the chain more tightly curved
-//! than the radius) is trimmed at its apex, where its cross curves meet as at a pole; the blends beside it meet each
-//! other below the apex, from the crossing of their contact curves on the support of the fold ([`trimmed_folds`]).
+//! than the blend is wide on one support) is trimmed at its apex, where its cross curves meet as at a pole; the blends
+//! beside it meet each other beyond the apex, up to the crossing of their contact curves on the support of the fold
+//! ([`trimmed_folds`]).
 
 mod rim;
 
@@ -347,8 +348,9 @@ impl EdgeBlended {
 /// one. The side of the centre of each support follows from the convexity and the facing of its face.
 ///
 /// A band that folds is no blend of the edge, unless it folds beyond the axis of its folded blend, which it crosses
-/// once ([`Blended::apex`]): the round of an arc more tightly curved than the radius, whose band up to the axis is
-/// kept with the apex; whether it may be trimmed there decides [`trimmed_folds`], which knows the ends of the piece.
+/// once ([`Blended::apex`]): the blend of an arc more tightly curved than its contact on one support is far, whose band
+/// up to the axis is kept with the apex; whether it may be trimmed there decides [`trimmed_folds`], which knows the
+/// ends of the piece.
 ///
 /// # Errors
 /// [`Unblended::NoSection`] with [`BlendError::NoSection`] where there is no cross section on the faces of the edge, or
@@ -3341,19 +3343,21 @@ pub(super) enum PieceEnd {
 }
 
 /// B1 at a fold: the blends whose bands fold beyond the axis they cross ([`EdgeBlended::apex`]), checked to be trimmed
-/// there. Such a band belongs to an arc of the chain that is more tightly curved than the radius on the side of one
-/// support: the bottom edge of a block around a vertical edge rounded with less than the radius, where the ball rolls
-/// on the bottom and the round of the vertical edge, which it cannot follow. Its centre lies beyond the axis of the
-/// arc, its contact curve on the bottom runs backwards, and the sheet of the chain crosses itself there in a
-/// swallowtail: the blends beside the arc and the part of the band of the arc beyond the axis lie in a loop that
-/// closes where the blends beside it cut each other. The part of the band of the arc from its contact curve on the
-/// round up to the axis stays, a piece of the lemon torus up to its pole, the apex, where its cross curves meet; the
-/// rest of the loop goes: the blends beside it meet each other in a sharp edge from the apex down to the crossing of
-/// their contact curves on the bottom (B6), beyond which those contact curves are free ([`Builder::segments`]), as is
-/// the part of their cross section at the joint below the apex ([`Builder::loops`]). Phase C cuts the two blends
-/// against each other and drops the parts at those free rims; the round of the vertical edge ends at the contact curve
-/// of the arc, as for a radius below its own. As the radius grows through that of the arc, the pole of the sphere at
-/// equal radii opens into the apex and the crossing, and the body changes continuously.
+/// there. Such a band belongs to an arc of the chain that is more tightly curved than the blend is wide on one support:
+/// the bottom edge of a block around a vertical edge rounded with less than the radius, where the ball rolls on the
+/// bottom and the round of the vertical edge, which it cannot follow, or where a chamfer reaches farther on the bottom
+/// than the axis of that round. The contact curve of the arc on the bottom lies beyond the axis and runs backwards, and
+/// the sheet of the chain crosses itself there in a swallowtail: the blends beside the arc and the part of the band of
+/// the arc beyond the axis lie in a loop that closes where the blends beside it cut each other. The blend is the
+/// boundary of what the cross sections at all places of the chain take away together, and that loop lies inside it. The
+/// part of the band of the arc from its contact curve on the round up to the axis stays, a piece of the lemon torus or
+/// of the cone up to its pole, the apex, where its cross curves meet; the rest of the loop goes: the blends beside it
+/// meet each other in a sharp edge from the apex to the crossing of their contact curves on the bottom (B6), beyond
+/// which those contact curves are free ([`Builder::segments`]), as is the part of their cross section at the joint
+/// beyond the apex ([`Builder::loops`]). Phase C cuts the two blends against each other and drops the parts at those
+/// free rims; the round of the vertical edge ends at the contact curve of the arc, as for a smaller blend. As the size
+/// grows through the radius of the arc, the pole of the blend at equal radii opens into the apex and the crossing, and
+/// the body changes continuously.
 ///
 /// A piece that folds without a joint at an end (its chain ends at a vertex of the edge, or the edge is a ring) has no
 /// blend beside it to take over beyond the apex. Its fold may still belong to the continuation of a support only: a
@@ -3364,8 +3368,9 @@ pub(super) enum PieceEnd {
 ///
 /// # Errors
 /// [`BlendUnsupported::Fold`] where the blends beside it are one blend, fold themselves, or touch another support on
-/// the side of the fold. That the contact curves of the blends beside it cross on the common support is checked where
-/// their segments are built.
+/// the side of the fold, and where the contact point beyond the axis lies there by no more than the minimum size: its
+/// curve runs backwards on a circle below it, so that the corners of the trim fall into one. That the contact curves of
+/// the blends beside it cross on the common support is checked where their segments are built.
 ///
 /// # Cost
 /// O(pieces).
@@ -3387,6 +3392,10 @@ fn trimmed_folds(
         let unsupported = BlendError::Unsupported(BlendUnsupported::Fold(edge));
         if p == i || q == i || p == q || blends[p].apex.is_some() || blends[q].apex.is_some() {
             return Err(unsupported);
+        }
+        match classify(apex.beyond, MIN_FEATURE_FACTOR * LINEAR_RESOLUTION) {
+            Comparison::Greater => {}
+            Comparison::Less | Comparison::Within => return Err(unsupported),
         }
         let side = apex.side.index();
         for (k, (j, kj)) in [(p, kp), (q, kq)].into_iter().enumerate() {

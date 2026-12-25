@@ -1,0 +1,54 @@
+# Blends around an arc that bends more tightly than they are wide
+
+**Status:** built for circular arcs between two blends, for rounds and for chamfers of all measures, and for a ring that folds inside. An arc of any other Curve between two blends is refused ([Open](#open)).
+
+## Goal
+
+A chain runs over an arc whose radius is smaller than the blend is wide on the inner side: the rim of a plate with corners of radius 3, rounded or chamfered by 4. Along the arc the contact point on the top then lies beyond the axis of the arc and runs backwards, and the band there folds over itself. The blend exists all the same: the bands of the straight Edges beside the arc meet each other, as they do at a sharp corner.
+
+## Principle
+
+**A blend takes away what the cross sections at all places of its chain take away together.** At one place of an Edge that is what lies between the Edge and the ball for a round, and the triangle of the point of the Edge and both contact points for a chamfer. The Faces of the blend are the boundary of the union of these over the chain. Along a concave Edge the same holds for what the blend fills.
+
+Where the cross sections of two places overlap, the outer one is the boundary, and where both boundaries come to the same point the bands meet in a sharp Edge. Nothing else decides where a band ends at a fold: no Boolean, no search for the shape that closes.
+
+What follows from it:
+
+- The parts of the band that run backwards lie inside the union, and so do the parts of the bands beside the arc between their contact Curves' crossing and the joint. They go.
+- Nothing jumps at the size at which the fold begins. There the contact Curve of the arc on the inner side is a point, and as the size grows, that point opens into the end of the band of the arc below the Face and the crossing of the contact Curves beside it on the Face, with the sharp Edge between them.
+- What the blend takes away never falls as its size grows, since every cross section of the smaller blend lies in that of the larger.
+- A contact point beyond the axis is a point of the continued Face like any other. That it lies there is no reason to refuse the blend.
+
+The other way to read the size was to end the chain at the joint before the arc, with a wall or a flat end Face. It is not taken where the chain goes on beyond the arc: at the size of the arc the shape would jump, from a chain that runs around the corner to one that stops before it.
+
+## Cases
+
+| Arc | What happens |
+|---|---|
+| A circle between two blends of the chain, both Faces beside it turned about its axis | The band is a cone for a chamfer, a lemon torus or a sphere for a round. It ends in its apex on the axis, and the blends beside it meet in a sharp Edge from there to the crossing of their contact Curves. |
+| The same, and the contact point lies beyond the axis by no more than ten times the linear resolution | Refused, `Blend.Unsupported.Fold`: the apex and the crossing are closer to each other than the shortest Edge. |
+| The same, and the contact Curves of the blends beside the arc do not cross, as at the half circle of a slot narrower than twice the size | Refused, `Blend.Unsupported.Fold`. |
+| The same, and a blend beside the arc folds itself, or touches another Face on the side of the fold | Refused, `Blend.Unsupported.Fold`. |
+| The chain ends at the arc, or it is a rim that closes on itself as a circle | Refused, `Blend.TooBig`: no other place of the chain takes away what the band would need beyond the axis. The rim of a rod of radius 5 has no chamfer of 6 on its top. |
+| A closed Curve on which only a part bends more tightly than the blend is wide, as the rim of a slanted hole | The band meets itself in a sharp Edge between two points inside it ([A ridge inside a closed band](fillet-centres.md#a-ridge-inside-a-closed-band)). |
+
+## The cone of a chamfer
+
+In the half plane through the axis of the arc the chord of a chamfer is a straight line. With one contact point on the near side of the axis and the other beyond it, on a plane across the axis or on a sphere, the line crosses the axis in one point, and turned about it gives a cone with its apex there. The near part of the chord is the band. The middle of the chord, from which the places across a chamfer are measured, may lie beyond the axis itself, so the cone is laid through the near contact point.
+
+For a chamfer of a on the top by b down the wall, at a corner of radius ρ < a, the apex lies b · (1 − ρ / a) below the top, and the contact lines on the top cross a from both walls.
+
+A cone, a cylinder or a torus beside the arc ends at the axis itself, so a contact point beyond the apex of a conical Face does not exist, and the chamfer is refused with `Blend.TooBig`.
+
+## How it is checked
+
+The volume that a blend of the whole rim of a plate takes off is known from its slices: at the height z below the top the slice is the outline of the plate moved inwards by d(z), and an outline with corners of radius ρ moved by more than ρ has sharp corners. For a plate W by H with corners of radius ρ and a chamfer of a by b,
+
+> V = ∫₀ᵇ [ W·H − (4 − π)·ρ² − (W − 2d)·(H − 2d) + (4 − π)·max(ρ − d, 0)² ] dz,  d = a · (1 − z / b).
+
+It goes on without a step at a = ρ, and it does not know of apices or sharp Edges.
+
+## Open
+
+1. **Arcs that are no circles.** Along an ellipse or a spline the band folds as well, but not in one point: it meets itself in a sharp Edge that begins inside the band and runs over the joints. These are refused with `Blend.TooBig` as yet, which is false where the chain goes on at both ends.
+2. **An arc no larger than the resolution beyond the blend.** Where the apex and the crossing are closer than the shortest Edge, one Vertex could stand for both.

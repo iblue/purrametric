@@ -144,8 +144,8 @@ pub trait GeometricAlgorithmsBlended {
     /// is checked at the knots of its fit ([`BlendSurface::band_folds`]); a cylinder never folds; a torus or a sphere
     /// folds along its whole length where the band crosses the axis, R + r · cos w < 0 over its arc (R the radius of
     /// the path of the centre, w the place on the circle of the torus), and touches it in a pole where that is 0 within
-    /// the linear resolution, no fold. A folded chord never folds: its contact points lie on one side of the axis, and
-    /// a line between them stays there.
+    /// half the linear resolution, no fold; so does the cone of a chord with a contact point beyond the axis
+    /// ([`Blended::apex`]).
     ///
     /// A curvature strip must already have passed the inverse check
     /// over its complete represented domain.

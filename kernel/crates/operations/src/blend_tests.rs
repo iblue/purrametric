@@ -6570,12 +6570,79 @@ fn a_rim_chamfered_with_the_radius_of_its_arcs_ends_in_apices_on_the_top() {
     assert_eq!(result.faces.len(), 8);
     let lost = w * w / 2.0 * 36.0 + ring_of_triangle(3.0, w, w, true);
     assert_valid_with_volume(&mut world, body, rounded_block_volume() - lost);
-    // Wider than the arcs, a contact point lies beyond their axis.
+}
+
+/// The volume that a chamfer all around the rim of [`rounded_block`] takes off, `on_top` far on the top and `on_wall`
+/// down the wall, from its slices: at the height z below the top the slice is the rounded rectangle inset by
+/// d = `on_top`·(1 − z/`on_wall`), as in [`inset_volume`], with the area (20 − 2d)·(10 − 2d) − (4 − π)·max(3 − d, 0)².
+/// With s = 1 − z/`on_wall` as the variable the parts are polynomials.
+fn slices_of_a_chamfer(on_top: f64, on_wall: f64) -> f64 {
+    let corner = 3.0;
+    let outline = 200.0 - (4.0 - PI) * corner * corner;
+    // ∫ (20 − 2as)·(10 − 2as) ds over [0, 1].
+    let rectangle = 200.0 - 30.0 * on_top + 4.0 * on_top * on_top / 3.0;
+    // ∫ (3 − as)² ds over [0, S] where as reaches 3 (or 1).
+    let end = f64::min(1.0, corner / on_top);
+    let left = corner - on_top * end;
+    let corners = (corner * corner * corner - left * left * left) / (3.0 * on_top);
+    on_wall * (outline - rectangle + (4.0 - PI) * corners)
+}
+
+/// The rim of [`rounded_block`] chamfered all around, `on_top` far on the top and `on_wall` down the wall, both
+/// measured from the edge.
+fn rim_of_a_rounded_block_chamfered(on_top: f64, on_wall: f64) -> Result<(World, BodyId, usize), BlendError> {
     let mut world = World::new();
     let body = rounded_block(&mut world);
     let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
-    let error = chamfer(&mut world, body, vec![edge], 4.0, 4.0).expect_err("no second nappe");
-    assert!(matches!(error, BlendError::NoSection(..)), "{error:?}");
+    // Along +x the top lies on the left.
+    let along_x = world.edge(edge).curve().derivative(world.edge(edge).t0()).x > 0.0;
+    let lengths = if along_x { [on_top, on_wall] } else { [on_wall, on_top] };
+    let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths)));
+    let result = blend_sections(&mut world, body, &[(vec![edge], section)], BlendOptions::default())?;
+    Ok((world, body, result.faces.len()))
+}
+
+#[test]
+fn a_rim_chamfered_wider_than_its_corner_arcs_trims_their_bands_at_the_apex() {
+    // The arcs of radius 3 at the corners with more than 3 on the top: their cones run up to an apex below the top, and
+    // the planes of the straight edges beside them meet each other in a mitre from there to the crossing of their
+    // contact lines on the top. Checked against the inset slices, the general case, below, at and above the radius.
+    let mut before = 0.0;
+    for (on_top, on_wall) in [
+        (2.0, 1.5),
+        (2.99, 1.5),
+        (3.0, 1.5),
+        (3.01, 1.5),
+        (3.5, 1.5),
+        (4.0, 1.5),
+        (4.9, 1.5),
+    ] {
+        let (mut world, body, faces) = rim_of_a_rounded_block_chamfered(on_top, on_wall)
+            .unwrap_or_else(|e| panic!("{on_top} by {on_wall}: {e:?}"));
+        assert_eq!(faces, 8, "{on_top} by {on_wall}: one piece per edge of the rim");
+        if on_top > 3.0 {
+            let apex = Vec3::new(3.0, 3.0, 10.0 - on_wall * (1.0 - 3.0 / on_top));
+            let crossing = Vec3::new(on_top, on_top, 10.0);
+            let mitre = edge_between(&world, body, apex, crossing);
+            assert!(
+                !world.edge(mitre).is_smooth(),
+                "{on_top} by {on_wall}: the mitre is sharp"
+            );
+        }
+        let lost = slices_of_a_chamfer(on_top, on_wall);
+        assert!(lost > before, "{on_top} by {on_wall}: a larger chamfer takes more");
+        before = lost;
+        assert_valid_with_volume(&mut world, body, rounded_block_volume() - lost);
+    }
+    for (on_top, on_wall) in [(4.0, 4.0), (3.5, 6.0), (4.0, 0.5)] {
+        let (mut world, body, _) = rim_of_a_rounded_block_chamfered(on_top, on_wall)
+            .unwrap_or_else(|e| panic!("{on_top} by {on_wall}: {e:?}"));
+        assert_valid_with_volume(
+            &mut world,
+            body,
+            rounded_block_volume() - slices_of_a_chamfer(on_top, on_wall),
+        );
+    }
 }
 
 /// A prism 10 high whose top rim runs from (0, 0) to (10, 0) and goes on from there at the angle `phi`, 10 long: the
