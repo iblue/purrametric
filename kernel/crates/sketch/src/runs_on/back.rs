@@ -131,7 +131,8 @@ impl Sketch {
     }
 
     /// This solution of `sketch` with every curve that flipped against `before` turned back, one after the other until
-    /// none is left that can be, by the rules of the module.
+    /// none is left that can be, by the rules of the module. The shoulder of a conic comes to lie in its triangle,
+    /// however much of that was turned.
     ///
     /// # Parameters
     /// - `sketch`: the sketch as it was stored before the solve.
@@ -163,6 +164,6 @@ impl Sketch {
             };
             (start, has_turned) = (turned, true);
         }
-        has_turned.then_some(start.laid)
+        has_turned.then(|| start.into_sketch())
     }
 }
