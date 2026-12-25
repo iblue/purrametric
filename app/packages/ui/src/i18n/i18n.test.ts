@@ -301,6 +301,9 @@ describe('the codes of a chamfer', () => {
       'Operation.Blend.CannotRunOut',
       'Operation.Blend.AngleMisses',
       'Operation.Blend.Overflow',
+      'Operation.Blend.NoCap',
+      'Operation.Blend.WallBeyondEnd',
+      'Operation.Blend.UntoldEnd',
       'Operation.Blend.TakesAnotherEdge',
       'Operation.Blend.Unsupported.Strip',
       'Operation.Blend.Unsupported.Vertex',
@@ -340,6 +343,15 @@ describe('the codes of a Move Face', () => {
       for (const code of codes) {
         expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
       }
+    }
+  });
+});
+
+describe('the codes of an Offset Surface', () => {
+  it('have a text in both languages that tells the face and the distance where nothing is left', () => {
+    for (const locale of LOCALES) {
+      const text = DICTIONARIES[locale]['error.Operation.Offset.NothingLeft'];
+      expect([locale, text.includes('{o0}'), text.includes('{n0}')]).toEqual([locale, true, true]);
     }
   });
 });

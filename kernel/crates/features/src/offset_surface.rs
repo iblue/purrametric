@@ -4,7 +4,7 @@
 
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_operations::prelude::*;
-use pm_operations::{SkinCell, SkinError, SkinFace};
+use pm_operations::{OffsetFacesError, SkinCell, SkinError, SkinFace};
 use pm_topology::{FaceId, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
@@ -105,8 +105,8 @@ impl OffsetSurfaceFeature {
     /// # Errors
     /// [`ParameterError::DistanceNegative`] for a distance below 0 or not finite; [`FeatureError::Reference`] for a
     /// face that does not resolve; [`FeatureError::Operation`] with the error of the operation and the face, the edge
-    /// or the vertex it names: a surface without an offset at the distance, an edge that keeps no length or is lost, a
-    /// vertex whose edges no longer meet in one point.
+    /// or the vertex it names: a distance that leaves nothing of any face, a surface without an offset at the distance,
+    /// an edge that keeps no length or is lost, a vertex whose edges no longer meet in one point.
     ///
     /// # Cost
     /// The resolutions, and the operation: per face an offset of its surface, per sharp edge an intersection.
@@ -135,10 +135,15 @@ impl OffsetSurfaceFeature {
         })
         .map(|_| ())
         .map_err(|error| {
+            let world = ctx.state().world();
+            let objects = match error {
+                OffsetFacesError::NothingLeft { face, .. } => world.face_name(face).into_iter().collect(),
+                OffsetFacesError::Skin(error) => skin_objects(world, error),
+            };
             FeatureError::Operation(OperationFailure {
                 operation: OperationKind::OffsetFaces,
-                error: OperationError::Skin(error),
-                objects: skin_objects(ctx.state().world(), error),
+                error: OperationError::OffsetFaces(error),
+                objects,
                 position: None,
             })
         })
