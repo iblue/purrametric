@@ -30,6 +30,7 @@ import {
   numberKind,
   plainNumber,
   plainWireValue,
+  rangeRefusal,
   type ValueRange,
   withinRange,
 } from './expression';
@@ -169,6 +170,8 @@ interface NumberEntryOptions {
   readonly plain: (text: string) => number | null;
   /** The value on the wire of the kernel's evaluation of an expression, none if the field does not take it. */
   readonly evaluated: (value: number) => number | null;
+  /** What the field says of an entry that is no number it takes. */
+  readonly refusal: string;
   /** Called with every value the field takes. */
   readonly change: (value: number) => void;
 }
@@ -188,7 +191,7 @@ interface NumberEntry {
   readonly element: HTMLInputElement | null;
   /** Whether the entry is not taken: no number of the field, or an expression with an error. */
   readonly invalid: boolean;
-  /** Why the expression has no value, for the tooltip of the input; none without such an error. */
+  /** Why the entry is not taken, for the tooltip of the input; none for one that is. */
   readonly error: string | null;
   /** Whether the kernel's answer for the expression typed is awaited. */
   readonly pending: boolean;
@@ -215,10 +218,11 @@ interface NumberEntry {
  * value of the expression within every preview and edit. A number that follows an expression shows its value with the
  * mark Σ, and `=` with the expression while it is edited. The place of an error is marked under the text
  * (`ErrorPlaceMark`); the caret and the selection stay the user's, so that an answer arriving while the user types
- * never turns the next keystroke into a replacement.
+ * never turns the next keystroke into a replacement. While a field of the open page shows an entry it does not take, the
+ * page cannot be applied (see `UiState.untakenEntries`).
  */
 function useNumberEntry(options: NumberEntryOptions): NumberEntry {
-  const { app } = useUiContext();
+  const { app, ui } = useUiContext();
   const locale = useUi((state) => state.locale);
   const nameLabel = useNameLabel();
   const { kind, number, value, format, isPlain, plain } = options;
@@ -284,6 +288,19 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
   const untaken = plainText
     ? !(empty && absent !== undefined) && plain(text) === null
     : evaluation.status === 'value' && options.evaluated(evaluation.value) === null;
+  const invalid = untaken || error !== null;
+  const id = useId();
+  const waits = useAppState((state) => state.mode.kind === 'editFeature') && invalid;
+  useEffect(() => {
+    if (!waits) {
+      return;
+    }
+    ui.setState(({ untakenEntries }) => ({ untakenEntries: new Set(untakenEntries).add(id) }));
+    return () =>
+      ui.setState(({ untakenEntries }) => ({
+        untakenEntries: new Set([...untakenEntries].filter((other) => other !== id)),
+      }));
+  }, [ui, waits, id]);
   const driven = focused ? null : expression;
   const shownText = driven === null || value === null ? text : format(value);
   return {
@@ -330,8 +347,9 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
       onScroll: (event) => setScrolled(event.currentTarget.scrollLeft),
     },
     element,
-    invalid: untaken || error !== null,
-    error: error === null ? null : messageText(errorMessage(locale, error, nameLabel, text)),
+    invalid,
+    error:
+      error === null ? (untaken ? options.refusal : null) : messageText(errorMessage(locale, error, nameLabel, text)),
     pending: evaluation.status === 'pending',
     place: error === null || shownText !== text ? null : errorPlace(error, text),
     shown: shownText,
@@ -415,6 +433,9 @@ export function MeasureField({
   const t = useTranslate();
   const locale = useUi((state) => state.locale);
   const format = (wire: number) => formatNumber(locale, displayValue(unit, wire));
+  const refusal = rangeRefusal(range);
+  // The degree sign follows its number without a space, every other unit after one.
+  const bound = (wire: number) => `${format(wire)}${unit === 'angle' ? '' : ' '}${t(UNIT_LABELS[unit])}`;
   const entry = useNumberEntry({
     kind: numberKind(unit),
     number,
@@ -427,6 +448,7 @@ export function MeasureField({
       const wire = evaluatedWireValue(unit, evaluated);
       return withinRange(range, wire) ? wire : null;
     },
+    refusal: t(refusal.key, { low: bound(refusal.low), high: bound(refusal.high) }),
     change,
   });
   // The wheel steps from the value, or from what an empty field shows in its place.
@@ -514,6 +536,7 @@ export function WholeNumberField({
     isPlain: (text) => /^\s*\d+\s*$/.test(text),
     plain: (text) => enteredWholeNumber(text, min, max),
     evaluated: (count) => (count >= min && count <= max ? count : null),
+    refusal: t(max === Number.MAX_SAFE_INTEGER ? 'entry.whole' : 'entry.wholeTo', { low: min, high: max }),
     change,
   });
   const id = useId();

@@ -655,7 +655,8 @@ export interface AppActions {
   tryDraft(spec: Spec, preview: boolean, awaiting?: readonly string[]): void;
   /**
    * Applies the draft and closes the page; a new sketch, planar or 3D, opens for editing. Resolves whether it was
-   * applied.
+   * applied. A call for the same page before the kernel has answered the one before applies nothing more and resolves as
+   * that one, so that the two clicks of a double click make one feature.
    *
    * # Errors
    * Resolves false without a request while the draft awaits a field, and when the kernel refused the draft.
@@ -967,6 +968,8 @@ export function createApp(dependencies: AppDependencies): App {
   let located = 0;
   /** Counts the drafts, so that the answer to the preview of an older draft is not shown on a newer page. */
   let draftNumber = 0;
+  /** What the page of the number `page` (see `featurePageNumber`) sends to the kernel now, or none (see `commitFeature`). */
+  let committing: { readonly page: number; readonly applied: Promise<boolean> } | null = null;
   let featurePageNumber = 0;
   /** The size of a CSS pixel on the model in mm, as the UI last told it; none before the viewer measured one. */
   let pixel: number | null = null;
@@ -1799,6 +1802,29 @@ export function createApp(dependencies: AppDependencies): App {
     reportNewFailures(null, store.getState().part);
   };
 
+  /** Applies the draft and closes its page (see `AppActions.commitFeature`). */
+  const commitDraft = async (): Promise<boolean> => {
+    const draft = currentDraft();
+    if (!draft || !isDecided(draft)) {
+      return false;
+    }
+    draftNumber++;
+    await endPreview(draft);
+    const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft), quality: shown });
+    if (!applied) {
+      setDraft({ ...draft, preview: { status: 'none' } });
+      return false;
+    }
+    toModel();
+    const { part } = store.getState();
+    const created = draft.target === null && part !== null ? insertedFeature(part) : null;
+    const sketch = ['sketch', 'spatialSketch', 'surfaceSketch'].includes(draft.spec.type);
+    if (sketch && created !== null) {
+      await openSketch(created.name);
+    }
+    return true;
+  };
+
   const actions: AppActions = {
     start() {
       starting ??= connect().finally(() => {
@@ -2230,26 +2256,18 @@ export function createApp(dependencies: AppDependencies): App {
       store.setState({ selection: renamed.selection });
     },
 
-    async commitFeature() {
-      const draft = currentDraft();
-      if (!draft || !isDecided(draft)) {
-        return false;
+    commitFeature() {
+      if (committing?.page !== featurePageNumber) {
+        const sent = { page: featurePageNumber, applied: commitDraft() };
+        committing = sent;
+        const done = () => {
+          if (committing === sent) {
+            committing = null;
+          }
+        };
+        sent.applied.then(done, done);
       }
-      draftNumber++;
-      await endPreview(draft);
-      const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft), quality: shown });
-      if (!applied) {
-        setDraft({ ...draft, preview: { status: 'none' } });
-        return false;
-      }
-      toModel();
-      const { part } = store.getState();
-      const created = draft.target === null && part !== null ? insertedFeature(part) : null;
-      const sketch = ['sketch', 'spatialSketch', 'surfaceSketch'].includes(draft.spec.type);
-      if (sketch && created !== null) {
-        await openSketch(created.name);
-      }
-      return true;
+      return committing.applied;
     },
 
     setAssemblyPage(page) {

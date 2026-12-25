@@ -2090,9 +2090,15 @@ describe('Viewport', () => {
     const angle = screen.getByRole('textbox', { name: t('chamfer.angle') });
     fireEvent.change(angle, { target: { value: '90' } });
     expect(angle.getAttribute('aria-invalid')).toBe('true');
+    expect(angle.title).toBe(t('entry.aboveBelow', { low: '0°', high: '90°' }));
     expect(measure()).toEqual({ type: 'offsetAngle', width: 1, angle: DEFAULT_CHAMFER_ANGLE, flip: true });
+    // The draft still holds the angle from before, which the field no longer shows: OK waits.
+    const oks = () => screen.getAllByRole<HTMLButtonElement>('button', { name: t('common.ok') });
+    expect(oks().every((button) => button.disabled)).toBe(true);
     fireEvent.change(angle, { target: { value: '30' } });
     expect(angle.getAttribute('aria-invalid')).toBe('false');
+    expect(angle.title).toBe('');
+    expect(oks().every((button) => !button.disabled)).toBe(true);
     expect(measure()).toMatchObject({ type: 'offsetAngle', flip: true });
   });
 

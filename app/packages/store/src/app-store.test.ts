@@ -520,6 +520,18 @@ function extrusion(length: number) {
   };
 }
 
+/** A fillet of no edge, which the kernel refuses. */
+const REFUSED_FILLET = {
+  type: 'fillet' as const,
+  sets: [],
+  sizeKind: 'radius' as const,
+  propagate: true,
+  propagatesOver: 'bodyAsRounded' as const,
+  overflow: 'byConvexity' as const,
+  crossSection: { type: 'circular' as const },
+  transition: 'straight' as const,
+};
+
 async function openNewSketch(app: App): Promise<void> {
   app.actions.beginFeature({ type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false }, null, false);
   await app.actions.commitFeature();
@@ -1358,22 +1370,39 @@ describe('createApp', () => {
     expect(await app.actions.commitFeature()).toBe(true);
   });
 
+  it('makes one feature of two calls on one page, and applies the page after it', async () => {
+    const { app, transport } = await started();
+    app.actions.beginFeature(extrusion(1), null, false);
+    const both = [app.actions.commitFeature(), app.actions.commitFeature()];
+    expect(await Promise.all(both)).toEqual([true, true]);
+    expect(transport.requestsOf('edit')).toHaveLength(1);
+    app.actions.beginFeature(extrusion(2), null, false);
+    expect(await app.actions.commitFeature()).toBe(true);
+    expect(transport.requestsOf('edit')).toHaveLength(2);
+  });
+
+  it('applies a page opened while the one before is still on its way', async () => {
+    const { app, transport } = await started();
+    app.actions.beginFeature(extrusion(1), null, false);
+    const first = app.actions.commitFeature();
+    app.actions.beginFeature(extrusion(2), null, false);
+    const second = app.actions.commitFeature();
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(transport.requestsOf('edit')).toHaveLength(2);
+  });
+
+  it('takes the page again after the kernel refused it', async () => {
+    const { app, transport } = await started();
+    app.actions.beginFeature(REFUSED_FILLET, 4, false);
+    expect(await app.actions.commitFeature()).toBe(false);
+    // Not the answer of before once more: the kernel is asked again.
+    expect(await app.actions.commitFeature()).toBe(false);
+    expect(transport.requestsOf('edit')).toHaveLength(2);
+  });
+
   it('keeps the page open when the kernel refuses the edit', async () => {
     const { app } = await started();
-    app.actions.beginFeature(
-      {
-        type: 'fillet',
-        sets: [],
-        sizeKind: 'radius',
-        propagate: true,
-        propagatesOver: 'bodyAsRounded',
-        overflow: 'byConvexity',
-        crossSection: { type: 'circular' },
-        transition: 'straight',
-      },
-      4,
-      false,
-    );
+    app.actions.beginFeature(REFUSED_FILLET, 4, false);
     expect(await app.actions.commitFeature()).toBe(false);
     expect(app.store.getState().mode.kind).toBe('editFeature');
     expect(app.store.getState().notices).toHaveLength(1);

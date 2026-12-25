@@ -634,7 +634,8 @@ const SKETCH_COMMANDS: readonly Command[] = [
 
 /**
  * The commands of an open feature page: apply the draft and close the page, or close it without applying. OK needs a
- * complete draft (see `draftComplete`) and the confirmation the page asks for, if it asks one (see `pageConfirmed`).
+ * complete draft (see `draftComplete`), the confirmation the page asks for, if it asks one (see `pageConfirmed`), and
+ * no field with an entry it does not take (see `UiState.untakenEntries`).
  */
 const PAGE_COMMANDS: readonly Command[] = [
   command({
@@ -643,7 +644,10 @@ const PAGE_COMMANDS: readonly Command[] = [
     label: 'common.ok',
     tip: 'tip.commitFeature',
     enabled: ({ state, uiState }) =>
-      state.mode.kind === 'editFeature' && draftComplete(state.mode.draft) && pageConfirmed(uiState),
+      state.mode.kind === 'editFeature' &&
+      draftComplete(state.mode.draft) &&
+      pageConfirmed(uiState) &&
+      uiState.untakenEntries.size === 0,
     run: ({ app }) => void app.actions.commitFeature(),
   }),
   command({

@@ -564,6 +564,12 @@ describe('translate', () => {
     expect(formatNumber('de', 1.234)).toBe('1,23');
   });
 
+  it('shows a negative value that rounds to 0 without a sign, and any other with it', () => {
+    expect(formatNumber('en', -0.001)).toBe('0');
+    expect(formatNumber('en', -0)).toBe('0');
+    expect(formatNumber('en', -0.01)).toBe('-0.01');
+  });
+
   it('formats each language as its own once the other one formatted', () => {
     const value = 1234.5;
     const first = LOCALES.map((locale) => formatNumber(locale, value));

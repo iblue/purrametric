@@ -254,7 +254,7 @@ export function FeatureTree() {
           {...rowHover}
           hovered={hovered}
           error={failed}
-          warning={warned}
+          warning={warned === '' ? null : warned}
           expanded={expanded}
           onClick={(multiple) => {
             if (modeKind === 'editFeature' && feature.spec.type === 'plane') {

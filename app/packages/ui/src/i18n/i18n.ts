@@ -92,7 +92,8 @@ function formatsOf(locale: Locale): Formats {
     return kept;
   }
   const made: Formats = {
-    number: new Intl.NumberFormat(locale, { maximumFractionDigits: DISPLAY_FRACTION_DIGITS }),
+    // A negative value that rounds to 0 has no sign.
+    number: new Intl.NumberFormat(locale, { maximumFractionDigits: DISPLAY_FRACTION_DIGITS, signDisplay: 'negative' }),
     plural: new Intl.PluralRules(locale),
     turn: new Intl.NumberFormat(locale, { signDisplay: 'exceptZero' }),
     list: new Intl.ListFormat(locale, { type: 'conjunction' }),
