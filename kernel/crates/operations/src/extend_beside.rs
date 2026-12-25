@@ -34,7 +34,8 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_geometry::{
-    CurveEval, DomainLimit, Line2, Nurbs, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Surface, SurfaceEval,
+    Curve, CurveEval, DomainLimit, Line2, Nurbs, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Surface,
+    SurfaceEval,
 };
 use pm_naming::Name;
 use pm_numerics::{
@@ -250,12 +251,36 @@ fn section_at(lane: LaneRef<'_>, shape: BesideShape, length: &SectionLength, t: 
     Ok(section(shape, &frame, leg))
 }
 
+/// Whether `end`, a point of the plane perpendicular to `curve` at its parameter `t`, reaches the axis about which the
+/// curve turns there or lies beyond it: the line through the centre of the curvature circle, perpendicular to its
+/// plane. Points that keep their place in that plane while it moves along the curve stand still on the axis and run
+/// back beyond it.
+///
+/// With C the point of the curve and K its curvature vector, the point P moves along the curve by 1 − (P − C) · K per
+/// unit of its length. The distance (P − C) · K / |K| of P from the curve towards the axis is compared with the radius
+/// 1 / |K| of the curvature circle within the linear resolution. `false` where the curve does not turn.
+fn reaches_axis_of_curvature(curve: &Curve, t: f64, end: Vec3) -> bool {
+    let d = curve.derivatives(t, 2);
+    let Some(bend) = d.curvature() else {
+        return false;
+    };
+    let Some(towards) = bend.normalized() else {
+        return false;
+    };
+    match compare_with_tolerance((end - d.at(0)).dot(towards), 1.0 / bend.length(), LINEAR_RESOLUTION) {
+        Comparison::Less => false,
+        Comparison::Within | Comparison::Greater => true,
+    }
+}
+
 /// The surface of the sections of `shape` of the length `length` along the chosen edge `edge` of `world`.
 ///
 /// # Errors
 /// [`ExtendError::NotBoundary`] for an edge without exactly one face; [`ExtendError::CornerNotBuilt`] with its vertex
 /// for an edge that closes at a vertex without its curve repeating there; those of [`section_at`];
-/// [`ExtendError::NotConverged`] with its face where the surface cannot be fitted.
+/// [`ExtendError::CrossesItself`] with its face where the surface cannot be fitted because the sections reach the axis
+/// about which the edge turns ([`reaches_axis_of_curvature`]), [`ExtendError::NotConverged`] where it cannot be fitted
+/// otherwise.
 fn planned(world: &World, edge: EdgeId, shape: BesideShape, length: &SectionLength) -> Result<Planned, ExtendError> {
     let e = world.edge(edge);
     let mut lanes = e.lanes();
@@ -303,7 +328,23 @@ fn planned(world: &World, edge: EdgeId, shape: BesideShape, length: &SectionLeng
     };
     let breaks = e.curve().spans(range.0, range.1);
     let fitted = NurbsSurface::fit(breaks, vec![0.0, 1.0], [closed, false], exact);
-    let (surface, deviation) = fitted.map_err(|_| failure.get().unwrap_or(ExtendError::NotConverged(face)))?;
+    let (surface, deviation) = fitted.map_err(|_| {
+        // A surface whose rows turn back between the edge and the far ends of the sections is not regular where they
+        // turn: no fit of it converges.
+        let turns_back = || {
+            known.borrow().iter().any(|(t, section)| {
+                let end = section[section.len() - 1];
+                reaches_axis_of_curvature(e.curve(), f64::from_bits(*t), end)
+            })
+        };
+        failure.get().unwrap_or_else(|| {
+            if turns_back() {
+                ExtendError::CrossesItself(face)
+            } else {
+                ExtendError::NotConverged(face)
+            }
+        })
+    })?;
     Ok(Planned {
         edge,
         face,
