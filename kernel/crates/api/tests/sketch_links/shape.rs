@@ -7,7 +7,7 @@ use std::f64::consts::TAU;
 use pm_features::State;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line};
-use pm_naming::Token;
+use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3, atan2};
 
 use crate::bench::{FOUND, has_face_in, position};
@@ -46,19 +46,24 @@ pub fn plane(through: Vec3, normal: Vec3) -> Shape {
 impl Shape {
     /// The object as the model has it now: the point where a vertex is, and of a curve the stretch of it from the first
     /// edge that lies on it to the last of those that touch the shape or one another across a gap in it; none where
-    /// nothing is left of it. An edge that was cut, shortened or grew on is found so without its name.
-    pub fn in_model(&self, state: &State) -> Option<Shape> {
+    /// nothing is left of it. An edge that was cut, shortened or grew on is found so without its name. Where `faces`
+    /// names faces, only what bounds one of them counts.
+    pub fn in_model(&self, state: &State, faces: &[Name]) -> Option<Shape> {
+        let world = state.world();
+        let bounds = |edge| faces.is_empty() || world.edge(edge).lanes().any(|l| faces.contains(l.face().name()));
         let (curve, a, b) = match self {
             Shape::Point(p) => {
-                let vertices = state.world().vertices();
-                let there = vertices.iter().any(|(_, v)| v.point().dist(*p) < FOUND);
+                let mut vertices = world.vertices().iter();
+                let there = vertices.any(|(id, v)| {
+                    v.point().dist(*p) < FOUND && world.vertex(id).edges().any(|edge| bounds(edge.id()))
+                });
                 return there.then(|| self.clone());
             }
             Shape::Plane(frame) => return has_face_in(state, frame).then(|| self.clone()),
             Shape::Curve(curve, a, b) => (curve, *a, *b),
         };
         let mut on: Vec<(f64, f64)> = Vec::new();
-        for (_, e) in state.world().edges().iter() {
+        for (_, e) in world.edges().iter().filter(|(id, _)| bounds(*id)) {
             let (t0, t1) = (e.t0(), e.t1());
             let along = |t: f64| place_on(curve, e.curve().eval(t), (a + b) / 2.0);
             let steps = [0.0, 0.25, 0.5, 0.75, 1.0].map(|s| along(t0 + (t1 - t0) * s));
@@ -237,7 +242,7 @@ impl Image {
     }
 
     /// Where the line, the conic or the other curve of the image comes nearest to `p`: the parameter and the distance.
-    /// A line runs on beyond its ends, and a conic all the way around.
+    /// A line runs on beyond its ends, and a conic all the way around, from half a turn before its middle on.
     pub fn nearest(&self, p: Vec2) -> (f64, f64) {
         let (curve, a, b) = self.curve();
         let apart = |t: f64| (self.at(t) - p).length();
@@ -247,7 +252,8 @@ impl Image {
             return (a, (foot - p).length());
         }
         let (a, b) = match curve {
-            Curve::Circle(_) | Curve::Ellipse(_) => (0.0, TAU),
+            Curve::Circle(_) | Curve::Ellipse(_) if self.is_closed() => (0.0, TAU),
+            Curve::Circle(_) | Curve::Ellipse(_) => ((a + b) / 2.0 - TAU / 2.0, (a + b) / 2.0 + TAU / 2.0),
             _ => (a, b),
         };
         let t = lowest(a, b, apart);

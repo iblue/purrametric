@@ -413,7 +413,7 @@ const QUOTIENT_ERROR: f64 = 1e-6;
 
 /// Checks every row of the system of `s` against central difference quotients at its start.
 pub(crate) fn assert_rows_match_quotients(s: &Sketch) {
-    let system = System::new(s, s);
+    let system = System::new(s);
     let x = system.start();
     let (_, j) = system.evaluate(&x);
     for k in 0..system.unknowns() {

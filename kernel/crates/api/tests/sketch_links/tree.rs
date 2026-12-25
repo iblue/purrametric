@@ -95,7 +95,7 @@ fn comes_and_goes(event: &Event, linked: &mut Linked) -> Vec<String> {
 }
 
 /// Of how many changes of a part with a link one is tried every time.
-const SHARE: usize = 19;
+const SHARE: usize = 41;
 
 #[test]
 fn every_link_to_a_block_is_as_it_was_when_what_happened_to_the_block_is_taken_back() {

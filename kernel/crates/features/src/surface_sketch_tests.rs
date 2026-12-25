@@ -10,7 +10,7 @@ use pm_geometry::{Curve, CurveEval, Line, SurfaceEval};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_sketch::{DerivationKind, EntityGeometry, LineEntity, Sketch, SketchEdit, SketchError, SurfacePlace};
-use pm_topology::FaceId;
+use pm_topology::{EdgeId, FaceId};
 
 use pm_oriented_geometry::prelude::*;
 
@@ -20,9 +20,10 @@ use crate::seed_tests::{along_x, mirror, pattern};
 use crate::tests::{Collect, circle, created, extrude_with, face_reference, near, sketch_on};
 use crate::tool::{ProfileResult, ToolOperation};
 use crate::{
-    BasePlane, Coordinate, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, FaceMotion, Feature, FeatureError,
-    HelixFeature, HelixSize, Located, ParameterError, Part, PlaneChoice, ReferenceError, RevolveExtent, RevolveFeature,
-    Seed, SketchFeature, SketchPlace, SketchPlacement, SmoothNeighbours, SurfacePlacement, resolve_faces,
+    BasePlane, Coordinate, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, FaceMotion, Feature,
+    FeatureError, HelixFeature, HelixSize, Located, ParameterError, Part, PlaneChoice, ReferenceError, RevolveExtent,
+    RevolveFeature, Seed, SketchFeature, SketchPlace, SketchPlacement, SmoothNeighbours, SurfacePlacement,
+    resolve_faces,
 };
 
 /// The radius of the cylinder of [`cylinder`].
@@ -526,6 +527,52 @@ pub(crate) fn beyond_the_sketch() -> Vec<BeyondTheSketch> {
         along_joins: 3,
     });
     cases
+}
+
+#[test]
+fn of_the_pieces_of_a_source_a_sketch_on_faces_takes_those_on_its_faces() {
+    // Two walls of a prism on an L of two lines and their opposites: the sketch lies on the first alone.
+    let corners = [(0.0, 0.0), (6.0, 0.0), (6.0, 5.0), (0.0, 5.0)];
+    let (part, at, walls) = wall(&corners, &[&[0, 1], &[1, 2], &[2, 3], &[3, 0]]);
+    let input = part.state_after(at).expect("computed");
+    let faces = resolve_faces(&walls, input).expect("resolved");
+    let origin = middle_of(&part, at, &walls[0], 0);
+    let placement = SurfacePlacement::new(input, &faces[..1], &origin).expect("a plane lies flat");
+    let world = input.world();
+    let bounds = |id: EdgeId, face: FaceId| world.edge(id).lanes().any(|lane| lane.face().id() == face);
+    let edges = |on: bool| -> Vec<Located> {
+        let of_all = world.edges().iter().map(|(id, _)| id);
+        of_all
+            .filter(|&id| bounds(id, faces[0][0]) == on)
+            .map(Located::Edge)
+            .collect()
+    };
+    let (here, elsewhere) = (edges(true), edges(false));
+    assert_eq!((here.len(), elsewhere.len()), (4, 8));
+    let mixed = vec![elsewhere[0], here[0], elsewhere[1], here[1]];
+    assert_eq!(input.taken_of(mixed.clone(), Some(&placement)), [here[0], here[1]]);
+    // Everything where nothing lies there, for one object, and in a plane.
+    assert_eq!(input.taken_of(elsewhere.clone(), Some(&placement)), elsewhere);
+    assert_eq!(input.taken_of(vec![elsewhere[0]], Some(&placement)), [elsewhere[0]]);
+    assert_eq!(input.taken_of(mixed.clone(), None), mixed);
+    // Faces and Vertices likewise.
+    let of_two = |hits: [Located; 2]| input.taken_of(hits.to_vec(), Some(&placement));
+    let [first, second] = [faces[0][0], faces[1][0]].map(Located::Face);
+    assert_eq!(of_two([second, first]), [first]);
+    let ends = |edge: Located| match edge {
+        Located::Edge(edge) => Located::Vertex(world.edge(edge).start().expect("a vertex").id()),
+        other => panic!("an Edge, not {other:?}"),
+    };
+    let is_off = |&edge: &Located| match ends(edge) {
+        Located::Vertex(v) => !world.vertex(v).edges().any(|e| bounds(e.id(), faces[0][0])),
+        _ => false,
+    };
+    let off = elsewhere
+        .iter()
+        .copied()
+        .find(is_off)
+        .expect("an Edge that starts beside the wall");
+    assert_eq!(of_two([ends(off), ends(here[0])]), [ends(here[0])]);
 }
 
 /// The middle of the join of the sphere and the torus of [`sphere_and_torus`] in the flat of a Surface Sketch on both
@@ -1286,6 +1333,156 @@ fn a_face_lost_upstream_fails_the_sketch_as_a_lost_reference() {
     );
 }
 
+/// The box of the Faces of the Surface Sketch at `sketch` in its flat, on the main turn.
+fn boundary_box(part: &Part, sketch: usize) -> pm_numerics::Box2 {
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let placement = entry.faces().expect("on Faces");
+    placement.flattening().extent()
+}
+
+/// True if the origin of the Surface Sketch at `sketch` lies on its Faces.
+fn origin_is_on_the_faces(part: &Part, sketch: usize) -> bool {
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    entry.place().point_in_space(Vec3::ZERO).is_some()
+}
+
+#[test]
+fn a_sketch_whose_origin_comes_to_lie_beyond_its_face_stays_where_it_was() {
+    // The origin halfway up the mantle, then the cylinder a quarter as high.
+    let (mut part, sketch, _) = sketch_on_cylinder();
+    let before = origin_of(&part, sketch);
+    assert!(origin_is_on_the_faces(&part, sketch));
+    let Feature::Extrude(extrude) = part.features()[sketch - 1].clone() else {
+        panic!("the extrusion of the cylinder")
+    };
+    let lower = ExtrudeFeature::new(
+        extrude.header().name().clone(),
+        extrude.profile().to_vec(),
+        ExtrudeExtent::OneSide(EndCondition::Blind(HEIGHT / 4.0)),
+        false,
+        extrude.result().clone(),
+    );
+    part.replace(sketch - 1, Feature::Extrude(lower));
+    part.regenerate(sketch - 1)
+        .expect("the mantle lies flat about an origin beyond it");
+    assert!(origin_of(&part, sketch).coincides(before, LINEAR_RESOLUTION));
+    assert!(!origin_is_on_the_faces(&part, sketch));
+    // The mantle lies where it is from the origin: from half the old height to a quarter of it on its side.
+    let flat = boundary_box(&part, sketch);
+    let (near_rim, far_rim) = (
+        flat.min.y.abs().min(flat.max.y.abs()),
+        flat.min.y.abs().max(flat.max.y.abs()),
+    );
+    assert!(near(near_rim, HEIGHT / 4.0) && near(far_rim, HEIGHT / 2.0), "{flat:?}");
+}
+
+#[test]
+fn the_origin_may_lie_in_a_hole_of_its_face() {
+    // A plate with a hole in its middle, where the origin is: the flat is the plate about the middle of the hole.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let mut edits = crate::tests::rectangle(0.0, 0.0, 8.0, 6.0);
+    let hole = edits.len();
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(4.0, 3.0, 0.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Circle(pm_sketch::CircleEntity {
+            center: created(hole),
+            radius: 1.0,
+        }),
+        construction: false,
+    });
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let extent = ExtrudeExtent::OneSide(EndCondition::Blind(1.0));
+    let at = extrude_with(&mut part, profile, extent, false).expect("the plate extrudes");
+    let lid = face_reference(&part, at, Token::End);
+    let origin = middle_of(&part, at, &lid, 0);
+    let (sketch, _) = surface_sketch(&mut part, vec![lid], origin, &[]).expect("the plate lies flat");
+    assert!(!origin_is_on_the_faces(&part, sketch), "the hole");
+    let flat = boundary_box(&part, sketch);
+    let mut halves = [-flat.min.x, flat.max.x, -flat.min.y, flat.max.y];
+    halves.sort_by(f64::total_cmp);
+    assert!(
+        halves.iter().zip([3.0, 3.0, 4.0, 4.0]).all(|(a, b)| near(*a, b)),
+        "{flat:?}"
+    );
+}
+
+#[test]
+fn a_strained_flat_goes_on_to_an_origin_beyond_its_face() {
+    // Half a torus with the origin in its middle, then a sixth of one, which ends before the origin.
+    let (mut part, at) = torus(PI);
+    let tube = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &tube, 0);
+    let (sketch, _) = surface_sketch(&mut part, vec![tube], origin, &[]).expect("the half lies flat");
+    let before = origin_of(&part, sketch);
+    let Feature::Revolve(revolve) = part.features()[at].clone() else {
+        panic!("the revolution of the torus")
+    };
+    let shorter = RevolveFeature::new(
+        revolve.header().name().clone(),
+        revolve.profile().to_vec(),
+        revolve.axis().clone(),
+        RevolveExtent::OneSide(PI / 3.0),
+        revolve.flip(),
+        revolve.result().clone(),
+    );
+    part.replace(at, Feature::Revolve(shorter));
+    part.regenerate(at)
+        .expect("the piece lies flat about an origin beyond it");
+    assert!(origin_of(&part, sketch).coincides(before, LINEAR_RESOLUTION));
+    assert!(!origin_is_on_the_faces(&part, sketch));
+    // The piece lies to one side of the origin: along the axis of the tube, which the flat turns to y or to x by how
+    // the Surface runs, neither end of it reaches the origin.
+    let flat = boundary_box(&part, sketch);
+    let beside = |lo: f64, hi: f64| lo > 0.5 || hi < -0.5;
+    assert!(
+        beside(flat.min.x, flat.max.x) || beside(flat.min.y, flat.max.y),
+        "{flat:?}"
+    );
+}
+
+#[test]
+fn an_origin_at_the_apex_of_a_cone_or_beyond_it_is_lost() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, RADIUS));
+    let region = crate::tests::region_reference(&part, profile, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    let extent = ExtrudeExtent::OneSide(EndCondition::Blind(HEIGHT));
+    let result = ProfileResult::Solid(ToolOperation::NewBody);
+    let draft = Draft {
+        angle: 0.3,
+        outward: false,
+    };
+    let at = part.insert(Feature::Extrude(
+        ExtrudeFeature::new(name, vec![region], extent, false, result).with_drafts(Some(draft), None),
+    ));
+    part.regenerate(at).expect("a frustum");
+    let mantle = face_reference(&part, at, Token::Side);
+    let state = part.state_after(at).expect("computed").clone();
+    let faces = resolve_faces(std::slice::from_ref(&mantle), &state).expect("the mantle");
+    let surface = state.world().face(faces[0][0]).surface();
+    let (middle, apex) = (middle_of(&part, at, &mantle, 0), surface.poles()[0].at);
+    let along = middle.parameters.uv.y;
+    let placed = |v: f64| {
+        let parameters = surface.carried(Vec2::new(0.3, v));
+        SurfacePlacement::new(&state, &faces, &SurfacePlace { face: 0, parameters })
+    };
+    assert!(
+        placed((along + apex) / 2.0).is_ok(),
+        "above the frustum, short of the apex"
+    );
+    for v in [apex, 2.0 * apex - along] {
+        let error = placed(v).expect_err("no place of the flat");
+        assert!(
+            matches!(error, FeatureError::Reference(0, ReferenceError::Lost)),
+            "at v = {v}: {error:?}"
+        );
+    }
+}
+
 #[test]
 fn an_origin_beyond_the_data_of_a_round_is_lost() {
     // Half a cylinder whose lid is tilted: the round along its rim, half an ellipse, has data only as far as the rim
@@ -1699,6 +1896,42 @@ fn the_boundary_follows_the_faces_and_its_points_stay_where_they_are_named() {
         ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) - ys.iter().copied().fold(f64::INFINITY, f64::min)
     };
     assert!(near(spread(&before), HEIGHT) && near(spread(&after), 2.0 * HEIGHT));
+}
+
+#[test]
+fn every_point_of_the_boundary_has_its_place_on_the_edges_of_the_faces() {
+    // On walls joined by a round, on a mantle that goes around and on a strained band of a torus.
+    let rounded = {
+        let (mut part, at, faces) = rounded_block(2.0);
+        let origin = middle_of(&part, at, &faces[0], 0);
+        let (sketch, _) = surface_sketch(&mut part, faces.to_vec(), origin, &[]).expect("the walls lie flat");
+        (part, sketch)
+    };
+    let mantle = {
+        let (part, sketch, _) = sketch_on_cylinder();
+        (part, sketch)
+    };
+    let strained = {
+        let (mut part, at) = torus(PI);
+        let tube = face_reference(&part, at, Token::Side);
+        let origin = middle_of(&part, at, &tube, 0);
+        let (sketch, _) = surface_sketch(&mut part, vec![tube], origin, &[]).expect("the half lies flat");
+        (part, sketch)
+    };
+    for (part, sketch) in [rounded, mantle, strained] {
+        let state = part.state_after(sketch).expect("computed");
+        let entry = state.sketches().last().expect("the sketch");
+        let edges = state.world().edges();
+        let mut count = 0;
+        for (_, end) in entry.sketch.points().filter(|(_, p)| p.is_taken()) {
+            let at = entry.place().point_in_space(end.position);
+            let at = at.unwrap_or_else(|| panic!("{} at {:?} is nowhere", end.name.to_text(), end.position));
+            let is_on = |e: &pm_topology::Edge| e.curve().project(at, e.t0(), e.t1()).1 < 2.0 * LINEAR_RESOLUTION;
+            assert!(edges.iter().any(|(_, e)| is_on(e)), "{} at {at:?}", end.name.to_text());
+            count += 1;
+        }
+        assert!(count > 0, "the boundary has points");
+    }
 }
 
 #[test]

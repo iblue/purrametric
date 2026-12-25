@@ -134,6 +134,7 @@ impl Flattening {
     ///     range: (0.0, 1.0),
     ///     backwards: false,
     ///     join: None,
+    ///     ring: false,
     /// };
     /// let patch = FlatPatch {
     ///     surface: Surface::Plane(Plane::new(Frame::WORLD)),

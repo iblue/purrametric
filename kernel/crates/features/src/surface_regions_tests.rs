@@ -165,6 +165,50 @@ fn a_circle_in_a_face_is_a_region_and_the_rest_of_the_faces_another() {
 }
 
 #[test]
+fn an_arc_from_a_corner_of_the_faces_tangent_to_their_boundary_lies_on_it_there() {
+    // A flat wall and half a cylinder, each with an arc from a corner that runs out of the edge below within the
+    // resolution at first, and ends on the upright edge above the corner.
+    const ARC: f64 = 1.0;
+    let (mut part, at, faces) = slot();
+    for face in &faces[..2] {
+        let origin = middle_of(&part, at, face, 0);
+        let laid = placement(&part, at, std::slice::from_ref(face), &origin);
+        let corners = laid.boundary().points.iter().map(|p| p.position.xy());
+        let nearest = |a: Vec2, b: Vec2| if a.x + a.y < b.x + b.y { a } else { b };
+        let corner = corners.reduce(nearest).expect("a wall has corners");
+        // From an arc that leaves the edge at once to one that lies on it for 0.01 mm and dips below it by 5e-5 mm.
+        for off in [0.0, 1e-7, 1.3e-4, 1e-3, 2e-3] {
+            let center = corner + Vec2::new(pm_numerics::sin(off), pm_numerics::cos(off)) * ARC;
+            let end = Vec2::new(corner.x, 2.0 * center.y - corner.y);
+            let places = [center, corner, center + Vec2::X * ARC, end];
+            let mut edits: Vec<SketchEdit> = (places.iter())
+                .map(|p| SketchEdit::AddPoint {
+                    position: p.with_z(0.0),
+                })
+                .collect();
+            edits.push(SketchEdit::AddEntity {
+                geometry: EntityGeometry::Arc(ArcEntity {
+                    center: created(0),
+                    start: created(1),
+                    mid: created(2),
+                    end: created(3),
+                }),
+                construction: false,
+            });
+            let sketch = surface_sketch(&mut part, vec![face.clone()], origin, &edits);
+            let (sketch, _) = sketch.unwrap_or_else(|e| panic!("{off} off the corner: {e:?}"));
+            let found = regions(&part, sketch);
+            assert_eq!(
+                found.regions().len(),
+                2,
+                "{off} off the corner: the segment and the rest"
+            );
+            part.remove(sketch);
+        }
+    }
+}
+
+#[test]
 fn a_curve_with_an_end_inside_the_faces_bounds_nothing() {
     // A cross of two lines inside the mantle, one of them from the lower rim, and a line apart: slits, which leave the
     // mantle one region bounded by its rims.
@@ -429,6 +473,72 @@ fn a_ring_around_a_frustum_turns_about_the_apex_and_cuts_it_in_two() {
     for region in [a, b] {
         assert_eq!(boundary_bounds(region, &boundary), 1, "one rim each: {region:#?}");
         assert_eq!(region.faces.len(), 1);
+    }
+}
+
+#[test]
+fn a_node_on_the_cut_is_a_point_of_the_faces_on_either_side_of_it() {
+    // Three lines from a point on the cut, two to its left that bound a triangle with a third, one to its right: one
+    // node of the flat, where the lines end at two places of the mantle, as the turn goes no whole number of times into
+    // a revolution.
+    let (mut part, at, mantle) = frustum();
+    let origin = middle_of(&part, at, &mantle, 0);
+    let laid = placement(&part, at, std::slice::from_ref(&mantle), &origin);
+    let (center, out) = laid.flattening().turns().cut().expect("a cone turns about its apex");
+    // As far from the centre as the origin lies: in the middle of the mantle, wherever around it.
+    let node = center + out * center.length();
+    let left = out.perpendicular();
+    let (first, second, right) = (node + left, node + left + out, node - left);
+    let point = |p: Vec2| SketchEdit::AddPoint {
+        position: p.with_z(0.0),
+    };
+    let line = |start: usize, end: usize| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(start),
+            end: created(end),
+        }),
+        construction: false,
+    };
+    let edits = [
+        point(node),
+        point(first),
+        point(second),
+        point(right),
+        line(0, 1),
+        line(1, 2),
+        line(2, 0),
+        line(0, 3),
+    ];
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("the lines lie on the mantle");
+    assert_eq!(
+        regions(&part, sketch).regions().len(),
+        2,
+        "the triangle and the rest: the line to the right bounds nothing"
+    );
+    // The images of the node from either side lie apart.
+    let [a, b] = [first, right].map(|p| laid.point(node + (p - node) * 1e-6).expect("on the mantle").0);
+    assert!(a.dist(b) > 1.0, "{a:?} and {b:?}");
+}
+
+#[test]
+fn a_closed_curve_across_the_cut_ends_at_two_places_of_the_faces() {
+    // A circle about a point on the cut and one that touches the cut: the halves of the first lie at two places of the
+    // mantle and bound nothing, the second bounds its disc.
+    let (part, at, mantle) = frustum();
+    let origin = middle_of(&part, at, &mantle, 0);
+    let laid = placement(&part, at, std::slice::from_ref(&mantle), &origin);
+    let (center, out) = laid.flattening().turns().cut().expect("a cone turns about its apex");
+    let (node, left) = (center + out * center.length(), out.perpendicular());
+    for (middle, expected) in [(node, 1), (node + left, 2)] {
+        let mut part = part.clone();
+        let edits = circle_edits_after(0, &[(middle, 1.0)]);
+        let (sketch, _) = surface_sketch(&mut part, vec![mantle.clone()], origin, &edits)
+            .unwrap_or_else(|error| panic!("the circle about {middle:?}: {error:?}"));
+        assert_eq!(
+            regions(&part, sketch).regions().len(),
+            expected,
+            "the circle about {middle:?}"
+        );
     }
 }
 

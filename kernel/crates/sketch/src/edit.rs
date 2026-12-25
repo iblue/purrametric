@@ -362,7 +362,8 @@ pub enum SketchEdit {
     SetDerivationKind {
         /// The derivation.
         derivation: SketchRef,
-        /// What it does now, of the same token as before (see [`DerivationKind::token`]).
+        /// What it does now, of the same token as before (see [`DerivationKind::token`]), an offset with the same rule
+        /// for its sides ([`DerivationKind::in_place_of`]).
         kind: DerivationKind,
         /// What it yields then, with the invariants of [`Derived`].
         derived: Derived,
@@ -418,7 +419,7 @@ impl Sketch {
     /// [`Sketch::edit`], an error naming the objects of the working copy.
     fn edited(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let (work, created) = self.applied(edits)?;
-        let solved = solve(&work, self, &[], Diagnosis::Conflicts)
+        let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts)
             .map_err(|refusal| self.told(refusal, &work, edits, &created))?;
         if let Some(refusal) = self.collapsing(&work, &solved, edits, &created) {
             return Err(refusal);
@@ -494,7 +495,7 @@ impl Sketch {
             })
             .collect();
         let (work, _) = self.applied(&edits)?;
-        Ok(solve(&work, self, &[], Diagnosis::Conflicts)?.analyzed())
+        Ok(solve(&work, self.into(), &[], Diagnosis::Conflicts)?.analyzed())
     }
 
     /// Adds a point and returns its name, e.g. Sketch 1 / Point 7. Its z is discarded.

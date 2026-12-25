@@ -1,0 +1,21 @@
+description = "The top of a plate of 40 by 30 by 10 mm and its front side, offset by 2 mm inwards. The Edge between them, 30 mm long, ends at a corner of radius 6 mm and at one cut off aslant. The offset of the side ends in the planes across the Edge at its ends and cuts a strip of 2 by 30 mm off that of the top, which goes on beyond those planes."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 11782.74333882309
+area = 3701.419024855297
+centroid = [20.09944543839767, 15.240066612891878, 5.0]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 2
+edges = 11
+vertices = 10
+genus = 0
+area = 1358.2743338823082

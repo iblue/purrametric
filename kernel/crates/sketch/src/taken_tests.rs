@@ -1,14 +1,17 @@
 //! Tests of what a sketch takes from outside: an object of the model is taken once, and what the sketch has of it goes
 //! on however it is called and whatever becomes of it.
 
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{Circle, Curve, CurveEval, Frame, Line};
-use pm_naming::{EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, Reference, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_naming::{
+    EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameBody, Reference, SplitGroup, Token,
+};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3};
 
 use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
-use crate::derivation::{DerivationKind, Derived, DerivedKey, Wholes};
+use crate::derivation::{DerivationKind, Derived, DerivedKey, OffsetSides, Wholes};
 use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef};
 use crate::entity::{
     ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, FixedCurveEntity, LineEntity, PointEntity,
@@ -18,7 +21,9 @@ use crate::id::{EntityId, SketchObject};
 use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec};
 use crate::sketch::Sketch;
 use crate::taken::SourceInUse;
-use crate::test_support::{Nowhere, SOLVED, build, condition, created, dimension, line_edits, named, position};
+use crate::test_support::{
+    Mantle, Nowhere, SOLVED, build, condition, created, dimension, line_edits, named, position, sketch_name,
+};
 
 /// Face `number` of the model.
 fn face(number: u32) -> Name {
@@ -39,6 +44,18 @@ fn piece(of: u32, number: u32) -> Name {
 
 fn edge(a: Name, b: Name) -> Name {
     Name::edge(vec![a, b])
+}
+
+/// Face 1 as the first of two of its name, told from the other by where they lay: `at` along x and 5 beside that.
+fn first_of_two(at: f64) -> Name {
+    let member = |x: f64| Box3::new(Vec3::new(at + x, 0.0, 0.0), Vec3::new(at + x + 1.0, 1.0, 1.0));
+    let alike = vec![Evidence::Around(Vec::new()); 2];
+    let group = Arc::new(SplitGroup::ranked(alike, vec![member(0.0), member(5.0)]));
+    let cut = Name::numbered(None, Token::Extrude, 2);
+    Name::linked(
+        face(1),
+        Link::new(LinkKind::Twin, cut, group.keys()[0].clone(), Some(group)),
+    )
 }
 
 /// Vertex `number` of the model.
@@ -161,7 +178,7 @@ fn an_edge_taken_alone_and_with_its_face_is_one_line_which_bounds_regions_as_lon
 fn an_offset_and_what_lies_elsewhere_are_objects_of_their_own() {
     let (name, _, b, derived) = front();
     let offset = SketchEdit::AddDerivation {
-        kind: DerivationKind::Offset { distance: 1.0 },
+        kind: DerivationKind::offset(1.0, OffsetSides::AwayFromAreas).expect("a distance"),
         sources: vec![Reference::restore(EntityKind::Edge, name.clone())],
         construction: true,
         derived: derived.clone(),
@@ -287,6 +304,34 @@ fn an_object_goes_on_under_the_names_its_source_has_now() {
         Some(SketchError::Lost(vec![line]))
     );
     let _ = name;
+}
+
+#[test]
+fn an_object_keeps_its_name_with_the_evidence_its_source_has_now() {
+    let (a, b) = (corner(1), corner(2));
+    let of = |at: f64| edge(first_of_two(at), face(2));
+    let yielded = |at: f64| projected_line(&of(at), (&a, x(at)), (&b, x(at + 1.0)));
+    let edges = convert(EntityKind::Edge, &of(0.0), false, yielded(0.0));
+    let (s, made) = build(&[edges]);
+    let line = &made[0][1];
+    let evidence = |s: &Sketch| {
+        let name = &s.entity(s.entity_id(line).expect("the same name")).name;
+        [0.0, 3.0].map(|at| match name.body() {
+            NameBody::Created { sources, .. } => sources[0].tells_the_same_as(&of(at)),
+            _ => panic!("the name of a line taken from an edge"),
+        })
+    };
+    assert_eq!(evidence(&s), [true, false]);
+    let now = s
+        .with_derived(&[yielded(3.0)], &Nowhere)
+        .expect("the edge is still there");
+    assert_eq!(evidence(&now), [false, true]);
+    // The stored sketch takes the evidence over where the caller says so, once.
+    assert!(s.refreshed(&now, |_, _| false).is_none());
+    let refreshed = s.refreshed(&now, |_, _| true).expect("other evidence");
+    assert_eq!(evidence(&refreshed), [false, true]);
+    assert_eq!(position(&refreshed, &made[0][2]), position(&s, &made[0][2]));
+    assert!(refreshed.refreshed(&now, |_, _| true).is_none());
 }
 
 #[test]
@@ -740,8 +785,87 @@ fn two_curves_that_became_one_both_go_on() {
     assert_eq!(back.entities().filter(|(_, e)| !e.construction).count(), 2);
 }
 
+#[test]
+fn the_ends_that_copies_of_two_curves_stood_on_go_where_these_became_one() {
+    // The pieces of the edge on a mantle, a point dimensioned to the copy of each one turn on; then the slot goes.
+    const RADIUS: f64 = 20.0;
+    let mantle = Mantle::of(RADIUS);
+    let mut pieces = slotted(false);
+    pieces.wholes = None;
+    let empty = Sketch::new_on_faces(sketch_name(), Frame::WORLD, mantle, &Derived::default()).expect("empty");
+    let mut edits = vec![convert(EntityKind::Face, &face(2), false, pieces)];
+    for (k, at) in [(0, 5.0), (1, 30.0)] {
+        edits.push(SketchEdit::AddPoint {
+            position: Vec3::new(TAU * RADIUS + at, 4.0, 0.0),
+        });
+        edits.push(dimension(V::PointLineDistance {
+            point: created(1 + 2 * k, 0),
+            line: SketchRef::OnTurn {
+                of: Box::new(created(0, FIRST_YIELDED + k)),
+                turn: 1,
+            },
+            value: 4.0,
+        }));
+    }
+    let (s, _) = empty.edit(&edits).expect("solves");
+    let (_, _, _, one) = front();
+    // The boundary of the sketch, which is empty, comes first.
+    let yields = [Derived::default(), one];
+    let now = s.with_derived(&yields, &Nowhere).expect("both are parts of the edge");
+    let counted = |s: &Sketch| {
+        let taken = s.points().filter(|(_, p)| p.is_taken()).count();
+        let copied = s.points().filter(|(_, p)| p.copy.is_some()).count();
+        (taken, copied)
+    };
+    assert_eq!(counted(&now), (2, 2), "the ends of the edge and their copies");
+    let (edited, _) = now.edit(&[]).expect("solves");
+    assert_eq!(counted(&edited), (2, 2), "an edit clears nothing away");
+}
+
 /// A line of the user's from the vertex of the front edge at the slot, which goes: the vertex is the end of a piece,
 /// and goes on in the end of the whole edge, where the sketch has a vertex already. That is so at every regeneration.
+#[test]
+fn an_end_goes_on_in_one_point_for_everything_that_yields_the_edge() {
+    // The edge taken alone and with a face, and a line of the user from its end.
+    let (name, a, b, derived) = front();
+    let (s, c) = build(&[
+        convert(EntityKind::Face, &face(2), false, derived.clone()),
+        convert(EntityKind::Edge, &name, true, derived.clone()),
+        SketchEdit::AddPoint {
+            position: Vec3::new(44.0, 9.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(0, FIRST_YIELDED + 2),
+                end: created(2, 0),
+            }),
+            construction: false,
+        },
+    ]);
+    assert_eq!(points(&s), 3, "two ends and the point of the user");
+    let ends = |s: &Sketch, of: &Name| {
+        let line = s.named_geometry(s.entity_id(of).expect("the line"));
+        (line.line().start.clone(), line.line().end.clone())
+    };
+    // The corner at the end is cut off, and comes back.
+    let cut = projected_line(&name, (&a, x(0.0)), (&corner(5), x(38.0)));
+    let mut now = s;
+    for (yielded, vertex, at) in [(&cut, corner(5), 38.0), (&cut, corner(5), 38.0), (&derived, b, 40.0)] {
+        now = now
+            .with_derived(&[yielded.clone(), yielded.clone()], &Nowhere)
+            .expect("solves");
+        assert_eq!(points(&now), 3, "one point of the end");
+        let (start, _) = ends(&now, &c[3][0]);
+        assert_eq!(start, ends(&now, &c[0][FIRST_YIELDED]).1, "the end of the edge");
+        assert!(position(&now, &start).coincides(x(at), SOLVED));
+        assert!(
+            start.to_text().ends_with(&format!("Projected({})", vertex.to_text())),
+            "{}",
+            start.to_text()
+        );
+    }
+}
+
 #[test]
 fn an_end_that_goes_on_in_another_vertex_does_so_at_every_regeneration() {
     let mut pieces = slotted(false);
@@ -815,13 +939,14 @@ fn a_point_held_on_a_curve_that_ends_is_not_moved_to_another_piece() {
     // Two pieces that lie on no common curve, so that nobody offers the whole.
     let mut now = half_circle(&edge(piece(1, 1), face(2)));
     let far = Curve::Line(Line::new(Vec3::new(0.0, 9.0, 0.0), Vec3::X));
+    let ends = [(7, 0.0), (8, 1.0)].map(|(vertex, t)| now.point(projected(face(vertex)), far.eval(t)));
     now.entity(
         projected(edge(piece(1, 2), face(2))),
         EntityGeometry::FixedCurve(FixedCurveEntity {
             curve: Arc::new(far),
             t0: 0.0,
             t1: 1.0,
-            ends: None,
+            ends: Some(ends),
             on_faces: None,
         }),
     );

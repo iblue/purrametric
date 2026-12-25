@@ -1,21 +1,22 @@
 //! Tests of the skin of faces: what becomes of faces that meet sharply to either side, of faces tangent along their
 //! edge, of a corner of three faces and of a rim between a curved face and a flat one, and the failures.
 
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, SQRT_2};
 use std::sync::Arc;
 
+use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
+use pm_geometric_algorithms::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve};
 use pm_geometry::test_support::blend_fixtures::{circular, seeds};
 use pm_geometry::{
     BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, Ellipse, Frame, Law, NormalSide,
     PCurveEval, Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, acos, sin_cos, sin_cos_degrees, sqrt};
+use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, acos, sin_cos, sin_cos_degrees, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, LaneRef, VertexRef, World};
 
 use crate::boolean_tests::extruded_from;
 use crate::boolean_tests::{block, column, column_on, extruded, name_all};
@@ -33,7 +34,7 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-6
 }
 
-fn area(world: &World, body: BodyId) -> f64 {
+pub(crate) fn area(world: &World, body: BodyId) -> f64 {
     world.body(body).area(1e-9).expect("converges")
 }
 
@@ -516,13 +517,13 @@ fn side_and_caps(world: &World, body: BodyId, about: Vec3, normal: Vec3) -> Vec<
 }
 
 #[test]
-fn the_rim_of_a_sheet_runs_on_past_the_end_of_the_data_of_its_curve() {
+fn a_rim_ends_above_its_vertex_and_a_new_edge_in_the_plane_across_the_old_one() {
     // A column of radius 5 up to z = 20 with a groove of radius 4 about the line y = 0, z = 18 from the axis outwards.
-    // The rim between the side of the column and the groove is an intersection of two cylinders whose data end at the
-    // top. By 1 outwards the side has the radius 6 and the top lies at z = 21: the image of the rim ends at z = 20 and
-    // has to run on along the intersection up to z = 21, where the groove is √7 wide to either side, so that the rim
-    // ends at y = √7 · 6 / 5. The edge of the top along the groove, y = √12, meets the grown side beside it, and the
-    // rest of the circle between the two is a free edge of the side.
+    // The rim of its side is an intersection of two cylinders whose data end at the top, at the points V = (√13, ±√12,
+    // 20) of the edge between the side and the top. By 1 outwards the side has the radius 6 and the top lies at z = 21.
+    // The new edge between the two is the arc of radius 6 over the old one and ends beside V in the plane through the
+    // axis; neither the rim of the side nor that of the top runs on: they end at the ends of the normals at V, 6/5 V at
+    // the height 20 and V at the height 21, and a free edge joins each to the new edge.
     let mut world = World::new();
     let post = column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 20.0);
     let across = Frame::new(Vec3::new(0.0, 0.0, 18.0), Vec3::X, Vec3::Y).expect("not parallel");
@@ -532,14 +533,17 @@ fn the_rim_of_a_sheet_runs_on_past_the_end_of_the_data_of_its_curve() {
     assert_eq!(faces.len(), 2, "the side and the top");
     let skins = world
         .offset_faces(&faces, 1.0, |_| name(Token::Body, 9))
-        .expect("the rim goes on along the groove");
+        .expect("the rim ends above its vertex");
     let [skin] = skins.as_slice() else {
         panic!("one sheet, not {}", skins.len());
     };
     for sign in [-1.0, 1.0] {
-        let end = Vec3::new(sqrt(18.0), sign * sqrt(7.0), 0.0) * 1.2 + Vec3::Z * 21.0;
-        let corner = Vec3::new(sqrt(24.0), sign * sqrt(12.0), 21.0);
-        for point in [end, corner] {
+        let out = Vec3::new(sqrt(13.0), sign * sqrt(12.0), 0.0);
+        for point in [
+            out * 1.2 + Vec3::Z * 21.0,
+            out * 1.2 + Vec3::Z * 20.0,
+            out + Vec3::Z * 21.0,
+        ] {
             assert!(
                 world
                     .body(skin.body)
@@ -554,12 +558,340 @@ fn the_rim_of_a_sheet_runs_on_past_the_end_of_the_data_of_its_curve() {
     assert_eq!(world.deep_check(Some(skin.body)), vec![]);
 }
 
+/// Two faces along a fold at x = 10, z = 0 from y = 0 to 10, facing +z and +x: the ground from (0,0) and (10,0) up to
+/// the fold, from its end (10,10) along `rim` to (0,14) and back, and the wall upright below the fold down to z = −8.
+pub(crate) fn fold_with_rim(world: &mut World, rim: Vec<crate::ProfileSegment>) -> BodyId {
+    let corner = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let mut segments = vec![
+        segment(corner(0.0, 0.0), corner(10.0, 0.0), 1),
+        segment(corner(10.0, 0.0), corner(10.0, 10.0), 2),
+    ];
+    segments.extend(rim);
+    segments.push(segment(corner(0.0, 14.0), corner(0.0, 0.0), 3));
+    let corners = segments
+        .iter()
+        .map(|s| match s.direction {
+            pm_topology::Direction::Along => s.curve.eval(s.t0),
+            pm_topology::Direction::Against => s.curve.eval(s.t1),
+        })
+        .collect();
+    let level = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let ground = world
+        .planar_sheet(
+            Plane::new(level),
+            &[ProfileLoop { segments, corners }],
+            name(Token::Face, 7),
+            name(Token::Body, 7),
+        )
+        .expect("a ground");
+    let upright = [(0.0, 0.0), (0.0, -8.0), (10.0, -8.0), (10.0, 0.0)].map(|(y, z)| Vec3::new(10.0, y, z));
+    let wall = flat_faces(world, &[upright.to_vec()], false);
+    world.knit(&[ground, wall], false, None).expect("the fold").body
+}
+
+/// The rim of [`fold_with_rim`] from the end (10, 10) of the fold back over the wall to (20, `end`), on to (20, 14) and
+/// to (0, 14).
+fn turned_back_to(end: f64) -> Vec<crate::ProfileSegment> {
+    let corners = [(10.0, 10.0), (20.0, end), (20.0, 14.0), (0.0, 14.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    (0..3)
+        .map(|k| segment(corners[k], corners[k + 1], 4 + k as u32))
+        .collect()
+}
+
+/// The rim of [`fold_with_rim`] from the end (10, 10) of the fold along an arc of radius 2 that leaves it away from the
+/// wall and comes back to y = 10 at x = `back`, on to where the arc runs at 45 degrees, and to (20, 14) and (0, 14).
+pub(crate) fn bent_back_at(back: f64) -> Vec<crate::ProfileSegment> {
+    let half = (back - 10.0) / 2.0;
+    let about = Vec3::new(10.0 + half, 10.0 - sqrt(4.0 - half * half), 0.0);
+    let circle = Circle::new(Frame::new(about, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
+    let end = circle.eval(FRAC_PI_4);
+    vec![
+        crate::ProfileSegment {
+            t0: FRAC_PI_4,
+            t1: PI - acos(half / 2.0),
+            curve: Curve::Circle(circle),
+            direction: pm_topology::Direction::Against,
+            name: name(Token::Arc, 4),
+        },
+        segment(end, Vec3::new(20.0, 14.0, 0.0), 5),
+        segment(Vec3::new(20.0, 14.0, 0.0), Vec3::new(0.0, 14.0, 0.0), 6),
+    ]
+}
+
 #[test]
-fn a_rim_tangent_to_the_foot_of_a_wall_is_cut_where_the_grown_wall_crosses_it() {
+fn a_rim_that_bends_over_the_strip_farther_on_is_found_by_the_check_of_the_sheet() {
+    // By 1 outwards the ground goes on beyond the fold to x = 11 up to y = 10. The rim leaves the end of the fold away
+    // from that strip, so nothing at the vertex tells whether it comes back over it: at x = 11.5 it passes beyond the
+    // strip, and the offset is the ground with 10 mm² more and the wall 9 high. At x = 10.8 it cuts the end of the
+    // strip: the image of the ground covers a place twice, and its boundary crosses itself there.
+    for (back, whole) in [(11.5, true), (10.8, false)] {
+        let mut world = World::new();
+        let fold = fold_with_rim(&mut world, bent_back_at(back));
+        let given = area(&world, fold);
+        let faces = faces_of(&world, fold);
+        let skins = world
+            .offset_faces(&faces, 1.0, |_| name(Token::Body, 9))
+            .expect("the vertex tells nothing against it");
+        let skin = &skins[0];
+        assert_eq!(counts(&world, skin.body), (2, 10, 9), "{back}");
+        name_all(&mut world);
+        let found = world.deep_check(Some(skin.body));
+        if whole {
+            assert_eq!(found, vec![]);
+            assert!(near(area(&world, skin.body), given + 10.0 + 10.0));
+        } else {
+            let ground = skin
+                .faces
+                .iter()
+                .map(|&(_, image)| world.face(image))
+                .find(|image| image.normal(image.inner_point()).coincides(Vec3::Z, 1e-9))
+                .expect("the image of the ground");
+            assert!(
+                matches!(found[..], [DeepCheckError::LoopsCross { face, .. }] if face == ground.id()),
+                "{found:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_face_that_reaches_over_the_strip_beyond_its_edge_is_refused_at_the_vertex() {
+    // The rim of the ground turns back over the wall to (20, 9), in front of the plane y = 10 across the fold. By 1
+    // outwards the ground goes on beyond the fold to x = 11 up to y = 10, where its offset lies already beyond the
+    // rim: the wall over the ground and the one over the fold share a wedge. By 1 inwards nothing goes on.
+    let mut world = World::new();
+    let fold = fold_with_rim(&mut world, turned_back_to(9.0));
+    let faces = faces_of(&world, fold);
+    let before = sizes(&world);
+    let failed = world.offset_faces(&faces, 1.0, |_| name(Token::Body, 9)).err();
+    let Some(SkinError::OverlapsAtRim(vertex)) = failed else {
+        panic!("the offset covers itself: {failed:?}");
+    };
+    assert!(
+        world
+            .vertex(vertex)
+            .point()
+            .coincides(Vec3::new(10.0, 10.0, 0.0), LINEAR_RESOLUTION)
+    );
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+    let skins = world
+        .offset_faces(&faces, -1.0, |_| name(Token::Body, 9))
+        .expect("the ground goes on beyond the wall");
+    assert_eq!(counts(&world, skins[0].body), (2, 10, 9));
+    let found = area(&world, skins[0].body);
+    assert!(near(found, 185.0 + 80.0 - 20.0), "{found}");
+}
+
+#[test]
+fn the_strips_beyond_two_edges_of_a_face_that_looks_inwards_are_refused_at_their_vertex() {
+    // An L-shaped ground, whose corner V = (10, 10, 0) looks into it, with a wall down from either side of that corner.
+    // The walls part from V downwards. By 1 outwards the ground goes on beyond both edges, and both strips cover the
+    // square beside V.
+    let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    let faces = [
+        vec![
+            at(0.0, 0.0, 0.0),
+            at(20.0, 0.0, 0.0),
+            at(20.0, 10.0, 0.0),
+            at(10.0, 10.0, 0.0),
+            at(10.0, 20.0, 0.0),
+            at(0.0, 20.0, 0.0),
+        ],
+        vec![
+            at(10.0, 10.0, 0.0),
+            at(20.0, 10.0, 0.0),
+            at(20.0, 10.0, -8.0),
+            at(12.0, 10.0, -8.0),
+        ],
+        vec![
+            at(10.0, 20.0, 0.0),
+            at(10.0, 10.0, 0.0),
+            at(10.0, 12.0, -8.0),
+            at(10.0, 20.0, -8.0),
+        ],
+    ];
+    let mut world = World::new();
+    let sheet = flat_faces(&mut world, &faces, false);
+    let given = faces_of(&world, sheet);
+    let failed = world.offset_faces(&given, 1.0, |_| name(Token::Body, 9)).err();
+    let Some(SkinError::OverlapsAtRim(vertex)) = failed else {
+        panic!("the strips share a square: {failed:?}");
+    };
+    assert!(
+        world
+            .vertex(vertex)
+            .point()
+            .coincides(at(10.0, 10.0, 0.0), LINEAR_RESOLUTION)
+    );
+}
+
+#[test]
+fn a_sheet_ends_where_the_normals_at_its_rim_end() {
+    // The wall ends in the plane y = 10 across the fold, the ground goes on beyond it: along a slanted rim, along the
+    // arc of a rounded corner that is tangent to the fold, along a rim that turns back at the fold, in the plane
+    // itself, or along one that turns back less, with a wedge between it and the plane. By 1 inwards the offset of the
+    // ground is cut by that of the wall in a strip of 1 × 10 along the fold, not beyond it: a free edge in the plane y
+    // = 10 leads from the end of the new fold to the image of the vertex. By 1 outwards both offsets run on to the new
+    // fold, 10 long, and the strip is added. There the same free edge bounds the ground; where the rim turns back it
+    // runs on up to the new fold instead.
+    let corner = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let slanted = vec![segment(corner(10.0, 10.0), corner(0.0, 14.0), 4)];
+    let about = Frame::new(corner(6.0, 10.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let rounded = vec![
+        crate::ProfileSegment {
+            curve: Curve::Circle(Circle::new(about, 4.0)),
+            t0: 0.0,
+            t1: FRAC_PI_2,
+            direction: pm_topology::Direction::Along,
+            name: name(Token::Arc, 4),
+        },
+        segment(corner(6.0, 14.0), corner(0.0, 14.0), 5),
+    ];
+    let turned = vec![
+        segment(corner(10.0, 10.0), corner(20.0, 10.0), 4),
+        segment(corner(20.0, 10.0), corner(20.0, 14.0), 5),
+        segment(corner(20.0, 14.0), corner(0.0, 14.0), 6),
+    ];
+    let wedged = turned_back_to(11.0);
+    for (rim, ground, inwards, outwards) in [
+        (slanted, 120.0, (2, 8, 7), (2, 8, 7)),
+        (rounded, 140.0 - 16.0 + 4.0 * PI, (2, 9, 8), (2, 9, 8)),
+        (turned, 180.0, (2, 10, 9), (2, 9, 8)),
+        (wedged, 175.0, (2, 10, 9), (2, 10, 9)),
+    ] {
+        let mut base = World::new();
+        let fold = fold_with_rim(&mut base, rim);
+        for (distance, expected) in [(-1.0, inwards), (1.0, outwards)] {
+            let mut world = base.clone();
+            let faces = faces_of(&world, fold);
+            let skins = world
+                .offset_faces(&faces, distance, |_| name(Token::Body, 9))
+                .expect("the wall ends in the plane across the fold");
+            let [skin] = &skins[..] else {
+                panic!("one sheet, not {}", skins.len());
+            };
+            assert_eq!(counts(&world, skin.body), expected, "{ground} by {distance}");
+            let whole = ground + 80.0 + 20.0 * distance;
+            let found = area(&world, skin.body);
+            assert!(near(found, whole), "{ground} by {distance}: {found} instead of {whole}");
+            let tip = Vec3::new(10.0 + distance, 10.0, distance);
+            assert!(has_vertex(&world, skin.body, tip), "{ground} by {distance}");
+            let turns_outwards = ground == 180.0 && distance > 0.0;
+            assert_eq!(
+                has_vertex(&world, skin.body, Vec3::new(10.0, 10.0, distance)),
+                !turns_outwards,
+                "{ground} by {distance}"
+            );
+            name_all(&mut world);
+            assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+            assert_eq!(world.deep_check(Some(skin.body)), vec![]);
+        }
+    }
+}
+
+/// The fold of [`fold_with_rim`] with the slanted rim from its end (10, 10) to (0, 14), its ground divided by a
+/// straight edge from there to (0, `to`): two faces of one plane, the first of the fold.
+pub(crate) fn fold_with_a_divided_ground(world: &mut World, to: f64) -> BodyId {
+    let [end, far, divided] = [(10.0, 10.0), (0.0, 14.0), (0.0, to)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let ground = vec![Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), end, divided];
+    let upright = [(0.0, 0.0), (0.0, -8.0), (10.0, -8.0), (10.0, 0.0)].map(|(y, z)| Vec3::new(10.0, y, z));
+    flat_faces(world, &[ground, vec![end, far, divided], upright.to_vec()], false)
+}
+
+/// Three faces: a square ground of 10 × 10 facing +z, a wall upright below its side x = 10, 8 high and facing +x, and a
+/// quarter of a cylinder of radius 3 in which the ground goes on downwards beyond its side y = 10, or beyond y = 0
+/// where `at_start`.
+pub(crate) fn fold_into_a_round(world: &mut World, at_start: bool) -> BodyId {
+    let ground = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let upright = [(0.0, 0.0), (0.0, -8.0), (10.0, -8.0), (10.0, 0.0)].map(|(y, z)| Vec3::new(10.0, y, z));
+    let flats = flat_faces(world, &[ground.to_vec(), upright.to_vec()], false);
+    // From straight up (u = 0) away from the ground, along x from 0 to 10.
+    let (y, axis, along) = if at_start {
+        (0.0, Vec3::X, (0.0, 10.0))
+    } else {
+        (10.0, -Vec3::X, (-10.0, 0.0))
+    };
+    let frame = Frame::new(Vec3::new(0.0, y, -3.0), axis, Vec3::Z).expect("not parallel");
+    let round = strip(
+        world,
+        &Surface::Cylinder(Cylinder::new(frame, 3.0)),
+        (0.0, FRAC_PI_2),
+        along,
+    );
+    world
+        .knit(&[flats, round], false, None)
+        .expect("the round begins at a side of the ground")
+        .body
+}
+
+#[test]
+fn a_face_that_ends_in_the_plane_across_a_cut_hands_on_to_the_one_across_its_smooth_edge() {
+    // By 1 inwards the wall ends in the plane across the fold and cuts the ground in a strip of 1 × 10 along the fold,
+    // not beyond it. Where an edge of the ground runs in that plane, the first face of the ground ends at the tip, and
+    // the face across goes on from the image of the vertex; where it runs beyond the plane, the first goes on itself.
+    for to in [10.0, 12.0] {
+        let mut world = World::new();
+        let fold = fold_with_a_divided_ground(&mut world, to);
+        let faces = faces_of(&world, fold);
+        let skins = world
+            .offset_faces(&faces, -1.0, |_| name(Token::Body, 9))
+            .expect("the wall ends in the plane across the fold");
+        let skin = skins[0].body;
+        // The four corners of the wall, two more of the first face of the ground and two of the second.
+        assert_eq!(counts(&world, skin), (3, 10, 8), "{to}");
+        assert!(near(area(&world, skin), 120.0 + 80.0 - 20.0), "{to}");
+        for corner in [
+            Vec3::new(9.0, 10.0, -1.0),
+            Vec3::new(10.0, 10.0, -1.0),
+            Vec3::new(0.0, to, -1.0),
+        ] {
+            assert!(has_vertex(&world, skin, corner), "{to}: {corner:?}");
+        }
+        name_all(&mut world);
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+        assert_eq!(world.deep_check(Some(skin)), vec![]);
+    }
+    // Before the plane the new fold crosses the image of the edge.
+    let mut world = World::new();
+    let fold = fold_with_a_divided_ground(&mut world, 5.0);
+    let faces = faces_of(&world, fold);
+    let before = sizes(&world);
+    let failed = world.offset_faces(&faces, -1.0, |_| name(Token::Body, 9));
+    let Err(SkinError::OverlapsAtRim(vertex)) = failed else {
+        panic!("the new fold crosses the edge: {failed:?}");
+    };
+    assert!(
+        world
+            .vertex(vertex)
+            .point()
+            .coincides(Vec3::new(10.0, 10.0, 0.0), 1e-12)
+    );
+    assert_eq!(sizes(&world), before);
+
+    // The same where the face across is a round tangent to the ground, at either end of the fold.
+    for at_start in [false, true] {
+        let mut world = World::new();
+        let fold = fold_into_a_round(&mut world, at_start);
+        let faces = faces_of(&world, fold);
+        let skins = world
+            .offset_faces(&faces, -1.0, |_| name(Token::Body, 9))
+            .expect("the wall ends in the plane across the fold");
+        let skin = skins[0].body;
+        // The round has three corners of its own.
+        assert_eq!(counts(&world, skin), (3, 11, 9), "{at_start}");
+        assert!(near(area(&world, skin), 100.0 + 80.0 - 20.0 + 10.0 * PI), "{at_start}");
+        name_all(&mut world);
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+        assert_eq!(world.deep_check(Some(skin)), vec![]);
+    }
+}
+
+#[test]
+fn a_rim_tangent_to_the_foot_of_a_round_wall_is_refused_at_its_vertex() {
     // A floor in z = 0 whose straight rim y = −5 runs tangentially into the foot of a round wall of radius 5 about the
-    // z axis, which stands on it. By 1 the floor lies at z = 1 and the wall has the radius 6: the image of the rim
-    // starts inside the wall and leaves it at x = √11. From there the foot goes on to (0, −6) as a free edge of the
-    // wall alone.
+    // z axis, which stands on it. By 1 the floor lies at z = 1 and the wall has the radius 6. The floor lies on one
+    // side of its rim only: the wall is cut at z = 1 from (6, 0) to (√11, −5) and goes down to its own foot at z = 0
+    // beyond that. So the two offsets end apart, neither of them in the plane across the foot at (0, −5).
     let mut world = World::new();
     let arc = crate::ProfileSegment {
         curve: Curve::Circle(Circle::new(
@@ -598,27 +930,13 @@ fn a_rim_tangent_to_the_foot_of_a_wall_is_cut_where_the_grown_wall_crosses_it() 
         .expect("one edge in common")
         .body;
     let faces = faces_of(&world, sheet);
-    let skins = world
-        .offset_faces(&faces, 1.0, |_| name(Token::Body, 9))
-        .expect("the rim is cut by the wall");
-    let [skin] = skins.as_slice() else {
-        panic!("one sheet, not {}", skins.len());
+    let before = sizes(&world);
+    let failed = world.offset_faces(&faces, 1.0, |_| name(Token::Body, 9)).err();
+    let Some(SkinError::OverlapsAtRim(vertex)) = failed else {
+        panic!("the offsets end apart: {failed:?}");
     };
-    assert_eq!(counts(&world, skin.body), (2, 8, 7));
-    for (x, y) in [(sqrt(11.0), -5.0), (0.0, -6.0), (6.0, 0.0)] {
-        assert!(has_vertex(&world, skin.body, Vec3::new(x, y, 1.0)), "({x}, {y})");
-    }
-    // The floor is 20 × 5 without the disc of radius 6 between y = −5 and y = 0; the wall a quarter turn, 9 high.
-    let under = 2.5 * sqrt(11.0) + 18.0 * (FRAC_PI_2 - acos(5.0 / 6.0));
-    let expected = 100.0 - under + 6.0 * FRAC_PI_2 * 9.0;
-    assert!(
-        (area(&world, skin.body) - expected).abs() < 1e-6 * expected,
-        "{}",
-        area(&world, skin.body)
-    );
-    name_all(&mut world);
-    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
-    assert_eq!(world.deep_check(Some(skin.body)), vec![]);
+    assert!(world.vertex(vertex).point().coincides(p[0], LINEAR_RESOLUTION));
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
 }
 
 /// The post of the radius 3 at the floor z = 0 that widens upwards by 45° about the z axis.
@@ -819,54 +1137,97 @@ pub(crate) fn pyramid(world: &mut World, base: [(f64, f64); 4]) -> BodyId {
     )
 }
 
+/// The flat faces bounded by `polygons`, each facing the side from which its corners run counterclockwise, knit along
+/// the sides they share: a solid (`closed`), or a sheet.
+fn flat_faces(world: &mut World, polygons: &[Vec<Vec3>], closed: bool) -> BodyId {
+    let sheets: Vec<BodyId> = polygons
+        .iter()
+        .zip(1..)
+        .map(|(corners, number)| {
+            let normal = Vec3::area_vector(corners.iter().copied())
+                .normalized()
+                .expect("a polygon of an area");
+            let along = (corners[1] - corners[0]).normalized().expect("apart");
+            let frame = Frame::new(corners[0], normal, along).expect("not parallel");
+            let segments = (0..corners.len())
+                .map(|k| segment(corners[k], corners[(k + 1) % corners.len()], 10 * number + k as u32))
+                .collect();
+            let corners = corners.clone();
+            world
+                .planar_sheet(
+                    Plane::new(frame),
+                    &[ProfileLoop { segments, corners }],
+                    name(Token::Face, number),
+                    name(Token::Body, number),
+                )
+                .expect("a polygon")
+        })
+        .collect();
+    world
+        .knit(&sheets, closed, None)
+        .expect("faces that share their edges")
+        .body
+}
+
 /// The four triangles from `apex` to the sides of the quadrilateral `base`, as one sheet whose faces face the side from
 /// which `base` runs counterclockwise.
 fn triangles_around(world: &mut World, apex: Vec3, base: [Vec3; 4]) -> BodyId {
-    let mut sheets = Vec::new();
-    for k in 0..4 {
-        let (a, b) = (base[k], base[(k + 1) % 4]);
-        let normal = (b - a).cross(apex - a).normalized().expect("a triangle of an area");
-        let frame = Frame::new(a, normal, (b - a).normalized().expect("apart")).expect("not parallel");
-        let n = 10 * k as u32;
-        let segments = vec![segment(a, b, n + 1), segment(b, apex, n + 2), segment(apex, a, n + 3)];
-        let corners = vec![a, b, apex];
-        let side = world
-            .planar_sheet(
-                Plane::new(frame),
-                &[ProfileLoop { segments, corners }],
-                name(Token::Face, k as u32 + 1),
-                name(Token::Body, k as u32 + 1),
-            )
-            .expect("a triangle");
-        sheets.push(side);
-    }
-    let pyramid = world
-        .knit(&sheets, false, None)
-        .expect("sides that share their edges")
-        .body;
+    let sides: Vec<Vec<Vec3>> = (0..4).map(|k| vec![base[k], base[(k + 1) % 4], apex]).collect();
+    let pyramid = flat_faces(world, &sides, false);
     assert_eq!(counts(world, pyramid), (4, 8, 5));
     pyramid
+}
+
+/// Four flat faces around `apex`, as one sheet that faces the side from which the points `towards` run counterclockwise
+/// about it. Four edges run from the apex towards these points, each `length` long, and between two neighbours lies the
+/// quadrilateral with a right angle at the end of either: the boundary leaves every edge in the plane across it.
+fn kites_around(world: &mut World, apex: Vec3, towards: [Vec3; 4], length: f64) -> BodyId {
+    let along = towards.map(|point| (point - apex).normalized().expect("apart from the apex"));
+    let kites: Vec<Vec<Vec3>> = (0..4)
+        .map(|k| {
+            let (a, b) = (along[k], along[(k + 1) % 4]);
+            let far = (a + b) * (length / (1.0 + a.dot(b)));
+            vec![apex + a * length, apex + far, apex + b * length, apex]
+        })
+        .collect();
+    let sheet = flat_faces(world, &kites, false);
+    assert_eq!(counts(world, sheet), (4, 12, 9));
+    sheet
 }
 
 #[test]
 fn four_faces_whose_offsets_share_a_point_keep_their_vertex() {
     // A pyramid over a square with its corners 10 from the axis: its sides are the planes ±x ± y + z = 10, and their
-    // offsets by 1 the planes ±x ± y + z = 10 + √3, which share the point (0, 0, 10 + √3). The boundary of every side
-    // moves with its plane, up by 1 / √3, and the skin is the same pyramid from that apex down to there: larger by
-    // the factor (10 + 2 / √3) / 10 in every length.
+    // offsets by 1 the planes ±x ± y + z = 10 + √3, which share the point (0, 0, 10 + √3), the one point over the apex.
+    // At the foot every edge ends in the plane across it: the one down to (10, 0, 0) in x − z = 10, between the tip
+    // (10 + √3 / 2, 0, √3 / 2) on both planes and the images (10 + 1 / √3, ±1 / √3, 1 / √3) of the vertex. So a side,
+    // an equilateral triangle of the edge 10 √2, keeps its area 50 √3 and gets over each of its two edges a strip of
+    // the width 1 / √2, 10 √2 long at the triangle and √6 / 2 longer at the new edge, which runs up to the new apex.
     let mut world = World::new();
     let body = pyramid(&mut world, [(10.0, 0.0), (0.0, 10.0), (-10.0, 0.0), (0.0, -10.0)]);
-    let before = area(&world, body);
-    let skin = skin_of(&mut world, body, 1.0);
+    name_all(&mut world);
+    let faces = faces_of(&world, body);
+    let skins = world
+        .offset_faces(&faces, 1.0, |_| name(Token::Body, 9))
+        .expect("the planes meet in a point");
+    let skin = skins[0].body;
+    // At each of the four vertices of the boundary two more edges and two more points.
+    assert_eq!(counts(&world, skin), (4, 8 + 2 * 4, 5 + 2 * 4));
     let root = sqrt(3.0);
-    let grown = (10.0 + 2.0 / root) / 10.0;
     assert!(has_vertex(&world, skin, Vec3::new(0.0, 0.0, 10.0 + root)));
-    assert!(has_vertex(&world, skin, Vec3::new(10.0 * grown, 0.0, 1.0 / root)));
-    assert!(
-        near(area(&world, skin), before * grown * grown),
-        "{}",
-        area(&world, skin)
-    );
+    assert!(has_vertex(&world, skin, Vec3::new(10.0 + root / 2.0, 0.0, root / 2.0)));
+    for side in [1.0, -1.0] {
+        assert!(has_vertex(
+            &world,
+            skin,
+            Vec3::new(10.0 + 1.0 / root, side / root, 1.0 / root)
+        ));
+    }
+    let strip = (10.0 * SQRT_2 + sqrt(6.0) / 4.0) / SQRT_2;
+    let expected = 4.0 * (50.0 * root + 2.0 * strip);
+    assert!(near(area(&world, skin), expected), "{}", area(&world, skin));
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(skin)), vec![], "the full check");
 }
 
 #[test]
@@ -934,14 +1295,16 @@ fn corner_points(world: &World, faces: &[FaceId], apex: Vec3, distance: f64) -> 
 
 #[test]
 fn faces_whose_offsets_meet_in_no_point_split_a_vertex() {
-    // A pyramid whose four sides are as many triangles: the offsets of its sides are four planes that share no point. Outwards and inwards two of
-    // them become neighbours: the new corner is that of the solid below the four planes, two points and a ridge.
+    // The upper part of a pyramid without symmetry: the offsets of its sides are four planes that share no point.
+    // Outwards and inwards two of them become neighbours: the new corner is that of the solid below the four planes,
+    // two points and a ridge. At the foot every edge ends in the plane across it, in which both sides end as well.
     for distance in [1.0, -1.0] {
         let mut world = World::new();
-        let body = pyramid(&mut world, [(10.0, 0.0), (0.0, 10.0), (-6.0, 0.0), (0.0, -4.0)]);
+        let apex = Vec3::new(0.0, 0.0, 10.0);
+        let base = [(10.0, 0.0), (0.0, 10.0), (-6.0, 0.0), (0.0, -4.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+        let body = kites_around(&mut world, apex, base, 10.0);
         name_all(&mut world);
         let faces = faces_of(&world, body);
-        let apex = Vec3::new(0.0, 0.0, 10.0);
         let expected = corner_points(&world, &faces, apex, distance);
         assert_eq!(expected.len(), 2, "{expected:?}");
         let skins = world
@@ -951,9 +1314,11 @@ fn faces_whose_offsets_meet_in_no_point_split_a_vertex() {
         for point in expected {
             assert!(has_vertex(&world, skin.body, point), "{point:?}");
         }
-        // A ridge and the two points of the apex; at each of the four corners of the boundary a free edge between two
-        // points.
-        assert_eq!(counts(&world, skin.body), (4, 8 + 1 + 4, 2 + 2 * 4));
+        assert_eq!(
+            counts(&world, skin.body),
+            (4, 12 + 1, 9 + 1),
+            "a ridge and a point more"
+        );
         // The boundary of every face moves with its plane; the free edges lie along the edges between two faces.
         for &(old, new) in &skin.edges {
             let (old, new) = (world.edge(old), world.edge(new));
@@ -986,21 +1351,12 @@ fn faces_whose_offsets_meet_in_no_point_split_a_vertex() {
 /// The four-sided pyramid with its base on the ground plane, closed as a solid.
 pub(crate) fn closed_pyramid(world: &mut World) -> BodyId {
     let base = [(10.0, 0.0), (0.0, 10.0), (-6.0, 0.0), (0.0, -4.0)];
-    let sides = pyramid(world, base);
-    let corners: Vec<Vec3> = base.iter().rev().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
-    let segments = (0..4)
-        .map(|k| segment(corners[k], corners[(k + 1) % 4], 50 + k as u32))
-        .collect();
-    let ground = Plane::new(Frame::new(Vec3::ZERO, -Vec3::Z, Vec3::X).expect("not parallel"));
-    let bottom = world
-        .planar_sheet(
-            ground,
-            &[ProfileLoop { segments, corners }],
-            name(Token::Face, 9),
-            name(Token::Body, 8),
-        )
-        .expect("a quadrilateral");
-    world.knit(&[sides, bottom], true, None).expect("a closed surface").body
+    let base = base.map(|(x, y)| Vec3::new(x, y, 0.0));
+    let apex = Vec3::new(0.0, 0.0, 10.0);
+    let sides = (0..4).map(|k| vec![base[k], base[(k + 1) % 4], apex]);
+    let bottom = base.iter().rev().copied().collect();
+    let faces: Vec<Vec<Vec3>> = sides.chain([bottom]).collect();
+    flat_faces(world, &faces, true)
 }
 
 #[test]
@@ -1053,7 +1409,12 @@ fn faces_that_form_a_saddle_split_no_vertex() {
         (-9.0, 0.0, 7.0),
         (0.0, -11.0, -8.0),
     ];
-    let body = triangles_around(&mut world, Vec3::ZERO, corners.map(|(x, y, z)| Vec3::new(x, y, z)));
+    let body = kites_around(
+        &mut world,
+        Vec3::ZERO,
+        corners.map(|(x, y, z)| Vec3::new(x, y, z)),
+        10.0,
+    );
     let faces = faces_of(&world, body);
     let before = sizes(&world);
     let failed = world.offset_faces(&faces, 1.0, |_| name(Token::Body, 9));
@@ -1140,13 +1501,25 @@ fn raw_skin(world: &mut World, body: BodyId, distance: f64) -> Result<(), SkinEr
 }
 
 /// The face of `body` whose normal at its inner point is `normal`.
-fn face_facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
+pub(crate) fn face_facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
     world
         .body(body)
         .faces()
         .find(|f| f.normal(f.inner_point()).coincides(normal, 1e-9))
         .expect("a face of that normal")
         .id()
+}
+
+/// The two lanes of the edge between the faces `a` and `b`, in the order of the lanes of the edge.
+pub(crate) fn lanes_between(world: &World, a: FaceId, b: FaceId) -> [LaneRef<'_>; 2] {
+    let edge = world
+        .face(a)
+        .lanes()
+        .map(|lane| lane.edge())
+        .find(|edge| edge.lanes().any(|lane| lane.face().id() == b))
+        .expect("an edge between the two faces");
+    let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
+    lanes.try_into().expect("an edge between two faces has two lanes")
 }
 
 fn volume(world: &World, body: BodyId) -> f64 {
@@ -1235,6 +1608,278 @@ fn faces_tangent_to_each_other_that_move_apart_meet_at_a_step() {
             "{corner:?}"
         );
     }
+}
+
+#[test]
+fn a_step_that_lies_across_the_edges_beside_it_takes_their_mitre() {
+    // The slot 4 long with ends of radius 1, 5 high: its flat side at y = 0 moves outwards by 2, every other face by 1.
+    // The steps where the half cylinders are tangent to the flat side stand across the edges of the bottom and of the
+    // top: the step faces lie in the planes of the mitres over their ends and reach from z = −1 to 6. The section is
+    // the rectangle of 4 × 5 with two half discs of radius 2.
+    let mut world = World::new();
+    let body = extruded(&mut world, 1, 0.0, &[slot()], 5.0);
+    let flat = face_facing(&world, body, -Vec3::Y);
+    let offset = regular_offset(&mut world, body, |face| if face == flat { 2.0 } else { 1.0 });
+    let [outer] = offset[..] else {
+        panic!("one solid, got {offset:?}");
+    };
+    assert_eq!(
+        counts(&world, outer),
+        (8, 18, 12),
+        "two step faces, an edge across each at either end"
+    );
+    assert!(
+        near(volume(&world, outer), (20.0 + 4.0 * PI) * 7.0),
+        "{}",
+        volume(&world, outer)
+    );
+}
+
+/// The box [0, 20] × [0, 10] with its top at z = 30 and its bottom in the plane z = 0.75 x, whose side y = 0 is divided
+/// into two faces by the upright edge x = 8.
+fn slanted_box_with_a_divided_side(world: &mut World) -> BodyId {
+    let bottom = |x: f64, y: f64| Vec3::new(x, y, 0.75 * x);
+    let top = |x: f64, y: f64| Vec3::new(x, y, 30.0);
+    let faces = [
+        vec![bottom(0.0, 0.0), bottom(8.0, 0.0), top(8.0, 0.0), top(0.0, 0.0)],
+        vec![bottom(8.0, 0.0), bottom(20.0, 0.0), top(20.0, 0.0), top(8.0, 0.0)],
+        vec![bottom(20.0, 10.0), bottom(0.0, 10.0), top(0.0, 10.0), top(20.0, 10.0)],
+        vec![bottom(0.0, 10.0), bottom(0.0, 0.0), top(0.0, 0.0), top(0.0, 10.0)],
+        vec![bottom(20.0, 0.0), bottom(20.0, 10.0), top(20.0, 10.0), top(20.0, 0.0)],
+        vec![
+            bottom(0.0, 0.0),
+            bottom(0.0, 10.0),
+            bottom(20.0, 10.0),
+            bottom(20.0, 0.0),
+            bottom(8.0, 0.0),
+        ],
+        vec![
+            top(0.0, 0.0),
+            top(8.0, 0.0),
+            top(20.0, 0.0),
+            top(20.0, 10.0),
+            top(0.0, 10.0),
+        ],
+    ];
+    flat_faces(world, &faces, true)
+}
+
+#[test]
+fn a_step_askew_to_the_edges_beside_it_ends_in_a_ruling_and_their_mitre_stands_beyond_it() {
+    // Of the box with the slanted bottom, whose normal is (0.6, 0, −0.8), the bottom moves outwards by 2, the side at
+    // x < 8 by a and the one at x > 8 by b. The step between the two ends with the normal of the vertex V = (8, 0, 6),
+    // from (8, −a, 6) to (8, −b, 6), and both edges of the bottom in the plane 0.8 (x − 8) + 0.6 (z − 6) = 0 across
+    // them, at (9.2, −a, 4.4) and (9.2, −b, 4.4): between them stands the mitre. The box grows below by 2 · 1.25 over
+    // all its ground, to 10 · 500. Before y = 0 the faces move over what lies above the new bottom z = 0.75 x − 2.5: at
+    // x < 8 over 236, at x > 8 over 264, and the triangle of 1.5 between the step and the mitre goes with the left.
+    for (left, right) in [(3.0, 1.0), (1.0, 3.0), (3.0, 0.0)] {
+        let mut world = World::new();
+        let body = slanted_box_with_a_divided_side(&mut world);
+        let slanted = face_facing(&world, body, Vec3::new(0.6, 0.0, -0.8));
+        let side_at = |x: f64| {
+            world
+                .body(body)
+                .faces()
+                .find(|f| {
+                    let uv = f.inner_point();
+                    let inside = f.surface().eval(uv.x, uv.y);
+                    f.normal(uv).coincides(-Vec3::Y, 1e-9) && (inside.x < 8.0) == (x < 8.0)
+                })
+                .expect("a part of the divided side")
+                .id()
+        };
+        let (first, second) = (side_at(4.0), side_at(14.0));
+        let moves = [(slanted, 2.0), (first, left), (second, right)];
+        let distance = |face| moves.iter().find(|(id, _)| *id == face).map_or(0.0, |&(_, d)| d);
+        let offset = regular_offset(&mut world, body, distance);
+        let [outer] = offset[..] else {
+            panic!("one solid, got {offset:?}");
+        };
+        // The step and the mitre more; four points for V and two for the upper end of the step.
+        assert_eq!(counts(&world, outer), (9, 21, 14), "{left}, {right}");
+        for y in [-left, -right] {
+            assert!(has_vertex(&world, outer, Vec3::new(8.0, y, 6.0)), "{left}, {right}");
+            assert!(has_vertex(&world, outer, Vec3::new(9.2, y, 4.4)), "{left}, {right}");
+        }
+        let expected = 5000.0 + left * (236.0 + 1.5) + right * (264.0 - 1.5);
+        assert!(
+            near(volume(&world, outer), expected),
+            "{left}, {right}: {} instead of {expected}",
+            volume(&world, outer)
+        );
+    }
+}
+
+/// The slab over 0 ≤ x ≤ 20 between z = 26 and z = 30 with the walls y = 10 and y = `lean` (z − 30), whose top is
+/// divided along the arc x = 8 + 4 √(1 − (y/10 − 0.5)²) of an ellipse from y = 0 to y = 10.
+fn slab_with_a_top_divided_along_an_arc(world: &mut World, lean: f64) -> BodyId {
+    let at = |x: f64, far: bool, z: f64| Vec3::new(x, if far { 10.0 } else { lean * (z - 30.0) }, z);
+    let ring = |x: f64| {
+        vec![
+            at(x, false, 26.0),
+            at(x, false, 30.0),
+            at(x, true, 30.0),
+            at(x, true, 26.0),
+        ]
+    };
+    let (left, right) = (ring(0.0), ring(20.0));
+    let mut faces: Vec<Vec<Vec3>> = (0..4)
+        .map(|k| vec![left[k], right[k], right[(k + 1) % 4], left[(k + 1) % 4]])
+        .collect();
+    faces.push(left.clone());
+    faces.push(right.iter().rev().copied().collect());
+    let body = flat_faces(world, &faces, true);
+    let top = face_facing(world, body, Vec3::Z);
+    // Seen from above the arc runs from y = 0 to y = 10 as its parameter goes from π/3 to 2π/3.
+    let frame = Frame::new(Vec3::new(8.0, 5.0, 30.0), Vec3::Z, -Vec3::Y).expect("not parallel");
+    let arc = Curve::Ellipse(Ellipse::new(frame, 10.0, 4.0));
+    let (t0, t1) = (PI / 3.0, 2.0 * PI / 3.0);
+    let ends = [t0, t1].map(|t| {
+        let point = arc.eval(t);
+        let rim = world
+            .face(top)
+            .lanes()
+            .map(|lane| lane.edge())
+            .find(|edge| edge.curve().project(point, edge.t0(), edge.t1()).1 < 1e-9)
+            .expect("the arc ends at the rim");
+        let (edge, t) = (rim.id(), rim.curve().project(point, rim.t0(), rim.t1()).0);
+        let vertex = world.add_vertex(point, None, None);
+        world.split_edges(&[crate::EdgeSplit { edge, t, vertex }]);
+        vertex
+    });
+    let (pcurve, off) = crate::ruled::on_side(world.face(top).surface(), &arc, (t0, t1), false).expect("on the top");
+    assert!(off < 1e-9);
+    let edge = world.add_edge(arc, t0, t1, Some(ends[0]), Some(ends[1]), None, None);
+    let halves = world.imprint_face(top, &[crate::ImprintEdge { edge, pcurve }]);
+    assert_eq!(halves.len(), 2);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    body
+}
+
+#[test]
+fn a_step_over_an_arc_of_an_ellipse_ends_in_the_wall_it_runs_into() {
+    // The top moves up by 2 on the side of x = 0 of the arc and by 1 beyond it. The step between them is the piece of
+    // the elliptic cylinder over the arc; at the wall y = lean (z − 30), which stays, it ends in its section with that
+    // wall: a ruling where the wall is upright, a curve where it leans inwards. Where the wall leans outwards or an
+    // upright one moves out by 1, both parts of the top grow over its upper edge, each up to the plane across that edge
+    // at the end of the arc, in which a mitre stands over the end of the step.
+    let arc_at = |y: f64| 8.0 + 4.0 * sqrt(1.0 - (y / 10.0 - 0.5) * (y / 10.0 - 0.5));
+    for (lean, out) in [(0.0, 0.0), (0.5, 0.0), (-0.5, 0.0), (0.0, 1.0)] {
+        let mut world = World::new();
+        let body = slab_with_a_top_divided_along_an_arc(&mut world, lean);
+        let tops: Vec<(FaceId, f64)> = world
+            .body(body)
+            .faces()
+            .filter(|f| f.normal(f.inner_point()).coincides(Vec3::Z, 1e-9))
+            .map(|f| (f.id(), if f.point(f.inner_point()).x < 11.0 { 2.0 } else { 1.0 }))
+            .collect();
+        assert!(tops.len() == 2 && tops[0].1 != tops[1].1);
+        let wall = world
+            .body(body)
+            .faces()
+            .find(|f| f.normal(f.inner_point()).y < -0.5)
+            .expect("the wall y = 0")
+            .id();
+        let distance = |face| match tops.iter().find(|(id, _)| *id == face) {
+            Some(&(_, up)) => up,
+            None if face == wall => out,
+            None => 0.0,
+        };
+        let offset = regular_offset(&mut world, body, distance);
+        let [solid] = offset[..] else {
+            panic!("one solid, got {offset:?}");
+        };
+        let grows = out > 0.0 || lean < 0.0;
+        assert_eq!(
+            world.body(solid).faces().count(),
+            if grows { 9 } else { 8 },
+            "{lean}, {out}"
+        );
+        // The slab, the layer of 1 over all of the top, and the one over the piece before the arc.
+        let mut expected = 20.0 * (40.0 + 8.0 * lean + 4.0 * out) + 20.0 * (10.0 - lean / 2.0 + out);
+        let (layers, parts) = (200, 1000);
+        for i in 0..layers {
+            let from = lean * (1.0 + (f64::from(i) + 0.5) / f64::from(layers));
+            let step = (10.0 - from) / f64::from(parts);
+            let area: f64 = (0..parts)
+                .map(|k| arc_at((from + step * (f64::from(k) + 0.5)).max(0.0)) * step)
+                .sum();
+            expected += area / f64::from(layers);
+        }
+        expected += out * arc_at(0.0);
+        let found = volume(&world, solid);
+        assert!(
+            (found - expected).abs() < 1e-4,
+            "{lean}, {out}: {found} instead of {expected}"
+        );
+    }
+}
+
+#[test]
+fn a_round_step_that_ends_askew_at_a_cut_keeps_its_length() {
+    // The column of radius 10 up to z = 20 with its top edge rounded by 4, cut off at x = 3: the top, its round and
+    // the cut meet at V = (3, √27, 20), where the edge of the top runs along the circle of radius 6. The cut moves
+    // outwards by 1.5, the top by 2, the round and the wall it is tangent to by 1, the bottom stays. The step over the
+    // circle ends above V; the edges of the cut end in the plane y = √27 across them, at (4.5, √27, 22) on the top and
+    // on the round, now of radius 5 about the circle of radius 6 at z = 16, at x = 4.5.
+    let mut world = World::new();
+    let whole = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 20.0);
+    let top = face_facing(&world, whole, Vec3::Z);
+    let rim = world.face(top).lanes().map(|lane| lane.edge().id()).collect();
+    crate::blend_tests::fillet(&mut world, whole, &[(rim, 4.0)]).expect("the round fits on the column");
+    let half = block(&mut world, 2, Vec3::new(3.0, -20.0, -5.0), Vec3::new(20.0, 20.0, 30.0));
+    let cut = world.boolean(whole, &[half], BoolOp::Subtract).expect("a cut").bodies[0];
+    let (top, bottom) = (face_facing(&world, cut, Vec3::Z), face_facing(&world, cut, -Vec3::Z));
+    let end = face_facing(&world, cut, Vec3::X);
+    let moved_by = |up: f64| {
+        move |face: FaceId| match face {
+            face if face == top => up,
+            face if face == bottom => 0.0,
+            face if face == end => 1.5,
+            _ => 1.0,
+        }
+    };
+    let even = regular_offset(&mut world, cut, moved_by(1.0));
+    let stepped = regular_offset(&mut world, cut, moved_by(2.0));
+    let ([even], [stepped]) = (&even[..], &stepped[..]) else {
+        panic!("one solid each, got {even:?} and {stepped:?}");
+    };
+    let across = sqrt(27.0);
+    let ring = |x: f64| sqrt(x * x + 27.0) - 6.0;
+    for side in [across, -across] {
+        for z in [21.0, 22.0] {
+            assert!(has_vertex(&world, *stepped, Vec3::new(3.0, side, z)));
+        }
+        assert!(has_vertex(&world, *stepped, Vec3::new(4.5, side, 22.0)));
+        let on_the_round = Vec3::new(4.5, side, 16.0 + sqrt(25.0 - ring(4.5) * ring(4.5)));
+        // The plane is that across the edge of the round and the cut, which is fitted: its tangent turns the plane.
+        let ends_there = |v: VertexRef<'_>| v.point().coincides(on_the_round, FIT_ACCURACY);
+        assert!(world.body(*stepped).vertices().any(ends_there), "{side}");
+    }
+    // The step and a mitre at each of its ends more.
+    assert_eq!(
+        world.body(*stepped).faces().count(),
+        world.body(*even).faces().count() + 3
+    );
+    // The top by 1 more lifts its area, the disc of radius 6 at x < 3, and the strip up to the new edge, 1.5 wide and
+    // 2 √27 long, from where the body without the step ends there: at z = 21 over the disc and on the round beyond it.
+    let disc = 36.0 * (PI - acos(0.5)) + 3.0 * across;
+    let mut strip = 0.0;
+    let (across_parts, along_parts) = (300, 1000);
+    let (dx, dy) = (1.5 / f64::from(across_parts), 2.0 * across / f64::from(along_parts));
+    for i in 0..across_parts {
+        for k in 0..along_parts {
+            let (x, y) = (3.0 + dx * (f64::from(i) + 0.5), dy * (f64::from(k) + 0.5) - across);
+            let out = (sqrt(x * x + y * y) - 6.0).max(0.0);
+            strip += (22.0 - 16.0 - sqrt(25.0 - out * out)) * dx * dy;
+        }
+    }
+    let lifted = volume(&world, *stepped) - volume(&world, *even);
+    assert!(
+        (lifted - disc - strip).abs() < 1e-4,
+        "{lifted} instead of {}",
+        disc + strip
+    );
 }
 
 #[test]

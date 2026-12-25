@@ -8,11 +8,11 @@ use std::cmp::Ordering;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use pm_geometry::{CubicEnds, Curve, KnotVector, NurbsError, greville_abscissae};
+use pm_geometry::{CubicEnds, Curve, CurveEval, KnotVector, NurbsError, greville_abscissae};
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    CONSTRAINT_RESOLUTION, Comparison, LINEAR_RESOLUTION, SolveError, Vec3, classify, compare_exact, equal_exact,
-    smaller_exact,
+    CONSTRAINT_RESOLUTION, Comparison, LINEAR_RESOLUTION, SolveError, Transform, Vec3, classify, compare_exact,
+    equal_exact, smaller_exact,
 };
 
 use crate::curve::beyond_resolution;
@@ -157,6 +157,7 @@ pub struct FixedPlaneEntity {
 ///
 /// Invariant: it belongs to a derivation; its curve is a line, a circle, an ellipse or a NURBS curve, no curve on a
 /// surface (which the derivation fits); its range ascends; its ends lie at the ends of the curve over the range;
+/// without ends, the range is the period of the curve, which goes on over its start wherever it is cut;
 /// `on_faces`, where present, is kept for this curve over this range, and only a fixed curve of a Surface Sketch (and
 /// its copies on other turns) has one. Established by the derivation that yields it (Convert of a curve for which the
 /// sketch has no entity built from points, the boundary of a Surface Sketch or an offset of a fixed Curve).
@@ -171,7 +172,8 @@ pub struct FixedCurveEntity<P> {
     pub t0: f64,
     /// The end of the range of its parameter.
     pub t1: f64,
-    /// The points at its start and its end; none if the curve is closed over the range.
+    /// The points at its start and its end, one point twice where it ends where it starts, with a corner there or
+    /// without; none if the curve is closed over the range.
     pub ends: Option<[P; 2]>,
     /// The Curve on the Faces of a Surface Sketch the curve was converted from, its image there; none for a curve that
     /// lies in a plane or in space, or that no Curve on the Faces gives.
@@ -217,6 +219,30 @@ impl<P> FixedCurveEntity<P> {
     /// ```
     pub fn middle(&self) -> Result<f64, SolveError> {
         self.curve.at_length_share(self.t0, self.t1, MIDDLE_SHARE)
+    }
+
+    /// The curve moved by the similarity `t`, over the same part of it: its range follows the parameter where that is
+    /// a length. It keeps its ends, which whoever moves it puts where `t` takes them, and the Curve on the Faces it was
+    /// converted from, kept for it over its new range.
+    ///
+    /// # Cost
+    /// The image of the curve and a clone of the Curve on the Faces.
+    pub(crate) fn moved(&self, t: &Transform) -> FixedCurveEntity<P>
+    where
+        P: Clone,
+    {
+        let factor = self.curve.parameter_factor(t);
+        let curve = self.curve.similar(t);
+        FixedCurveEntity {
+            curve: Arc::new(curve.expect("a fixed curve is no curve on a surface, the only one without an image")),
+            t0: self.t0 * factor,
+            t1: self.t1 * factor,
+            ends: self.ends.clone(),
+            on_faces: self
+                .on_faces
+                .as_ref()
+                .map(|kept| Arc::new(kept.reparametrized(1.0 / factor, 0.0))),
+        }
     }
 }
 
@@ -1338,11 +1364,11 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
     pub fn is_degenerate(&self) -> bool {
         let repeats = |p: &[&P]| (0..p.len()).any(|i| (i + 1..p.len()).any(|j| p[i] == p[j]));
         match self {
-            EntityGeometry::Point(_) | EntityGeometry::FixedPlane(_) => false,
+            // The points at the ends of a fixed curve do not define it: it may end where it starts.
+            EntityGeometry::Point(_) | EntityGeometry::FixedPlane(_) | EntityGeometry::FixedCurve(_) => false,
             EntityGeometry::Circle(c) => !beyond_resolution(c.radius),
             EntityGeometry::Line(l) => l.start == l.end,
             EntityGeometry::Text(t) => t.origin == t.top,
-            EntityGeometry::FixedCurve(f) => f.ends.as_ref().is_some_and(|[a, b]| a == b),
             EntityGeometry::Arc(a) => repeats(&[&a.center, &a.start, &a.mid, &a.end]),
             EntityGeometry::Ellipse(e) => repeats(&[&e.center, &e.major, &e.minor]),
             EntityGeometry::EllipticalArc(e) => {

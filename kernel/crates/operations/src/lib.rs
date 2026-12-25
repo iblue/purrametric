@@ -2046,13 +2046,18 @@ pub trait OperationsWorld {
     /// | Vertex | Its new point |
     /// |---|---|
     /// | all its faces have one normal there | its image, moved by the distance along that normal |
+    /// | on the boundary of the faces given, where a sharp edge ends towards whose convex side they move | the end of the new edge in the plane across the old one there, and per face its image: between the two the face has a new edge in that plane |
+    /// | the same towards the concave side | the end of the first of the two faces that ends there; a face that goes on has a new edge from there to its image, in the plane across the edge |
     /// | otherwise | the common point of its new edges: the two that meet most steeply give it, every other one has to run through it |
+    ///
+    /// So every point of the skin lies at the distance above a point of the faces, or over a sharp edge, where the
+    /// offsets of its two faces go on until they meet, and the skin ends where the normals at the boundary end.
     ///
     /// An edge that has to run on beyond its old end to its new vertex runs on along its curve, the edge of an
     /// intersection past the end of its data along the intersection of the surfaces of its two faces. An edge at the
     /// boundary whose end the offset beyond the next edge has grown over is cut where the two meet.
     ///
-    /// The topology changes only where a face keeps no region on its offset:
+    /// Beside those new edges the topology changes only where a face keeps no region on its offset:
     ///
     /// | The face | The offset |
     /// |---|---|
@@ -2080,8 +2085,11 @@ pub trait OperationsWorld {
     /// offset folds over itself inside the new face (a round whose path of centres bends more tightly than its grown
     /// balls); [`SkinError::EdgeLost`] where the offsets of the faces of a sharp edge do not meet near it, or a curve
     /// ends before the new vertex of its edge; [`SkinError::VertexSplits`] where the new edges of a vertex do not meet
-    /// in one point and no rule splits it into several; [`SkinError::Collapses`] where an edge keeps no length or turns
-    /// around; [`SkinError::LoopsPass`] where the loops of a new face cross. The world is unchanged then.
+    /// in one point and no rule splits it into several; [`SkinError::OverlapsAtRim`] where an edge between two faces
+    /// ends at the boundary, and their offsets cut into each other and end apart beside a boundary edge that leans out
+    /// of the plane across it, or part and what lies over the edge meets the offset of a face again beside its end;
+    /// [`SkinError::Collapses`] where an edge keeps no length or turns around;
+    /// [`SkinError::LoopsPass`] where the loops of a new face cross. The world is unchanged then.
     ///
     /// # Cost
     /// Per face an offset of its surface (a fit for a surface without a closed form); per sharp edge an intersection
@@ -2161,8 +2169,7 @@ pub trait OperationsWorld {
     /// # Errors
     /// [`SolidOffsetError::Skin`] with the failure of the skin of the solid where no decomposition helps: those of
     /// [`OperationsWorld::offset_faces`], [`SkinError::Steps`] where the step face at a smooth edge between faces whose
-    /// images part does not close and [`SkinError::SideLeans`] where it would lean out of the way of the edge, and
-    /// [`SkinError::Crosses`] where the images of two faces apart cut each other;
+    /// images part does not close, and [`SkinError::Crosses`] where the images of two faces apart cut each other;
     /// [`SolidOffsetError::Boolean`] where the boolean that combines the results of the pieces fails. The world is
     /// unchanged then.
     ///
@@ -2640,7 +2647,11 @@ pub trait OperationsWorld {
     /// | a face | two faces, one per skin; the one behind faces the other way. For a skin at 0 it is the face of the sheet itself, under its name |
     /// | a boundary edge | a side face between its two images |
     /// | a vertex of the boundary | an edge between its two images: the line between them, which has to lie on both side faces beside it |
+    /// | a vertex of the boundary where an edge between two faces ends that part on the side of a skin | the wall over that edge, out to where the two skins meet, ends in the plane across it: in a face of its own there, or in the side over a boundary edge that lies in that plane |
     /// | an edge or a vertex inside | nothing of its own: both skins have it |
+    ///
+    /// So every point of the wall lies on a normal of the sheet, or over a sharp edge between the normals of its two
+    /// faces.
     ///
     /// Where planar walls meet smoothly through circular rounds of a common radius, the skin towards the
     /// centres can reduce a boundary arc to a Point. The arc closes with a sector. At greater thickness the
@@ -2659,20 +2670,19 @@ pub trait OperationsWorld {
     /// - `name`: the names of the new faces ([`ThickenCell`]); edges and vertices get none.
     ///
     /// # Returns
-    /// The solid, and the edges between the two images of the vertices of the boundary ([`Thickened`]).
+    /// The solid, and the new edges between the images of the vertices of the boundary ([`Thickened`]).
     ///
     /// # Preconditions
     /// `sheet` is a sheet; `front` and `behind` are finite and not negative, and not both zero.
     ///
     /// # Errors
-    /// [`ThickenError::Skin`] where a skin fails, also with [`SkinError::VertexSplits`] where a vertex of the
-    /// boundary splits in both skins (where it splits in one, a face on a cone closes each of its new edges at the
-    /// boundary), or [`SkinError::Crosses`] when Faces with no shared Edge or Vertex meet along a Curve, or when the
-    /// two sides at a Vertex of the boundary lie on each other there, or [`SkinError::SideLeans`] where a curved side
-    /// would lean out of the normals of the sheet, as at a sharp edge that ends at the boundary.
-    /// [`ThickenError::SidesDoNotClose`] where the line between the images of a vertex of the boundary does
-    /// not lie on a side face beside it; [`ThickenError::SideFails`] where a side face cannot be built. The world is
-    /// unchanged then.
+    /// [`ThickenError::Skin`] where a skin fails, also with [`SkinError::VertexSplits`] where the wall over an edge
+    /// ends in a face of its own at a vertex of the boundary beside a second skin, with [`SkinError::OverlapsAtRim`]
+    /// also where the normal of a face at a vertex of the boundary leaves the wall over the face beside it, or
+    /// [`SkinError::Crosses`] when Faces with no shared Edge or Vertex meet along a Curve, or when the two sides at a
+    /// Vertex of the boundary lie on each other there. [`ThickenError::SidesDoNotClose`] where an edge between the
+    /// images of a vertex of the boundary does not lie on a side face beside it; [`ThickenError::SideFails`] where a
+    /// side face cannot be built. The world is unchanged then.
     ///
     /// # Cost
     /// That of the skins and the [`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`] check on

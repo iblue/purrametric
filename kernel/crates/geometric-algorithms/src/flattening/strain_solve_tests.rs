@@ -35,6 +35,7 @@ fn square_with_an_opening() -> PatchRegion {
                 range: (0.0, TAU),
                 backwards: true,
                 join: None,
+                ring: true,
             }],
         ],
         winds: None,
