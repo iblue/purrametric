@@ -680,6 +680,25 @@ describe('SPLINE_TOOL', () => {
   });
 });
 
+describe.each([
+  ['SPLINE_TOOL', SPLINE_TOOL],
+  ['CONTROL_POINT_SPLINE_TOOL', CONTROL_POINT_SPLINE_TOOL],
+])('%s between its clicks', (_, tool) => {
+  it('keeps showing what is drawn while the pointer rests on the last click or is outside the view', () => {
+    const { instance } = run<Clicks>(tool, [event('down', free(0, 0))]);
+    // One click is no spline yet: the tool marks it itself.
+    expect(instance.draft(free(0, 0), context())).toBeNull();
+    expect(instance.draft(null, context())).toBeNull();
+    expect(instance.preview(free(0, 0)).points).toEqual([[0, 0, 0]]);
+    instance.handle(event('down', free(4, 3)), context());
+    instance.handle(event('down', free(8, 0)), context());
+    const onLast = instance.draft(free(8, 0), context());
+    expect(onLast).toEqual(batch(instance.handle({ type: 'enter' }, context())));
+    expect(instance.draft(null, context())).toEqual(onLast);
+    expect(instance.draft(free(12, 1), context())).toHaveLength(5);
+  });
+});
+
 /** The tools' context with a chosen degree of a spline by control points. */
 const ofDegree = (splineDegree: number): ToolContext => ({ ...context(), splineDegree });
 /** The spline by control points on the points created by the first `n` operations. */

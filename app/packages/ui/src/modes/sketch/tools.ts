@@ -270,6 +270,12 @@ export interface SketchTool<S> {
   /** The batch a click at `cursor` would send, for the kernel to preview; none if the click would send none. */
   draft?(state: S, cursor: Snap, context: ToolContext): SketchBatch | null;
   /**
+   * The batch that would end what the tool has drawn so far, as Enter does, for the kernel to preview where a click at
+   * the pointer would send none: on the click placed last, and with the pointer outside the view. None if there is
+   * nothing to end yet, or if not given.
+   */
+  ended?(state: S, context: ToolContext): SketchBatch | null;
+  /**
    * The operations the tool holds ready wherever the pointer is, for the kernel to preview: what its page describes and
    * Enter makes; none if there are none, or if not given.
    */
@@ -323,7 +329,7 @@ export interface ToolInstance {
   handle(event: ToolEvent, context: ToolContext): readonly ToolEffect[];
   /**
    * The operations to preview: those the tool holds ready (see `SketchTool.pending`), else those a click at `cursor`
-   * would send; none without either.
+   * would send, else those that would end what is drawn so far (see `SketchTool.ended`); none without any of them.
    */
   draft(cursor: Snap | null, context: ToolContext): readonly Op[] | null;
   preview(cursor: Snap | null): ToolPreview;
@@ -367,7 +373,10 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
       return step.effects;
     },
     draft: (cursor, context) =>
-      tool.pending?.(context) ?? (cursor && (tool.draft?.(state, cursor, context)?.ops ?? null)),
+      tool.pending?.(context) ??
+      (cursor && tool.draft?.(state, cursor, context)?.ops) ??
+      tool.ended?.(state, context)?.ops ??
+      null,
     preview: (cursor) => tool.preview(state, cursor),
     anchor: () => tool.anchor(state),
     held: (lookup) => tool.held?.(state, lookup) ?? null,
