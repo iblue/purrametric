@@ -11,9 +11,10 @@ use pm_numerics::{CONSTRAINT_RESOLUTION, DRAG_WEIGHT, Motion2, Vec2, Vec3, atan2
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
-use crate::entity::{CircleEntity, EntityGeometry, LineEntity, TurnCopy};
+use crate::entity::{CircleEntity, Entity, EntityGeometry, LineEntity, TurnCopy};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
+use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec};
 use crate::place::{FacesLaidFlat, PointPlace, SurfacePlace};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::snap_points::{SnapKind, snap_points};
@@ -416,6 +417,84 @@ fn copies_come_back_from_the_content() {
     let name = point.name.clone();
     assert_eq!(
         Sketch::from_content(sketch_name(), Frame::WORLD, zero).map(|_| ()),
+        Err(SketchError::WrongEntityKind(name))
+    );
+}
+
+#[test]
+fn a_copy_made_before_its_original_comes_back_from_the_content() {
+    // Two lines with a corner, a second time 2 to the right, and a point at a distance from the line of the instance
+    // one turn on.
+    let line = |start, end| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity { start, end }),
+        construction: false,
+    };
+    let point = |x: f64, y: f64| SketchEdit::AddPoint {
+        position: Vec3::new(x, y, 0.0),
+    };
+    let row = PatternSpec::Linear {
+        first: PatternDirection {
+            step: StepSpec::New(LinearStep {
+                along: None,
+                reverse: false,
+                distance: 2.0,
+            }),
+            spacing: Spacing::Step,
+            count: 2,
+        },
+        second: None,
+    };
+    let (sketch, _) = on(Mantle::of(1.0))
+        .edit(&[
+            point(0.5, 1.0),
+            point(1.5, 1.0),
+            point(1.5, 2.0),
+            line(created(0), created(1)),
+            line(created(1), created(2)),
+            SketchEdit::AddPattern {
+                seeds: vec![created(3), created(4)],
+                layout: row,
+                skipped: Vec::new(),
+            },
+            point(TAU + 3.0, 0.0),
+        ])
+        .expect("solves");
+    let instance = |p: &(EntityId, &Entity)| p.1.instance.is_some();
+    let (_, repeated) = sketch.entities().find(instance).expect("the first line again");
+    let corner = sketch.point(repeated.geometry.line().end).name.clone();
+    let (free, _) = sketch.points().last().expect("the point");
+    let (dimensioned, _) = sketch
+        .edit(&[SketchEdit::AddConstraint {
+            constraint: Constraint::Value(ValueConstraint::PointLineDistance {
+                point: named(&sketch.point(free).name),
+                line: on_turn(named(&repeated.name), 1),
+                value: 1.25,
+            }),
+        }])
+        .expect("solves");
+    // The rounding makes the line of the instance one of the user, which takes over its copy.
+    let (rounded, _) = dimensioned
+        .edit(&[SketchEdit::Fillet {
+            corner: named(&corner),
+            radius: 0.25,
+        }])
+        .expect("rounds");
+    let copied = |p: (EntityId, &Entity)| Some((p.0, p.1.copy?));
+    let (id, copy) = rounded.entities().find_map(copied).expect("the copy");
+    assert!(id < copy.of, "the original was made after its copy");
+    let content = rounded.content();
+    let restored = Sketch::from_content(sketch_name(), Frame::WORLD, content.clone()).expect("restores");
+    assert_eq!(restored.content(), content);
+    assert_eq!(restored.analysis(), rounded.analysis());
+    // The copy of a copy is refused, whichever comes first.
+    let mut twice = content;
+    let name = twice.entities.iter().find(|e| e.copy.is_some()).map(|e| e.name.clone());
+    let name = name.expect("the copy");
+    for e in &mut twice.entities {
+        e.copy = e.copy.take().map(|c| TurnCopy { of: name.clone(), ..c });
+    }
+    assert_eq!(
+        Sketch::from_content(sketch_name(), Frame::WORLD, twice).map(|_| ()),
         Err(SketchError::WrongEntityKind(name))
     );
 }
