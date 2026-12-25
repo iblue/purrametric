@@ -796,6 +796,33 @@ fn a_round_still_follows_its_ball_and_a_chord_both_its_contact_points() {
     assert!(s.ball.dist(edge.eval(0.4)) < 1e-12);
 }
 
+#[test]
+fn a_chord_passes_the_places_where_a_contact_point_stands_still() {
+    // The oblique cut of a rod of radius 2 is an ellipse whose radius of curvature falls to 2 cos(0.9) = 1.243 at the
+    // ends of its longer axis: at 0 and π. A contact point 1.3 to 1.9 inwards on the cut stands still where the radius
+    // passes its distance, on either side of the end, and runs back between the two places.
+    let parts = inclined_cylinder(2.0, 3.0, 0.9);
+    let Curve::Ellipse(rim) = &parts.2 else {
+        panic!("{:?}", parts.2)
+    };
+    let radius = |u: f64| {
+        let (sin, cos) = (sin(u), cos(u));
+        let (a, b) = (rim.major(), rim.minor());
+        let speed = sqrt(a * a * sin * sin + b * b * cos * cos);
+        speed * speed * speed / (a * b)
+    };
+    for on_cut in [1.3, 1.5, 1.9] {
+        let chord = EdgeChord::Lengths([0.5, on_cut]);
+        let surface = from_edge(&parts, chord, (-FRAC_PI_2, FRAC_PI_2)).expect("both lengths fit everywhere");
+        assert_keeps(&surface, chord, 60);
+        // The contact point runs back where the ellipse is curved more tightly than it is far away.
+        for u in [-1.2, -0.05, 0.0, 0.05, 1.2] {
+            let runs = |u: f64| surface.derivatives(u, 1.0, 1).at(1, 0).dot(parts.2.derivative(u));
+            assert_eq!(runs(u) > 0.0, radius(u) > on_cut, "{on_cut} at {u}: {}", runs(u));
+        }
+    }
+}
+
 /// The blend of `chord` between two supports with the centre in the material, folded where `folds` lets it.
 fn blended(
     (left, right, edge): &(Surface, Surface, Curve),
