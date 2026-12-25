@@ -698,8 +698,6 @@ fn class(got: &str) -> &str {
 ///
 /// - **The band fails on a torus over a part.** The NURBS curve that lies on a torus over a part and leaves it fails
 ///   with `NotConverged`.
-/// - **A flat crossing of two curves is a touch** where the curves cross in space, not in a common plane (the helix
-///   on a cylinder and a curve passing through it radially).
 fn today(name: &str) -> Option<&'static str> {
     let parts: Vec<&str> = name.split(" / ").collect();
     let (fixture, row, situation) = match parts.as_slice() {
@@ -710,7 +708,6 @@ fn today(name: &str) -> Option<&'static str> {
     };
     match (fixture, row, situation) {
         ("torus", "nurbs", "part") => Some("fails NotConverged"),
-        ("helix on a cylinder", "nurbs", "cross") => Some("touch at"),
         _ => None,
     }
 }

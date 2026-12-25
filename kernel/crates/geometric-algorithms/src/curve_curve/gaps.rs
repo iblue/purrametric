@@ -24,7 +24,7 @@ use std::cmp::Ordering;
 use pm_geometry::{Curve, CurveEval};
 use pm_numerics::{
     Box3, BoxTree, Comparison, Placement, Range, Roots, Transform, Vec3, classify, compare_exact, compare_parameters,
-    equal_exact, larger_exact, same_parameter, total_order_key,
+    equal_exact, larger_exact, same_parameter, second_order_step, total_order_key,
 };
 
 use super::{PROBE_GROWTH, Pair, Reach, Scan, scan};
@@ -52,6 +52,11 @@ const UNSEEN_ROUNDS: usize = 4;
 /// eight times, far more passings than two curves have between two start values, so that the search ends whatever the
 /// rounding of a touch does to the sides.
 const PASSING_DEPTH: usize = 8;
+
+/// The largest share of a gap at which the first place beside a touch at its end is looked for ([`Passings::apart`]): an
+/// eighth. Where the curves bend alike at the touch their first two orders do not tell where they part, and the search
+/// goes on from here to either side; any share would do.
+const FIRST_SHARE: f64 = 0.125;
 
 /// A value of a scan: the parameter of the scanned curve and its separation from the other one there.
 pub(super) type Seen = (f64, Separation);
@@ -400,7 +405,7 @@ pub(super) struct Passings<'c, S> {
 impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     /// The places between the values `lo` and `hi` where the curves pass each other, appended to `found` in no order:
     /// where the sides at both values are opposite ([`Self::side`], one carried to the other along the other curve,
-    /// [`carried`]), the place between them where the offset vanishes along the first side, and then the same between
+    /// [`carried`]; beside a value where they touch the side behind the touch, [`Self::apart`]), the place between them where the offset vanishes along the first side, and then the same between
     /// it and either value. Not over a way too short for a meeting ([`Self::is_too_short`]), nor where both halves of
     /// it are: there the foot jumps, e.g. to the next turn of a helix, or the other curve lies far away and its side
     /// turns around, as it does in space.
@@ -414,8 +419,9 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
     ///
     /// # Cost
-    /// No separation where the sides are the same. Otherwise one in the middle, then a root search per passing, and one
-    /// or two separations at an end where the curves meet.
+    /// No separation where the sides are the same and the curves do not touch at a value, mostly one or two per value at
+    /// which they do ([`Self::apart`]). Otherwise one in the middle, then a root search per passing, and one or two
+    /// separations at an end where the curves meet.
     pub(super) fn between(&self, lo: Seen, hi: Seen, found: &mut Vec<Seen>) -> Result<bool, IntersectionError> {
         let (first, last) = (self.before_end(lo, &hi)?, self.before_end(hi, &lo)?);
         match compare_parameters(first.0, last.0) {
@@ -464,13 +470,20 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     /// [`Self::between`] after `depth` divisions of the gap.
     fn divide(&self, lo: Seen, hi: Seen, depth: usize, found: &mut Vec<Seen>) -> Result<bool, IntersectionError> {
         let gap = hi.0 - lo.0;
-        let (Some(from), Some(to)) = (self.side(&lo, 1.0, gap), self.side(&hi, -1.0, gap)) else {
-            return Ok(true);
-        };
-        if depth == PASSING_DEPTH || !is_opposite((from, lo.1.tangents[1]), (to, hi.1.tangents[1])) {
+        if depth == PASSING_DEPTH {
             return Ok(true);
         }
-        if self.is_too_short(&lo, &hi) {
+        let (from, to) = match (self.side(lo, 1.0, gap), self.side(hi, -1.0, gap)) {
+            // The curves run on each other, or touch at two neighbouring places.
+            (None, None) => return Ok(true),
+            (from, to) => (from, to),
+        };
+        // Where they touch at one end only, they part behind the touch.
+        let beside = |end: Seen, towards: f64| self.apart(&end, towards, gap).map(Side::at);
+        let (Some(from), Some(to)) = (from.or_else(|| beside(lo, 1.0)), to.or_else(|| beside(hi, -1.0))) else {
+            return Ok(true);
+        };
+        if !from.is_opposite(&to) || self.is_too_short(&lo, &hi) {
             return Ok(true);
         }
         let t = lo.0 + gap / 2.0;
@@ -478,13 +491,16 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
         if self.is_too_short(&lo, &middle) && self.is_too_short(&middle, &hi) {
             return Ok(true);
         }
-        let (Some(first), Some(last)) = (self.apart(lo, 1.0, gap), self.apart(hi, -1.0, gap)) else {
+        let first = from.at.or_else(|| self.apart(&lo, 1.0, gap));
+        let last = to.at.or_else(|| self.apart(&hi, -1.0, gap));
+        let (Some(first), Some(last)) = (first, last) else {
             return Ok(true);
         };
-        let (towards, along) = (first.1.offset * (1.0 / first.1.distance), first.1.tangents[1]);
-        if !is_opposite((towards, along), (last.1.offset, last.1.tangents[1])) {
+        // Within the tolerance of each other nearly all the way from one end to the other: no place tells them apart.
+        if compare_parameters(first.0, last.0) != Comparison::Less || !Side::at(first).is_opposite(&Side::at(last)) {
             return Ok(true);
         }
+        let (towards, along) = (first.1.offset * (1.0 / first.1.distance), first.1.tangents[1]);
         let across = |t: f64| {
             let there = (self.separation)(t);
             let towards = carried(towards, along, there.tangents[1]);
@@ -496,6 +512,13 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
         match classify(place.1.distance, self.tol) {
             Comparison::Less | Comparison::Within => {
                 found.push(place);
+                // They meet there: what is left of the distance is the accuracy of the search and has no side.
+                let met = Separation {
+                    distance: 0.0,
+                    offset: Vec3::ZERO,
+                    ..place.1
+                };
+                let place = (t, met);
                 let before = self.divide(lo, place, depth + 1, found)?;
                 Ok(self.divide(place, hi, depth + 1, found)? && before)
             }
@@ -525,35 +548,73 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     }
 
     /// The side of the other curve on which the scanned one lies inside the gap of the length `gap` beside its end
-    /// `end`, `towards` the inside (1 from the lower end, −1 from the upper one): the offset, or, where the curves meet
-    /// at the end and the offset is only rounding, the way in which they part by their tangents. None where they do not
-    /// part from each other beyond the tolerance over the gap by their tangents: they run on each other, or touch.
-    fn side(&self, end: &Seen, towards: f64, gap: f64) -> Option<Vec3> {
-        match classify(end.1.distance, self.tol) {
-            Comparison::Greater => Some(end.1.offset),
-            Comparison::Less | Comparison::Within => {
-                let parting = parting(&end.1)?;
-                match classify(parting.length() * gap, 2.0 * self.tol) {
-                    Comparison::Greater => Some(parting * towards),
-                    Comparison::Less | Comparison::Within => None,
-                }
-            }
+    /// `end`, `towards` the inside (1 from the lower end, −1 from the upper one): the one it lies on at the end, or,
+    /// where the curves meet there to the accuracy of the projection, the one to which they part by their tangents.
+    /// None where they are within the tolerance at the end and their tangents do not part them: not beyond the tolerance
+    /// over the gap, or the curves bend apart by as much where they do. Then the curves run on each other, or touch.
+    ///
+    /// Between the two they cross beside the end, before it or after it, and the end is no place of their meeting: the
+    /// side at the end tells in which of the two gaps.
+    fn side(&self, end: Seen, towards: f64, gap: f64) -> Option<Side> {
+        if classify(end.1.distance, self.tol) == Comparison::Greater {
+            return Some(Side::at(end));
         }
+        let (parting, bend) = parting(&end.1)?;
+        let rate = parting.length();
+        // By the first order alone they are twice the tolerance apart after 2 · tol / rate, where the second order adds
+        // or takes ½ · bend · (2 · tol / rate)², less than half of that where rate² > 2 · bend · tol.
+        let is_told = compare_exact(
+            rate * rate,
+            2.0 * bend * self.tol,
+            "which of two orders parts two curves: where the first does not, places beside the end are looked at",
+        ) == Ordering::Greater;
+        if !is_told || classify(rate * gap, 2.0 * self.tol) != Comparison::Greater {
+            return None;
+        }
+        Some(match classify(end.1.distance, PROJECTION_TARGET) {
+            Comparison::Greater => Side::at(end),
+            Comparison::Less | Comparison::Within => Side {
+                offset: parting * towards,
+                along: end.1.tangents[1],
+                at: None,
+            },
+        })
     }
 
-    /// The end `end` of a gap of the length `gap` where the curves lie apart there, otherwise the first place inside
-    /// (`towards` as for [`Self::side`]) where they do, by steps that grow by [`PROBE_GROWTH`] from about the
-    /// tolerance. None if they do not part before the middle of the gap.
-    fn apart(&self, end: Seen, towards: f64, gap: f64) -> Option<Seen> {
-        if classify(end.1.distance, self.tol) == Comparison::Greater {
-            return Some(end);
-        }
-        let mut step = PROBE_GROWTH * self.tol / parting(&end.1)?.length();
-        while compare_exact(step, gap / 2.0, "a step of a search against where it ends") == Ordering::Less {
+    /// The first place inside a gap of the length `gap` beside its end `end`, where the curves meet (`towards` as for
+    /// [`Self::side`]), at which they lie apart beyond the tolerance, of those by steps that grow by [`PROBE_GROWTH`]
+    /// from where the first and the second order part them by about that. Where that is beyond [`FIRST_SHARE`] of the
+    /// gap the search starts there, and goes back towards the end by the same steps as long as they are apart. None if
+    /// they do not part before the other end of the gap.
+    ///
+    /// # Cost
+    /// A separation per step: mostly one; where the two orders tell nothing, about log₂(gap / length over which the
+    /// curves are within the tolerance).
+    fn apart(&self, end: &Seen, towards: f64, gap: f64) -> Option<Seen> {
+        let place = |step: f64| {
             let t = end.0 + towards * step;
             let there = (self.separation)(t);
-            if classify(there.distance, self.tol) == Comparison::Greater {
-                return Some((t, there));
+            (classify(there.distance, self.tol) == Comparison::Greater).then_some((t, there))
+        };
+        let (parting, bend) = parting(&end.1)?;
+        let told = second_order_step(PROBE_GROWTH * self.tol, -parting.length(), bend);
+        let first = FIRST_SHARE * gap;
+        let mut step = told;
+        if compare_exact(told, first, "where a search starts, one of two steps") == Ordering::Greater {
+            step = first;
+            let mut nearest = None;
+            while let Some(there) = place(step) {
+                nearest = Some(there);
+                step /= PROBE_GROWTH;
+            }
+            if nearest.is_some() {
+                return nearest;
+            }
+            step *= PROBE_GROWTH;
+        }
+        while compare_exact(step, gap, "a step of a search against where it ends") == Ordering::Less {
+            if let Some(there) = place(step) {
+                return Some(there);
             }
             step *= PROBE_GROWTH;
         }
@@ -561,12 +622,42 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     }
 }
 
+/// The side of the other curve on which the scanned one lies beside a place ([`Passings::side`]).
+struct Side {
+    /// Points from the other curve to the scanned one.
+    offset: Vec3,
+    /// The tangent of the other curve there.
+    along: Vec3,
+    /// The place the side is measured at; none where the curves meet there and their tangents tell it.
+    at: Option<Seen>,
+}
+
+impl Side {
+    /// The side at a place where the curves do not meet.
+    fn at(place: Seen) -> Side {
+        Side {
+            offset: place.1.offset,
+            along: place.1.tangents[1],
+            at: Some(place),
+        }
+    }
+
+    /// Whether this is another side of the other curve than `other`, at another of its places ([`is_opposite`]).
+    fn is_opposite(&self, other: &Side) -> bool {
+        is_opposite((self.offset, self.along), (other.offset, other.along))
+    }
+}
+
 /// How the scanned curve parts from the other one where they meet, per unit of its parameter: the part of its tangent
-/// across that of the other. None where the other curve has no tangent, or the two run in one direction.
-fn parting(at: &Separation) -> Option<Vec3> {
-    let along = at.tangents[1].normalized()?;
-    let across = at.tangents[0] - along * at.tangents[0].dot(along);
-    across.normalized().is_some().then_some(across)
+/// across that of the other, and how fast that changes, the length of the part of A″ − B″ · s′² across it, where
+/// s′ = A′ · B′ / B′² is how fast the foot moves. None where the other curve has no tangent.
+fn parting(at: &Separation) -> Option<(Vec3, f64)> {
+    let [tangent, along] = at.tangents;
+    let direction = along.normalized()?;
+    let across = |v: Vec3| v - direction * v.dot(direction);
+    let foot_speed = tangent.dot(direction) / along.length();
+    let bend = at.bends[0] - at.bends[1] * (foot_speed * foot_speed);
+    Some((across(tangent), across(bend).length()))
 }
 
 /// Whether the offset `to` from the other curve, where that has the given tangent, points to the other side of it than
@@ -575,8 +666,8 @@ fn is_opposite((from, along): (Vec3, Vec3), (to, there): (Vec3, Vec3)) -> bool {
     compare_exact(
         carried(from, along, there).dot(to),
         0.0,
-        "the sign of the product of two offsets, each longer than the tolerance: a sign that rounding turns lets a \
-         search between them run or not that has no meeting to find",
+        "the sign of the product of two offsets, each longer than the accuracy of a projection: a sign that rounding \
+         turns lets a search between them run or not that has no meeting to find",
     ) == Ordering::Less
 }
 
@@ -715,9 +806,10 @@ pub(super) fn ascending(mut values: Vec<Seen>) -> Vec<Seen> {
 #[cfg(test)]
 mod tests {
     use std::f64::consts::PI;
+    use std::sync::Arc;
 
-    use pm_geometry::{Circle, CubicEnds, Frame, Line, NurbsCurve};
-    use pm_numerics::{SplitMix64, sqrt};
+    use pm_geometry::{Circle, ConicArc, CubicEnds, Frame, KnotVector, Line, NurbsCurve};
+    use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, sqrt};
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
     use super::*;
@@ -890,6 +982,261 @@ mod tests {
             assert_eq!(found.len(), 1, "{found:?}");
             assert!((found[0].x - AXIS).abs() <= TOL, "{found:?}");
         }
+    }
+
+    #[test]
+    fn a_crossing_beside_a_value_within_the_tolerance_of_it_is_found() {
+        // y = rate · (x − c) · x over the x axis: it crosses the axis at c, and the value at 1 lies behind that within
+        // the tolerance. The distance grows from the value 0.5 to a place between and at the last one, so that its
+        // slopes tell of no minimum. The same for a crossing just behind the first value.
+        const RATE: f64 = 1e-3;
+        let axis = Curve::Line(Line::new(Vec3::X * -1.0, Vec3::X));
+        let onto = PreparedCurve::new(&axis, 0.0, 3.0);
+        for c in [1.0 - 5e-4, 1.0 - 1e-4, 0.5 + 5e-4, 0.5 + 1e-4] {
+            let points = [(0.0, 0.0), (0.5, -0.5 * c * RATE), (1.0, (1.0 - c) * RATE)];
+            let points = points.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec();
+            let knots = KnotVector::new(2, [[0.0; 3], [1.0; 3]].concat(), false).expect("one span");
+            let curve = NurbsCurve::new(Arc::new(knots), points, vec![1.0; 3]).expect("regular");
+            let curve = Curve::Nurbs(curve.into());
+            let separation = |t: f64| separation(&curve, &onto, t);
+            let passings = Passings {
+                a: &curve,
+                separation: &separation,
+                tol: TOL,
+            };
+            let ends = [0.5, 1.0].map(|t| (t, separation(t)));
+            assert!(ends.iter().any(|(_, there)| there.distance <= TOL), "{ends:?}");
+            let mut found = Vec::new();
+            assert!(passings.between(ends[0], ends[1], &mut found).expect("numbers"));
+            assert_eq!(found.len(), 1, "{c}: {found:?}");
+            assert!((found[0].0 - c).abs() < 1e-6, "{c}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn two_closed_splines_hardly_apart_cross_wherever_they_change_sides() {
+        // The second through places within 5·10⁻⁵ mm of those of the first: they are up to that far apart, cross at
+        // angles of 10⁻⁵, and at one of the crossings lies a start value.
+        let points = [
+            (19.546487134128, 0.0),
+            (6.235496510511, 7.819065309815),
+            (-4.330584892921, 18.973532121749),
+            (-10.775358457339, 5.189139141608),
+            (-14.43070778063, -6.949462598579),
+            (-3.606598129526, -15.801538857409),
+            (7.361265615776, -9.230735117183),
+        ];
+        let others = [
+            (19.546449119795, 0.000046290977),
+            (6.235459363288, 7.819092257153),
+            (-4.330602742539, 18.973495565847),
+            (-10.775341582229, 5.189131005145),
+            (-14.430673997786, -6.949506648662),
+            (-3.606633922628, -15.80155453679),
+            (7.361292010677, -9.230732207308),
+        ];
+        let [a, b] = [points, others].map(|points| {
+            let points = points.map(|(x, y)| Vec3::new(x, y, 0.0));
+            closed_spline(&points).expect("determined")
+        });
+        let onto = PreparedCurve::new(&a, 0.0, 1.0);
+        // The side of `b` at so many places that it changes at most once between two of them.
+        const PLACES: usize = 500;
+        let sides: Vec<f64> = (0..=PLACES)
+            .map(|k| {
+                let there = separation(&b, &onto, k as f64 / PLACES as f64);
+                there.tangents[1].cross(there.offset).z
+            })
+            .collect();
+        let changes = sides.windows(2).filter(|pair| pair[0] * pair[1] < 0.0).count();
+        assert_eq!(changes, 4);
+        for (a, b) in [(&a, &b), (&b, &a)] {
+            let found = a
+                .intersect_curve_in_plane(b, (0.0, 1.0), (0.0, 1.0), 1e-5, Vec3::Z)
+                .expect("converges");
+            // Besides these the curves come within the tolerance at two places without changing sides.
+            assert_eq!(found.points.len(), 6, "{found:?}");
+        }
+    }
+
+    /// The conic from `start` over `shoulder` to `end` with the apex `apex`.
+    fn conic([start, end, apex, shoulder]: [(f64, f64); 4]) -> Curve {
+        let [start, end, apex, shoulder] = [start, end, apex, shoulder].map(|(x, y)| Vec3::new(x, y, 0.0));
+        let middle = (start + end) * 0.5;
+        let weight = ConicArc::weight_of(shoulder.dist(middle) / apex.dist(middle));
+        Curve::Nurbs(NurbsCurve::conic(start, apex, end, weight).expect("regular").into())
+    }
+
+    #[test]
+    fn two_conics_that_touch_at_a_common_end_cross_behind_it() {
+        // They are 6·10⁻⁴ mm apart between the end and the crossing 11.5 mm from it.
+        const END: (f64, f64) = (-1.6431142875408815, -24.670750190360117);
+        let two = conic([
+            END,
+            (-0.9818675873450361, -11.669618452406812),
+            (-31.531246102175242, 48.576346261460436),
+            (-19.09627690616679, 21.110256172257625),
+        ]);
+        let three = conic([
+            (-7.944724676814985, 11.858992543001715),
+            END,
+            (-14.883914894919094, 7.7785914146082105),
+            (-12.998553573811579, 5.1281589363240085),
+        ]);
+        for (a, b) in [(&two, &three), (&three, &two)] {
+            let mut found = meetings(a, (0.0, 1.0), b, (0.0, 1.0));
+            found.sort_by(|p, q| p.y.total_cmp(&q.y));
+            let expected = [END, (-5.98429, -13.98748), (-11.75801, 9.23392)];
+            assert_eq!(found.len(), expected.len(), "{found:?}");
+            for (p, (x, y)) in found.iter().zip(expected) {
+                // Curves that cross at a flat angle are within the tolerance of each other for some hundredths.
+                assert!(p.dist(Vec3::new(x, y, 0.0)) < 1e-2, "{found:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn two_conics_cross_beside_a_sharp_shoulder_and_where_they_are_nearly_equal() {
+        type Place = (f64, f64);
+        // A conic by its fullness: the share of the way from the middle of its ends to the apex at which it lies.
+        let full = |start: Place, end: Place, apex: Place, fullness: f64| {
+            let toward = |middle: f64, apex: f64| middle + (apex - middle) * fullness;
+            let shoulder = (
+                toward((start.0 + end.0) / 2.0, apex.0),
+                toward((start.1 + end.1) / 2.0, apex.1),
+            );
+            conic([start, end, apex, shoulder])
+        };
+        // The second ends 0.0024 mm beside its crossing with the first, near the sharp shoulder of that.
+        let sharp = full(
+            (0.0, 0.0),
+            (0.748131115018844, 45.14747443774559),
+            (-24.16570850894495, 8.588584396401767),
+            0.9909091012809169,
+        );
+        let beside = conic([
+            (-16.11929354077403, 11.712773348372002),
+            (-23.942619908319514, 8.715722004280774),
+            (-24.428562629594403, -38.73647559843131),
+            (-20.865613731436948, 0.9234960578904507),
+        ]);
+        let at_the_shoulder = [(-23.94264, 8.71329), (-23.94262, 8.71572), (-17.47075, 6.21097)];
+        const FULLNESS: f64 = 0.707097162907558;
+        let one = full(
+            (47.76232660690412, 45.347221744802525),
+            (-28.864144071683384, -34.18104870138171),
+            (-24.44932982876703, 22.223092548242384),
+            FULLNESS,
+        );
+        let another = full(
+            (45.94678053043346, 46.690277771617964),
+            (-27.830115796979545, -35.4883774687302),
+            (-25.40531550445986, 21.03629040688319),
+            FULLNESS,
+        );
+        let cases = [
+            (&sharp, &beside, &at_the_shoulder[..]),
+            (&one, &another, &[(-19.45444, 10.80023)][..]),
+        ];
+        for (tol, (a, b, expected)) in [TOL, LINEAR_RESOLUTION]
+            .into_iter()
+            .flat_map(|tol| cases.map(|c| (tol, c)))
+        {
+            for (a, b) in [(a, b), (b, a)] {
+                let x = a.intersect_curve_in_plane(b, (0.0, 1.0), (0.0, 1.0), tol, Vec3::Z);
+                let mut found: Vec<Vec3> = x.expect("converges").points.iter().map(|p| p.position).collect();
+                found.sort_by(|p, q| p.x.total_cmp(&q.x));
+                assert_eq!(found.len(), expected.len(), "{tol}: {found:?}");
+                for (p, &(x, y)) in found.iter().zip(expected) {
+                    assert!(p.dist(Vec3::new(x, y, 0.0)) < 2e-5, "{tol}: {found:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_passing_behind_a_touch_at_an_end_of_a_gap_is_found_wherever_it_lies() {
+        // y = bend · xⁿ · (1 − x / c) over the x axis: it touches the axis at the origin, to the first or to the second
+        // order, and crosses it at c, from which it is at least twice the tolerance apart in between. The gap runs from
+        // the origin to 1, or from 1 to it.
+        const BEND: f64 = 2e-2;
+        let axis = Curve::Line(Line::new(Vec3::X * -1.0, Vec3::X));
+        for order in [2, 3] {
+            for step in 1..10 {
+                let c = f64::from(step) / 10.0;
+                // Of a power xᵏ in [0, 1] the control point i of a quartic is binom(i, k) / binom(4, k).
+                let share = |i: usize, k: usize| match k {
+                    2 => [0.0, 0.0, 1.0, 3.0, 6.0][i] / 6.0,
+                    3 => [0.0, 0.0, 0.0, 1.0, 4.0][i] / 4.0,
+                    _ => [0.0, 0.0, 0.0, 0.0, 1.0][i],
+                };
+                let points: Vec<Vec3> = (0..5)
+                    .map(|i| {
+                        let y = BEND * (share(i, order) - share(i, order + 1) / c);
+                        Vec3::new(i as f64 / 4.0, y, 0.0)
+                    })
+                    .collect();
+                for reversed in [false, true] {
+                    let mut points = points.clone();
+                    if reversed {
+                        points.reverse();
+                    }
+                    let knots = KnotVector::new(4, [[0.0; 5], [1.0; 5]].concat(), false).expect("one span");
+                    let curve = NurbsCurve::new(Arc::new(knots), points, vec![1.0; 5]).expect("regular");
+                    let curve = Curve::Nurbs(curve.into());
+                    let onto = PreparedCurve::new(&axis, 0.0, 3.0);
+                    let count = std::cell::Cell::new(0);
+                    let separation = |t: f64| {
+                        count.set(count.get() + 1);
+                        separation(&curve, &onto, t)
+                    };
+                    let passings = Passings {
+                        a: &curve,
+                        separation: &separation,
+                        tol: TOL,
+                    };
+                    let mut found = Vec::new();
+                    let [lo, hi] = [0.0, 1.0].map(|t| (t, separation(t)));
+                    assert!(passings.between(lo, hi, &mut found).expect("numbers"));
+                    let case = format!("order {order}, crossing at {c}, reversed {reversed}: {found:?}");
+                    assert_eq!(found.len(), 1, "{case}");
+                    assert!((found[0].1.point.x - c).abs() < 1e-3, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_touch_at_an_end_of_a_gap_costs_one_more_place() {
+        // A circle on a line that touches it at the start of the gap: a place beside the touch tells that the circle
+        // stays on its side. Where both ends lie on the other curve nothing is looked at.
+        let circle = Curve::Circle(Circle::new(Frame::WORLD, 5.0));
+        let line = PreparedCurve::new(&Curve::Line(Line::new(Vec3::X * 5.0, Vec3::Y)), 0.0, 20.0);
+        let same = PreparedCurve::new(&circle, 0.0, 1.0);
+        let count = std::cell::Cell::new(0);
+        let on_line = |t: f64| {
+            count.set(count.get() + 1);
+            separation(&circle, &line, t)
+        };
+        let on_itself = |t: f64| {
+            count.set(count.get() + 1);
+            separation(&circle, &same, t)
+        };
+        let searched = |separation: &dyn Fn(f64) -> Separation| {
+            let ends = [0.0, 0.5].map(|t| (t, separation(t)));
+            count.set(0);
+            let passings = Passings {
+                a: &circle,
+                separation: &separation,
+                tol: TOL,
+            };
+            let mut found = Vec::new();
+            assert!(passings.between(ends[0], ends[1], &mut found).expect("numbers"));
+            assert!(found.is_empty(), "{found:?}");
+            count.get()
+        };
+        assert_eq!(searched(&on_line), 1);
+        assert_eq!(searched(&on_itself), 0);
     }
 
     #[test]
