@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pm_numerics::{
     Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, LowerBound, MODEL_EXTENT, Placement, Quadrature, Range,
     Roots, SolveError, Transform, UpperBound, Vec3, classify, compare_exact, composed, cos_sin_derivative,
-    same_parameter, smaller_exact, sqrt,
+    same_parameter, sin, smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
 
@@ -1032,9 +1032,10 @@ impl Curve {
         }
     }
 
-    /// ½ ∫ C × C′ dt over [t0, t1] in closed form: ½ (A × B) for a line from A to B; ½ (o × (B − A) + (x × y)·a·b·(t1 −
-    /// t0)) for a circle or an ellipse with centre o, axes x and y and half axes a and b; for a NURBS curve without
-    /// weights the sum over its spans of the 15-point Kronrod rule ([`Quadrature::kronrod`]), which integrates the
+    /// ½ ∫ C × C′ dt over [t0, t1] in closed form: ½ (A × B) for a line from A to B; that and the segment between the
+    /// chord and the arc, ½ (x × y)·a·b·(θ − sin θ) with θ = t1 − t0, for a circle or an ellipse with the axes x and y
+    /// and the half axes a and b, so that a flat arc about a centre far away is no less exact than its ends; for a NURBS
+    /// curve without weights the sum over its spans of the 15-point Kronrod rule ([`Quadrature::kronrod`]), which integrates the
     /// polynomial C × C′ of degree 2p − 1 on each span exactly, as 2p − 1 lies within [`KRONROD_EXACT_DEGREE`] for every
     /// degree p up to [`MAX_NURBS_DEGREE`]. The curve lies in no distinguished plane: projected onto a direction,
     /// this is the area that the ray from the origin sweeps along the curve seen along that direction, e.g. its
@@ -1048,8 +1049,8 @@ impl Curve {
     /// range and the allocation of the spans.
     pub fn area_vector(&self, t0: f64, t1: f64) -> Option<Vec3> {
         let conic = |frame: &Frame, axes: f64| {
-            let chord = self.eval(t1) - self.eval(t0);
-            (frame.origin().cross(chord) + frame.x().cross(frame.y()) * axes * (t1 - t0)) * 0.5
+            let turn = t1 - t0;
+            (self.eval(t0).cross(self.eval(t1)) + frame.x().cross(frame.y()) * axes * (turn - sin(turn))) * 0.5
         };
         match self {
             Curve::Line(_) => Some(self.eval(t0).cross(self.eval(t1)) * 0.5),
@@ -2288,6 +2289,25 @@ mod tests {
         assert!(circle.expect("a closed form").dist(Vec3::Z * (PI * 4.0)) < 1e-14);
         let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 2.0)).area_vector(1.0, 1.0 + TAU);
         assert!(ellipse.expect("a closed form").dist(Vec3::Z * (PI * 6.0)) < 1e-13);
+    }
+
+    #[test]
+    fn a_flat_arc_about_a_centre_far_away_sweeps_the_thin_segment_over_its_chord() {
+        // Arcs over the chord from (−20, 0) to (20, 0), bent by the height h: between both lie 2/3 · 40 · h, for
+        // h = 3·10⁻⁶ about a centre 6.7·10⁷ mm away. The chord runs through the origin and sweeps nothing.
+        let half: f64 = 20.0;
+        for height in [3e-6, 1e-4, 1e-2] {
+            let radius = (half * half + height * height) / (2.0 * height);
+            let frame = Frame::new(Vec3::new(0.0, height - radius, 0.0), Vec3::Z, Vec3::Y).expect("not parallel");
+            let turn = asin(half / radius);
+            let swept = Curve::Circle(Circle::new(frame, radius)).area_vector(-turn, turn);
+            let expected = Vec3::Z * (half * height * 4.0 / 3.0);
+            let error = swept.expect("a closed form").dist(expected);
+            assert!(
+                error < 1e-6 + 1e-6 * expected.z,
+                "{height}: {swept:?} against {expected:?}"
+            );
+        }
     }
 
     /// A planar quintic Bézier, not rational, whose fourth derivative is not zero.
