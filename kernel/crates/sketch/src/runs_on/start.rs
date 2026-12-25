@@ -78,17 +78,10 @@ struct Start<'a> {
 impl<'a> Start<'a> {
     fn new(sketch: &'a Sketch, before: Before<'a>, hinges: &'a [Hinge], from_the_model: bool) -> Start<'a> {
         let mut mirrored: BTreeMap<SketchPointId, Vec<(SketchPointId, EntityId)>> = BTreeMap::new();
-        let mut fixed = BTreeSet::new();
         for (_, held) in sketch.constraints() {
-            match held.constraint {
-                Constraint::Geometric(G::Symmetric { a, b, line }) => {
-                    mirrored.entry(a).or_default().push((b, line));
-                    mirrored.entry(b).or_default().push((a, line));
-                }
-                Constraint::Geometric(G::Fix { point }) => {
-                    fixed.insert(point);
-                }
-                _ => {}
+            if let Constraint::Geometric(G::Symmetric { a, b, line }) = held.constraint {
+                mirrored.entry(a).or_default().push((b, line));
+                mirrored.entry(b).or_default().push((a, line));
             }
         }
         let steps = sketch.patterns().flat_map(|(_, pattern)| pattern.layout.steps());
@@ -106,7 +99,7 @@ impl<'a> Start<'a> {
             hinges,
             hanging: Hanging::of(sketch),
             mirrored,
-            fixed,
+            fixed: sketch.points_fixed_by_constraints(),
             from_the_model,
             ends_of_steps: ends_of_steps.map(|(_, end)| end).collect(),
             laid_out: laid_out.collect(),

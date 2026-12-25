@@ -772,6 +772,27 @@ fn a_point_of_a_conic_put_onto_a_point_of_the_model_takes_the_conic_along_and_ke
 }
 
 #[test]
+fn a_shoulder_put_into_the_origin_leaves_a_line_from_there_where_it_is() {
+    let mut s = empty();
+    let [start, end, apex] = [Vec2::new(10.0, 50.0), Vec2::new(-30.0, -20.0), Vec2::new(-0.6, 43.2)];
+    let id = conic(&mut s, start, end, apex, 0.6);
+    let far = point(&mut s, 29.0, 14.0);
+    let origin = s.origin();
+    line(&mut s, origin, far);
+    let s = solved(&s);
+    let put = SketchEdit::MergePoints {
+        keep: named(&s.point(origin).name),
+        remove: named(&s.point(points(&s, id).shoulder).name),
+    };
+    let (after, _) = s.edit(&[put]).expect("the conic goes to the origin");
+    let now = placed(&after, id);
+    assert!(now.shoulder.length() < SOLVED && now.has_shoulder_between(), "{now:?}");
+    assert!((fullness(&after, id) - 0.6).abs() < 1e-3, "{now:?}");
+    let went = after.point(far).position.dist(s.point(far).position);
+    assert!(went < SOLVED, "the end of the line went by {went}");
+}
+
+#[test]
 fn a_start_in_the_origin_that_is_cut_off_stays_on_the_conic_where_the_piece_still_gives_it() {
     // The conic starts in the origin and ends beyond the circle by a length: where that is a tenth of a millimetre, its
     // points do not say well enough how it runs to the origin, which is four hundred times as far.

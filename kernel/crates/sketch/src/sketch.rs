@@ -1,7 +1,7 @@
 //! The sketch: its data, the index of its names, reading access, and the low-level changes the editing methods are
 //! built from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_arena::{Arena, PersistentMap};
@@ -684,6 +684,19 @@ impl Sketch {
             _ => false,
         };
         is_between_fixed || self.entity(original).is_taken()
+    }
+
+    /// The points that a constraint fixes where they are. No solve moves them either as long as it is there
+    /// ([`Sketch::is_fixed`] tells the points of which that holds always).
+    ///
+    /// # Cost
+    /// O(constraints).
+    pub(crate) fn points_fixed_by_constraints(&self) -> BTreeSet<SketchPointId> {
+        let fixed = self.constraints().filter_map(|(_, held)| match held.constraint {
+            Constraint::Geometric(GeometricConstraint::Fix { point }) => Some(point),
+            _ => None,
+        });
+        fixed.collect()
     }
 
     /// Why a point cannot be deleted or moved by an edit, as an error: [`SketchError::Origin`] for the origin,

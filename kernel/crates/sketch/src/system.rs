@@ -1477,8 +1477,7 @@ impl System {
     }
 
     /// The start with every point and radius that the model holds in `sketch`, the sketch of the system, where it is in
-    /// `was`, the one in which what hangs on them lay with them; and with a point that a conic has got in the place of
-    /// another one, as the two were merged, where that one is there. The start itself where `was` is that sketch.
+    /// `was`, the one in which what hangs on them lay with them. The start itself where `was` is that sketch.
     ///
     /// # Cost
     /// O(points + entities).
@@ -1495,13 +1494,6 @@ impl System {
             if let Some(EntityGeometry::Circle(circle)) = was.try_entity(id).map(|e| &e.geometry) {
                 start[c] = circle.radius;
             }
-        }
-        for (id, entity) in sketch.entities() {
-            let there = was.try_entity(id).map(|e| &e.geometry);
-            let (EntityGeometry::Conic(now), Some(EntityGeometry::Conic(there))) = (&entity.geometry, there) else {
-                continue;
-            };
-            self.put_where_replaced(&mut start, now.to_array().into_iter().zip(there.to_array()), was);
         }
         start
     }
