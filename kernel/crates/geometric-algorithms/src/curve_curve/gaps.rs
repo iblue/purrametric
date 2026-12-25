@@ -13,9 +13,10 @@
 //! value. The scan of the other curve has its values elsewhere and mostly finds one of the two; with it the sides tell
 //! of the other one ([`Pair::beside_meetings`]).
 //!
-//! The sides at two values tell of a passing only if both are those of one part of the other curve. Where the nearest
-//! place jumps to another part between the values, or the curves meet there on another part, the gap does not count as
-//! seen.
+//! The sides at two values tell of a passing only if both are those of one part of the other curve. Past an end of it
+//! they are not taken at the value but where the scanned curve passes that end ([`Passings::before_end`]); where the
+//! nearest place jumps to another part between the values, or the curves meet there on another part, the gap does not
+//! count as seen.
 
 use std::cell::OnceCell;
 use std::cmp::Ordering;
@@ -407,7 +408,7 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     /// # Returns
     /// Whether every passing the sides tell of is found. False where the search comes to a place at which the foot
     /// jumps to another branch: the sides on its two ends are those of two branches, and what they tell of lies
-    /// elsewhere.
+    /// elsewhere. False too where the curve is past both ends of the other one before it lies beside any of it.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
@@ -416,7 +417,48 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     /// No separation where the sides are the same. Otherwise one in the middle, then a root search per passing, and one
     /// or two separations at an end where the curves meet.
     pub(super) fn between(&self, lo: Seen, hi: Seen, found: &mut Vec<Seen>) -> Result<bool, IntersectionError> {
-        self.divide(lo, hi, 0, found)
+        let (first, last) = (self.before_end(lo, &hi)?, self.before_end(hi, &lo)?);
+        match compare_parameters(first.0, last.0) {
+            Comparison::Less => self.divide(first, last, 0, found),
+            Comparison::Within | Comparison::Greater => Ok(false),
+        }
+    }
+
+    /// The value `end`, or where the scanned curve has gone past an end of the other one there, the place between it
+    /// and the value `from` where it passes that end. Past the end the nearest place is the end itself, and the offset
+    /// from it tells of the side of the tangent carried on beyond it, which the scanned curve may cross as well. The
+    /// value `end` too where the way between both is too short for a meeting ([`Self::is_too_short`]).
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if the root search fails (only for values that are not numbers).
+    ///
+    /// # Cost
+    /// Nothing at a value whose foot lies inside the other curve, or where the scanned one is past its end at `from`
+    /// too. Otherwise a root search in the points of the scanned curve and one separation.
+    fn before_end(&self, end: Seen, from: &Seen) -> Result<Seen, IntersectionError> {
+        let foot = end.1.point - end.1.offset;
+        let Some(along) = end.1.tangents[1].normalized() else {
+            return Ok(end);
+        };
+        // Inside a curve the offset is at a right angle to it.
+        let outward = match classify(end.1.offset.dot(along), self.tol) {
+            Comparison::Less => -along,
+            Comparison::Within => return Ok(end),
+            Comparison::Greater => along,
+        };
+        match classify((from.1.point - foot).dot(outward), self.tol) {
+            Comparison::Within | Comparison::Greater => return Ok(end),
+            Comparison::Less => {}
+        }
+        let is_first = compare_exact(end.0, from.0, "two values of a scan, neighbours in it") == Ordering::Less;
+        let (lo, hi) = if is_first { (&end, from) } else { (from, &end) };
+        if self.is_too_short(lo, hi) {
+            return Ok(end);
+        }
+        let beyond = |t: f64| ((self.a.eval(t) - foot).dot(outward), self.a.derivative(t).dot(outward));
+        let t = Roots::find_in(beyond, lo.0, hi.0, PROJECTION_TARGET)
+            .map_err(|_| IntersectionError::NotConverged(end.1.point))?;
+        Ok((t, (self.separation)(t)))
     }
 
     /// [`Self::between`] after `depth` divisions of the gap.
@@ -672,6 +714,8 @@ pub(super) fn ascending(mut values: Vec<Seen>) -> Vec<Seen> {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::PI;
+
     use pm_geometry::{Circle, CubicEnds, Frame, Line, NurbsCurve};
     use pm_numerics::{SplitMix64, sqrt};
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
@@ -822,6 +866,29 @@ mod tests {
             let all = meetings_of_pieces(&spline, (0.0, 1.0), &image, (0.0, 1.0));
             assert_the_same(&found, &all, &format!("over {axis}"));
             assert_eq!(found.len(), crossings, "over {axis}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_conic_that_starts_beside_the_axis_crosses_its_image_there() {
+        // It starts 3.8 mm beside the axis and crosses it at 0.23° to a right angle. Past the start of its image it
+        // crosses the tangent of that carried on, so that the sides at the first two start values are the same.
+        const RHO: f64 = 0.813;
+        const AXIS: f64 = -7.9;
+        let points =
+            [(-4.1056, -12.4053), (-24.0102, -12.6034), (-19.7746, 10.1791)].map(|(x, y)| Vec3::new(x, y, 0.0));
+        let [conic, image] =
+            [points, points.map(|p| Vec3::new(2.0 * AXIS - p.x, p.y, 0.0))].map(|[start, apex, end]| {
+                Curve::Nurbs(
+                    NurbsCurve::conic(start, apex, end, RHO / (1.0 - RHO))
+                        .expect("regular")
+                        .into(),
+                )
+            });
+        for (a, b) in [(&conic, &image), (&image, &conic)] {
+            let found = meetings(a, (0.0, 1.0), b, (0.0, 1.0));
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!((found[0].x - AXIS).abs() <= TOL, "{found:?}");
         }
     }
 
@@ -1031,6 +1098,26 @@ mod tests {
             let is_met = found.iter().any(|(t, there)| t.abs() <= TOL && there.distance <= TOL);
             assert_eq!(is_met, met, "{apart} apart: {found:?}");
         }
+    }
+
+    #[test]
+    fn a_curve_that_is_past_both_ends_before_it_lies_beside_the_other_one_tells_nothing() {
+        // The upper part of a circle, whose ends point down and outwards, and a line that passes below it: it goes past
+        // the end on the left before it leaves the one on the right.
+        const OPENING: f64 = 0.2;
+        let circle = Circle::new(Frame::WORLD, 1.0);
+        let arc = PreparedCurve::new(&Curve::Circle(circle), OPENING, PI - OPENING);
+        let line = Curve::Line(Line::new(Vec3::new(3.0, -0.5, 0.0), -Vec3::X));
+        let separation = |t: f64| separation(&line, &arc, t);
+        let passings = Passings {
+            a: &line,
+            separation: &separation,
+            tol: TOL,
+        };
+        let mut found = Vec::new();
+        let [lo, hi] = [0.0, 6.0].map(|t| (t, separation(t)));
+        assert!(!passings.between(lo, hi, &mut found).expect("numbers"));
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]
