@@ -59,8 +59,8 @@ use crate::id::{ConstraintId, EntityId, PatternId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
 
 pub use make::{AngularStep, LinearStep, PatternAngle, PatternDirection, PatternSpec, StepSpec};
-use motion::{Axis, StepShift};
-pub(crate) use motion::{InstanceMotion, TurnAxis};
+use motion::StepShift;
+pub(crate) use motion::{Axis, InstanceMotion, TurnAxis};
 
 /// The most instances of one pattern, the seed and the skipped ones included. A regeneration, the regions and the
 /// picture grow with their number; a typing error of a few digits must not stop the application. A hundred by ten holes

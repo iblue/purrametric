@@ -4,11 +4,12 @@
 
 use std::collections::BTreeSet;
 
-use pm_numerics::{Transform, Vec3, equal_exact};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Transform, Vec3, compare_with_tolerance, equal_exact};
 
-use crate::entity::{SketchPoint, TurnCopy};
+use crate::curve::arc_normal;
+use crate::entity::{ArcEntity, EntityGeometry, SketchPoint, TurnCopy};
 use crate::id::{EntityId, SketchPointId};
-use crate::pattern::InstanceOf;
+use crate::pattern::{Axis, InstanceOf};
 use crate::sketch::Sketch;
 
 impl Sketch {
@@ -104,8 +105,9 @@ impl Sketch {
         }
     }
 
-    /// Puts the images of the points `moved` by a change, and the images of these, where they go with them: an image
-    /// that takes part in a solve with unknowns of its own would hold back what it repeats if it began where that was.
+    /// Puts the images of the points `moved` by a change, and the images of these, where they go with them, and the
+    /// middles of the arcs that end there halfway ([`Sketch::halve_arcs_at`]): an image that takes part in a solve with
+    /// unknowns of its own would hold back what it repeats if it began where that was.
     ///
     /// # Parameters
     /// - `before`: the sketch before the change, from which the sense of a step is taken ([`Sketch::signs_since`]).
@@ -115,7 +117,7 @@ impl Sketch {
     /// repeats exists.
     ///
     /// # Cost
-    /// O(points), with a motion for each image that goes; nothing where nothing moved.
+    /// O(points + entities), with a motion for each image that goes; nothing where nothing moved.
     pub(crate) fn carry_images_of(&mut self, moved: &BTreeSet<SketchPointId>, before: &Sketch) {
         if moved.is_empty() {
             return;
@@ -128,7 +130,50 @@ impl Sketch {
             .collect();
         images.sort_unstable();
         let signs = self.signs_since(before);
-        self.place_images(images.into_iter().map(|(_, id)| id), &signs);
+        self.place_images(images.iter().map(|&(_, id)| id), &signs);
+        let gone = moved.iter().copied().chain(images.into_iter().map(|(_, id)| id));
+        self.halve_arcs_at(&gone.collect(), before);
+    }
+
+    /// Puts the middle of every arc that begins or ends at one of the points `gone` halfway again, where these went
+    /// along its circle: the solve would share the way of the middle among all that hangs on the arc, e.g. the seed
+    /// whose instance it ends at. An arc that is no longer one of the same circle is left to the solve, and so is a
+    /// middle that is held or used by anything else ([`Sketch::is_middle_alone`]).
+    ///
+    /// # Parameters
+    /// - `before`: the sketch before the change, whose points say which way an arc runs around its centre.
+    ///
+    /// # Cost
+    /// O(entities), and that of [`Sketch::is_middle_alone`] per arc at one of the points.
+    fn halve_arcs_at(&mut self, gone: &BTreeSet<SketchPointId>, before: &Sketch) {
+        let halfway = |arc: &ArcEntity<SketchPointId>| {
+            let was = |p: SketchPointId| before.try_point(p).unwrap_or_else(|| self.point(p)).position;
+            let normal = arc_normal(was(arc.start), was(arc.mid), was(arc.end))?;
+            let [center, start, mid, end] = [arc.center, arc.start, arc.mid, arc.end].map(|p| self.point(p).position);
+            let axis = Axis::through(center, normal);
+            let radius = axis.lever(mid).length();
+            let is_on_circle = |p: Vec3| {
+                p.coincides(center + axis.lever(p), LINEAR_RESOLUTION)
+                    && compare_with_tolerance(axis.lever(p).length(), radius, LINEAR_RESOLUTION) == Comparison::Within
+            };
+            if ![start, mid, end].into_iter().all(is_on_circle) {
+                return None;
+            }
+            let halfway = axis.turn(axis.opening(start, end, 1.0) / 2.0).apply_point(start);
+            (!halfway.coincides(mid, LINEAR_RESOLUTION)).then_some(halfway)
+        };
+        let middles: Vec<(SketchPointId, Vec3)> = self
+            .entities()
+            .filter_map(|(_, entity)| match &entity.geometry {
+                EntityGeometry::Arc(arc) if gone.contains(&arc.start) || gone.contains(&arc.end) => Some(arc),
+                _ => None,
+            })
+            .filter(|arc| !self.is_held(arc.mid) && self.is_middle_alone(arc.mid))
+            .filter_map(|arc| Some((arc.mid, halfway(arc)?)))
+            .collect();
+        for (middle, position) in middles {
+            self.set_position(middle, position);
+        }
     }
 
     /// The points that lie elsewhere than in `before`; none that `before` does not have.

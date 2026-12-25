@@ -1834,6 +1834,57 @@ fn extending_an_arc_of_an_instance_leaves_the_seed_as_it_is() {
 }
 
 #[test]
+fn extending_a_seed_leaves_its_circle_where_an_instance_of_it_was_cut() {
+    // A quarter about the origin from (10, 0) to (0, 10) and the same 40 on, cut in two there, whose second piece ends
+    // where the instance does. The quarter goes on to the wall x = −5, 5 to the left of its centre: to (−5, √75).
+    let mut s = empty();
+    let half = 10.0 * std::f64::consts::FRAC_1_SQRT_2;
+    let points = [(0.0, 0.0), (10.0, 0.0), (half, half), (0.0, 10.0)].map(|(x, y)| point(&mut s, x, y));
+    let seed = arc(&mut s, points[0], points[1], points[2], points[3]);
+    let foot = [point(&mut s, -5.0, 0.0), point(&mut s, -5.0, 20.0)];
+    let wall = line(&mut s, foot[0], foot[1]);
+    let (s, _) = repeated(&s, &[seed], row(40.0, 2));
+    let second = instance(&s, seed, (2, 1)).expect("the second arc");
+    let split = SketchEdit::Split {
+        entity: named(&s.entity(second).name),
+        at: SplitPlace::Nearest(Vec3::new(40.0 + half, half, 0.0)),
+    };
+    let after = edited(&s, split);
+    let name = |e: EntityId| after.entity(e).name.clone();
+    let extended = after
+        .extend(&name(seed), &after.point(points[3]).name, &name(wall))
+        .expect("extends");
+    let opening = FRAC_PI_2 + FRAC_PI_6;
+    let on_circle = |angle: f64| {
+        let (sin, cos) = sin_cos(angle);
+        Vec2::new(10.0 * cos, 10.0 * sin)
+    };
+    let middle = extended.entity(seed).geometry.arc().mid;
+    for (p, angle) in [(points[1], 0.0), (middle, opening / 2.0), (points[3], opening)] {
+        let (is, want) = (at(&extended, p), on_circle(angle));
+        assert!(is.coincides(want, SOLVED), "{is:?} instead of {want:?}");
+    }
+    assert!(at(&extended, points[0]).coincides(Vec2::ZERO, SOLVED), "the centre");
+    for &p in &foot {
+        assert!(at(&extended, p).coincides(at(&after, p), SOLVED), "the wall");
+    }
+    // The piece that ends at the end of the instance goes along with it, its middle halfway.
+    let pieces: Vec<_> = extended
+        .entities()
+        .filter_map(|(_, e)| match &e.geometry {
+            EntityGeometry::Arc(piece) if e.instance.is_none() && piece.center != points[0] => Some(piece),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pieces.len(), 2);
+    let middles = pieces.iter().map(|piece| at(&extended, piece.mid) - Vec2::X * 40.0);
+    let halves = [FRAC_PI_2 / 4.0, (FRAC_PI_2 / 2.0 + opening) / 2.0].map(on_circle);
+    for (is, want) in middles.zip(halves) {
+        assert!(is.coincides(want, SOLVED), "{is:?} instead of {want:?}");
+    }
+}
+
+#[test]
 fn extending_an_instance_moves_its_end_alone_and_extending_a_seed_every_end() {
     let mut s = empty();
     let (seed, ends) = slanted(&mut s);
