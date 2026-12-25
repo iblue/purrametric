@@ -981,6 +981,16 @@ fn intersect(
     }
 }
 
+/// A place where two curves meet: their parameters there and the point on the first of them.
+type Place = ((f64, f64), Vec3);
+
+impl CurvePoint {
+    /// Its place on the two curves.
+    fn place(&self) -> Place {
+        ((self.t, self.s), self.position)
+    }
+}
+
 /// Two curves with their ranges and the tolerance, the unit normal of a plane both lie in, if known, and what
 /// continues each beyond the ends of its data, as the caller knows it.
 #[derive(Clone, Copy)]
@@ -1641,7 +1651,7 @@ impl Pair<'_> {
         points.sort_by(|x, y| closer(distance(x), distance(y)));
         let mut kept: Vec<CurvePoint> = Vec::with_capacity(points.len());
         for p in points {
-            if kept.iter().all(|k| !self.is_one_meeting(k, (p.t, p.s), p.position)) {
+            if kept.iter().all(|k| !self.is_one_meeting(k.place(), p.place())) {
                 kept.push(p);
             }
         }
@@ -1655,16 +1665,16 @@ impl Pair<'_> {
         }
     }
 
-    /// Whether the curves meet at `position`, their parameters there `(t, s)`, in the same meeting as in `point`: the
-    /// places lie within the tolerance of each other, and both curves stay there between them. A curve that goes away
-    /// and comes back, as the sides of a sharp turn do across a line, passes the place twice, in a meeting each.
+    /// Whether the curves meet at two places, each its parameters and its point, in one meeting: the places lie within
+    /// the tolerance of each other, and both curves stay there between them. A curve that goes away and comes back, as
+    /// the sides of a sharp turn do across a line, passes the place twice, in a meeting each.
     ///
     /// # Cost
     /// O(1), and for places within the tolerance of each other a few evaluations of the curves.
-    fn is_one_meeting(&self, point: &CurvePoint, (t, s): (f64, f64), position: Vec3) -> bool {
-        point.position.coincides(position, self.tol)
-            && self.stays(self.a, (self.t0, self.t1), point.t, t)
-            && self.stays(self.b, (self.s0, self.s1), point.s, s)
+    fn is_one_meeting(&self, ((t, s), one): Place, ((t_other, s_other), other): Place) -> bool {
+        one.coincides(other, self.tol)
+            && self.stays(self.a, (self.t0, self.t1), t, t_other)
+            && self.stays(self.b, (self.s0, self.s1), s, s_other)
     }
 
     /// Whether `curve` runs directly between its places at `u` and `v`, which lie in one meeting by the distance of the
@@ -2194,14 +2204,17 @@ impl Pair<'_> {
     /// curves meet there within the tolerance, apart from a point already found, classified by the probe and moved to
     /// the place of its touch ([`Pair::probe`], [`Pair::touch`]). The candidates are taken the closest first
     /// ([`closer`]; on a tie in their order), so that of candidates within the tolerance of each other the point is
-    /// where the curves come closest, not an end of a range beside it that still lies within the tolerance. A
-    /// candidate that repeats an earlier one ([`repeats_earlier`]) is skipped: the same candidate gives the same point.
+    /// where the curves come closest, not an end of a range beside it that still lies within the tolerance. An end
+    /// where they come as close as there, as far as distances are known ([`is_as_close`]), is the point all the same:
+    /// at a flat angle a crossing is found off its place by the accuracy of the distance over that angle, and a caller
+    /// who knows the end would take it for another one. A candidate that repeats an earlier one ([`repeats_earlier`])
+    /// is skipped: the same candidate gives the same point.
     ///
     /// # Cost
     /// Per candidate two evaluations, a test against the overlaps and against the earlier candidates with the same t
     /// (O(1) where they are few); the candidates within the tolerance sorted by distance and each tested against the
-    /// points so far; per point a probe and, at a touch, its golden section. One allocation for the candidates within
-    /// the tolerance beyond the points.
+    /// points so far; per point the candidates once more, for an end, a probe and, at a touch, its golden section. One
+    /// allocation for the candidates within the tolerance beyond the points.
     fn candidate_points(&self, candidates: &[(f64, f64)], overlaps: &[CurveOverlap]) -> Vec<CurvePoint> {
         // The candidates where the curves meet within the tolerance: the distance there, the index, the point on `a`.
         let mut meeting: Vec<(f64, usize, Vec3)> = Vec::new();
@@ -2225,8 +2238,10 @@ impl Pair<'_> {
         // The places of the meetings in the zones: they take the candidates within the tolerance of them as a reported
         // point would, but are not probed.
         let mut left_out: Vec<Vec3> = Vec::new();
-        for (_, i, position) in meeting {
-            if points.iter().any(|p| self.is_one_meeting(p, candidates[i], position))
+        for &(least, i, position) in &meeting {
+            if points
+                .iter()
+                .any(|p| self.is_one_meeting(p.place(), (candidates[i], position)))
                 || left_out.iter().any(|p| p.coincides(position, self.tol))
             {
                 continue;
@@ -2235,7 +2250,12 @@ impl Pair<'_> {
                 left_out.push(position);
                 continue;
             }
-            let (t, s) = candidates[i];
+            let of_meeting = |&&(distance, k, there): &&(f64, usize, Vec3)| {
+                is_as_close(distance, least)
+                    && self.is_at_an_end(candidates[k])
+                    && self.is_one_meeting((candidates[i], position), (candidates[k], there))
+            };
+            let (t, s) = candidates[meeting.iter().find(of_meeting).map_or(i, |&(_, end, _)| end)];
             let probe = self.probe(t, s);
             let at = match probe.side {
                 Some(side) => self.touch((t, s), side, probe.beyond),
@@ -4390,6 +4410,46 @@ mod tests {
             let closed = intersect(&l, &c, (0.0, 12.0), full);
             let in_plane = general_with(&l, &c, (0.0, 12.0), full, Some(frame().z()));
             same_within_tolerance(&l, &closed, &in_plane);
+        }
+    }
+
+    #[test]
+    fn a_crossing_at_a_flat_angle_at_an_end_lies_at_that_end() {
+        // A curve over the x axis that crosses it at x = 0 and at x = 3 at an angle of 7·10⁻⁴, and begins or ends up to
+        // 10⁻⁶ mm beside the second place, where the axis is no farther than the accuracy of a projection: the crossing
+        // is at that end, although the curves come closer beside it. The same against a circle through both places.
+        const RATE: f64 = 7e-4 / 3.0;
+        const RADIUS: f64 = 1e4;
+        let points = [(0.0, 0.0), (2.5, 2.5 * 3.0 * RATE), (5.0, -2.0 * 5.0 * RATE)];
+        let points = points.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec();
+        let knots = KnotVector::new(2, [[0.0; 3], [5.0; 3]].concat(), false).expect("one span");
+        let curve = NurbsCurve::new(Arc::new(knots), points, vec![1.0; 3]).expect("regular");
+        let curve = Curve::Nurbs(Arc::new(curve));
+        let axis = Curve::Line(Line::new(Vec3::X * -1.0, Vec3::X));
+        let center = Vec3::new(1.5, sqrt(RADIUS * RADIUS - 1.5 * 1.5), 0.0);
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(center, Vec3::Z, Vec3::X).expect("not parallel"),
+            RADIUS,
+        ));
+        let others = [
+            (&axis, (0.0, 6.0)),
+            (&axis, (0.5, 4.5)),
+            (&circle, (-PI / 2.0 - 0.1, -PI / 2.0 + 0.1)),
+        ];
+        for k in -40..=40 {
+            let end = 3.0 + f64::from(k) * 2.5e-8;
+            for whole in [(0.0, end), (1e-7, end), (0.5, end), (end, 5.0)] {
+                for (other, range) in others {
+                    let one = intersect(&curve, other, whole, range);
+                    let swapped = intersect(other, &curve, range, whole);
+                    let of_one = one.points.iter().map(|p| p.t);
+                    let of_swapped = swapped.points.iter().map(|p| p.s);
+                    for t in of_one.chain(of_swapped).filter(|t| (t - end).abs() < 0.1) {
+                        assert!(same_parameter(t, end), "{k}, {whole:?}, {range:?}: {t}");
+                    }
+                    assert!(!one.points.is_empty() && one.points.len() == swapped.points.len());
+                }
+            }
         }
     }
 
