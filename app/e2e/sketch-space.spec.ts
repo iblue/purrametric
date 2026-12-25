@@ -3,10 +3,11 @@
 // kernel reported: the curves of the open sketch, projected onto the screen as the view shows them.
 import type { Page } from '@playwright/test';
 
-import { appUrl, choose, expect, settled, snapshot, test } from './fixtures';
+import { appUrl, choose, expect, settled, snapshot, test, viewShown } from './fixtures';
 import {
   BLOCK,
   clickWorld,
+  enter,
   openSketchOnBlock,
   ROUND_BLOCK,
   SOLVED,
@@ -23,6 +24,9 @@ interface Way {
 
 /** How far from the pointer what it holds may be seen, in pixels: less than the width of a drawn curve. */
 const UNDER_POINTER_PX = 1;
+
+/** How near a place of the solved sketch is to where it is expected, in digits after the point. */
+const DIGITS = 5;
 
 /** The ways the pointer takes what it holds along: no axis of the frame runs along one of them on the screen. */
 const WAYS: readonly Way[] = [
@@ -272,6 +276,29 @@ async function entitiesOf(page: Page, type: 'line' | 'arc'): Promise<readonly nu
   }, type);
 }
 
+/** A coordinate rounded to `DIGITS`; the 0 makes a negative zero a positive one. */
+function rounded(value: number): number {
+  return Number(value.toFixed(DIGITS)) + 0;
+}
+
+/**
+ * Where the lines of the open sketch start, preview or not, but for construction geometry: rounded to `DIGITS`, in the
+ * order of y, then of the distance from z = 0, then of x.
+ */
+async function startsOfLines(page: Page): Promise<readonly WorldPoint[]> {
+  const starts = await page.evaluate(() => {
+    const sketch = window.purrametric?.store.getState().sketch;
+    return (sketch?.entities ?? []).flatMap(({ geometry, construction }) => {
+      const start = geometry.type === 'line' && !construction ? geometry.start : null;
+      const at = sketch?.points.find(({ name }) => name === start)?.position;
+      return at ? [[at[0], at[1], at[2]] as const] : [];
+    });
+  });
+  return starts
+    .map(([x, y, z]): WorldPoint => [rounded(x), rounded(y), rounded(z)])
+    .toSorted(([ax, ay, az], [bx, by, bz]) => ay - by || Math.abs(az) - Math.abs(bz) || ax - bx);
+}
+
 /** The arc of an arc of the open sketch, in radians: twice the angle from its start to its middle about its centre. */
 async function sweepOf(page: Page, arc: number): Promise<number> {
   return page.evaluate((name) => {
@@ -406,5 +433,59 @@ test('curves of a 3D sketch are trimmed, split and extended at what meets them i
   });
   const met = ends.some(([x, y, z]) => Math.hypot(x, y + 40, z - 30) < SOLVED);
   expect(met, 'the line ends on the one it was extended to').toBe(true);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('a pattern repeats a curve of a 3D sketch along x and up an edge of the block', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  await openSketchOnBlock(page, appUrl(kernel), 'in space');
+  await turnView(page, 70, -60);
+  await draw(page, [
+    pointAt([40, -40, 0]),
+    pointAt([48, -48, 6]),
+    { type: 'addEntity', geometry: { type: 'line', start: created(0), end: created(1) }, construction: false },
+  ]);
+  await choose(page, 'tool.linearPattern');
+  await clickWorld(page, [44, -44, 3]);
+  await expect
+    .poll(() => startsOfLines(page))
+    .toEqual([
+      [40, -40, 0],
+      [50, -40, 0],
+    ]);
+
+  // Up along an edge of the block that stands on Top, and in a second direction along y.
+  await page.getByRole('listbox', { name: 'Direction', exact: true }).click();
+  await clickWorld(page, [BLOCK.x, -BLOCK.y, 7]);
+  await enter(page, 'Distance', 12);
+  await enter(page, 'Instances', 3);
+  await page.getByRole('checkbox', { name: 'Second direction', exact: true }).check();
+  await enter(page, 'Distance', 15, 1);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('preview.png') });
+  const every = (await startsOfLines(page)).map(([x, y, z]) => [x, y, Math.abs(z)]);
+  expect(every).toEqual([-40, -25].flatMap((y) => [0, 12, 24].map((z) => [40, y, z])));
+
+  // The marker of an instance stands where the instance is: a click leaves it out.
+  const markers = await page.evaluate(
+    () =>
+      window.purrametric?.store
+        .getState()
+        .sketch?.patterns.flatMap(({ instances }) => instances.map(({ position: [x, y, z] }) => [x, y, z] as const)) ??
+      [],
+  );
+  const last = markers.at(-1);
+  if (!last) {
+    throw new Error('the page shows the instances');
+  }
+  await clickWorld(page, last);
+  await expect.poll(async () => (await startsOfLines(page)).length).toBe(5);
+  await page.locator('.pm-ok').click();
+  await settled(page);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('made.png') });
+  expect(await startsOfLines(page)).toHaveLength(5);
   expect((await snapshot(page)).notices).toEqual([]);
 });

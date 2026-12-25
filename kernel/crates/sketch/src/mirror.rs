@@ -401,7 +401,7 @@ impl Sketch {
     /// that are held or used by anything else.
     ///
     /// # Cost
-    /// O(constraints + entities), and O(1) per pair of arcs at the two points.
+    /// O(entities), O(1) per pair of arcs at the two points and per arc at `image` that of [`Sketch::is_middle_alone`].
     fn arcs_mirrored(
         &self,
         source: SketchPointId,
@@ -426,9 +426,8 @@ impl Sketch {
             let of = sources
                 .iter()
                 .find(|of| is_image(arc.center, of.center) && is_image(far(&arc, image), far(of, source)));
-            let is_alone = self.entities_on_point(arc.mid).len() == 1 && self.constraints_on_point(arc.mid).is_empty();
             if let Some(of) = of
-                && is_alone
+                && self.is_middle_alone(arc.mid)
                 && !self.is_held(arc.mid)
             {
                 middles.push((arc.mid, of.mid));

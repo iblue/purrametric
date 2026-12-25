@@ -211,27 +211,12 @@ impl Sketch {
             self.replace_in(curve, corner.point, end);
         }
         for (side, curve) in corner.curves.into_iter().enumerate() {
-            let EntityGeometry::Arc(arc) = &self.entity(curve).geometry else {
+            if !matches!(self.entity(curve).geometry, EntityGeometry::Arc(_)) {
                 continue;
-            };
-            let middle = arc.mid;
+            }
             let halfway = (corner.far_parameter(side) + at[side]) / 2.0;
             let position = corner.chain.pieces()[side].curve.eval(halfway);
-            let alone = self.entities_on_point(middle).len() == 1 && self.constraints_on_point(middle).is_empty();
-            if alone && !self.is_held(middle) {
-                self.set_position(middle, position);
-                continue;
-            }
-            let (new, name) = self.insert_point(position);
-            created.push(name);
-            self.replace_in(curve, middle, new);
-            if alone && self.point(middle).instance.is_some() {
-                // It was the middle of an entity of an instance and nothing else, and goes with it.
-                continue;
-            }
-            let on_support = Constraint::Geometric(GeometricConstraint::PointOnCurve { point: middle, curve });
-            self.check_constraint(&on_support)?;
-            created.push(self.insert_constraint(on_support).1);
+            created.extend(self.move_middle(curve, position)?);
         }
         Ok(created)
     }

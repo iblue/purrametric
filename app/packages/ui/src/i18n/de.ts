@@ -653,8 +653,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.mirrorPick.sources': 'Elemente ändern',
   'sketch.pattern.entities': 'Elemente',
   'sketch.pattern.entitiesHint': 'Die Elemente anklicken, die wiederholt werden; ein zweiter Klick nimmt eines heraus.',
-  'sketch.pattern.directionHint.first': 'Waagerecht, oder eine Linie oder gerade Kante anklicken.',
-  'sketch.pattern.directionHint.second': 'Senkrecht, oder eine Linie oder gerade Kante anklicken.',
+  'sketch.pattern.directionHint.first': 'Waagerecht (X), oder eine Linie oder gerade Kante anklicken.',
+  'sketch.pattern.directionHint.second': 'Senkrecht (Y), oder eine Linie oder gerade Kante anklicken.',
   'sketch.pattern.directionHint.kept':
     'Die seiner Konstruktionslinie, oder eine andere Linie oder gerade Kante anklicken.',
   'sketch.pattern.center': 'Mittelpunkt',

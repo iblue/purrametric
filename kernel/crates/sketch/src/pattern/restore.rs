@@ -13,7 +13,7 @@ use crate::content::{ContentInstance, ContentPattern};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 
 use super::{InstanceOf, PatternLayout, SketchPattern, Steps};
 
@@ -29,8 +29,8 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Unknown`] for a name the content lacks; [`SketchError::WrongEntityKind`] with a pattern without
     /// seeds, one whose step is no line or, about a centre, no arc about it, and with an object that repeats another in
-    /// its own place or more than [`MOST_STEPS`] away; [`SketchError::NotRepeatable`] with a fixed curve among the
-    /// seeds; those of [`Steps::check`].
+    /// its own place or more than [`MOST_STEPS`] away; [`SketchError::PlanarOnly`] with a pattern about a point in a
+    /// spatial sketch; [`SketchError::NotRepeatable`] with a fixed curve among the seeds; those of [`Steps::check`].
     pub(crate) fn restore_patterns(
         &mut self,
         patterns: Vec<ContentPattern>,
@@ -47,6 +47,9 @@ impl Sketch {
             };
             if pattern.seeds.is_empty() || !layout.steps().all(is_step) {
                 return wrong();
+            }
+            if let (PatternLayout::Circular { .. }, SketchSpace::Spatial) = (&layout, self.space()) {
+                return Err(SketchError::PlanarOnly(Some(pattern.name.clone())));
             }
             let skipped: BTreeSet<Steps> = pattern.skipped.iter().copied().collect();
             Steps::check(layout.counts(), &skipped)?;

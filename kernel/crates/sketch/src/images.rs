@@ -2,7 +2,9 @@
 //! other turns of a Surface Sketch ([`crate::TurnCopy`]) and the instances of patterns ([`crate::InstanceOf`]). What
 //! the solver and what lays out its start need of both alike: the motion, what it follows from, and the place.
 
-use pm_numerics::{Motion2, equal_exact};
+use std::collections::BTreeSet;
+
+use pm_numerics::{Transform, Vec3, equal_exact};
 
 use crate::entity::TurnCopy;
 use crate::id::{EntityId, SketchPointId};
@@ -18,13 +20,13 @@ impl Sketch {
         copy: Option<TurnCopy<T>>,
         instance: Option<InstanceOf<T>>,
         signs: &Sketch,
-    ) -> Option<(T, Motion2)> {
+    ) -> Option<(T, Transform)> {
         if let Some(copy) = copy {
-            return Some((copy.of, self.turn_motion()?.power(copy.turn)));
+            return Some((copy.of, self.turn_motion()?.power(copy.turn).in_space()));
         }
         let instance = instance?;
         let motion = self.instance_motion(self.pattern(instance.pattern), instance.steps, signs);
-        Some((instance.of, motion.motion(|p| self.point(p).position.xy())))
+        Some((instance.of, motion.motion(|p| self.point(p).position)))
     }
 
     /// The entity whose image `entity` is, with the motion that takes it there; none for an entity that is no image.
@@ -34,7 +36,7 @@ impl Sketch {
     ///
     /// # Preconditions
     /// The entity exists in this sketch.
-    pub(crate) fn motion_of_image(&self, entity: EntityId, signs: &Sketch) -> Option<(EntityId, Motion2)> {
+    pub(crate) fn motion_of_image(&self, entity: EntityId, signs: &Sketch) -> Option<(EntityId, Transform)> {
         let entity = self.entity(entity);
         self.original_and_motion(entity.copy, entity.instance, signs)
     }
@@ -75,7 +77,7 @@ impl Sketch {
             let Some((of, motion)) = self.original_and_motion(point.copy, point.instance, signs) else {
                 continue;
             };
-            let place = motion.apply(self.point(of).position.xy()).with_z(0.0);
+            let place = motion.apply_point(self.point(of).position);
             if !equal_exact(
                 &self.point(id).position,
                 &place,
@@ -85,6 +87,53 @@ impl Sketch {
             }
         }
     }
+
+    /// Puts the images of the points `moved` by a change, and the images of these, where they go with them: an image
+    /// that takes part in a solve with unknowns of its own would hold back what it repeats if it began where that was.
+    ///
+    /// # Parameters
+    /// - `before`: the sketch before the change, from which the sense of a step is taken ([`Sketch::signs_since`]).
+    ///
+    /// # Preconditions
+    /// The patterns and the copies are settled ([`Sketch::settle_patterns`], [`Sketch::settle_copies`]): what an image
+    /// repeats exists.
+    ///
+    /// # Cost
+    /// O(points), with a motion for each image that goes; nothing where nothing moved.
+    pub(crate) fn carry_images_of(&mut self, moved: &BTreeSet<SketchPointId>, before: &Sketch) {
+        if moved.is_empty() {
+            return;
+        }
+        // An image of an image comes after that.
+        let mut images: Vec<(usize, SketchPointId)> = self
+            .points()
+            .filter(|&(id, _)| self.origins_of(id).skip(1).any(|origin| moved.contains(&origin)))
+            .map(|(id, _)| (self.origins_of(id).count(), id))
+            .collect();
+        images.sort_unstable();
+        let signs = self.signs_since(before);
+        self.place_images(images.into_iter().map(|(_, id)| id), &signs);
+    }
+
+    /// The points that lie elsewhere than in `before`; none that `before` does not have.
+    ///
+    /// # Cost
+    /// O(points).
+    pub(crate) fn moved_since(&self, before: &Sketch) -> BTreeSet<SketchPointId> {
+        let is_moved = |id: SketchPointId, at: Vec3| {
+            before.try_point(id).is_some_and(|was| {
+                !equal_exact(
+                    &was.position,
+                    &at,
+                    "the stored position of a point before and after a change: any write that changed it counts",
+                )
+            })
+        };
+        self.points()
+            .filter(|&(id, p)| is_moved(id, p.position))
+            .map(|(id, _)| id)
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -93,7 +142,7 @@ mod tests {
 
     use pm_geometry::Frame;
     use pm_naming::Name;
-    use pm_numerics::{Vec2, Vec3};
+    use pm_numerics::Vec2;
 
     use super::*;
     use crate::derivation::Derived;
@@ -108,9 +157,14 @@ mod tests {
     }
 
     /// Checks that `image` lies where `motion` takes `original`, and that it is put there from anywhere.
-    fn assert_placed(s: &Sketch, [original, image]: [SketchPointId; 2], motion: &Motion2) {
+    fn assert_placed(s: &Sketch, [original, image]: [SketchPointId; 2], motion: &Transform) {
         assert_eq!(s.original_of_image(image), Some(original));
-        assert!(motion.apply(at(s, original)).coincides(at(s, image), SOLVED));
+        let original_at = s.point(original).position;
+        assert!(
+            motion
+                .apply_point(original_at)
+                .coincides(s.point(image).position, SOLVED)
+        );
         let mut away = s.clone();
         away.set_position(image, Vec3::new(-7.0, 9.0, 0.0));
         away.place_images([original, image], s);
@@ -178,7 +232,11 @@ mod tests {
         ];
         let (s, made) = on.edit(&edits).expect("solves");
         let ends = s.entity(s.entity_id(&made[1][0]).expect("the line")).geometry.line();
-        assert_placed(&s, [ends.start, ends.end], &Motion2::translation(Vec2::X * (2.0 * TAU)));
+        assert_placed(
+            &s,
+            [ends.start, ends.end],
+            &Transform::from_translation(Vec3::X * (2.0 * TAU)),
+        );
         assert_eq!(s.followed_by_image(ends.end), [ends.start]);
     }
 }

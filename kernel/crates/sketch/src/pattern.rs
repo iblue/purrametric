@@ -16,6 +16,9 @@
 //! | circular | S turned about the centre by (i − 1) times the opening of the step, or its (n − 1)-th part |
 //! | circular, full turn | S turned about the centre by (i − 1) · 2π / n |
 //!
+//! A linear pattern exists in a spatial sketch as well, its steps in any direction. A circular one is of the plane: in
+//! space a centre alone gives no axis to turn about.
+//!
 //! **An instance follows; it costs nothing until something holds it.** A point of an instance that only instances use
 //! has no unknown: it is placed from the solved seed and step ([`Sketch::place_images`]). One that something else
 //! names (a relation or a dimension, an entity of the user on it, a drag) enters the system of equations with its own
@@ -575,8 +578,8 @@ impl Sketch {
             .collect();
         for step in steps {
             let (was, is) = (&before.entity(step).geometry, &self.entity(step).geometry);
-            let at = |p: SketchPointId| before.point(p).position.xy();
-            let now = |p: SketchPointId| self.point(p).position.xy();
+            let at = |p: SketchPointId| before.point(p).position;
+            let now = |p: SketchPointId| self.point(p).position;
             let value = self
                 .step_dimension(step)
                 .and_then(|dimension| self.constraint(dimension).constraint.value());
@@ -607,6 +610,7 @@ impl Sketch {
                     vec![(m.end, now(m.start) + way * (length / way.length()))]
                 }
                 (EntityGeometry::Arc(a), EntityGeometry::Arc(b)) => {
+                    let (at, now) = (|p| at(p).xy(), |p| now(p).xy());
                     let sense = match arc_counterclockwise(at(a.start), at(a.mid), at(a.end)) {
                         true => 1.0,
                         false => -1.0,
@@ -623,11 +627,13 @@ impl Sketch {
                         let (sin, cos) = sin_cos(sense * angle * share);
                         now(b.center) + out * cos + out.perpendicular() * sin
                     };
-                    vec![(b.end, along(1.0)), (b.mid, along(0.5))]
+                    [(b.end, 1.0), (b.mid, 0.5)]
+                        .map(|(p, share)| (p, along(share).with_z(0.0)))
+                        .to_vec()
                 }
                 _ => continue,
             };
-            laid.extend(places.into_iter().map(|(point, place)| (point, place.with_z(0.0))));
+            laid.extend(places);
         }
         laid
     }
@@ -653,7 +659,7 @@ impl Sketch {
                 self.anchor(&pattern.seeds, Some(center)).unwrap_or(center)
             }
         };
-        let at = self.point(anchor).position.xy();
+        let at = self.point(anchor).position;
         std::iter::once(Steps::SEED)
             .chain(pattern.places())
             .map(|steps| PatternPlace {
@@ -786,11 +792,10 @@ impl Sketch {
     }
 
     /// Where the place `at` of the seed lies in the instance `steps` away, the step taken as it stands.
-    fn place_in(&self, pattern: PatternId, at: Vec2, steps: Steps) -> Vec3 {
+    fn place_in(&self, pattern: PatternId, at: Vec3, steps: Steps) -> Vec3 {
         self.instance_motion(self.pattern(pattern), steps, self)
-            .motion(|p| self.point(p).position.xy())
-            .apply(at)
-            .with_z(0.0)
+            .motion(|p| self.point(p).position)
+            .apply_point(at)
     }
 
     /// The points of instances that need no unknown of their own: those that nothing but instances uses and that are
