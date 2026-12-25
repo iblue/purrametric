@@ -1680,7 +1680,7 @@ fn flipped(frame: &Frame) -> Frame {
 mod tests {
     use std::f64::consts::{PI, TAU};
 
-    use pm_numerics::Quadrature;
+    use pm_numerics::{Quadrature, asin};
 
     use super::*;
 
