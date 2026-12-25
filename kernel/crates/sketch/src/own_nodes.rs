@@ -8,7 +8,7 @@
 //! keeps its nodes to the last digit, and so its curve.
 
 use pm_geometry::moved_nodes;
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, equal_exact};
 
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
 use crate::id::{EntityId, SketchPointId};
@@ -42,9 +42,12 @@ impl Sketch {
         for &(id, original) in &with_own {
             let Some(original) = original else { continue };
             let own = |id: EntityId| own_nodes(&self.entity(id).geometry)?.nodes.as_ref();
-            if own(id) != own(original)
-                && let Some(nodes) = own(original).cloned()
-            {
+            let has_them = equal_exact(
+                &own(id),
+                &own(original),
+                "nodes against those they were copied from: only other ones are written",
+            );
+            if !has_them && let Some(nodes) = own(original).cloned() {
                 self.set_nodes(id, nodes);
             }
         }
@@ -60,17 +63,28 @@ impl Sketch {
         let nodes = spline.nodes.as_ref()?;
         // The spline as it was before the change, if the edit left its nodes as they were.
         let before = solved.try_entity(id).and_then(|e| own_nodes(&e.geometry));
-        let (was, there) = match before {
-            Some(before) if before.nodes == spline.nodes && before.is_closed() == spline.is_closed() => {
-                (before, solved)
-            }
-            _ => (
+        let has_its_nodes = |before: &InterpolatingSplineEntity<SketchPointId>| {
+            before.is_closed() == spline.is_closed()
+                && equal_exact(
+                    &before.nodes,
+                    &spline.nodes,
+                    "stored nodes, copied where the edit left them alone and new numbers where it did not",
+                )
+        };
+        let (was, there) = match before.filter(|before| has_its_nodes(before)) {
+            Some(before) => (before, solved),
+            None => (
                 own_nodes(&edited.entity(id).geometry).expect("a solve changes no entity but its places"),
                 edited,
             ),
         };
         let (was, is) = (there.chain_of(was), self.chain_of(spline));
-        (was != is).then(|| moved_nodes(nodes, &was, &is))
+        let has_stayed = equal_exact(
+            &was,
+            &is,
+            "places the solve left alone are the same numbers; one moved by its noise moves the nodes by as little",
+        );
+        (!has_stayed).then(|| moved_nodes(nodes, &was, &is))
     }
 
     /// The places of the fit points of `spline` in this sketch, one per node ([`InterpolatingSplineEntity::chain`]).
