@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The ridge between two bores r = 7 that cross at 30°, ended by a hole r = 13.3 around the crossing. The lengths 3 and 1.2 hold along the whole Edge. But the contact points reach the hole only beyond its end, 12.99 from the crossing, and there the chord between them leaves the Body over the wall of a bore: the band cannot go on to the hole."
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.CannotExtend"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 1
+volume = 20252.786325900972
+area = 6892.631825758377
+centroid = [-0.00000000000000043523388974213854, 12.530859081352782, 0.00000000000000013358182999898228]
