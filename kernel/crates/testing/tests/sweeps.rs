@@ -1802,14 +1802,24 @@ fn compare_notched_bodies(pair: &mut [SweepPoint; 2]) {
 
 #[test]
 fn the_rim_rounds_after_moving_the_cap_past_one_of_two_revolved_junctions() {
-    // Bracket the 3 mm rim and check both a small and a larger round on the same rebuilt solid.
-    const RADII: [f64; 5] = [0.1, 2.9, 3.0, 3.1, 4.0];
+    // Bracket the 3 mm rim and check both a small and a larger round on the same rebuilt solid. At 4 mm the contacts
+    // come to the wall at the end of the rim 3.5 mm and 16.9 mm beyond the Vertex: the wall ends the round, but it is
+    // not found that far away, and no flat Face may stand in front of it.
+    const RADII: [f64; 6] = [0.1, 2.9, 3.0, 3.1, 3.8, 4.0];
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test("bugs/round-one-of-two-junctions-after-moving-the-cap-of-a-revolve");
     let rounds = runner
         .sweep_fillet(&test, "Fillet 20", &RADII)
         .expect("the round of the rebuilt rim");
-    assert_builds_following(&rounds, 1, Volume::Falls);
+    let (built, beyond) = rounds.split_at(5);
+    assert_builds_following(built, 1, Volume::Falls);
+    assert_fails_cleanly(beyond, 1, "Fillet 20");
+    assert!(
+        matches!(&beyond[0].outcome, TestOutcome::FeatureFailed { error, .. }
+        if error == "Operation.Blend.WallBeyondEnd"),
+        "{:?}",
+        beyond[0].outcome
+    );
 }
 
 #[test]
