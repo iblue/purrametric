@@ -1,0 +1,88 @@
+{
+  "test": "bugs/round-3-around-corners-drawn-as-splines-of-least-radius-2-2",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.Unsupported.Fold"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 1914.000000000001,
+      "area": 929.0922785652236,
+      "centroid": [
+        10.0,
+        5.0,
+        5.0
+      ],
+      "min": [
+        -0.00001,
+        -0.00001,
+        -0.00001
+      ],
+      "max": [
+        20.00001,
+        10.00001,
+        10.000010000000001
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 13 Left, Sketch 1 / Line 14 Left, Sketch 1 / Line 15 Left, Sketch 1 / Line 16 Left, Sketch 1 / ControlPointSpline 1 Left, Sketch 1 / ControlPointSpline 2 Left, Sketch 1 / ControlPointSpline 3 Left, Sketch 1 / ControlPointSpline 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / ControlPointSpline 1)",
+        "Extrude 1 · Side(Sketch 1 / ControlPointSpline 2)",
+        "Extrude 1 · Side(Sketch 1 / ControlPointSpline 3)",
+        "Extrude 1 · Side(Sketch 1 / ControlPointSpline 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 13)",
+        "Extrude 1 · Side(Sketch 1 / Line 14)",
+        "Extrude 1 · Side(Sketch 1 / Line 15)",
+        "Extrude 1 · Side(Sketch 1 / Line 16)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 13 Left, Sketch 1 / Line 14 Left, Sketch 1 / Line 15 Left, Sketch 1 / Line 16 Left, Sketch 1 / ControlPointSpline 1 Left, Sketch 1 / ControlPointSpline 2 Left, Sketch 1 / ControlPointSpline 3 Left, Sketch 1 / ControlPointSpline 4 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 3256,
+        "NewtonSolves": 416,
+        "NewtonSteps": 400,
+        "Projections": 488
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 4012,
+        "CurveSurfaceIntersections": 16,
+        "NewtonSolves": 416,
+        "NewtonSteps": 400,
+        "Projections": 504,
+        "QuadratureIntervals": 84,
+        "SurfaceEvaluations": 560
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 4260,
+        "Classifications": 44,
+        "CurveEvaluations": 93906,
+        "Fits": 8,
+        "MatrixRounds": 232,
+        "NewtonSolves": 8471,
+        "NewtonSteps": 6772,
+        "NotConverged": 216,
+        "Projections": 94,
+        "QuadratureIntervals": 7,
+        "SurfaceEvaluations": 91570
+      }
+    }
+  ]
+}

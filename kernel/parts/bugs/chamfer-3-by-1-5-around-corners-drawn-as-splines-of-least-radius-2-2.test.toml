@@ -1,0 +1,17 @@
+description = "The rim of a plate 20 by 10 by 10 whose corners are splines, tangent to the sides and most bent in their middles, with a radius of 2.21 there, chamfered 3 on the top and 1.5 down the walls. The chamfer folds in the middle of every corner and goes forward beside it: the shape exists, and its trim at an arc that is no circle is not built. Not too big."
+# The Body is that before the chamfer: 10 high over the outline, 191.4 large.
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.Unsupported.Fold"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 1914.000000000001
+area = 929.0922785652236
+centroid = [10.0, 5.0, 5.0]

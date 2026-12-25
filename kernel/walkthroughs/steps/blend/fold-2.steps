@@ -1,0 +1,6 @@
+blend.A | chain of 8 edges, convex, cross section None
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 0.0, y: 10.0 }, Vec2 { x: 0.0, y: 4.0 }]), radius 3
+procedural.march | 2 cross sections through the spans of the edge, stopped None
+procedural.fit | 36 spans, deviation 6.405e-7, of the contact points 6.405e-7
+blend.failed | Unsupported(Fold(EdgeId(9)))

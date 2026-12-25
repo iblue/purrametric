@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 7,
     "name": "Fillet 12",
-    "error": "Operation.Blend.TooBig"
+    "error": "Operation.Blend.Unsupported.Fold"
   },
   "bodies": [
     {
@@ -168,7 +168,7 @@
         "BandParts": 28,
         "CandidatePairs": 12,
         "Classifications": 36,
-        "CurveEvaluations": 17159,
+        "CurveEvaluations": 17293,
         "CurveSurfaceIntersections": 28,
         "FaceIntersections": 8,
         "Fits": 6,
@@ -178,10 +178,10 @@
         "MatrixRounds": 2217,
         "NewtonSolves": 139,
         "NewtonSteps": 203,
-        "Projections": 449,
+        "Projections": 453,
         "RootSteps": 876,
         "SubdivisionPairs": 16,
-        "SurfaceEvaluations": 26016,
+        "SurfaceEvaluations": 26216,
         "SurfaceIntersections": 8
       }
     },
@@ -189,12 +189,12 @@
       "feature": "Fillet 12",
       "counters": {
         "BlendSections": 190,
-        "CurveEvaluations": 1059,
+        "CurveEvaluations": 1070,
         "Fits": 1,
         "MatrixRounds": 172,
         "NewtonSolves": 391,
         "NewtonSteps": 235,
-        "SurfaceEvaluations": 1650
+        "SurfaceEvaluations": 1654
       }
     }
   ]

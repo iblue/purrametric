@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 8,
     "name": "Fillet 22",
-    "error": "Operation.Blend.TooBig"
+    "error": "Operation.Blend.Unsupported.Fold"
   },
   "bodies": [
     {
@@ -108,7 +108,7 @@
         "BandParts": 46,
         "CandidatePairs": 6,
         "Classifications": 19,
-        "CurveEvaluations": 10296,
+        "CurveEvaluations": 10564,
         "CurveSurfaceIntersections": 21,
         "FaceIntersections": 5,
         "Fits": 4,
@@ -118,10 +118,10 @@
         "MatrixRounds": 1328,
         "NewtonSolves": 139,
         "NewtonSteps": 162,
-        "Projections": 200,
+        "Projections": 204,
         "RootSteps": 330,
         "SubdivisionPairs": 11,
-        "SurfaceEvaluations": 16982,
+        "SurfaceEvaluations": 17470,
         "SurfaceIntersections": 5
       }
     },
@@ -136,18 +136,18 @@
       "counters": {
         "BlendSections": 1620,
         "Classifications": 109,
-        "CurveEvaluations": 33745,
-        "CurveSurfaceIntersections": 30,
+        "CurveEvaluations": 34972,
+        "CurveSurfaceIntersections": 28,
         "Fits": 60,
         "IsolationParts": 898,
         "LeafCopies": 30,
         "MarchingSteps": 144,
         "MatrixRounds": 7055,
-        "NewtonSolves": 4160,
-        "NewtonSteps": 3019,
-        "Projections": 2083,
-        "RootSteps": 1840,
-        "SurfaceEvaluations": 71597,
+        "NewtonSolves": 4162,
+        "NewtonSteps": 3021,
+        "Projections": 2089,
+        "RootSteps": 1544,
+        "SurfaceEvaluations": 73047,
         "SurfaceIntersections": 2
       }
     }

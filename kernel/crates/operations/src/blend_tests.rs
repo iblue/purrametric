@@ -6666,6 +6666,39 @@ fn a_rim_chamfered_wider_than_its_corner_arcs_trims_their_bands_at_the_apex() {
 }
 
 #[test]
+fn a_blend_wider_than_its_corner_arcs_by_less_than_the_least_size_is_refused_as_a_fold() {
+    // On an arc of radius 3 the contact point on the top runs backwards on a circle as large as the blend is wider than
+    // 3. Below the least size of a feature its corners fall into one: no trim, and no limit of the size either, since
+    // a blend a little wider is built again.
+    let ball = |r: f64| BlendSection::circular(Law::Constant(r));
+    let chamfer = |on_top: f64| BlendSection::EdgeChord(EdgeChord::Lengths([on_top, 1.5]));
+    let mut world = World::new();
+    let body = rounded_block(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
+    let least = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+    for (beyond, trimmed) in [(0.5 * least, false), (2.0 * least, true)] {
+        for section in [ball(3.0 + beyond), chamfer(3.0 + beyond)] {
+            let mut world = world.clone();
+            let name = format!("{section:?}");
+            let result = blend_sections(
+                &mut world,
+                body,
+                &[(vec![edge], Arc::new(section))],
+                BlendOptions::default(),
+            );
+            match result {
+                Ok(_) => assert!(trimmed, "{name}"),
+                Err(BlendError::Unsupported(BlendUnsupported::Fold(arc))) => {
+                    assert!(!trimmed, "{name}");
+                    assert!(matches!(world.edge(arc).curve(), Curve::Circle(_)), "{name}");
+                }
+                Err(other) => panic!("{name}: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
 fn a_fold_at_an_arc_that_is_no_circle_is_no_proof_that_the_blend_is_too_large() {
     // The corners are quarters of ellipses, curved with the radius 1 where they meet the short walls. A blend wider than
     // that folds there, and the chain goes on at both ends of the arc: the blends beside it would close it, so nothing
