@@ -10,11 +10,14 @@
 //!   share the centre point, and if they share no end point they get `EqualRadius`. Two pieces of a conic have a
 //!   triangle each and stay `Tangent` where they meet.
 //! - **Constraints on the carrier** (direction, radius, centre, distances to the straight line or circle, tangency
-//!   anywhere, a point on the curve) go to the first piece; on the same carrier they mean the same for every piece.
+//!   anywhere, a point on the curve) go to the first piece; on the same carrier they mean the same for every piece. A
+//!   piece of a conic can be so short that its points do not say any more where the conic runs at a point on it
+//!   ([`Sketch::tells_carrier_at`]): the point goes to the first piece that does, and its constraint if none does.
 //! - **Constraints at a common point** (tangency and continuity at the point the two curves have in common, see
 //!   [`Sketch::common_point`]) go to the piece that ends at the point; if that piece was trimmed away, the condition
-//!   has nothing left to hold and goes with it. A common point inside the original that no cut falls on stays on
-//!   the carrier, and the condition goes to the first piece, as the constraint that holds the point does.
+//!   has nothing left to hold and goes with it. Where only the model puts the point on the other curve, nothing but
+//!   the carrier was held there, and the condition goes to the first piece. So it does at a common point inside the
+//!   original that no cut falls on: the point stays on the carrier with the constraint that holds it.
 //! - **A point on the curve that becomes an end of a piece** holds by construction; the constraint goes.
 //! - **A point of the original that no piece has** goes with its relations, unless something else ends on it or it
 //!   holds the carrier: the piece then keeps the freedom the original had ([`crate::cut_off`]).
@@ -872,6 +875,7 @@ impl Sketch {
         // repeats that, the entities of the pieces there take its place by the same rules, and so on through the
         // patterns; the other instances follow when the patterns are settled.
         self.replace_seed(original, &ids);
+        self.replace_seed_legs(&e.geometry, &ids)?;
         let mut cut = vec![(original, ids.clone())];
         while let Some((seed, seed_pieces)) = cut.pop() {
             for (copy, instance) in self.instances_of_entity(seed) {
@@ -885,13 +889,15 @@ impl Sketch {
                 if repeated.len() < seed_pieces.len() {
                     continue;
                 }
+                let geometry = self.entity(copy).geometry.clone();
                 self.replace_seed(copy, &repeated);
+                self.replace_seed_legs(&geometry, &repeated)?;
                 let pieces = repeated
                     .iter()
                     .map(|&piece| (piece, self.entity(piece).geometry.clone()));
                 views.push(TurnView {
                     entity: copy,
-                    geometry: self.entity(copy).geometry.clone(),
+                    geometry,
                     pieces: pieces.collect(),
                 });
                 cut.push((copy, repeated));
@@ -976,7 +982,9 @@ impl Sketch {
                     .iter()
                     .filter_map(|(_, g)| g.ends())
                     .any(|(a, b)| a == *point || b == *point);
-                (!at_end).then_some(first)
+                let mut telling = view.pieces.iter().map(|&(piece, _)| piece);
+                let telling = telling.find(|&piece| self.tells_carrier_at(piece, *point));
+                telling.filter(|_| !at_end)
             }
             Constraint::Geometric(
                 GeometricConstraint::Tangent { curve_a, curve_b }
@@ -988,14 +996,16 @@ impl Sketch {
                     return Some(first);
                 }
                 // At the common point of the two, where the solver formulates the relation: the piece that ends there.
-                // An end of the original that no piece has was trimmed away, and the relation goes with it; a point
-                // inside the original stays on the carrier, on whose first piece its constraint holds it.
-                let Some(p) = self.common_point(view.entity, other) else {
+                // Two curves that share both ends have it at the one that comes first in the relation. An end of the
+                // original that no piece has was trimmed away, and the relation goes with it, unless the other curve
+                // only lies there as the model puts it: the relation is one of the whole carrier then. A point inside
+                // the original stays on the carrier, on whose first piece its constraint holds it.
+                let Some(p) = self.common_point(*curve_a, *curve_b) else {
                     return Some(first);
                 };
                 match view.pieces.iter().find(|(_, g)| g.ends_at(&p)) {
                     Some(&(id, _)) => Some(id),
-                    None if view.geometry.ends_at(&p) => None,
+                    None if view.geometry.ends_at(&p) && self.is_on_curve(p, other) => None,
                     None => Some(first),
                 }
             }

@@ -30,8 +30,8 @@ use pm_protocol::sketch_pattern::{
     SketchAngularStepSpec, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternSpec, SketchSpacing, SketchTurnSpec,
 };
 use pm_sketch::{
-    Constraint, DerivationKind, EntityGeometry, EntityId, GeometricConstraint, Sketch, SketchContent, SketchError,
-    SketchPointId,
+    Constraint, DerivationKind, Entity, EntityGeometry, EntityId, GeometricConstraint, Sketch, SketchContent,
+    SketchError, SketchPoint, SketchPointId,
 };
 use pm_topology::FaceId;
 
@@ -46,6 +46,10 @@ use crate::shape::{Image, Shape};
 /// circle and a line it touches, the residual grows with the square of the distance from the solution: the linear
 /// resolution times a lever of the sketches, 1e-6 · 50, is reached at the root of it, 7e-3.
 const RESTS: f64 = 1e-2;
+
+/// How much the fullness of a conic that nothing asks for another one may differ after an act: the linear resolution
+/// on a triangle a hundredth of a millimetre high.
+const FULLNESS_KEPT: f64 = 1e-3;
 
 /// How far the sketches are drawn from the origin, in mm: over the block and past its sides.
 const PAPER: f64 = 50.0;
@@ -1172,6 +1176,64 @@ fn lies_as(before: Option<&Sketch>, is: Option<&Sketch>, other: &Sketch) -> bool
     })
 }
 
+/// How full the conics are whose fullness nothing asks for, as the share of the way from the middle of the chord to the
+/// apex: neither the shoulder nor an image of it is held, has a relation or belongs to anything else, and no relation
+/// but a tangency, which is one of a leg, names the conic or an image of it. An image of a conic is as full as its
+/// original and is left to it.
+fn free_fullnesses(s: &Sketch) -> BTreeMap<EntityId, f64> {
+    let first_point = |mut id: SketchPointId| {
+        let image_of = |p: &SketchPoint| p.copy.map(|copy| copy.of).or(p.instance.map(|instance| instance.of));
+        while let Some(of) = image_of(s.point(id)) {
+            id = of;
+        }
+        id
+    };
+    let first_entity = |mut id: EntityId| {
+        let image_of = |e: &Entity| e.copy.map(|copy| copy.of).or(e.instance.map(|instance| instance.of));
+        while let Some(of) = image_of(s.entity(id)) {
+            id = of;
+        }
+        id
+    };
+    let is_asked = |id: EntityId, shoulder: SketchPointId| {
+        let is_shoulder = |&p: &SketchPointId| first_point(p) == shoulder;
+        s.is_held(shoulder)
+            || s.entities()
+                .any(|(other, e)| first_entity(other) != id && e.geometry.points().iter().any(is_shoulder))
+            || s.constraints().any(|(_, c)| {
+                let is_tangency = matches!(c.constraint, Constraint::Geometric(GeometricConstraint::Tangent { .. }));
+                let names_conic = c.constraint.entities().iter().any(|&e| first_entity(e) == id);
+                c.constraint.points().iter().any(is_shoulder) || (names_conic && !is_tangency)
+            })
+    };
+    let mut free = BTreeMap::new();
+    for (id, entity) in s.entities() {
+        if let EntityGeometry::Conic(c) = &entity.geometry
+            && first_entity(id) == id
+            && !is_asked(id, first_point(c.shoulder))
+        {
+            let [start, end, apex, shoulder] = [c.start, c.end, c.apex, c.shoulder].map(|p| s.point(p).position);
+            let middle = (start + end) * 0.5;
+            free.insert(id, (shoulder - middle).length() / (apex - middle).length());
+        }
+    }
+    free
+}
+
+/// The first conic that nothing asks for another fullness before and after an act ([`free_fullnesses`]) and that has
+/// another one after it all the same, by more than [`FULLNESS_KEPT`], in words; none without a sketch on either side.
+fn fuller(before: Option<&Sketch>, is: Option<&Sketch>) -> Option<String> {
+    let (before, is) = (before?, is?);
+    let (was, now) = (free_fullnesses(before), free_fullnesses(is));
+    was.iter().find_map(|(id, was)| {
+        let now = now.get(id).filter(|now| (*now - was).abs() > FULLNESS_KEPT)?;
+        Some(format!(
+            "another fullness: {} from {was} to {now}",
+            is.entity(*id).name.to_text()
+        ))
+    })
+}
+
 /// What is wrong with where a change of the model led from `before`: taken back, the part is not as it was, or done in
 /// small steps, it leads elsewhere.
 fn led(before: &Play, play: &Play, done: &Done, regenerated: &Result<(), FeatureFailure>) -> Result<(), String> {
@@ -1290,6 +1352,7 @@ fn played(field: Field, start: u64, acts: &[u64]) -> Story {
             }
             sound(&play, regenerated)
                 .and_then(|()| led(&before, &play, &done, regenerated))
+                .and_then(|()| fuller(before.solved(), play.solved()).map_or(Ok(()), Err))
                 .err()
         }));
         let wrong = match acted {

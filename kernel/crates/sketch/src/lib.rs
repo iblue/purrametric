@@ -106,6 +106,8 @@ mod tracking;
 mod wall;
 
 #[cfg(test)]
+mod random_conics_tests;
+#[cfg(test)]
 mod sequence_tests;
 
 #[cfg(test)]
@@ -146,6 +148,8 @@ mod fixed_curve_tests;
 mod metric_tests;
 #[cfg(test)]
 mod mirror_tests;
+#[cfg(test)]
+mod model_tangency_tests;
 #[cfg(test)]
 mod pattern_tests;
 #[cfg(test)]

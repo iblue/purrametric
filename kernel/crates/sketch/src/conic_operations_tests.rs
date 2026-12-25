@@ -4,7 +4,7 @@
 use pm_geometric_algorithms::Turns;
 use pm_geometry::CurveEval;
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{Vec2, Vec3, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, sqrt};
 
 use crate::conic_tests::{
     Implicit, again, by_name, conic, curve_of, fullness, geometric, placed, points, slanted, solved, triangles,
@@ -14,7 +14,7 @@ use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SplitPlace};
 use crate::entity::{ConicEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
-use crate::id::{EntityId, SketchPointId};
+use crate::id::{EntityId, SketchObject, SketchPointId};
 use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec, Steps};
 use crate::shape::Shape;
 use crate::sketch::Sketch;
@@ -440,6 +440,160 @@ fn a_conic_is_cut_in_one_instance_alone_and_at_the_seed_in_all() {
     }
 }
 
+/// Checks that every conic has two legs of its own, and that nothing else is there but the steps of the patterns: no leg
+/// twice and none of a conic that is gone.
+fn assert_each_has_its_legs(s: &Sketch, conics: usize) {
+    let is_conic = |e: &EntityGeometry<SketchPointId>| e.token() == Token::Conic;
+    let all: Vec<EntityId> = s
+        .own_entities()
+        .filter(|(_, e)| is_conic(&e.geometry))
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(all.len(), conics);
+    let mut legs: Vec<EntityId> = all.iter().flat_map(|&conic| s.legs_of(conic)).collect();
+    legs.sort_unstable();
+    legs.dedup();
+    assert_eq!(legs.len(), 2 * conics, "two legs for each");
+    let steps = s.own_entities().filter(|&(e, _)| s.is_step(e)).count();
+    let drawn = s.own_entities().filter(|(_, e)| e.construction).count();
+    assert_eq!(drawn, legs.len() + steps, "no other construction line");
+}
+
+/// The sketch with a row of `count` of `seeds`, 20 apart.
+fn with_row(s: &Sketch, seeds: &[EntityId], distance: f64, count: u32) -> Sketch {
+    let seeds = seeds.iter().map(|&e| named(&s.entity(e).name)).collect();
+    let pattern = SketchEdit::AddPattern {
+        seeds,
+        layout: row(distance, count),
+        skipped: Vec::new(),
+    };
+    s.edit(&[pattern]).expect("repeated").0
+}
+
+/// The change of the only pattern to `count` instances of `seeds` without those `skipped`; its step stays.
+fn changed_row(s: &Sketch, seeds: &[EntityId], count: u32, skipped: &[(u32, u32)]) -> SketchEdit {
+    SketchEdit::SetPattern {
+        pattern: named(&s.patterns().next().expect("a pattern").1.name),
+        seeds: seeds.iter().map(|&e| named(&s.entity(e).name)).collect(),
+        layout: PatternSpec::Linear {
+            first: PatternDirection {
+                step: StepSpec::Kept,
+                spacing: Spacing::Step,
+                count,
+            },
+            second: None,
+        },
+        skipped: skipped.to_vec(),
+    }
+}
+
+#[test]
+fn the_instances_of_a_conic_have_legs_whether_its_own_were_selected_or_not() {
+    let mut s = empty();
+    let seed = slanted(&mut s, 0.4);
+    let s = solved(&s);
+    let legs = s.legs_of(seed);
+    assert_eq!(legs.len(), 2);
+    for seeds in [vec![seed], vec![seed, legs[0], legs[1]], vec![legs[1], seed]] {
+        let after = with_row(&s, &seeds, 20.0, 4);
+        assert_each_has_its_legs(&after, 4);
+        assert_eq!(after.patterns().next().expect("the pattern").1.seeds.len(), 3);
+        // They are images of those of the seed.
+        for k in 2..=4 {
+            let copy = instance(&after, seed, k).expect("the instance");
+            let there: Vec<Option<EntityId>> = legs.iter().map(|&leg| instance(&after, leg, k)).collect();
+            assert_eq!(after.legs_of(copy).into_iter().map(Some).collect::<Vec<_>>(), there);
+        }
+    }
+}
+
+#[test]
+fn a_pattern_without_the_legs_of_its_conic_stays_without_them_and_a_conic_it_gets_brings_its_own() {
+    let mut s = empty();
+    let seed = slanted(&mut s, 0.4);
+    let s = solved(&s);
+    let whole = with_row(&s, &[seed], 20.0, 3);
+    // Left out on purpose, or stored without them.
+    let (without, _) = whole.edit(&[changed_row(&whole, &[seed], 3, &[])]).expect("changes");
+    let mut content = whole.content();
+    let of_seed = whole.entity(seed).name.clone();
+    content.patterns[0].seeds.retain(|name| *name == of_seed);
+    content
+        .entities
+        .retain(|e| e.instance.as_ref().is_none_or(|i| i.of == of_seed));
+    let stored = Sketch::from_content(whole.name().clone(), *whole.frame(), content).expect("restores");
+    for s in [without, stored] {
+        let seed = s.entity_id(&of_seed).expect("the conic");
+        let only_the_conic = |s: &Sketch, count: usize| {
+            assert_eq!(s.own_entities().filter(|(_, e)| e.instance.is_some()).count(), count);
+        };
+        only_the_conic(&s, 2);
+        let (longer, _) = s.edit(&[changed_row(&s, &[seed], 5, &[])]).expect("changes");
+        only_the_conic(&longer, 4);
+        let at = curve_of(&s, seed).eval(0.6);
+        let (cut, _) = s.split(&of_seed, SplitPlace::Nearest(at)).expect("split");
+        only_the_conic(&cut, 4);
+        // Another conic that is added to it.
+        let mut two = s.clone();
+        let second = slanted(&mut two, 0.7);
+        let two = solved(&two);
+        let (both, _) = two
+            .edit(&[changed_row(&two, &[seed, second], 3, &[])])
+            .expect("changes");
+        only_the_conic(&both, 2 + 2 * 3);
+    }
+}
+
+#[test]
+fn a_conic_cut_in_one_instance_takes_its_legs_there_along_and_comes_back_whole() {
+    let mut s = empty();
+    let seed = slanted(&mut s, 0.4);
+    let s = with_row(&solved(&s), &[seed], 20.0, 4);
+    let third = instance(&s, seed, 3).expect("the third");
+    let name = s.entity(third).name.clone();
+    let at = curve_of(&s, third).eval(0.3);
+    let (cut, _) = s.split(&name, SplitPlace::Nearest(at)).expect("split");
+    assert_each_has_its_legs(&cut, 5);
+    // The seed cut as well: the third stays as the user has it.
+    let of_seed = s.entity(seed).name.clone();
+    let at = curve_of(&cut, seed).eval(0.6);
+    let (both, _) = cut.split(&of_seed, SplitPlace::Nearest(at)).expect("split");
+    assert_each_has_its_legs(&both, 8);
+    let third = Steps::to((3, 1));
+    let there = both
+        .own_entities()
+        .filter(|(_, e)| e.instance.is_some_and(|i| i.steps == third));
+    assert_eq!(there.count(), 0, "all of the third is the user's");
+    // Skipped, what the user made of it stays; brought back, it is whole.
+    let seeds = cut.patterns().next().expect("the pattern").1.seeds.clone();
+    let (skipped, _) = cut.edit(&[changed_row(&cut, &seeds, 4, &[(3, 1)])]).expect("changes");
+    let (back, _) = skipped.edit(&[changed_row(&skipped, &seeds, 4, &[])]).expect("changes");
+    assert_each_has_its_legs(&back, 6);
+}
+
+#[test]
+fn the_pieces_of_a_conic_have_their_legs_in_every_instance_also_of_a_later_pattern() {
+    let mut s = empty();
+    let seed = slanted(&mut s, 0.4);
+    let s = with_row(&solved(&s), &[seed], 20.0, 3);
+    let second = instance(&s, seed, 2).expect("the second");
+    let s = with_row(&s, &[second], 100.0, 3);
+    assert_each_has_its_legs(&s, 5);
+    let of_seed = s.entity(seed).name.clone();
+    let at = curve_of(&s, seed).eval(0.6);
+    let (cut, names) = s.split(&of_seed, SplitPlace::Nearest(at)).expect("split");
+    assert_each_has_its_legs(&cut, 10);
+    let stored = Sketch::from_content(cut.name().clone(), *cut.frame(), cut.content()).expect("restores");
+    assert_each_has_its_legs(&stored, 10);
+    // One piece deleted takes its legs in every instance along.
+    let (one, _) = cut
+        .edit(&[SketchEdit::RemoveEntity {
+            entity: named(&names[0]),
+        }])
+        .expect("deleted");
+    assert_each_has_its_legs(&one, 5);
+}
+
 /// The conic drawn on three points of the sketch as the tool draws it, its shoulder aimed at the fullness `rho`.
 fn drawn(s: &Sketch, [start, end, apex]: [SketchPointId; 3], rho: f64) -> (Sketch, EntityId) {
     let of = |p: SketchPointId| s.point(p).position;
@@ -772,6 +926,27 @@ fn a_point_of_a_conic_put_onto_a_point_of_the_model_takes_the_conic_along_and_ke
 }
 
 #[test]
+fn a_shoulder_put_into_the_origin_leaves_a_line_from_there_where_it_is() {
+    let mut s = empty();
+    let [start, end, apex] = [Vec2::new(10.0, 50.0), Vec2::new(-30.0, -20.0), Vec2::new(-0.6, 43.2)];
+    let id = conic(&mut s, start, end, apex, 0.6);
+    let far = point(&mut s, 29.0, 14.0);
+    let origin = s.origin();
+    line(&mut s, origin, far);
+    let s = solved(&s);
+    let put = SketchEdit::MergePoints {
+        keep: named(&s.point(origin).name),
+        remove: named(&s.point(points(&s, id).shoulder).name),
+    };
+    let (after, _) = s.edit(&[put]).expect("the conic goes to the origin");
+    let now = placed(&after, id);
+    assert!(now.shoulder.length() < SOLVED && now.has_shoulder_between(), "{now:?}");
+    assert!((fullness(&after, id) - 0.6).abs() < 1e-3, "{now:?}");
+    let went = after.point(far).position.dist(s.point(far).position);
+    assert!(went < SOLVED, "the end of the line went by {went}");
+}
+
+#[test]
 fn a_start_in_the_origin_that_is_cut_off_stays_on_the_conic_where_the_piece_still_gives_it() {
     // The conic starts in the origin and ends beyond the circle by a length: where that is a tenth of a millimetre, its
     // points do not say well enough how it runs to the origin, which is four hundred times as far.
@@ -878,4 +1053,87 @@ fn a_conic_that_comes_out_as_none_in_the_edit_that_draws_it_is_refused() {
     let (_, names) = s.edit(std::slice::from_ref(&draw)).expect("it is drawn");
     let refused = s.edit(&[draw, put]).err();
     assert_eq!(refused, Some(SketchError::Degenerate(names[0][0].clone())));
+}
+
+#[test]
+fn a_tangency_of_a_cut_conic_with_a_curve_between_its_ends_stays_at_the_end_it_is_at() {
+    let ends = [Vec2::ZERO, Vec2::new(60.0, 0.0)];
+    for (is_first, held) in [(true, ends[0]), (false, ends[1])] {
+        let mut s = empty();
+        let bow = conic(&mut s, ends[0], ends[1], Vec2::new(20.0, 50.0), 0.5);
+        let c = points(&s, bow);
+        // The arc runs back from the end of the conic to its start; the tangency is at the end that comes first in it.
+        let (through, center) = (point(&mut s, 30.0, -20.0), point(&mut s, 30.0, 12.5));
+        let back = arc(&mut s, center, c.end, through, c.start);
+        for corner in [c.start, c.end, c.apex] {
+            fix(&mut s, corner);
+        }
+        let (curve_a, curve_b) = if is_first { (bow, back) } else { (back, bow) };
+        let tangent = by_name(&s, Constraint::Geometric(G::Tangent { curve_a, curve_b }));
+        let before = s.edit(&[tangent]).expect("the arc turns").0;
+        let at = placed(&before, bow).shoulder;
+        let split = SketchEdit::Split {
+            entity: named(&before.entity(bow).name),
+            at: SplitPlace::Nearest(at),
+        };
+        let after = before.edit(&[split]).expect("the shoulder is no end").0;
+        let (_, relation) = after
+            .constraints()
+            .find(|(_, r)| {
+                matches!(r.constraint, Constraint::Geometric(G::Tangent { curve_a, curve_b })
+                    if [curve_a, curve_b].contains(&again(&before, back, &after)))
+            })
+            .expect("the tangency of the arc stays");
+        let Constraint::Geometric(G::Tangent { curve_a, curve_b }) = relation.constraint else {
+            unreachable!("found as a tangency")
+        };
+        let piece = if is_first { curve_a } else { curve_b };
+        let piece = placed(&after, piece);
+        assert!(
+            [piece.start, piece.end]
+                .iter()
+                .any(|p| (p.xy() - held).length() < SOLVED),
+            "the piece at {held:?}, not {piece:?}"
+        );
+        for (_, p) in before.points() {
+            if let Ok(SketchObject::Point(now)) = after.object(&p.name) {
+                assert!(
+                    after.point(now).position.dist(p.position) < 1e-6,
+                    "{} moved",
+                    p.name.to_text()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_point_on_a_conic_stays_on_a_piece_that_tells_where_the_conic_runs_at_it() {
+    // The first piece is a fifth of a millimetre of a conic of more than a hundred: 60 mm away its points, rounded, put
+    // the conic some micrometres beside.
+    let mut s = empty();
+    let [start, end, apex] = [(0.0, 0.0), (-71.5, -117.2), (0.0, -137.9)].map(|(x, y)| Vec2::new(x, y));
+    let id = conic(&mut s, start, end, apex, 0.6);
+    let curve = curve_of(&s, id);
+    let [at, near] = [0.4, 0.001].map(|t| curve.eval(t));
+    let held = point(&mut s, at.x, at.y);
+    let on = by_name(&s, Constraint::Geometric(G::PointOnCurve { point: held, curve: id }));
+    let before = s.edit(&[on]).expect("it lies there").0;
+    let split = SketchEdit::Split {
+        entity: named(&before.entity(id).name),
+        at: SplitPlace::Nearest(near),
+    };
+    let after = before.edit(&[split]).expect("both pieces are conics").0;
+    for (_, p) in before.points() {
+        if let Ok(SketchObject::Point(now)) = after.object(&p.name) {
+            let moved = after.point(now).position.dist(p.position);
+            assert!(moved < LINEAR_RESOLUTION, "{} moved by {moved}", p.name.to_text());
+        }
+    }
+    let (_, curve) = after
+        .constraints()
+        .find_map(|(_, c)| c.constraint.held_on_curve())
+        .expect("the point stays on the conic");
+    let long = placed(&after, curve);
+    assert!(long.start.dist(long.end) > 100.0, "on the short piece {long:?}");
 }

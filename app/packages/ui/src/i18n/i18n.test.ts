@@ -64,6 +64,16 @@ describe('the dictionaries', () => {
     }
   });
 
+  it('say what the user can do in the one line the status bar has', () => {
+    // A window 1400 px wide leaves the hint about 1040 px of the line, and a character takes up to 6.2 px of it.
+    const longest = 168;
+    for (const locale of LOCALES) {
+      const hints = ENGLISH.filter(isMessageKey).filter((key) => key.startsWith('hint.'));
+      const cut = hints.filter((key) => DICTIONARIES[locale][key].length > longest);
+      expect([locale, cut]).toEqual([locale, []]);
+    }
+  });
+
   it('have no empty text', () => {
     for (const locale of LOCALES) {
       for (const text of Object.values(DICTIONARIES[locale])) {

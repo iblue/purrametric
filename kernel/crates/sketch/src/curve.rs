@@ -81,6 +81,20 @@ impl EntityCurve {
         Range::new(self.t0, self.t1).fraction_of(t)
     }
 
+    /// The parameter of the point nearest to `point` on the straight line or the circle the curve is a part of, within
+    /// its range or beyond it, of a circle in (−π, π]; none for a curve of another kind. Of the centre of a circle, from
+    /// which all of it is equally far, 0.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn foot_on_carrier(&self, point: Vec3) -> Option<f64> {
+        match &self.curve {
+            Curve::Line(line) => Some((point - line.origin()).dot(line.direction())),
+            Curve::Circle(circle) => Some(circle.frame().local(point).azimuth()),
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => None,
+        }
+    }
+
     /// The point of the curve in the middle of its range by parameter, in the coordinates of the sketch: a point that
     /// lies on the entity away from its ends (on a closed entity opposite the start of its range), e.g. where a label
     /// of the entity can stand. By parameter, not by length: on a line and an arc the same, on a spline or an arc of
@@ -234,7 +248,9 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
 /// # Errors
 /// [`Degenerate`] where two corners of its triangle lie within the linear resolution of each other, the three on a
 /// straight line ([`arc_normal`]), or the shoulder not between the chord and the apex
-/// ([`ConicEntity::has_shoulder_between`]): there the curve is not told from its chord or from its legs.
+/// ([`ConicEntity::has_shoulder_between`]): there the curve is not told from its chord or from its legs. Also where it
+/// turns by more than about a right angle within a thousandth of its parameter, so that it is not proven regular
+/// ([`NurbsCurve::conic`]): with an apex beyond an end, a triangle close to flat or a fullness close to 0.
 fn conic_curve(conic: &ConicEntity<Vec3>) -> Result<PlacedCurve, Degenerate> {
     let &ConicEntity { start, end, apex, .. } = conic;
     let meets = |a: Vec3, b: Vec3| a.coincides(b, LINEAR_RESOLUTION);
@@ -252,6 +268,16 @@ fn conic_curve(conic: &ConicEntity<Vec3>) -> Result<PlacedCurve, Degenerate> {
         t1: 1.0,
         closed: false,
     })
+}
+
+impl ConicEntity<Vec3> {
+    /// Whether the places of its points give the conic a curve, by the table of the module.
+    ///
+    /// # Cost
+    /// That of the curve.
+    pub(crate) fn has_curve(&self) -> bool {
+        conic_curve(self).is_ok()
+    }
 }
 
 /// The parameters at the fit points of a spline that lie at the given positions: its own nodes, or the centripetal ones;
@@ -529,7 +555,7 @@ mod tests {
     use pm_numerics::CONSTRAINT_RESOLUTION;
 
     use super::*;
-    use crate::test_support::{arc, circle, empty, line, point};
+    use crate::test_support::{arc, circle, empty, entity, line, point};
 
     #[test]
     fn a_line_runs_from_start_to_end_with_its_length() {
@@ -541,6 +567,49 @@ mod tests {
         assert_eq!((c.t0, c.t1, c.closed), (0.0, 5.0, false));
         assert!(c.curve.eval(5.0).dist(Vec3::new(4.0, 5.0, 0.0)) < 1e-12);
         assert_eq!((c.start, c.end), (Some(a), Some(b)));
+    }
+
+    #[test]
+    fn the_foot_on_the_carrier_lies_beyond_the_ends_where_the_point_does() {
+        let mut s = empty();
+        let [a, b, center, start, mid, end, control] = [
+            (1.0, 1.0),
+            (4.0, 5.0),
+            (0.0, 0.0),
+            (5.0, 0.0),
+            (4.0, 3.0),
+            (1.4, 4.8),
+            (3.0, 9.0),
+        ]
+        .map(|(x, y)| point(&mut s, x, y));
+        let l = line(&mut s, a, b);
+        let k = arc(&mut s, center, start, mid, end);
+        let conic = entity(
+            &mut s,
+            EntityGeometry::Conic(ConicEntity {
+                start,
+                end,
+                apex: mid,
+                shoulder: control,
+            }),
+        );
+        s.set_position(control, Vec3::new(3.6, 2.7, 0.0));
+        let curve = |e| s.entity_curve(e).expect("valid").expect("a curve");
+        let foot = |e, p: Vec3| {
+            let curve = curve(e);
+            curve.foot_on_carrier(p).map(|t| (t, curve.curve.eval(t)))
+        };
+        // 3 beyond the end of the line, 1 beside it.
+        let beyond = Vec3::new(4.0, 5.0, 0.0) + Vec3::new(1.8, 2.4, 0.0);
+        let (t, at) = foot(l, beyond + Vec3::new(0.8, -0.6, 0.0)).expect("a line");
+        assert!((t - 8.0).abs() < 1e-12 && at.dist(beyond) < 1e-12, "{t} {at:?}");
+        // On the far side of the circle, twice as far out.
+        let (t, at) = foot(k, Vec3::new(-10.0, 0.0, 0.0)).expect("an arc");
+        assert!((t - PI).abs() < 1e-12 && at.dist(-Vec3::X * 5.0) < 1e-12, "{t} {at:?}");
+        let (_, at) = foot(k, Vec3::new(0.0, -5.0, 0.0)).expect("an arc");
+        assert!(at.dist(-Vec3::Y * 5.0) < 1e-12, "{at:?}");
+        assert_eq!(foot(k, Vec3::ZERO).map(|(t, _)| t), Some(0.0), "the centre");
+        assert_eq!(foot(conic, Vec3::ZERO), None, "a conic");
     }
 
     #[test]

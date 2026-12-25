@@ -37,7 +37,7 @@ use pm_numerics::{
     smaller_exact,
 };
 
-use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
+use crate::constraint::{Constraint, ValueConstraint};
 use crate::entity::{ConicEntity, EntityGeometry};
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
@@ -58,6 +58,8 @@ const DRAGGED_FULLNESS: f64 = 0.01;
 /// shoulder, e.g. a dimension of the fullness and a point on the curve, are nearly the same for a light one: what tells
 /// them apart is what they ask of the triangle, whose share is about this weight. A step then leaves the damping over
 /// this weight of a residual: 10⁻⁵ here, but a hundredth where the weight is 10⁻⁸, and such a solve ends too early.
+/// Where the two are nearly the same for the corners too, it does so here as well, and the last steps are taken with
+/// heavy shoulders ([`Shoulders::as_heavy_as_corners`]).
 const SHOULDER_WEIGHT: f64 = 1e-5;
 
 /// A shoulder that goes with its triangle, by the columns of the first coordinates of its points.
@@ -165,6 +167,24 @@ impl Shoulders {
         }
     }
 
+    /// `weights`, those of the unknowns of the solve, with every shoulder as heavy as a corner. Near a solution the way
+    /// of a shoulder is short, and these weights leave less of the residuals to the damping than light ones.
+    ///
+    /// # Returns
+    /// None without a shoulder.
+    pub(crate) fn as_heavy_as_corners(&self, weights: &Vector) -> Option<Vector> {
+        if self.is_empty() {
+            return None;
+        }
+        let mut even = weights.clone();
+        for shoulder in &self.shoulders {
+            for k in 0..self.dimension {
+                even[shoulder.points.shoulder + k] = 1.0;
+            }
+        }
+        Some(even)
+    }
+
     /// Lets the shoulders go that gave way in their triangles in a solution `y` of the solve towards `anchor`: a solve
     /// from there towards what this returns gives the triangles back what the way of the shoulders took from them.
     ///
@@ -193,6 +213,43 @@ impl Shoulders {
     /// True if no shoulder goes with a triangle: the unknowns are those of the system.
     pub(crate) fn is_empty(&self) -> bool {
         self.shoulders.is_empty()
+    }
+
+    /// The shoulders that go with their triangles, in the order in which they are carried.
+    ///
+    /// # Returns
+    /// Per shoulder the columns of the points of its conic, and how far it lies at `x`, unknowns of the system, off its
+    /// place in the triangle there.
+    pub(crate) fn off_their_places(&self, x: &Vector) -> impl Iterator<Item = (ConicEntity<usize>, Vec3)> + '_ {
+        let at: Vec<Vec3> = self
+            .shoulders
+            .iter()
+            .map(|shoulder| {
+                let place = |column: usize| {
+                    let z = if self.dimension == 3 { x[column + 2] } else { 0.0 };
+                    Vec3::new(x[column], x[column + 1], z)
+                };
+                let corners = shoulder.moved_by().into_iter();
+                corners.fold(place(shoulder.points.shoulder), |off, (column, share, _)| {
+                    off - place(column) * share
+                })
+            })
+            .collect();
+        self.shoulders.iter().map(|shoulder| shoulder.points).zip(at)
+    }
+
+    /// Puts every shoulder in `y`, unknowns of the solve in which the points were moved from `start` each by itself,
+    /// back where it is in its triangle at `start`: it goes with the corners alone.
+    ///
+    /// # Cost
+    /// O(1) per shoulder.
+    pub(crate) fn stay(&self, y: &mut Vector, start: &Vector) {
+        for shoulder in &self.shoulders {
+            for k in 0..self.dimension {
+                let column = shoulder.points.shoulder + k;
+                y[column] = start[column];
+            }
+        }
     }
 
     /// The unknowns of the system at the unknowns `y` of the solve.
@@ -308,10 +365,8 @@ impl Sketch {
         if conics.is_empty() {
             return;
         }
-        for (_, held) in self.constraints() {
-            if let Constraint::Geometric(GeometricConstraint::Fix { point }) = held.constraint {
-                placed.remove(&point);
-            }
+        for point in self.points_fixed_by_constraints() {
+            placed.remove(&point);
         }
         for k in after_their_corners(&conics) {
             let shoulder = conics[k].shoulder;
@@ -339,16 +394,20 @@ impl Sketch {
         overturned.map(|(id, ..)| id).collect()
     }
 
-    /// The first conic that is none, as its shoulder does not lie between the chord and the apex, though it was one in
-    /// `before` or is new since. Without images and without those the model holds.
+    /// The first conic whose points give no curve ([`ConicEntity::has_curve`]), e.g. as its shoulder does not lie
+    /// between the chord and the apex, though they did in `before` or it is new since. Without images and without those
+    /// the model holds.
     ///
     /// # Cost
-    /// O(entities).
+    /// O(entities), and the curve of every conic.
     pub(crate) fn lost_conic(&self, before: &Sketch) -> Option<EntityId> {
-        let lost = self.own_conics().find(|(id, conic)| {
-            let was_none = before.try_entity(*id).is_some() && before.conic_as_it_was(*id).is_none();
-            !conic.has_shoulder_between() && !was_none
-        });
+        let was_none = |id: EntityId| match before.try_entity(id).map(|e| &e.geometry) {
+            Some(EntityGeometry::Conic(was)) => !was.map(|&p| before.point(p).position).has_curve(),
+            _ => false,
+        };
+        let lost = self
+            .own_conics()
+            .find(|(id, conic)| !conic.has_curve() && !was_none(*id));
         lost.map(|(id, _)| id)
     }
 

@@ -376,9 +376,12 @@ fn chained(pieces: &[Piece], loose: std::ops::Range<usize>) -> Result<Vec<Ring>,
 /// The first two pieces of `rings` that meet elsewhere than where they follow each other in a loop, or the first that
 /// meets itself ([`first_meeting`]).
 ///
+/// # Preconditions
+/// The pieces lie in one plane with the unit normal `normal`, each within its tolerance.
+///
 /// # Cost
 /// As [`first_meeting`] for the pieces.
-fn crossing(pieces: &[Piece], rings: &[Ring]) -> Option<(usize, usize)> {
+fn crossing(pieces: &[Piece], rings: &[Ring], normal: Vec3) -> Option<(usize, usize)> {
     // Where two pieces follow each other: the corner between them; a ring of one piece over a whole period follows
     // itself at its start.
     let mut joints: Vec<SpanJoint> = Vec::new();
@@ -412,7 +415,7 @@ fn crossing(pieces: &[Piece], rings: &[Ring]) -> Option<(usize, usize)> {
             tol: p.tol,
         })
         .collect();
-    first_meeting(&spans, &joints, &|_, _, _| true)
+    first_meeting(&spans, &joints, normal, &|_, _, _| true)
 }
 
 /// A range [t0, t1] of a curve with its tolerance: what [`first_meeting`] intersects.
@@ -458,12 +461,17 @@ pub(crate) enum Meeting<'a> {
 /// that meets itself: they cross, touch or lie on each other where `counts` says that the meeting counts, or their
 /// intersection cannot be decided. `counts` is asked with the indices of the two spans (the same twice for a span
 /// that meets itself) and the meeting; a caller to whom every meeting counts answers true. Each pair of spans whose
-/// boxes meet is intersected once, and every span with itself ([`GeometricAlgorithmsCurve::self_crossings`]), closed
-/// where a joint has it follow itself, within the sum of the tolerances of the two, at least the linear resolution.
+/// boxes meet is intersected once in their plane ([`GeometricAlgorithmsCurve::intersect_curve_in_plane`]: two that
+/// follow each other may cross again right beside their corner, which the intersection in space can take for one
+/// meeting), and every span with itself ([`GeometricAlgorithmsCurve::self_crossings`]), closed where a joint has it
+/// follow itself, within the sum of the tolerances of the two, at least the linear resolution.
 ///
 /// # Returns
 /// The indices of the two spans, the smaller first, the same twice for a span that meets itself; none if no two meet
 /// and none meets itself.
+///
+/// # Preconditions
+/// The spans lie in one plane with the unit normal `normal`, each within its tolerance.
 ///
 /// # Cost
 /// O(n²) boxes for n spans, an intersection of two curves per pair whose boxes meet, and the self-crossings of every
@@ -471,6 +479,7 @@ pub(crate) enum Meeting<'a> {
 pub(crate) fn first_meeting(
     spans: &[CurveSpan<'_>],
     joints: &[SpanJoint],
+    normal: Vec3,
     counts: &dyn Fn(usize, usize, Meeting<'_>) -> bool,
 ) -> Option<(usize, usize)> {
     let boxes: Vec<Box3> = spans.iter().map(|s| s.curve.bounding_box(s.t0, s.t1)).collect();
@@ -494,7 +503,7 @@ pub(crate) fn first_meeting(
         let a = &spans[i];
         let tol = larger_tolerance(a.tol + a.tol, LINEAR_RESOLUTION);
         let closed = joints.iter().any(|joint| (joint.first, joint.second) == (i, i));
-        match a.curve.self_crossings((a.t0, a.t1), closed, tol, None) {
+        match a.curve.self_crossings((a.t0, a.t1), closed, tol, Some(normal)) {
             Ok(found) if !met(i, i, &found, tol) => {}
             Ok(_) | Err(_) => return Some((i, i)),
         }
@@ -504,7 +513,10 @@ pub(crate) fn first_meeting(
             if !boxes[i].expanded(tol).intersects(&boxes[j]) {
                 continue;
             }
-            match a.curve.intersect_curve(b.curve, a.t0, a.t1, b.t0, b.t1, tol) {
+            let found = a
+                .curve
+                .intersect_curve_in_plane(b.curve, (a.t0, a.t1), (b.t0, b.t1), tol, normal);
+            match found {
                 Ok(found) if !met(i, j, &found, tol) => {}
                 Ok(_) | Err(_) => return Some((i, j)),
             }
@@ -703,10 +715,10 @@ pub(crate) fn planar_faces(
     // A plane with a normal still to be turned where the side is told by a curve a loop runs against.
     let (plane, against) = plane_of(&pieces, &side)?;
     rings.extend(chained(&pieces, loose.clone())?);
-    if let Some((first, second)) = crossing(&pieces, &rings) {
+    let (along, normal) = (plane.frame().x(), plane.frame().z());
+    if let Some((first, second)) = crossing(&pieces, &rings, normal) {
         return Err(PlanarError::Crosses(named(first), named(second)));
     }
-    let (along, normal) = (plane.frame().x(), plane.frame().z());
     turned(&pieces, &mut rings, normal)?;
     // Per ring the rings that contain it: their number is its depth, the smallest of them its parent.
     let mut around: Vec<Vec<usize>> = vec![Vec::new(); rings.len()];

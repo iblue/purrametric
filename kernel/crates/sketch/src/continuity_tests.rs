@@ -5,10 +5,11 @@
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Circle, Curve, CurveEval, Frame};
+use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame};
 use pm_naming::Name;
 use pm_numerics::Vec3;
 
+use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::edit::SketchEdit;
 use crate::entity::{
@@ -17,6 +18,7 @@ use crate::entity::{
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::quantity::{binormal_curvature, binormal_curvature_change};
+use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::test_support::{
     assert_rows_match_quotients, condition, constrain, created, empty, entity, ground, named, sketch_name,
@@ -897,6 +899,110 @@ fn a_continuity_that_would_set_every_point_of_a_spline_raises_its_degree_first()
         );
         if order == 3 {
             assert!(ca.length() < 1e-6, "no change of curvature at a line: {ca:?}");
+        }
+    }
+}
+
+#[test]
+fn a_bridge_to_an_end_of_a_line_is_held_there_where_its_other_end_lies_on_the_line_as_well() {
+    // An arc that starts on the line between its ends, bridged from there to an end of the line.
+    let at = |x: f64, y: f64| SketchEdit::AddPoint {
+        position: Vec3::new(x, y, 0.0),
+    };
+    let (start, end) = (created(0, 0), created(1, 0));
+    let line = LineEntity { start, end };
+    let arc = Shape::ArcThrough {
+        start: created(3, 0),
+        end: created(4, 0),
+        through: Vec3::new(4.0, 6.0, 0.0),
+    };
+    let edits = [
+        at(0.0, 0.0),
+        at(10.0, 0.0),
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(line),
+            construction: false,
+        },
+        at(4.0, 0.0),
+        at(1.0, 8.0),
+        SketchEdit::AddShape {
+            shape: arc,
+            construction: false,
+        },
+        condition(G::PointOnCurve {
+            point: created(3, 0),
+            curve: created(2, 0),
+        }),
+    ];
+    let (s, names) = empty().edit(&edits).expect("an arc on a line");
+    let end = |curve: usize, point: usize, continuity: Continuity| BridgeEnd {
+        curve: named(&names[curve][0]),
+        contact: BridgeContact::End(named(&names[point][0])),
+        continuity,
+        tension: 1.0,
+    };
+    for continuity in [Continuity::G1, Continuity::G2] {
+        let ends = [end(5, 3, Continuity::G1), end(2, 1, continuity)];
+        let (bridged, made) = s.edit(&[SketchEdit::Bridge { ends }]).expect("a bridge");
+        let id = |name: &Name| bridged.entity_id(name).expect("an entity");
+        let (spline, line) = (id(&made[0][0]), id(&names[2][0]));
+        let joint = bridged.point_id(&names[1][0]).expect("the end of the line");
+        let [along, bend, _] = jet_at(&bridged, spline, joint);
+        assert!(along.x > 0.9 && along.y.abs() < 1e-6, "on from the line: {along:?}");
+        if continuity == Continuity::G2 {
+            assert!(along.cross(bend).length() < 1e-5, "straight there: {bend:?}");
+        }
+        assert_eq!(bridged.common_point(spline, line), Some(joint));
+        assert_eq!(bridged.common_point(line, spline), Some(joint));
+    }
+}
+
+#[test]
+fn a_spline_that_turns_back_in_a_cusp_is_as_tangent_as_any_other() {
+    // The control points lie on one line or nearly so and fold back, so the spline turns back at two places: it is no
+    // curve there, or one whose length no integral reaches.
+    for off in [0.0, 1e-4, 1e-2] {
+        for order in [1, 2, 3] {
+            let mut s = empty();
+            let along = |x: f64, y: f64| Vec3::new(0.98 * x - 0.17 * y, 0.17 * x + 0.98 * y, 0.0);
+            let points = [(0.0, 0.0), (26.0, off), (-103.0, -off), (-78.0, 0.0), (-40.0, 0.0)];
+            let points: Vec<_> = points.map(|(x, y)| point(&mut s, along(x, y), false)).to_vec();
+            let joint = points[0];
+            let start = point(&mut s, along(-60.0, 0.4), false);
+            let spline = entity(
+                &mut s,
+                EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+                    points,
+                    degree: 4,
+                    closed: false,
+                    knots: None,
+                }),
+            );
+            let line = entity(&mut s, EntityGeometry::Line(LineEntity { start, end: joint }));
+            let (curve_a, curve_b) = (spline, line);
+            constrain(
+                &mut s,
+                Constraint::Geometric(match order {
+                    1 => G::Tangent { curve_a, curve_b },
+                    2 => G::CurvatureContinuous { curve_a, curve_b },
+                    _ => G::G3 { curve_a, curve_b },
+                }),
+            );
+            let (s, _) = s.edit(&[]).unwrap_or_else(|e| panic!("{off}, {order}: {e:?}"));
+            // A spline agrees with a line to an order where as many of its points after the first lie on it.
+            let at = |p: SketchPointId| s.point(p).position;
+            let line = (at(joint) - at(start)).normalized().expect("a line");
+            let EntityGeometry::ControlPointSpline(spline) = &s.entity(spline).geometry else {
+                unreachable!("the spline")
+            };
+            for &p in &spline.points[1..=order] {
+                let beside = (at(p) - at(joint)).cross(line).length();
+                assert!(
+                    beside < 1e-6,
+                    "{off}, {order}: {:?} lies {beside} beside the line",
+                    at(p)
+                );
+            }
         }
     }
 }

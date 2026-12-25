@@ -76,8 +76,8 @@ function chamferBatch({ corner, curves: [nearer, other] }: PointedCorner, option
 
 /**
  * Cuts the clicked corner of two lines as the page measures it. The kernel previews the chamfer at the corner under the
- * pointer and refuses one that does not fit. A corner with an arc or a curve taken from the model is not marked; a click
- * on it lets the kernel say why it stays.
+ * pointer and refuses one that does not fit. A corner with another curve or with one taken from the model is not
+ * marked; a click on it lets the kernel say why it stays.
  */
 export const CHAMFER_TOOL: SketchTool<ChamferState> = {
   id: 'chamfer',

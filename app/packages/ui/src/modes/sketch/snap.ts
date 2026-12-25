@@ -240,6 +240,12 @@ export function excludingPointOf(snapped: Snap | null): Excluded {
   return target?.kind === 'point' ? (name, turn) => name === target.point && turn === target.turn : NOTHING_EXCLUDED;
 }
 
+/** Excludes what {@link excludingPointOf} excludes for any of the snaps, e.g. the corners of a conic for its shoulder. */
+export function excludingPointsOf(snapped: readonly Snap[]): Excluded {
+  const each = snapped.map(excludingPointOf);
+  return (name, turn) => each.some((excluded) => excluded(name, turn));
+}
+
 /** Turns a screen position into the sketch's coordinates, or none if the view looks along the plane there. */
 export type ToSketch = (at: ScreenPoint) => SketchPosition | null;
 

@@ -3058,20 +3058,6 @@ fn search_on_contact(edge: EdgeRef<'_>, k: usize, within: (f64, f64)) -> Option<
     }
 }
 
-/// The failure of the end `k` (0 at the start, 1 at the end) of the piece of `edge` over `range` that neither a face
-/// nor the end at its cross section closes, from the failure of the search for a cap there: where the continuation of
-/// the edge came back to the edge itself before anything capped the blend ([`DomainLimit::Loop`]), the blend needs
-/// more of the edge than its loop has, and beyond the sheet would lie over the edge: the round does not fit, as for a
-/// ball too big for its edge ([`BlendError::NoSection`] at that end of the range); any other failure stands.
-fn uncapped_failure(failure: BlendError, edge: EdgeId, range: (f64, f64), k: usize) -> BlendError {
-    match failure {
-        BlendError::CannotExtend(ExtendTarget::Edge(e), DomainLimit::Loop) if e == edge => {
-            BlendError::NoSection(e, SectionStop::limit(if k == 0 { range.0 } else { range.1 }))
-        }
-        other => other,
-    }
-}
-
 /// Distances beyond a chain end, in model units. The search along both contacts covers at least the
 /// required distance and at most the reach of the sheet. Set by [`trace_reaching`], zero at a joined end.
 #[derive(Clone, Copy, Default)]
@@ -4864,21 +4850,30 @@ const CHORD_PARTS: usize = 16;
 /// concave edge into the air, wherever both lie on their faces. The lengths determine the two points there, one on
 /// each face, and with them the chord. So where it leads out over a face, as over a hollow round whose bottom the
 /// contact point has passed, there is no chamfer of these lengths: a proof, which asks nothing of the rest of the band.
+/// Beyond an end of the edge the lengths ask for nothing: there the band only goes on until something closes it.
 ///
 /// # Errors
-/// [`BlendError::NoSection`] as a geometric limit at the place where a chord leads out ([`leads_out`]) the farthest,
-/// measured at the other contact point from the tangent plane of the face.
+/// - [`BlendError::NoSection`] as a geometric limit at the place of an edge where a chord leads out ([`leads_out`]) the
+///   farthest, measured at the other contact point from the tangent plane of the face.
+/// - [`BlendError::CannotExtend`] where chords lead out only beyond the ends of the edges, for the edge of the farthest.
 ///
 /// # Cost
-/// Per stretch between two contact curves `CHORD_PARTS` + 1 evaluations of both and of the normals of both faces; where
-/// a chord rises over a tangent plane by more than at the places before, [`leads_out`].
+/// [`chord_out`] for the edge and for what lies beyond either end of it, per stretch between two contact curves.
 fn verify_chords(traced: &Traced, world: &World) -> Result<(), BlendError> {
-    let mut farthest: Option<(f64, EdgeId, f64)> = None;
+    let (mut on_the_edges, mut beyond_them) = (None, None);
     for (piece, rim) in traced.pieces.iter().zip(&traced.sheet.pieces) {
         if piece.blended.edge_chord().is_none() {
             continue;
         }
-        let into = if piece.convex { -1.0 } else { 1.0 };
+        // The edge is asked by itself, so that its ends are places asked.
+        let edge = world.edge(piece.edge);
+        let (along, beyond) = if edge.is_ring() {
+            (Range::ALL, Vec::new())
+        } else {
+            let before = Range::new(f64::NEG_INFINITY, edge.t0());
+            let behind = Range::new(edge.t1(), f64::INFINITY);
+            (Range::new(edge.t0(), edge.t1()), vec![before, behind])
+        };
         let on_faces = |side: BlendSide| {
             rim.contacts.iter().filter_map(move |&(c, of)| {
                 let curve = &traced.sheet.curves[c];
@@ -4890,34 +4885,89 @@ fn verify_chords(traced: &Traced, world: &World) -> Result<(), BlendError> {
         };
         for left in on_faces(BlendSide::Left) {
             for right in on_faces(BlendSide::Right) {
-                let Some(stretch) = Range::new(left.0.t0, left.0.t1).overlap(Range::new(right.0.t0, right.0.t1)) else {
-                    continue;
-                };
-                let tol = left.0.tol + right.0.tol;
-                for u in part_bounds(stretch.lo(), stretch.hi(), CHORD_PARTS) {
-                    let points = [left, right].map(|(curve, ..)| curve.curve.eval(u));
-                    for (own, (_, face, place)) in [left, right].into_iter().enumerate() {
-                        let face = world.face(face);
-                        let chord = (points[own], points[1 - own]);
-                        let depth = (chord.1 - chord.0).dot(face.normal(place.eval(u))) * into;
-                        let farther = farthest.is_none_or(|(most, ..)| {
-                            compare_exact(
-                                depth,
-                                most,
-                                "how far two chords lead out, of which the farther is reported; a tie keeps the first",
-                            ) == Ordering::Less
-                        });
-                        if farther && leads_out(face, chord, (depth, into), tol) {
-                            farthest = Some((depth, piece.edge, u));
-                        }
-                    }
+                let out = |zone| chord_out(world, piece, [left, right], zone);
+                on_the_edges = ChordOut::farther(on_the_edges, out(along));
+                for &zone in &beyond {
+                    beyond_them = ChordOut::farther(beyond_them, out(zone));
                 }
             }
         }
     }
-    match farthest {
-        Some((_, edge, u)) => Err(BlendError::NoSection(edge, SectionStop::limit(u))),
-        None => Ok(()),
+    match (on_the_edges, beyond_them) {
+        (Some(ChordOut { edge, u, .. }), _) => Err(BlendError::NoSection(edge, SectionStop::limit(u))),
+        (None, Some(ChordOut { edge, .. })) => Err(BlendError::CannotExtend(
+            ExtendTarget::Edge(edge),
+            DomainLimit::NoSection,
+        )),
+        (None, None) => Ok(()),
+    }
+}
+
+/// The chord of a chamfer measured from its edge that leads out over a face ([`leads_out`]) the farthest, among those
+/// at the places of `zone`, a range of the parameter of the edge, at which both `contacts` of the piece lie on their
+/// faces: each its curve, its face and the curve on that face. Empty where none leads out.
+///
+/// # Cost
+/// `CHORD_PARTS` + 1 evaluations of both curves and of the normals of both faces; where a chord rises over a tangent
+/// plane by more than at the places before, [`leads_out`].
+fn chord_out(
+    world: &World,
+    piece: &TracedPiece,
+    contacts: [(&SheetCurve, FaceId, &PCurve); 2],
+    zone: Range,
+) -> Option<ChordOut> {
+    let [left, right] = contacts.map(|(curve, ..)| Range::new(curve.t0, curve.t1));
+    let stretch = left.overlap(right)?.overlap(zone)?;
+    let tol = contacts[0].0.tol + contacts[1].0.tol;
+    let into = if piece.convex { -1.0 } else { 1.0 };
+    let mut farthest = None;
+    for u in part_bounds(stretch.lo(), stretch.hi(), CHORD_PARTS) {
+        let points = contacts.map(|(curve, ..)| curve.curve.eval(u));
+        for (own, (_, face, place)) in contacts.into_iter().enumerate() {
+            let face = world.face(face);
+            let chord = (points[own], points[1 - own]);
+            let depth = (chord.1 - chord.0).dot(face.normal(place.eval(u))) * into;
+            let out = ChordOut {
+                depth,
+                edge: piece.edge,
+                u,
+            };
+            if out.is_farther_than(farthest.as_ref()) && leads_out(face, chord, (depth, into), tol) {
+                farthest = Some(out);
+            }
+        }
+    }
+    farthest
+}
+
+/// A chord of a chamfer that leads out over a face ([`verify_chords`]).
+struct ChordOut {
+    /// How deep the other contact point lies below the tangent plane of the face at the one the chord leaves it from,
+    /// less than 0 where it lies over it.
+    depth: f64,
+    edge: EdgeId,
+    /// The place of the chord by the parameter of the edge.
+    u: f64,
+}
+
+impl ChordOut {
+    /// Whether it leads out farther than `other`, or there is no other.
+    fn is_farther_than(&self, other: Option<&ChordOut>) -> bool {
+        other.is_none_or(|other| {
+            compare_exact(
+                self.depth,
+                other.depth,
+                "how far two chords lead out, of which the farther is reported; a tie keeps the first",
+            ) == Ordering::Less
+        })
+    }
+
+    /// The one of two that leads out farther, the first where both lead out as far.
+    fn farther(first: Option<ChordOut>, second: Option<ChordOut>) -> Option<ChordOut> {
+        match second {
+            Some(second) if second.is_farther_than(first.as_ref()) => Some(second),
+            _ => first,
+        }
     }
 }
 
@@ -5689,7 +5739,7 @@ fn trace_guided(
                     let failure = match refused {
                         Some(reason) => reason.clone(),
                         None if tangent => BlendError::NoCap(v),
-                        None => uncapped_failure(failure, traced[i].edge, traced[i].range, k),
+                        None => failure,
                     };
                     let FreeClosure { section, mate } =
                         match builder.section_end(&traced, &ends, &sections, (i, k), v, &meets) {
@@ -12583,8 +12633,7 @@ impl<'w> Builder<'w> {
                     // up to the sheet.
                     // Bounded where the continuation of the edge comes back to the edge itself, or where the
                     // surface ends: whether the end at the cross section closes the blend instead is decided by the
-                    // fallback, which reports an end bounded by the loop as a round too big for its edge where it
-                    // fails too ([`uncapped_failure`]).
+                    // fallback.
                     let bounded = self
                         .bounded
                         .get(&(piece.edge, k))
@@ -17406,13 +17455,13 @@ mod tests {
         beyond_vertex, blend_of_edge, cap_reach, change_place, changes_at_one_cross_section, cliff_support,
         closing_place, crosses_chain_square, end_beyond, end_widths, first_change, is_own_end, left_along_edge,
         meets_the_extension, on_edge_within, parts_on_support, reported, support_change, surface_failure, trace,
-        uncapped_failure, wedge_place,
+        wedge_place,
     };
+    use crate::blend::BlendOptions;
     use crate::blend::definition::RunOut;
     use crate::blend::definition::chains_of_whole_edges as chains;
     use crate::blend::sheet::AcrossTheData;
     use crate::blend::stitch::merge_extension;
-    use crate::blend::{BlendOptions, ExtendTarget};
     use crate::blend_tests::{CAP_EDGE_ROUND, MOUTH_ROUND, rounded_block, rounded_mouth};
     use crate::boolean_tests::{block, column, prism};
     use crate::{BLEND_EXTENSION_LIMIT, BlendChainSpec};
@@ -19103,35 +19152,6 @@ mod tests {
             lanes: vec![span],
             kind,
         }
-    }
-
-    #[test]
-    fn an_uncapped_end_bounded_by_the_loop_of_its_edge_is_a_round_too_big_for_it() {
-        let mut world = World::new();
-        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
-        let mut edges = world.body(body).edges().map(|e| e.id());
-        let (edge, other) = (
-            edges.next().expect("a block has edges"),
-            edges.next().expect("and more than one"),
-        );
-        let vertex = world.body(body).vertices().next().expect("a block has vertices").id();
-        let range = (-1.5, 4.5);
-        let looped = |e| BlendError::CannotExtend(ExtendTarget::Edge(e), DomainLimit::Loop);
-        // Bounded by the loop of its own edge: too big, at the end of the range on that side.
-        assert_eq!(
-            uncapped_failure(looped(edge), edge, range, 0),
-            BlendError::NoSection(edge, SectionStop::limit(-1.5))
-        );
-        assert_eq!(
-            uncapped_failure(looped(edge), edge, range, 1),
-            BlendError::NoSection(edge, SectionStop::limit(4.5))
-        );
-        // Any other reason stands: the end of the surface, the loop of another edge, a missing cap.
-        let no_section = BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::NoSection);
-        assert_eq!(uncapped_failure(no_section.clone(), edge, range, 1), no_section);
-        assert_eq!(uncapped_failure(looped(other), edge, range, 1), looped(other));
-        let no_cap = BlendError::NoCap(vertex);
-        assert_eq!(uncapped_failure(no_cap.clone(), edge, range, 0), no_cap);
     }
 
     #[test]
