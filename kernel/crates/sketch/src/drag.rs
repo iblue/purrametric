@@ -5,6 +5,11 @@
 //! pulled half around its centre draws the ends together, a rounded corner pulled past a far end is turned over. The
 //! pointer came along a way, though, and in short steps along it nothing of this happens. So such a drag is taken as
 //! that way: what it pulls goes to its target in parts, each solved from the solution of the part before.
+//!
+//! What the pointer itself takes to nothing goes there in short steps as well, and through it: the end of a line pulled
+//! past the other one turns the line around, and a segment of a cut corner that has no room beside the cut any more, or
+//! an arc between two lines that come to go straight on, comes out on its other side. That is where the short steps
+//! end, and it is taken.
 
 use crate::entity::{CircleEntity, EntityGeometry};
 use crate::error::SketchError;
@@ -124,7 +129,7 @@ mod tests {
     use super::*;
     use crate::edit::{SketchEdit, SketchRef};
     use crate::id::{EntityId, SketchPointId};
-    use crate::test_support::{arc, circle, empty, line, point};
+    use crate::test_support::{arc, circle, empty, fix, line, point};
 
     fn on_a_circle(radius: f64, degrees: f64) -> Vec3 {
         let angle = degrees.to_radians();
@@ -189,6 +194,60 @@ mod tests {
                     assert!(hinges.iter().all(|hinge| !hinge.has_flipped), "{case}: a tangency");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_segment_beside_a_cut_that_the_pointer_takes_through_nothing_is_turned_over_without_a_jump_and_comes_back() {
+        // The far ends are held, and the sharp corner goes along the first line towards its far end: the arc needs
+        // 8 / tan(w / 2) on both lines for the angle w between them, and there is ever less of the first one.
+        const STEPS: u32 = 1000;
+        let mut s = empty();
+        let [corner, right, up] = [(0.0, 0.0), (50.0, 0.0), (0.0, 40.0)].map(|(x, y)| point(&mut s, x, y));
+        let first = line(&mut s, corner, right);
+        line(&mut s, corner, up);
+        for far in [right, up] {
+            fix(&mut s, far);
+        }
+        let name = SketchRef::Name(s.point(corner).name.clone());
+        let (s, _) = s
+            .edit(&[SketchEdit::Fillet {
+                corner: name,
+                radius: 8.0,
+            }])
+            .expect("it fits");
+        let to_x = |s: &Sketch, x: f64| {
+            let target = Vec3::new(x, 0.0, 0.0);
+            s.dragged(&[DragPull::Point { point: corner, target }])
+                .expect("the corner is free")
+        };
+        let positions = |s: &Sketch| -> Vec<Vec3> { s.points().map(|(_, p)| p.position).collect() };
+        let length = |s: &Sketch| {
+            let (start, end) = s.entity(first).geometry.ends().expect("a line");
+            at(s, start).dist(at(s, end))
+        };
+        let step = 50.0 / f64::from(STEPS);
+        let mut steps = vec![s.clone()];
+        for k in 1..=STEPS {
+            let now = &steps[steps.len() - 1];
+            let next = to_x(now, step * f64::from(k));
+            let moves = positions(now).into_iter().zip(positions(&next));
+            let furthest = moves.fold(0.0, |most: f64, (a, b)| most.max(a.dist(b)));
+            assert!(furthest < 5.0 * step, "step {k}: {furthest}");
+            if next.losses(now) > 0 {
+                assert!(length(now) < 5.0 * step && length(&next) < 5.0 * step, "step {k}");
+            }
+            steps.push(next);
+        }
+        let end = &steps[steps.len() - 1];
+        assert_eq!(end.overturned_corners(&s).len(), 1);
+        assert_eq!(to_x(&s, 50.0).overturned_corners(&s).len(), 1, "in one step as well");
+        let back = (0..STEPS)
+            .rev()
+            .fold(end.clone(), |now, k| to_x(&now, step * f64::from(k)));
+        assert!(back.overturned_corners(&s).is_empty());
+        for (was, is) in positions(&s).into_iter().zip(positions(&back)) {
+            assert!(was.dist(is) < 1e-3, "{was:?} came back to {is:?}");
         }
     }
 

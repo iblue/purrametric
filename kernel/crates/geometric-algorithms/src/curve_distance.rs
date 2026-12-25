@@ -1383,8 +1383,13 @@ pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: 
 /// the range; at an end s′ = 0. Where the denominator is not positive (beyond a centre of curvature of b) the last
 /// term is left out; the root searches that use D″ are safeguarded and need only a usable slope.
 ///
+/// The foot is known to [`PROJECTION_TARGET`] along `b`, and where that is no small part of the distance, A − B leans
+/// by it: over 10⁻⁵ mm by 10⁻⁴, more than the angle at which two curves so close to each other mostly run, so its
+/// product with A′ would have either sign. Inside the range the part along `b` is therefore taken off, which leaves the
+/// offset across `b` to the second order of the error of the foot.
+///
 /// # Cost
-/// 128 bytes, no allocation.
+/// 176 bytes, no allocation.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Separation {
     pub(crate) s: f64,
@@ -1393,6 +1398,8 @@ pub(crate) struct Separation {
     pub(crate) point: Vec3,
     /// A′ at t and B′ at the foot.
     pub(crate) tangents: [Vec3; 2],
+    /// A″ at t and B″ at the foot.
+    pub(crate) bends: [Vec3; 2],
     pub(crate) offset: Vec3,
     pub(crate) slope: f64,
     pub(crate) curvature: f64,
@@ -1437,8 +1444,13 @@ pub(crate) fn separation(a: &Curve, b: &impl DistanceTarget, t: f64) -> Separati
     let da = a.derivatives(t, 2);
     let foot = b.foot_of(da.at(0));
     let db = foot.derivatives;
-    let offset = da.at(0) - db.at(0);
-    let (slope, mut curvature) = da.squared_distance_derivatives(db.at(0));
+    let mut offset = da.at(0) - db.at(0);
+    if foot.inside
+        && let Some(along) = db.at(1).normalized()
+    {
+        offset = offset.perpendicular_to(along);
+    }
+    let (slope, mut curvature) = da.squared_distance_derivatives(da.at(0) - offset);
     if foot.inside {
         curvature = with_moving_foot(curvature, da.at(1), offset, (db.at(1), db.at(2)));
     }
@@ -1447,6 +1459,7 @@ pub(crate) fn separation(a: &Curve, b: &impl DistanceTarget, t: f64) -> Separati
         distance: foot.distance,
         point: da.at(0),
         tangents: [da.at(1), db.at(1)],
+        bends: [da.at(2), db.at(2)],
         offset,
         slope,
         curvature,

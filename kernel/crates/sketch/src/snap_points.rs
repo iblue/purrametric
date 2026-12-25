@@ -195,7 +195,8 @@ impl Sketch {
 /// The positions of the curves and the anchor lie in the plane z = 0 and are finite.
 ///
 /// # Errors
-/// [`SketchError::IntersectionFailed`] with the names of the first pair whose intersection fails.
+/// [`SketchError::IntersectionFailed`] with the names of the first pair whose intersection fails;
+/// [`SketchError::OverlapsItself`] for a curve that lies on itself.
 ///
 /// # Cost
 /// O(n log n) for the candidates of n curves and one intersection per candidate pair, once; per turn shown O(1) per

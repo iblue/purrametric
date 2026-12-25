@@ -118,7 +118,8 @@ pub enum SketchError {
     /// Surface Sketch: the point or entity is named on another turn, but the sketch does not go around (it is no
     /// Surface Sketch, or its Faces form no band), so it has no other turn. The point or entity.
     NoOtherTurn(Name),
-    /// Surface Sketch: the curve lies on its own copy on another turn, so that on its Faces it lies over itself (on a
+    /// The curve lies on itself: a spline that turns and runs back along itself within the linear resolution, and in a
+    /// Surface Sketch a curve that lies on its own copy on another turn, so that it lies over itself on the Faces (on a
     /// cylinder, a line along the circumference that is longer than the circumference). The entity or stroke.
     OverlapsItself(Name),
     /// Surface Sketch: the entity or point is taken as a whole on the Faces (a path, a guide, a point in space), but

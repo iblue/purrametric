@@ -71,7 +71,7 @@ fn a_conic_and_its_chord_bound_a_region_of_the_area_between_them() {
             line(&mut s, c.start, c.end);
             let s = solved(&s);
             let expected = segment_area(&Implicit::of(&s, id));
-            let regions = s.regions().expect("regions");
+            let regions = s.regions().unwrap_or_else(|e| panic!("{what}, {fullness}: {e:?}"));
             assert_eq!(regions.len(), 1, "{what}, {fullness}: the legs are construction lines");
             let found = area(&regions[0]);
             assert!(

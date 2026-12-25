@@ -901,6 +901,9 @@ pub trait GeometricAlgorithmsCurve {
     /// # Returns
     /// The points with t < s (both parameters of the curve), ascending by t, and the sections with [t0, t1] before
     /// [s0, s1], as [`GeometricAlgorithmsCurve::intersect_curve`] gives them. None for a line, a circle or an ellipse.
+    /// Where the curve turns more sharply than the tolerance, the sides of the turn lie within it of each other beside
+    /// the corner: no place where the curve meets itself, if they part from there. Where they stay on each other up to
+    /// an end of the curve, or all around a closed one, it lies on itself there.
     ///
     /// # Preconditions
     /// t0 < t1; a periodic curve spans at most its period; the curve is regular; with `normal`, the curve lies in a
@@ -911,8 +914,9 @@ pub trait GeometricAlgorithmsCurve {
     ///
     /// # Cost
     /// For a curve without a closed form its spans, a tangent cone per piece and per halving, and an intersection per
-    /// pair of pieces whose boxes meet, but for two neighbours whose tangents lie together within less than a right
-    /// angle of one direction, which meet only at their joint; allocations of the pieces, their cones and their tree.
+    /// pair of pieces whose boxes meet, but for two neighbours whose tangents lie together within 80° of one direction,
+    /// which meet only at their joint; for a sharp turn some 40 tangents to find it, and per place found a measurement
+    /// whether the sides of a turn lie on each other there; allocations of the pieces, their cones and their tree.
     ///
     /// # Examples
     /// ```

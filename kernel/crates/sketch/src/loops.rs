@@ -1,7 +1,7 @@
 //! Loops of pieces of entities: the boundaries of regions and profiles, with the area they enclose.
 
-use pm_geometric_algorithms::Polygon;
 use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{PlanarLoop, PlanarPiece, Polygon};
 use pm_geometry::{Curve, CurveEval};
 use pm_naming::Name;
 use pm_numerics::{Box3, CONSTRAINT_TARGET, LINEAR_RESOLUTION, Vec3};
@@ -161,34 +161,13 @@ impl SketchSegment {
     }
 
     /// How the segment leaves its start.
-    pub(crate) fn departure(&self) -> Departure {
-        departure(&self.curve, self.start_parameter(), !self.reversed)
+    pub(crate) fn departure(&self) -> Departure<'_> {
+        departure(&self.curve, self.start_parameter(), self.end_parameter())
     }
 
     /// How the segment, reversed, leaves its end: the direction it arrives from.
-    pub(crate) fn return_departure(&self) -> Departure {
-        departure(&self.curve, self.end_parameter(), self.reversed)
-    }
-
-    /// 0.5 · ∫ (x dy − y dx) over the segment in the direction of travel, within `target` mm²: the component z of
-    /// [`GeometricAlgorithmsCurve::area_vector_over`], z = 0 being the plane of the sketch.
-    ///
-    /// # Preconditions
-    /// `target` > 0.
-    ///
-    /// # Errors
-    /// [`SketchError::Degenerate`] with the entity where the integral of a curve without a closed form (a curve with
-    /// weights) does not converge.
-    ///
-    /// # Cost
-    /// A closed form for a line, a circle, an ellipse and a NURBS curve without weights, a quadrature otherwise.
-    fn area(&self, target: f64) -> Result<f64, SketchError> {
-        let forward = self
-            .curve
-            .area_vector_over(self.t0, self.t1, target)
-            .map_err(|_| SketchError::Degenerate(self.entity.clone()))?
-            .z;
-        Ok(if self.reversed { -forward } else { forward })
+    pub(crate) fn return_departure(&self) -> Departure<'_> {
+        departure(&self.curve, self.end_parameter(), self.start_parameter())
     }
 
     /// The arc length of the segment.
@@ -271,6 +250,24 @@ impl SketchLoop {
         Polygon::closed(points, false)
     }
 
+    /// The pieces of the loop as a loop of curves in a plane ([`PlanarLoop`]), in its direction of travel: what tells
+    /// its area, the points to try whether it lies inside another one ([`PlanarLoop::probes`]) and its winding
+    /// ([`PlanarLoop::winding`]).
+    ///
+    /// # Cost
+    /// O(segments), one allocation.
+    pub(crate) fn pieces(&self) -> Vec<PlanarPiece<'_>> {
+        self.segments
+            .iter()
+            .map(|segment| PlanarPiece {
+                curve: &segment.curve,
+                t0: segment.t0,
+                t1: segment.t1,
+                reversed: segment.reversed,
+            })
+            .collect()
+    }
+
     /// The signed area: positive if the loop runs counterclockwise seen from +z. The part of curves without a closed
     /// form is integrated to the constraint target over the diagonal of the box of the loop, a hundredth of the width
     /// below which an area has no sense.
@@ -287,8 +284,20 @@ impl SketchLoop {
             .iter()
             .fold(Box3::empty(), |bounds, s| bounds.union(&s.bounding_box()))
             .diagonal();
-        let target = CONSTRAINT_TARGET * size / self.segments.len() as f64;
-        self.segments.iter().map(|segment| segment.area(target)).sum()
+        let target = CONSTRAINT_TARGET * size;
+        let ring = PlanarLoop {
+            pieces: &self.pieces(),
+            corners: &self.corners,
+        };
+        ring.signed_area(Vec3::Z, target).map_err(|_| {
+            // The piece whose integral failed names the entity.
+            let share = target / self.segments.len() as f64;
+            let failed = self
+                .segments
+                .iter()
+                .find(|s| s.curve.area_vector_over(s.t0, s.t1, share).is_err());
+            SketchError::Degenerate(failed.unwrap_or(&self.segments[0]).entity.clone())
+        })
     }
 }
 
@@ -405,9 +414,13 @@ mod tests {
         }
     }
 
-    /// The area of one segment, in closed form for these curves.
+    /// The area of the loop of one segment on a closed curve.
     fn area(segment: &SketchSegment) -> f64 {
-        segment.area(1e-9).expect("a closed form")
+        let ring = SketchLoop {
+            segments: vec![segment.clone()],
+            corners: Vec::new(),
+        };
+        ring.signed_area().expect("a closed form")
     }
 
     #[test]
