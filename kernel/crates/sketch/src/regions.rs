@@ -13,10 +13,10 @@
 //! 7. **Cycles:** every edge has two sides. From every side not yet visited, in the order of the edges, a cycle is
 //!    traced: at the end node it goes on with the edge that follows the reverse of the arriving one clockwise, the
 //!    one that turns most to the left. An edge without nodes is a cycle of its own with each side.
-//! 8. **Orientation:** the signed area of every cycle, in closed form but for curves with weights. Positive: the
-//!    outer contour of a bounded area. Negative: the outer boundary of a connected component of the graph, seen from
-//!    outside. Within the sketch resolution times the diagonal of its box (`area_sense`), the cycle bounds no area: two
-//!    of its curves lie on each other unrecognised, `IntersectionFailed`. So it is where the graph of a component is not
+//! 8. **Orientation:** the signed area of every cycle, in closed form but for curves with weights. Positive: the outer
+//!    contour of a bounded area. Negative: the outer boundary of a connected component of the graph, seen from outside.
+//!    Within the sketch resolution times the diagonal of its box (`area_sense`), the cycle bounds no area: two of its
+//!    curves lie on each other unrecognised, `IntersectionFailed`. So it is where the graph of a component is not
 //!    traced as one drawn in the plane, for which its nodes less its edges plus its cycles are 2 (Euler) and one cycle
 //!    alone is negative: then two of its curves lie on other sides of each other than their crossings tell, as where
 //!    they come within the linear resolution of each other over a long way, and the areas beside them would be lost or
@@ -289,8 +289,8 @@ struct Cycle {
     darts: Vec<usize>,
     lane: SketchLoop,
     area: f64,
-    /// The sense of the cycle by its area ([`area_sense`] over the diagonal of its box): positive, the outer contour of a bounded area, or
-    /// negative, the outer boundary of a component; never `Within`, which fails in [`cycles`].
+    /// The sense of the cycle by its area ([`area_sense`] over the diagonal of its box): positive, the outer contour of
+    /// a bounded area, or negative, the outer boundary of a component; never `Within`, which fails in [`cycles`].
     positive: bool,
     component: usize,
     bounding_box: Box3,
@@ -302,9 +302,10 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for an entity without a valid curve at its solved position;
-    /// [`SketchError::IntersectionFailed`] if an intersection fails, two curves touch at a node to second order, or a
-    /// cycle bounds no area wider than the constraint resolution (two of its curves lie on each other unrecognised);
-    /// [`SketchError::Crowded`] for chains of close points.
+    /// [`SketchError::IntersectionFailed`] if an intersection fails, or two curves run so closely along each other that
+    /// the areas beside them cannot be told (steps 6 to 8 of the module), with the names of the two;
+    /// [`SketchError::OverlapsItself`] for a curve that lies on itself; [`SketchError::Crowded`] for chains of close
+    /// points.
     ///
     /// # Cost
     /// See the module.
@@ -378,8 +379,8 @@ impl Sketch {
 /// The arrangement is a plane graph (that of a planar sketch, without its bridges where the caller wants no slits).
 ///
 /// # Errors
-/// [`SketchError::IntersectionFailed`] if two curves touch at a node to second order, or a cycle bounds no area wider
-/// than the sketch resolution (two of its curves lie on each other unrecognised).
+/// [`SketchError::IntersectionFailed`] if two curves run so closely along each other that the areas beside them cannot
+/// be told (steps 6 to 8), [`SketchError::OverlapsItself`] if one curve does so along itself.
 ///
 /// # Cost
 /// See the module: the order at the nodes, the tracing, and per negative cycle a query of a tree over the boxes of

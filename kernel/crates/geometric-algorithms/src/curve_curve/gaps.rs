@@ -53,9 +53,9 @@ const UNSEEN_ROUNDS: usize = 4;
 /// rounding of a touch does to the sides.
 const PASSING_DEPTH: usize = 8;
 
-/// The largest share of a gap at which the first place beside a touch at its end is looked for ([`Passings::apart`]): an
-/// eighth. Where the curves bend alike at the touch their first two orders do not tell where they part, and the search
-/// goes on from here to either side; any share would do.
+/// The largest share of a gap at which the first place beside a touch at its end is looked for ([`Passings::apart`]):
+/// an eighth. Where the curves bend alike at the touch their first two orders do not tell where they part, and the
+/// search goes on from here to either side; any share would do.
 const FIRST_SHARE: f64 = 0.125;
 
 /// A value of a scan: the parameter of the scanned curve and its separation from the other one there.
@@ -405,10 +405,10 @@ pub(super) struct Passings<'c, S> {
 impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     /// The places between the values `lo` and `hi` where the curves pass each other, appended to `found` in no order:
     /// where the sides at both values are opposite ([`Self::side`], one carried to the other along the other curve,
-    /// [`carried`]; beside a value where they touch the side behind the touch, [`Self::apart`]), the place between them where the offset vanishes along the first side, and then the same between
-    /// it and either value. Not over a way too short for a meeting ([`Self::is_too_short`]), nor where both halves of
-    /// it are: there the foot jumps, e.g. to the next turn of a helix, or the other curve lies far away and its side
-    /// turns around, as it does in space.
+    /// [`carried`]; beside a value where they touch the side behind the touch, [`Self::apart`]), the place between them
+    /// where the offset vanishes along the first side, and then the same between it and either value. Not over a way
+    /// too short for a meeting ([`Self::is_too_short`]), nor where both halves of it are: there the foot jumps, e.g. to
+    /// the next turn of a helix, or the other curve lies far away and its side turns around, as it does in space.
     ///
     /// # Returns
     /// Whether every passing the sides tell of is found. False where the search comes to a place at which the foot
@@ -419,8 +419,8 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
     ///
     /// # Cost
-    /// No separation where the sides are the same and the curves do not touch at a value, mostly one or two per value at
-    /// which they do ([`Self::apart`]). Otherwise one in the middle, then a root search per passing, and one or two
+    /// No separation where the sides are the same and the curves do not touch at a value, mostly one or two per value
+    /// at which they do ([`Self::apart`]). Otherwise one in the middle, then a root search per passing, and one or two
     /// separations at an end where the curves meet.
     pub(super) fn between(&self, lo: Seen, hi: Seen, found: &mut Vec<Seen>) -> Result<bool, IntersectionError> {
         let (first, last) = (self.before_end(lo, &hi)?, self.before_end(hi, &lo)?);
@@ -550,8 +550,9 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     /// The side of the other curve on which the scanned one lies inside the gap of the length `gap` beside its end
     /// `end`, `towards` the inside (1 from the lower end, −1 from the upper one): the one it lies on at the end, or,
     /// where the curves meet there to the accuracy of the projection, the one to which they part by their tangents.
-    /// None where they are within the tolerance at the end and their tangents do not part them: not beyond the tolerance
-    /// over the gap, or the curves bend apart by as much where they do. Then the curves run on each other, or touch.
+    /// None where they are within the tolerance at the end and their tangents do not part them: not beyond the
+    /// tolerance over the gap, or the curves bend apart by as much where they do. Then the curves run on each other, or
+    /// touch.
     ///
     /// Between the two they cross beside the end, before it or after it, and the end is no place of their meeting: the
     /// side at the end tells in which of the two gaps.

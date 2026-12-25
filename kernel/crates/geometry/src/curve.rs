@@ -1034,12 +1034,13 @@ impl Curve {
 
     /// ½ ∫ C × C′ dt over [t0, t1] in closed form: ½ (A × B) for a line from A to B; that and the segment between the
     /// chord and the arc, ½ (x × y)·a·b·(θ − sin θ) with θ = t1 − t0, for a circle or an ellipse with the axes x and y
-    /// and the half axes a and b, so that a flat arc about a centre far away is no less exact than its ends; for a NURBS
-    /// curve without weights the sum over its spans of the 15-point Kronrod rule ([`Quadrature::kronrod`]), which integrates the
-    /// polynomial C × C′ of degree 2p − 1 on each span exactly, as 2p − 1 lies within [`KRONROD_EXACT_DEGREE`] for every
-    /// degree p up to [`MAX_NURBS_DEGREE`]. The curve lies in no distinguished plane: projected onto a direction,
-    /// this is the area that the ray from the origin sweeps along the curve seen along that direction, e.g. its
-    /// component z for a curve in the plane z = 0. Empty for every other curve, which has no closed form.
+    /// and the half axes a and b, so that a flat arc about a centre far away is no less exact than its ends; for a
+    /// NURBS curve without weights the sum over its spans of the 15-point Kronrod rule ([`Quadrature::kronrod`]), which
+    /// integrates the polynomial C × C′ of degree 2p − 1 on each span exactly, as 2p − 1 lies within
+    /// [`KRONROD_EXACT_DEGREE`] for every degree p up to [`MAX_NURBS_DEGREE`]. The curve lies in no distinguished
+    /// plane: projected onto a direction, this is the area that the ray from the origin sweeps along the curve seen
+    /// along that direction, e.g. its component z for a curve in the plane z = 0. Empty for every other curve, which
+    /// has no closed form.
     ///
     /// # Preconditions
     /// `t0` and `t1` are finite, t0 ≤ t1 for a NURBS curve.

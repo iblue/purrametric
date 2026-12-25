@@ -254,8 +254,8 @@ mod tests {
         assert_eq!(dense.len(), 1, "the redundant dimension");
     }
 
-    /// A point on the line y = 0 at the distance `length` from a fixed point that far above the line, drawn `off` beside
-    /// the only place there is.
+    /// A point on the line y = 0 at the distance `length` from a fixed point that far above the line, drawn `off`
+    /// beside the only place there is.
     fn touching(length: f64, off: f64) -> (Sketch, SketchPointId) {
         let mut s = empty();
         let (left, right) = (point(&mut s, -length, 0.0), point(&mut s, length, 0.0));
@@ -277,7 +277,7 @@ mod tests {
                 value: length,
             }),
         );
-        let solved = solve(&s, &s, &[], Diagnosis::Conflicts).expect("solves");
+        let solved = solve(&s, (&s).into(), &[], Diagnosis::Conflicts).expect("solves");
         (solved.analyzed(), on)
     }
 

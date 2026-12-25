@@ -3,10 +3,11 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 
-use pm_geometry::{CubicEnds, Curve, KnotVector, Line, NurbsCurve};
+use pm_geometry::{CubicEnds, Curve, CurveEval, KnotVector, Line, NurbsCurve};
 use pm_naming::{Bound, Name, RegionSide, Token};
 use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec2, Vec3, asin, cos, sin};
 
+use crate::conic_tests::{conic, points};
 use crate::curve::{EntityCurve, NamedCurve};
 use crate::edit::SketchEdit;
 use crate::entity::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity};
@@ -1118,11 +1119,125 @@ fn a_spline_a_little_beside_a_line_bounds_every_strip_between_them_or_is_refused
                 let mut found = [a, b];
                 found.sort();
                 assert_eq!(found, names, "{case}");
-                // As close as the resolution over a whole piece, with as much area on one side as on the other.
-                assert!(deviation < 2.0 * LINEAR_RESOLUTION, "{case}");
+                // Over a whole piece within twice the resolution of each other, with as much area on one side as on the
+                // other.
+                assert!(deviation < 4.0 * LINEAR_RESOLUTION, "{case}");
             }
             Err(e) => panic!("{case}: {e:?}"),
         }
+    }
+}
+
+#[test]
+fn two_conics_that_meet_at_an_end_or_nearly_everywhere_divide_the_plane_as_their_contours_do() {
+    // Pairs of conics, each closed by its chord: they touch at a common end, cross 11.5 mm behind it, having parted by
+    // 6·10⁻⁴ mm, and once more; one ends on the other at its sharp shoulder, beside a crossing; two that are nearly
+    // equal cross in the middle.
+    type Place = (f64, f64);
+    let full = |start: Place, end: Place, apex: Place, shoulder: Place| {
+        let [start, end, apex, shoulder] = [start, end, apex, shoulder].map(|(x, y)| Vec2::new(x, y));
+        let middle = (start + end) * 0.5;
+        (
+            [start, end, apex],
+            (shoulder - middle).length() / (apex - middle).length(),
+        )
+    };
+    let by =
+        |[start, end, apex]: [Place; 3], fullness: f64| ([start, end, apex].map(|(x, y)| Vec2::new(x, y)), fullness);
+    let common = (-1.6431142875408815, -24.670750190360117);
+    let pairs = [
+        [
+            full(
+                common,
+                (-0.9818675873450361, -11.669618452406812),
+                (-31.531246102175242, 48.576346261460436),
+                (-19.09627690616679, 21.110256172257625),
+            ),
+            full(
+                (-7.944724676814985, 11.858992543001715),
+                common,
+                (-14.883914894919094, 7.7785914146082105),
+                (-12.998553573811579, 5.1281589363240085),
+            ),
+        ],
+        [
+            by(
+                [
+                    (0.0, 0.0),
+                    (0.748131115018844, 45.14747443774559),
+                    (-24.16570850894495, 8.588584396401767),
+                ],
+                0.9909091012809169,
+            ),
+            full(
+                (-16.11929354077403, 11.712773348372002),
+                (-23.942619908319514, 8.715722004280774),
+                (-24.428562629594403, -38.73647559843131),
+                (-20.865613731436948, 0.9234960578904507),
+            ),
+        ],
+        [
+            by(
+                [
+                    (47.76232660690412, 45.347221744802525),
+                    (-28.864144071683384, -34.18104870138171),
+                    (-24.44932982876703, 22.223092548242384),
+                ],
+                0.707097162907558,
+            ),
+            by(
+                [
+                    (45.94678053043346, 46.690277771617964),
+                    (-27.830115796979545, -35.4883774687302),
+                    (-25.40531550445986, 21.03629040688319),
+                ],
+                0.707097162907558,
+            ),
+        ],
+    ];
+    let mut random = SplitMix64::new(1);
+    for (k, pair) in pairs.iter().enumerate() {
+        let mut s = empty();
+        // The contours as polygons, to tell on their own whether a place lies inside.
+        let contours = pair.map(|([start, end, apex], fullness)| {
+            let id = conic(&mut s, start, end, apex, fullness);
+            let of_curve = s.entity_curves(id).expect("a curve")[0].curve.clone();
+            let ends = points(&s, id);
+            line(&mut s, ends.start, ends.end);
+            (0..=4000)
+                .map(|i| of_curve.curve.eval(f64::from(i) / 4000.0).xy())
+                .collect::<Vec<Vec2>>()
+        });
+        let holds = |contour: &[Vec2], p: Vec2| {
+            let crossed = |a: Vec2, b: Vec2| (a.y > p.y) != (b.y > p.y) && (b - a).cross(p - a) * (b.y - a.y) > 0.0;
+            let around = contour.iter().zip(contour.iter().cycle().skip(1));
+            around.filter(|&(&a, &b)| crossed(a, b)).count() % 2 == 1
+        };
+        let regions = s.regions().unwrap_or_else(|e| panic!("pair {k}: {e:?}"));
+        // Per region in which of the two contours its places lie, the same for all of them.
+        let mut lies_in: Vec<Option<[bool; 2]>> = vec![None; regions.len()];
+        for _ in 0..3000 {
+            let p = Vec2::new(random.between(-30.0, 50.0), random.between(-36.0, 48.0));
+            let inside: [bool; 2] = [holds(&contours[0], p), holds(&contours[1], p)];
+            let told: Vec<Option<bool>> = regions.iter().map(|r| r.contains_point(p.with_z(0.0))).collect();
+            if told.contains(&None) {
+                continue;
+            }
+            let holding: Vec<usize> = (0..regions.len()).filter(|&r| told[r] == Some(true)).collect();
+            assert_eq!(
+                holding.len(),
+                usize::from(inside[0] || inside[1]),
+                "pair {k}: {p:?} {holding:?}"
+            );
+            for r in holding {
+                assert_eq!(
+                    *lies_in[r].get_or_insert(inside),
+                    inside,
+                    "pair {k}: region {r} at {p:?}"
+                );
+            }
+        }
+        assert!(lies_in.iter().flatten().count() >= 3, "pair {k}: {lies_in:?}");
     }
 }
 

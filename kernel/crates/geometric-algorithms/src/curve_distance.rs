@@ -1383,10 +1383,10 @@ pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: 
 /// the range; at an end s′ = 0. Where the denominator is not positive (beyond a centre of curvature of b) the last
 /// term is left out; the root searches that use D″ are safeguarded and need only a usable slope.
 ///
-/// The foot is known to [`PROJECTION_TARGET`] along `b`, and where that is no small part of the distance, A − B leans by
-/// it: over 10⁻⁵ mm by 10⁻⁴, more than the angle at which two curves so close to each other mostly run, so its product
-/// with A′ would have either sign. Inside the range the part along `b` is therefore taken off, which leaves the offset
-/// across `b` to the second order of the error of the foot.
+/// The foot is known to [`PROJECTION_TARGET`] along `b`, and where that is no small part of the distance, A − B leans
+/// by it: over 10⁻⁵ mm by 10⁻⁴, more than the angle at which two curves so close to each other mostly run, so its
+/// product with A′ would have either sign. Inside the range the part along `b` is therefore taken off, which leaves the
+/// offset across `b` to the second order of the error of the foot.
 ///
 /// # Cost
 /// 176 bytes, no allocation.

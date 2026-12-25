@@ -121,8 +121,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for an entity without a valid curve at its solved position;
-    /// [`SketchError::IntersectionFailed`] if the intersection of two curves fails; [`SketchError::Crowded`] for chains
-    /// of close points.
+    /// [`SketchError::IntersectionFailed`] if the intersection of two curves fails; [`SketchError::OverlapsItself`] for
+    /// a curve that lies on itself; [`SketchError::Crowded`] for chains of close points.
     ///
     /// # Cost
     /// See the module.

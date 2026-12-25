@@ -21,8 +21,8 @@ use crate::area_sense;
 /// [`is_tangent_within`] has the angle. A choice between what is noise and what costs a few projections.
 const FLAT: f64 = 1e-2;
 
-/// How far apart two curves that leave one point are for sure on the side they are seen on: twice the linear resolution,
-/// as each of them passes the point within that.
+/// How far apart two curves that leave one point are for sure on the side they are seen on: twice the linear
+/// resolution, as each of them passes the point within that.
 const PARTED: f64 = 2.0 * LINEAR_RESOLUTION;
 
 /// Into how many parts a piece is divided to measure the area between it and another one within [`PARTED`] of it: 32, a
@@ -252,9 +252,9 @@ fn is_same_direction(angle: f64, curvature_difference: f64) -> bool {
     classify(angle, FLAT) == Comparison::Within || is_tangent_within(angle, curvature_difference, LINEAR_RESOLUTION)
 }
 
-/// Orders `run`, indices of `departures` sorted by their angles `turned`, by the rule of [`counterclockwise`]: one after
-/// the other that of those that no other one left surely precedes, by a smaller angle in another direction, which has
-/// the fewest others of these to its right.
+/// Orders `run`, indices of `departures` sorted by their angles `turned`, by the rule of [`counterclockwise`]: one
+/// after the other that of those that no other one left surely precedes, by a smaller angle in another direction, which
+/// has the fewest others of these to its right.
 ///
 /// If there is an order that agrees with the rule for every pair, this is the one: its first departure is preceded by
 /// none. There is none only where of three departures the one in the middle leaves in the same direction as each of the
