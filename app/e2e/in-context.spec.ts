@@ -165,7 +165,7 @@ function expectPlace(actual: WorldPoint | undefined, place: WorldPoint): void {
   }
 }
 
-test('a 3D sketch of a part edited in context takes a centre, the middle of an edge and a corner of another', async ({
+test('a 3D sketch of a part edited in context takes a centre, the middle of an edge and corners of another', async ({
   page,
   kernel,
 }) => {
@@ -191,13 +191,19 @@ test('a 3D sketch of a part edited in context takes a centre, the middle of an e
   expectPlace(line[1], front);
   await expect(leftColumn(page).getByText('follows plate<1>')).toHaveCount(2);
 
-  // An arc through three places from the corner of the plate to a free place, over another one.
-  const corner: WorldPoint = [ASIDE, 0, PLATE_TOP];
+  // An arc between two corners of the plate over a free place. The first is an end of the edge the sketch follows
+  // already and is shared with it, the second is taken anew.
+  const [corner, behind]: readonly [WorldPoint, WorldPoint] = [
+    [ASIDE, 0, PLATE_TOP],
+    [ASIDE, 2 * HOLE[1], PLATE_TOP],
+  ];
   await choose(page, 'tool.threePointArc');
   await clickWorld(page, corner);
-  await clickWorld(page, [ASIDE, -HOLE[0], PLATE_TOP]);
-  await clickWorld(page, [ASIDE - HOLE[1], -HOLE[1], PLATE_TOP]);
-  expectPlace((await endsOfLast(page, 'arc'))[0], corner);
+  await clickWorld(page, behind);
+  await clickWorld(page, [ASIDE - HOLE[1], HOLE[1], PLATE_TOP]);
+  const arc = await endsOfLast(page, 'arc');
+  expectPlace(arc[0], corner);
+  expectPlace(arc[1], behind);
   await expect(leftColumn(page).getByText('follows plate<1>')).toHaveCount(3);
   expect((await snapshot(page)).notices).not.toContain('requestFailed');
 });
