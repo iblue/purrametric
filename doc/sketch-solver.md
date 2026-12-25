@@ -155,6 +155,20 @@ The width of a rectangle of 100 × 40 dimensioned to a smaller value, with a lin
 
 All of these are the closest solution. The bound as a share of the length alone, without the direction, was built first and rejected: at a width of 9 it let the line stand up to 92 mm.
 
+## Degrees of freedom
+
+What a sketch can still do is read from the derivatives of its constraints at the solution (`Matrix::freedom`). Every constraint measures a length, every unknown is one, and a constraint that changes by more than its points move is divided by that. So a derivative says how far a constraint is off when a point moves by a millimetre. A constraint holds within the constraint resolution of 1e-6 mm, so what can go a millimetre, with the other points following as well as they can, while no constraint is off by more, is free. This one bound is used wherever it is asked what can move or which constraint is redundant (`ANALYSIS_RATIO`). It takes no scale from the sketch, so what one part of it can do does not depend on what else is drawn.
+
+At a position where the constraints are special the count is that of the derivatives there, which can be more than what a drag shows:
+
+| Position | Derivatives | Count | A drag |
+|---|---|---|---|
+| a point on a line, at a distance from another point that is its distance from the line, and the solve came to it from beside | the solve stops a little off the only place, and the two constraints differ by more than the bound (levers up to 5 m) | held | does not move |
+| the same, drawn or dimensioned at that place to the last digit | the same twice | free along the line, and one of the two redundant | does not move farther than the square leaves it: 0.01 mm at 40 mm |
+| a line of nearly no length (below 0.0001 mm) that others are measured from | below the bound for what lies 100 mm away | free | moves |
+
+The second row counts more than a drag shows. To tell it from a constraint that is there twice, every free direction would have to be followed to second order wherever a constraint is redundant, which about every second sketch with patterns and mirrored entities has. It needs a place met to the last digit; a solve that has anything to do ends beside it.
+
 ## What it costs
 
 - **Where enough is left of every size:** the sizes of the entities are compared before and after, O(entities). The result is that of the direct solve to the bit.

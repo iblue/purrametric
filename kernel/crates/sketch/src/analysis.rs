@@ -198,17 +198,18 @@ pub(crate) fn worst(sketch: &Sketch, system: &System, residuals: &Vector) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::constraint::ValueConstraint;
+    use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
     use crate::solve::{Diagnosis, solve};
-    use crate::test_support::{arc, build, circle_edits, created, dimension, dimensioned_rectangle, point};
+    use crate::test_support::{
+        arc, build, circle_edits, constrain, created, dimension, dimensioned_rectangle, empty, fix, line, point,
+    };
 
-    use pm_numerics::{ANALYSIS_RATIO, max_abs};
+    use pm_numerics::{ANALYSIS_RATIO, Vec3, max_abs};
 
     /// The degrees of freedom and the unknowns that move, from one dense decomposition of the whole Jacobian: the
     /// general case.
     fn dense_freedom(jacobian: &Matrix) -> (usize, Vec<bool>) {
-        let qr = jacobian.qr();
-        let directions = qr.null_space(ANALYSIS_RATIO * qr.largest_pivot()).transposed();
+        let directions = jacobian.qr().null_space(ANALYSIS_RATIO).transposed();
         let mut moves = vec![false; jacobian.columns()];
         for j in 0..directions.rows() {
             let direction = directions.row(j);
@@ -248,8 +249,51 @@ mod tests {
         assert_eq!(blocks.directions(), directions);
         assert_eq!(moves, whole);
         assert!(moves.contains(&true) && moves.contains(&false));
-        let dense = jacobian.dependent_rows(ANALYSIS_RATIO * jacobian.qr().largest_pivot());
+        let dense = jacobian.dependent_rows(ANALYSIS_RATIO);
         assert_eq!(jacobian.redundant_rows(), dense);
         assert_eq!(dense.len(), 1, "the redundant dimension");
+    }
+
+    /// A point on the line y = 0 at the distance `length` from a fixed point that far above the line, drawn `off` beside
+    /// the only place there is.
+    fn touching(length: f64, off: f64) -> (Sketch, SketchPointId) {
+        let mut s = empty();
+        let (left, right) = (point(&mut s, -length, 0.0), point(&mut s, length, 0.0));
+        let above = point(&mut s, 0.0, length);
+        for p in [left, right, above] {
+            fix(&mut s, p);
+        }
+        let curve = line(&mut s, left, right);
+        let on = point(&mut s, off, 0.0);
+        constrain(
+            &mut s,
+            Constraint::Geometric(GeometricConstraint::PointOnCurve { point: on, curve }),
+        );
+        constrain(
+            &mut s,
+            Constraint::Value(ValueConstraint::PointPointDistance {
+                a: on,
+                b: above,
+                value: length,
+            }),
+        );
+        let solved = solve(&s, &s, &[], Diagnosis::Conflicts).expect("solves");
+        (solved.analyzed(), on)
+    }
+
+    #[test]
+    fn a_point_a_touch_holds_has_no_freedom_as_a_drag_shows() {
+        for length in [1.0, 40.0, 1000.0, 4000.0] {
+            let (s, on) = touching(length, length / 10.0);
+            assert_eq!(s.analysis().degrees_of_freedom, 0, "{length}");
+            assert!(s.analysis().is_determined(&s.point(on).name), "{length}");
+            // The touch leaves the place open by √(2 · length · resolution).
+            let open = pm_numerics::sqrt(2.0 * length * CONSTRAINT_RESOLUTION);
+            let to = Vec3::new(length / 10.0, 0.0, 0.0);
+            let dragged = s.drag(&s.point(on).name, to).expect("a drag");
+            assert!(dragged.point(on).position.x.abs() <= open, "{length}");
+        }
+        // Met to the last digit the two conditions are the same, and the direction along the line counts.
+        assert_eq!(touching(40.0, 0.0).0.analysis().degrees_of_freedom, 1);
     }
 }

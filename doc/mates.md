@@ -272,7 +272,7 @@ A term of a mate measures between two operands. An operand is a side, or a side 
 
 At the solution of each block, from the Jacobian J (rows: equations and active limits; columns: the block's unknowns):
 
-- The null space of J (`Matrix::qr`, `null_space` with the relative threshold the sketch's analysis uses, `ANALYSIS_RATIO` times the largest column norm). The degrees of freedom of a component are the rank of the null-space basis restricted to the component's six columns: the number of independent ways it can still move, others moving along.
+- The null space of J (`Matrix::freedom`, with the threshold the sketch's analysis uses, `ANALYSIS_RATIO`: a component that can go by a millimetre, or turn by a millimetre at its lever, while no mate is off by more than the constraint resolution, is free; no scale is taken from the block, so mates elsewhere in it do not change the count). The degrees of freedom of a component are the rank of the null-space basis restricted to the component's six columns: the number of independent ways it can still move, others moving along.
 - Redundant mates: a mate is redundant where removing all of its rows leaves the rank of J unchanged and it holds; it is allowed. This is decided per mate, not per row, and does not depend on the order of the mates (`Matrix::removable_groups`, from the rows of the left null space). A rule per row (a mate with a row that depends on earlier rows) would mark a hinge (concentric and a coincident plane) or a slider (two coincident planes and a parallel) as redundant, since the turn rows of a plane repeat those of an axis; the rule per mate marks only what the others make superfluous, e.g. the same coincident twice.
 - Conflict: the residual that no motion can remove is the projection of r onto the left null space of J, r⊥ = r − J J⁺ r. The mates whose rows carry a component of r⊥ above `CONSTRAINT_RESOLUTION` are in conflict, all of them: which of two contradicting mates is "the wrong one" is not decided by their order.
 
@@ -308,7 +308,7 @@ Deleting components deletes the mates with a reference in them only when the req
 | A groove (width) | \|n − n₂\| × lever against `LINEAR_RESOLUTION` | linear | `NotAGroove` |
 | Parallel shafts (universal joint at creation) | `is_parallel_within(d_A, d_B, lever, LINEAR_RESOLUTION)` | linear | the frame axis of A |
 | A limit | `compare_with_tolerance(m, bound, MATE_RESOLUTION)` (an angle: over the lever) | as a residual | at the bound: holds |
-| Rank of J | relative to the largest column norm, `ANALYSIS_RATIO` | as the sketch | — |
+| Rank of J | a change of the residuals per length of the way of an unknown, no row longer than 1 | `ANALYSIS_RATIO`, as the sketch | free |
 | The wrap of a turn into (−π, π] | exact (`compare_exact`, the range of a wrapped angle is exact) | — | — |
 
 The solver's target is `CONSTRAINT_TARGET` = `CONSTRAINT_RESOLUTION` / `TARGET_DIVISOR`, today's `SKETCH_TARGET`. The resolution and the target of the sketch and of the mates have one derivation (a solved position lies within the linear resolution, and the solver aims a margin below what counts as solved) and `GaussNewton` is tuned to that target. So there is one pair of constants for every constraint solve: the sketch's two are renamed, and no second pair is defined beside them, which would have to be kept equal by hand. `DRAG_WEIGHT` is the weight of the grab point: the sketch's weight of a dragged point (`pm_sketch::DRAG_WEIGHT`), which moves into `pm-numerics` so that both solves use one constant.
