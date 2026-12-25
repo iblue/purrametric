@@ -1160,6 +1160,16 @@ impl System {
             })
     }
 
+    /// Whether a row is scaled by a length of the state the system is built from, which its solution may change.
+    ///
+    /// # Cost
+    /// O(equations).
+    pub(crate) fn is_scaled_by_state(&self) -> bool {
+        self.equations
+            .iter()
+            .any(|e| matches!(e, Equation::EndContinuity { .. } | Equation::Fullness { .. }))
+    }
+
     /// The first arc in constraint order whose prescribed diameter cannot span its two held ends.
     /// Use the targets of the actual equations, including implicit fixes of derived points. For a Surface
     /// Sketch with its own metric a distance in the plane cannot establish this contradiction.

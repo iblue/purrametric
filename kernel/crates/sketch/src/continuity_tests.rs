@@ -1154,3 +1154,33 @@ fn a_curvature_too_sharp_for_the_legs_of_a_spline_bends_it_at_its_end_alone() {
     }
 }
 
+#[test]
+fn a_continuity_holds_as_well_by_the_lengths_the_curves_have_grown_to() {
+    // Two curves of a millimetre are drawn out to a hundred times their size: the row of an order is scaled by a power
+    // of the length, so what was met on the scale of the small ones is not on that of the large ones.
+    const LARGER: f64 = 100.0;
+    for order in 1..=3 {
+        let mut s = empty();
+        let places = [(0.0, 0.0), (0.2, 0.05), (0.5, 0.1), (0.7, 0.4), (0.8, 0.9), (0.7, 1.2)];
+        let spline = cubic(&mut s, &places);
+        let mut pairs = s.entity(spline).geometry.leg_pairs();
+        pairs.push([point(&mut s, Vec3::new(-1.0, 0.1, 0.0), false), pairs[0][0]]);
+        let [far, joint] = pairs[pairs.len() - 1];
+        let line = entity(&mut s, EntityGeometry::Line(LineEntity { start: far, end: joint }));
+        let name = |p: SketchPointId| named(&s.point(p).name);
+        let mut edits = vec![continuities(&s, spline, line)[order - 1].clone()];
+        edits.extend(pairs.iter().map(|&[a, b]| {
+            dimension(ValueConstraint::PointPointDistance {
+                a: name(a),
+                b: name(b),
+                value: LARGER * s.point(a).position.dist(s.point(b).position),
+            })
+        }));
+        let (after, _) = s.edit(&edits).expect("drawn out");
+        let (again, _) = after.edit(&[]).expect("it holds");
+        for (id, p) in after.points() {
+            let moved = again.point(id).position.dist(p.position);
+            assert!(moved < 1e-4, "order {order}: solved again a point moves by {moved}");
+        }
+    }
+}
