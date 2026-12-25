@@ -1023,10 +1023,12 @@ enum Division {
 /// What the decision of [`SweepMotion::plane_crossing`] reads of a motion over a cell: a box of points of the profile, in
 /// the frame at the start of the motion, and a range [a, b] of the spine.
 trait CellMotion {
-    /// The range of the speed of the points of `cell` through the plane with the normal `normal` (in that frame), per
-    /// length of the spine in the direction of growing v, and the rate by which the tolerance is multiplied: an upper
-    /// bound of the rate at which the motion turns and scales over [a, b]. None where the motion has no bound over it.
-    fn speed(&self, cell: &Box3, normal: Vec3, a: f64, b: f64) -> Option<(Range, f64)>;
+    /// The range of the speed of the points of the boxes `cells`, at least one, and of all points between them, through
+    /// the plane with the normal `normal` (in that frame), per length of the spine in the direction of growing v, and
+    /// the rate by which the tolerance is multiplied: an upper bound of the rate at which the motion turns and scales
+    /// over [a, b]. None where the motion has no bound over it. At each place of the spine the speed is affine in the
+    /// point, so between two points it lies between theirs.
+    fn speed(&self, cells: &[Box3], normal: Vec3, a: f64, b: f64) -> Option<(Range, f64)>;
 
     /// How often the part `along` of the spine is halved until its pieces are about as short as the spans of the spine
     /// in it.
@@ -1041,10 +1043,14 @@ trait CellMotion {
 /// The frame of the spine turned by the twist, as the decision reads it: the velocity in the axes (N, B, T) of the frame
 /// as it turns, in which the profile, and so its tangent, is turned by the twist.
 impl CellMotion for SweepMotion {
-    fn speed(&self, cell: &Box3, normal: Vec3, a: f64, b: f64) -> Option<(Range, f64)> {
-        let carried = self.carried(cell, a, b)?;
-        let rate = UpperBound::length_over(carried.turning.untwisted).value() + self.rate().abs();
-        Some((carried.speed_along(normal), rate))
+    fn speed(&self, cells: &[Box3], normal: Vec3, a: f64, b: f64) -> Option<(Range, f64)> {
+        let turning = self.turning(a, b)?;
+        let rate = UpperBound::length_over(turning.untwisted).value() + self.rate().abs();
+        let speed = cells
+            .iter()
+            .map(|cell| turning.carry(cell).speed_along(normal))
+            .reduce(Range::union)?;
+        Some((speed, rate))
     }
 
     fn halvings_to_spans(&self, along: Range) -> usize {
@@ -1092,6 +1098,15 @@ fn decide(
     while let Some((i, u0, u1, a, b, depth)) = cells.pop() {
         let curve = &placed[i];
         let cell = curve.bounding_box(u0, u1);
+        // The points of a line lie between its ends, and so do their speeds.
+        let straight = matches!(curve, Curve::Line(_));
+        let ends;
+        let points = if straight {
+            ends = [u0, u1].map(|u| Box3::from_point(curve.eval(u)));
+            &ends[..]
+        } else {
+            std::slice::from_ref(&cell)
+        };
         let quartered = |cells: &mut Vec<Cell>| {
             let (um, vm) = ((u0 + u1) / 2.0, (a + b) / 2.0);
             for (c0, c1) in [(u0, um), (um, u1)] {
@@ -1100,13 +1115,16 @@ fn decide(
                 }
             }
         };
-        let Some((speed, rate)) = motion.speed(&cell, normal, a, b) else {
+        // Where the part of the spine alone leaves the cell undecided, not that of the curve.
+        let halved = |cells: &mut Vec<Cell>| {
+            let middle = (a + b) / 2.0;
+            cells.extend([(a, middle), (middle, b)].map(|(d0, d1)| (i, u0, u1, d0, d1, depth + 1)));
+        };
+        let Some((speed, rate)) = motion.speed(points, normal, a, b) else {
             if depth == halvings {
                 return PlaneCrossing::Folds;
             }
-            // The part of the spine alone leaves the motion without a bound, not that of the curve.
-            let middle = (a + b) / 2.0;
-            cells.extend([(a, middle), (middle, b)].map(|(d0, d1)| (i, u0, u1, d0, d1, depth + 1)));
+            halved(&mut cells);
             continue;
         };
         let lever = tol * rate;
@@ -1125,7 +1143,8 @@ fn decide(
         };
         // The speed against the tolerance at the lever of the turn of the frame: beyond it the cell moves to one side;
         // within it on one end, and moving, it moves along the plane there and to that side or along it elsewhere.
-        match (classify(speed.lo(), lever), classify(speed.hi(), lever)) {
+        let sides = (classify(speed.lo(), lever), classify(speed.hi(), lever));
+        match sides {
             (Comparison::Greater, _) => ahead = true,
             (_, Comparison::Less) => back = true,
             (Comparison::Within, Comparison::Within) if moves() => {}
@@ -1135,7 +1154,11 @@ fn decide(
                 if depth == halvings {
                     return PlaneCrossing::Folds;
                 }
-                quartered(&mut cells);
+                // A line whose ends move to different sides folds, so only a shorter part of the spine can clear it.
+                match straight && sides == (Comparison::Less, Comparison::Greater) {
+                    true => halved(&mut cells),
+                    false => quartered(&mut cells),
+                }
             }
         }
         if ahead && back {
@@ -2928,10 +2951,12 @@ impl SweepMotion {
     /// [`PlaneCrossing::Along`].
     ///
     /// Decided per cell of a curve and a part of the range of the spine, from the box of the curve in the frame at the
-    /// start of the motion. A cell that is not clear is quartered. One over whose part of the spine the turn of the
-    /// frame has no bound (a range over which the tangents turn so far that the box of P′ reaches the line of the
-    /// direction) is halved along the spine alone. After [`FOLD_HALVINGS`] divisions, and as many more as halve the run
-    /// down to the spans of the spine, a cell that is still not clear folds.
+    /// start of the motion, for a line from its ends, between whose speeds those of its points lie. A cell that is not
+    /// clear is quartered. One over whose part of the spine the turn of the frame has no bound (a range over which the
+    /// tangents turn so far that the box of P′ reaches the line of the direction) is halved along the spine alone, and
+    /// so is one of a line with speeds to both sides: a line whose ends move to different sides folds, so only the part
+    /// of the spine can clear it. After [`FOLD_HALVINGS`] divisions, and as many more as halve the run down to the spans
+    /// of the spine, a cell that is still not clear folds.
     ///
     /// # Parameters
     /// - `curves`: the curves of the profile, where it lies before the motion.

@@ -242,15 +242,22 @@ impl SweepMotion {
 }
 
 impl CellMotion for Fitted<'_> {
-    fn speed(&self, cell: &Box3, normal: Vec3, a: f64, b: f64) -> Option<(Range, f64)> {
-        let row = self.row(cell, a, b)?;
-        let (x, y) = SweepSurface::turned(Range::point(normal.x), Range::point(normal.y), row.twist);
-        let e = row.turned(row.world(x, y, Range::point(normal.z)));
-        let speed = e[0]
-            .times(row.velocity[0])
-            .plus(e[1].times(row.velocity[1]))
-            .plus(e[2].times(row.velocity[2]));
-        Some((speed, row.rate))
+    fn speed(&self, cells: &[Box3], normal: Vec3, a: f64, b: f64) -> Option<(Range, f64)> {
+        let of = |cell: &Box3| {
+            let row = self.row(cell, a, b)?;
+            let (x, y) = SweepSurface::turned(Range::point(normal.x), Range::point(normal.y), row.twist);
+            let e = row.turned(row.world(x, y, Range::point(normal.z)));
+            let speed = e[0]
+                .times(row.velocity[0])
+                .plus(e[1].times(row.velocity[1]))
+                .plus(e[2].times(row.velocity[2]));
+            Some((speed, row.rate))
+        };
+        // The rate is that of the motion, the same for every cell.
+        cells.iter().map(of).reduce(|all, cell| {
+            let ((all, rate), (speed, _)) = (all?, cell?);
+            Some((all.union(speed), rate))
+        })?
     }
 
     fn halvings_to_spans(&self, along: Range) -> usize {

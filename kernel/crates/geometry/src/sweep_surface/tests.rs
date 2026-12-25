@@ -1,6 +1,6 @@
 use std::f64::consts::{FRAC_PI_4, PI};
 
-use pm_numerics::{cos, part_bounds, sin};
+use pm_numerics::{SplitMix64, cos, part_bounds, sin};
 
 use super::*;
 use crate::ellipse::Ellipse;
@@ -1951,6 +1951,71 @@ fn a_profile_that_moves_only_along_its_plane_is_along_and_one_carried_along_itse
     }];
     let along_itself = translation.plane_crossing(&tangent, Vec3::X, (2.0, 1.0), None, LINEAR_RESOLUTION);
     assert_eq!(along_itself, PlaneCrossing::Folds);
+}
+
+#[test]
+fn a_line_of_the_profile_is_decided_by_its_ends_as_a_spline_along_it_is_by_its_boxes() {
+    /// The speed, per length of the spine, from which on the side counts as told by the samples.
+    const TOLD: f64 = 0.01;
+    /// The most parts of the spine between two samples.
+    const PARTS: usize = 400;
+    let mut random = SplitMix64::new(9);
+    let mut told = Vec::new();
+    for case in 0..90 {
+        let twist = Twist::Rate([0.0, 0.05][case % 2]);
+        let motion = SweepMotion::minimizing(winding_spine(), (0.0, 3.0), 0.0, twist).expect("no cusp");
+        // In a plane that leans against that across the path by up to a few tenths.
+        let start = motion.start();
+        let lean = |random: &mut SplitMix64| random.between(-0.3, 0.3);
+        let normal = (Vec3::Z + Vec3::X * lean(&mut random) + Vec3::Y * lean(&mut random))
+            .normalized()
+            .expect("a normal");
+        let ends = [(); 2].map(|()| {
+            let (x, y) = (random.between(-16.0, 16.0), random.between(-16.0, 16.0));
+            Vec3::new(x, y, -(x * normal.x + y * normal.y) / normal.z)
+        });
+        let speeds: Vec<f64> = part_bounds(0.0, 3.0, PARTS)
+            .flat_map(|v| ends.map(|end| motion.normal_speed(&Box3::from_point(end), normal, v, v)))
+            .map(|speed| speed.expect("a place").middle())
+            .collect();
+        let (least, most) = speeds
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &s| (a.min(s), b.max(s)));
+
+        let [a, b] = ends.map(|end| start.to_world().apply_point(end));
+        let decided = |curve: Curve, t1: f64| {
+            let curves = [CarriedCurve {
+                curve,
+                t0: 0.0,
+                t1,
+                analytic: false,
+            }];
+            let normal = start.to_world().apply_vector(normal);
+            motion.plane_crossing(&curves, normal, (3.0, 1.0), None, LINEAR_RESOLUTION)
+        };
+        let along = (b - a).normalized().expect("two points");
+        let line = decided(Curve::Line(Line::new(a, along)), a.dist(b));
+        let spline = NurbsCurve::bezier(vec![a, b]).expect("regular");
+        let general = decided(Curve::Nurbs(Arc::new(spline)), 1.0);
+        assert!(
+            line == general || general == PlaneCrossing::Folds,
+            "case {case}: {line:?} by the ends, {general:?} by the boxes, speeds from {least} to {most}"
+        );
+        let expected = if least > TOLD {
+            PlaneCrossing::Forward
+        } else if most < -TOLD {
+            PlaneCrossing::Backward
+        } else if least < -TOLD && most > TOLD {
+            PlaneCrossing::Folds
+        } else {
+            continue;
+        };
+        assert_eq!(line, expected, "case {case}: speeds from {least} to {most}");
+        told.push(expected);
+    }
+    let count = |side: PlaneCrossing| told.iter().filter(|&&known| known == side).count();
+    let [forward, folds] = [PlaneCrossing::Forward, PlaneCrossing::Folds].map(count);
+    assert!(forward > 10 && folds > 10, "{forward} forward and {folds} folded");
 }
 
 /// The sweep of the line through (2, 0, 0) along −x, in the normal plane of the circle of radius 2 about the origin in

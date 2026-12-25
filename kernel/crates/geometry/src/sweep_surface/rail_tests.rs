@@ -294,7 +294,7 @@ fn check_enclosures(
         let reach = Vec3::new(0.02, 0.02, 0.02);
         let cell = Box3::new(local.apply_point(q) - reach, local.apply_point(q) + reach);
         let (speed, rate) = fitted
-            .speed(&cell, local.apply_vector(normal), a, b)
+            .speed(&[cell], local.apply_vector(normal), a, b)
             .expect("a bounded motion");
         assert!(rate.is_finite() && rate > 0.0);
         for step in 0..=6 {
