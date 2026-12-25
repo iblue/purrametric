@@ -4,7 +4,7 @@
 
 use pm_geometry::{Continuity, CubicEnds, Curve, CurveEval};
 use pm_naming::Name;
-use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos, sqrt};
+use pm_numerics::{CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos, sqrt};
 
 use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V, ValueRange};
@@ -15,8 +15,9 @@ use crate::id::{EntityId, SketchPointId};
 use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::solve::DragPull;
+use crate::system::System;
 use crate::test_support::{
-    SOLVED, arc, assert_rows_match_quotients, circle, constrain, empty, entity, fix, ground, line, named, point,
+    arc, assert_rows_match_quotients, circle, constrain, empty, entity, fix, ground, line, named, point,
 };
 
 /// The fullnesses the tests go through.
@@ -33,7 +34,7 @@ pub(crate) struct Implicit {
 
 impl Implicit {
     /// The conic the points of the entity give, after checking that the shoulder lies on the way from the middle of the
-    /// chord to the apex.
+    /// chord to the apex, within what a solve accepts.
     pub(crate) fn of(s: &Sketch, conic: EntityId) -> Implicit {
         let c = placed(s, conic);
         let (start, end, apex) = (c.start.xy(), c.end.xy(), c.apex.xy());
@@ -41,7 +42,7 @@ impl Implicit {
         let way = c.shoulder.xy() - (start + end) * 0.5;
         let size = median.length();
         let off = way.cross(median).abs() / size;
-        assert!(off < SOLVED, "the shoulder lies {off} beside the median");
+        assert!(off < CONSTRAINT_RESOLUTION, "the shoulder lies {off} beside the median");
         Implicit {
             start,
             end,
@@ -611,6 +612,129 @@ fn a_conic_keeps_its_fullness_where_nothing_holds_it() {
     }
 }
 
+/// A conic from (0, 0) to (40, 0), its ends fixed.
+fn between_fixed_ends(apex: Vec2, rho: f64) -> (Sketch, EntityId) {
+    let mut s = empty();
+    let id = conic(&mut s, Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), apex, rho);
+    let of = points(&s, id);
+    for end in [of.start, of.end] {
+        fix(&mut s, end);
+    }
+    (s, id)
+}
+
+#[test]
+fn a_conic_whose_corners_are_fixed_comes_to_a_point_by_its_fullness() {
+    // The fullness alone can change. The distance of the point changes unevenly with it, so that the closest solution
+    // may have the shoulder beyond the chord, where the same equation holds for the other part of the same curve.
+    for apex in [(-40.0, 20.0), (15.0, 30.0), (60.0, 8.0)] {
+        for rho in [0.1, 0.4, 0.8] {
+            // Each lies in all three triangles.
+            for (x, height) in [(18.0, 2.0), (18.0, 1.0), (18.0, 0.1), (30.0, 0.5), (8.0, 0.2)] {
+                let (mut s, id) = between_fixed_ends(Vec2::new(apex.0, apex.1), rho);
+                let corner = points(&s, id).apex;
+                fix(&mut s, corner);
+                let on = point(&mut s, x, height);
+                fix(&mut s, on);
+                constrain(&mut s, geometric(G::PointOnCurve { point: on, curve: id }));
+                let what = format!("{apex:?}, {rho}, ({x}, {height})");
+                let (after, _) = s.edit(&[]).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                let left = placed(&after, id).distance_from_whole(Vec3::new(x, height, 0.0));
+                assert!(left < 1e-7 && after.entity_curve(id).is_ok(), "{what}: {left}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_solve_that_would_leave_a_conic_without_a_curve_is_refused() {
+    // Its apex is pulled down just before the start, where the conic turns back from its leg at once: a shoulder
+    // between the chord and the apex is not enough for a curve.
+    let refused = [3.0, 1.0, 0.1, 0.01, 1e-3].map(|height| {
+        let (s, id) = between_fixed_ends(Vec2::new(15.0, 30.0), 0.02);
+        let s = solved(&s);
+        let apex = s.point(points(&s, id).apex).name.clone();
+        match s.drag(&apex, Vec3::new(-0.5, height, 0.0)) {
+            Ok(after) => {
+                assert!(after.entity_curve(id).is_ok(), "{height}: {:?}", placed(&after, id));
+                false
+            }
+            Err(refusal) => {
+                assert_eq!(refusal, SketchError::Degenerate(s.entity(id).name.clone()), "{height}");
+                true
+            }
+        }
+    });
+    assert_eq!((refused[0], refused[4]), (false, true));
+}
+
+#[test]
+fn a_conic_that_has_to_turn_from_a_right_angle_keeps_its_fullness() {
+    // At a right angle nothing tells the side to turn to: the way is sought from a place beside the start, where every
+    // point lies a little elsewhere.
+    for rho in FULLNESSES {
+        for (upright, held) in [(true, false), (true, true), (false, false), (false, true)] {
+            let mut s = empty();
+            let (start, end) = (Vec2::new(3.0, 1.0), Vec2::new(13.0, 4.0));
+            let apex = match upright {
+                true => Vec2::new(3.0, 9.0),
+                false => Vec2::new(8.0, 1.0),
+            };
+            let id = conic(&mut s, start, end, apex, rho);
+            let of = points(&s, id);
+            let leg = s.leg([of.start, of.apex]).expect("a leg");
+            if held {
+                fix(&mut s, of.start);
+            }
+            let across = geometric(match upright {
+                true => G::HorizontalLine { line: leg },
+                false => G::VerticalLine { line: leg },
+            });
+            constrain(&mut s, across);
+            let after = solved(&s);
+            let what = format!("{rho}, {upright}, {held}: {:?}", placed(&after, id));
+            let leg = placed(&after, id).apex - placed(&after, id).start;
+            assert!(leg.length() > 1.0, "{what}");
+            assert!(
+                (fullness(&after, id) - rho).abs() < 1e-7,
+                "{} for {what}",
+                fullness(&after, id)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_conic_keeps_its_fullness_where_its_end_becomes_the_shoulder_of_another() {
+    // The shoulder of the second comes to the origin, past its chord: that conic has to turn, and is followed from
+    // where the origin takes the place its shoulder had. The first ends at the origin and turns with it.
+    let mut s = empty();
+    let origin = s.origin();
+    let [start, apex] = [(29.0, 14.0), (59.0, -6.0)].map(|(x, y)| Vec2::new(x, y));
+    let [first, last] = [start, apex].map(|p| point(&mut s, p.x, p.y));
+    let shoulder = start * 0.5 + (apex - start * 0.5) * 0.66;
+    let shoulder = point(&mut s, shoulder.x, shoulder.y);
+    let at_the_origin = ConicEntity {
+        start: first,
+        end: origin,
+        apex: last,
+        shoulder,
+    };
+    let at_the_origin = entity(&mut s, EntityGeometry::Conic(at_the_origin));
+    let [start, end, apex] = [(10.0, 50.0), (-30.0, -20.0), (-0.6, 43.2)].map(|(x, y)| Vec2::new(x, y));
+    let turned = conic(&mut s, start, end, apex, 0.6);
+    let merged = SketchEdit::MergePoints {
+        keep: named(&s.point(origin).name),
+        remove: named(&s.point(points(&s, turned).shoulder).name),
+    };
+    let after = s.edit(&[merged]).expect("the conic turns").0;
+    // The shoulder of the one that turns is asked to be elsewhere, and gives way a little as well.
+    for (id, was, within) in [(at_the_origin, 0.66, 1e-6), (turned, 0.6, 1e-3)] {
+        let is = fullness(&after, id);
+        assert!((is - was).abs() < within, "{id:?} is {is} full, was {was}");
+    }
+}
+
 #[test]
 fn a_drag_of_the_shoulder_changes_the_fullness_alone() {
     let mut s = empty();
@@ -1085,6 +1209,42 @@ fn a_trim_leaves_the_conic_up_to_the_cut_and_lets_go_of_its_fullness() {
 }
 
 #[test]
+fn a_conic_that_runs_along_its_legs_is_cut_at_a_line_across_and_not_beside_its_ends() {
+    // Beside an end the conic stays within the resolution of its leg over many times that length.
+    for size in [0.1, 1.0, 30.0] {
+        for rho in [0.5, 0.9, 0.98, 0.999] {
+            let mut s = empty();
+            let (start, end) = (Vec2::new(964.4, -1092.6) * size, Vec2::new(-1200.0, 300.0) * size);
+            let id = conic(&mut s, start, end, Vec2::ZERO, rho);
+            let [below, above] = [-2000.0, 2000.0].map(|y| point(&mut s, -300.0 * size, y * size));
+            line(&mut s, below, above);
+            let s = solved(&s);
+            // Picked near the apex, right of the line, and near the end, left of it.
+            for (at, kept) in [(0.5, end), (0.9999, start)] {
+                let what = format!("{size}, {rho}, {at}");
+                let pick = curve_of(&s, id).eval(at);
+                let after = s
+                    .trim(&s.entity(id).name, pick)
+                    .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                let pieces: Vec<EntityId> = after
+                    .own_entities()
+                    .filter(|(_, e)| matches!(e.geometry, EntityGeometry::Conic(_)))
+                    .map(|(piece, _)| piece)
+                    .collect();
+                assert_eq!(pieces.len(), 1, "{what}");
+                let c = placed(&after, pieces[0]);
+                let [own, cut] = match kept == end {
+                    true => [c.end, c.start],
+                    false => [c.start, c.end],
+                };
+                assert!((own.xy() - kept).length() < 1e-6, "{what}: {c:?}");
+                assert!((cut.x + 300.0 * size).abs() < 1e-6, "{what}: {c:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn the_middle_of_a_conic_leaves_two_pieces_that_do_not_meet() {
     let mut s = empty();
     let id = slanted(&mut s, 0.5);
@@ -1459,6 +1619,23 @@ fn a_solved_conic_stays_as_it_is() {
     let twice = solved(&once);
     assert!(once.point(c.shoulder).position.dist(place) < LINEAR_RESOLUTION);
     assert_eq!(placed(&once, id), placed(&twice, id));
+}
+
+#[test]
+fn two_points_close_together_on_a_conic_are_met_as_closely_as_one() {
+    // Both ask for nearly the same fullness: what tells their equations apart is a thousandth of a millimetre.
+    let mut s = empty();
+    let [start, end, apex] = [(-30.0, 0.0), (30.0, 0.0), (-26.0, 38.0)].map(|(x, y)| Vec2::new(x, y));
+    let id = conic(&mut s, start, end, apex, 0.5);
+    let on = [(7.0, 9.0), (7.001, 8.9998)].map(|(x, y)| point(&mut s, x, y));
+    for p in on {
+        fix(&mut s, p);
+    }
+    let edits = on.map(|point| by_name(&s, Constraint::Geometric(G::PointOnCurve { point, curve: id })));
+    let after = s.edit(&edits).expect("a conic passes both").0;
+    let system = System::new(&after);
+    let residual = system.evaluate(&system.start()).0.max_abs();
+    assert!(residual < CONSTRAINT_TARGET, "off by {residual}");
 }
 
 #[test]

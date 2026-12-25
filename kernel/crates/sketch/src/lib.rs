@@ -106,6 +106,8 @@ mod tracking;
 mod wall;
 
 #[cfg(test)]
+mod random_conics_tests;
+#[cfg(test)]
 mod sequence_tests;
 
 #[cfg(test)]

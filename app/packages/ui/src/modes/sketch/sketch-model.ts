@@ -296,6 +296,27 @@ export function legPairs(geometry: ViewGeometry): readonly (readonly [NameId, Na
   return pairs;
 }
 
+/** Whether a geometry is a line that joins two points, in either direction. */
+export function isLineBetween(geometry: ViewGeometry, [a, b]: readonly [NameId, NameId]): boolean {
+  return (
+    geometry.type === 'line' &&
+    ((geometry.start === a && geometry.end === b) || (geometry.start === b && geometry.end === a))
+  );
+}
+
+/**
+ * The lines of a sketch that join a pair of {@link legPairs} of a curve: its legs, and lines the user drew there.
+ *
+ * # Cost
+ * O(entities · pairs).
+ */
+export function linesOnLegs(curve: ViewGeometry, sketch: Revived<SketchView>): readonly NameId[] {
+  const pairs = legPairs(curve);
+  return sketch.entities
+    .filter(({ geometry }) => pairs.some((pair) => isLineBetween(geometry, pair)))
+    .map(({ name }) => name);
+}
+
 /**
  * Whether a construction line joins a pair from {@link legPairs} in either direction. Checks one specified
  * curve or all curves in the sketch.
@@ -308,10 +329,7 @@ export function isLeg(entity: Revived<SketchEntityView>, source: Revived<SketchV
   if (!entity.construction || geometry.type !== 'line') {
     return false;
   }
-  const joins = (curve: ViewGeometry) =>
-    legPairs(curve).some(
-      ([a, b]) => (geometry.start === a && geometry.end === b) || (geometry.start === b && geometry.end === a),
-    );
+  const joins = (curve: ViewGeometry) => legPairs(curve).some((pair) => isLineBetween(geometry, pair));
   return 'entities' in source ? source.entities.some((curve) => joins(curve.geometry)) : joins(source);
 }
 

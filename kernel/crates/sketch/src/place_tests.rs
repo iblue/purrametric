@@ -12,7 +12,7 @@ use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
 use crate::derivation::{DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint, OffsetSides};
 use crate::edit::{FIRST_YIELDED, SketchEdit, SketchRef};
 use crate::entity::{EntityGeometry, FixedCurveEntity};
-use crate::id::SketchPointId;
+use crate::id::{EntityId, SketchPointId};
 use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec};
 use crate::place::{FacesLaidFlat, KeptTurns, PointPlace, SurfacePlace};
 use crate::shape::Shape;
@@ -484,6 +484,88 @@ fn a_conic_stays_as_full_where_its_ends_are_carried_apart() {
     }
     let same = sketch.laid_on(Frame::WORLD, Arc::new(Walls { first: 40.0 }));
     assert_eq!(same.content(), sketch.content(), "nothing moved");
+}
+
+/// The fullness of the conics that start at an image of a point, in the tests of their laying.
+const FROM_AN_IMAGE: f64 = 0.6;
+
+/// The conic from `start` to the point `end` by the point `apex` of `sketch`, [`FROM_AN_IMAGE`] full while `start` lies
+/// at `from`: the sketch with it, and its ID.
+fn conic_from(sketch: &Sketch, start: SketchRef, from: Vec2, [end, apex]: [SketchPointId; 2]) -> (Sketch, EntityId) {
+    let middle = (from + at(sketch, end)) * 0.5;
+    let by_name = |id: SketchPointId| SketchRef::Name(sketch.point(id).name.clone());
+    let shape = Shape::Conic {
+        start,
+        end: by_name(end),
+        apex: by_name(apex),
+        shoulder: (middle + (at(sketch, apex) - middle) * FROM_AN_IMAGE).with_z(0.0),
+    };
+    let drawn = SketchEdit::AddShape {
+        shape,
+        construction: false,
+    };
+    let (sketch, names) = sketch.edit(&[drawn]).expect("a conic");
+    let conic = sketch.entity_id(&names[0][0]).expect("the conic");
+    (sketch, conic)
+}
+
+#[test]
+fn a_conic_from_an_instance_of_a_pattern_stays_as_full_where_the_seed_is_carried() {
+    // The seed lies on the second wall, the ends of the conic that no pattern leads on the first one.
+    let walls = Walls { first: 40.0 };
+    let (sketch, points) = on(
+        Arc::new(Walls { first: 40.0 }),
+        &[Vec2::new(12.0, 4.0), Vec2::new(5.0, 15.0)],
+    );
+    let seed = Vec2::new(walls.joint() + 5.0, 3.0);
+    let mut edits = circle_edits(0, seed.x, seed.y, 1.0);
+    edits.push(SketchEdit::AddPattern {
+        seeds: vec![created(1, 0)],
+        layout: PatternSpec::Linear {
+            first: PatternDirection {
+                step: StepSpec::New(LinearStep {
+                    along: None,
+                    reverse: false,
+                    distance: DISTANCE,
+                }),
+                spacing: Spacing::Step,
+                count: 3,
+            },
+            second: None,
+        },
+        skipped: Vec::new(),
+    });
+    let (sketch, _) = sketch.edit(&edits).expect("solves");
+    // The centre of the first copy is the end of the step; that of the second one is an image.
+    let mut images = sketch.points().filter(|(_, p)| p.instance.is_some());
+    let (instance, _) = images.next().expect("the centre of the second copy");
+    let start = SketchRef::Name(sketch.point(instance).name.clone());
+    let (sketch, conic) = conic_from(&sketch, start, at(&sketch, instance), [points[0], points[1]]);
+    for first in [60.0, 25.0] {
+        let laid = sketch.laid_on(Frame::WORLD, Arc::new(Walls { first }));
+        let went = at(&laid, instance).x - at(&sketch, instance).x;
+        assert!((went - (first - 40.0) / 2.0).abs() < 1e-12, "{first}: with its seed");
+        let full = laid.fullness(conic).expect("a conic");
+        assert!((full - FROM_AN_IMAGE).abs() < 1e-12, "{first}: {full}");
+    }
+}
+
+#[test]
+fn a_conic_from_a_copy_on_another_turn_stays_as_full_where_the_mantle_becomes_wider() {
+    let mantle = Mantle::of(2.0);
+    let corners = [(1.0, 3.0), (6.0, 2.0), (7.0, 9.0)].map(|(x, y)| Vec2::new(x, y));
+    let (sketch, points) = on(mantle.clone(), &corners);
+    let start = SketchRef::OnTurn {
+        of: Box::new(SketchRef::Name(sketch.point(points[0]).name.clone())),
+        turn: 1,
+    };
+    let from = corners[0] + Vec2::new(mantle.width(), 0.0);
+    let (sketch, conic) = conic_from(&sketch, start, from, [points[1], points[2]]);
+    for radius in [3.0, 1.5] {
+        let laid = sketch.laid_on(Frame::WORLD, Mantle::of(radius));
+        let full = laid.fullness(conic).expect("a conic");
+        assert!((full - FROM_AN_IMAGE).abs() < 1e-12, "{radius}: {full}");
+    }
 }
 
 #[test]

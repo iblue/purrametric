@@ -9,7 +9,7 @@ import { CHAMFER_TOOL } from './chamfer-tool';
 import { type ConstraintKind, constraintOps } from './constraints';
 import { type Candidate, chooseCandidate, existingDimension, rangeOf, unitOf } from './dimensions';
 import { CONIC_TOOL } from './drawing-tools';
-import { BRIDGE_TOOL, EXTEND_TOOL, FILLET_TOOL, SPLIT_TOOL, TRIM_TOOL } from './editing-tools';
+import { BRIDGE_TOOL, EXTEND_TOOL, FILLET_TOOL, SELECT_TOOL, SPLIT_TOOL, TRIM_TOOL } from './editing-tools';
 import { constraintKindKey, sketchLabels } from './labels';
 import { isSource } from './picks';
 import { deletionOps } from './selection-ops';
@@ -213,6 +213,18 @@ describe('CONIC_TOOL', () => {
     }
   });
 
+  it('sets how full it is at none of its corners, but at any other point', () => {
+    const tool = instantiate(CONIC_TOOL);
+    const corners = [CONIC.start, CONIC.end, CONIC.apex];
+    const taken = () => [...corners, CONIC.shoulder].filter((name) => !tool.excluded(LOOKUP)(name, 0));
+    corners.forEach((name, i) => {
+      // An end may lie on any point still, and the apex.
+      expect(taken()).toEqual([...corners, CONIC.shoulder]);
+      tool.handle(click(snap(10 + i, i * i, onPoint(name))), TOOL_CONTEXT);
+    });
+    expect(taken()).toEqual([CONIC.shoulder]);
+  });
+
   it('drops its clicks on Escape and is left on the next', () => {
     const tool = instantiate(CONIC_TOOL);
     clicks.forEach((each) => tool.handle(click(each), TOOL_CONTEXT));
@@ -237,6 +249,33 @@ describe('a conic in the model of the sketch', () => {
     for (const point of entityPoints(geometry)) {
       expect(letsGoOf(new Set([point]), geometry)).toBe(false);
     }
+  });
+
+  it('keeps a dragged point of it off its other points and off its legs, on which it would be none', () => {
+    const legs = [CONIC.legA, CONIC.legB];
+    // The user may have drawn the leg as a line of the profile.
+    const solid = lookupSketch({
+      ...CONIC_SKETCH,
+      entities: CONIC_SKETCH.entities.map((each) =>
+        each.name === CONIC.legB ? { ...each, construction: false } : each,
+      ),
+    });
+    for (const lookup of [LOOKUP, solid]) {
+      for (const pressed of [CONIC.start, CONIC.end, CONIC.apex, CONIC.shoulder]) {
+        const tool = instantiate(SELECT_TOOL);
+        tool.handle(click(snap(0, 0), { kind: 'point', name: pressed, turn: 0 }), { ...TOOL_CONTEXT, lookup });
+        const excluded = tool.excluded(lookup);
+        expect([...legs, CONIC.conic, CONIC.apex].map((name) => excluded(name, 0))).toEqual([true, true, true, true]);
+        expect([excluded(LINE_1, 0), excluded(BESIDE.past, 0)]).toEqual([
+          pressed === CONIC.start,
+          pressed === CONIC.shoulder,
+        ]);
+      }
+    }
+    // A point of another curve comes to lie on them.
+    const tool = instantiate(SELECT_TOOL);
+    tool.handle(click(snap(0, 0), { kind: 'point', name: BESIDE.past, turn: 0 }), { ...TOOL_CONTEXT, lookup: LOOKUP });
+    expect(legs.map((name) => tool.excluded(LOOKUP)(name, 0))).toEqual([false, false]);
   });
 
   it('has a point in common with another curve only at an end of it, its shoulder is a place to split it at', () => {

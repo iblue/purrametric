@@ -867,7 +867,7 @@ fn check_end(
         })
     });
     let joints: Vec<SpanJoint> = rings.chain(corners_met).collect();
-    if let Some((i, j)) = first_meeting(&spans, &joints, &|_, _, _| true) {
+    if let Some((i, j)) = first_meeting(&spans, &joints, draft.normal, &|_, _, _| true) {
         return Err(SweepError::DraftCrosses(open[i], open[j]));
     }
     // The moved copies of the loops that stay open, each in the direction of travel of its loop.
