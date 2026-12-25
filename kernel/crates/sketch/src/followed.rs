@@ -602,6 +602,7 @@ fn beginnings(sketch: &Sketch, was: &Sketch, system: &System, sizes: &[(EntityId
 /// with a point that an entity whose points hold each other ([`holds_its_points`]) has got in the place of another one
 /// where the entity had that one. A point that several of them have got lies where the last of them had its own. An
 /// entity with a point that is new was cut back, as from a corner that is rounded: it lies as the part that is left.
+/// Not so if the new point is one of the model, which was taken in to be merged.
 ///
 /// # Cost
 /// O(points + entities).
@@ -620,7 +621,9 @@ fn as_it_lay(sketch: &Sketch, was: &Sketch, system: &System) -> Beginning {
         let now = entity.geometry.points();
         let points: Vec<(SketchPointId, SketchPointId)> =
             now.into_iter().zip(there.points()).filter(has_unknowns).collect();
-        if points.iter().any(|&(point, _)| was.try_point(point).is_none()) {
+        let is_made_for_it =
+            |&(point, _): &(SketchPointId, SketchPointId)| was.try_point(point).is_none() && !sketch.is_fixed(point);
+        if points.iter().any(is_made_for_it) {
             continue;
         }
         for (point, old) in points.iter().filter(|(point, old)| point != old) {

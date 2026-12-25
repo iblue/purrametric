@@ -5,11 +5,12 @@
 use std::sync::Arc;
 
 use pm_geometry::{Continuity, CubicEnds, Curve, CurveEval, Ellipse, Frame};
-use pm_naming::Name;
+use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos, sqrt};
 
 use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V, ValueRange};
+use crate::derivation::DerivationKind;
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{
     ConicEntity, ControlPointSplineEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity,
@@ -21,7 +22,8 @@ use crate::sketch::Sketch;
 use crate::solve::DragPull;
 use crate::system::System;
 use crate::test_support::{
-    arc, assert_rows_match_quotients, circle, constrain, empty, entity, fix, ground, line, named, point,
+    arc, assert_rows_match_quotients, circle, constrain, created, empty, entity, fix, ground, line, model, named,
+    point, projected,
 };
 
 /// The fullnesses the tests go through.
@@ -783,6 +785,42 @@ fn a_conic_keeps_its_fullness_where_its_end_becomes_the_shoulder_of_another() {
     for (id, was, within) in [(at_the_origin, 0.66, 1e-6), (turned, 0.6, 1e-3)] {
         let is = fullness(&after, id);
         assert!((is - was).abs() < within, "{id:?} is {is} full, was {was}");
+    }
+}
+
+#[test]
+fn a_conic_goes_along_with_its_shoulder_onto_a_vertex_of_the_model_taken_in_with_the_same_batch() {
+    // The vertex is new in the sketch, but no point of a piece the conic was cut to.
+    for vertex in [Vec3::new(40.0, -60.0, 0.0), Vec3::new(5.0, 90.0, 0.0)] {
+        let mut s = empty();
+        let [start, end, apex] = [(-30.0, 0.0), (30.0, 0.0), (0.0, 25.0)].map(|(x, y)| Vec2::new(x, y));
+        let id = conic(&mut s, start, end, apex, 0.6);
+        let was = placed(&s, id);
+        let take = SketchEdit::AddDerivation {
+            kind: DerivationKind::Convert,
+            sources: vec![Reference::restore(EntityKind::Edge, model(1))],
+            construction: false,
+            derived: projected(&[(1, vertex, vertex + Vec3::X)]),
+        };
+        let (taken, names) = s.edit(std::slice::from_ref(&take)).expect("the edge is taken in");
+        let at_vertex = taken
+            .points()
+            .find(|(_, p)| p.position.coincides(vertex, LINEAR_RESOLUTION));
+        let at_vertex = at_vertex.expect("the vertex is a point").1.name.clone();
+        let index = names[0]
+            .iter()
+            .position(|name| *name == at_vertex)
+            .expect("a point is created");
+        let merged = SketchEdit::MergePoints {
+            keep: created(0, index),
+            remove: named(&s.point(points(&s, id).shoulder).name),
+        };
+        let after = s.edit(&[take, merged]).expect("the conic goes there").0;
+        let is = placed(&after, id);
+        assert!(is.shoulder.coincides(vertex, LINEAR_RESOLUTION), "{is:?}");
+        assert!(is.is_on_the_side_of(&was), "{is:?}");
+        // The shoulder is asked to be elsewhere, and gives way a little as well.
+        assert!((fullness(&after, id) - 0.6).abs() < 1e-2, "{is:?}");
     }
 }
 
