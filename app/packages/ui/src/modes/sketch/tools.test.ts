@@ -1990,7 +1990,7 @@ describe('dragging onto a snap', () => {
   });
 
   it('excludes the curves the sketch holds the point on, which go with it', () => {
-    const points = TEST_SKETCH.points.map((at) => (at.name === 2 ? { ...at, heldOn: [4] } : at));
+    const points = TEST_SKETCH.points.map((p) => (p.name === 2 ? { ...p, heldOn: [4] } : p));
     const lookup = lookupSketch({ ...TEST_SKETCH, points });
     const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(2))], { ...context(), lookup });
     const excluded = instance.excluded(lookup);
