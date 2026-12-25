@@ -505,6 +505,20 @@ fn a_rename_reaches_the_sketches_of_every_state_which_go_on_sharing_them() {
 }
 
 #[test]
+fn a_rename_to_a_reserved_name_is_refused_and_leaves_the_part() {
+    let mut block = driven_block();
+    let refusal = block
+        .part
+        .set_variables(table(&[("mm", "20"), ("h", "5")]), &[("w".into(), "mm".into())])
+        .expect_err("a unit is no name");
+    assert_eq!(
+        refusal,
+        VariableRefusal::Table(vec![VariableError::Reserved { row: 0 }])
+    );
+    assert_eq!(dimension(&block.part, 0, &block.width), (20.0, Some("w".into())));
+}
+
+#[test]
 fn a_variable_in_use_is_not_deleted() {
     let mut block = driven_block();
     let refusal = block

@@ -292,9 +292,10 @@ impl Part {
                 "a rename names a variable of the table before ({old}) and one of the new table ({new})"
             );
         }
+        // A table that evaluates has no reserved name, which an expression could not be renamed to.
+        let values = table.evaluate().map_err(VariableRefusal::Table)?;
         let renamed: Vec<Option<Feature>> = self.features.iter().map(|f| f.renamed(&pairs)).collect();
         let current = |at: usize| renamed[at].as_ref().unwrap_or(&self.features[at]);
-        let values = table.evaluate().map_err(VariableRefusal::Table)?;
         for (row, variable) in self.variables.table.rows().iter().enumerate() {
             if values.get(&variable.name).is_some() {
                 continue;
