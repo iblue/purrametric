@@ -48,7 +48,7 @@ const BOX_FACES: [([usize; 4], [f64; 3]); 6] = [
 ];
 
 /// A box from `min` to `max` in `world`: 6 planar faces (in the order of [`BOX_FACES`]), 12 line edges, 8 vertices.
-fn cuboid(world: &mut World, n: u32, min: Vec3, max: Vec3) -> BodyId {
+pub(crate) fn cuboid(world: &mut World, n: u32, min: Vec3, max: Vec3) -> BodyId {
     let corner = |i: usize| {
         Vec3::new(
             if i & 1 == 0 { min.x } else { max.x },

@@ -125,21 +125,26 @@ pub(crate) fn self_contacts(body: BodyRef<'_>, asked: &BTreeSet<FaceId>) -> Vec<
 
 /// The boundary of a face with the boxes that say what of it can meet another face.
 ///
-/// Invariant: every list ascends by ID and holds each object once. Established by [`Boundary::of`].
+/// Invariant: every list ascends by ID and holds each object once; a tree holds the boxes of the list of its name in the
+/// order of that list. Established by [`Boundary::of`].
 struct Boundary<'w> {
     /// The box of the face, grown by the tolerance of its edges and the linear resolution.
     space: Box3,
-    /// Its edges with the boxes of their curves, grown by their tolerance and the linear resolution.
-    edges: Vec<(EdgeRef<'w>, Box3)>,
-    /// Its vertices with their boxes, grown alike.
-    vertices: Vec<(VertexRef<'w>, Box3)>,
+    /// Its edges.
+    edges: Vec<EdgeRef<'w>>,
+    /// The boxes of the curves of its edges, grown by their tolerance and the linear resolution.
+    edge_boxes: BoxTree,
+    /// Its vertices.
+    vertices: Vec<VertexRef<'w>>,
+    /// The boxes of its vertices, grown alike.
+    vertex_boxes: BoxTree,
 }
 
 impl<'w> Boundary<'w> {
     /// The boundary of `face`.
     ///
     /// # Cost
-    /// A box per edge, O(lanes · log lanes) for the order.
+    /// A box per edge, O(lanes · log lanes) for the order and the trees.
     fn of(face: FaceRef<'w>) -> Boundary<'w> {
         let mut edges: Vec<EdgeRef<'w>> = face.lanes().map(|l| l.edge()).collect();
         edges.sort_by_key(|e| e.id());
@@ -147,45 +152,61 @@ impl<'w> Boundary<'w> {
         let mut vertices: Vec<VertexRef<'w>> = edges.iter().flat_map(|e| e.vertices()).collect();
         vertices.sort_by_key(|v| v.id());
         vertices.dedup_by_key(|v| v.id());
-        let edges = edges
-            .into_iter()
-            .map(|e| {
-                let space = e.curve().bounding_box(e.t0(), e.t1());
-                (e, space.expanded(e.tolerance() + LINEAR_RESOLUTION))
-            })
-            .collect();
-        let vertices = vertices
-            .into_iter()
-            .map(|v| {
-                (
-                    v,
-                    Box3::new(v.point(), v.point()).expanded(v.tolerance() + LINEAR_RESOLUTION),
-                )
-            })
-            .collect();
+        let along = |e: &EdgeRef<'_>| {
+            let space = e.curve().bounding_box(e.t0(), e.t1());
+            space.expanded(e.tolerance() + LINEAR_RESOLUTION)
+        };
+        let around = |v: &VertexRef<'_>| Box3::new(v.point(), v.point()).expanded(v.tolerance() + LINEAR_RESOLUTION);
         Boundary {
             space: face
                 .space_box()
                 .expanded(face.largest_edge_tolerance() + LINEAR_RESOLUTION),
+            edge_boxes: BoxTree::new(edges.iter().map(along).collect()),
             edges,
+            vertex_boxes: BoxTree::new(vertices.iter().map(around).collect()),
             vertices,
         }
     }
 
+    /// The edges whose boxes meet `region`, each with its box, ascending by ID.
+    ///
+    /// # Cost
+    /// O(log edges + k log k) for the k edges found.
+    fn edges_in(&self, region: &Box3) -> impl Iterator<Item = (EdgeRef<'w>, &Box3)> {
+        let found = self.edge_boxes.query(region).into_iter();
+        found.map(|i| (self.edges[i], self.edge_boxes.bounds_of(i)))
+    }
+
+    /// The vertices whose boxes meet `region`, each with its box, ascending by ID.
+    ///
+    /// # Cost
+    /// O(log vertices + k log k) for the k vertices found.
+    fn vertices_in(&self, region: &Box3) -> impl Iterator<Item = (VertexRef<'w>, &Box3)> {
+        let found = self.vertex_boxes.query(region).into_iter();
+        found.map(|i| (self.vertices[i], self.vertex_boxes.bounds_of(i)))
+    }
+
     /// Whether the boundary has the edge `edge`.
     fn has_edge(&self, edge: EdgeId) -> bool {
-        self.edges.binary_search_by_key(&edge, |(e, _)| e.id()).is_ok()
+        self.edges.binary_search_by_key(&edge, |e| e.id()).is_ok()
     }
 
     /// Whether the boundary has the vertex `vertex`.
     fn has_vertex(&self, vertex: VertexId) -> bool {
-        self.vertices.binary_search_by_key(&vertex, |(v, _)| v.id()).is_ok()
+        self.vertices.binary_search_by_key(&vertex, |v| v.id()).is_ok()
     }
 
     /// Whether the two boundaries share a vertex or an edge.
+    ///
+    /// # Cost
+    /// O(k log n) for the k objects of the smaller boundary and the n of the larger.
     fn is_joined_to(&self, other: &Boundary<'_>) -> bool {
-        self.edges.iter().any(|(e, _)| other.has_edge(e.id()))
-            || self.vertices.iter().any(|(v, _)| other.has_vertex(v.id()))
+        let (few, many) = if self.edges.len() <= other.edges.len() {
+            (self, other)
+        } else {
+            (other, self)
+        };
+        few.edges.iter().any(|e| many.has_edge(e.id())) || few.vertices.iter().any(|v| many.has_vertex(v.id()))
     }
 }
 
@@ -194,7 +215,7 @@ impl<'w> Boundary<'w> {
 /// each lies on all of its faces.
 ///
 /// # Cost
-/// A box per face, edge and vertex, the tree over the boxes of the faces and [`EnclosedFace::is_apart_from`] per pair
+/// A box per face, edge and vertex, the trees over them and [`EnclosedFace::is_apart_from`] per pair
 /// of faces whose boxes meet, in parallel over the faces. A pair of a free-form face and an analytic one is asked at
 /// the free-form one, whose enclosure costs the most and is kept for all of its pairs. Then the pairs of the boundaries
 /// of the faces that are not apart, by their boxes.
@@ -246,8 +267,8 @@ fn questions(body: BodyRef<'_>, asked: &BTreeSet<FaceId>) -> Vec<Question> {
         .zip(&faces)
         .filter(|(_, face)| asked.contains(&face.id()))
     {
-        for (v, at) in &boundary.vertices {
-            for (e, _) in boundary.edges.iter().filter(|(_, along)| at.intersects(along)) {
+        for (i, v) in boundary.vertices.iter().enumerate() {
+            for (e, _) in boundary.edges_in(boundary.vertex_boxes.bounds_of(i)) {
                 if e.vertices().all(|end| end.id() != v.id()) {
                     questions.insert(Question::VertexOnEdge(v.id(), e.id()));
                 }
@@ -263,38 +284,35 @@ fn questions(body: BodyRef<'_>, asked: &BTreeSet<FaceId>) -> Vec<Question> {
         for (one, other) in [(i, k), (k, i)] {
             let (a, b) = (&boundaries[one], &boundaries[other]);
             let face = faces[other].id();
-            for (v, at) in &a.vertices {
-                if b.has_vertex(v.id()) || !at.intersects(&b.space) {
+            for (v, at) in a.vertices_in(&b.space) {
+                if b.has_vertex(v.id()) {
                     continue;
                 }
                 questions.insert(Question::VertexInFace(v.id(), face));
-                for (e, along) in &b.edges {
-                    if at.intersects(along) {
-                        questions.insert(Question::VertexOnEdge(v.id(), e.id()));
-                    }
+                for (e, _) in b.edges_in(at) {
+                    questions.insert(Question::VertexOnEdge(v.id(), e.id()));
                 }
-                for (w, there) in &b.vertices {
-                    if !a.has_vertex(w.id()) && at.intersects(there) {
+                for (w, _) in b.vertices_in(at) {
+                    if !a.has_vertex(w.id()) {
                         let (v, w) = if v.id() < w.id() { (v, w) } else { (w, v) };
                         questions.insert(Question::Vertices(v.id(), w.id()));
                     }
                 }
             }
-            for (e, along) in &a.edges {
-                if b.has_edge(e.id()) || !along.intersects(&b.space) {
+            for (e, along) in a.edges_in(&b.space) {
+                if b.has_edge(e.id()) {
                     continue;
                 }
-                let of = faces_of(*e);
+                let of = faces_of(e);
                 if may_meet(&of, &[face]) {
                     questions.insert(Question::EdgeInFace(face, e.id()));
                 }
-                for (g, there) in &b.edges {
-                    let beside = faces_of(*g);
-                    if e.id() < g.id()
-                        && along.intersects(there)
-                        && !of.iter().any(|f| beside.contains(f))
-                        && may_meet(&of, &beside)
-                    {
+                for (g, _) in b.edges_in(along) {
+                    if e.id() >= g.id() {
+                        continue;
+                    }
+                    let beside = faces_of(g);
+                    if !of.iter().any(|f| beside.contains(f)) && may_meet(&of, &beside) {
                         questions.insert(Question::Edges(e.id(), g.id()));
                     }
                 }
@@ -433,4 +451,57 @@ pub(crate) fn leaves_shared_vertex_along(edge: EdgeRef<'_>, other: EdgeRef<'_>, 
     };
     let tol = edge.tolerance() + other.tolerance();
     departs_from_shared_vertex(edge, (section.t0, section.t1), is_shared, sine_at, tol)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::cuboid;
+
+    #[test]
+    fn a_boundary_finds_its_edges_and_vertices_in_a_region_as_the_comparison_of_every_box_does() {
+        let mut world = World::new();
+        let body = cuboid(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 3.0, 2.0));
+        let boundaries: Vec<Boundary<'_>> = world.body(body).faces().map(Boundary::of).collect();
+        // The first corner, an edge along x, nothing beside the body, and all of it.
+        let regions = [
+            (Vec3::ZERO, Vec3::ZERO),
+            (Vec3::new(1.0, 3.0, 2.0), Vec3::new(2.0, 3.0, 2.0)),
+            (Vec3::new(5.0, 0.0, 0.0), Vec3::new(6.0, 3.0, 2.0)),
+            (Vec3::ZERO, Vec3::new(4.0, 3.0, 2.0)),
+        ];
+        let mut found = 0;
+        for (low, high) in regions {
+            let region = Box3::new(low, high);
+            for boundary in &boundaries {
+                let meets = |tree: &BoxTree, i: usize| tree.bounds_of(i).intersects(&region);
+                let edges: Vec<EdgeId> = boundary.edges_in(&region).map(|(e, _)| e.id()).collect();
+                let expected = (0..boundary.edges.len()).filter(|&i| meets(&boundary.edge_boxes, i));
+                assert_eq!(edges, expected.map(|i| boundary.edges[i].id()).collect::<Vec<_>>());
+                let vertices: Vec<VertexId> = boundary.vertices_in(&region).map(|(v, _)| v.id()).collect();
+                let expected = (0..boundary.vertices.len()).filter(|&i| meets(&boundary.vertex_boxes, i));
+                assert_eq!(
+                    vertices,
+                    expected.map(|i| boundary.vertices[i].id()).collect::<Vec<_>>()
+                );
+                found += edges.len() + vertices.len();
+            }
+        }
+        // At the corner 3 faces with 2 edges and 1 vertex each, along the edge 2 faces with that edge, in all of the
+        // body 6 faces with 4 edges and 4 vertices.
+        assert_eq!(found, 9 + 2 + 48);
+    }
+
+    #[test]
+    fn two_boundaries_are_joined_by_a_common_object_whichever_of_them_is_asked() {
+        let mut world = World::new();
+        let body = cuboid(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 3.0, 2.0));
+        let boundaries: Vec<Boundary<'_>> = world.body(body).faces().map(Boundary::of).collect();
+        // Every face of a box shares an edge with all the others but the one opposite.
+        for a in &boundaries {
+            let joined = boundaries.iter().filter(|b| a.is_joined_to(b)).count();
+            assert_eq!(joined, boundaries.len() - 1);
+            assert!(boundaries.iter().all(|b| a.is_joined_to(b) == b.is_joined_to(a)));
+        }
+    }
 }
