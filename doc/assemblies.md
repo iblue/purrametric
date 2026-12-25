@@ -232,7 +232,9 @@ The links live in the root assembly of the document, per definition: `InContextL
 | the object, the component or the assembly around it is gone; the component is suppressed; another part stands in its place, without the object | reported (`InContext.Lost`) with what holds the value and why, as long as it is so; the value stays. If it is there again, the next update takes it |
 | one of several objects of a derivation is gone | the whole derivation stays, as it follows one state of the part; the other derivations of the sketch follow |
 | the sketch has no solution with what it would take | reported for the sketch with the reason of the solver; the whole sketch stays |
-| a feature before the sketch is not computed (it failed, or the part is rolled back before it) | reported (`InContext.NotComputed`); the sketch stays | A definition used by several components shares the edit, as in the earlier application, where every instance with identical content took it.
+| a feature before the sketch is not computed (it failed, or the part is rolled back before it) | reported (`InContext.NotComputed`); the sketch stays |
+
+A definition used by several components shares the edit, as in the earlier application, where every instance with identical content took it.
 
 ### New component
 

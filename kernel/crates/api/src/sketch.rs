@@ -81,20 +81,20 @@ pub struct SketchScope<'a> {
 
 /// The edits of a batch of operations, with the names of the request resolved. A name of an object outside the sketch
 /// (a vertex or an edge of the input, an entity or a point of an earlier sketch, or in the context of an assembly an
-/// object of another component) stands for the reference geometry the
-/// sketch takes from it: the yielded object of an implicit derivation, `Convert` as construction geometry, which the
-/// sketch already has from an earlier batch or which is added once at the front of this one. The point where a curve
-/// outside pierces the plane is taken in the same way by an implicit `Intersection`.
+/// object of another component) stands for the reference geometry the sketch takes from it: the yielded object of an
+/// implicit derivation, `Convert` as construction geometry, which the sketch already has from an earlier batch or which
+/// is added once at the front of this one. The point where a curve outside pierces the plane is taken in the same way
+/// by an implicit `Intersection`.
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for a name the session did not give or of no object of the sketch or the input, a
 /// reference to an object of a later operation or of an operation that creates nothing, a reference to a second
 /// object of an operation that creates one, and a pierce of a curve of the sketch or near to no point of it;
-/// [`Refusal::Reference`] if an object outside the sketch cannot be referred
-/// to (it could not be found again) or a derivation does not take its kind; [`Refusal::Parameter`] if it cannot be
-/// projected, or gives no one place where it pierces the plane nearest to the point ([`ParameterError::NotPierced`],
-/// [`ParameterError::PierceTied`], [`ParameterError::PierceFailed`]). Whether a reference to a piece of a split or trim
-/// exists only the sketch knows; it requires it.
+/// [`Refusal::Reference`] if an object outside the sketch cannot be referred to (it could not be found again) or a
+/// derivation does not take its kind; [`Refusal::Parameter`] if it cannot be projected, or gives no one place where it
+/// pierces the plane nearest to the point ([`ParameterError::NotPierced`], [`ParameterError::PierceTied`],
+/// [`ParameterError::PierceFailed`]). Whether a reference to a piece of a split or trim exists only the sketch knows;
+/// it requires it.
 ///
 /// # Cost
 /// O(operations) lookups, and per object outside the sketch a reference, a resolution and a projection.
