@@ -142,10 +142,18 @@ impl Hand {
                 radius: self.random.between(2.0, 30.0),
             }),
             _ => {
-                let shape = Shape::ArcThrough {
-                    start: self.end(s, &mut edits, &mut drawn),
-                    end: self.end(s, &mut edits, &mut drawn),
-                    through: self.place(),
+                let start = self.end(s, &mut edits, &mut drawn);
+                let end = self.end(s, &mut edits, &mut drawn);
+                let shape = if self.space == SketchSpace::Planar && self.once_in(2) {
+                    Shape::Conic {
+                        start,
+                        end,
+                        apex: self.end(s, &mut edits, &mut drawn),
+                        shoulder: self.place(),
+                    }
+                } else {
+                    let through = self.place();
+                    Shape::ArcThrough { start, end, through }
                 };
                 edits.push(SketchEdit::AddShape {
                     shape,
