@@ -2711,7 +2711,7 @@ fn a_sketch_offers_its_drawn_curves_to_snap_to_in_another_plane() {
     let entry = state.sketches().next().expect("the sketch on Right");
     let right = entry.sketch.frame();
     let top = BasePlane::Top.frame(false);
-    let curves = state.snap_curves(&top, &[]);
+    let curves = state.snap_curves(&top, SketchSpace::Planar, &[]);
     let line = entry
         .sketch
         .entities()
@@ -2754,7 +2754,7 @@ fn a_circle_offers_its_centre_however_it_is_seen() {
         (BasePlane::Front.frame(false), true),
         (tilted, false),
     ] {
-        let curves = state.snap_curves(&frame, &[]);
+        let curves = state.snap_curves(&frame, SketchSpace::Planar, &[]);
         let points = pm_sketch::snap_points(&[], &curves, None, pm_geometric_algorithms::Turns::None, 0..=0);
         let points = points.expect("one projected circle");
         let offered: Vec<_> = points
@@ -2777,11 +2777,68 @@ fn a_circle_offers_its_centre_however_it_is_seen() {
 }
 
 #[test]
+fn a_3d_sketch_is_offered_the_curves_where_they_are_with_the_points_it_takes_of_them() {
+    use pm_sketch::{EllipseEntity, SnapKind};
+    let mut part = lines_on_right();
+    let mut round = circle(10.0, 20.0, 5.0);
+    let mut oval = ellipse(-40.0, 0.0, 8.0, 3.0);
+    // The points of the second batch come after the two edits of the first.
+    for edit in &mut oval {
+        if let SketchEdit::AddEntity {
+            geometry: EntityGeometry::Ellipse(EllipseEntity { center, major, minor }),
+            ..
+        } = edit
+        {
+            (*center, *major, *minor) = (created(2), created(3), created(4));
+        }
+    }
+    round.extend(oval);
+    sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &round);
+    let state = part.current();
+    // The frame of a 3D sketch is that of Top. The line on Right lies off it and is offered where it is.
+    let world = BasePlane::Top.frame(false);
+    let right = BasePlane::Right.frame(false);
+    let curves = state.snap_curves(&world, SketchSpace::Spatial, &[]);
+    let points: Vec<_> = curves.iter().flat_map(|c| &c.points).collect();
+    let [middle, of_circle, of_ellipse] = points[..] else {
+        panic!("the middle of the line and the centres of the circle and the ellipse: {points:?}")
+    };
+    let expected = [
+        (middle, world.local(right.global(Vec3::new(-55.0, 6.0, 0.0)))),
+        (of_circle, Vec3::new(10.0, 20.0, 0.0)),
+        (of_ellipse, Vec3::new(-40.0, 0.0, 0.0)),
+    ];
+    for (offered, at) in expected {
+        assert!(offered.position.dist(at) <= LINEAR_RESOLUTION, "{offered:?} at {at:?}");
+        assert_eq!(offered.seen, offered.position, "in space a point is where it is seen");
+    }
+    assert!(matches!(middle.kind, SnapKind::Midpoint { .. }));
+    for center in [of_circle, of_ellipse] {
+        let SnapKind::Center { curve } = &center.kind else {
+            panic!("a centre: {center:?}")
+        };
+        // It is the point `Convert` of the curve yields as its centre.
+        let object = state.locate(curve).expect("a curve of the sketch");
+        let derived = state
+            .derived(DerivationKind::Convert, &[object], &world, SketchSpace::Spatial, None)
+            .expect("taken as it is");
+        let taken = state
+            .point_in_role(object, Token::Center, None, &derived)
+            .expect("a centre");
+        assert_eq!(derived.points[taken].position, center.position);
+    }
+}
+
+#[test]
 fn a_hidden_sketch_offers_nothing_to_snap_to() {
     let mut part = lines_on_right();
     part.hide(0, true);
     let top = BasePlane::Top.frame(false);
-    assert!(part.current().snap_curves(&top, &part.hidden()).is_empty());
+    assert!(
+        part.current()
+            .snap_curves(&top, SketchSpace::Planar, &part.hidden())
+            .is_empty()
+    );
 }
 
 #[test]
@@ -2789,8 +2846,8 @@ fn a_sketch_beside_a_model_offers_its_curves_after_the_edges() {
     let block = block();
     let state = block.part.current();
     let front = BasePlane::Front.frame(false);
-    let curves = state.snap_curves(&front, &[]);
-    let edges = state.snap_curves(&front, &[block.part.features()[0].name()]);
+    let curves = state.snap_curves(&front, SketchSpace::Planar, &[]);
+    let edges = state.snap_curves(&front, SketchSpace::Planar, &[block.part.features()[0].name()]);
     assert!(!edges.is_empty(), "the edges of the block, seen from the front");
     assert_eq!(curves[..edges.len()], edges[..], "the edges come first");
     let lines: Vec<&Name> = curves[edges.len()..].iter().map(|c| &c.name).collect();

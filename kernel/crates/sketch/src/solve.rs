@@ -17,6 +17,7 @@
 //! of constraints. A solve with integrated lengths aims at [`SKETCH_METRIC_TARGET`], also within that resolution.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
 use pm_naming::Name;
@@ -30,6 +31,7 @@ use pm_trace::{Module, Span, Trace};
 use crate::analysis::{analyze, conflicts, worst};
 use crate::before::Before;
 use crate::constraint::{Constraint, ValueConstraint};
+use crate::curve::arc_normal;
 use crate::cut_corner::CutCorner;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
@@ -39,6 +41,7 @@ use crate::pattern::PatternLayout;
 use crate::quantity::turn_through;
 use crate::runs_on::{Among, Hinge, Turning};
 use crate::shoulder::Shoulders;
+use crate::sight::{Pointer, Sights};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::system::System;
 
@@ -74,7 +77,7 @@ pub(crate) enum Diagnosis {
     Worst,
 }
 
-/// What a drag pulls towards a target: a point to a position, or the radius of a circle to a length.
+/// What a drag pulls towards a target: a point to a position or to a line, or the radius of a circle to a length.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DragPull {
     /// A point to a position (in a planar sketch its z discarded).
@@ -83,6 +86,20 @@ pub enum DragPull {
         point: SketchPointId,
         /// Where it is pulled.
         target: Vec3,
+        /// The unit direction in which the user sees the target, in a sketch in space: where the constraints keep the
+        /// point off the target, it goes to the line through it along this direction ([`Pointer`]). None in a planar
+        /// sketch, and where the target alone is meant.
+        sight: Option<Vec3>,
+    },
+    /// A point of a sketch in space to a line: as near to it as the constraints let it, and along it as little as they
+    /// let it.
+    Line {
+        /// The point.
+        point: SketchPointId,
+        /// A place on the line.
+        through: Vec3,
+        /// The unit direction of the line.
+        along: Vec3,
     },
     /// The radius of a circle to a length.
     Radius {
@@ -343,21 +360,35 @@ fn solve_with_signs(
         let pulled: Vec<SketchPointId> = drag
             .iter()
             .filter_map(|pull| match pull {
-                DragPull::Point { point, .. } => Some(*point),
+                DragPull::Point { point, .. } | DragPull::Line { point, .. } => Some(*point),
                 DragPull::Radius { .. } => None,
             })
             .collect();
         let system = System::after(sketch, before, &pulled);
         let n = system.unknowns();
-        let start = system.start();
+        let mut sights = Sights::default();
+        for pull in drag {
+            if let DragPull::Line { point, along, .. } = *pull {
+                sights.add(system.point_column(point), along);
+            }
+        }
+        let start = sights.seen(&system.start());
         let mut anchor = start.clone();
         let mut weights = Vector::from_values(vec![1.0; n]);
         for pull in drag {
             match *pull {
-                DragPull::Point { point, target } => {
+                DragPull::Point { point, target, .. } => {
                     let c = system.point_column(point);
                     for k in 0..system.dimension() {
                         anchor[c + k] = target[k];
+                        weights[c + k] = DRAG_WEIGHT;
+                    }
+                }
+                DragPull::Line { point, through, .. } => {
+                    let c = system.point_column(point);
+                    let across = sights.across(c, through);
+                    for (k, place) in across.into_iter().enumerate() {
+                        anchor[c + k] = place;
                         weights[c + k] = DRAG_WEIGHT;
                     }
                 }
@@ -371,7 +402,10 @@ fn solve_with_signs(
             }
         }
         let shoulders = Shoulders::new(sketch, was, &system, &pulled);
+        // The unknowns of the system at those of the solve.
+        let in_system = |y: &Vector| shoulders.carried(&sights.placed(y));
         if system.rows() == 0 {
+            let anchor = in_system(&anchor);
             let (_, jacobian) = system.evaluate(&anchor);
             return Ok(Solved {
                 sketch: written(sketch, before, &system, &anchor),
@@ -390,9 +424,9 @@ fn solve_with_signs(
         // state at which a failure is diagnosed.
         let mut best: Option<(f64, Vector, Matrix)> = None;
         let mut evaluate = |y: &Vector| {
-            let (r, mut j) = match shoulders.is_empty() {
+            let (r, mut j) = match shoulders.is_empty() && sights.is_empty() {
                 true => system.evaluate(y),
-                false => system.evaluate(&shoulders.carried(y)),
+                false => system.evaluate(&in_system(y)),
             };
             let norm = r.max_abs();
             if best.as_ref().is_none_or(|(b, _, _)| {
@@ -407,6 +441,7 @@ fn solve_with_signs(
             }
             let rows = r.len();
             shoulders.by_own(&mut j, rows);
+            sights.by_seen(&mut j, rows);
             (r, j)
         };
         let mut closest = |start: Vector, anchor: &Vector, weights: &Vector| {
@@ -449,9 +484,9 @@ fn solve_with_signs(
                 return solved(sketch, before, system, there, &pulled);
             }
         }
-        if !shoulders.is_empty() {
+        if !(shoulders.is_empty() && sights.is_empty()) {
             result = result.map(|solution| {
-                let x = shoulders.carried(&solution.x);
+                let x = in_system(&solution.x);
                 let (_, jacobian) = system.evaluate(&x);
                 GaussNewtonResult {
                     x,
@@ -651,12 +686,18 @@ impl Sketch {
         run_back.next().map(|step| &self.entity(step).name)
     }
 
-    /// This sketch with what `drag` pulls at its target, and nothing else moved.
+    /// This sketch with what `drag` pulls at its target, and nothing else moved. A point that no solve moves stays
+    /// ([`Sketch::is_fixed`]): the system holds it where the sketch it starts from has it.
     fn pulled(&self, drag: &[DragPull]) -> Sketch {
         let mut pulled = self.clone();
         for pull in drag {
             match *pull {
-                DragPull::Point { point, target } => pulled.set_position(point, target),
+                DragPull::Point { point, .. } | DragPull::Line { point, .. } if self.is_fixed(point) => {}
+                DragPull::Point { point, target, .. } => pulled.set_position(point, target),
+                DragPull::Line { point, through, along } => {
+                    let there = self.point(point).position.nearest_on_line(through, along);
+                    pulled.set_position(point, there);
+                }
                 DragPull::Radius { circle, target } => pulled.set_radius(circle, target),
             }
         }
@@ -682,13 +723,17 @@ impl Sketch {
         solve(&laid_out, self.into(), &[], Diagnosis::Conflicts).map(|s| s.sketch)
     }
 
-    /// Pulls the point towards `target` (its z discarded) and solves, without analysis: the point is anchored at the
-    /// target with a high weight, the rest at where it is, and the solution is the one closest to these anchors; where
-    /// that loses something, e.g. turns a rounded corner over, the one of a pointer that went there slowly
+    /// Pulls the point towards the pointer `to` and solves, without analysis: the point is anchored where the pointer
+    /// is with a high weight, the rest at where it is, and the solution is the one closest to these anchors; where that
+    /// loses something, e.g. turns a rounded corner over, the one of a pointer that went there slowly, and where the
+    /// constraints keep the point off the place of a pointer in space, the one nearest to its line of sight
     /// ([`Sketch::dragged`]). The shoulder of a conic goes along the way from the middle of its chord to its apex
     /// ([`Sketch::shoulder_pull`]). For dragging with the mouse, called many times per second; the result is for
     /// display, and the end of a drag enters the history as one step (see [`Sketch::edit`] with no edits, which solves
     /// and analyses).
+    ///
+    /// # Parameters
+    /// - `to`: the pointer, or a place for one without a line of sight; in a planar sketch its z is discarded.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if `point` is no point of this sketch;
@@ -697,12 +742,14 @@ impl Sketch {
     ///
     /// # Cost
     /// As [`Sketch::solve`], without a decomposition for the analysis; where something is lost, a solve per part of the
-    /// way of the pointer more, 16 as a rule.
-    pub fn drag(&self, point: &Name, target: Vec3) -> Result<Sketch, SketchError> {
+    /// way of the pointer more, 16 as a rule; where the point goes to the line of sight, all of it once more.
+    pub fn drag(&self, point: &Name, to: impl Into<Pointer>) -> Result<Sketch, SketchError> {
         let p = self.point_id(point)?;
+        let to = to.into();
         self.drag_pulls(&[DragPull::Point {
             point: p,
-            target: self.shoulder_pull(p, target),
+            target: self.shoulder_pull(p, to.at()),
+            sight: self.sight_of(&to),
         }])
     }
 
@@ -710,7 +757,8 @@ impl Sketch {
     /// point. Fills a gap: an entity is dragged by pulling several unknowns (see [`Sketch::entity_pulls`]).
     ///
     /// # Preconditions
-    /// The points and circles of `pulls` exist in this sketch.
+    /// The points and circles of `pulls` exist in this sketch, none is pulled twice, and only in a sketch in space a
+    /// point is pulled to a line or has a line of sight.
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] with a circle or a conic that would be none there, [`SketchError::NotConverged`] if
@@ -722,24 +770,80 @@ impl Sketch {
         self.dragged(pulls)
     }
 
-    /// What dragging an entity of this sketch from `grab` to `target` pulls, taken on the sketch as it was before the
-    /// drag (this one), so that every step of the drag pulls from the same start: a line, an ellipse, an arc of one, a
-    /// conic and a spline move along with the pointer (all their points by `target` − `grab`); a circle keeps its
-    /// centre and takes the radius out to the pointer; an arc keeps its centre and puts its points on the radius out to
-    /// the pointer; a point entity follows the pointer.
+    /// The line of sight of a pointer in this sketch: none in a planar one, whose plane makes a place of the pointer.
+    fn sight_of(&self, pointer: &Pointer) -> Option<Vec3> {
+        match self.space() {
+            SketchSpace::Planar => None,
+            SketchSpace::Spatial => pointer.sight(),
+        }
+    }
+
+    /// What dragging an entity of this sketch from `grab` to the pointer `to` pulls, taken on the sketch as it was
+    /// before the drag (this one), so that every step of the drag pulls from the same start:
+    ///
+    /// | Entity | Pulls |
+    /// |---|---|
+    /// | point entity | its point to the pointer |
+    /// | circle whose radius can change | its centre stays, its radius goes out to the pointer |
+    /// | arc whose radius can change | its centre stays, its points go onto the radius out to the pointer in its plane ([`Pointer::on_plane`]) |
+    /// | circle or arc whose radius the constraints hold, an arc without a plane, any other entity | all its points move along with the pointer, by its way from `grab` |
+    ///
+    /// Whether the constraints hold a radius is what the last analysis says ([`SketchAnalysis::is_radius_held`]).
+    ///
+    /// [`SketchAnalysis::is_radius_held`]: crate::analysis::SketchAnalysis::is_radius_held
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if `entity` is no entity of this sketch.
     ///
     /// # Cost
-    /// O(1).
-    pub fn entity_pulls(&self, entity: &Name, grab: Vec3, target: Vec3) -> Result<Vec<DragPull>, SketchError> {
+    /// O(points of the entity + log n) for n radii that are held.
+    pub fn entity_pulls(
+        &self,
+        entity: &Name,
+        grab: Vec3,
+        to: impl Into<Pointer>,
+    ) -> Result<Vec<DragPull>, SketchError> {
         let e = self.entity_id(entity)?;
+        let to = to.into();
+        let sight = self.sight_of(&to);
         let at = |p: SketchPointId| self.point(p).position;
-        let pull = |point: SketchPointId, target: Vec3| DragPull::Point { point, target };
-        Ok(match &self.entity(e).geometry {
-            EntityGeometry::Point(p) => vec![pull(p.point, self.placed(target))],
-            EntityGeometry::Line(_)
+        let pull = |point: SketchPointId, target: Vec3, sight: Option<Vec3>| DragPull::Point { point, target, sight };
+        let geometry = &self.entity(e).geometry;
+        let can_grow = !self.analysis().is_radius_held(entity);
+        match geometry {
+            EntityGeometry::Point(p) => return Ok(vec![pull(p.point, self.placed(to.at()), sight)]),
+            EntityGeometry::Circle(c) if can_grow => {
+                let center = at(c.center);
+                let radius = DragPull::Radius {
+                    circle: e,
+                    target: self.placed(to.at()).dist(center),
+                };
+                return Ok(vec![pull(c.center, center, None), radius]);
+            }
+            EntityGeometry::Arc(a) if can_grow => {
+                if let Some(normal) = arc_normal(at(a.start), at(a.mid), at(a.end)) {
+                    let center = at(a.center);
+                    let radius = self.placed(to.on_plane(center, normal)).dist(center);
+                    // A point within the linear resolution of the centre has no direction to the radius: it stays.
+                    let onto = |p: SketchPointId| {
+                        let d = at(p) - center;
+                        let there = match at(p).coincides(center, LINEAR_RESOLUTION) {
+                            true => at(p),
+                            false => center + d * (radius / d.length()),
+                        };
+                        pull(p, there, None)
+                    };
+                    return Ok(vec![
+                        pull(a.center, center, None),
+                        onto(a.start),
+                        onto(a.mid),
+                        onto(a.end),
+                    ]);
+                }
+            }
+            EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Line(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::Conic(_)
@@ -747,36 +851,12 @@ impl Sketch {
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
-            | EntityGeometry::FixedPlane(_) => {
-                let shift = self.placed(target - grab);
-                let geometry = &self.entity(e).geometry;
-                geometry.points().into_iter().map(|p| pull(p, at(p) + shift)).collect()
-            }
-            EntityGeometry::Circle(c) => vec![
-                pull(c.center, at(c.center)),
-                DragPull::Radius {
-                    circle: e,
-                    target: self.placed(target).dist(at(c.center)),
-                },
-            ],
-            EntityGeometry::Arc(a) => {
-                let center = at(a.center);
-                let radius = self.placed(target).dist(center);
-                // A point within the linear resolution of the centre has no direction to the radius: it stays.
-                let onto = |p: SketchPointId| {
-                    let d = at(p) - center;
-                    pull(
-                        p,
-                        if at(p).coincides(center, LINEAR_RESOLUTION) {
-                            at(p)
-                        } else {
-                            center + d * (radius / d.length())
-                        },
-                    )
-                };
-                vec![pull(a.center, center), onto(a.start), onto(a.mid), onto(a.end)]
-            }
-        })
+            | EntityGeometry::FixedPlane(_) => {}
+        }
+        let shift = self.placed(to.at() - grab);
+        // A closed spline may name a point twice, which is pulled once.
+        let points: BTreeSet<SketchPointId> = geometry.points().into_iter().collect();
+        Ok(points.into_iter().map(|p| pull(p, at(p) + shift, sight)).collect())
     }
 }
 

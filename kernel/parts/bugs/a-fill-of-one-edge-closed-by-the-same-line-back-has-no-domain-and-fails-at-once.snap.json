@@ -260,7 +260,7 @@
         "CurveSurfaceIntersections": 2,
         "LeafCopies": 3,
         "MatrixRounds": 46,
-        "Projections": 80,
+        "Projections": 76,
         "SurfaceEvaluations": 18,
         "SurfaceIntersections": 1
       }
@@ -321,15 +321,15 @@
       "counters": {
         "CurveEvaluations": 8,
         "LeafCopies": 2,
-        "MatrixRounds": 2,
-        "Projections": 4
+        "MatrixRounds": 2
       }
     },
     {
       "feature": "SpatialSketch 2",
       "counters": {
-        "CurveEvaluations": 100,
+        "CurveEvaluations": 103,
         "LeafCopies": 3,
+        "MatrixRounds": 36,
         "NewtonSolves": 6,
         "NewtonSteps": 6,
         "Projections": 3,

@@ -245,12 +245,12 @@ export async function worldToPage(page: Page, point: WorldPoint): Promise<{ read
 
 /**
  * Opens the page and starts a new part with a block standing on Top, about the z axis (see `BLOCK`) or a round one (see
- * `ROUND_BLOCK`), and opens a sketch in the plane at the height `at`, parallel to Top.
+ * `ROUND_BLOCK`), and opens a sketch in the plane at the height `at`, parallel to Top, or a 3D sketch `in space`.
  */
 export async function openSketchOnBlock(
   page: Page,
   url: string,
-  at: number,
+  at: number | 'in space',
   shape: 'box' | 'round' = 'box',
 ): Promise<void> {
   await page.goto(url);
@@ -309,6 +309,10 @@ export async function openSketchOnBlock(
         secondDraft: null,
         direction: null,
       });
+      if (distance === 'in space') {
+        await actions.openSketch(await insert({ type: 'spatialSketch' }));
+        return;
+      }
       await insert({ type: 'plane', definition: { type: 'offset', base: top, distance, reverse: false }, flip: false });
       const reference = store.getState().views.Main.planes.at(-1)?.name;
       if (reference === undefined) {

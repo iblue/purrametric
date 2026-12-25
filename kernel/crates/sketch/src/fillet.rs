@@ -8,7 +8,7 @@ use pm_naming::Name;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_with_tolerance};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
-use crate::curve::beyond_resolution;
+use crate::curve::{arc_normal, beyond_resolution};
 use crate::entity::{ArcEntity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::SketchPointId;
@@ -27,7 +27,8 @@ impl Sketch {
     ///
     /// # Errors
     /// A nonpositive or nonfinite radius is out of range. Those of [`Sketch::corner_at`]. A radius below the linear
-    /// resolution is degenerate with the corner, a missing or inadmissible contact with its segment.
+    /// resolution, or an arc too flat to be one, is degenerate with the corner, a missing or inadmissible contact with
+    /// its segment.
     ///
     /// # Cost
     /// That of [`Sketch::corner_at`], and constant time to place the Arc.
@@ -62,6 +63,10 @@ impl Sketch {
             .normalized()
             .ok_or_else(invalid)?;
         let mid = center + bisector * radius;
+        // Between segments that go straight on but for a trace, the arc is as good as straight and gives no curve.
+        if arc_normal(touches[0], mid, touches[1]).is_none() {
+            return Err(invalid());
+        }
         let construction = corner.curves.iter().all(|&l| self.entity(l).construction);
         let (center_id, center_name) = self.insert_point(center);
         let (t1, t1_name) = self.insert_point(touches[0]);

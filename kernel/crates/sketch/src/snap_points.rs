@@ -29,11 +29,11 @@ use crate::error::SketchError;
 use crate::graph::intersections;
 use crate::sketch::{Sketch, SketchSpace};
 
-/// A curve to offer points of, placed in the plane of the sketch.
+/// A curve to offer points of, placed in the sketch.
 ///
-/// Invariant: the positions of `geometry` lie in the plane z = 0 of the sketch, and so do those of `points`. The sketch
-/// supplies its solved points directly; the image of an edge or of an entity of an earlier sketch is supplied by the
-/// state, as a derivation takes it.
+/// Invariant: the positions of `geometry` lie in the plane z = 0 of a planar sketch, and so do those of `points`. The
+/// sketch supplies its solved points directly; the image of an edge or of an entity of an earlier sketch is supplied by
+/// the state, as a derivation takes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SnapCurve {
     /// The entity of the sketch, or the object outside it.
@@ -150,9 +150,9 @@ pub enum SnapKind {
 
 /// A point to snap to.
 ///
-/// Invariant: `position` lies in the plane z = 0; `seen` is `position` but for the middle and the centre of a curve
-/// outside the plane, which a pointer finds where the curve is drawn: off the plane by the height of the curve above
-/// it.
+/// Invariant: in a planar sketch `position` lies in the plane z = 0; `seen` is `position` but for the middle and the
+/// centre of a curve outside that plane, which a pointer finds where the curve is drawn: off the plane by the height of
+/// the curve above it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SnapPoint {
     /// Where, in the coordinates of the sketch.

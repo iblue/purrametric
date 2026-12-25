@@ -11,7 +11,9 @@
 use pm_features::{FeaturesReference, Located, Need, ReferenceError, Resolution, State};
 use pm_geometry::Frame;
 use pm_naming::{Name, Reference, Relation, Token};
-use pm_sketch::{Derivation, DerivationId, DerivationKind, Derived, DerivedKey, Sketch, SnapCurve, SourceInUse};
+use pm_sketch::{
+    Derivation, DerivationId, DerivationKind, Derived, DerivedKey, Sketch, SketchSpace, SnapCurve, SourceInUse,
+};
 
 use crate::definition::DefinitionId;
 use crate::derive::First;
@@ -291,14 +293,15 @@ impl<'a> Neighbour<'a> {
         Ok(derived.with_sources_named(&|own| self.known(own)))
     }
 
-    /// The curves of this part a pointer in a planar sketch in `frame` of the edited part snaps to, as
-    /// [`State::snap_curves`] gives those of the edited part: its edges, as an assembly shows no sketches of its parts.
+    /// The curves of this part a pointer in a sketch of the edited part snaps to, a sketch in `frame` of that part and
+    /// of the kind `space`, as [`State::snap_curves`] gives those of the edited part: its edges, as an assembly shows
+    /// no sketches of its parts.
     ///
     /// # Cost
     /// That of [`State::snap_curves`] without sketches.
-    pub fn snap_curves(&self, frame: &Frame) -> Vec<SnapCurve> {
+    pub fn snap_curves(&self, frame: &Frame, space: SketchSpace) -> Vec<SnapCurve> {
         let hidden: Vec<&Name> = self.state.sketches().map(|entry| &entry.name).collect();
-        let curves = self.state.snap_curves(&self.frame(frame), &hidden);
+        let curves = self.state.snap_curves(&self.frame(frame), space, &hidden);
         let known = |curve: SnapCurve| {
             let name = self.known(&curve.name);
             curve.named(&name)

@@ -991,3 +991,41 @@ fn a_curve_that_does_not_run_on_over_its_start_is_no_closed_curve_of_a_yield() {
         }),
     );
 }
+
+#[test]
+fn a_point_on_a_closed_fixed_curve_stays_on_it_however_far_around_it_goes() {
+    // The point goes along with a line that a constraint turns by any angle about the axis of the circle, in the plane
+    // and in space: it is on the circle afterwards, also on the side opposite to where it was.
+    let circle = |center: Vec3, normal: Vec3| {
+        Curve::Circle(Circle::new(Frame::new(center, normal, Vec3::X).expect("a frame"), 3.0))
+    };
+    for (sketch, curve) in [
+        (empty(), circle(Vec3::ZERO, Vec3::Z)),
+        (
+            Sketch::new_spatial(sketch_name(), ground()),
+            circle(Vec3::ZERO, Vec3::new(0.3, -0.5, 1.0)),
+        ),
+    ] {
+        for step in 1..12 {
+            let mut s = sketch.clone();
+            // Not exactly opposite, where the way of the pointer leads through the centre and no side is nearer.
+            let turned = 0.1 + std::f64::consts::TAU * f64::from(step) / 12.0;
+            let (at, to) = (curve.eval(0.4), curve.eval(0.4 + turned));
+            let p = s.insert_point(at).0;
+            let c = closed(&mut s, curve.clone());
+            on(&mut s, p, c);
+            let name = s.point(p).name.clone();
+            // Beside the circle, so that the point has to find its place on it.
+            let dragged = s.drag(&name, to * 1.4).expect("solves");
+            let q = position(&dragged, &name);
+            assert!(
+                (q.length() - 3.0).abs() < SOLVED,
+                "step {step}: {q:?} lies off the circle"
+            );
+            assert!(
+                q.dist(to) < 1e-3,
+                "step {step}: {q:?} is not where it is pulled, {to:?}"
+            );
+        }
+    }
+}

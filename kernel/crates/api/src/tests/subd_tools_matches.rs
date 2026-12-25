@@ -127,6 +127,7 @@ fn a_cage_finished_with_a_match_follows_its_target_when_the_sketch_changes() {
             entity: line,
             grab: [35.0, 2.5, 0.0],
             target,
+            sight: None,
         }));
     }
     sketch(ui.send(RequestBody::EndDrag { ops: Vec::new() }));

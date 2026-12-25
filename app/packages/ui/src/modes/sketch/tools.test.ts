@@ -43,7 +43,10 @@ import {
   TEST_LOOKUP,
   TEST_SKETCH,
   TOOL_CONTEXT,
+  SPATIAL_SKETCH,
+  TEST_OUTSIDE,
 } from './sketch.fixture';
+import { type WorkPlane, workPlaneAt } from './space';
 import type { SketchHit, Snap, SnapTarget } from './snap';
 import {
   DEFAULT_BRIDGE_END,
@@ -500,7 +503,14 @@ describe('ELLIPSE_TOOL', () => {
 
 /** The operation of an arc on two new points 0 and 1. */
 function centerArc(fields: object) {
-  return shapeOn({ type: 'centerArc', center: created(0), start: created(1), end: null, ...fields });
+  return shapeOn({
+    type: 'centerArc',
+    center: created(0),
+    start: created(1),
+    end: null,
+    normal: [0, 0, 1],
+    ...fields,
+  });
 }
 
 describe('ARC_TOOL', () => {
@@ -1566,6 +1576,33 @@ describe('SELECT_TOOL', () => {
     ]);
   });
 
+  it('moves things from where it took hold of them, and after another work plane from where they are', () => {
+    const pressedPoint = run(SELECT_TOOL, [event('down', free(10, 0), { kind: 'point', name: 2, turn: 0 })]).instance;
+    expect(pressedPoint.held()).toEqual([10, 0, 0]);
+    pressedPoint.handle(event('move', free(20, 0)), context());
+    expect(pressedPoint.held()).toEqual([10, 0, 0]);
+    // The kernel has the point at (18, 1, 0) by then: the constraints keep it off the pointer.
+    const points = TEST_SKETCH.points.map((p) => (p.name === 2 ? { ...p, position: [18, 1, 0] as const } : p));
+    pressedPoint.takePlane(lookupSketch({ ...TEST_SKETCH, points }));
+    expect(pressedPoint.held()).toEqual([18, 1, 0]);
+
+    const pressedCurve = run(SELECT_TOOL, [
+      event('down', free(5, 0), { kind: 'curve', name: LINE_1, turn: 0, position: [5, 0, 0] }),
+    ]).instance;
+    pressedCurve.takePlane(TEST_LOOKUP);
+    expect(pressedCurve.held()).toEqual([5, 0, 0]);
+    pressedCurve.handle(event('move', free(7, 9)), context());
+    pressedCurve.takePlane(TEST_LOOKUP);
+    expect(pressedCurve.held()).toEqual([7, 9, 0]);
+    // The drag still counts from where the curve was grabbed.
+    expect(pressedCurve.handle(event('move', free(7, 12)), context())).toEqual([
+      { type: 'dragEntity', entity: LINE_1, grab: [5, 0, 0], target: [7, 12, 0] },
+    ]);
+    const nothing = instantiate(SELECT_TOOL);
+    nothing.takePlane(TEST_LOOKUP);
+    expect(nothing.held()).toBeNull();
+  });
+
   it('selects what the sketch took from the model and the origin, which cannot move, but drags neither', () => {
     const derived = { ...TEST_SKETCH.points[1], name: 2, position: [10, 0, 0], derivation: 90 } as const;
     const lookup = lookupSketch({
@@ -1908,7 +1945,7 @@ describe('dragging onto a snap', () => {
     expect(instantiate(SELECT_TOOL).excluded(TEST_LOOKUP)(2, 0)).toBe(false);
   });
 
-  it('marks the snap only while dragging a point', () => {
+  it('marks the snap only while dragging a point or a curve', () => {
     expect(instantiate(SELECT_TOOL).marksSnap()).toBe(false);
     const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(2))]);
     expect(instance.marksSnap()).toBe(false);
@@ -1918,7 +1955,10 @@ describe('dragging onto a snap', () => {
       event('down', free(5, 0), { kind: 'curve', name: LINE_1, turn: 0, position: [5, 0, 0] }),
       event('move', free(5, 40)),
     ]).instance;
-    expect(onCurve.marksSnap()).toBe(false);
+    expect(onCurve.marksSnap()).toBe(true);
+    // A curve goes with the pointer and takes nothing under it.
+    expect(onCurve.snapScope()).toEqual({ kind: 'nothing' });
+    expect(instance.snapScope()).toEqual({ kind: 'everything' });
     expect(instantiate(TRIM_TOOL).marksSnap()).toBe(false);
     expect(instantiate(DIMENSION_TOOL).marksSnap()).toBe(false);
     expect(instantiate(LINE_TOOL).marksSnap()).toBe(true);
@@ -1984,6 +2024,52 @@ const arcFrom = (start: Snap, end: Snap = free(20, 20)) => {
   return { shape: ops.find((op) => op.type === 'addShape'), constraints: constraintsOf(ops) };
 };
 
+/** The context in a 3D sketch on the work plane `plane`. */
+const inSpace = (plane: WorkPlane): ToolContext => ({
+  ...TOOL_CONTEXT,
+  plane: workPlaneAt(plane, [0, 0, 0]),
+  lookup: lookupSketch(SPATIAL_SKETCH, TEST_OUTSIDE),
+});
+
+/** A free position in space. */
+const freeInSpace = (position: SketchPosition): Snap => ({ ...free(0, 0), position });
+
+describe('the arcs of a 3D sketch', () => {
+  it('sweeps an arc on the work plane, and anew from its start on another one', () => {
+    const tool = instantiate(ARC_TOOL);
+    const [center, start] = [freeInSpace([5, 0, 0]), freeInSpace([5, 10, 0])];
+    tool.handle(event('down', center), inSpace('yz'));
+    expect(tool.held()).toEqual([5, 0, 0]);
+    tool.handle(event('down', start), inSpace('yz'));
+    // Beyond a half turn, from y through z.
+    for (const position of [
+      [5, 0, 10],
+      [5, -10, 1],
+    ] as const) {
+      tool.handle(event('move', freeInSpace(position)), inSpace('yz'));
+    }
+    const arc = tool.draft(freeInSpace([5, -1, -10]), inSpace('yz'))?.at(-1);
+    expect(arc).toMatchObject({ shape: { counterclockwise: true, normal: [1, 0, 0], towards: [5, -1, -10] } });
+    const other = tool.draft(freeInSpace([15, 0, 0]), inSpace('xy'))?.at(-1);
+    expect(other).toMatchObject({ shape: { counterclockwise: false, normal: [0, 0, 1] } });
+  });
+
+  it('goes on from the end of a line along it, and from no other place', () => {
+    const end = snapped(10, 0, { kind: 'point', point: 2, turn: 0 });
+    const { instance } = run(TANGENT_ARC_TOOL, []);
+    instance.handle(event('down', end), inSpace('zx'));
+    expect(instance.held()).toEqual(end.position);
+    const ops = instance.draft(freeInSpace([20, 3, 8]), inSpace('zx')) ?? [];
+    expect(ops.find((op) => op.type === 'addShape')).toMatchObject({
+      shape: { type: 'tangentArc', start: named(2), tangent: [1, 0, 0] },
+    });
+    expect(constraintsOf(ops).at(-1)).toMatchObject({ type: 'tangent', curveB: named(LINE_1) });
+    const middle = instantiate(TANGENT_ARC_TOOL);
+    middle.handle(event('down', snapped(5, 0, { kind: 'curve', curve: LINE_1, turn: 0 })), inSpace('zx'));
+    expect(middle.draft(freeInSpace([20, 3, 8]), inSpace('zx'))).toBeNull();
+  });
+});
+
 describe('TANGENT_ARC_TOOL', () => {
   it('starts nothing on a click in the open', () => {
     const { instance, effects } = run(TANGENT_ARC_TOOL, [event('down', free(5, 5)), event('down', free(9, 9))]);
@@ -2002,7 +2088,7 @@ describe('TANGENT_ARC_TOOL', () => {
   it('leaves the middle of a line either way, as the pointer chooses, staying on the line', () => {
     const middle = snapped(5, 0, { kind: 'curve', curve: LINE_1, turn: 0 });
     expect(arcFrom(middle).shape).toMatchObject({ shape: { tangent: [1, 0, 0] } });
-    expect(arcFrom(middle, free(-5, 5)).shape).toMatchObject({ shape: { tangent: [-1, -0, 0] } });
+    expect(arcFrom(middle, free(-5, 5)).shape).toMatchObject({ shape: { tangent: [-1, -0, -0] } });
     const { constraints } = arcFrom(middle);
     expect(constraints[0]).toMatchObject({ type: 'pointOnCurve', curve: named(LINE_1) });
     expect(constraints.at(-1)).toMatchObject({ type: 'tangent', curveB: named(LINE_1) });

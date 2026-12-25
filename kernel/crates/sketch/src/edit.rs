@@ -981,7 +981,6 @@ impl Sketch {
             }
             SketchEdit::AddShape { shape, construction } => {
                 let shape = shape.try_map(|r| point(self, r))?;
-                self.refuse_spatial(None)?;
                 self.insert_shape(&shape, *construction)
             }
             SketchEdit::AddConstraint { constraint } => {
@@ -1047,21 +1046,18 @@ impl Sketch {
             }
             SketchEdit::Split { entity: e, at } => {
                 let (e, at) = (entity(self, e)?, at.try_map(|p| point(self, p))?);
-                self.refuse_spatial(Some(e))?;
                 let e = self.own_entity(e)?;
                 self.refuse_derived(e)?;
                 self.split_entity(e, at)
             }
             SketchEdit::Trim { entity: e, pick } => {
                 let e = entity(self, e)?;
-                self.refuse_spatial(Some(e))?;
                 let e = self.own_entity(e)?;
                 self.refuse_derived(e)?;
                 self.trim_entity(e, *pick)
             }
             SketchEdit::Extend { entity: e, end, target } => {
                 let (e, end, target) = (entity(self, e)?, point(self, end)?, entity(self, target)?);
-                self.refuse_spatial(Some(e))?;
                 let own = self.own_entity(e)?;
                 // An entity of an instance that is its own target is that of the user in its place there as well.
                 let (e, target) = (own, if target == e { own } else { target });
@@ -1366,8 +1362,8 @@ impl Sketch {
         }
     }
 
-    /// Refuses an operation that exists only in the plane (a shape, split, trim, extend, a derivation other than
-    /// Convert, which projects into the plane) in a spatial sketch.
+    /// Refuses an operation that exists only in the plane (a mirror, a pattern, a derivation other than Convert, which
+    /// projects into the plane) in a spatial sketch.
     ///
     /// # Errors
     /// [`SketchError::PlanarOnly`] with the name of `entity`, if given, in a spatial sketch.

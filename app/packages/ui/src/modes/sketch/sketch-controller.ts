@@ -61,6 +61,7 @@ import {
 import {
   axisNear,
   axisVector,
+  FLAT,
   nextWorkPlane,
   inPlane,
   planeFrame,
@@ -149,6 +150,11 @@ type Arrival =
   | { readonly kind: 'key'; readonly type: 'escape' | 'enter'; readonly settings: UiState }
   | { readonly kind: 'tool'; readonly chosen: ToolInstance; readonly settings: UiState }
   | { readonly kind: 'act'; readonly act: () => void };
+
+/** What the axes a pointer in a 3D sketch follows pass through: the anchor of the tool, else where it took hold. */
+function followedFrom(tool: ToolInstance): SketchPosition | null {
+  return tool.anchor() ?? tool.held();
+}
 
 /**
  * The sketch controller. What the user does, with the pointer, the keys and the commands, is taken one after the other,
@@ -279,14 +285,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   /** The line of sight in the coordinates of the open sketch. */
   const viewOf = (open: Revived<SketchView>): SketchPosition => worldToSketchVector(open.frame, viewer.viewDirection());
 
+  /** The line of sight in the open sketch if that is a 3D sketch, none in a plane, where a pointer is a place. */
+  const sightIn = (open: Revived<SketchView>): SketchPosition | null =>
+    open.space === 'spatial' ? viewOf(open) : null;
+
   /** The work plane positions of a 3D sketch go on now (see `shownWorkPlane`). */
   const workPlaneOf = (open: Revived<SketchView>): WorkPlane => shownWorkPlane(ui.getState().workPlane, viewOf(open));
-
-  /**
-   * Where the work plane of a 3D sketch passes through: the anchor of the tool, else what it holds, else the origin.
-   */
-  const throughOf = (open: Revived<SketchView>, of: ToolInstance): SketchPosition =>
-    of.anchor() ?? of.held(lookupOf(open)) ?? [0, 0, 0];
 
   /** The direction towards the viewer in the coordinates of the open sketch: +z in a planar one, which faces it. */
   const facingOf = (open: Revived<SketchView>): SketchPosition =>
@@ -294,12 +298,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
 
   /**
    * The plane a free position of a 3D sketch goes on: that of the dimension whose label the tool places (see
-   * `dimensionPlane`), else the work plane through the anchor (see `throughOf`).
+   * `dimensionPlane`), else the work plane through what its axes pass through (see `followedFrom`), else the origin.
    */
   const planeOf = (open: Revived<SketchView>, of: ToolInstance): SketchPlane => {
     const placing = of.labelOf(lookupOf(open));
     return placing === null
-      ? workPlaneAt(workPlaneOf(open), throughOf(open, of))
+      ? workPlaneAt(workPlaneOf(open), followedFrom(of) ?? [0, 0, 0])
       : dimensionPlane(placing, facingOf(open));
   };
 
@@ -583,8 +587,9 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
 
   /**
    * How deep the view shows the curves a point the kernel offers lies on (see `SnapOptions.depthOf`): of the model each
-   * curve at the place whose image the point is, the centre of a circle wherever the circle is seen; the sketch draws
-   * its own curves in front of everything. None if a curve is not seen there, or is no longer in the sketch.
+   * curve at the place whose image the point is, in a 3D sketch at the point itself, the centre of a circle wherever
+   * the circle is seen; the sketch draws its own curves in front of everything. None if a curve is not seen there, or
+   * is no longer in the sketch.
    */
   const depthOf =
     (open: Revived<SketchView>): SnapOptions['depthOf'] =>
@@ -593,7 +598,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       const at: CurvePlace =
         offered.type === 'center'
           ? 'anywhere'
-          : { point: sketchToWorld(open.frame, position), direction: open.frame.z };
+          : { point: sketchToWorld(open.frame, position), direction: sightIn(open) ?? open.frame.z };
       const depths = offeredCurves(offered, turn).map(({ name }) =>
         known.entity(name) ? -Infinity : known.outside(name) ? viewer.curveDepth(name, at) : null,
       );
@@ -655,7 +660,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     return {
       snap:
         open.space === 'spatial'
-          ? snapInSpace(pointer.screen, index, toSketch, of.anchor(), model, options, spaceOptionsOf(open))
+          ? snapInSpace(pointer.screen, index, toSketch, followedFrom(of), model, options, spaceOptionsOf(open))
           : snap(pointer.screen, index, toSketch, of.anchor(), model, options),
       position: toSketch(pointer.screen),
       hit: hitTest(pointer.screen, index, toSketch, model, of.prefers(context(open, settings))),
@@ -679,6 +684,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     editedPattern: settings.editedPattern,
     pattern: ui.getState().sketchPattern,
     activeField: ui.getState().activeField,
+    plane: open.space === 'spatial' ? workPlaneAt(workPlaneOf(open), [0, 0, 0]) : FLAT,
     lookup: lookupOf(open),
     outside: outsideCurves(lookupOf(open), open),
     sameClick: (a, b) => {
@@ -688,6 +694,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     },
   });
 
+  /** The line of sight a drag in the open sketch goes along (see `sightIn`). */
+  const sightNow = (): SketchPosition | null => {
+    const open = sketch();
+    return open && sightIn(open);
+  };
+
   /** Carries out the effects of the tool `of`. */
   const apply = (effects: readonly ToolEffect[], of: ToolInstance) => {
     for (const effect of effects) {
@@ -696,10 +708,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           sendBatch(effect.ops, of);
           break;
         case 'drag':
-          void app.actions.dragPoint(effect.point, effect.target);
+          void app.actions.dragPoint(effect.point, effect.target, sightNow());
           break;
         case 'dragEntity':
-          void app.actions.dragEntity(effect.entity, effect.grab, effect.target);
+          void app.actions.dragEntity(effect.entity, effect.grab, effect.target, sightNow());
           break;
         case 'endDrag':
           void app.actions.endDrag(effect.ops);
@@ -1101,6 +1113,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           if (open) {
             // The plane after the one positions go on now, which may stand in for one seen edge-on.
             ui.setState({ workPlane: nextWorkPlane(workPlaneOf(open)) });
+            tool.takePlane(lookupOf(open));
             viewer.requestPaint();
           }
         });

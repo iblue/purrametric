@@ -44,7 +44,7 @@ use crate::interference::{body_interference_view, body_region_view};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
-    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, dimension_candidates, known, sketch_edits,
+    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, dimension_candidates, known, pointer, sketch_edits,
     sketch_view, snap_point_views, unwrap_stage_view,
 };
 use crate::translation::{TranslationReport, translated_part, translation_view};
@@ -184,14 +184,14 @@ struct OpenSketch {
     input: State,
     /// The Faces of a Surface Sketch laid flat on `input`; none for a sketch in a plane or in space.
     faces: Option<OpenFaces>,
-    /// The edges and the curves of the shown sketches of `input` in the plane of the sketch, which the pointer snaps
+    /// The edges and the curves of the shown sketches of `input` as the sketch takes them, which the pointer snaps
     /// to, once they were asked for, with the hidden features they leave out. Neither the input nor the frame changes
     /// while a sketch is open, and projecting every curve is the costly part of the question that is asked again at
     /// every click; hiding or showing a sketch meanwhile makes them anew.
     snap_curves: Option<(Vec<Name>, Arc<Vec<SnapCurve>>)>,
     /// The assembly around the part while it is edited in context, which does not change while a sketch is open.
     around: Option<Surroundings>,
-    /// The edges of the components around in the plane of the sketch, as `snap_curves`, of those asked for so far.
+    /// The edges of the components around as the sketch takes them, as `snap_curves`, of those asked for so far.
     snap_curves_around: BTreeMap<OccurrencePath, Arc<Vec<SnapCurve>>>,
     /// The turns of the flat of a Surface Sketch that the last view of the sketch showed, on which the points to snap to
     /// are offered, so that they lie on the turns the pointer sees; turn 0 alone for a sketch in a plane or in space.
@@ -233,7 +233,7 @@ impl OpenSketch {
         self.around.as_ref().ok_or(Refusal::WrongState("InContextOpen"))
     }
 
-    /// The curves outside the sketch that the pointer snaps to, in the plane of the sketch: those of the part, whose
+    /// The curves outside the sketch that the pointer snaps to, as the sketch takes them: those of the part, whose
     /// features `hidden` are hidden, and the edges of the components `around`.
     ///
     /// # Errors
@@ -248,12 +248,13 @@ impl OpenSketch {
         if self.faces.is_some() {
             return Ok(Vec::new());
         }
-        let frame = *self.history.current().frame();
+        let sketch = self.history.current();
+        let (frame, space) = (*sketch.frame(), sketch.space());
         let is_made = |made_with: &[Name]| made_with.iter().eq(hidden.iter().copied());
         let own = match &self.snap_curves {
             Some((made_with, curves)) if is_made(made_with) => curves.clone(),
             _ => {
-                let curves = Arc::new(self.input.snap_curves(&frame, hidden));
+                let curves = Arc::new(self.input.snap_curves(&frame, space, hidden));
                 self.snap_curves = Some((hidden.iter().copied().cloned().collect(), curves.clone()));
                 curves
             }
@@ -262,7 +263,7 @@ impl OpenSketch {
         for path in around {
             if !self.snap_curves_around.contains_key(path) {
                 let neighbour = self.surroundings()?.neighbour(path).map_err(Refusal::Assembly)?;
-                let edges = Arc::new(neighbour.snap_curves(&frame));
+                let edges = Arc::new(neighbour.snap_curves(&frame, space));
                 self.snap_curves_around.insert(path.clone(), edges);
             }
             curves.extend(self.snap_curves_around[path].iter().cloned());
@@ -648,26 +649,31 @@ impl SessionState {
                 self.open()?.previewed = None;
                 Ok(self.sketch_body(&[], true, false, Vec::new(), writer))
             }
-            RequestBody::DragSketch { point, target } => {
+            RequestBody::DragSketch { point, target, sight } => {
                 let point = known(*point, &self.names)?;
                 let open = self.open()?;
                 // A drag starts from the sketch as its history has it.
                 open.previewed = None;
-                let target = pm_numerics::Vec3::from(*target);
-                let dragged = open.shown().drag(&point, target).map_err(Refusal::Sketch)?;
+                let to = pointer(*target, *sight)?;
+                let dragged = open.shown().drag(&point, to).map_err(Refusal::Sketch)?;
                 open.dragged = Some(dragged);
                 Ok(self.sketch_body(&[], false, false, Vec::new(), writer))
             }
-            RequestBody::DragSketchEntity { entity, grab, target } => {
+            RequestBody::DragSketchEntity {
+                entity,
+                grab,
+                target,
+                sight,
+            } => {
                 let entity = known(*entity, &self.names)?;
                 let open = self.open()?;
                 open.previewed = None;
-                let point = |p: &[f64; 3]| pm_numerics::Vec3::from(*p);
+                let to = pointer(*target, *sight)?;
                 // The pulls start from the sketch before the drag, the solve from the sketch as dragged so far.
                 let pulls = open
                     .history
                     .current()
-                    .entity_pulls(&entity, point(grab), point(target))
+                    .entity_pulls(&entity, pm_numerics::Vec3::from(*grab), to)
                     .map_err(Refusal::Sketch)?;
                 let dragged = open.shown().drag_pulls(&pulls).map_err(Refusal::Sketch)?;
                 open.dragged = Some(dragged);

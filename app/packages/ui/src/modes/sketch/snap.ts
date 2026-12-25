@@ -44,7 +44,15 @@ import {
 import { offTurn } from './flat';
 import { gridStep, nearestOnGrid } from './grid';
 import { cross, dot, onPlane, type Planar, sub, unit, X_DIRECTION, Y_DIRECTION } from './planar';
-import { inBox, nearest, nearestCurve, type ScreenCurve, type ScreenIndex, type ScreenSnapPoint } from './screen-index';
+import {
+  EMPTY_INDEX,
+  inBox,
+  nearest,
+  nearestCurve,
+  type ScreenCurve,
+  type ScreenIndex,
+  type ScreenSnapPoint,
+} from './screen-index';
 import type { Seen, SketchLookup } from './sketch-model';
 import type { AxisIndex } from './space';
 
@@ -296,9 +304,13 @@ export type ModelPick = (at: ScreenPoint) => ModelTarget | null;
 /** A pick that finds nothing, where no model is shown. */
 export const NO_MODEL: ModelPick = () => null;
 
-/** What a position can snap to: everything, only existing points, or what lies on a circle. */
+/**
+ * What a position can snap to: everything, nothing (in a 3D sketch it still follows the axes), only existing points, or
+ * what lies on a circle (in a 3D sketch as for nothing: seldom does anything meet a circle in space).
+ */
 export type SnapScope =
   | { readonly kind: 'everything' }
+  | { readonly kind: 'nothing' }
   | { readonly kind: 'points' }
   | { readonly kind: 'circle'; readonly center: SketchPosition; readonly radius: number };
 
@@ -878,12 +890,12 @@ export function snap(
   model: ModelPick = NO_MODEL,
   options: SnapOptions = NO_OPTIONS,
 ): Snap | null {
-  if (options.suppressed) {
+  const { scope } = options;
+  if (options.suppressed || scope.kind === 'nothing') {
     const position = toSketch(at);
     return position && plain(position, { kind: 'free' });
   }
   const index = targetsOf(drawn, options.excluded);
-  const { scope } = options;
   if (scope.kind === 'circle') {
     return snapOnCircle(at, index, toSketch, model, options, scope);
   }
@@ -936,6 +948,9 @@ export interface SpaceOptions {
  * the axis alone. Guides of the plane (alignments, directions, paths, the angle raster, the grid) and the points the
  * kernel offers in a plane have no place here.
  *
+ * # Parameters
+ * - `anchor`: where the axes pass through: what the tool draws from, or where it took hold of what it moves.
+ *
  * # Preconditions
  * As for `snap`; `toSketch` puts a position on the work plane, the curves of `drawn` have their positions.
  *
@@ -955,8 +970,9 @@ export function snapInSpace(
     const position = toSketch(at);
     return position && plain(position, { kind: 'free' });
   }
-  const index = targetsOf(drawn, options.excluded);
-  const picked = model(at);
+  const takesObjects = options.scope.kind === 'everything' || options.scope.kind === 'points';
+  const index = takesObjects ? targetsOf(drawn, options.excluded) : EMPTY_INDEX;
+  const picked = takesObjects ? model(at) : null;
   if (options.scope.kind === 'points') {
     return onExistingPoint(at, index, picked, toSketch);
   }

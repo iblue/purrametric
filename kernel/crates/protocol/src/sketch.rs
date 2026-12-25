@@ -694,8 +694,11 @@ pub enum ShapeSpec<R> {
         towards: [f64; 3],
         /// The end point, if the arc ends on one; else a new point on the circle.
         end: Option<R>,
-        /// Whether the arc runs counterclockwise from `start`, else clockwise.
+        /// Whether the arc runs counterclockwise from `start`, else clockwise, seen from where `normal` points to.
         counterclockwise: bool,
+        /// The direction across the plane the arc is drawn in, in a 3D sketch the work plane; a planar sketch has its
+        /// own plane and does not ask.
+        normal: [f64; 3],
     },
     /// The circular arc from `start` to `end` that leaves `start` in a direction, with a new centre and a new point in
     /// its middle.

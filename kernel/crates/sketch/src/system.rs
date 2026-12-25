@@ -56,7 +56,7 @@ use pm_geometry::{Curve, CurveEval, PlaneMetric, unroll};
 
 use crate::before::Before;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::entity::{EntityGeometry, FixedCurveEntity, RoundEntity};
+use crate::entity::{Entity, EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::lengths::Lengths;
 use crate::pattern::InstanceMotion;
@@ -1294,8 +1294,13 @@ impl System {
             curves: Vec::new(),
             jets: Vec::new(),
         };
-        // A rigid motion keeps an arc an arc: an entity of an instance needs no equation of its own.
-        for (id, e) in sketch.own_entities().filter(|(_, e)| e.instance.is_none()) {
+        // A rigid motion keeps an arc an arc: an entity of an instance needs no equation of its own. Nor does an edge
+        // of the model that is held point by point; on a way that takes the model back it would contradict its points,
+        // which go straight where the arc turns. One that was cut back has an end of the sketch, which its equation
+        // keeps on it.
+        let is_held = |e: &Entity| e.is_taken() && e.geometry.points().into_iter().all(|p| sketch.is_fixed(p));
+        let has_equations = |e: &Entity| e.instance.is_none() && !is_held(e);
+        for (id, e) in sketch.own_entities().filter(|(_, e)| has_equations(e)) {
             match &e.geometry {
                 EntityGeometry::Arc(a) => {
                     builder.push(

@@ -647,25 +647,29 @@ fn a_conic_whose_corners_are_fixed_comes_to_a_point_by_its_fullness() {
 }
 
 #[test]
-fn a_solve_that_would_leave_a_conic_without_a_curve_is_refused() {
+fn a_drag_that_would_leave_a_conic_without_a_curve_stops_before_that() {
     // Its apex is pulled down just before the start, where the conic turns back from its leg at once: a shoulder
-    // between the chord and the apex is not enough for a curve.
-    let refused = [3.0, 1.0, 0.1, 0.01, 1e-3].map(|height| {
+    // between the chord and the apex is not enough for a curve. The apex goes on as far as there is one.
+    for height in [3.0, 1.0, 0.1, 0.01, 1e-3] {
         let (s, id) = between_fixed_ends(Vec2::new(15.0, 30.0), 0.02);
         let s = solved(&s);
         let apex = s.point(points(&s, id).apex).name.clone();
-        match s.drag(&apex, Vec3::new(-0.5, height, 0.0)) {
-            Ok(after) => {
-                assert!(after.entity_curve(id).is_ok(), "{height}: {:?}", placed(&after, id));
-                false
-            }
-            Err(refusal) => {
-                assert_eq!(refusal, SketchError::Degenerate(s.entity(id).name.clone()), "{height}");
-                true
-            }
+        let to = Vec3::new(-0.5, height, 0.0);
+        let after = s.drag(&apex, to).expect("a part of the way has a solution");
+        assert!(after.entity_curve(id).is_ok(), "{height}: {:?}", placed(&after, id));
+        let place = |s: &Sketch| s.point(points(s, id).apex).position;
+        let (was, is) = (place(&s).dist(to), place(&after).dist(to));
+        assert!(
+            is < 0.5 * was,
+            "{height}: the apex stays {is} from the pointer, {was} before"
+        );
+        if height > 2.0 {
+            assert!(
+                is < 0.01,
+                "{height}: there is a curve where the pointer is, not {is} from it"
+            );
         }
-    });
-    assert_eq!((refused[0], refused[4]), (false, true));
+    }
 }
 
 #[test]
