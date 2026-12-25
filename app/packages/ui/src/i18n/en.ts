@@ -2498,7 +2498,8 @@ export const en = {
   'error.Sketch.NotAChain': '{objects} do not form one chain. Choose lines and arcs that follow each other.',
   'error.Sketch.NotOnEntity': '{o0} does not lie on {o1}.',
   'error.Sketch.NoIntersection': '{o0} meets nothing there to be trimmed at or extended to.',
-  'error.Sketch.IntersectionFailed': 'The intersection of {o0} and {o1} failed.',
+  'error.Sketch.IntersectionFailed':
+    'The intersection of {o0} and {o1} failed. Where they run closely along each other, put one onto the other or move them apart.',
   'error.Sketch.Crowded': 'End and intersection points of {objects} lie too close together.',
   'error.Sketch.BelowMinimumSize': 'A piece of the boundary of {objects} is shorter than the minimum size.',
   'error.Sketch.PlanarOnly': 'This exists only in a planar sketch, not in a 3D sketch or a Surface Sketch.',

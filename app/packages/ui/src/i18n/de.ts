@@ -2626,7 +2626,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
   'error.Sketch.NoIntersection': '{o0} trifft dort auf nichts, woran getrimmt oder bis wohin verlängert werden könnte.',
-  'error.Sketch.IntersectionFailed': 'Der Schnitt von {o0} und {o1} ist gescheitert.',
+  'error.Sketch.IntersectionFailed':
+    'Der Schnitt von {o0} und {o1} ist gescheitert. Wo sie dicht nebeneinander her laufen, eines auf das andere legen oder sie auseinanderschieben.',
   'error.Sketch.Crowded': 'End- und Schnittpunkte von {objects} liegen zu dicht beieinander.',
   'error.Sketch.BelowMinimumSize': 'Ein Stück des Rands von {objects} ist kürzer als die Mindestgröße.',
   'error.Sketch.PlanarOnly':

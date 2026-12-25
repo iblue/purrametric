@@ -8,14 +8,19 @@
 //! Then:
 //!
 //! 6. **Order at the nodes:** counterclockwise by the tangent leaving the node; those that leave in the same
-//!    direction by signed curvature; curves equal in both touch to second order: `IntersectionFailed`.
+//!    direction, as where two curves touch or cross at a flat angle, by the side of each other they run on beyond the
+//!    node; curves that lie on each other as far as the shorter one goes: `IntersectionFailed`.
 //! 7. **Cycles:** every edge has two sides. From every side not yet visited, in the order of the edges, a cycle is
 //!    traced: at the end node it goes on with the edge that follows the reverse of the arriving one clockwise, the
 //!    one that turns most to the left. An edge without nodes is a cycle of its own with each side.
-//! 8. **Orientation:** the signed area of every cycle, in closed form but for curves with weights. Positive: the outer contour of a bounded area.
-//!    Negative: the outer boundary of a connected component of the graph, seen from outside. Within the sketch
-//!    resolution times the diagonal of its box (`area_sense`), the cycle bounds no area: two of its curves lie
-//!    on each other unrecognised, `IntersectionFailed`.
+//! 8. **Orientation:** the signed area of every cycle, in closed form but for curves with weights. Positive: the
+//!    outer contour of a bounded area. Negative: the outer boundary of a connected component of the graph, seen from
+//!    outside. Within the sketch resolution times the diagonal of its box (`area_sense`), the cycle bounds no area: two
+//!    of its curves lie on each other unrecognised, `IntersectionFailed`. So it is where the graph of a component is not
+//!    traced as one drawn in the plane, for which its nodes less its edges plus its cycles are 2 (Euler) and one cycle
+//!    alone is negative: then two of its curves lie on other sides of each other than their crossings tell, as where
+//!    they come within the linear resolution of each other over a long way, and the areas beside them would be lost or
+//!    joined.
 //! 9. **Nesting:** every negative cycle is a hole of the smallest positive cycle of another component that contains
 //!    it; in none, it bounds the unbounded area and goes. Containment is tested at the middle of an edge of the
 //!    negative cycle by a ray towards +x that counts the crossings of the candidate with sign (upwards +1, downwards
@@ -50,7 +55,7 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    CONTAINMENT_PROBE_DEPTH, DistanceCheck, PlanarLoop, PlanarPiece, Polygon, RAY_OVERSHOOT_FACTOR, Triangulation,
+    CONTAINMENT_PROBE_DEPTH, DistanceCheck, PlanarLoop, Polygon, RAY_OVERSHOOT_FACTOR, Triangulation,
 };
 use pm_geometry::CurveEval;
 use pm_naming::{Bound, Evidence, Link, LinkKind, Name, RegionSide, SplitGroup, Token};
@@ -63,13 +68,17 @@ use crate::curve::EntityCurve;
 use crate::error::SketchError;
 use crate::graph::Arrangement;
 use crate::loops::{EntityPiece, SketchLoop, SketchSegment};
-use crate::order::{counterclockwise, departure};
+use crate::order::{Departure, closest, counterclockwise, departure};
 use crate::sketch::{Sketch, SketchSpace};
 
 /// The number of steps by which [`Region::interior_points`] shrinks its move into the region, each by a factor of 4:
 /// from a quarter of the diagonal of the box of the region down to 4⁻¹² ≈ 6·10⁻⁸ of it, which reaches into a region of
 /// a metre that is 6·10⁻⁵ mm wide, below the minimum size of a feature at the linear resolution.
 const INTERIOR_OFFSET_STEPS: u32 = 12;
+
+/// The nodes less the edges plus the areas, the unbounded one with them, of every connected graph drawn in a plane
+/// (Euler): what tells whether a graph was traced as one (step 8 of the module).
+const EULER_CHARACTERISTIC: i64 = 2;
 
 /// An area of an arrangement of named curves (steps 6 to 11 of the module): a connected area bounded by the curves,
 /// with its loops, the curves bounding it and the number of components around it. The regions are the areas of the
@@ -232,7 +241,7 @@ impl Region {
         if self.loops[0].segments.iter().any(shared) {
             return false;
         }
-        let own = pieces(&self.loops[0]);
+        let own = self.loops[0].pieces();
         let ring = PlanarLoop {
             pieces: &own,
             corners: &self.loops[0].corners,
@@ -549,21 +558,10 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
     }
     let mut position = vec![0; darts];
     for list in &mut leaving {
-        let departures: Vec<_> = list
-            .iter()
-            .map(|&d| {
-                let e = &edges[d / 2];
-                let curve = &curves[e.curve].curve.curve;
-                if d.is_multiple_of(2) {
-                    departure(curve, e.t0, true)
-                } else {
-                    departure(curve, e.t1, false)
-                }
-            })
-            .collect();
-        let order = counterclockwise(&departures).map_err(|(i, j)| SketchError::IntersectionFailed {
-            a: curves[edges[list[i] / 2].curve].name.clone(),
-            b: curves[edges[list[j] / 2].curve].name.clone(),
+        let departures = departures(arrangement, list);
+        let order = counterclockwise(&departures).map_err(|(i, j)| {
+            let [a, b] = [i, j].map(|k| curves[edges[list[k] / 2].curve].name.clone());
+            lying_on_each_other(a, b)
         })?;
         *list = order.iter().map(|&k| list[k]).collect();
         for (k, &d) in list.iter().enumerate() {
@@ -640,15 +638,8 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
             Comparison::Greater => true,
             Comparison::Less => false,
             Comparison::Within => {
-                let segment = |s: Option<&SketchSegment>| {
-                    s.expect("a cycle has a segment per dart, and at least one dart")
-                        .entity
-                        .clone()
-                };
-                return Err(SketchError::IntersectionFailed {
-                    a: segment(lane.segments.first()),
-                    b: segment(lane.segments.last()),
-                });
+                let (a, b) = next_to_each_other(&lane);
+                return Err(lying_on_each_other(a, b));
             }
         };
         cycles.push(Cycle {
@@ -660,7 +651,137 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
             bounding_box,
         });
     }
+    check_plane(arrangement, &leaving, &mut sets, &cycles)?;
     Ok(cycles)
+}
+
+/// Step 8, the check of the graph: whether it was traced as one drawn in the plane, component by component. `sets` are
+/// the components, `leaving` the darts that leave every node.
+///
+/// # Errors
+/// [`lying_on_each_other`] for the first component that is not. The graph tells only that two of its curves lie on
+/// other sides of each other than their crossings say, not which: named are the two that run most closely along each
+/// other from a node of the component ([`closest`]), the ones most likely to; where no two leave a node in the same
+/// direction, the two next to each other along its smallest cycle ([`next_to_each_other`]).
+///
+/// # Cost
+/// O(nodes + edges + cycles); the search for the names only where the check fails.
+fn check_plane(
+    arrangement: &Arrangement,
+    leaving: &[Vec<usize>],
+    sets: &mut DisjointSets,
+    cycles: &[Cycle],
+) -> Result<(), SketchError> {
+    let nodes = arrangement.nodes.len();
+    // Per component its nodes and cycles less its edges, and its negative cycles.
+    let mut count = vec![0_i64; nodes + arrangement.edges.len()];
+    let mut negative: Vec<Vec<usize>> = vec![Vec::new(); count.len()];
+    for n in 0..nodes {
+        count[sets.find(n)] += 1;
+    }
+    for n in arrangement.edges.iter().filter_map(|edge| edge.from) {
+        count[sets.find(n)] -= 1;
+    }
+    for (c, cycle) in cycles.iter().enumerate() {
+        count[cycle.component] += 1;
+        if !cycle.positive {
+            negative[cycle.component].push(c);
+        }
+    }
+    let of_plane = |c: &Cycle| count[c.component] == EULER_CHARACTERISTIC && negative[c.component].len() == 1;
+    let Some(wrong) = cycles.iter().find(|cycle| !of_plane(cycle)) else {
+        return Ok(());
+    };
+    let of_component = (0..nodes).filter(|&n| sets.find(n) == wrong.component);
+    let closest = of_component
+        .filter_map(|n| {
+            let (apart, (i, j)) = closest(&departures(arrangement, &leaving[n]))?;
+            Some((apart, [leaving[n][i], leaving[n][j]]))
+        })
+        .min_by(|x, y| compare_exact(x.0, y.0, "the closest of a few pairs: of equal ones either would do"));
+    let (a, b) = match closest {
+        Some((_, darts)) => darts
+            .map(|d| arrangement.curves[arrangement.edges[d / 2].curve].name.clone())
+            .into(),
+        None => {
+            let size = |cycle: &Cycle| cycle.area.abs();
+            let smallest = cycles
+                .iter()
+                .filter(|cycle| cycle.component == wrong.component)
+                .min_by(|x, y| {
+                    compare_exact(
+                        size(x),
+                        size(y),
+                        "the smallest of a few cycles: of equal ones either would do",
+                    )
+                })
+                .expect("the component has the cycle that showed it");
+            next_to_each_other(&smallest.lane)
+        }
+    };
+    Err(lying_on_each_other(a, b))
+}
+
+/// The error for two curves that lie on each other or run too closely along each other to tell the areas beside them:
+/// [`SketchError::IntersectionFailed`] with their names, [`SketchError::OverlapsItself`] where they are one curve.
+fn lying_on_each_other(a: Name, b: Name) -> SketchError {
+    if a == b {
+        SketchError::OverlapsItself(a)
+    } else {
+        SketchError::IntersectionFailed { a, b }
+    }
+}
+
+/// How the darts `darts` leave their node: dart 2·e runs edge e in its direction, dart 2·e + 1 against it.
+fn departures<'a>(arrangement: &'a Arrangement, darts: &[usize]) -> Vec<Departure<'a>> {
+    darts
+        .iter()
+        .map(|&d| {
+            let e = &arrangement.edges[d / 2];
+            let curve = &arrangement.curves[e.curve].curve.curve;
+            if d.is_multiple_of(2) {
+                departure(curve, e.t0, e.t1)
+            } else {
+                departure(curve, e.t1, e.t0)
+            }
+        })
+        .collect()
+}
+
+/// The entities of the two segments of the loop `lane` that lie next to each other, those that lie on each other where
+/// it bounds no area: the longest one, by its box, and of those of other entities the one next to its middle; the same
+/// entity twice where the loop has one alone.
+///
+/// # Cost
+/// A projection per segment.
+fn next_to_each_other(lane: &SketchLoop) -> (Name, Name) {
+    let size = |segment: &SketchSegment| segment.bounding_box().diagonal();
+    let longest = lane
+        .segments
+        .iter()
+        .max_by(|x, y| {
+            compare_exact(
+                size(x),
+                size(y),
+                "the longest of a loop by its boxes: of equal ones either would do",
+            )
+        })
+        .expect("a loop has a segment");
+    let middle = longest.curve.eval((longest.t0 + longest.t1) / 2.0);
+    let distance = |segment: &SketchSegment| segment.curve.project(middle, segment.t0, segment.t1).1;
+    let nearest = lane
+        .segments
+        .iter()
+        .filter(|segment| segment.entity != longest.entity)
+        .min_by(|x, y| {
+            compare_exact(
+                distance(x),
+                distance(y),
+                "the nearest of a few curves: of equal ones either would do",
+            )
+        })
+        .unwrap_or(longest);
+    (longest.entity.clone(), nearest.entity.clone())
 }
 
 /// Step 9: true if the positive cycle `outer` contains the negative cycle `inner` of another component, tested at
@@ -671,7 +792,7 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
 /// The cycles belong to different components, which do not intersect; a ray from one of the tried points decides
 /// (see [`CONTAINMENT_PROBE_DEPTH`]).
 fn contains(outer: &Cycle, inner: &Cycle) -> bool {
-    let own = pieces(&inner.lane);
+    let own = inner.lane.pieces();
     let cycle = PlanarLoop {
         pieces: &own,
         corners: &inner.lane.corners,
@@ -694,24 +815,6 @@ fn contains(outer: &Cycle, inner: &Cycle) -> bool {
     )
 }
 
-/// The pieces of the loop `lane` as a loop of curves in a plane ([`PlanarLoop`]), in its direction of travel: what the
-/// containment tests ask for the points they try ([`PlanarLoop::probes`]) and for the winding of the loop
-/// ([`PlanarLoop::winding`]).
-///
-/// # Cost
-/// O(segments), one allocation.
-fn pieces(lane: &SketchLoop) -> Vec<PlanarPiece<'_>> {
-    lane.segments
-        .iter()
-        .map(|segment| PlanarPiece {
-            curve: &segment.curve,
-            t0: segment.t0,
-            t1: segment.t1,
-            reversed: segment.reversed,
-        })
-        .collect()
-}
-
 /// The winding number of the loop `lane` within `bounding_box` around `p` from a ray towards +x; empty if the ray
 /// does not decide (it meets a node, touches or runs along an edge, or crosses one within the linear resolution of
 /// `p`); see [`PlanarLoop::winding`], which counts the crossings.
@@ -722,7 +825,7 @@ pub(crate) fn winding(p: Vec3, lane: &SketchLoop, bounding_box: &Box3) -> Option
         "a reach of a ray is not negative: a box that ends before the point leaves only the overshoot, a tie as well",
     );
     let reach = beyond + RAY_OVERSHOOT_FACTOR * LINEAR_RESOLUTION;
-    let own = pieces(lane);
+    let own = lane.pieces();
     let ring = PlanarLoop {
         pieces: &own,
         corners: &lane.corners,
