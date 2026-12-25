@@ -19,7 +19,8 @@ use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
 use pm_operations::{
     BandError, BlendError, BooleanError, ExtendError, FreeformError, KnitError, LoftError, MAX_KNIT_TOLERANCE,
-    MeowError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError, SweepError, ThickenError,
+    MeowError, OffsetFacesError, PatchError, PipeCutError, PlanarError, ProfileError, RebuildError, SkinError,
+    SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -992,7 +993,9 @@ pub enum OperationError {
     Freeform(FreeformError),
     /// Knitting sheets; boxed, as the error of the boolean, whose failures of the arrangement it shares.
     Knit(Box<KnitError>),
-    /// The skin of faces, or the offset of a solid.
+    /// The offset of faces as sheets.
+    OffsetFaces(OffsetFacesError),
+    /// The skin of a solid in a local operation.
     Skin(SkinError),
     /// A blend that a local operation takes out is not built again.
     Rebuild(RebuildError),

@@ -100,7 +100,7 @@ pub use profile::{
 };
 pub use projection::{ProjectedEnd, ProjectedPiece, Projection, ProjectionError, ProjectionFace};
 pub use sheet::SheetError;
-pub use skin::{FaceImage, Skin, SkinCell, SkinError, SkinFace};
+pub use skin::{FaceImage, OffsetFacesError, Skin, SkinCell, SkinError, SkinFace};
 pub use solid_offset::SolidOffsetError;
 pub use subd::SubdCell;
 pub use sweep::{SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
@@ -2064,6 +2064,7 @@ pub trait OperationsWorld {
     /// | inside the faces given | the faces around it meet where their offsets do and close the gap |
     /// | at their boundary, turned inside out everywhere (a round of a radius of at most the distance), and tangent to the faces beside it, which lie on one side of it | that of the other faces alone: they end at the image of the edge they shared with it |
     /// | every face of a piece, or any other at the boundary | none: the skin fails |
+    /// | every face given, turned inside out everywhere | nothing is left: the offset has no points but at the rims of the faces |
     ///
     /// # Parameters
     /// - `faces`: the faces, of one body or of several; edges between two of them stay edges between their images.
@@ -2081,6 +2082,8 @@ pub trait OperationsWorld {
     /// At least one face, each named once; `distance` is finite.
     ///
     /// # Errors
+    /// [`OffsetFacesError::NothingLeft`] where the distance reaches the centres of curvature of every face everywhere:
+    /// the offset is empty. Otherwise, where it is not built, [`OffsetFacesError::Skin`] with
     /// [`SkinError::SurfaceEnds`] where the surface of a face has no offset at the distance over the face, or its
     /// offset folds over itself inside the new face (a round whose path of centres bends more tightly than its grown
     /// balls); [`SkinError::EdgeLost`] where the offsets of the faces of a sharp edge do not meet near it, or a curve
@@ -2129,7 +2132,7 @@ pub trait OperationsWorld {
         faces: &[FaceId],
         distance: f64,
         name: impl Fn(SkinCell<'_>) -> Name,
-    ) -> Result<Vec<Skin>, SkinError>;
+    ) -> Result<Vec<Skin>, OffsetFacesError>;
 
     /// The local operation on the solid `body`: every face taken to its image (`image` per face, [`FaceImage`]: an
     /// offset along its normal, a place on another surface, or the identity for a face that stays where it is), as new
@@ -3615,7 +3618,7 @@ impl OperationsWorld for World {
         faces: &[FaceId],
         distance: f64,
         name: impl Fn(SkinCell<'_>) -> Name,
-    ) -> Result<Vec<Skin>, SkinError> {
+    ) -> Result<Vec<Skin>, OffsetFacesError> {
         skin::offset_faces(self, faces, distance, name)
     }
 

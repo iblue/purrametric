@@ -3,7 +3,7 @@
 
 use pm_analysis::prelude::*;
 use pm_naming::{Name, Reference, Token};
-use pm_operations::SkinError;
+use pm_operations::OffsetFacesError;
 use pm_topology::BodyKind;
 
 use crate::planar_tests::{box_walls, last, new_part, walls};
@@ -142,7 +142,8 @@ fn the_walls_offset_by_0_are_a_copy_of_them_on_either_side() {
 
 #[test]
 fn a_tube_offset_beyond_its_axis_fails_with_its_face() {
-    // A tube of radius 5: towards its axis by 6 there is no offset, and the failure names the face of the tube.
+    // A tube of radius 5: towards its axis by 6 nothing is left of it, and the failure names the face of the tube and
+    // the distance from which on that is so.
     let tube = || {
         let mut part = new_part();
         let names = sketch_on(&mut part, BasePlane::Top, &circle(0.0, 0.0, 5.0));
@@ -162,6 +163,9 @@ fn a_tube_offset_beyond_its_axis_fails_with_its_face() {
     let (Err(FeatureError::Operation(failure)), mantle) = failures[0] else {
         panic!("a failure of the operation, got {:?}", failures[0].0);
     };
-    assert!(matches!(failure.error, OperationError::Skin(SkinError::SurfaceEnds(_))));
+    let OperationError::OffsetFaces(OffsetFacesError::NothingLeft { reach, .. }) = failure.error else {
+        panic!("nothing is left, got {:?}", failure.error);
+    };
+    assert!((reach - 5.0).abs() < 1e-12, "{reach}");
     assert_eq!(failure.objects, vec![mantle.clone()]);
 }

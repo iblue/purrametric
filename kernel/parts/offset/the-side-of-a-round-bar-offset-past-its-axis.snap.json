@@ -1,0 +1,64 @@
+{
+  "test": "offset/the-side-of-a-round-bar-offset-past-its-axis",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "OffsetSurface 1",
+    "error": "Operation.Offset.NothingLeft"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 785.3981633974483,
+      "area": 471.23889803846913,
+      "centroid": [
+        -3.975693351829397e-16,
+        4.969616689786746e-17,
+        5.0
+      ],
+      "min": [
+        -5.0,
+        -5.0,
+        0.0
+      ],
+      "max": [
+        5.0,
+        5.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left)›)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left)›)",
+        "Merged(Extrude 1 · Side(Sketch 1 / Arc 1), Extrude 1 · Side(Sketch 1 / Arc 2))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 29,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 253,
+        "CurveSurfaceIntersections": 6,
+        "Projections": 63,
+        "SurfaceEvaluations": 152
+      }
+    },
+    {
+      "feature": "OffsetSurface 1",
+      "counters": {}
+    }
+  ]
+}

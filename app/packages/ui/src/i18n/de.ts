@@ -2549,6 +2549,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eintrag {n0} ist gespiegelt, aber das Netz von {o0} ist zu seiner Ebene nicht symmetrisch.',
   'error.Operation.Freeform.NotConverged':
     'Das Netz von {o0} hat sich nicht so eingestellt, dass es seine Kanten hält.',
+  'error.Operation.Offset.NothingLeft':
+    'Vom Versatz bleibt nichts übrig: Der Abstand erreicht bei jeder Fläche den Krümmungsmittelpunkt. Er muss kleiner als {n0} mm sein, der Radius von {o0}, oder zur anderen Seite gehen.',
   'error.Operation.Offset.SurfaceEnds':
     'Die Fläche von {o0} lässt sich nicht so weit verschieben: Sie erreichte ihren Krümmungsmittelpunkt, oder die Fläche endet.',
   'error.Operation.Offset.Collapses': '{o0} behielte keine Länge: Die Flächen daneben werden zu weit verschoben.',

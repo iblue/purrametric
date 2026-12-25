@@ -69,10 +69,12 @@
 use crate::product::separate_pinches;
 use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
+use pm_geometric_algorithms::prelude::*;
 use pm_naming::Name;
-use pm_numerics::DisjointSets;
+use pm_numerics::{DisjointSets, compare_exact};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, EdgeId, EdgeRef, FaceId, LaneRef, VertexId, VertexRef, World};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod beside;
@@ -109,6 +111,29 @@ use moving::Moving;
 pub(crate) use plan::Plan;
 pub(crate) use planned::{Unpatched, patched, planned};
 pub(crate) use shells::{solid_skin, unwound};
+
+/// Why faces have no offset as sheets ([`crate::OperationsWorld::offset_faces`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OffsetFacesError {
+    /// Nothing is left of the offset: the distance reaches the centres of curvature of every one of the faces
+    /// everywhere ([`GeometricAlgorithmsSurface::inverted_by`]).
+    NothingLeft {
+        /// The face whose centres lie farthest from it, the first of those given where several do.
+        face: FaceId,
+        /// How far they lie from it, in mm: from this distance on nothing is left of the offset of these faces to this
+        /// side. Below it the offset of this face alone has points; whether another face lies nearer to them is not
+        /// asked.
+        reach: f64,
+    },
+    /// The sheets are not built; whether the offset exists is left open.
+    Skin(SkinError),
+}
+
+impl From<SkinError> for OffsetFacesError {
+    fn from(error: SkinError) -> Self {
+        OffsetFacesError::Skin(error)
+    }
+}
 
 /// Why faces have no skin at a distance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -332,7 +357,10 @@ pub(crate) fn offset_faces(
     faces: &[FaceId],
     distance: f64,
     name: impl Fn(SkinCell<'_>) -> Name,
-) -> Result<Vec<Skin>, SkinError> {
+) -> Result<Vec<Skin>, OffsetFacesError> {
+    if let Some((face, reach)) = turned_inside_out(world, faces, distance) {
+        return Err(OffsetFacesError::NothingLeft { face, reach });
+    }
     let mut plans = Vec::new();
     let lost = lost_at_rim(world, faces, distance);
     let kept: Vec<FaceId> = faces.iter().copied().filter(|face| !lost.contains(face)).collect();
@@ -340,7 +368,7 @@ pub(crate) fn offset_faces(
         let plan = planned(world, &piece, &vec![FaceImage::offset(distance); piece.len()])?;
         // A sheet of no face is none: where every face vanishes, the first gap is the failure.
         if let Some(why) = plan.nothing_left() {
-            return Err(why);
+            return Err(why.into());
         }
         plans.push(plan);
     }
@@ -355,6 +383,41 @@ pub(crate) fn offset_faces(
     Ok(skins)
 }
 
+/// Whether the offset by `distance` turns every one of `faces` inside out everywhere ([`FaceImage::inverts`]), so that
+/// nothing is left of their offset as sheets.
+///
+/// The offset holds the points at the distance above a place of a face to which no other place of the faces lies
+/// nearer. Where the distance passes the centre of curvature at a place, the places beside it along the direction of
+/// that curvature lie nearer; where it ends at the centre, the points above the places along that direction are one
+/// point. So of a face turned inside out everywhere no part with an area lies on the offset, whatever the other faces
+/// are. Only at its rim, where the face has no places beside one, it may hold single points or a line.
+///
+/// # Returns
+/// The face whose centres of curvature lie farthest from it, the first of those given where several do, with how far
+/// they lie. None where the distance leaves something of a face, or where that is not known of its surface.
+///
+/// # Cost
+/// O(1) per face; for a round one cross section.
+fn turned_inside_out(world: &World, faces: &[FaceId], distance: f64) -> Option<(FaceId, f64)> {
+    let image = FaceImage::offset(distance);
+    let reach = |id: FaceId| {
+        let face = world.face(id);
+        let centres = face.surface().distance_to_centres()?;
+        image.inverts(face).then_some((id, centres.abs()))
+    };
+    let reaches: Vec<(FaceId, f64)> = faces.iter().map(|&face| reach(face)).collect::<Option<_>>()?;
+    reaches.into_iter().reduce(|most, next| {
+        match compare_exact(
+            next.1,
+            most.1,
+            "radii of two faces, the larger of which is told: a tie keeps the first",
+        ) {
+            Ordering::Greater => next,
+            Ordering::Less | Ordering::Equal => most,
+        }
+    })
+}
+
 /// The faces among `faces`, offset by one distance `distance` as sheets, that keep no region on their offset and leave
 /// no gap in it, because they lie at its rim: their neighbours keep the images of the edges they shared, which are the
 /// rim of the offset there. The faces turned inside out everywhere by the distance
@@ -367,8 +430,8 @@ pub(crate) fn offset_faces(
 /// | every edge between the piece and a face that stays keeps its image on that face ([`EdgeKind::Image`]: the two are tangent along it) | the face that stays would end where its offset meets that of the piece, and there is none |
 /// | those edges are one run, at each vertex of which the faces that stay are joined by edges of their own ([`one_run`]) | faces on different sides of the piece would have to meet across it |
 ///
-/// The offset of the faces is then that of the others alone. Where nothing of a connected piece of `faces` would stay,
-/// none of its faces is returned: the offset fails with the first of them.
+/// The offset of the faces is then that of the others alone. Where nothing of a connected piece of `faces` would stay
+/// while another piece does, none of its faces is returned: the offset fails with the first of them.
 ///
 /// # Preconditions
 /// The faces are named once each.
