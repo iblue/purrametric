@@ -2767,3 +2767,67 @@ fn a_spatial_sketch_has_no_pattern() {
         Some(SketchError::PlanarOnly(None))
     );
 }
+
+#[test]
+fn a_conic_tangent_to_an_instance_of_an_arc_at_its_middle_stays_so_when_the_seed_is_cut() {
+    // An arc about the origin over (0, 10) and the same 50 on; a conic starts at the middle of the second one.
+    for is_related in [false, true] {
+        let mut s = empty();
+        let points = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0), (-10.0, 0.0)].map(|(x, y)| point(&mut s, x, y));
+        let [center, start, mid, end] = points;
+        let seed = arc(&mut s, center, start, mid, end);
+        let ends = [point(&mut s, 0.0, 0.0), point(&mut s, 20.0, 20.0)];
+        line(&mut s, ends[0], ends[1]);
+        let (mut s, _) = repeated(&s, &[seed], row(50.0, 2));
+        let image = instance(&s, seed, (2, 1)).expect("the second arc");
+        let top = s.entity(image).geometry.arc().mid;
+        let [end, apex, shoulder] = [(70.0, 30.0), (62.0, 10.0), (61.0, 15.0)].map(|(x, y)| point(&mut s, x, y));
+        let conic = entity(
+            &mut s,
+            EntityGeometry::Conic(ConicEntity {
+                start: top,
+                end,
+                apex,
+                shoulder,
+            }),
+        );
+        s.add_legs(conic);
+        constrain(
+            &mut s,
+            Constraint::Geometric(G::Tangent {
+                curve_a: conic,
+                curve_b: image,
+            }),
+        );
+        if is_related {
+            let beside = point(&mut s, 80.0, 10.0);
+            constrain(&mut s, Constraint::Geometric(G::HorizontalPoints { a: beside, b: top }));
+        }
+        let (s, _) = s.edit(&[]).expect("the sketch solves");
+        let after = edited(
+            &s,
+            SketchEdit::Trim {
+                entity: named(&s.entity(seed).name),
+                pick: Vec3::new(9.2, 3.9, 0.0),
+            },
+        );
+        let tangent = after.constraints().find_map(|(_, c)| match c.constraint {
+            Constraint::Geometric(G::Tangent { curve_a, curve_b }) if curve_a == conic => Some(curve_b),
+            _ => None,
+        });
+        let piece = tangent.unwrap_or_else(|| panic!("related {is_related}: the tangency stays"));
+        assert!(after.entity(piece).instance.is_some(), "the piece of the second arc");
+        let place = |p: SketchPointId| after.point(p).position;
+        let [center, start] = [
+            after.entity(piece).geometry.arc().center,
+            after.entity(conic).geometry.conic().start,
+        ];
+        let out = place(start) - place(center);
+        assert!((out.length() - 10.0).abs() < SOLVED, "related {is_related}: on the arc");
+        let along = place(after.entity(conic).geometry.conic().apex) - place(start);
+        assert!(
+            along.dot(out).abs() < SOLVED * out.length() * along.length(),
+            "related {is_related}: tangent"
+        );
+    }
+}
