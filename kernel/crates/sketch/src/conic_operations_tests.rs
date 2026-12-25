@@ -15,7 +15,9 @@ use crate::edit::{SketchEdit, SplitPlace};
 use crate::entity::{ConicEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchObject, SketchPointId};
-use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec, Steps};
+use crate::pattern::{
+    LinearStep, PatternAxis, PatternDirection, PatternExpressions, PatternSpec, Spacing, StepSpec, Steps,
+};
 use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::snap_points::{SnapKind, snap_points};
@@ -176,6 +178,23 @@ fn the_image_of_a_conic_is_a_conic_with_its_legs_that_follows_it() {
         let dragged = after.drag(&after.point(shoulder).name, target).expect("drags");
         assert!((fullness(&dragged, source) - 0.85).abs() < 1e-3);
         assert_mirrored(&dragged, source, image);
+        // With the fullness of either held, the shoulder of either takes its triangle along, and that of the other.
+        for (dimensioned, dragged) in [(source, image), (image, source), (source, source), (image, image)] {
+            let (held, _) = after.edit(&[rho(&after, dimensioned, 0.3)]).expect("it holds");
+            for id in [source, image] {
+                let name = &held.entity(id).name;
+                assert!(held.analysis().is_fullness_held(name) && !after.analysis().is_fullness_held(name));
+            }
+            let shoulder = points(&held, dragged).shoulder;
+            let to = placed(&held, dragged).shoulder + Vec3::new(3.0, 2.0, 0.0);
+            let moved = held.drag(&held.point(shoulder).name, to).expect("drags");
+            assert!(
+                placed(&moved, dragged).shoulder.dist(to) < 1e-2,
+                "{dimensioned:?}, {dragged:?}"
+            );
+            assert!((fullness(&moved, source) - 0.3).abs() < SOLVED);
+            assert_mirrored(&moved, source, image);
+        }
         // Mirrored again nothing is made.
         let nothing = SketchError::AlreadyMirrored(after.entity(axis).name.clone());
         for sources in [vec![source], vec![source, image], vec![image, legs[0]]] {
@@ -250,7 +269,7 @@ fn row(distance: f64, count: u32) -> PatternSpec<crate::edit::SketchRef, crate::
 }
 
 /// The entity that repeats `seed` `k` − 1 steps on.
-fn instance(s: &Sketch, seed: EntityId, k: u32) -> Option<EntityId> {
+pub(crate) fn instance(s: &Sketch, seed: EntityId, k: u32) -> Option<EntityId> {
     let steps = Steps::to((k, 1));
     s.entities()
         .find(|(_, e)| e.instance.is_some_and(|i| i.of == seed && i.steps == steps))
@@ -318,7 +337,10 @@ fn the_instances_of_a_conic_have_its_fullness_wherever_it_is_dimensioned_or_drag
             Err(SketchError::Overconstrained(names)) => {
                 let sketch = held.name().clone();
                 // The step of the pattern has two, the first fullness is the third.
-                assert_eq!(names, [Name::numbered(Some(sketch), Token::Constraint, 4)]);
+                assert_eq!(
+                    names,
+                    [4, 3].map(|k| Name::numbered(Some(sketch.clone()), Token::Constraint, k))
+                );
             }
             refused => panic!("two fullnesses at once: {refused:?}"),
         }
@@ -444,7 +466,7 @@ fn a_conic_is_cut_in_one_instance_alone_and_at_the_seed_in_all() {
 
 /// Checks that every conic has two legs of its own, and that nothing else is there but the steps of the patterns: no leg
 /// twice and none of a conic that is gone.
-fn assert_each_has_its_legs(s: &Sketch, conics: usize) {
+pub(crate) fn assert_each_has_its_legs(s: &Sketch, conics: usize) {
     let is_conic = |e: &EntityGeometry<SketchPointId>| e.token() == Token::Conic;
     let all: Vec<EntityId> = s
         .own_entities()
@@ -462,7 +484,7 @@ fn assert_each_has_its_legs(s: &Sketch, conics: usize) {
 }
 
 /// The sketch with a row of `count` of `seeds`, 20 apart.
-fn with_row(s: &Sketch, seeds: &[EntityId], distance: f64, count: u32) -> Sketch {
+pub(crate) fn with_row(s: &Sketch, seeds: &[EntityId], distance: f64, count: u32) -> Sketch {
     let seeds = seeds.iter().map(|&e| named(&s.entity(e).name)).collect();
     let pattern = SketchEdit::AddPattern {
         seeds,
@@ -1184,4 +1206,52 @@ fn a_point_on_a_conic_stays_on_a_piece_that_tells_where_the_conic_runs_at_it() {
         .expect("the point stays on the conic");
     let long = placed(&after, curve);
     assert!(long.start.dist(long.end) > 100.0, "on the short piece {long:?}");
+}
+
+/// A relation of an instance asks for the centre of the pattern, and a move of a shoulder counts for nothing against
+/// one of any other point: the conic gets fuller or flatter, all instances alike.
+#[test]
+fn a_shoulder_that_is_the_centre_of_a_pattern_goes_where_an_instance_asks_for_it_unless_the_fullness_is_held() {
+    let mut s = empty();
+    let [start, end, apex] = [(31.0, 40.0), (-7.0, 42.0), (35.0, -4.0)].map(|(x, y)| Vec2::new(x, y));
+    let seed = conic(&mut s, start, end, apex, 0.66);
+    let of = points(&s, seed);
+    let (s, _) = s
+        .edit(&[SketchEdit::AddPattern {
+            seeds: vec![named(&s.entity(seed).name)],
+            layout: PatternSpec::Circular {
+                axis: PatternAxis::Center(named(&s.point(of.shoulder).name)),
+                count: 3,
+                turn: None,
+            },
+            expressions: PatternExpressions::default(),
+            skipped: Vec::new(),
+        }])
+        .expect("repeated");
+    let instances = |s: &Sketch, what: fn(&EntityGeometry<SketchPointId>) -> bool| -> Vec<EntityId> {
+        let instances = s.entities().filter(|(_, e)| e.instance.is_some() && what(&e.geometry));
+        instances.map(|(id, _)| id).collect()
+    };
+    for leg in instances(&s, |g| matches!(g, EntityGeometry::Line(_))) {
+        for (x, y) in [(40.0, 9.0), (10.0, 0.0), (20.0, 15.0)] {
+            let mut asked = s.clone();
+            let on = point(&mut asked, x, y);
+            fix(&mut asked, on);
+            constrain(&mut asked, geometric(G::PointOnCurve { point: on, curve: leg }));
+            let after = solved(&asked);
+            for instance in instances(&after, |g| matches!(g, EntityGeometry::Conic(_))) {
+                let [is, seeds] = [instance, seed].map(|id| fullness(&after, id));
+                assert!((is - seeds).abs() < SOLVED, "{leg:?}, ({x}, {y}): {is} and {seeds}");
+            }
+            // Where its fullness is held, the conic goes along as a whole.
+            constrain(
+                &mut asked,
+                Constraint::Value(V::Rho {
+                    conic: seed,
+                    value: 0.66,
+                }),
+            );
+            assert!((fullness(&solved(&asked), seed) - 0.66).abs() < SOLVED);
+        }
+    }
 }

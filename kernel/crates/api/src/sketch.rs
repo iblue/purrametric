@@ -1936,6 +1936,8 @@ pub fn sketch_view(
         .map(|(id, p)| SketchPointView {
             corner_partner: partners.get(&id).map(|&other| names.id(&sketch.point(other).name)),
             held_on: analysis.held_on(&p.name).map(|curve| names.id(curve)).collect(),
+            same_x: analysis.level_with(&p.name, 0).map(|first| names.id(first)),
+            same_y: analysis.level_with(&p.name, 1).map(|first| names.id(first)),
             name: names.id(&p.name),
             position: p.position.into(),
             defined: analysis.is_determined(&p.name),

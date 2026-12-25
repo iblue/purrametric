@@ -426,7 +426,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Einem Spline an der geklickten Stelle einen Punkt hinzufügen: einen Durchgangspunkt oder einen Kontrollpunkt ' +
     'mehr. Der Spline behält seine Form.',
   'tip.tool.extend': 'Eine Linie oder einen Bogen an einem Ende bis zu einer anderen Kurve verlängern.',
-  'tip.tool.fillet': 'Eine Ecke zwischen Linien oder Bögen mit einem tangentialen Bogen abrunden.',
+  'tip.tool.fillet': 'Eine Ecke zwischen Linien, Bögen oder Kegelschnitten mit einem tangentialen Bogen abrunden.',
   'tip.tool.chamfer': 'Eine Ecke zwischen zwei Linien gerade abschneiden. Die Abstände bleiben als Bemaßungen.',
   'tip.tool.bridge':
     'Die Enden zweier Kurven durch einen Spline verbinden, der beide mit gewählter Stetigkeit und Spannung fortsetzt.',
@@ -1541,7 +1541,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Linie, einen Bogen, einen Kegelschnitt oder einen offenen Spline an der Teilungsstelle anklicken, oder einen Punkt, um alles zu teilen, worauf er liegt.',
   'hint.tool.insertSplinePoint': 'Einen Spline an der Stelle anklicken, an der ein Punkt hinzukommen soll.',
   'hint.tool.fillet':
-    'Eine Ecke anklicken, an der zwei Linien oder Bögen zusammentreffen. Die Ecke bleibt als Punkt auf beiden Kurven.',
+    'Eine Ecke anklicken, an der zwei Kurven zusammentreffen, jede eine Linie, ein Bogen oder ein Kegelschnitt. ' +
+    'Die Ecke bleibt als Punkt auf beiden Kurven.',
   'hint.tool.chamfer':
     'Eine Ecke anklicken, an der zwei Linien zusammentreffen. Der erste Abstand liegt auf der Linie, die dem Zeiger näher ist. Die Ecke bleibt als Punkt auf beiden Linien.',
   'hint.tool.extend':
@@ -1925,6 +1926,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'evidence.Bounded': 'Begrenzt von',
   'evidence.Around': 'Umgeben von',
 
+  'error.moreObjects': '{count} weitere',
   'error.unknownCode': 'Der Kernel hat einen Fehler gemeldet, für den es hier keinen Text gibt ({code}).',
   'warning.unknownCode': 'Der Kernel meldet eine Warnung, zu der es hier keinen Text gibt ({code}).',
   'warning.Pattern.InstanceWithoutEffect':
@@ -2284,8 +2286,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Sweep.Unsupported':
     'Aus {o0} lässt sich noch keine Fläche bilden: Nur Linien, Kreise und Kreisbögen werden mit einer Formschräge ' +
     'versehen, an einer Ecke des Pfads nur Linien, Kreise, Ellipsen und Splines ohne Gewichte auf Gehrung ' +
-    'geschnitten, und eine Kurve ohne eigene Rotationsfläche (etwa eine Ellipse) dreht sich nur um eine Achse, die ' +
-    'sie nicht berührt.',
+    'geschnitten, und eine Kurve ohne eigene Rotationsfläche (etwa der Schnitt zweier Flächen) dreht sich nur um ' +
+    'eine Achse, die sie nicht berührt.',
   'error.Operation.Sweep.DraftCollapses':
     'Die Formschräge lässt {o0} vor dem Ende verschwinden. Winkel der Formschräge oder Tiefe verkleinern.',
   'error.Operation.Sweep.DraftCrosses':
@@ -2644,6 +2646,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.Unknown': 'Ein Objekt der Skizze gibt es nicht (ein Fehler der Anwendung).',
   'error.Sketch.WrongEntityKind': '{o0} hat dafür die falsche Art.',
   'error.Sketch.Degenerate': '{o0} würde entarten.',
+  'error.Sketch.NoDirection':
+    '{o0} hat keine Länge: Beide Enden liegen an derselben Stelle. Von ihr aus lässt sich nichts messen und nichts an ihr ausrichten.',
   'error.Sketch.PolygonSides': 'Ein Vieleck hat {n1} bis {n2} Seiten (gewünscht: {n0}).',
   'error.Sketch.NoShape': 'Diese Klicks legen keine Form fest.',
   'error.Sketch.OutOfRange.NonNegative': 'Ein Abstand darf nicht negativ sein.',
@@ -2654,6 +2658,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Stelle auf einer Kurve und das Rho eines Kegelschnitts liegen zwischen den Enden, über 0 und unter 1.',
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
+  'error.Sketch.NoSharedEnd':
+    '{o0} und {o1} haben kein gemeinsames Ende. In einer 3D-Skizze wird ein Bogen nur zu einer Kurve tangential, die an einem seiner Enden beginnt oder endet.',
   'error.Sketch.NoIntersection': '{o0} trifft dort auf nichts, woran getrimmt oder bis wohin verlängert werden könnte.',
   'error.Sketch.IntersectionFailed':
     'Der Schnitt von {o0} und {o1} ist gescheitert. Wo sie dicht nebeneinander her laufen, eines auf das andere legen oder sie auseinanderschieben.',

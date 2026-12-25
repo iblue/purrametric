@@ -23,7 +23,7 @@ use pm_numerics::{
 use crate::analytic_box::box3;
 use crate::approximation::HigherDerivativeBounds;
 use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER};
-use crate::domain::SurfaceSide;
+use crate::domain::{ParameterAxis, SurfaceSide};
 use crate::knots::{KnotVector, MAX_NURBS_DEGREE};
 use crate::normal_cone::NormalCone;
 
@@ -3132,6 +3132,53 @@ impl NormalBuffer {
             cut_coefficients(row, &mut [], 1, (region.min.y, region.max.y), (part.min.y, part.max.y));
         }
         out
+    }
+
+    /// How much the numerator changes against a direction along one parameter: the largest difference of c · m between
+    /// two coefficients on one line of them in that direction, a bound of the change of n · m along any parameter line.
+    ///
+    /// # Parameters
+    /// - `m`: the direction the numerator is measured against.
+    /// - `axis`: the direction of the parameter plane.
+    ///
+    /// # Returns
+    /// The largest change, 0 where the numerator does not depend on that parameter.
+    ///
+    /// # Cost
+    /// A product per coefficient, no allocation.
+    pub(crate) fn change(&self, m: Vec3, axis: ParameterAxis) -> f64 {
+        let (lines, places) = match axis {
+            ParameterAxis::U => (self.degree_v, self.degree_u),
+            ParameterAxis::V => (self.degree_u, self.degree_v),
+        };
+        let at = |line: usize, place: usize| match axis {
+            ParameterAxis::U => self.coefficients[self.index(place, line)].dot(m),
+            ParameterAxis::V => self.coefficients[self.index(line, place)].dot(m),
+        };
+        let change = |line: usize| {
+            let first = at(line, 0);
+            let (low, high) = (1..=places).fold((first, first), |(low, high), place| {
+                let value = at(line, place);
+                (
+                    smaller_exact(
+                        low,
+                        value,
+                        "values of one line of coefficients, the lowest; a tie changes nothing",
+                    ),
+                    larger_exact(
+                        high,
+                        value,
+                        "values of one line of coefficients, the highest; a tie changes nothing",
+                    ),
+                )
+            });
+            high - low
+        };
+        largest_exact(
+            (0..=lines).map(change),
+            0.0,
+            "changes along the lines of one net, the largest of which bounds them; a tie changes nothing",
+        )
     }
 
     /// The size of the numerator over the piece: the largest length of a coefficient. Every coefficient is a sum of

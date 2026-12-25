@@ -44,7 +44,7 @@ Written naively in three components, the planar equations would not survive: a c
 | collinear | 2 (both points of b on the line of a) | 4 |
 | tangent, line and arc at a common point | 1 (radius ⊥ line) | 2: radius ⊥ line, and the line in the plane of the arc |
 | tangent, two arcs at a common point | 1 (centres and point on a line) | 2: the tangents at the point parallel |
-| tangent anywhere (line and circle, two circles) | as now | – (no circles in space; an arc is tangent in space only at an end it shares, otherwise `PlanarOnly`) |
+| tangent anywhere (line and circle, two circles) | as now | – (no circles in space; an arc is tangent in space only at an end it shares, otherwise `NoSharedEnd`) |
 | G2, G3 of lines and arcs at a common point | as now (lines straight on, arcs one centre) | lines straight on: 2; arcs one centre (3) and one plane (1: the normal of b across the tangent of a), because in space two arcs about one centre through one point are tangent only in one plane |
 | concentric | 2 | 3 (the same centre; arcs in different planes stay allowed) |
 | equal length, equal radius | 1 | 1 |
@@ -167,27 +167,37 @@ The sweep surface divides each span of its spine so that over a span of the surf
 | no bound, or halving does not tighten it (a spine without bounds of its derivatives) | one span (as before, where no bound gave one span) |
 | halves would be slivers | one span |
 
-### 6. Rounding the corner of two Lines or Arcs
+### 6. Rounding the corner of two curves
 
 A Sketch Fillet trims two coplanar segments to a tangent Arc of the requested radius. In a spatial Sketch the incoming and outgoing tangents define the plane. Both segments must lie in it.
 
-The corner must have two ends. Where distinct free endpoints occupy one node of the Sketch arrangement, the kernel identifies the partner of each in the sketch view. This optional field is absent at ordinary corners. Only two independently editable ends with no additional entity at that node qualify. Construction geometry there is no additional entity where two other ones meet: it stays at the sharp corner, as the diagonals of a rectangle about its centre do. Applying the round merges the two Points at the selected one and transfers the constraints. Preview uses the same edit on a working copy.
+A segment is a Line, an Arc or a conic. An ellipse and a spline are none: the solver has no tangency of an ellipse, and a spline does not go on beyond its end, so nothing would hold the sharp corner. The rule for the circle below holds for them as well.
 
-Traverse the first segment toward the corner and the second away from it, in entity ID order. Orient the plane along the cross product of their tangents. The inside of the turn is now on the left. Offset this open chain to the left by the radius and take the mitre joint as the centre. The chain offset selects the nearest intersection of the two offsets to the original corner and rejects distinct equal-distance solutions. Project the centre onto each bounded segment. Both projections must be interior points at the requested radius. The radial bisector gives the midpoint of the minor Arc.
+The corner must have two ends. Where distinct free endpoints occupy one node of the Sketch arrangement, the kernel identifies the partner of each in the sketch view. This optional field is absent at ordinary corners. Only two independently editable ends with no additional entity at that node qualify. The leg of a conic, the construction line from its end to its apex, is no additional entity. Nor is other construction geometry where two other ones meet: it stays at the sharp corner, as the diagonals of a rectangle about its centre do. Applying the round merges the two Points at the selected one and transfers the constraints. Preview uses the same edit on a working copy.
+
+Traverse the first segment toward the corner and the second away from it, in entity ID order. Orient the plane along the cross product of their tangents. The inside of the turn is now on the left. **The circle grows out of the corner** ([`corner_round.rs`](../kernel/crates/geometric-algorithms/src/corner_round.rs)): with the radius 0 it is the corner itself, and from there it is followed to the radius asked for, touching both segments, each contact running along its curve. That is one rule for curves of every kind, and among several circles that touch both curves it takes the one that belongs to the corner. It reads a curve at the contacts alone, so a bend sharper than the circle farther along does not matter. Both contacts must be interior points of their segments. The radial bisector gives the midpoint of the minor Arc.
+
+| The circle stops growing | Refused with |
+| --- | --- |
+| a contact reaches the far end of its segment | the segment |
+| a segment bends as sharply as the circle at the contact | the segment |
+| the segments run parallel at the contacts | the corner |
 
 | Geometry | Result |
 | --- | --- |
-| Two Lines, one Line and one Arc, or two Arcs with admissible contacts | Shorten both segments and add two tangencies, two relations of the sharp corner to the supporting curves, and a radius constraint. |
+| Two Lines, Arcs or conics in any pairing with admissible contacts | Shorten both segments and add two tangencies, two relations of the sharp corner to the supporting curves, and a radius constraint. |
 | A shortened Arc whose midpoint has no other use | Move the midpoint to the middle of the retained angle. |
 | A shortened Arc with a referenced midpoint | Keep the old Point and its constraints on the supporting circle. Create a new midpoint for the retained Arc. |
+| A shortened conic | It is the part of the same curve, with the apex and the shoulder of that part. Its legs go along, the one at the cut without what held its direction. What becomes of the old apex and shoulder is what Trim leaves of them ([sketch-mirror-pattern.md](sketch-mirror-pattern.md)): the apex goes with its relations unless something else is on it, the shoulder stays on the conic where it holds it. |
+| The fullness of a shortened conic | It goes, as when the conic is trimmed: a part of a conic has another one. |
 | A segment with an equal length, or with a Point held in its middle | The relation stays, under its name, that of the sharp segment: `EqualDistance` between the ends it had, and for a middle the Point on the curve. The drawing does not move. |
 | An opening angle of a shortened Arc | It goes, as when the Arc is trimmed. |
 | A branch, a single end, an unsupported entity or a Point inside a segment | Return `WrongEntityKind`. |
 | A derived segment | Return `Derived`. |
 | A nonpositive or nonfinite radius | Return `OutOfRange(Positive)`. |
-| A radius below resolution, a tangent or reversing join, a non-planar pair, or no unique admissible contact pair | Return `Degenerate`. |
+| A radius below resolution, a tangent or reversing join, a non-planar pair, or no admissible contact pair | Return `Degenerate`. |
 
-For n Point references, identifying partners uses O(n log n) time and O(n) space. A shared corner needs only a scan of the entities. The construction of the tangent Arc is constant time for Lines and circles. The solver then applies all constraints of the batch. A free corner of two Lines retains its six degrees of freedom in the plane and nine in space.
+For n Point references, identifying partners uses O(n log n) time and O(n) space. A shared corner needs only a scan of the entities. The construction of the tangent Arc is one step for two Lines, otherwise about one per 0.1 rad that a contact turns along its curve. The solver then applies all constraints of the batch. A free corner of two Lines retains its six degrees of freedom in the plane and nine in space.
 
 ### 7. A spatial sketch takes the model as it is
 
@@ -410,7 +420,7 @@ Each step is usable on its own and leaves main green.
          2. Tangency of a line or an arc with a fixed curve at a shared end: the fixed curve takes part as the line along its unit tangent at that end (the equations of tangency take a straight direction, of a line or given). Done.
          3. On a plane of the model (a constraint of a point of a spatial sketch), principle 8. Done.
    5. The UI, in two parts:
-      1. The command that creates a 3D sketch; a free position on the work plane through the last point (the anchor of the tool, else what it holds while dragging, else the origin), XY, YZ or ZX, the one facing the view most where the chosen one is seen edge-on, Tab for the next, marked at the pointer with its name; the axes of the frame through the last point, which the pointer follows and which make their relation (along x, y, z); a point, the middle of a line, a point of the model and a curve where they lie in space; the tools and relations a 3D sketch has (`SPATIAL_TOOLS`, along z only in space, the pierce point, the grid, the angle raster and the derivations that project only in a plane). The kernel offers the points that Convert brings along (principle 7): the ends of an edge or a curve, its middle where it has two ends, the centre of a circle, an arc or an ellipse, each where it lies; what a plane has beside these, the places where curves outside cross it, there is none of. What a drag pulls goes where the user sees the pointer: [sketch-solver.md](sketch-solver.md), 10. Done.
+      1. The command that creates a 3D sketch; a free position on the work plane through the last point (the anchor of the tool, else what it holds while dragging, else the origin), XY, YZ or ZX, the one facing the view most where the chosen one is seen at less than about 19° (there everything would go more than three times as far as the pointer), Tab for the next, marked at the pointer with its name; the axes of the frame through the last point, which the pointer follows and which make their relation (along x, y, z); a point, the middle of a line, a point of the model and a curve where they lie in space; the tools and relations a 3D sketch has (`SPATIAL_TOOLS`, along z only in space, the pierce point, the grid, the angle raster and the derivations that project only in a plane). The kernel offers the points that Convert brings along (principle 7): the ends of an edge or a curve, its middle where it has two ends, the centre of a circle, an arc or an ellipse, each where it lies; what a plane has beside these, the places where curves outside cross it, there is none of. What a drag pulls goes where the user sees the pointer: [sketch-solver.md](sketch-solver.md), 10. Done.
       2. The geometry of a dimension in space: the kernel measures it where it lies (the points of a distance and its axis x, y or z; the centre and the normal of a radius; the vertex, the start, the sweep and the normal of an angle, unsigned in space, its vertex between skew lines the middle of their nearest points), the label is an offset in space (z = 0 in a planar sketch), the distances a pair offers include the one in z. The UI draws a dimension in its plane: a radius and an angle across their normal; a distance with its dimension line through the label along its direction, the label without a place off its middle in the plane through it that faces the viewer; a free position of a 3D sketch goes on that plane while a label is placed or moved, and the distance along the one axis the pointer lies between the points in is chosen, as in the plane. A planar sketch is the case in which every normal is +z. Done.
    6. Sweep and loft along it, in two parts:
       1. Row 1 of principle 5 for the pieces of a spatial sketch: each piece of a path carries the normal of the plane its curve lies in (`Curve::plane`: a circle or an ellipse that of its frame, a NURBS curve that of its control points, laid through them with `Plane::through_points`, the rule the planar faces of the operations take as well), any one along a straight piece; none for a spline that leaves every plane, which the sweep refuses with `UnsupportedPath` naming the spline. Lines and arcs in different planes and splines in a plane sweep; a loft takes the curves of a 3D sketch as guides as it takes those of a planar one. Done.

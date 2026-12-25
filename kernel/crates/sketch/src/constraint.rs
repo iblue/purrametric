@@ -136,8 +136,9 @@ pub enum GeometricConstraint<P, E> {
         /// The second curve.
         curve_b: E,
     },
-    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: two lines, two arcs,
-    /// or a spline by control points with a line, an arc, a conic, a fixed curve or another one.
+    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: any two of arcs,
+    /// conics, fixed curves and splines by control points but two fixed curves, and a line with another line or with a
+    /// spline by control points, as nothing else can be straight at its end.
     CurvatureContinuous {
         /// The first curve.
         curve_a: E,
@@ -666,6 +667,74 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
             Constraint::Geometric(G::VerticalPoints { a, b }) => points(Axis::Y, a, b),
             Constraint::Geometric(G::DepthPoints { a, b }) => points(Axis::Z, a, b),
             _ => None,
+        }
+    }
+
+    /// The entities whose direction the constraint takes where they are lines, in the order of its fields: it relates
+    /// something else to the straight line on which they lie, which a line without a length does not have. A constraint
+    /// of the length of a line, of its middle or of its own direction in the sketch is none of these.
+    ///
+    /// # Returns
+    /// The entities, of any kind the constraint takes there: a tangency names its two curves, lines or not.
+    ///
+    /// # Cost
+    /// Two allocations at most.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+    ///
+    /// let away: Constraint<u32, char> = Constraint::Value(V::PointLineDistance { point: 1, line: 'L', value: 2.0 });
+    /// assert_eq!(away.directions(), ['L']);
+    /// // The middle of a line without a length lies where its ends do.
+    /// let middle: Constraint<u32, char> = Constraint::Geometric(G::Midpoint { point: 1, curve: 'L' });
+    /// assert!(middle.directions().is_empty());
+    /// ```
+    pub fn directions(&self) -> Vec<E> {
+        use GeometricConstraint as G;
+        use ValueConstraint as V;
+        match self {
+            Constraint::Geometric(
+                G::Parallel { .. }
+                | G::Perpendicular { .. }
+                | G::Collinear { .. }
+                | G::Tangent { .. }
+                | G::CurvatureContinuous { .. }
+                | G::G3 { .. }
+                | G::Symmetric { .. }
+                | G::PointOnCurve { .. },
+            )
+            | Constraint::Value(V::PointLineDistance { .. } | V::LineLineDistance { .. } | V::Angle { .. }) => {
+                self.entities()
+            }
+            Constraint::Geometric(
+                G::HorizontalLine { .. }
+                | G::HorizontalPoints { .. }
+                | G::VerticalLine { .. }
+                | G::VerticalPoints { .. }
+                | G::DepthLine { .. }
+                | G::DepthPoints { .. }
+                | G::PointOnPlane { .. }
+                | G::LineOnPlane { .. }
+                | G::Concentric { .. }
+                | G::EqualLength { .. }
+                | G::EqualDistance { .. }
+                | G::EqualRadius { .. }
+                | G::Midpoint { .. }
+                | G::Fix { .. },
+            )
+            | Constraint::Value(
+                V::PointPointDistance { .. }
+                | V::HorizontalDistance { .. }
+                | V::VerticalDistance { .. }
+                | V::DepthDistance { .. }
+                | V::Radius { .. }
+                | V::Diameter { .. }
+                | V::ArcAngle { .. }
+                | V::Rho { .. }
+                | V::DistanceRatio { .. }
+                | V::CurveFraction { .. },
+            ) => Vec::new(),
         }
     }
 

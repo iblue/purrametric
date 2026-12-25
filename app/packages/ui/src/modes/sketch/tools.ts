@@ -17,7 +17,9 @@ import type { PatternDraft } from './pattern-draft';
 import { type OpConstraint, type Seen, type SketchLookup, SPANNING_DEGREE } from './sketch-model';
 import {
   type Excluded,
+  type KeepsLevel,
   NOTHING_EXCLUDED,
+  NOTHING_LEVEL,
   offeredCurves,
   type SketchHit,
   type Snap,
@@ -322,6 +324,8 @@ export interface SketchTool<S> {
   lineFrom?(state: S): LineOrigin | null;
   /** The objects that are no targets for the pointer, e.g. what is being dragged; none if not given. */
   excluded?(state: S, lookup: SketchLookup): Excluded;
+  /** The alignments that what the tool moves keeps anyway (see `KeepsLevel`); none if not given. */
+  keepsLevel?(state: S, lookup: SketchLookup): KeepsLevel;
   /** Whether the tool uses what the pointer snaps to now, so that it is marked; yes if not given. */
   marksSnap?(state: S): boolean;
   /** What the pointer can snap to now; everything if not given. */
@@ -374,6 +378,8 @@ export interface ToolInstance {
   lineFrom(): LineOrigin | null;
   /** See `SketchTool.excluded`. */
   excluded(lookup: SketchLookup): Excluded;
+  /** See `SketchTool.keepsLevel`. */
+  keepsLevel(lookup: SketchLookup): KeepsLevel;
   /** See `SketchTool.marksSnap`. */
   marksSnap(): boolean;
   /** See `SketchTool.snapScope`. */
@@ -425,6 +431,7 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     labelOf: (lookup) => tool.labelOf?.(state, lookup) ?? null,
     lineFrom: () => tool.lineFrom?.(state) ?? null,
     excluded: (lookup) => tool.excluded?.(state, lookup) ?? NOTHING_EXCLUDED,
+    keepsLevel: (lookup) => tool.keepsLevel?.(state, lookup) ?? NOTHING_LEVEL,
     marksSnap: () => tool.marksSnap?.(state) ?? true,
     snapScope: () => tool.snapScope?.(state) ?? WHOLE_SCOPE,
     prefers: (context) => tool.prefers?.(state, context) ?? null,

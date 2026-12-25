@@ -28,6 +28,7 @@ import {
   isExtendable,
   isFixed,
   isLeg,
+  legsOf,
   linesOnLegs,
   isSpline,
   outsideKind,
@@ -39,7 +40,9 @@ import {
 import {
   type Excluded,
   hitName,
+  type KeepsLevel,
   NOTHING_EXCLUDED,
+  NOTHING_LEVEL,
   relativeTo,
   type SketchHit,
   type Snap,
@@ -173,9 +176,9 @@ function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): readonl
  * What a dragged point, as found on its turn, must not snap to: itself, the entities on it and the curves the sketch
  * holds it on, which move with it on every turn (a line that turns with the handle of a spline lies under the pointer
  * wherever it goes, and the handle would stick to it), and on its own turn the other points of the entities on it,
- * which it would collapse them onto, and the lines on the legs of a conic among them: with its shoulder on one, or an
- * end on the leg of the other, it is no conic. Their copies on other turns lie elsewhere and stay targets: a point let
- * go on the copy of the other end of its line closes a ring.
+ * which it would collapse them onto, and the lines on the legs of a conic or a spline among them: with its shoulder on
+ * one, or an end on the leg of the other, a conic is none, and the polygon of a spline folds onto itself. Their copies on
+ * other turns lie elsewhere and stay targets: a point let go on the copy of the other end of its line closes a ring.
  */
 function hangingOn({ name: point, turn: on }: Seen, lookup: SketchLookup): Excluded {
   const moving = new Set<NameId>([point, ...(lookup.point(point)?.heldOn ?? [])]);
@@ -187,14 +190,27 @@ function hangingOn({ name: point, turn: on }: Seen, lookup: SketchLookup): Exclu
       for (const other of points) {
         collapsing.add(other);
       }
-      if (geometry.type === 'conic') {
-        for (const leg of linesOnLegs(geometry, lookup.sketch)) {
-          collapsing.add(leg);
-        }
+      for (const leg of linesOnLegs(geometry, lookup.sketch)) {
+        collapsing.add(leg);
       }
     }
   }
   return (name, turn) => moving.has(name) || (turn === on && collapsing.has(name));
+}
+
+/**
+ * The alignments a dragged point keeps wherever it goes: those with the points the sketch holds level with it. They go
+ * with it, so the line through one of them lies under the pointer all along the drag, and the point would stick to it as
+ * to a curve that holds it (see `hangingOn`). This counts for their copies on other turns as well.
+ */
+function levelWith(point: NameId, lookup: SketchLookup): KeepsLevel {
+  const { sameX, sameY } = lookup.point(point) ?? {};
+  return (axis, other) => {
+    const there = lookup.point(other);
+    return axis === 'vertical'
+      ? sameX !== undefined && there?.sameX === sameX
+      : sameY !== undefined && there?.sameY === sameY;
+  };
 }
 
 /**
@@ -370,6 +386,8 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
   labelOf: ({ pressed }, lookup) =>
     pressed?.kind === 'label' ? (lookup.constraint(pressed.constraint)?.dimension?.geometry ?? null) : null,
   excluded: ({ pressed }, lookup) => (pressed?.kind === 'point' ? hangingOn(pressed.point, lookup) : NOTHING_EXCLUDED),
+  keepsLevel: ({ pressed }, lookup) =>
+    pressed?.kind === 'point' ? levelWith(pressed.point.name, lookup) : NOTHING_LEVEL,
   snapScope: ({ pressed }) => (pressed?.kind === 'curve' ? TAKES_NOTHING : WHOLE_SCOPE),
   // What is dragged is placed by what the pointer snaps to or follows; a label is not.
   marksSnap: ({ pressed, dragging }) => dragging && (pressed?.kind === 'point' || pressed?.kind === 'curve'),
@@ -517,10 +535,10 @@ export interface FilletState {
 }
 
 /**
- * Rounds the clicked corner of two Lines or Arcs using the radius on the page. The kernel previews the arc at
- * the corner under the pointer, as it defines it, and refuses a corner that takes no arc of that radius. A corner with
- * another curve, e.g. a conic, or with one taken from the model is not marked; a click on it lets the kernel say why it
- * stays.
+ * Rounds the clicked corner of two curves that can be cut back (see `canBeCutBack`) using the radius on the page. The
+ * kernel previews the arc at the corner under the pointer, as it defines it, and refuses a corner that takes no arc of
+ * that radius. A corner with another curve, e.g. a spline, or with one taken from the model is not marked; a click on
+ * it lets the kernel say why it stays.
  */
 export const FILLET_TOOL: SketchTool<FilletState> = {
   id: 'fillet',
@@ -693,8 +711,12 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
       return (name) => name === picked.end || isSource(name, lookup);
     }
     const extendable = changeable(isExtendable, lookup);
+    const legs = legsOf(lookup.sketch);
+    // A leg is extended where it alone is meant, not in the place of its curve, which it runs along at its end.
     // A point several curves end at names none of them: there the curve under the pointer does.
-    return (name) => extendable(name) || pickedEnd({ kind: 'point', name, turn: 0 }, lookup, isExtendable) !== null;
+    return (name) =>
+      (extendable(name) && !legs.has(name)) ||
+      pickedEnd({ kind: 'point', name, turn: 0 }, lookup, isExtendable) !== null;
   },
   revised: (state, lookup) =>
     state.picked && lookup.entity(state.picked.entity) && lookup.point(state.picked.end) ? state : NO_END,

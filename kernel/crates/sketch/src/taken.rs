@@ -93,7 +93,9 @@ impl Sketch {
     /// [`SketchError::Lost`] with the objects the derivations no longer yield although constraints or entities of the
     /// user still use them; [`SketchError::Degenerate`] for a yielded entity that is degenerate;
     /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it, or a pattern about it,
-    /// needs the old one; those of the solve ([`Sketch::solve`]).
+    /// needs the old one; those of the solve ([`Sketch::solve`]); [`SketchError::Overconstrained`] or
+    /// [`SketchError::NoDirection`] where a line loses its length whose direction a constraint takes
+    /// ([`Sketch::lost_direction`]).
     ///
     /// # Cost
     /// O(yielded objects · (entities + constraints)) for the checks of what is removed and changed, a relation of names
@@ -170,7 +172,11 @@ impl Sketch {
         changed |= work.let_go_unused(&update.accompanying);
         work.lay_out_followers(&moved, solved);
         let before = Before { solved, laid: self };
+        let was = solved;
         let solved = solve(&work, before, &[], Diagnosis::Conflicts)?;
+        if let Some(error) = work.lost_direction(was, &solved) {
+            return Err(error);
+        }
         Ok(if changed { solved.analyzed() } else { solved.sketch })
     }
 

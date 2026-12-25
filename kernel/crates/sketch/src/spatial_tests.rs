@@ -791,11 +791,49 @@ fn the_radius_and_the_opening_of_an_arc_in_space_are_held() {
 fn an_arc_in_space_is_tangent_only_at_an_end_it_shares() {
     let mut edits = tilted_arc_edits(0, 0.0, 2.0, None);
     edits.extend(line_edits(5, Vec3::new(4.0, -6.0, 9.0), Vec3::new(9.0, -6.0, 9.0)));
-    edits.push(condition(G::Tangent {
-        curve_a: created(7, 0),
-        curve_b: created(4, 0),
-    }));
-    assert!(matches!(spatial().edit(&edits), Err(SketchError::PlanarOnly(Some(_)))));
+    let (sketch, made) = spatial().edit(&edits).expect("two curves that do not meet");
+    let [line, arc] = [&made[7][0], &made[4][0]];
+    let tangent = condition(G::Tangent {
+        curve_a: SketchRef::Name(line.clone()),
+        curve_b: SketchRef::Name(arc.clone()),
+    });
+    let refused = SketchError::NoSharedEnd {
+        a: line.clone(),
+        b: arc.clone(),
+    };
+    assert_eq!(sketch.edit(&[tangent]).err(), Some(refused));
+}
+
+#[test]
+fn a_spline_that_ends_inside_an_arc_in_space_is_refused_with_both_and_not_with_its_leg() {
+    let mut edits = tilted_arc_edits(0, 0.0, 2.0, None);
+    let through = [
+        on_tilted_circle(0.5),
+        Vec3::new(20.0, 3.0, 9.0),
+        Vec3::new(30.0, -4.0, 2.0),
+    ];
+    edits.extend(through.map(|position| SketchEdit::AddPoint { position }));
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: (5..8).map(|edit| created(edit, 0)).collect(),
+            ends: CubicEnds::Open([None, None]),
+            nodes: None,
+        }),
+        construction: false,
+    });
+    let (sketch, made) = spatial().edit(&edits).expect("a spline from a place of the arc");
+    let [spline, arc] = [&made[8][0], &made[4][0]];
+    for (a, b) in [(spline, arc), (arc, spline)] {
+        let tangent = condition(G::Tangent {
+            curve_a: SketchRef::Name(a.clone()),
+            curve_b: SketchRef::Name(b.clone()),
+        });
+        let refused = SketchError::NoSharedEnd {
+            a: a.clone(),
+            b: b.clone(),
+        };
+        assert_eq!(sketch.edit(&[tangent]).err(), Some(refused));
+    }
 }
 
 #[test]
@@ -1320,4 +1358,52 @@ fn a_line_and_an_arc_are_extended_in_space_to_what_they_meet_there() {
         target: named(&c[7][0]),
     });
     assert!(matches!(s.edit(&misses), Err(SketchError::NoIntersection(_))));
+}
+
+#[test]
+fn a_distance_from_a_line_that_no_length_of_it_meets_is_no_solution_with_a_line_of_none() {
+    // A line up from the origin, as long as it likes, and a point beside it, 20 mm away along y and from the line.
+    let mut edits = line_edits(0, Vec3::ZERO, Vec3::new(0.0, 0.0, 2.6));
+    let (foot, line, beside) = (created(0, 0), created(2, 0), created(5, 0));
+    let away = 20.0;
+    edits.extend([
+        condition(G::Fix { point: foot.clone() }),
+        condition(G::DepthLine { line: line.clone() }),
+        SketchEdit::AddPoint {
+            position: Vec3::new(0.0, away, 0.0),
+        },
+        dimension(V::HorizontalDistance {
+            a: foot.clone(),
+            b: beside.clone(),
+            value: 0.0,
+        }),
+        dimension(V::DepthDistance {
+            a: foot.clone(),
+            b: beside.clone(),
+            value: 0.0,
+        }),
+        dimension(V::VerticalDistance {
+            a: foot,
+            b: beside.clone(),
+            value: away,
+        }),
+        dimension(V::PointLineDistance {
+            point: beside,
+            line,
+            value: away,
+        }),
+    ]);
+    let (s, names) = build(&edits);
+    let (line, along_y) = (&names[2][0], &names[8][0]);
+    // From 1 mm to 41 mm, past the one value that is possible.
+    for step in 0..=160 {
+        let value = 1.0 + 0.25 * f64::from(step);
+        match s.solved_with_values(&[(along_y.clone(), value)]) {
+            Ok(solved) => {
+                assert!((value - away).abs() < 1e-6, "{value} is taken");
+                assert!(direction(&solved, line).length() > 1.0, "the line keeps a length");
+            }
+            Err(error) => assert!((value - away).abs() > 1e-6, "the possible one is refused: {error:?}"),
+        }
+    }
 }

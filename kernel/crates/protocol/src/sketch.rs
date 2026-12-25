@@ -107,12 +107,12 @@ pub enum SketchOp {
         /// The entity it extends to.
         target: SketchRef,
     },
-    /// Round the corner of two Lines or Arcs with a tangent Arc. The corner stays on both supporting curves.
+    /// Round the corner of two Lines, Arcs or conics with a tangent Arc. The corner stays on both supporting curves.
     /// Creates the Arc, its centre, start, middle and end, then two tangencies, two constraints of the
     /// corner on the curves and the radius. Each shortened Arc with a referenced midpoint adds its new
     /// midpoint and a constraint of the old one on its circle. An equal length and a point held in the middle of a
     /// segment stay those of the segment up to the sharp corner; the latter adds a constraint of the point on the
-    /// curve.
+    /// curve. A shortened conic adds its new apex and its new shoulder; its fullness (`rho`) goes.
     Fillet {
         /// The corner point.
         corner: SketchRef,
@@ -895,8 +895,9 @@ pub enum ConstraintSpec<R> {
         /// The second curve.
         curve_b: R,
     },
-    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: two lines, two
-    /// arcs, or a spline by control points with a line, an arc, a conic, a curve of the model or another one.
+    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: any two of arcs,
+    /// conics, curves of the model and splines by control points but two curves of the model, and a line with another
+    /// line or with a spline by control points, as nothing else can be straight at its end.
     CurvatureContinuous {
         /// The first curve.
         curve_a: R,
@@ -1312,6 +1313,15 @@ pub struct SketchPointView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<NameId>>")]
     pub held_on: Vec<NameId>,
+    /// The point that stands for those that have the same x as this one wherever the sketch goes, itself among them:
+    /// two points of a planar sketch keep the same x where this is the same. A relation that says so says nothing new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub same_x: Option<NameId>,
+    /// The same for y.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub same_y: Option<NameId>,
     /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
     pub derivation: Option<NameId>,
     /// The point it is the copy of on another turn of a Surface Sketch: it follows its original.

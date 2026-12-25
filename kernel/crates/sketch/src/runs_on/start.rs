@@ -309,6 +309,14 @@ impl<'a> Start<'a> {
         }
     }
 
+    /// The sketch as it is laid here, with the shoulder of every conic in its triangle, however much of that was
+    /// carried ([`Sketch::put_shoulders_in_their_triangles`]).
+    pub(super) fn into_sketch(self) -> Sketch {
+        let mut sketch = self.laid;
+        sketch.put_shoulders_in_their_triangles(self.before.solved, &self.signs);
+        sketch
+    }
+
     /// Whether the point is an image that follows from a carried point.
     fn follows_carried(&self, point: SketchPointId) -> bool {
         let follows = self.sketch.followed_by_image(point);
@@ -442,7 +450,6 @@ impl Sketch {
             }
         }
         has_moved |= start.go_on();
-        start.laid.put_shoulders_in_their_triangles(before.solved, &start.signs);
-        has_moved.then_some(start.laid)
+        has_moved.then(|| start.into_sketch())
     }
 }

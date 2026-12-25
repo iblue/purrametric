@@ -368,7 +368,8 @@ fn a_surface_with_more_spans_than_the_finest_grid_has_cells_unrolls_as_its_close
     )
     .expect("a line");
     let surface = Surface::Nurbs(Arc::new(
-        NurbsSurface::revolution(&line, &frame(), TAU, MANY_SPANS_ACCURACY).expect("a regular cylinder"),
+        NurbsSurface::revolution(&line, &frame(), TAU, MANY_SPANS_ACCURACY, LINEAR_RESOLUTION)
+            .expect("a regular cylinder"),
     ));
     let region = Box2::new(Vec2::new(0.3, -1.0), Vec2::new(2.0, 2.5));
     for uv in samples(region, 6) {

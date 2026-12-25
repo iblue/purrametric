@@ -25,9 +25,9 @@
 //! A sketch is planar or spatial ([`SketchSpace`]). The points of a planar sketch lie in the plane z = 0 of its frame,
 //! and z is no unknown. A spatial sketch has x, y and z of every point as unknowns and takes points, lines, arcs (in
 //! the plane of their three points) and splines; what works in the plane (circles, ellipses, conics, texts, the shapes
-//! but the arcs, mirrors, patterns about a point, derivations but Convert, tangency of an arc anywhere but at a shared
-//! end, regions) it refuses with [`SketchError::PlanarOnly`] or, for regions, has none. It is split, trimmed and
-//! extended where curves meet in space. The constraints are the same in both; a condition at a point has a row per
+//! but the arcs, mirrors, patterns about a point, derivations but Convert, regions) it refuses with
+//! [`SketchError::PlanarOnly`] or, for regions, has none. An arc is tangent in it only to a curve it shares an end with
+//! ([`SketchError::NoSharedEnd`]). It is split, trimmed and extended where curves meet in space. The constraints are the same in both; a condition at a point has a row per
 //! coordinate, a condition across a direction one row per component across it (one in the plane, two in space), and
 //! distances from lines and angles have no side or sense in space. Ellipses, splines and texts take fewer constraints
 //! and edits than lines and arcs: only a line and an arc are extended, a text is not split or trimmed and takes no
@@ -55,6 +55,8 @@ mod arc_anew;
 mod before;
 mod bridge;
 mod chamfer;
+mod conic_joint;
+mod conics_put_back;
 mod constraint;
 mod content;
 mod contours;
@@ -139,6 +141,8 @@ mod wall_tests;
 mod axis_pattern_tests;
 #[cfg(test)]
 mod chamfer_tests;
+#[cfg(test)]
+mod conic_fillet_tests;
 #[cfg(test)]
 mod conic_operations_tests;
 #[cfg(test)]

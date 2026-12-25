@@ -28,7 +28,8 @@
 //! A conic is torn by the start itself: a chord moved past the apex has it on its other side by then, so the conic is
 //! lost before anything is solved. There only the second way is tried, and what the conic was is taken from its start.
 //! The same tears it where one of its points was merged into another one: that starts where the conic had the point it
-//! replaced.
+//! replaced. So does the second way of an arc or an ellipse one of whose points was merged into another one far away. One
+//! that is cut back has points made for it and is not torn.
 //!
 //! A point of a group lies at x + t + R(q) · v − v: x its own unknowns, t and q the motion of the group and v its place
 //! at the start seen from the middle of the group. R(q) is the rotation of the quaternion q = (a, b) of any length,
@@ -439,8 +440,32 @@ pub(crate) struct Collapse {
     pub(crate) held_by: Vec<ConstraintId>,
 }
 
-/// The first entity of the user that has a size in `before`, or where it is new in `sketch`, and none in `solution`, a
-/// solution of `sketch`, with the constraints that let it have none. One a point of which was merged into another point
+/// `start` with the points of `entity` where it had them in `was`, as far as others are in their place in `sketch`:
+/// what it was before a point of it was merged into another one. `start` itself where none was.
+///
+/// # Cost
+/// O(points of the entity), and a copy of `start` where a point was merged.
+fn with_its_own_points<'a>(
+    sketch: &Sketch,
+    was: &Sketch,
+    system: &System,
+    start: &'a Vector,
+    entity: EntityId,
+) -> Cow<'a, Vector> {
+    let had = was.try_entity(entity).map(|e| e.geometry.points());
+    let has = sketch.entity(entity).geometry.points();
+    match had.filter(|had| had.len() == has.len() && *had != has) {
+        Some(had) => {
+            let mut own = start.clone();
+            system.put_where_replaced(&mut own, has.into_iter().zip(had), was);
+            Cow::Owned(own)
+        }
+        None => Cow::Borrowed(start),
+    }
+}
+
+/// The first entity of the user among those `asks` holds for that has a size in `before`, or where it is new in
+/// `sketch`, and none in `solution`, a solution of `sketch`, with the constraints that let it have none. One a point of which was merged into another point
 /// has the size it had with its own. A conic whose apex lies on the other side of its chord is there; one whose
 /// shoulder does not lie between the chord and the apex is not.
 ///
@@ -451,6 +476,7 @@ pub(crate) struct Collapse {
 /// # Parameters
 /// - `sketch`: `before` with the change, not solved.
 /// - `system`: the system `solution` was found with.
+/// - `asks`: whether an entity is asked for its size.
 ///
 /// # Preconditions
 /// `solution` has the points, entities and constraints of `sketch`.
@@ -459,27 +485,24 @@ pub(crate) struct Collapse {
 /// O(entities · log entities), and O(points) per entity with another point than before; where little is left of a size
 /// that of [`is_rest_of_nothing`] more; for an entity that collapses, two evaluations and that of
 /// [`Matrix::rows_giving`].
-pub(crate) fn collapse(sketch: &Sketch, before: &Sketch, solution: &Sketch, system: &System) -> Option<Collapse> {
+pub(crate) fn collapse(
+    sketch: &Sketch,
+    before: &Sketch,
+    solution: &Sketch,
+    system: &System,
+    asks: impl Fn(EntityId) -> bool,
+) -> Option<Collapse> {
     let (start, x) = (system.state_of(sketch), system.state_of(solution));
-    let start_of = |entity: EntityId| {
-        let was = before.try_entity(entity).map(|e| e.geometry.points());
-        let is = sketch.entity(entity).geometry.points();
-        match was.filter(|was| was.len() == is.len() && *was != is) {
-            Some(was) => {
-                let mut own = start.clone();
-                system.put_where_replaced(&mut own, is.into_iter().zip(was), before);
-                Cow::Owned(own)
-            }
-            None => Cow::Borrowed(&start),
-        }
-    };
     let is_lost = |start: &Vector, size: Size| match (size, size.fate(start, &x, system.dimension())) {
         (Size::Side(_), _) | (_, Fate::Stays) => false,
         (_, Fate::Vanishes) => true,
         (_, Fate::Dwindles(rest)) => is_rest_of_nothing(system, &x, rest),
     };
-    let (entity, size, start) = own_sizes(sketch, system).into_iter().find_map(|(entity, size)| {
-        let start = start_of(entity);
+    let mut sizes = own_sizes(sketch, system)
+        .into_iter()
+        .filter(|&(entity, _)| asks(entity));
+    let (entity, size, start) = sizes.find_map(|(entity, size)| {
+        let start = with_its_own_points(sketch, before, system, &start, entity);
         is_lost(&start, size).then_some((entity, size, start))
     })?;
     let beside = moved_beside(system, &Group::all(sketch, system, &start, &[]), &start);
@@ -537,24 +560,24 @@ pub(crate) fn contradicted(sketch: &Sketch, before: &Sketch, of: &[ConstraintId]
 struct Beginning {
     /// The places of all points and the radii.
     start: Vector,
-    /// The points that lie where a conic had another one.
+    /// The points that lie where an entity had another one.
     replaced: Vec<Replaced>,
 }
 
-/// A point that a conic has got in the place of another one, as the two were merged. It lies at the start of a way
-/// where the conic had that one.
+/// A point that an entity with equations of its own ([`holds_its_points`]) has got in the place of another one, as the
+/// two were merged. It lies at the start of a way where the entity had that one.
 struct Replaced {
-    /// The points of the conic that have unknowns, by the columns of their first coordinates, and the point.
-    conic: Vec<usize>,
+    /// The points of the entity that have unknowns, by the columns of their first coordinates, and the point.
+    entity: Vec<usize>,
     column: usize,
-    /// Where the conic had the other one.
+    /// Where the entity had the other one.
     there: Vec3,
     /// Where the point lies for everything else that is on it.
     beside: Vec3,
 }
 
 /// Where the ways of [`followed`] start, in the order they are tried: the start of `system`, and if the change moved
-/// something the model holds or a conic has got another point, the start as it lay ([`as_it_lay`]). Where that tore one
+/// something the model holds or an entity has got another point, the start as it lay ([`as_it_lay`]). Where that tore one
 /// of the conics among `sizes`, so that some of its points are where they went and the others where they were, only the
 /// latter, as the conic is lost at the former.
 ///
@@ -586,7 +609,10 @@ fn beginnings(sketch: &Sketch, was: &Sketch, system: &System, sizes: &[(EntityId
 }
 
 /// The start of `system` as it lay in `was`: with what the model holds where it was ([`System::start_as_it_lay`]), and
-/// with a point that a conic has got in the place of another one where the conic had that one.
+/// with a point that an entity whose points hold each other ([`holds_its_points`]) has got in the place of another one
+/// where the entity had that one. A point that several of them have got lies where the last of them had its own. An
+/// entity with a point that is new was cut back, as from a corner that is rounded: it lies as the part that is left.
+/// Not so if the new point is one of the model, which was taken in to be merged.
 ///
 /// # Cost
 /// O(points + entities).
@@ -595,21 +621,25 @@ fn as_it_lay(sketch: &Sketch, was: &Sketch, system: &System) -> Beginning {
     let mut start = system.start_as_it_lay(sketch, was);
     let mut replaced = Vec::new();
     for (id, entity) in sketch.entities() {
-        let there = was.try_entity(id).map(|e| &e.geometry);
-        let (EntityGeometry::Conic(now), Some(EntityGeometry::Conic(there))) = (&entity.geometry, there) else {
+        let Some(there) = was.try_entity(id).map(|e| &e.geometry) else {
             continue;
         };
+        if !(holds_its_points(&entity.geometry) && holds_its_points(there)) {
+            continue;
+        }
         let has_unknowns = |&(point, _): &(SketchPointId, SketchPointId)| system.has_unknowns(point);
-        let points: Vec<(SketchPointId, SketchPointId)> = now
-            .to_array()
-            .into_iter()
-            .zip(there.to_array())
-            .filter(has_unknowns)
-            .collect();
+        let now = entity.geometry.points();
+        let points: Vec<(SketchPointId, SketchPointId)> =
+            now.into_iter().zip(there.points()).filter(has_unknowns).collect();
+        let is_made_for_it =
+            |&(point, _): &(SketchPointId, SketchPointId)| was.try_point(point).is_none() && !sketch.is_fixed(point);
+        if points.iter().any(is_made_for_it) {
+            continue;
+        }
         for (point, old) in points.iter().filter(|(point, old)| point != old) {
             let column = system.point_column(*point);
             replaced.push(Replaced {
-                conic: points.iter().map(|&(p, _)| system.point_column(p)).collect(),
+                entity: points.iter().map(|&(p, _)| system.point_column(p)).collect(),
                 column,
                 there: was.point(*old).position,
                 beside: place(&start, dimension, column),
@@ -622,6 +652,26 @@ fn as_it_lay(sketch: &Sketch, was: &Sketch, system: &System) -> Beginning {
         }
     }
     Beginning { start, replaced }
+}
+
+/// Whether the points of an entity hold each other by equations of its own, so that one of them put elsewhere tears it:
+/// the radii of an arc, the axes of an ellipse, the triangle of a conic. Every other entity is one wherever its points
+/// lie.
+fn holds_its_points(geometry: &EntityGeometry<SketchPointId>) -> bool {
+    match geometry {
+        EntityGeometry::Arc(_)
+        | EntityGeometry::Ellipse(_)
+        | EntityGeometry::EllipticalArc(_)
+        | EntityGeometry::Conic(_) => true,
+        EntityGeometry::Point(_)
+        | EntityGeometry::Line(_)
+        | EntityGeometry::Circle(_)
+        | EntityGeometry::InterpolatingSpline(_)
+        | EntityGeometry::ControlPointSpline(_)
+        | EntityGeometry::Text(_)
+        | EntityGeometry::FixedCurve(_)
+        | EntityGeometry::FixedPlane(_) => false,
+    }
 }
 
 /// A course on which [`followed`] seeks a solution.
@@ -644,6 +694,14 @@ impl Course {
     const ALL: [Course; 3] = [Course::Held, Course::HeldBeside, Course::GivingWay];
 }
 
+/// What [`followed`] finds.
+pub(crate) struct Followed {
+    /// The solution to take; none where the direct one stays, or none is found either.
+    pub(crate) solution: Option<GaussNewtonResult>,
+    /// How many entities vanish in the one that is taken, by the sizes they lose; 0 where there is none.
+    pub(crate) vanished: usize,
+}
+
 /// The solution followed from the start of a solve, where the direct one is none, or takes an entity of the user to
 /// nothing (see the module). Of the direct solution and those found the one in which the fewest entities vanish, the
 /// first of equal ones.
@@ -655,9 +713,6 @@ impl Course {
 /// - `shoulders`: the shoulders of its conics that go with their triangles.
 /// - `direct`: the solution of the direct solve, if it found one.
 /// - `bounds`: the target and the accepted residual of a solve ([`GaussNewton::follow`]).
-///
-/// # Returns
-/// None where the direct solution stays, or none is found either.
 ///
 /// # Cost
 /// O(entities) where the direct solve found a solution in which enough is left of every size. Else a decomposition to
@@ -673,20 +728,38 @@ pub(crate) fn followed(
     shoulders: &Shoulders,
     direct: Option<&Vector>,
     bounds: (f64, f64),
-) -> Option<GaussNewtonResult> {
+) -> Followed {
     let sizes = own_sizes(sketch, system);
     let beginnings = beginnings(sketch, was, system, &sizes);
     // What had which size, told where the first way starts, with the shoulders in their triangles.
     let sized = shoulders.carried(&beginnings.first().expect("a way starts somewhere").start);
-    let vanishing = |x: &Vector| vanishing(system, &sizes, &sized, x);
+    // One that has got another point has two sizes, that with the point where it lies, which the user asked for, and
+    // that with its own one. It vanishes where little is left of both.
+    let vanishes_as_it_was =
+        |entity: EntityId, x: &Vector| match with_its_own_points(sketch, was, system, &sized, entity) {
+            Cow::Borrowed(_) => true,
+            Cow::Owned(own) => {
+                let sizes: Vec<_> = sizes.iter().copied().filter(|&(of, _)| of == entity).collect();
+                !vanishing(system, &sizes, &own, x).is_empty()
+            }
+        };
+    let vanishing = |x: &Vector| {
+        let mut lost = vanishing(system, &sizes, &sized, x);
+        lost.retain(|&entity| vanishes_as_it_was(entity, x));
+        lost
+    };
     let mut least = direct.map(vanishing);
+    let none = |vanished: usize| Followed {
+        solution: None,
+        vanished,
+    };
     if least.as_ref().is_some_and(Vec::is_empty) {
-        return None;
+        return none(0);
     }
     // Asked where the direct solve started: there the conditions of the model hold, against which one of the user is
     // told.
     if direct.is_none() && contradicts_itself(sketch, system, &system.start()) {
-        return None;
+        return none(0);
     }
     let shapes = |of: &[EntityId]| -> Vec<Size> {
         let shape = |&entity| Size::shape(&sketch.entity(entity).geometry, entity, system);
@@ -733,7 +806,10 @@ pub(crate) fn followed(
             };
             let left = vanishing(&found.x);
             if left.is_empty() {
-                return Some(found);
+                return Followed {
+                    solution: Some(found),
+                    vanished: 0,
+                };
             }
             vanishes.extend(&left);
             if least.as_ref().is_none_or(|least| left.len() < least.len()) {
@@ -741,7 +817,10 @@ pub(crate) fn followed(
             }
         }
     }
-    best
+    Followed {
+        solution: best,
+        vanished: least.map_or(0, |vanishes| vanishes.len()),
+    }
 }
 
 /// Whether the conditions of a system contradict each other as far as its start tells ([`is_contradiction`]): then no
@@ -796,7 +875,7 @@ impl Group {
     /// points that cannot move; two or more each with these.
     ///
     /// # Parameters
-    /// - `replaced`: the points that lie at `start` where a conic had another one. For the group of that conic one at
+    /// - `replaced`: the points that lie at `start` where an entity had another one. For the group of that entity one at
     ///   which it ends lies there, for every other where it is.
     fn all(sketch: &Sketch, system: &System, start: &Vector, replaced: &[Replaced]) -> Vec<Group> {
         let columns = |ids: BTreeSet<SketchPointId>| -> Vec<usize> {
@@ -810,7 +889,7 @@ impl Group {
         let group = |HangingGroup { points, held_at }: HangingGroup| {
             let points = columns(points);
             let seen = |column: usize| {
-                let of_the_group = |replaced: &&Replaced| replaced.conic.iter().any(|c| points.contains(c));
+                let of_the_group = |replaced: &&Replaced| replaced.entity.iter().any(|c| points.contains(c));
                 let mut here = replaced.iter().filter(|replaced| replaced.column == column);
                 let own = here.clone().find(of_the_group).map(|replaced| replaced.there);
                 own.or_else(|| here.next().map(|replaced| replaced.beside))
@@ -1209,8 +1288,9 @@ mod tests {
     use super::*;
     use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
     use crate::edit::SketchEdit;
-    use crate::entity::SketchPoint;
+    use crate::entity::{EllipticalArcEntity, SketchPoint};
     use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec, Steps};
+    use crate::sketch::SketchSpace;
     use crate::test_support::{arc, constrain, empty, entity, ground, line, named, point, sketch_name};
 
     #[test]
@@ -1560,7 +1640,7 @@ mod tests {
         let evaluate = |x: &Vector| system.evaluate(x);
         let direct = GaussNewton::solve(evaluate, start.clone(), &start, &ones, 1e-8, 1e-7).ok();
         let direct = direct.map(|solution| solution.x);
-        let found = followed(s, s, &system, &ones, &shoulders, direct.as_ref(), (1e-8, 1e-7));
+        let found = followed(s, s, &system, &ones, &shoulders, direct.as_ref(), (1e-8, 1e-7)).solution;
         (direct, found.map(|solution| solution.x))
     }
 
@@ -1739,5 +1819,109 @@ mod tests {
             [radius(0.1), radius(0.0), radius(-3.0)],
             [Fate::Stays, Fate::Vanishes, Fate::Vanishes]
         );
+    }
+
+    /// An arc about (0, 0, 0) of the radius 10 from azimuth 0 to `opening` degrees, tilted about the x axis in a sketch
+    /// in space, with a point held at `far`: the sketch, the arc and that point.
+    fn arc_and_a_held_point(space: SketchSpace, opening: f64, far: Vec3) -> (Sketch, EntityId, SketchPointId) {
+        let (mut s, tilt) = match space {
+            SketchSpace::Planar => (empty(), 0.0),
+            SketchSpace::Spatial => (Sketch::new_spatial(sketch_name(), ground()), 0.6),
+        };
+        let mut at = |share: f64| {
+            let angle = (share * opening).to_radians();
+            let (x, y) = (10.0 * cos(angle), 10.0 * sin(angle));
+            s.insert_point(Vec3::new(x, y * cos(tilt), y * sin(tilt))).0
+        };
+        let [start, mid, end] = [0.0, 0.5, 1.0].map(&mut at);
+        let center = s.insert_point(Vec3::ZERO).0;
+        let far = s.insert_point(far).0;
+        let id = arc(&mut s, center, start, mid, end);
+        constrain(&mut s, Constraint::Geometric(G::Fix { point: far }));
+        (s, id, far)
+    }
+
+    /// The sketch with `remove` merged into `keep`.
+    fn merged(s: &Sketch, keep: SketchPointId, remove: SketchPointId) -> Sketch {
+        let [keep, remove] = [keep, remove].map(|p| named(&s.point(p).name));
+        let merge = SketchEdit::MergePoints { keep, remove };
+        s.edit(&[merge]).expect("the entity goes along").0
+    }
+
+    /// Where the points of an entity lie, in the order of [`EntityGeometry::points`].
+    fn places(s: &Sketch, id: EntityId) -> Vec<Vec3> {
+        let points = s.entity(id).geometry.points();
+        points.into_iter().map(|p| s.point(p).position).collect()
+    }
+
+    #[test]
+    fn an_arc_one_of_whose_points_is_merged_into_a_point_far_away_stays_an_arc_through_it() {
+        let ways = [(20.0, 0.0), (-60.0, 10.0), (30.0, 150.0), (0.0, -150.0)];
+        for space in [SketchSpace::Planar, SketchSpace::Spatial] {
+            for opening in [60.0, 170.0, 250.0, 330.0] {
+                for (x, y) in ways {
+                    let far = Vec3::new(x, y, 0.0);
+                    let (s, id, held) = arc_and_a_held_point(space, opening, far);
+                    for (i, point) in s.entity(id).geometry.points().into_iter().enumerate() {
+                        let what = format!("{space:?}, open by {opening}, its point {i} to {far:?}");
+                        let after = merged(&s, held, point);
+                        let at = places(&after, id);
+                        assert!(at[i].coincides(far, LINEAR_RESOLUTION), "{what}");
+                        let radii = [1, 2, 3].map(|k| at[k].dist(at[0]));
+                        assert!(
+                            (radii[1] - radii[0]).abs() < 1e-8 && (radii[2] - radii[0]).abs() < 1e-8,
+                            "{what}"
+                        );
+                        // Less than a tenth of what it was counts as vanished.
+                        assert!(radii[0] > 1.0, "{what}: {radii:?}");
+                        assert!(after.entity_curve(id).expect("an arc").is_some(), "{what}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_arc_whose_end_is_merged_into_a_point_close_to_its_start_becomes_short_and_the_point_stays() {
+        let close = Vec3::new(10.0, 0.5, 0.0);
+        let (s, id, held) = arc_and_a_held_point(SketchSpace::Planar, 60.0, close);
+        let after = merged(&s, held, s.entity(id).geometry.arc().end);
+        assert!(places(&after, id)[3].coincides(close, LINEAR_RESOLUTION));
+        assert!(after.entity_curve(id).expect("an arc").is_some());
+    }
+
+    #[test]
+    fn an_arc_of_an_ellipse_whose_centre_is_merged_into_a_point_far_away_keeps_both_axes() {
+        for (way, azimuth) in [(20.0, 355.0_f64), (300.0, 340.0), (300.0, 345.0)] {
+            let far = Vec3::new(way * cos(azimuth.to_radians()), way * sin(azimuth.to_radians()), 0.0);
+            let mut s = empty();
+            let on = |t: f64| (15.0 * cos(t), 8.0 * sin(t));
+            let [center, major, minor] = [(0.0, 0.0), (15.0, 0.0), (0.0, 8.0)].map(|(x, y)| point(&mut s, x, y));
+            let [start, mid, end] = [0.3, 1.5, 3.0].map(on).map(|(x, y)| point(&mut s, x, y));
+            let held = point(&mut s, far.x, far.y);
+            let id = entity(
+                &mut s,
+                EntityGeometry::EllipticalArc(EllipticalArcEntity {
+                    center,
+                    major,
+                    minor,
+                    start,
+                    mid,
+                    end,
+                }),
+            );
+            constrain(&mut s, Constraint::Geometric(G::Fix { point: held }));
+            let after = merged(&s, held, center);
+            let points = places(&after, id);
+            assert!(points[0].coincides(far, LINEAR_RESOLUTION), "{far:?}");
+            assert!(
+                points[1].dist(far) > 1.5 && points[2].dist(far) > 0.8,
+                "{far:?}: {points:?}"
+            );
+            assert!(
+                after.entity_curve(id).expect("an arc of an ellipse").is_some(),
+                "{far:?}"
+            );
+        }
     }
 }

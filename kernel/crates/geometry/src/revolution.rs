@@ -7,6 +7,8 @@
 //! periodic for a full turn and clamped with the tangents of the circle otherwise. The control point (i, j) is the turn
 //! of Q_j by the control point (a_i, b_i) of that spline in place of (cos u, sin u), so the surface at (u, v) is the
 //! curve at v turned by u up to the error of the spline of the circle, times the distance of the curve from the axis.
+//! A rational curve is the quotient of two such sums over its weights w_j. As the turn is linear and the basis along u
+//! sums to 1, the surface with the weight w_j at every (i, j) is the turn of the quotient.
 //!
 //! The error of a cubic spline through a function with its derivatives at the ends (complete or periodic) is at most
 //! 5/384 · h⁴ · max |f⁗| per coordinate for the spacing h of its nodes; for the unit circle |f⁗| ≤ 1 in each
@@ -16,7 +18,9 @@
 //! passes through (1, 0) there). The parameter u is the angle of the turn within that error.
 //!
 //! A control point on the axis does not move in the turn: a row of the surface of one point, a pole, where an end of
-//! the curve lies on the axis.
+//! the curve lies on the axis. Where the curve leaves the axis along it, the next control point lies on the axis too.
+//! Both are put on it exactly ([`put_on_axis`]): a row beside the pole of no more than the tolerance across would turn
+//! the surface over there.
 
 use std::cmp::Ordering;
 use std::f64::consts::{SQRT_2, TAU};
@@ -46,19 +50,20 @@ impl NurbsSurface {
     /// The surface `profile` sweeps turning about the z axis of `frame` by `angle`, counterclockwise looking against z:
     /// u the angle of the turn from 0 at the profile, v the parameter of the profile; periodic in u for a full turn.
     /// See the module for the construction; the surface lies within `accuracy` of the exact surface of revolution, and
-    /// at u = 0 it is the profile.
+    /// at u = 0 it is the profile, up to `tol` at an end on the axis.
     ///
     /// # Parameters
-    /// - `profile`: the curve that turns, without weights.
+    /// - `profile`: the curve that turns, rational or not.
     /// - `frame`: the axis of the turn, its z axis through its origin.
     /// - `angle`: the angle of the turn, in (0, 2π]; 2π is a full turn.
     /// - `accuracy`: the largest distance of the surface from the exact surface of revolution, in mm.
+    /// - `tol`: the distance from the axis within which an end of the profile lies on it, in mm.
     ///
     /// # Returns
-    /// The surface, with a pole where an end control point of the profile lies on the axis exactly.
+    /// The surface, with a pole where an end of the profile lies on the axis.
     ///
     /// # Preconditions
-    /// The profile has no weights and does not lie on the axis; 0 < `angle` ≤ 2π; `accuracy` > 0.
+    /// The profile does not lie on the axis within `tol`; 0 < `angle` ≤ 2π; `accuracy` > 0; `tol` > 0.
     ///
     /// # Errors
     /// [`NurbsError::Singular`] where the surface cannot be proven regular, e.g. where the profile meets the axis
@@ -74,14 +79,14 @@ impl NurbsSurface {
     /// use std::f64::consts::TAU;
     ///
     /// use pm_geometry::{CubicEnds, Frame, NurbsCurve, NurbsSurface, SurfaceEval};
-    /// use pm_numerics::Vec3;
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
     ///
     /// // A spline from the axis out to radius 3 and back up, turned once about z: a dome with a pole at the origin.
     /// let points = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 1.0), Vec3::new(3.0, 0.0, 4.0)];
     /// let natural = CubicEnds::Open([None, None]);
     /// let profile = NurbsCurve::interpolating(&[0.0, 0.4, 1.0], &points, natural).expect("regular");
     /// let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
-    /// let dome = NurbsSurface::revolution(&profile, &axis, TAU, 1e-6).expect("regular");
+    /// let dome = NurbsSurface::revolution(&profile, &axis, TAU, 1e-6, LINEAR_RESOLUTION).expect("regular");
     /// // A quarter turn carries the fit point at radius 2 to the y axis.
     /// assert!(dome.eval(TAU / 4.0, 0.4).dist(Vec3::new(0.0, 2.0, 1.0)) < 1e-6);
     /// ```
@@ -90,8 +95,8 @@ impl NurbsSurface {
         frame: &Frame,
         angle: f64,
         accuracy: f64,
+        tol: f64,
     ) -> Result<NurbsSurface, NurbsError> {
-        assert!(!profile.is_rational(), "the profile of a revolution has no weights");
         assert!(
             compare_exact(angle, 0.0, "an angle as given, checked against its range") == Ordering::Greater
                 && compare_exact(angle, TAU, "an angle as given, checked against its range") != Ordering::Greater,
@@ -101,15 +106,23 @@ impl NurbsSurface {
             compare_exact(accuracy, 0.0, "an accuracy as given, checked as the precondition") == Ordering::Greater,
             "an accuracy is positive, got {accuracy}"
         );
-        let local: Vec<Vec3> = profile.points().iter().map(|&q| frame.local(q)).collect();
-        Self::turn_local(profile.knots(), &local, frame, angle, accuracy)
+        assert!(
+            compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
+            "a tolerance is positive, got {tol}"
+        );
+        let mut local: Vec<Vec3> = profile.points().iter().map(|&q| frame.local(q)).collect();
+        if !profile.knots().is_periodic() {
+            put_on_axis(&mut local, tol);
+        }
+        Self::turn_local(profile.knots(), &local, profile.weights(), frame, angle, accuracy)
     }
 
-    /// Tensor the meridian in local coordinates with the unit circle of the turn.
-    /// The meridian is polynomial and at least one control point lies off the axis.
+    /// Tensor the meridian in local coordinates with the unit circle of the turn, with the weights of the meridian
+    /// (empty: not rational) at every place around it. At least one control point lies off the axis.
     fn turn_local(
         knots: &Arc<KnotVector>,
         local: &[Vec3],
+        weights: &[f64],
         frame: &Frame,
         angle: f64,
         accuracy: f64,
@@ -134,7 +147,8 @@ impl NurbsSurface {
                 points.push(frame.to_world().apply_point(turned));
             }
         }
-        NurbsSurface::new(Arc::clone(circle.knots()), Arc::clone(knots), points, Vec::new())
+        let weights = weights.repeat(rows);
+        NurbsSurface::new(Arc::clone(circle.knots()), Arc::clone(knots), points, weights)
     }
 }
 
@@ -172,8 +186,7 @@ impl Ellipse {
             compare_exact(tol, 0.0, "the given endpoint tolerance") == Ordering::Greater,
             "a positive endpoint tolerance"
         );
-        let on_axis = |q: Vec3| Vec2::new(q.x, q.y).coincides(Vec2::ZERO, tol);
-        let poles = [start, end].map(|t| on_axis(frame.local(self.eval(t))));
+        let poles = [start, end].map(|t| is_on_axis(frame.local(self.eval(t)), tol));
         if !poles.contains(&true)
             || matches!(
                 pm_numerics::compare_parameters(end - start, TAU),
@@ -189,19 +202,31 @@ impl Ellipse {
         let ends = [start, end].map(|t| Some(frame.local_vector(self.derivative(t))));
         let profile = NurbsCurve::interpolating(&nodes, &points, CubicEnds::Open(ends)).ok()?;
         let mut local = profile.points().to_vec();
-        let last = local.len() - 1;
-        for (pole, tip, next) in [(poles[0], 0, 1), (poles[1], last, last - 1)] {
-            if pole {
-                local[tip] = Vec3::Z * local[tip].z;
-                if on_axis(local[next]) {
-                    local[next] = Vec3::Z * local[next].z;
-                }
-            }
-        }
-        if local.iter().all(|&q| on_axis(q)) {
+        if local.iter().all(|&q| is_on_axis(q, tol)) {
             return None;
         }
-        NurbsSurface::turn_local(profile.knots(), &local, frame, angle, accuracy).ok()
+        put_on_axis(&mut local, tol);
+        NurbsSurface::turn_local(profile.knots(), &local, profile.weights(), frame, angle, accuracy).ok()
+    }
+}
+
+/// Whether a point, in the coordinates of a frame about its z axis, lies within `tol` of the axis.
+fn is_on_axis(q: Vec3, tol: f64) -> bool {
+    q.xy().coincides(Vec2::ZERO, tol)
+}
+
+/// Puts an end of an open meridian that lies within `tol` of the axis on it, and with it the control point beside it
+/// where that does as well: the meridian leaves the axis along it. `points` are its control points in the coordinates
+/// of a frame about its z axis, two or more.
+fn put_on_axis(points: &mut [Vec3], tol: f64) {
+    let last = points.len() - 1;
+    for (tip, next) in [(0, 1), (last, last - 1)] {
+        for k in [tip, next] {
+            if !is_on_axis(points[k], tol) {
+                break;
+            }
+            points[k] = Vec3::Z * points[k].z;
+        }
     }
 }
 
@@ -245,7 +270,10 @@ fn circle_of_turn(angle: f64, full: bool, relative: f64) -> Result<Nurbs<Vec2>, 
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
+    use pm_numerics::LINEAR_RESOLUTION;
+
     use super::*;
+    use crate::ConicArc;
     use crate::eval::SurfaceEval;
     use crate::interpolation::centripetal_nodes;
 
@@ -269,7 +297,7 @@ mod tests {
     fn a_tangent_ellipse_turns_from_either_end_with_its_own_parameter() {
         let frame = Frame::new(Vec3::X, Vec3::Y, Vec3::Z).expect("a meridian");
         let ellipse = Ellipse::new(frame, 2.0, 1.0);
-        let tol = pm_numerics::LINEAR_RESOLUTION;
+        let tol = LINEAR_RESOLUTION;
         for (start, end) in [(-PI, -FRAC_PI_2), (-FRAC_PI_2, 0.0)] {
             let surface = ellipse
                 .revolution_at_axis(Range::new(start, end), &axis(), TAU, tol)
@@ -297,7 +325,8 @@ mod tests {
     fn the_surface_is_the_turned_curve_within_its_accuracy() {
         let curve = profile(Vec3::new(10.0, 0.0, 0.0), Vec3::new(40.0, 0.0, 60.0));
         for (angle, accuracy) in [(TAU, 1e-6), (FRAC_PI_2, 1e-6), (2.5, 1e-4)] {
-            let surface = NurbsSurface::revolution(&curve, &axis(), angle, accuracy).expect("regular");
+            let surface =
+                NurbsSurface::revolution(&curve, &axis(), angle, accuracy, LINEAR_RESOLUTION).expect("regular");
             let mut worst: f64 = 0.0;
             for i in 0..=37 {
                 for j in 0..=23 {
@@ -317,13 +346,41 @@ mod tests {
     #[test]
     fn a_full_turn_is_periodic_and_an_end_on_the_axis_is_a_pole() {
         let curve = profile(Vec3::new(0.0, 0.0, -5.0), Vec3::new(40.0, 0.0, 60.0));
-        let surface = NurbsSurface::revolution(&curve, &axis(), TAU, 1e-6).expect("regular");
+        let surface = NurbsSurface::revolution(&curve, &axis(), TAU, 1e-6, LINEAR_RESOLUTION).expect("regular");
         assert!(surface.u_knots().is_periodic());
         assert!(!surface.v_knots().is_periodic());
         // Every point of the row at v = 0 is the end of the curve on the axis.
         for i in 0..8 {
             let u = PI * f64::from(i) / 4.0;
             assert!(surface.eval(u, 0.0).dist(Vec3::new(0.0, 0.0, -5.0)) < 1e-12);
+        }
+    }
+
+    #[test]
+    fn a_rational_curve_turns_as_exactly_and_has_its_poles() {
+        // Off the axis, from the axis on across it and along it, each flatter and fuller than a parabola.
+        let (low, high) = (Vec3::new(0.0, 0.0, -5.0), Vec3::new(40.0, 0.0, 60.0));
+        let off = [Vec3::new(12.0, 0.0, -5.0), Vec3::new(45.0, 0.0, 0.0), high];
+        let across = [low, Vec3::new(30.0, 0.0, -5.0), high];
+        let along = [low, Vec3::new(LINEAR_RESOLUTION / 2.0, 0.0, 30.0), high];
+        for rho in [0.2, 0.5, 0.9] {
+            for ([start, apex, end], poles) in [(off, 0), (across, 1), (along, 1)] {
+                let curve = NurbsCurve::conic(start, apex, end, ConicArc::weight_of(rho)).expect("regular");
+                for angle in [TAU, 2.5] {
+                    let surface = NurbsSurface::revolution(&curve, &axis(), angle, FIT_ACCURACY, LINEAR_RESOLUTION)
+                        .expect("regular");
+                    assert_eq!(surface.poles().len(), poles, "{rho}");
+                    for u in part_bounds(0.0, angle, 23) {
+                        for v in part_bounds(0.0, 1.0, 19) {
+                            let miss = surface.eval(u, v).dist(turned(curve.eval(v), u));
+                            assert!(
+                                miss <= FIT_ACCURACY + LINEAR_RESOLUTION,
+                                "{rho}, {angle}: {miss} at ({u}, {v})"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -337,7 +394,7 @@ mod tests {
         let curve =
             NurbsCurve::interpolating(&[0.0, 0.5, 1.0], &points, CubicEnds::Open([None, None])).expect("a curve");
         assert!(matches!(
-            NurbsSurface::revolution(&curve, &axis(), TAU, 1e-6),
+            NurbsSurface::revolution(&curve, &axis(), TAU, 1e-6, LINEAR_RESOLUTION),
             Err(NurbsError::Singular(_))
         ));
     }
