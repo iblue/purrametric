@@ -1470,6 +1470,34 @@ describe('createApp', () => {
     expect(transport.requestsOf('previewSketch').length).toBeLessThan(3);
   });
 
+  it('tries again after the kernel could not be reached, and opens the part and its sketch again', async () => {
+    const kernel = new FakeKernel();
+    const { app, transport } = await started(kernel);
+    await openNewSketch(app);
+    const before = app.store.getState().mode;
+    transport.setScript(() => ({ kind: 'transport', failure: 'unreachable' }));
+    await app.actions.editSketch([{ type: 'addPoint', position: [0, 0, 0] }]);
+    expect(app.store.getState().connection).toEqual({ status: 'unreachable' });
+    await app.actions.start();
+    expect(app.store.getState().connection).toEqual({ status: 'unreachable' });
+    expect(app.store.getState().part?.features).toHaveLength(1);
+    transport.setScript(kernel.answer);
+    await app.actions.start();
+    await settle();
+    const state = app.store.getState();
+    expect(state.connection.status).toBe('ready');
+    expect(state.part?.features).toHaveLength(1);
+    expect(state.mode).toEqual(before);
+    expect(state.notices.map((notice) => notice.message)).toContainEqual({
+      kind: 'sessionLost',
+      cause: 'disconnected',
+    });
+    // A start that holds connects no second time.
+    const sent = transport.requestsOf('hello').length;
+    await app.actions.start();
+    expect(transport.requestsOf('hello')).toHaveLength(sent);
+  });
+
   it('drops the session state when the kernel dies, takes the restored part and opens the sketch again', async () => {
     const kernel = new FakeKernel();
     const { app, transport } = await started(kernel);

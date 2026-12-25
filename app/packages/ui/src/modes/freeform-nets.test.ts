@@ -6,9 +6,11 @@ import { describe, expect, it } from 'vitest';
 
 import { type FreeformReport, newEntry, newFreeform } from '../features/freeform-feature';
 import { BASE_COLOR } from './control-points';
+import { draggedPage, pointerAt } from './dragged-page.fixture';
 import {
   editableNet,
   type FaceNet,
+  freeformNetsController,
   netFrame,
   netHandleAt,
   netPoint,
@@ -187,5 +189,26 @@ describe('paintNets', () => {
   it('draws the rows and columns of the net, and the manipulator at the picked points on top', () => {
     expect(strokes([])).toBeGreaterThanOrEqual(2 + 3);
     expect(strokes([4])).toBeGreaterThan(strokes([]));
+  });
+});
+
+describe('freeformNetsController', () => {
+  it('picks a control point by a press alone, and adds one entry by a drag of it', () => {
+    const page = draggedPage(FOUND.spec, { freeform: REPORT });
+    const handles = freeformNetsController(page);
+    const edits = () => {
+      const now = page.shown();
+      return now.type === 'freeform' ? now.edits : [];
+    };
+    handles.pointerDown(pointerAt(10, 10));
+    handles.pointerMove(pointerAt(10, 10));
+    handles.pointerUp();
+    expect(edits()).toEqual([]);
+    handles.pointerDown(pointerAt(10, 10));
+    handles.pointerMove(pointerAt(10, 30));
+    handles.pointerMove(pointerAt(30, 50));
+    handles.pointerUp();
+    expect(edits()).toEqual([{ ...newEntry(FOUND.spec, [[1, 1]]), offset: [20, 40, 0] }]);
+    handles.dispose();
   });
 });

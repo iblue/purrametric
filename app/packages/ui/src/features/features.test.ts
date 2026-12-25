@@ -3111,6 +3111,7 @@ const NO_ENVIRONMENT: UiEnvironment = {
   nextFrame: () => () => undefined,
   motion: () => 'full',
   onMotionChange: () => () => undefined,
+  onPixelRatioChange: () => () => undefined,
 };
 
 /** A sketch of every kind: in a plane, in space and on Faces. */

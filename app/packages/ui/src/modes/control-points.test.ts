@@ -10,7 +10,7 @@ import { newEditCurve, newMove } from '../features/edit-curve-feature';
 import type { SpecOf } from '../features/feature-module';
 import {
   axesOf,
-  type ControlDrag,
+  controlPointsController,
   frameAt,
   handleAt,
   moveOf,
@@ -19,8 +19,9 @@ import {
   paintControlPoints,
 } from './control-points';
 import { HANDLE_LENGTH_PX, type Handle, type ManipulatorFrame, type Projection, SQUARE_FROM } from './manipulator';
-import { draggedOffset, knobPlane } from './offset-drag';
+import { draggedOffset, knobPlane, type OffsetDrag } from './offset-drag';
 import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR } from './knob';
+import { draggedPage, pointerAt } from './dragged-page.fixture';
 
 type EditCurveSpec = SpecOf<'editCurve'>;
 
@@ -135,9 +136,9 @@ describe('knobPlane', () => {
   });
 });
 
-/** A drag of the middle control point by its first move, of `handle`, in the frame with `axes`. */
-function drag(handle: Handle, axes = WORLD, offset: ControlDrag['offset'] = [0, 1, 0]): ControlDrag {
-  return { move: 0, point: 1, handle, frame: { origin: [5, 1, 0], axes }, grab: MIDDLE, offset };
+/** A drag of the offset of a move of the middle control point, by `handle` in the frame with `axes`. */
+function drag(handle: Handle, axes = WORLD, offset: OffsetDrag['offset'] = [0, 1, 0]): OffsetDrag {
+  return { handle, frame: { origin: [5, 1, 0], axes }, grab: MIDDLE, offset };
 }
 
 describe('draggedOffset', () => {
@@ -230,5 +231,41 @@ describe('paintControlPoints', () => {
   it('fills the knob of the hovered control point in the colour of the hover, the others in that of the marks', () => {
     expect(knobs(null)).toEqual([MARK_COLOR, MARK_COLOR, MARK_COLOR]);
     expect(knobs(1)).toEqual([MARK_COLOR, MARK_HOVER_COLOR, MARK_COLOR]);
+  });
+});
+
+/** The page without moves, its control points where the base has them. */
+function openedPage() {
+  const spec = newEditCurve({ kind: 'edge', name: 4 });
+  const edit = { ...REPORT, points: REPORT.base, moves: [] };
+  const page = draggedPage(spec, {
+    curve: { pieces: 1, corners: 0, length: 10, closed: false, direction: null, fit: null, edit },
+  });
+  const moves = () => {
+    const now = page.shown();
+    return now.type === 'editCurve' ? now.moves : [];
+  };
+  return { ...page, spec, moves, handles: controlPointsController(page) };
+}
+
+describe('controlPointsController', () => {
+  it('selects a control point by a press alone, which changes nothing', () => {
+    const { handles, moves, spec, shown } = openedPage();
+    expect(handles.pointerDown(pointerAt(5, 0))).toBe(true);
+    expect(handles.pointerMove(pointerAt(5, 0))).toBe(true);
+    expect(handles.pointerUp()).toBe(true);
+    expect(moves()).toEqual([]);
+    expect(shown()).toBe(spec);
+    handles.dispose();
+  });
+
+  it('adds one move by a drag, which every step of it changes', () => {
+    const { handles, moves } = openedPage();
+    handles.pointerDown(pointerAt(5, 0));
+    handles.pointerMove(pointerAt(5, 40));
+    handles.pointerMove(pointerAt(25, 60));
+    handles.pointerUp();
+    expect(moves()).toEqual([{ ...newMove(1, 3, 0.5), offset: [20, 60, 0] }]);
+    handles.dispose();
   });
 });

@@ -398,7 +398,7 @@ export interface AppActions {
   /**
    * Connects to the kernel and opens the autosaved part, or a new one if nothing was saved or the autosaved part does
    * not open (then the user is told, and `unopened` holds it). Calling it again while it runs or after it succeeded
-   * returns the same promise; after the kernel was unreachable it tries again.
+   * returns the same promise; after the kernel was unreachable it tries again, and opens the part again that was open.
    */
   start(): Promise<void>;
   /** Cancels the running request, if the transport can, and the locating of a file of the earlier application. */
@@ -1011,8 +1011,10 @@ export function createApp(dependencies: AppDependencies): App {
   let previewedCoarse = false;
   /** The pending refresh of the views once the size of a pixel rested, if one is pending. */
   let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The running or finished start, so that starting twice (e.g. by a component mounted twice) connects once. */
-  let starting: Promise<void> | null = null;
+  /** The last start, so that starting twice (e.g. by a component mounted twice) connects once. */
+  let lastStart: Promise<void> | null = null;
+  /** Whether the last start still runs. */
+  let starts = false;
   /**
    * Counts the replacements of the part (new, opened, empty instead of a kept part that did not open), so that a flow
    * of the library that awaited does not give its document to a part that replaced the one it worked on.
@@ -1152,7 +1154,8 @@ export function createApp(dependencies: AppDependencies): App {
         notify('error', { kind: 'unreachable' });
         break;
       case 'sessionLost':
-        heldAtLoss = heldNow();
+        // What was held when the part was last open, where the session that restores it is lost as well.
+        heldAtLoss ??= heldNow();
         resetSession();
         notify('error', { kind: 'sessionLost', cause: event.cause });
         break;
@@ -1818,9 +1821,17 @@ export function createApp(dependencies: AppDependencies): App {
     refreshTimer = setTimeout(() => void refresh(), REFRESH_DELAY_MS);
   };
 
-  /** Connects and opens the autosaved part, or a new one; the part arrives as the client's `restored`. */
+  /**
+   * Connects and opens the autosaved part, or a new one; the part arrives as the client's `restored`. Where a part was
+   * open when the kernel could not be reached any more, it is opened again.
+   */
   const connect = async () => {
+    const { part, assembly } = store.getState();
     store.setState({ connection: { status: 'connecting' } });
+    if (part !== null || assembly !== null) {
+      await client.reconnect();
+      return;
+    }
     // The kept part may have texts, so the session gets the fonts first. They are read before the connection is ready:
     // what the user sends then comes after the kept part, which would replace a part they opened before it.
     store.setState({ fonts: await dependencies.fonts.list() });
@@ -1857,13 +1868,14 @@ export function createApp(dependencies: AppDependencies): App {
 
   const actions: AppActions = {
     start() {
-      starting ??= connect().finally(() => {
-        // After a failed attempt the user may try again; after a successful one the session is open.
-        if (store.getState().connection.status === 'unreachable') {
-          starting = null;
-        }
-      });
-      return starting;
+      // A start that ended holds as long as the kernel can be reached.
+      if (lastStart === null || (!starts && store.getState().connection.status === 'unreachable')) {
+        starts = true;
+        lastStart = connect().finally(() => {
+          starts = false;
+        });
+      }
+      return lastStart;
     },
 
     cancel() {

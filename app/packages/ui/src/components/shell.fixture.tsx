@@ -1155,7 +1155,9 @@ export class ViewerDouble implements Viewer {
   enableNavigation(): void {
     this.calls.push('enableNavigation');
   }
-  resize(): void {}
+  resize(): void {
+    this.calls.push('resize');
+  }
   requestPaint(): void {
     for (const painter of this.#painters) {
       painter(this.#overlay);
@@ -1242,6 +1244,19 @@ export class EnvironmentDouble implements UiEnvironment {
       listener(motion);
     }
   }
+  #pixelRatioListeners = new Set<() => void>();
+  onPixelRatioChange(listener: () => void): () => void {
+    this.#pixelRatioListeners.add(listener);
+    return () => {
+      this.#pixelRatioListeners.delete(listener);
+    };
+  }
+  /** Moves the page to a screen with another scale. */
+  changePixelRatio(): void {
+    for (const listener of this.#pixelRatioListeners) {
+      listener();
+    }
+  }
 }
 
 /** Preferences in memory, as a page keeps them across reloads. */
@@ -1296,6 +1311,10 @@ export function renderShell(
   // The test DOM does not scroll, although the browser's types declare the method.
   if (!('scrollIntoView' in Element.prototype)) {
     Object.assign(Element.prototype, { scrollIntoView: () => undefined });
+  }
+  // The test DOM knows no capture of the pointer, although the browser's types declare it.
+  if (!('setPointerCapture' in Element.prototype)) {
+    Object.assign(Element.prototype, { setPointerCapture: () => undefined });
   }
   const transport = new ScriptedTransport(options.answer ?? answer);
   let clock = 0;

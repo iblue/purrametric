@@ -103,6 +103,20 @@ function setup(
   return { transport, events, client, types: () => events.map((event) => event.type).filter((t) => t !== 'log') };
 }
 
+/** A client whose kept part is open, on a kernel that answers as `script` once `cut` was called. */
+async function opened(script: (request: Request) => ScriptedAnswer) {
+  const storage = new MemoryStorage();
+  storage.content = 'kept';
+  const context = setup(answer, storage);
+  await context.client.connect();
+  await context.client.openKept();
+  const cut = () => context.transport.setScript(script);
+  return { ...context, storage, cut };
+}
+
+/** The parts opened after the kept one. */
+const reopened = (transport: ScriptedTransport) => transport.requestsOf('openPart').slice(1);
+
 describe('KernelClient', () => {
   it('opens a session with the handshake', async () => {
     const { client, transport, events } = setup();
@@ -639,6 +653,59 @@ describe('KernelClient', () => {
     expect(transport.renewals).toBe(1);
     expect(events).toContainEqual({ type: 'sessionLost', cause: 'expired' });
     expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'kept', quality: null }]);
+  });
+
+  describe('connecting again after the kernel could not be reached', () => {
+    it('opens the part as the kernel still holds it in a new session', async () => {
+      const { client, transport, events, storage, cut } = await opened((request) =>
+        request.body.type === 'undo' ? { kind: 'transport', failure: 'unreachable' } : answer(request),
+      );
+      cut();
+      expect((await client.request({ type: 'undo', quality: null })).kind).toBe('unavailable');
+      await client.reconnect();
+      expect(transport.renewals).toBe(1);
+      expect(events).toContainEqual({ type: 'sessionLost', cause: 'disconnected' });
+      expect(reopened(transport)).toEqual([{ type: 'openPart', content: storage.content, quality: null }]);
+      expect(storage.content).toMatch(/^file after/);
+    });
+
+    it('opens the kept part when the kernel started anew', async () => {
+      const { client, transport, events, cut } = await opened((request) => {
+        if (transport.renewals === 0) {
+          return request.body.type === 'undo'
+            ? { kind: 'transport', failure: 'unreachable' }
+            : { kind: 'failed', error: { type: 'sessionLost' } };
+        }
+        return answer(request);
+      });
+      cut();
+      await client.request({ type: 'undo', quality: null });
+      await client.reconnect();
+      expect(transport.renewals).toBe(1);
+      expect(events).toContainEqual({ type: 'sessionLost', cause: 'expired' });
+      expect(reopened(transport)).toEqual([{ type: 'openPart', content: 'kept', quality: null }]);
+    });
+
+    it('changes nothing while the kernel still cannot be reached', async () => {
+      const { client, transport, events, cut } = await opened(() => ({ kind: 'transport', failure: 'unreachable' }));
+      cut();
+      await client.request({ type: 'undo', quality: null });
+      await client.reconnect();
+      expect(events.filter((event) => event.type === 'unreachable')).toHaveLength(2);
+      expect(events.some((event) => event.type === 'sessionLost')).toBe(false);
+      expect(reopened(transport)).toEqual([]);
+    });
+
+    it('opens the kept part when the reply lost was that of a request for another part', async () => {
+      const { client, transport, cut } = await opened((request) =>
+        request.body.type === 'newPart' ? { kind: 'transport', failure: 'unreachable' } : answer(request),
+      );
+      cut();
+      await client.request({ type: 'newPart', quality: null });
+      await client.reconnect();
+      expect(transport.requestsOf('savePart')).toEqual([]);
+      expect(reopened(transport)).toEqual([{ type: 'openPart', content: 'kept', quality: null }]);
+    });
   });
 
   it('cannot cancel when nothing runs', async () => {

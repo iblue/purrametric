@@ -1675,6 +1675,7 @@ export const en = {
   'notice.cancelled': 'Cancelled. The part was restored from its last saved state.',
   'notice.crashed': 'The kernel stopped with an internal error. The part was restored from its last saved state.',
   'notice.expired': 'The kernel no longer knew the session. The part was restored from its last saved state.',
+  'notice.disconnected': 'The connection to the kernel was interrupted. The part was opened again.',
   'notice.autosaveUnopened':
     'The last saved state could not be opened. A new part was started; the saved state is kept until the part changes.',
   'notice.unreachable': 'The kernel cannot be reached.',

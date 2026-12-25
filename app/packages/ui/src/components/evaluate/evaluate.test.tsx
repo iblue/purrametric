@@ -100,6 +100,25 @@ describe('curvature map', () => {
   });
 });
 
+describe('the faces of a curvature map', () => {
+  it('are asked for again when they change, not with every selection', async () => {
+    const { app, transport } = await openTool('Curvature');
+    await waitFor(() => expect(transport.requestsOf('curvatureMap')).toHaveLength(1));
+    await act(async () => app.actions.select([15]));
+    await act(async () => app.actions.select([13]));
+    expect(transport.requestsOf('curvatureMap')).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText('Only the selected faces'));
+    await waitFor(() =>
+      expect(transport.requestsOf('curvatureMap').at(-1)).toEqual({ type: 'curvatureMap', view: 'Main', faces: [13] }),
+    );
+    await act(async () => app.actions.select([15]));
+    await waitFor(() =>
+      expect(transport.requestsOf('curvatureMap').at(-1)).toEqual({ type: 'curvatureMap', view: 'Main', faces: [15] }),
+    );
+    expect(transport.requestsOf('curvatureMap')).toHaveLength(3);
+  });
+});
+
 describe('measure', () => {
   it('measures the last two selected faces and draws their distance', async () => {
     const { app, viewer, transport } = await openTool('Measure');

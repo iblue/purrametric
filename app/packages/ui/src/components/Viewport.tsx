@@ -101,7 +101,7 @@ function pointerInput(event: ReactPointerEvent | ReactMouseEvent): PointerInput 
 
 /** Creates the viewer with the model views of the moment; the UI's state holds it while it lives. */
 function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement | null): Viewer | null {
-  const { app, ui, createViewer } = useUiContext();
+  const { app, ui, createViewer, environment } = useUiContext();
   useEffect(() => {
     if (!createViewer || !model || !overlay) {
       return;
@@ -122,6 +122,8 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     // The viewer measures its canvases only when told to; the layout decides their size.
     const observer = new ResizeObserver(() => created.resize());
     observer.observe(model);
+    // The layout stays the same on a screen with another scale, the pixels it covers do not.
+    const stopPixelRatio = environment.onPixelRatioChange(() => created.resize());
     // After a reload the view starts where it was; otherwise isometric.
     const restored = ui.getState().restoring?.camera ?? null;
     if (restored === null) {
@@ -133,11 +135,12 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     ui.setState({ viewer: created });
     return () => {
       stopPixelSize();
+      stopPixelRatio();
       observer.disconnect();
       ui.setState({ viewer: null });
       created.dispose();
     };
-  }, [app, ui, createViewer, model, overlay]);
+  }, [app, ui, createViewer, environment, model, overlay]);
   return useUi((state) => state.viewer);
 }
 
@@ -832,6 +835,8 @@ export function Viewport() {
         aria-label={t('viewport.label')}
         onPointerDown={(event) => {
           event.currentTarget.focus({ preventScroll: true });
+          // Until the button is released the pointer is the view's, wherever it goes: a drag ends where it is released.
+          event.currentTarget.setPointerCapture(event.pointerId);
           menu.down(event);
           activeController(controllers)?.pointerDown(pointerInput(event));
         }}
@@ -844,6 +849,7 @@ export function Viewport() {
           activeController(controllers)?.pointerUp(pointerInput(event));
           menu.up(event);
         }}
+        onPointerCancel={(event) => activeController(controllers)?.pointerUp(pointerInput(event))}
         onPointerLeave={() => {
           pointer.current = null;
           activeController(controllers)?.pointerLeave();

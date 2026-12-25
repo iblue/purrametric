@@ -61,6 +61,34 @@ describe('browserEnvironment', () => {
     vi.unstubAllGlobals();
   });
 
+  it('tells every change of the pixels of the screen, until told to stop', () => {
+    const listeners = new Map<string, Set<() => void>>();
+    vi.stubGlobal('matchMedia', (asked: string) => ({
+      addEventListener: (_type: 'change', listener: () => void) =>
+        listeners.set(asked, (listeners.get(asked) ?? new Set()).add(listener)),
+      removeEventListener: (_type: 'change', listener: () => void) => listeners.get(asked)?.delete(listener),
+    }));
+    const moveTo = (ratio: number) => {
+      const before = window.devicePixelRatio;
+      vi.stubGlobal('devicePixelRatio', ratio);
+      // The query for the ratio before no longer holds, which its listeners are told.
+      for (const listener of listeners.get(`(resolution: ${before}dppx)`) ?? []) {
+        listener();
+      }
+    };
+    vi.stubGlobal('devicePixelRatio', 1);
+    const told = vi.fn<() => void>();
+    const stop = browserEnvironment().onPixelRatioChange(told);
+    moveTo(2);
+    moveTo(1.5);
+    expect(told).toHaveBeenCalledTimes(2);
+    stop();
+    moveTo(1);
+    expect(told).toHaveBeenCalledTimes(2);
+    expect([...listeners.values()].every((waiting) => waiting.size === 0)).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
   it('opens a page in a new tab that cannot reach the app', () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     browserEnvironment().openPage('/debug/docs/');

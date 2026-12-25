@@ -1320,6 +1320,15 @@ describe('Viewport', () => {
     expect(container.querySelector('.app')?.getAttribute('data-motion')).toBe('full');
   });
 
+  it('sizes the view anew on a screen with another scale', async () => {
+    const viewer = new ViewerDouble();
+    const { environment } = renderShell({ viewer });
+    await screen.findByText(`${t('token.Extrude')} 1`);
+    const before = viewer.calls.filter((call) => call === 'resize').length;
+    act(() => environment.changePixelRatio());
+    expect(viewer.calls.filter((call) => call === 'resize')).toHaveLength(before + 1);
+  });
+
   it('shows the view selector from its HUD button, until a click on one of its faces or beside them', async () => {
     const viewer = new ViewerDouble();
     const { app, container } = renderShell({ viewer });

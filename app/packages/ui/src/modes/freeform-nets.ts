@@ -7,8 +7,8 @@
 // their middle, in the axes of the entry a drag changes: dragging one changes the components of the entry's offset
 // along its axes by the travel of the pointer, as the manipulator measures it on the screen; dragging a picked knob
 // moves the points in the plane of the two axes the view sees broadest. A drag changes the last enabled entry made on
-// the current net that moves exactly the picked points, or a new entry in the axes of the world that the press appends.
-// Every component a drag changes lands on the steps of a length; the kernel builds the net.
+// the current net that moves exactly the picked points, or a new entry in the axes of the world that its first step
+// appends; a press alone picks and changes nothing. Every component a drag changes lands on the steps of a length; the kernel builds the net.
 import type { FreeformFaceView, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 import {
@@ -21,6 +21,7 @@ import {
 } from '@purrametric/viewer/api';
 
 import {
+  type Entry,
   entryOf,
   type FreeformReport,
   type FreeformSpec,
@@ -285,8 +286,10 @@ export function paintNets(
 
 /** What a drag holds: which entry, with the drag of its offset. */
 export interface NetDrag extends OffsetDrag {
-  /** The index of the entry. */
-  readonly entry: number;
+  /** The index of the entry, none while the drag has not changed the offset of a new entry yet. */
+  readonly entry: number | null;
+  /** The entry as the drag took hold of it: that of the draft, or a new one. */
+  readonly held: Entry;
 }
 
 /**
@@ -294,8 +297,8 @@ export interface NetDrag extends OffsetDrag {
  * A press on a knob of the editable net picks control points (see `pickedAfter`); without a modifier it also starts a
  * drag of the picked points (the knob's alone, unless it is picked already) in the plane of `knobPlane`, a press on an
  * arrow or a square of the manipulator a drag along its axes. Both change the entry a drag of the picked points
- * changes (see `entryOf`), or a new entry of them in the axes of the world, which the press appends to the draft. Every
- * step changes the draft (see `draggedOffset`) until the button is released or the pointer leaves the view; the drag
+ * changes (see `entryOf`), or a new entry of them in the axes of the world, which the first step that moves them
+ * appends to the draft: a press alone changes nothing. Every step changes the draft (see `draggedOffset`) until the button is released or the pointer leaves the view; the drag
  * tells the store while it lasts (`setDragging`), which previews coarse meanwhile. The picked points end with the page
  * and when the net changes its size.
  *
@@ -327,7 +330,7 @@ export function freeformNetsController({ app, viewer }: HandlesDependencies): Ha
       viewer.requestPaint();
     }
   };
-  /** Starts a drag of the picked points by `handle`: of the entry that moves them, appended if there is none. */
+  /** Starts a drag of the picked points by `handle`: of the entry that moves them, of a new one if there is none. */
   const startDrag = (found: PageNets, net: FaceNet, handle: NetHandle, grab: ScreenPoint): NetDrag | null => {
     const frame = netFrame(found, net, picked);
     if (frame === null) {
@@ -335,15 +338,10 @@ export function freeformNetsController({ app, viewer }: HandlesDependencies): Ha
     }
     const { spec } = found;
     const points = picked.map((n) => netPoint(net, n));
-    let k = entryOf(spec, points);
-    let entry = k === null ? undefined : spec.edits[k];
-    if (k === null || entry === undefined) {
-      entry = newEntry(spec, points);
-      k = spec.edits.length;
-      changeDraft(app, { ...spec, edits: [...spec.edits, entry] });
-    }
+    const entry = entryOf(spec, points);
+    const held = (entry === null ? undefined : spec.edits[entry]) ?? newEntry(spec, points);
     const dragged = handle.kind === 'knob' ? knobPlane(project, frame) : handle.handle;
-    return { entry: k, handle: dragged, frame, grab, offset: entry.offset };
+    return { entry, held, handle: dragged, frame, grab, offset: held.offset };
   };
   /** The numbers of control points of the editable net when the points were picked. */
   let counts: readonly number[] | null = null;
@@ -400,14 +398,19 @@ export function freeformNetsController({ app, viewer }: HandlesDependencies): Ha
       }
       const { mode } = app.store.getState();
       const spec = mode.kind === 'editFeature' && mode.draft.spec.type === 'freeform' ? mode.draft.spec : null;
-      const entry = spec?.edits[drag.entry];
+      const entry = drag.entry === null ? drag.held : spec?.edits[drag.entry];
       const offset = draggedOffset(project, drag, input.screen);
       if (spec === null || entry === undefined || offset === null) {
         return true;
       }
       const moved = changedComponents(drag.handle).reduce((next, c) => withComponent(next, c, offset[c]), entry);
       if (moved.offset.some((value, c) => value !== entry.offset[c])) {
-        changeDraft(app, withEntry(spec, drag.entry, moved));
+        if (drag.entry === null) {
+          drag = { ...drag, entry: spec.edits.length };
+          changeDraft(app, { ...spec, edits: [...spec.edits, moved] });
+        } else {
+          changeDraft(app, withEntry(spec, drag.entry, moved));
+        }
       }
       return true;
     },

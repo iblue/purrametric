@@ -51,6 +51,11 @@ export interface UiEnvironment {
   motion(): Motion;
   /** Calls `listener` with the motion the user's system asks for whenever it changes, until the returned function is called. */
   onMotionChange(listener: (motion: Motion) => void): () => void;
+  /**
+   * Calls `listener` whenever the screen shows another number of pixels per pixel of the page, e.g. when the window
+   * moves to a screen with another scale or the page is zoomed, until the returned function is called.
+   */
+  onPixelRatioChange(listener: () => void): () => void;
 }
 
 /** What came of letting the user choose a file. */

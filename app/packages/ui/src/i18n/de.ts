@@ -1732,6 +1732,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'notice.expired':
     'Der Kernel kannte die Session nicht mehr. Das Bauteil wurde aus dem letzten gespeicherten Stand ' +
     'wiederhergestellt.',
+  'notice.disconnected': 'Die Verbindung zum Kernel war unterbrochen. Das Bauteil wurde erneut geöffnet.',
   'notice.autosaveUnopened':
     'Der zuletzt gespeicherte Stand ließ sich nicht öffnen. Ein neues Bauteil wurde begonnen; der gespeicherte Stand ' +
     'bleibt erhalten, bis das Bauteil geändert wird.',

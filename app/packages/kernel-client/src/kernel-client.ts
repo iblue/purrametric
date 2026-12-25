@@ -72,7 +72,9 @@ export type SessionLossCause =
   /** A cancelled request ended it. */
   | 'cancelled'
   /** The kernel no longer knows it, e.g. because the native kernel restarted. */
-  | 'expired';
+  | 'expired'
+  /** The kernel could not be reached for a while, so that a reply got lost (see `KernelClient.reconnect`). */
+  | 'disconnected';
 
 /** What the client reports to its listener, in the order it happens. */
 export type ClientEvent =
@@ -394,6 +396,11 @@ export interface FontFile {
   readonly data: string;
 }
 
+/** How the requests of a session end that ended for `cause`. */
+function lossOutcome(cause: SessionLossCause): { readonly kind: 'cancelled' | 'lost' } {
+  return { kind: cause === 'cancelled' ? 'cancelled' : 'lost' };
+}
+
 /** Options of a request. */
 export interface RequestOptions {
   /** A queued request with the same tag is superseded by this one, which takes its place in the queue. */
@@ -438,6 +445,11 @@ export class KernelClient {
   #keptUnopened = false;
   /** The kind of document the session holds, which decides how it is autosaved. */
   #document: DocumentKind = 'part';
+  /**
+   * Whether the reply of a request that replaces the part got lost: the session then holds the part of before or the
+   * other one, and the label and the kind of document kept here belong to the part of before.
+   */
+  #unsure = false;
   /** Set while the client opens the kept part in a session: what it opens. */
   #restoring: 'autosave' | 'empty' | null = null;
   /** Resolved once the kept part is open in the session or the client gave up; set exactly while `#restoring` is. */
@@ -522,7 +534,7 @@ export class KernelClient {
    * Opens a session: the handshake. Resolves with the outcome of `hello`; on success the listener got `connected`.
    *
    * # Preconditions
-   * None; connecting again after `unreachable` retries.
+   * The session holds no part yet; connecting again after `unreachable` retries. Where it holds one, `reconnect` does.
    *
    * # Errors
    * Resolves `unavailable` if the kernel is unreachable or speaks another protocol version (the listener got
@@ -545,6 +557,32 @@ export class KernelClient {
       throw new Error('the client opens the kept part already');
     }
     return this.#restore(false);
+  }
+
+  /**
+   * Connects again after the kernel could not be reached while a session held a part. A reply that did not arrive
+   * leaves the kernel ahead of what the application shows, so the part is opened again in a new session, and the
+   * listener gets `sessionLost` and `restored`. Where the kernel still knows the session of before, its part is saved
+   * first, so that a change whose reply or autosave got lost is kept; the history of the part ends with the session.
+   * Resolves once the session holds the part, or once the client gave up (the listener got `unreachable`).
+   *
+   * # Preconditions
+   * The listener got `restored` and, since then, `unreachable`; the client is not opening the kept part.
+   */
+  async reconnect(): Promise<void> {
+    if (!this.#unsure) {
+      const saved = await this.#enqueue(this.#saveRequest(), AUTOSAVE_TAG, 'autosave', 'front');
+      if (saved.kind === 'unavailable') {
+        return;
+      }
+      if (saved.kind === 'lost') {
+        // The kernel did not know the session any more; the client opens the kept part in a new one already.
+        await this.#restored?.promise;
+        return;
+      }
+    }
+    this.#transport.renewSession();
+    await this.#startOver('disconnected');
   }
 
   /**
@@ -846,6 +884,7 @@ export class KernelClient {
       return;
     }
     if (error instanceof TransportError) {
+      this.#unsure ||= job.purpose === 'user' && replacedDocument(job.body) !== null;
       this.#listener({ type: 'unreachable', detail: error.detail });
       this.#unavailable(job, error.detail);
       if (job.purpose === 'handshake' || job.purpose === 'restore') {
@@ -867,14 +906,18 @@ export class KernelClient {
     throw error;
   }
 
-  /** The session died with the running job: everything queued belonged to it. */
+  /** The session died with the running job. */
   #lose(job: Job, cause: SessionLossCause, detail: string): void {
-    const outcome: RequestOutcome = cause === 'cancelled' ? { kind: 'cancelled' } : { kind: 'lost' };
-    const status: RequestStatus = cause === 'cancelled' ? 'cancelled' : 'lost';
-    this.#settle(job, outcome, status, detail);
-    this.#dropQueue(outcome, status);
+    this.#settle(job, lossOutcome(cause), lossOutcome(cause).kind, detail);
+    void this.#startOver(cause);
+  }
+
+  /** Restores the part in a new session after the one before ended: everything queued belonged to that one. */
+  #startOver(cause: SessionLossCause): Promise<void> {
+    this.#dropQueue(lossOutcome(cause), lossOutcome(cause).kind);
+    this.#unsure = false;
     this.#listener({ type: 'sessionLost', cause });
-    void this.#restore(true);
+    return this.#restore(true);
   }
 
   /**
