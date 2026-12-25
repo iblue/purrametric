@@ -239,6 +239,32 @@ fn a_step_square_to_the_edge_ends_a_blend_only_as_far_as_it_goes_itself() {
 }
 
 #[test]
+fn a_block_around_the_edge_ends_a_blend_where_the_contacts_come_to_it() {
+    // From the Vertex on a block stands around the Edge, its end Face in the section there or turned out of it by 5°.
+    // Where it reaches less far from the Edge than the contacts, both pass it by, and the end of the blend is a Face of
+    // its own around it. Where it reaches farther, the blend ends on it.
+    for (half, ends) in [(SIZE / 2.0, false), (SIZE + 0.5, true)] {
+        for lean in [-5.0, 0.0, 5.0] {
+            let mut world = World::new();
+            let plate = block(&mut world, 1, Vec3::ZERO, BLOCK);
+            let back = half * tan(f64::to_radians(lean));
+            let far = END.x + 6.0;
+            let corners = [(END.x + back, -half), (far, -half), (far, half), (END.x - back, half)];
+            let around = prism_at(&mut world, 2, &corners, BLOCK.z - half, 2.0 * half);
+            let done = world.boolean(plate, &[around], BoolOp::Unite).expect("one solid");
+            name_all(&mut world);
+            let body = done.bodies[0];
+            let edge = edge_to_end(&world, body);
+            let end = face_at(&world, body, END + Vec3::new(back / 2.0, -half / 2.0, half / 2.0));
+            for section in &sections() {
+                let wall = wall_at(&world, (body, edge), section, END);
+                assert_eq!(wall, ends.then_some(end), "{half} around, {lean}°, {section:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_face_stands_to_the_way_on_by_its_normal_for_both_convexities() {
     // The side across the Edge of a block, asked along x and against it, and the front, which holds the way on.
     let mut world = World::new();

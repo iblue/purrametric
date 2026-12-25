@@ -17,8 +17,10 @@
 //!   ends the band where both contacts come to it or to the Faces it goes on into over smooth Edges
 //!   ([`ChainEnd::is_ended_by_wall`]). A contact comes to such a Face itself, across its rim. Where the Face looks back
 //!   at the chain ([`Stance::Rises`]), it grows over the end: before the Vertex its Surface counts beyond its rim as
-//!   well, as far as the middle of the last Edge. One that looks on does not grow: beside a contact that passes its rim
-//!   by, the band goes on, e.g. before a side of a body lower than the radius of a round.
+//!   well, as far as the middle of the last Edge, for the one contact, once the other has come to the Face itself. One
+//!   that looks on does not grow: beside a contact that passes its rim by, the band goes on, e.g. before a side of a
+//!   body lower than the radius of a round. A Face that both contacts pass by ends nothing, e.g. that of a block around
+//!   the Edge smaller than the blend.
 //! - **Several walls.** Where both contacts have left their supports for good and nothing of a section lies in the
 //!   material any more, or outside of it for a concave blend, the Faces around it end the band together
 //!   ([`ChainEnd::is_ended_by_faces`]). They count as they are, without what continues them: a band that runs on in the
@@ -1013,26 +1015,38 @@ impl<'a> ChainEnd<'a> {
         Ok(None)
     }
 
-    /// Whether `wall` ends the band alone: both contacts come to it, and it crosses the band between
-    /// ([`Self::follow`]). None where the ball has to roll on to tell.
+    /// Whether `wall` ends the band alone: both contacts come to it, or one does and the other to its Surface before
+    /// the end where it grows ([`Self::crosses_before_end`]), and it crosses the band between ([`Self::follow`]). None
+    /// where the ball has to roll on to tell.
     ///
     /// # Errors
     /// Those of the intersections.
     ///
     /// # Cost
-    /// The cuts of both contacts on the last Edge with its Surface, and that of [`Self::follow`] with a cut per section
-    /// and Face of the wall near it.
+    /// For a wall that grows, to which one contact comes, the cuts of the other on the last Edge with its Surface; and
+    /// that of [`Self::follow`] with a cut per section and Face of the wall near it.
     fn is_ended_by_wall(&self, wall: &Wall) -> Result<Option<bool>, IntersectionError> {
         let world = self.edge.world();
         let face = world.face(wall.face);
         let is_rim = |x: &EdgeId| world.edge(*x).faces().any(|f| wall.faces.contains(&f.id()));
-        let mut places = [None; 2];
-        for (side, place) in places.iter_mut().enumerate() {
-            *place = match &self.exits[side] {
-                Some(exit) if exit.over.iter().any(is_rim) => Some(exit.station),
-                Some(_) | None if wall.grows => self.crosses_before_end(side, (face, wall.region))?,
-                Some(_) | None => None,
-            };
+        let mut places = [0, 1].map(|side| {
+            let exit = self.exits[side].as_ref()?;
+            exit.over.iter().any(is_rim).then_some(exit.station)
+        });
+        if places == [None; 2] {
+            // Both contacts may still come to it, or the last of them, where the other crosses it before the end.
+            return Ok(match [0, 1].map(|side| self.exits[side].is_none()) {
+                [true, true] => None,
+                [false, false] => Some(false),
+                [still_on, _] => {
+                    let gone = usize::from(still_on);
+                    let may_end = wall.grows && self.crosses_before_end(gone, (face, wall.region))?.is_some();
+                    (!may_end).then_some(false)
+                }
+            });
+        }
+        if let Some(free) = places.iter().position(Option::is_none).filter(|_| wall.grows) {
+            places[free] = self.crosses_before_end(free, (face, wall.region))?;
         }
         let rest = |section: &BandSection, stays: usize| {
             let mut nearest = section.length_up_to((face, wall.region, false), stays)?;
@@ -1053,8 +1067,7 @@ impl<'a> ChainEnd<'a> {
             }
             Ok(nearest)
         };
-        // Both contacts may still come to it.
-        let mut is_open = places == [None; 2] && self.exits.iter().all(Option::is_none);
+        let mut is_open = false;
         for (gone, stays) in [(0, 1), (1, 0)] {
             let Some(from) = places[gone] else { continue };
             let follow = |to: f64| self.follow((from, to), 0.0, |section| rest(section, stays));
