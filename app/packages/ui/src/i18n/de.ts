@@ -3923,6 +3923,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'asm.onEdge': 'Kante von {component}',
   'asm.onVertex': 'Eckpunkt von {component}',
   'asm.onObject': 'Objekt von {component}',
+  'asm.onDeleted': 'Gelöschte Komponente',
   'asm.mirror.planeHint': 'Eine Grundebene oder eine ebene Fläche einer Komponente.',
   'explode.steps': 'Schritte',
   'explode.noSteps': 'Noch keine Schritte. Komponenten wählen und die Griffe ziehen.',
@@ -4006,7 +4007,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Mate.FootAmbiguous':
     '{o0}: Der Punkt liegt zwei Stellen seines Pfads gleich nah: Rücken Sie ihn näher an eine; Ihre Komponenten bleiben, wo sie waren.',
   'error.Parameter.AngleOutOfRange':
-    'Der Winkel muss zwischen 0° und 180° liegen, zwischen einer Linie und einer Ebene bis 90° (er ist {n0} rad).',
+    'Der Winkel muss zwischen 0° und 180° liegen, zwischen einer Linie und einer Ebene bis 90° (er ist {a0}°).',
   'error.Parameter.LimitsReversed':
     'Die Grenzen {n0} und {n1} passen nicht: Nur ein Abstand oder ein Winkel hat Grenzen, in seinem Bereich, das Minimum nicht über dem Maximum.',
   'error.Parameter.MateMalformed': 'Die Bezüge oder Werte von {o0} passen nicht zu seiner Art.',

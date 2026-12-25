@@ -117,6 +117,8 @@ describe('the frame on an assembly', () => {
 
   it('lists the mates in their folder and under their components, and edits one on a double click', async () => {
     const rendered = await assemblyShell();
+    // The root has the name the title bar shows, not the label the assembly was begun with, whatever language that is in.
+    expect(rendered.tree.querySelector('.tree-root')?.textContent).toBe(t('document.unnamedAssembly'));
     const mate = t('name.unknown', { id: String(MATE) });
     expect(within(rendered.tree).queryByText(mate)).toBeNull();
     fireEvent.click(row(rendered.tree, t('tree.mates')));

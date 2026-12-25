@@ -561,11 +561,18 @@ describe('translate', () => {
 
   it('rounds to the shown digits', () => {
     expect(formatNumber('en', 9.999999)).toBe('10');
+    expect(formatNumber('en', 1234.567)).toBe('1,234.57');
     expect(formatNumber('de', 1.234)).toBe('1,23');
   });
 
+  it('shows the size of a value too small for two digits after the point, and noise as 0', () => {
+    expect(formatNumber('en', 0.0006)).toBe('0.0006');
+    expect(formatNumber('de', 0.005_63)).toBe('0,0056');
+    expect(formatNumber('en', 0.000_000_9)).toBe('0');
+  });
+
   it('shows a negative value that rounds to 0 without a sign, and any other with it', () => {
-    expect(formatNumber('en', -0.001)).toBe('0');
+    expect(formatNumber('en', -0.000_000_4)).toBe('0');
     expect(formatNumber('en', -0)).toBe('0');
     expect(formatNumber('en', -0.01)).toBe('-0.01');
   });
@@ -849,6 +856,13 @@ describe('errorMessage', () => {
     expect(message.filter((part) => part.kind === 'object')).toEqual([object(7)]);
     // Once, and not within another text that says the same.
     expect(message).toEqual(errorMessage('en', error, nameOf));
+  });
+
+  it('says a refused angle in degrees, as it is entered', () => {
+    const angle = { code: 'Parameter.AngleOutOfRange', objects: [], numbers: [(200 * Math.PI) / 180], position: null };
+    for (const locale of LOCALES) {
+      expect(messageText(errorMessage(locale, angle, nameOf))).toContain('200°).');
+    }
   });
 
   it('names the objects after the first as the rest', () => {

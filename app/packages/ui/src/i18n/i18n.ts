@@ -51,6 +51,18 @@ export type Translate = (key: MessageKey, params?: MessageParams) => string;
  */
 export const DISPLAY_FRACTION_DIGITS = 2;
 
+/**
+ * Least significant digits when a number is shown: a value too small for `DISPLAY_FRACTION_DIGITS`, like a depth of
+ * 0.0056 mm, still shows its size.
+ */
+const DISPLAY_SIGNIFICANT_DIGITS = 2;
+
+/**
+ * Below this a number is shown as 0: a tenth of the length at which the kernel takes two points for one, so that a
+ * length it tells apart from zero shows, and the rounding noise of a computed value does not.
+ */
+const DISPLAY_ZERO = 1e-6;
+
 /** The pattern of a parameter in a text. */
 const PARAMETER = /\{(\w+)\}/g;
 
@@ -66,7 +78,7 @@ export function isMessageKey(key: string): key is MessageKey {
 
 /** The formatters of a language whose options do not depend on what they format. */
 interface Formats {
-  /** Numbers with at most `DISPLAY_FRACTION_DIGITS` digits after the point. */
+  /** Numbers as `formatNumber` shows them. */
   readonly number: Intl.NumberFormat;
   /** The plural form of a count. */
   readonly plural: Intl.PluralRules;
@@ -93,7 +105,13 @@ function formatsOf(locale: Locale): Formats {
   }
   const made: Formats = {
     // A negative value that rounds to 0 has no sign.
-    number: new Intl.NumberFormat(locale, { maximumFractionDigits: DISPLAY_FRACTION_DIGITS, signDisplay: 'negative' }),
+    number: new Intl.NumberFormat(locale, {
+      maximumFractionDigits: DISPLAY_FRACTION_DIGITS,
+      maximumSignificantDigits: DISPLAY_SIGNIFICANT_DIGITS,
+      // Of the two limits the one that keeps more digits holds.
+      roundingPriority: 'morePrecision',
+      signDisplay: 'negative',
+    }),
     plural: new Intl.PluralRules(locale),
     turn: new Intl.NumberFormat(locale, { signDisplay: 'exceptZero' }),
     list: new Intl.ListFormat(locale, { type: 'conjunction' }),
@@ -103,13 +121,14 @@ function formatsOf(locale: Locale): Formats {
 }
 
 /**
- * Formats a number for a language with at most `DISPLAY_FRACTION_DIGITS` digits after the point.
+ * Formats a number for a language with at most `DISPLAY_FRACTION_DIGITS` digits after the point, or, where that is
+ * fewer, with `DISPLAY_SIGNIFICANT_DIGITS` significant ones; a value closer to 0 than `DISPLAY_ZERO` as 0.
  *
  * # Preconditions
  * None.
  */
 export function formatNumber(locale: Locale, value: number): string {
-  return formatsOf(locale).number.format(value);
+  return formatsOf(locale).number.format(Math.abs(value) < DISPLAY_ZERO ? 0 : value);
 }
 
 /** The stem of the keys of a text that has a form for one and a form for every other count (`.one`, `.other`). */

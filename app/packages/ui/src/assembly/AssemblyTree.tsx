@@ -245,7 +245,7 @@ export function AssemblyTree({ view }: { readonly view: Revived<AssemblyView> })
     <div className="tree" role="tree" aria-label={t('left.assemblyTree')}>
       <TreeRow
         icon="assembly"
-        text={documentName ?? definitionOf(view, view.root)?.label ?? t(DOCUMENT_TEXTS.assembly.unnamed)}
+        text={documentName ?? t(DOCUMENT_TEXTS.assembly.unnamed)}
         depth={0}
         className="tree-root"
       />

@@ -3764,6 +3764,7 @@ export const en = {
   'asm.onEdge': 'Edge of {component}',
   'asm.onVertex': 'Vertex of {component}',
   'asm.onObject': 'Object of {component}',
+  'asm.onDeleted': 'Deleted component',
   'asm.mirror.planeHint': 'A base plane, or a planar face of a component.',
   'explode.steps': 'Steps',
   'explode.noSteps': 'No steps yet. Select components and drag the handles.',
@@ -3842,7 +3843,7 @@ export const en = {
   'error.Mate.FootAmbiguous':
     '{o0}: the point lies equally near two places of its path: move it nearer to one; its components stay where they were.',
   'error.Parameter.AngleOutOfRange':
-    'The angle must lie between 0° and 180°, and between a line and a plane up to 90° (it is {n0} rad).',
+    'The angle must lie between 0° and 180°, and between a line and a plane up to 90° (it is {a0}°).',
   'error.Parameter.LimitsReversed':
     'The limits {n0} and {n1} do not fit: only a distance or an angle has limits, within its range, the minimum not above the maximum.',
   'error.Parameter.MateMalformed': 'The references or values of {o0} do not fit its kind.',

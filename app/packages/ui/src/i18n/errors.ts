@@ -1,7 +1,7 @@
 // The messages of the kernel's errors and of the store's notices. The kernel sends codes with data; the text is chosen
 // by the code, and the data fill its parameters: `{o0}`, `{o1}`, … are the objects in order, `{objects}` all of them,
 // `{rest}` all of them after the first (e.g. the curves of a guide after the sketch it misses), `{n0}`, `{n1}`, … the
-// numbers. An object stands in the message as a piece of its own, by the label the caller gives it, so that the page
+// numbers, `{a0}`, `{a1}`, … the same as angles in degrees. An object stands in the message as a piece of its own, by the label the caller gives it, so that the page
 // can show it as a reference to the object.
 import {
   PROTOCOL_VERSION,
@@ -15,6 +15,7 @@ import {
 } from '@purrametric/protocol';
 import type { NoticeMessage } from '@purrametric/store';
 
+import { displayValue } from '../features/expression';
 import {
   formatNumber,
   isMessageKey,
@@ -33,7 +34,10 @@ import {
 /** What a message calls an object: its short label, from the session's name table. */
 export type NameTextOf = (name: NameId) => string;
 
-/** The parameters an error's data fill. */
+/**
+ * The parameters an error's data fill: `{o0}`, `{o1}`, … and `{objects}`, `{rest}` its objects, `{n0}`, `{n1}`, … its
+ * numbers, and `{a0}`, `{a1}`, … the same numbers as angles, in degrees where the kernel gives radians.
+ */
 function errorValues(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): MessageValues {
   const objects = error.objects.map((name): MessagePart => ({ kind: 'object', name, text: nameOf(name) }));
   const values: Record<string, string | number | Message> = {
@@ -46,6 +50,7 @@ function errorValues(locale: Locale, error: Revived<ErrorView>, nameOf: NameText
   });
   error.numbers.forEach((value, i) => {
     values[`n${i}`] = value;
+    values[`a${i}`] = displayValue('angle', value);
   });
   return values;
 }
