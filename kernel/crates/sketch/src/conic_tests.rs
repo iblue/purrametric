@@ -1633,7 +1633,7 @@ fn two_points_close_together_on_a_conic_are_met_as_closely_as_one() {
     }
     let edits = on.map(|point| by_name(&s, Constraint::Geometric(G::PointOnCurve { point, curve: id })));
     let after = s.edit(&edits).expect("a conic passes both").0;
-    let system = System::new(&after, &after);
+    let system = System::new(&after);
     let residual = system.evaluate(&system.start()).0.max_abs();
     assert!(residual < CONSTRAINT_TARGET, "off by {residual}");
 }

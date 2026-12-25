@@ -317,9 +317,10 @@ impl Sketch {
     }
 
     /// Puts the shoulder of every conic where it lies in the triangle as it is now with the fullness the conic had in
-    /// `before`: what carries some of the corners alone ([`Sketch::turned`]) leaves the shoulder beside it. One that
-    /// nothing moves ([`Sketch::is_held`]) or a constraint fixes stays, and so does that of a conic `before` does not
-    /// have; that of an image goes where its original has it, with the sense of a step from `signs`
+    /// `before`: what carries some of the corners alone ([`Sketch::turned`]), or every point by itself
+    /// ([`Sketch::laid_on`]), leaves the shoulder beside it. One that nothing moves ([`Sketch::is_held`]) or a
+    /// constraint fixes stays, and so does that of a conic that is where it was, or that `before` does not have; that
+    /// of an image goes where its original has it, with the sense of a step from `signs`
     /// ([`Sketch::signs_since`]).
     ///
     /// # Cost
@@ -331,6 +332,7 @@ impl Sketch {
             if let EntityGeometry::Conic(conic) = &entity.geometry
                 && let Some(was) = before.conic_with_shoulder(id, conic.shoulder)
                 && !self.is_held(conic.shoulder)
+                && !self.is_where_it_was(id, before)
                 && placed.insert(conic.shoulder)
             {
                 conics.push(*conic);
@@ -516,7 +518,7 @@ mod tests {
     fn the_shoulders_of_a_chain_go_with_their_triangles_in_either_order() {
         for first_is_carrier in [true, false] {
             let (s, conics) = chain(first_is_carrier);
-            let system = System::new(&s, &s);
+            let system = System::new(&s);
             let start = system.start();
             let shoulders = Shoulders::new(&s, &s, &system, &[]);
             assert!(!shoulders.is_empty());
@@ -553,7 +555,7 @@ mod tests {
     fn the_jacobian_by_the_own_unknowns_matches_difference_quotients() {
         for first_is_carrier in [true, false] {
             let (s, _) = chain(first_is_carrier);
-            let system = System::new(&s, &s);
+            let system = System::new(&s);
             let start = system.start();
             let shoulders = Shoulders::new(&s, &s, &system, &[]);
             let y = Vector::from_values(
@@ -597,7 +599,7 @@ mod tests {
             };
             entity(&mut s, EntityGeometry::Conic(conic));
         }
-        let system = System::new(&s, &s);
+        let system = System::new(&s);
         let listed = |pulled: &[SketchPointId]| Shoulders::new(&s, &s, &system, pulled).shoulders.len();
         assert_eq!((listed(&[]), listed(&[p]), listed(&[p, q])), (2, 1, 0));
         // Light where an equation is off by more than the resolution: here that of the conic whose shoulder is pulled.

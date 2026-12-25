@@ -11,7 +11,9 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
+use crate::group::SplitGroup;
 use crate::link::{Bound, Evidence, Key, Link};
 use crate::name::{Name, NameBody};
 
@@ -20,10 +22,22 @@ pub(crate) fn compare(a: &Name, b: &Name) -> Ordering {
     Memo::default().names(a, b)
 }
 
+/// Whether two names are equal and every link of the one holds the group of the same link of the other, with the same
+/// members in the same boxes.
+pub(crate) fn tell_the_same(a: &Name, b: &Name) -> bool {
+    let mut memo = Memo {
+        with_groups: true,
+        ..Memo::default()
+    };
+    memo.names(a, b) == Ordering::Equal
+}
+
 /// The pairs of nodes found equal during one comparison.
 #[derive(Default)]
 struct Memo {
     equal: BTreeSet<(usize, usize)>,
+    /// Whether the groups of the links are compared after their keys.
+    with_groups: bool,
 }
 
 impl Memo {
@@ -120,7 +134,29 @@ impl Memo {
         if order != Ordering::Equal {
             return order;
         }
-        self.keys(a.key(), b.key())
+        let order = self.keys(a.key(), b.key());
+        if order != Ordering::Equal || !self.with_groups {
+            return order;
+        }
+        match (a.group(), b.group()) {
+            (Some(a), Some(b)) if !Arc::ptr_eq(a, b) => self.groups(a, b),
+            (a, b) => a.is_some().cmp(&b.is_some()),
+        }
+    }
+
+    fn groups(&mut self, a: &SplitGroup, b: &SplitGroup) -> Ordering {
+        let order = a.keys().len().cmp(&b.keys().len());
+        if order != Ordering::Equal {
+            return order;
+        }
+        for (x, y) in a.keys().iter().zip(b.keys()) {
+            let order = self.keys(x, y);
+            if order != Ordering::Equal {
+                return order;
+            }
+        }
+        let boxes = a.boxes().iter().zip(b.boxes());
+        boxes.fold(Ordering::Equal, |order, (x, y)| order.then_with(|| x.total_cmp(y)))
     }
 
     fn keys(&mut self, a: &Key, b: &Key) -> Ordering {

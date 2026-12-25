@@ -1,5 +1,9 @@
-description = "Bug report 2026-11-25-202059: the loft of height 106 from a circle of radius 49.6 to a rectangle, one side edge rounded by 12, both ends deleted, and a side with the round beside it offset by 5 to the other side (OffsetSurface 1). Failed with VertexSplits."
-# The numbers: the sheet of four sides and the round, and the offset of two of its faces, which share their edge.
+description = "Bug report 2026-11-25-202059: the loft of height 106 from a circle of radius 49.6 to a rectangle, one side edge rounded by 12, both ends deleted, and a side with the round beside it offset by 5 to the other side (OffsetSurface 1). The offsets cut into each other over the edge between the two, whose end lies between two rims that both lean out of the plane across it. The boundary of the offset is a section with the sides over them there, which is not built yet, so the offset is refused with the vertex. Failed with VertexSplits."
+# The sheet built before left out what lies above 3.36 mm² of the faces, up to 4.98 mm away.
+
+[fails]
+feature = "OffsetSurface 1"
+error = "Operation.Offset.OverlapsAtRim"
 
 [[bodies]]
 name = "Loft 1 · Body()"
@@ -8,13 +12,4 @@ faces = 5
 edges = 14
 vertices = 9
 genus = 0
-area = 33954.280277749
-
-[[bodies]]
-name = "OffsetSurface 1 · Body()"
-shells = 1
-faces = 2
-edges = 8
-vertices = 7
-genus = 0
-area = 15115.16207580507
+area = 33954.280276955855

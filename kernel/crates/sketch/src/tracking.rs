@@ -10,6 +10,8 @@
 //! 2. else from the same objects under the names they have now ([`Relation::Same`]),
 //! 3. else from a piece of them, from what they are a piece of, or from both ([`Relation::Inside`],
 //!    [`Relation::Contains`], [`Relation::Overlaps`]),
+//! 4. else from one of several alike of which the names do not tell which it is ([`Relation::Unclear`]), where the
+//!    places do ([`by_place`]),
 //!
 //! each of either at most once and as many as can. Where a rule leaves a choice, e.g. between two crossings of one
 //! curve, the places decide: of all assignments the one with the least sum of the squares of the distances between
@@ -18,6 +20,11 @@
 //! e.g. the two crossings that a curve touching the plane falls into, are taken in their order, so that rounding
 //! decides nothing.
 //!
+//! Names tell those that are alike, e.g. the edges a slot leaves on both sides of a column, by how far they moved in
+//! space, and no longer where the model moved far at once. A sketch goes along with what it lies in, so in it the same
+//! edges may lie where they lay. Where it moved relative to them as well, nothing tells which one is meant, and an
+//! object that something uses is lost: a visible error is better than a silent swap.
+//!
 //! An object that finds nothing of its own although what it was taken from is still there, as a part of something
 //! larger in which another object goes on (two edges that became one), or because two objects of it fall together (the
 //! two crossings of a curve that only touches the plane now, or two points of one vertex, which lay at one place
@@ -25,9 +32,9 @@
 
 use std::collections::BTreeMap;
 
-use pm_naming::{Name, NameKey, Relation};
+use pm_naming::{Choice, Evidence, Name, NameKey, Relation, SplitGroup};
 use pm_numerics::{
-    DisjointSets, LINEAR_RESOLUTION, Vec3, first_of_least, largest_exact, least_assignment, smaller_exact, sqrt,
+    Box3, DisjointSets, LINEAR_RESOLUTION, Vec3, first_of_least, largest_exact, least_assignment, smaller_exact, sqrt,
 };
 
 /// Where an object lies: a point at one place three times, a curve at its start, its middle and its end, a closed one
@@ -49,6 +56,11 @@ impl Place {
             square(a - r) + square(c - p),
             "two sums over the same places, of which the smaller is the distance: a tie changes nothing",
         ) + square(b - q)
+    }
+
+    /// The box around it.
+    fn bounds(&self) -> Box3 {
+        Box3::from_points(self.0)
     }
 
     /// Whether both are the same place, each of the three within `tol`, whichever way the curve runs.
@@ -142,6 +154,8 @@ pub(crate) fn tracked(
     let in_part = |r: Relation| matches!(r, Relation::Inside | Relation::Contains | Relation::Overlaps);
     let unfound: Vec<bool> = found.iter().map(Option::is_none).collect();
     assign(by_relation(in_part), had, now, &mut found, &mut taken);
+    let unclear = by_place(&by_relation(|r| r == Relation::Unclear), had, now, &found, &taken);
+    assign(unclear, had, now, &mut found, &mut taken);
     let with = |i: usize, rule: fn(Relation) -> bool| related[i].iter().filter(move |(_, r)| rule(*r)).map(|(j, _)| *j);
     found
         .iter()
@@ -171,17 +185,57 @@ pub(crate) fn tracked(
                 let others: Vec<usize> = doubles.chain(wholes).collect();
                 match others.is_empty() {
                     true => Tracked::Gone,
-                    false => Tracked::With(others[nearest(image, &others, now)]),
+                    false => Tracked::With(others[nearest(&image.place, others.iter().map(|&j| &now[j].place))]),
                 }
             }
         })
         .collect()
 }
 
-/// The place in `among`, positions of objects of `now`, at least one, of the object nearest to `image`; the first of
-/// those equally far.
-fn nearest(image: &Image, among: &[usize], now: &[Image]) -> usize {
-    let apart: Vec<f64> = among.iter().map(|&j| image.place.apart(&now[j].place)).collect();
+/// Which of the objects of now that the names relate to an object of `had` as unclear lies clearly where that one lay,
+/// for those of both that have found nothing yet: by the measure the names themselves tell pieces by where they lie
+/// ([`SplitGroup::choose`]), over the places in the sketch.
+///
+/// # Parameters
+/// - `unclear`: per object of `had` the objects of `now` of which the names do not tell whether they are it.
+///
+/// # Returns
+/// The same lists without those that lie clearly nearest to none of `had`, or to another one.
+///
+/// # Cost
+/// Per object of `now` that may be several, a comparison of its box with that of each of them.
+fn by_place(
+    unclear: &[Vec<usize>],
+    had: &[Option<Image>],
+    now: &[Image],
+    found: &[Option<usize>],
+    taken: &[bool],
+) -> Vec<Vec<usize>> {
+    let mut alike: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, list) in unclear.iter().enumerate().filter(|&(i, _)| found[i].is_none()) {
+        for &j in list.iter().filter(|&&j| !taken[j]) {
+            alike.entry(j).or_default().push(i);
+        }
+    }
+    let mut clear = vec![Vec::new(); had.len()];
+    for (j, among) in alike {
+        let bounds = |i: &usize| {
+            let image = had[*i].as_ref().expect("an object the names relate is looked for");
+            image.place.bounds()
+        };
+        // Their names tell nothing more, so nothing but the places is given.
+        let nothing = vec![Evidence::Around(Vec::new()); among.len()];
+        let lay = SplitGroup::ranked(nothing, among.iter().map(bounds).collect());
+        if let Choice::Member(k) = lay.choose(&SplitGroup::single(now[j].place.bounds()), 0) {
+            clear[among[k as usize]].push(j);
+        }
+    }
+    clear
+}
+
+/// Which of the places `among`, at least one, is the nearest to `place`; the first of those equally far.
+pub(crate) fn nearest<'a>(place: &Place, among: impl Iterator<Item = &'a Place>) -> usize {
+    let apart: Vec<f64> = among.map(|other| place.apart(other)).collect();
     let largest = largest_exact(
         apart.iter().copied(),
         0.0,
@@ -229,7 +283,7 @@ fn relations(
                 .iter()
                 .map(|other| relate(stem, other))
                 .fold(Relation::Disjoint, Relation::better);
-            if !matches!(relation, Relation::Unclear | Relation::Disjoint) {
+            if relation != Relation::Disjoint {
                 related[i].push((j, relation));
             }
         }
@@ -424,8 +478,9 @@ mod tests {
     }
 
     #[test]
-    fn its_own_name_goes_before_the_same_object_and_that_before_a_piece() {
-        // What was the edge is the one at piece 1 now, and the one at piece 2 is a piece of it.
+    fn its_own_name_goes_before_the_same_object_and_that_before_a_piece_and_a_place_goes_last() {
+        // What was the edge is the one at piece 1 now, and the one at piece 2 is a piece of it. The one at piece 3 lies
+        // where it lay, and its name does not tell whether it is it.
         let relate = |_: &Name, now: &Name| match (1..4).find(|&piece| *now == edge(Some(piece))) {
             Some(1) => Relation::Same,
             Some(2) => Relation::Inside,
@@ -435,9 +490,33 @@ mod tests {
         let now = |piece: Option<u32>, by: f64| line(edge(piece), by, by + 10.0);
         // Whatever goes before is farther away.
         let all = [now(Some(3), 0.0), now(Some(2), 1.0), now(Some(1), 2.0), now(None, 3.0)];
-        for (count, expected) in [(1, None), (2, Some(1)), (3, Some(2)), (4, Some(3))] {
+        for (count, expected) in [(1, Some(0)), (2, Some(1)), (3, Some(2)), (4, Some(3))] {
             assert_eq!(found(&tracked(&had, &all[..count], &relate)), [expected], "of {count}");
         }
+    }
+
+    #[test]
+    fn of_two_alike_goes_on_the_one_that_clearly_lies_where_what_is_left_does() {
+        // Their names do not tell which of them is left. They lie in a stretch of 40.
+        let unclear = |_: &Name, _: &Name| Relation::Unclear;
+        let had = looked_for(&[line(edge(Some(1)), 0.0, 10.0), line(edge(Some(2)), 30.0, 40.0)]);
+        let cases = [
+            (0.0, [Some(0), None]),
+            (30.0, [None, Some(0)]),
+            // Moved by less than a quarter of the stretch, and twice as near to the one as to the other.
+            (9.0, [Some(0), None]),
+            (22.0, [None, Some(0)]),
+            // Nearer to the one, but not by enough, or too far from both.
+            (12.0, [None, None]),
+            (45.0, [None, None]),
+        ];
+        for (from, expected) in cases {
+            let went = tracked(&had, &[line(edge(None), from, from + 10.0)], &unclear);
+            assert_eq!(found(&went), expected, "at {from}");
+        }
+        // Both are left: each goes on where it lies, whatever their order.
+        let now = [line(edge(Some(3)), 31.0, 41.0), line(edge(Some(4)), 1.0, 11.0)];
+        assert_eq!(found(&tracked(&had, &now, &unclear)), [Some(1), Some(0)]);
     }
 
     #[test]

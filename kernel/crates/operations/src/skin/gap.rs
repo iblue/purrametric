@@ -32,8 +32,8 @@
 //!   ([`OrientedFaceRef::disc_loops`]) and the face has no loop left (a plane inside its ring), that face keeps no
 //!   region and vanishes in turn; with a loop left (the side of a column beyond a ring) it is bounded on one side
 //!   only, and the gap is not closed.
-//! - **A face without loops** (a whole sphere turned inside out), or one whose every loop has closed, vanishes and draws
-//!   nothing together.
+//! - **A face without loops** (a whole sphere turned inside out), or one whose every loop has closed, vanishes and
+//!   draws nothing together.
 //!
 //! A vertex that carries no shape ([`pm_topology::VertexRef::carries_no_shape`]) is no corner of a face: only two
 //! faces meet there, and it splits the run of edges along which they meet, e.g. a circle where it runs through a pole
@@ -41,12 +41,12 @@
 //! that carry shape, and a **side** of a loop is the run of its edges between two corners, with one face across. A
 //! side of several Edges is one Edge to a gap. A blend contact takes precedence over an end section.
 //! The lowest Edge ID breaks ties. Every other Edge of that side is **drawn
-//! to a point** ([`Gaps::with_drawn`]), its two vertices one node. So is an edge that collapses at a vertex that carries
-//! no shape: a vertex of the faces moved past that vertex, which lies on the run no longer, and the edge beyond it runs
-//! on from the vertex that moved. No face vanishes then. Nor does one where an edge collapses between two corners
-//! while each of its faces keeps a region ([`Gaps::with_collapsed`]): the vertices of the edge have passed each
-//! other, the edge is drawn to a point, and the faces around its two vertices are one fan, in which two faces that
-//! were not neighbours become neighbours (the split of a closed fan in `skin/split`).
+//! to a point** ([`Gaps::with_drawn`]), its two vertices one node. So is an edge that collapses at a vertex that
+//! carries no shape: a vertex of the faces moved past that vertex, which lies on the run no longer, and the edge beyond
+//! it runs on from the vertex that moved. No face vanishes then. Nor does one where an edge collapses between two
+//! corners while each of its faces keeps a region ([`Gaps::with_collapsed`]): the vertices of the edge have passed each
+//! other, the edge is drawn to a point, and the faces around its two vertices are one fan, in which two faces that were
+//! not neighbours become neighbours (the split of a closed fan in `skin/split`).
 //!
 //! **Two vertices that meet and are gone**: where the images of the three faces at a vertex have no point near it,
 //! and another vertex of the same three faces, joined to it by every edge at both, has none either, while every face
@@ -102,7 +102,10 @@ use pm_numerics::{Comparison, DisjointSets, Vec3, classify, compare_parameters, 
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId, VertexRef, World};
 
-use super::{EdgePlan, FacePlan, Image, SkinError, VertexPlan, lane_end, lanes_in, new_direction};
+use super::SkinError;
+use super::edge::new_direction;
+use super::lanes::{lane_end, lanes_in};
+use super::plan::{EdgePlan, FacePlan, Image, VertexPlan};
 
 /// The most edges of a face that is judged by its corners ([`keeps_no_region`]): five. A region none of whose
 /// corners is a corner of the old loop is bounded by at least three edges of which no two were neighbours, which a
@@ -123,8 +126,8 @@ const JUDGED_EDGES_MIN: usize = 3;
 /// corners; `node` maps every vertex of those edges to the vertex of the lowest ID among those it is drawn together
 /// with, itself among them. `pairs` holds per face of two sides an edge of each, each with its other
 /// face one of the skin and no gap, the two faces different, and either both without vertices (a band) or both between
-/// the same two different nodes (a lens, whose other edges are drawn to a point): by the edge of the lower ID the one of
-/// the higher ID and the face; no such edge is in `edges`. `closed` are rings (edges without vertices) of faces of
+/// the same two different nodes (a lens, whose other edges are drawn to a point): by the edge of the lower ID the one
+/// of the higher ID and the face; no such edge is in `edges`. `closed` are rings (edges without vertices) of faces of
 /// `faces`, each between such a face and one face of the skin, which is either a gap as well or covers the side of the
 /// ring away from it, a disc of its surface; no such edge is one of `edges` or of `pairs`. `met` maps each vertex of a
 /// pair that met to the other, two different vertices of no edge of `edges` that share every edge at them; `dropped`
@@ -299,7 +302,7 @@ impl Gaps {
     }
 
     /// The gaps with the creases `edges` cut: a plan did not hold their images, and the next intersects the offsets of
-    /// their faces ([`super::crease_kind`]).
+    /// their faces ([`super::kind::crease_kind`]).
     ///
     /// # Preconditions
     /// `edges` are not cut yet, one at least: a cut crease is planned as a sharp edge.
@@ -470,8 +473,8 @@ impl Gaps {
 
     /// The gaps with the rings that closed on faces of one surface closed together: rings lost on faces of one surface
     /// that face one side close together where each lies on the side of every other away from its face
-    /// ([`super::side_of_ring`]) and those sides meet in a region of the surface the rings bound alone. The faces
-    /// across them become one face over that region, the one of the lowest ID, with all their other loops
+    /// ([`super::drawn::side_of_ring`]) and those sides meet in a region of the surface the rings bound alone. The
+    /// faces across them become one face over that region, the one of the lowest ID, with all their other loops
     /// ([`Gaps::merged_into`]).
     ///
     /// | The rings that lie on each other's side away from their faces | The region their sides meet in | Result |
@@ -516,7 +519,7 @@ impl Gaps {
             let beyond = |a: &Lost, b: &Lost| {
                 let edge = world.edge(b.ring);
                 let point = edge.curve().eval((edge.t0() + edge.t1()) / 2.0);
-                super::side_of_ring(lane(a), point, edge.tolerance()) == std::cmp::Ordering::Less
+                super::drawn::side_of_ring(lane(a), point, edge.tolerance()) == std::cmp::Ordering::Less
             };
             let mut sets = DisjointSets::new(group.len());
             for a in 0..group.len() {

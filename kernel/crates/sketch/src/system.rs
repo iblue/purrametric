@@ -54,6 +54,7 @@ use pm_geometric_algorithms::CurveFoot;
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
 use pm_geometry::{Curve, CurveEval, PlaneMetric, unroll};
 
+use crate::before::Before;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
@@ -1198,29 +1199,29 @@ impl System {
         })
     }
 
-    /// The system of `sketch`, its stored state as the start. A fixed point stays at its position in `before`, the
-    /// sketch before the change being solved (edits, or derivations brought up to date), so that the change cannot
-    /// move it; a point new in `sketch` stays where it was created. Signs are taken from `before` as well, where the
-    /// objects existed there (see the module).
+    /// The system of `sketch` as it is, not after a change: [`System::after`] with the sketch itself before it.
     ///
     /// # Preconditions
     /// The invariants of the sketch hold (the kinds of every constraint were checked when it was added).
     ///
     /// # Cost
     /// O(points + entities + constraints · log points).
-    pub(crate) fn new(sketch: &Sketch, before: &Sketch) -> System {
-        System::with_pulled(sketch, before, &[])
+    pub(crate) fn new(sketch: &Sketch) -> System {
+        System::after(sketch, sketch.into(), &[])
     }
 
-    /// The system of `sketch` as [`System::new`] builds it, in which every one of `pulled` has unknowns, also a point
-    /// of an instance that nothing else holds: what a drag pulls.
+    /// The system of `sketch`, its stored state as the start. A fixed point stays at its position in `before`, the
+    /// sketch before the change being solved (edits, or derivations brought up to date), so that the change cannot
+    /// move it; a point new in `sketch` stays where it was created. Signs are taken from `before` as well, where the
+    /// objects existed there (see the module). Every one of `pulled` has unknowns, also a point of an instance that
+    /// nothing else holds: what a drag pulls.
     ///
     /// # Preconditions
-    /// Those of [`System::new`]; the points exist in the sketch.
+    /// Those of [`System::new`]; the points of `pulled` exist in the sketch.
     ///
     /// # Cost
     /// That of [`System::new`].
-    pub(crate) fn with_pulled(sketch: &Sketch, before: &Sketch, pulled: &[SketchPointId]) -> System {
+    pub(crate) fn after(sketch: &Sketch, before: Before<'_>, pulled: &[SketchPointId]) -> System {
         let dimension = sketch.dimension();
         let metric = sketch.metric();
         assert!(
@@ -1252,25 +1253,30 @@ impl System {
                 }
             }
         }
-        let mut signs = start.clone();
-        for (&id, &c) in &points {
-            if let Some(p) = before.try_point(id) {
-                for k in 0..dimension {
-                    signs[c + k] = p.position[k];
+        let as_in = |before: &Sketch| {
+            let mut values = start.clone();
+            for (&id, &c) in &points {
+                if let Some(p) = before.try_point(id) {
+                    for k in 0..dimension {
+                        values[c + k] = p.position[k];
+                    }
                 }
             }
-        }
+            for (&id, &c) in &radii {
+                if let Some(EntityGeometry::Circle(k)) = before.try_entity(id).map(|e| &e.geometry) {
+                    values[c] = k.radius;
+                }
+            }
+            values
+        };
+        let (mut signs, mut places) = (as_in(before.solved), as_in(before.laid));
         // Signs see the leg the solve starts from.
-        for (handle, position) in sketch.tangent_starts(before) {
+        for (handle, position) in sketch.tangent_starts(before.solved) {
             let column = points[&handle];
             for k in 0..dimension {
                 start[column + k] = position[k];
                 signs[column + k] = position[k];
-            }
-        }
-        for (&id, &c) in &radii {
-            if let Some(EntityGeometry::Circle(k)) = before.try_entity(id).map(|e| &e.geometry) {
-                signs[c] = k.radius;
+                places[column + k] = position[k];
             }
         }
         let mut builder = Builder {
@@ -1282,6 +1288,7 @@ impl System {
             radii: &radii,
             start: &start,
             signs: &signs,
+            places: &places,
             equations: Vec::new(),
             owners: Vec::new(),
             curves: Vec::new(),
@@ -1357,7 +1364,7 @@ impl System {
             }
         }
         // A point of an instance lies at its original moved to the instance, owned by no constraint either.
-        let of_steps = sketch.signs_since(before);
+        let of_steps = sketch.signs_since(before.solved);
         for &id in points.keys() {
             if let Some(motion) = sketch.motion_of_instance(id, &of_steps) {
                 let of = sketch
@@ -1594,14 +1601,17 @@ struct Builder<'a> {
     /// The metric of the sketch; none for the flat's own.
     metric: Option<&'a dyn PlaneMetric>,
     sketch: &'a Sketch,
-    before: &'a Sketch,
+    before: Before<'a>,
     points: &'a BTreeMap<SketchPointId, usize>,
     radii: &'a BTreeMap<EntityId, usize>,
     /// The values the solve starts from.
     start: &'a [f64],
-    /// The values signs are taken from: the start, with the positions and radii of `before` where the objects existed
-    /// there.
+    /// The values signs are taken from: the start, with the positions and radii of `before` as it was solved where the
+    /// objects existed there.
     signs: &'a [f64],
+    /// The same of `before` where it lies in the coordinates of the start: what is measured against a fixed curve,
+    /// which lies in these coordinates.
+    places: &'a [f64],
     equations: Vec<Equation>,
     owners: Vec<Option<ConstraintId>>,
     /// The fixed curves of the equations so far.
@@ -1686,6 +1696,15 @@ impl Builder<'_> {
         }
     }
 
+    /// The unknowns where the sketch lay before the change.
+    fn places(&self) -> At<'_> {
+        At {
+            x: self.places,
+            dimension: self.dimension,
+            metric: self.metric,
+        }
+    }
+
     /// The unknowns where the solve starts.
     fn starts(&self) -> At<'_> {
         At {
@@ -1702,7 +1721,7 @@ impl Builder<'_> {
 
     /// A point, of which `point` is the column of the x coordinate, on a fixed curve: on a periodic curve all around,
     /// as a point on an arc lies on its circle; on another over the range of the entity, beyond its ends on the
-    /// tangent there, as a point on a line lies on its extension. Its foot where signs are taken from by the general
+    /// tangent there, as a point on a line lies on its extension. Its foot where it lay before by the general
     /// projection (over a period of a periodic curve), the range of the search a period around it on a periodic
     /// curve, and the components across the tangent there.
     ///
@@ -1714,21 +1733,22 @@ impl Builder<'_> {
         Equation::OnFixedCurve { foot, across }
     }
 
-    /// The foot of the point of column `point` on the fixed curve `f`, as the equations seek it: where signs are taken
-    /// from by the general projection (over a period of a periodic curve), and then over a period around it on a
+    /// The foot of the point of column `point` on the fixed curve `f`, as the equations seek it: from where the point
+    /// lay before by the general projection (over a period of a periodic curve), and then over a period around it on a
     /// periodic curve, over the range of the entity on another. Takes the curve into the curves of the system.
     ///
     /// # Cost
     /// One general projection (see [`GeometricAlgorithmsCurve::project`]).
     fn foot_on(&mut self, point: usize, f: &FixedCurveEntity<SketchPointId>) -> FootColumns {
         let curve = &f.curve;
+        let from = self.places().point(point).value;
         let (start, t0, t1) = match curve.period() {
             Some(period) => {
                 let (lo, hi) = curve.defined_range(curve.period_start());
-                let (start, _) = curve.project(self.at(point), lo, hi);
+                let (start, _) = curve.project(from, lo, hi);
                 (start, start - period / 2.0, start + period / 2.0)
             }
-            None => (curve.project(self.at(point), f.t0, f.t1).0, f.t0, f.t1),
+            None => (curve.project(from, f.t0, f.t1).0, f.t0, f.t1),
         };
         self.curves.push(curve.clone());
         FootColumns {
@@ -2049,7 +2069,8 @@ impl Builder<'_> {
 
     /// The jets of the curves `a` and `b` at their common point ([`Builder::common_point`]): of a curve that ends there
     /// running into it, of one that holds the point at a fraction of its range ([`Builder::sides`]) running to the side
-    /// opposite the other's tangent where signs are taken from, the branch the state decides.
+    /// opposite the other's tangent where signs are taken from, against a fixed curve where the sketch lay: the branch
+    /// the state decides.
     ///
     /// # Preconditions
     /// Both are lines, arcs, conics, fixed curves or splines by control points with a common point, an end of at least
@@ -2059,9 +2080,14 @@ impl Builder<'_> {
             .common_point(a, b)
             .expect("continuous curves have a common point, as the kinds of a constraint are checked");
         let (pa, pb) = (self.sides(a, joint), self.sides(b, joint));
+        let is_fixed = |e: EntityId| matches!(self.geometry(e), EntityGeometry::FixedCurve(_));
+        let state = match is_fixed(a) || is_fixed(b) {
+            true => self.places(),
+            false => self.signs(),
+        };
         let facing = |e: EntityId, t: f64, other: &Jet| {
             let forward = self.jet_of(e, joint, t, 1.0);
-            let along = forward.derivatives(self.signs())[0].dot(other.derivatives(self.signs())[0]);
+            let along = forward.derivatives(state)[0].dot(other.derivatives(state)[0]);
             self.jet_of(e, joint, t, -sign_of(along))
         };
         match (pa, pb) {
@@ -2388,8 +2414,8 @@ impl Builder<'_> {
                     }
                 },
                 G::Fix { point } => {
-                    let source = if self.before.has_point(point) {
-                        self.before
+                    let source = if self.before.laid.has_point(point) {
+                        self.before.laid
                     } else {
                         self.sketch
                     };

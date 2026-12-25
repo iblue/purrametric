@@ -64,6 +64,7 @@ fn the_boundaries_of_patches_without_a_band_come_back() {
         range: (0.0, TAU),
         backwards: true,
         join: None,
+        ring: true,
     }]);
     let origin = FlatOrigin {
         patch: 0,
@@ -117,6 +118,7 @@ fn three_tubes_on_a_plate_go_around_only_where_at_most_two_of_them_do() {
         range: (0.0, TAU),
         backwards,
         join: Some(join),
+        ring: true,
     };
     let plate = FlatPatch {
         surface: ground(),

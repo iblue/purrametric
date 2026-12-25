@@ -621,22 +621,20 @@ impl<'a> Offsets<'a> {
         if !closed {
             // The line of the parameter plane through the first and the last point, run so that it is at each at its
             // parameter; measured only where it also holds the point half way, which a curve that is no line misses.
-            let rate = (point_at(to.t)? - first) * (1.0 / (to.t - from.t));
-            let line = PCurve::Line2(Line2::new(first - rate * from.t, rate));
-            let moves = compare_exact(
-                rate.length(),
-                0.0,
-                "a length, not negative: zero where both points are one",
-            ) == Ordering::Greater;
             let middle = (from.t + to.t) / 2.0;
-            if moves
+            if let Some(line) = Line2::over(first, point_at(to.t)? - first, (from.t, to.t)).map(PCurve::Line2)
                 && accurate(in_space(line.eval(middle)).dist(in_space(point_at(middle)?)))
                 && let Some(deviation) = measured(&line)?
             {
                 return Ok((line, deviation));
             }
         }
-        let winding = closed.then(|| self.pcurve.eval(self.t1) - self.pcurve.eval(self.t0));
+        // Exactly whole periods of the surface, none for a curve that winds around none: the ends of the curve tell
+        // them only up to rounding, and a curve that moves by a rounding error per period does not repeat.
+        let winding = closed.then(|| {
+            let moved = self.pcurve.eval(self.t1) - self.pcurve.eval(self.t0);
+            self.surface.unrolled(Vec2::ZERO, moved)
+        });
         // Where the curve itself crosses a kink of the surface its geodesic curvature jumps, and with it the speed of the
         // points at a distance from it.
         let own = |t: f64| Ok(self.pcurve.eval(held(t)));
@@ -1079,6 +1077,27 @@ mod tests {
                 );
                 assert!((a.uv - b.uv).length() < 1e-12, "at {t}, {distance}: {a:?} {b:?}");
             }
+        }
+    }
+
+    #[test]
+    fn the_offset_of_a_closed_curve_of_a_plane_repeats() {
+        let plane = Surface::Plane(Plane::new(frame()));
+        // Turned axes, so that the ends of the ellipse are one point only up to rounding.
+        let axes = Frame2::new(
+            Vec2::new(1.0, 2.0),
+            Vec2::new(pm_numerics::cos(0.7), pm_numerics::sin(0.7)),
+            Vec2::new(-pm_numerics::sin(0.7), pm_numerics::cos(0.7)),
+        );
+        let ellipse = PCurve::Ellipse2(Ellipse2::new(axes, 4.0, 2.0));
+        let (t0, t1) = (0.3, 0.3 + 2.0 * PI);
+        let offsets = Offsets::new(&ellipse, &plane, t0, t1).expect("regular");
+        for distance in [0.5, -0.5] {
+            let (from, to) = (Foot { t: t0, distance }, Foot { t: t1, distance });
+            let (ring, _) = offsets.curve(from, to, true).expect("below the radius of curvature");
+            let period = ring.period().expect("a closed curve");
+            assert!(pm_numerics::same_parameter(period, 2.0 * PI));
+            assert!((ring.eval(t1 + 0.4) - ring.eval(t0 + 0.4)).length() < 1e-12);
         }
     }
 

@@ -1,0 +1,25 @@
+description = "The top of a plate of 80.5 by 60.5 by 8.5 mm with corners of radius 5 mm and one of its straight sides, as a sheet of two Faces, thickened by 0.41 mm behind. The arcs of the corners run tangent into the sharp Edge between the two Faces. The offsets of the two cut into each other over that Edge; that of the side ends in the planes across it at its ends, and that of the top goes on beyond them over the corners."
+# The volume of the wall: 0.41 mm times the area of the top, 4,848.7898 mm², and the side, 70.5 mm long and 8.09 mm high
+# below the wall under the top.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 41214.71343888782
+area = 12021.615008234623
+centroid = [0.0, -0.0000000000000004801549815463534, 4.25]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 14
+edges = 34
+vertices = 22
+genus = 0
+volume = 2221.8452746993
+area = 10957.00396255921
+centroid = [0.00000000000000015904934480132645, -3.162131245255509, 0.6522976466079533]

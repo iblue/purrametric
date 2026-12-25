@@ -392,7 +392,7 @@ fn is_rest_of_nothing(system: &System, x: &Vector, (a, b, along): (usize, usize,
 /// # Cost
 /// That of the system; where little is left of a size, that of [`free_along`] more.
 pub(crate) fn vanished(before: &Sketch, after: &Sketch) -> Vec<EntityId> {
-    let system = System::new(after, before);
+    let system = System::after(after, before.into(), &[]);
     let (was, is) = (system.state_of(before), system.state_of(after));
     vanishing(&system, &own_sizes(after, &system), &was, &is)
 }
@@ -477,7 +477,7 @@ fn owners(system: &System, rows: impl Iterator<Item = usize>) -> Vec<ConstraintI
 /// # Cost
 /// The system, up to three evaluations and that of [`Matrix::rows_giving`] per row of `of`.
 pub(crate) fn contradicted(sketch: &Sketch, before: &Sketch, of: &[ConstraintId]) -> Vec<ConstraintId> {
-    let system = System::new(sketch, before);
+    let system = System::after(sketch, before.into(), &[]);
     let start = system.start();
     let beside = moved_beside(&system, &Group::all(sketch, &system, &start), &start);
     let columns: Vec<usize> = (0..system.unknowns()).collect();
@@ -1009,7 +1009,7 @@ mod tests {
             shoulder,
         };
         let id = entity(&mut s, EntityGeometry::Conic(conic));
-        let system = System::new(&s, &s);
+        let system = System::new(&s);
         let before = system.start();
         let sizes = Size::shape(&s.entity(id).geometry, id, &system);
         let vanishes = |moved: &[(SketchPointId, f64, f64)]| {
@@ -1059,7 +1059,7 @@ mod tests {
             );
             let (l, k) = (line(&mut s, a, b), line(&mut s, c, d));
             constrain(&mut s, Constraint::Geometric(G::Parallel { line_a: l, line_b: k }));
-            let system = System::new(&s, &s);
+            let system = System::new(&s);
             let start = system.start();
             let shoulders = Shoulders::new(&s, &s, &system, &[]);
             let mut carried = Carried::new(&s, &system, &start, &shoulders);
@@ -1125,7 +1125,7 @@ mod tests {
                 line_b: across,
             }),
         );
-        let system = System::new(&s, &s);
+        let system = System::new(&s);
         let (start, ones) = (system.start(), Vector::from_values(vec![1.0; system.unknowns()]));
         let shoulders = Shoulders::new(&s, &s, &system, &[]);
         let mut carried = Carried::new(&s, &system, &start, &shoulders);
@@ -1244,7 +1244,7 @@ mod tests {
 
     /// What [`followed`] finds where the direct solve of `s` ends, the solution of that solve if there is one.
     fn beyond_the_direct(s: &Sketch) -> (Option<Vector>, Option<Vector>) {
-        let system = System::new(s, s);
+        let system = System::new(s);
         let (start, ones) = (system.start(), Vector::from_values(vec![1.0; system.unknowns()]));
         let shoulders = Shoulders::new(s, s, &system, &[]);
         let evaluate = |x: &Vector| system.evaluate(x);
@@ -1351,7 +1351,7 @@ mod tests {
         for value in [10.0, 12.0] {
             constrain(&mut s, Constraint::Value(V::PointPointDistance { a, b, value }));
         }
-        let system = System::new(&s, &s);
+        let system = System::new(&s);
         let start = system.start();
         assert!(contradicts_itself(&s, &system, &start));
         // A dimensioned line perpendicular to a parallel one: at the start itself neither can change.
@@ -1362,7 +1362,7 @@ mod tests {
             constrain(&mut s, Constraint::Value(V::PointPointDistance { a, b, value }));
         }
         constrain(&mut s, Constraint::Geometric(G::Perpendicular { line_a, line_b }));
-        let system = System::new(&s, &s);
+        let system = System::new(&s);
         let start = system.start();
         let (residuals, at_start) = system.evaluate(&start);
         assert!(
@@ -1389,7 +1389,7 @@ mod tests {
                     false => Constraint::Geometric(G::VerticalLine { line }),
                 },
             );
-            let system = System::new(&s, &s);
+            let system = System::new(&s);
             let start = system.start();
             let (a, b) = (system.point_column(a), system.point_column(b));
             let along = way(&start, 2, a, b).normalized().expect("a line");

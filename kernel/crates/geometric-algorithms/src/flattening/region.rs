@@ -8,6 +8,10 @@
 //! loop on one side of the point runs one way along the period, the loop on the other side the other way). A patch
 //! against its surface has its loops the other way around in the parameter plane, so its points count −1.
 //!
+//! The crossings are decided exactly, half open at the vertices, which counts each loop once where it is closed
+//! exactly. The last lane of a loop ends where the first starts only up to rounding, one that winds a period away: the
+//! way from the one to the other belongs to the loop, and is counted like a segment of it.
+//!
 //! Boxes are told by the region near a box that holds them ([`RegionNear`]): the segments of the loops that meet it,
 //! for whether the boundary passes through a box, and the closed polygons of the region clipped to it, whose winding
 //! number is the sign of the patch on it, for the area of the patch in a box. A view narrows to a box within it, so
@@ -15,7 +19,7 @@
 
 use std::cmp::Ordering;
 
-use pm_geometry::{PCurveEval, SurfaceEval};
+use pm_geometry::{PCurveEval, SurfaceEval, periods_between};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, compare_exact, gauss_legendre, smaller_exact};
 
 use super::FlatPatch;
@@ -108,10 +112,11 @@ impl RayRun {
 
 /// The region of a patch in its parameter plane.
 ///
-/// Invariant: one closed polyline per loop, in the direction of travel, within [`LINEAR_RESOLUTION`] of the loop on the
+/// Invariant: one polyline per loop, in the direction of travel, within [`LINEAR_RESOLUTION`] of the loop on the
 /// surface ([`crate::GeometricAlgorithmsPCurve::sample_measured_on`]): the region is the Face within the resolution, a
-/// point nearer its boundary than that may be counted on either side; for a patch that winds, each polyline runs once
-/// around the period, its last point the first moved by the period. Established by [`PatchRegion::new`].
+/// point nearer its boundary than that may be counted on either side. A polyline ends at the very point it starts at;
+/// one that winds around the period of the patch at that point moved by the period, up to rounding. Established by
+/// [`PatchRegion::new`].
 ///
 /// # Cost
 /// 16 bytes per vertex and 32 per run monotone across the winding ray.
@@ -213,12 +218,17 @@ impl PatchRegion {
                 loops.push(line.to_vec());
             }
         }
-        let bounds = Box2::from_points(loops.iter().flatten().copied());
         let periods = match patch.winds {
             Some(0) => (patch.surface.periods().0, None),
             Some(_) => (None, patch.surface.periods().1),
             None => (None, None),
         };
+        for points in &mut loops {
+            if turns_of(points, periods) == 0 {
+                points.extend(points.first().copied());
+            }
+        }
+        let bounds = Box2::from_points(loops.iter().flatten().copied());
         PatchRegion {
             runs: RayRun::of(&loops, usize::from(periods.1.is_some())),
             loops,
@@ -294,7 +304,7 @@ impl PatchRegion {
 
     /// True if `uv` lies on the patch, for a patch that winds in any period copy of it: the signed count of the
     /// crossings of the loops, moved by −1, 0 and +1 periods along the period they wind around, with the ray from `uv`
-    /// towards +v.
+    /// towards +v, and of the ways from the end of each copy of a loop that winds to the start of the next.
     ///
     /// # Cost
     /// One interval check per monotone run and a binary search per run
@@ -319,12 +329,28 @@ impl PatchRegion {
                 .map(|run| run.crossing(&self.loops, point, turned))
                 .sum::<i32>()
         };
-        let mut count = count_at(q);
-        if let Some((axis, period)) = self.winding() {
-            let shift = Vec2::ZERO.with_component(axis, period);
-            count += count_at(q + shift) + count_at(q - shift);
-        }
-        count == self.inside
+        let Some((axis, period)) = self.winding() else {
+            return count_at(q) == self.inside;
+        };
+        // The point seen from the copies of the loops one period on, as they are, and one period back.
+        let shift = Vec2::ZERO.with_component(axis, period);
+        let seen = [q - shift, q, q + shift];
+        let along: i32 = seen.iter().map(|&point| count_at(point)).sum();
+        // The end of a copy is the start of the next one the way the loop winds. Both are taken relative to the point
+        // as their own copy sees it, a difference whose sign is that of the comparison the segments are counted by.
+        let between = |polyline: &Vec<Vec2>| -> i32 {
+            let (first, last) = (polyline[0], polyline[polyline.len() - 1]);
+            let pairs: &[(usize, usize)] = match turns_of(polyline, self.periods).cmp(&0) {
+                Ordering::Greater => &[(1, 0), (2, 1)],
+                Ordering::Less => &[(0, 1), (1, 2)],
+                Ordering::Equal => &[],
+            };
+            pairs
+                .iter()
+                .map(|&(ends, starts)| crossings(&[last - seen[ends], first - seen[starts]], Vec2::ZERO, turned))
+                .sum()
+        };
+        along + self.loops.iter().map(between).sum::<i32>() == self.inside
     }
 }
 
@@ -581,6 +607,19 @@ fn clipped_to(mut polygon: Vec<Vec2>, window: &Box2) -> Vec<Vec2> {
     polygon
 }
 
+/// How often `polyline` winds around the one of `periods` its patch winds around, and which way: the whole periods
+/// from its first point to its last. 0 without a period and without points.
+fn turns_of(polyline: &[Vec2], periods: (Option<f64>, Option<f64>)) -> i32 {
+    let (Some(first), Some(last)) = (polyline.first(), polyline.last()) else {
+        return 0;
+    };
+    match periods {
+        (Some(period), _) => periods_between(first.x, last.x, period) as i32,
+        (None, Some(period)) => periods_between(first.y, last.y, period) as i32,
+        (None, None) => 0,
+    }
+}
+
 /// The signed count of the crossings of `polyline` with the ray from `q` towards +v (module doc), or towards −u where
 /// `turned`, each segment taken half open at its end so that a vertex on the ray counts once.
 fn crossings(polyline: &[Vec2], q: Vec2, turned: bool) -> i32 {
@@ -620,7 +659,78 @@ fn crossings(polyline: &[Vec2], q: Vec2, turned: bool) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::TAU;
+
+    use super::super::tests::{around, cylinder, ground, patch, segment, torus_band};
     use super::*;
+
+    /// The lanes from each of `points` to the next.
+    fn chain(points: &[Vec2]) -> Vec<crate::FlatLane> {
+        points.windows(2).map(|pair| segment(pair[0], pair[1], None)).collect()
+    }
+
+    #[test]
+    fn a_loop_that_closes_up_to_rounding_is_crossed_once_beside_its_start() {
+        // A rectangle whose loop starts inside its lower side, and a band whose upper loop has a notch and starts
+        // beside it: the end of the loop misses its start by some rounding either way. Straight below and above the
+        // start, and a period from it, what lies on the patch and what lies beyond it is told as everywhere else.
+        let steps = [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0].map(|ulps| ulps * f64::EPSILON);
+        for gap in steps {
+            let start = Vec2::new(0.3, 0.0);
+            let end = start + Vec2::X * gap;
+            let (right, left) = (Vec2::X, Vec2::ZERO);
+            let rectangle = patch(
+                ground(),
+                chain(&[start, right, right + Vec2::Y, left + Vec2::Y, left, end]),
+            );
+            let region = PatchRegion::new(&rectangle);
+            for step in steps {
+                for (v, on) in [(-1.0, false), (0.5, true), (2.0, false)] {
+                    let at = Vec2::new(start.x + step, v);
+                    assert_eq!(region.holds(at), on, "gap {gap:e}, {step:e} beside the start, v = {v}");
+                }
+            }
+            let up = |u: f64, v: f64| Vec2::new(u, v);
+            for along_v in [false, true] {
+                // Along v the band of the plane turned by a quarter, on a torus, which has a period in v.
+                let turned = |p: Vec2| if along_v { Vec2::new(-p.y, p.x) } else { p };
+                let notched = [
+                    up(5.0, 10.0),
+                    up(3.0, 10.0),
+                    up(3.0, 7.0),
+                    up(2.0, 7.0),
+                    up(2.0, 10.0),
+                    up(5.0 - TAU + gap, 10.0),
+                ];
+                let band = FlatPatch {
+                    surface: if along_v {
+                        torus_band(1.0).surface
+                    } else {
+                        cylinder(1.0)
+                    },
+                    against: false,
+                    loops: vec![
+                        vec![around(Vec2::ZERO, turned(Vec2::X), false)],
+                        chain(&notched.map(turned)),
+                    ],
+                    winds: Some(usize::from(along_v)),
+                };
+                let region = PatchRegion::new(&band);
+                for start in [0.0, TAU, 5.0, 5.0 - TAU, 5.0 + TAU] {
+                    for step in steps {
+                        for (v, on) in [(-4.0, false), (5.0, true), (14.0, false)] {
+                            let at = turned(up(start + step, v));
+                            assert_eq!(
+                                region.holds(at),
+                                on,
+                                "along v: {along_v}, gap {gap:e}, {step:e} beside {start}, v = {v}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn monotone_runs_count_the_same_crossings_at_vertices_and_along_plateaus() {

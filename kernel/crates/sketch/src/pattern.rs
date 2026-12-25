@@ -547,6 +547,20 @@ impl Sketch {
         }
     }
 
+    /// The ends of the steps of the patterns, and the middles of the arcs among them, that nothing holds
+    /// ([`Sketch::is_held`]): what [`Sketch::lay_out_steps`] puts where the start of the step leads it.
+    ///
+    /// # Cost
+    /// O(log points) per step.
+    pub(crate) fn led_by_steps(&self) -> BTreeSet<SketchPointId> {
+        let steps = self.patterns().flat_map(|(_, pattern)| pattern.layout.steps());
+        let led = steps.flat_map(|&step| {
+            let geometry = &self.entity(step).geometry;
+            [geometry.ends().map(|(_, end)| end), geometry.mid().copied()]
+        });
+        led.flatten().filter(|&point| !self.is_held(point)).collect()
+    }
+
     /// The ends of the steps, and the middles of the arcs among them, that [`Sketch::lay_out_steps`] puts elsewhere,
     /// with where they go; held ones are among them.
     ///

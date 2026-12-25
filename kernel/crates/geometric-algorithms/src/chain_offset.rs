@@ -15,6 +15,8 @@
 //!    | turns left (l to the left of the line along a) or right | the side of l against the normal of a, angle times the distance as the lever | at the crossing of the moved neighbours nearest to K ([`Join::Mitre`]); with [`Join::Round`] on the outer side of the corner an arc about K from the one moved point to the other |
 //!    | reverses: a and l parallel and opposite | the same side, within the resolution | [`ChainOffsetError::Reverses`] |
 //!
+//!    A closed chain of one piece has a corner where the piece ends where it starts; a curve that repeats with the
+//!    range of its piece has none, and its moved piece repeats as well.
 //!    On the inner side of a corner (the side it turns to) the crossing cuts both neighbours back; on the outer side
 //!    it continues them until they meet, which closes the corner with a mitre. A mitre has no limit of its length.
 //! 3. **The moved neighbours** of a corner are the moved pieces taken with their natural continuations, the
@@ -25,7 +27,8 @@
 //!    moved line or circle; the angle of a crossing on a circle is taken within half a turn of the corner. Every other
 //!    piece is the fit of its moved piece over its range and at each end the moved continuation as far as it runs
 //!    beyond the normal of the piece at that end: a ray, or half of the circle. The continuations at both ends count,
-//!    so that a piece cut back past its far end is found as one whose crossings pass each other.
+//!    so that a piece cut back past its far end is found as one whose crossings pass each other. At the corner of a
+//!    chain of one piece both neighbours are that piece, and the crossings of its moved piece are those with itself.
 //! 4. **Which crossing.** The crossing nearest to K, by its distance from K within the linear resolution; two
 //!    crossings at the same distance are one where they coincide, and otherwise no corner
 //!    ([`ChainOffsetError::NoCrossing`]), as where the neighbours do not cross at all. The rule prefers neither
@@ -54,11 +57,11 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance,
-    second_order_reach,
+    same_parameter, second_order_reach,
 };
 
 use crate::offset::{Foot, Offsets};
-use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve};
+use crate::{CurvePoint, GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve};
 
 /// How the offset of a chain joins its moved pieces at a corner ([`GeometricAlgorithmsChain::offset_in`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -338,7 +341,12 @@ pub(crate) fn offset_in(
         .fold(Box3::empty(), |b, p| b.union(&p.curve.bounding_box(p.t0, p.t1)))
         .diagonal()
         + lever;
-    if chain.is_closed() && n == 1 {
+    let repeats = |p: &ChainPiece| {
+        p.curve
+            .period()
+            .is_some_and(|period| same_parameter(period, p.t1 - p.t0))
+    };
+    if chain.is_closed() && n == 1 && repeats(&pieces[0]) {
         let p = &pieces[0];
         let piece = moved[0].piece(p.t0, p.t1, p.reversed, true)?;
         let joint = piece.start();
@@ -411,7 +419,12 @@ pub(crate) fn offset_in(
         }
         let arriving_arm = arm(&moved[i], pieces[i].end_parameter(), general[i].as_deref());
         let leaving_arm = arm(&moved[j], pieces[j].start_parameter(), general[j].as_deref());
-        let at = nearest(pieces[i].end(), &arriving_arm, &leaving_arm, normal, lever)
+        // A piece that is both neighbours of its corner, by the rate at which it runs along the chain there.
+        let itself = (i == j).then(|| {
+            let speed = pieces[j].curve.derivative(pieces[j].start_parameter()).length();
+            if pieces[j].reversed { -speed } else { speed }
+        });
+        let at = nearest(pieces[i].end(), &arriving_arm, &leaving_arm, itself, normal, lever)
             .ok_or(ChainOffsetError::NoCrossing { corner: k })?;
         feet[i].1 = at.on_arriving;
         feet[j].0 = at.on_leaving;
@@ -610,12 +623,33 @@ fn continuation(curve: &Curve, t: f64, beyond: f64, normal: Vec3, side: f64, ext
 /// in `normal`'s plane: the crossings of every pair of their parts, the nearest by its distance from the corner within
 /// the linear resolution; none where they do not cross, or where two crossings in different points lie at the same
 /// distance. `lever` is the distance of the offset, the lever of the directions of two lines.
-fn nearest(corner: Vec3, arriving: &[Part], leaving: &[Part], normal: Vec3, lever: f64) -> Option<Crossing> {
+///
+/// `itself` is present where both neighbours are the one piece of a chain that ends where it starts: the length along
+/// the chain per unit of its parameter at the corner, negative if it runs against its curve. A part then crosses itself
+/// ([`own_crossings`]), and of the crossings those count between whose passes the chain runs on by more than the linear
+/// resolution, leaving the corner before it arrives there again: not the joints of its parts, which it passes once.
+fn nearest(
+    corner: Vec3,
+    arriving: &[Part],
+    leaving: &[Part],
+    itself: Option<f64>,
+    normal: Vec3,
+    lever: f64,
+) -> Option<Crossing> {
     let mut best: Option<Crossing> = None;
     let mut tied = false;
-    for a in arriving {
-        for b in leaving {
-            for found in crossings(a, b, normal, lever) {
+    for (i, a) in arriving.iter().enumerate() {
+        for (j, b) in leaving.iter().enumerate() {
+            let found = match itself {
+                Some(_) if i == j => own_crossings(a, normal),
+                Some(_) | None => crossings(a, b, normal, lever),
+            };
+            let runs_between = |c: &Crossing| {
+                itself.is_none_or(|rate| {
+                    classify((c.on_arriving - c.on_leaving) * rate, LINEAR_RESOLUTION) == Comparison::Greater
+                })
+            };
+            for found in found.into_iter().filter(runs_between) {
                 let Some(current) = best else {
                     best = Some(found);
                     continue;
@@ -640,6 +674,31 @@ fn nearest(corner: Vec3, arriving: &[Part], leaving: &[Part], normal: Vec3, leve
         }
     }
     if tied { None } else { best }
+}
+
+/// The points where the part `part` crosses itself, in `normal`'s plane, each once for either of its two passes as the
+/// arriving one. None on a line without ends and on a circle.
+///
+/// # Cost
+/// That of [`GeometricAlgorithmsCurve::self_crossings`].
+fn own_crossings(part: &Part, normal: Vec3) -> Vec<Crossing> {
+    if part.unbounded() {
+        return Vec::new();
+    }
+    let Ok(found) = part
+        .curve
+        .self_crossings(part.range, false, LINEAR_RESOLUTION, Some(normal))
+    else {
+        return Vec::new();
+    };
+    let passes = |p: &CurvePoint| {
+        [(p.t, p.s), (p.s, p.t)].map(|(arriving, leaving)| Crossing {
+            position: p.position,
+            on_arriving: part.base(arriving),
+            on_leaving: part.base(leaving),
+        })
+    };
+    found.points.iter().flat_map(passes).collect()
 }
 
 /// The crossings of the parts `a` (of the arriving neighbour) and `b` (of the leaving one): two lines without ends in
@@ -1074,10 +1133,42 @@ mod tests {
             shift: 0.0,
         };
         let (lines, circles) = (vec![line_part], vec![circle_part]);
-        assert!(nearest(Vec3::ZERO, &lines, &circles, Vec3::Z, 1.0).is_none());
+        assert!(nearest(Vec3::ZERO, &lines, &circles, None, Vec3::Z, 1.0).is_none());
         // Off the middle, the nearer one is the joint.
-        let found = nearest(at(1.0, 0.0), &lines, &circles, Vec3::Z, 1.0).expect("a crossing");
+        let found = nearest(at(1.0, 0.0), &lines, &circles, None, Vec3::Z, 1.0).expect("a crossing");
         assert!(found.position.dist(at(pm_numerics::sqrt(3.0), 1.0)) < CLOSE);
+    }
+
+    #[test]
+    fn a_curve_that_ends_where_it_starts_is_joined_at_its_corner() {
+        // A drop about the x axis with its corner at the origin, opening to the right, counterclockwise, and the same
+        // piece on the curve run backwards.
+        let points = vec![at(0.0, 0.0), at(6.0, -4.0), at(6.0, 4.0), at(0.0, 0.0)];
+        let drop = Curve::Nurbs(std::sync::Arc::new(
+            pm_geometry::NurbsCurve::bezier(points).expect("a cubic"),
+        ));
+        let backwards = ChainPiece::new(drop.reversed(), -1.0, 0.0, true);
+        for piece in [ChainPiece::new(drop, 0.0, 1.0, false), backwards] {
+            let of = |distance: f64, join: Join| offset(vec![piece.clone()], true, distance, join).expect("an offset");
+            // On the outer side, to the right: an arc about the corner, or a mitre on the axis.
+            let round = of(-0.5, Join::Round);
+            assert_eq!(round.len(), 2);
+            assert_eq!(round[1].from, MovedFrom::Corner(0));
+            assert_joined(&round, true);
+            let mitre = of(-0.5, Join::Mitre);
+            assert_eq!(mitre.len(), 1);
+            assert!(mitre[0].start.coincides(mitre[0].end, CLOSE));
+            assert!(mitre[0].start.x < -0.5 && mitre[0].start.y.abs() < CLOSE);
+            // On the inner side: the moved curve is cut back to where it crosses itself, on the axis by its symmetry.
+            for join in [Join::Round, Join::Mitre] {
+                let inner = of(0.5, join);
+                assert_eq!(inner.len(), 1);
+                assert_joined(&inner, true);
+                let joint = inner[0].start;
+                assert!(joint.x > 0.5 && joint.y.abs() < CLOSE, "{joint:?}");
+                assert!(inner[0].piece.start().dist(joint) < CLOSE && inner[0].piece.end().dist(joint) < CLOSE);
+            }
+        }
     }
 
     #[test]

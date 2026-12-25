@@ -3,13 +3,14 @@
 
 use pm_geometric_algorithms::Turns;
 use pm_geometry::CurveEval;
-use pm_naming::{Name, Token};
+use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, sqrt};
 
 use crate::conic_tests::{
     Implicit, again, by_name, conic, curve_of, fullness, geometric, placed, points, slanted, solved, triangles,
 };
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SplitPlace};
 use crate::entity::{ConicEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
@@ -483,6 +484,54 @@ fn a_conic_on_points_of_the_model_goes_along_and_does_not_turn_over() {
             fullness(&moved, id)
         );
         assert!(curve_of(&moved, id).eval(0.5).dist(p.shoulder) < SOLVED);
+    }
+}
+
+/// What the outline of a face from (−7, −4) to `corner` yields: its four corners, `corner` the third of them, and the
+/// lines between them.
+fn outline(corner: Vec2) -> Derived {
+    let mut derived = Derived::default();
+    let from = Vec2::new(-7.0, -4.0);
+    let corners = [from, Vec2::new(corner.x, from.y), corner, Vec2::new(from.x, corner.y)];
+    let points: Vec<usize> = (1..)
+        .zip(corners)
+        .map(|(k, at)| derived.point(DerivedKey::new(Token::Projected, vec![model(k)]), at.with_z(0.0)))
+        .collect();
+    for k in 0..4 {
+        let (start, end) = (points[k], points[(k + 1) % 4]);
+        let key = DerivedKey::new(Token::Projected, vec![model(10 + k as u32)]);
+        derived.entity(key, EntityGeometry::Line(LineEntity { start, end }));
+    }
+    derived
+}
+
+#[test]
+fn a_conic_at_a_corner_of_a_face_goes_along_with_it_wherever_the_other_corners_go() {
+    // The corner passes the apex, so that the conic has to follow it as a whole. Its other end is free.
+    let corner = Vec2::new(13.0, 6.0);
+    let (mut s, names) = empty()
+        .edit(&[SketchEdit::AddDerivation {
+            kind: DerivationKind::Convert,
+            sources: vec![Reference::restore(EntityKind::Face, model(20))],
+            construction: false,
+            derived: outline(corner),
+        }])
+        .expect("the face is taken in");
+    let lines = entities(&s, &names[0]);
+    let start = s.entity(lines[1]).geometry.line().end;
+    let [end, apex] = [(28.0, 8.0), (18.0, 19.0)].map(|(x, y)| point(&mut s, x, y));
+    let (s, id) = drawn(&s, [start, end, apex], 0.6);
+    let chord = |s: &Sketch| {
+        let p = placed(s, id);
+        p.start.dist(p.end)
+    };
+    for by in [Vec2::new(40.0, 20.0), Vec2::new(0.0, 70.0)] {
+        let there = corner + by;
+        let moved = s.with_derived(&[outline(there)], &Nowhere).expect("the sketch follows");
+        assert!(placed(&moved, id).start.dist(there.with_z(0.0)) < SOLVED);
+        let (full, length) = (fullness(&moved, id), chord(&moved));
+        assert!((full - 0.6).abs() < 1e-6, "{by:?}: {full}");
+        assert!((length - chord(&s)).abs() < 1e-2, "{by:?}: {length}");
     }
 }
 

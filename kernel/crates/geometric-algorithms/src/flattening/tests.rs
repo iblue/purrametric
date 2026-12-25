@@ -17,6 +17,15 @@ pub(super) fn lane(from: Vec2, direction: Vec2, length: f64, backwards: bool, jo
         range: (0.0, length),
         backwards,
         join,
+        ring: false,
+    }
+}
+
+/// The lane of a ring, an edge without vertices: from `from` along `direction` over a period of 2π, alone in its loop.
+pub(super) fn around(from: Vec2, direction: Vec2, backwards: bool) -> FlatLane {
+    FlatLane {
+        ring: true,
+        ..lane(from, direction, TAU, backwards, None)
     }
 }
 
@@ -27,6 +36,7 @@ pub(super) fn segment(a: Vec2, b: Vec2, join: Option<usize>) -> FlatLane {
         range: (0.0, 1.0),
         backwards: false,
         join,
+        ring: false,
     }
 }
 
@@ -89,8 +99,8 @@ pub(super) fn band(surface: Surface, height: f64) -> FlatPatch {
         surface,
         against: false,
         loops: vec![
-            vec![lane(Vec2::ZERO, Vec2::X, TAU, false, None)],
-            vec![lane(Vec2::new(0.0, height), Vec2::X, TAU, true, None)],
+            vec![around(Vec2::ZERO, Vec2::X, false)],
+            vec![around(Vec2::new(0.0, height), Vec2::X, true)],
         ],
         winds: Some(0),
     }
@@ -200,6 +210,7 @@ fn a_plate_around_a_drilled_hole_lies_flat_in_one_piece() {
         range: (0.0, TAU),
         backwards: true,
         join: None,
+        ring: true,
     }]);
     let flat = Flattening::new(
         vec![plate],
@@ -340,6 +351,58 @@ fn a_band_around_a_cylinder_lies_in_turns_side_by_side() {
             .iter()
             .all(|c| c.exact && matches!(c.curve, PCurve::Line2(_)))
     );
+}
+
+#[test]
+fn every_point_of_an_edge_has_a_place_and_what_lies_beside_the_boundary_has_none() {
+    // Three times the linear resolution beyond an edge is no longer on it.
+    let beside = 3.0 * LINEAR_RESOLUTION;
+    let flats = [
+        strip(),
+        cylinder_band(0.3),
+        cylinder_halves(),
+        cone_band(0.0),
+        cone_halves(0.4, 1.0),
+    ];
+    for (n, flat) in flats.iter().enumerate() {
+        // The same on the turn beside, as far as the flat reaches.
+        for (k, edge) in [0, 1]
+            .into_iter()
+            .flat_map(|k| flat.lanes_in_reach().iter().map(move |e| (k, e)))
+        {
+            let turned = flat.turns().power(k);
+            let bounds = flat.boundary_in_reach().contains(edge);
+            let (t0, t1) = edge.range;
+            let at = |share: f64| turned.apply(edge.point(t0 + (t1 - t0) * share));
+            for share in [0.0, 0.1, 0.25, 0.37, 0.5, 0.61, 0.75, 0.93, 1.0] {
+                let p = at(share);
+                if !flat.reaches(p) {
+                    continue;
+                }
+                let place = flat
+                    .place_with_edges(p)
+                    .unwrap_or_else(|| panic!("no place on {:?} of flat {n}", edge.lane));
+                assert!(
+                    place.on_patch && flat.point_of(&place).coincides(p, LINEAR_RESOLUTION),
+                    "{place:?}"
+                );
+                let along = (at(share + 1e-3) - at(share - 1e-3)).normalized().expect("a direction");
+                // The patch lies left of its edges.
+                let out = if edge.backwards {
+                    along.perpendicular()
+                } else {
+                    -along.perpendicular()
+                };
+                if bounds && share > 0.0 && share < 1.0 {
+                    assert!(
+                        flat.place_with_edges(p + out * beside).is_none(),
+                        "beyond {:?} of {n}",
+                        edge.lane
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// Two halves of a band around a cylinder of radius 2, 3 high, joined along their sides: the second join closes the
@@ -566,12 +629,55 @@ fn the_main_turn_and_the_reach_of_turns_about_a_point_are_centred_on_the_origin(
                     assert!(laid_out.coincides(flat.point(f, uv), 1e-9), "α {alpha}: {uv:?}");
                 }
             }
-            // The cut lies opposite the origin.
+            // The cut lies opposite the origin, and what lies on it has a place on the patches.
             let (from, direction) = flat.turns().cut().expect("turns about a point have a cut");
             assert!(from.coincides(center, 0.0));
             assert!(direction.coincides(Vec2::new(-cos, -sin), 1e-15));
+            let on_cut = center + direction * center.length();
+            assert!(flat.reaches(on_cut), "α {alpha}: {on_cut:?}");
+            let place = flat.place_of(on_cut, None).expect("a place");
+            assert!(
+                place.on_patch && flat.point_of(&place).coincides(on_cut, 1e-9),
+                "α {alpha}: {on_cut:?} at {place:?}"
+            );
         }
     }
+}
+
+#[test]
+fn a_piece_along_the_cut_ends_on_the_edges_of_the_side_it_lies_on() {
+    // A line along the cut from the centre out beyond the far ring, on it and up to rounding on either side: both rings
+    // cross it twice at one point of the flat, on the turns on both sides of the cut. The line passes both rings at the
+    // places its own curve in the parameter plane passes them.
+    let flat = cone_band(0.0);
+    let (center, out) = flat.turns().cut().expect("a cone turns about its apex");
+    let surface = &flat.patches()[0].surface;
+    let mut sides = Vec::new();
+    for off in [-1e-9, 0.0, 1e-9] {
+        let start = center + out.perpendicular() * off;
+        let pieces = flat
+            .pieces(&PCurve::Line2(Line2::new(start, out)), (0.1, 10.0))
+            .expect("pieces");
+        let [piece] = &pieces[..] else {
+            panic!("{off}: one piece between the rings: {pieces:?}")
+        };
+        for (crossing, s) in piece.ends.iter().zip([piece.range.0, piece.range.1]) {
+            let crossing = crossing.expect("the line crosses the ring");
+            let (_, l, k) = crossing.lane;
+            let on_ring = flat.patches()[0].loops[l][k].pcurve.eval(crossing.t);
+            let on_line = piece.pcurve.eval(piece.scale * s + piece.shift);
+            let (ring, line) = (surface.eval(on_ring.x, on_ring.y), surface.eval(on_line.x, on_line.y));
+            assert!(ring.coincides(line, CUT_TOLERANCE), "{off}: {ring:?} and {line:?}");
+        }
+        let middle = piece
+            .pcurve
+            .eval(piece.scale * (piece.range.0 + piece.range.1) / 2.0 + piece.shift);
+        sides.push(surface.eval(middle.x, middle.y));
+    }
+    assert!(
+        sides[0].dist(sides[2]) > 0.1,
+        "the two sides of the cut are two places: {sides:?}"
+    );
 }
 
 /// A piece of the cone of [`cone`] bounded by the parallel v = 0 from u = 0 to 1 and two lines in (u, v) that are no
@@ -783,6 +889,7 @@ fn curled() -> (Vec<FlatPatch>, FlatOrigin) {
         range: (0.0, 1.0),
         backwards: true,
         join: None,
+        ring: false,
     };
     let patches = vec![patch(
         ground(),
@@ -1158,8 +1265,8 @@ pub(super) fn torus_band(width: f64) -> FlatPatch {
         surface: Surface::Torus(pm_geometry::Torus::new(frame, 5.0, 1.0)),
         against: false,
         loops: vec![
-            vec![lane(Vec2::new(width, 0.0), Vec2::Y, TAU, false, None)],
-            vec![lane(Vec2::ZERO, Vec2::Y, TAU, true, None)],
+            vec![around(Vec2::new(width, 0.0), Vec2::Y, false)],
+            vec![around(Vec2::ZERO, Vec2::Y, true)],
         ],
         winds: Some(1),
     }
@@ -1203,6 +1310,90 @@ fn a_band_around_the_tube_of_a_torus_lies_flat_beside_itself_strained() {
     for u in [0.2, 1.0] {
         let (p, q) = (flat.point(0, Vec2::new(u, 1.0)), flat.point(0, Vec2::new(u, 1.0 + TAU)));
         assert!(q.coincides(r.apply(p), 1e-9), "at u = {u}");
+    }
+}
+
+/// The band or patch of `patch` flattened from `uv`.
+fn from_place(patch: FlatPatch, uv: Vec2) -> Result<Flattening, FlatteningError> {
+    Flattening::new(vec![patch], Vec::new(), FlatOrigin { patch: 0, uv })
+}
+
+#[test]
+fn an_origin_beyond_its_patch_moves_the_flat_and_keeps_its_shape() {
+    // A development in closed form goes on beyond its patch, a computed and a strained one are continued from the
+    // nearest place by their derivatives there: the flat from an origin beyond the patch is the one from an origin on
+    // it, moved rigidly, with the nearest place where those derivatives put it.
+    let circle = pm_geometry::Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0);
+    let extrusion = Surface::Extrusion(std::sync::Arc::new(pm_geometry::ExtrusionSurface::new(
+        pm_geometry::Curve::Circle(circle),
+        Vec3::Z,
+    )));
+    // The patch, a place on it, a place beyond it, the place of the patch nearest to that, and their distance in the
+    // flat where it is known: that on the surface.
+    let cases = [
+        (
+            band(cylinder(2.0), 3.0),
+            Vec2::new(0.3, 1.0),
+            Vec2::new(0.3, 5.0),
+            Vec2::new(0.3, 3.0),
+            Some(2.0),
+        ),
+        (
+            quad(extrusion, 0.0, FRAC_PI_2, 1.0, [None; 4]),
+            Vec2::new(0.5, 0.5),
+            Vec2::new(-0.25, 0.5),
+            Vec2::new(0.0, 0.5),
+            Some(0.5),
+        ),
+        (
+            torus_band(FRAC_PI_4),
+            Vec2::new(0.4, PI),
+            Vec2::new(FRAC_PI_2, PI),
+            Vec2::new(FRAC_PI_4, PI),
+            None,
+        ),
+    ];
+    for (patch, on, beyond, nearest, distance) in cases {
+        let of = patch.surface.clone();
+        let (at, from) = (
+            from_place(patch.clone(), on).expect("a flat"),
+            from_place(patch, beyond).expect("a flat from beyond the patch"),
+        );
+        let samples = [on, nearest, on + (nearest - on) * 0.3 + Vec2::new(0.0, 0.2)];
+        for a in samples {
+            for b in samples {
+                let [one, other] = [&at, &from].map(|flat| (flat.point(0, a) - flat.point(0, b)).length());
+                assert!((one - other).abs() < LINEAR_RESOLUTION, "{of:?}: {one} against {other}");
+            }
+        }
+        let [du, dv] = from.jacobian(0, nearest);
+        let way = beyond - nearest;
+        let there = from.point(0, nearest) + du * way.x + dv * way.y;
+        assert!(there.length() < LINEAR_RESOLUTION, "{of:?}: the origin at {there:?}");
+        assert!(
+            du.y.abs() < LINEAR_RESOLUTION && du.x > 0.0,
+            "{of:?}: x along u, {du:?}"
+        );
+        if let Some(distance) = distance {
+            let measured = from.point(0, nearest).length();
+            assert!((measured - distance).abs() < LINEAR_RESOLUTION, "{of:?}: {measured}");
+        }
+    }
+}
+
+#[test]
+fn an_origin_at_the_apex_of_a_cone_or_beyond_it_has_no_place() {
+    // The band of a cone of radius 1 at v = 0 that widens along v: its apex lies at v = −1 / sin α.
+    let apex = -1.0 / sin_cos(0.4).0;
+    let band = band(cone(1.0, 0.4, 0.0), 2.0);
+    let flat = from_place(band.clone(), Vec2::new(0.5, 0.5 * apex)).expect("between the apex and the band");
+    assert!((flat.point(0, Vec2::new(0.5, 0.0)).length() + 0.5 * apex).abs() < 1e-9);
+    for v in [apex, 1.5 * apex] {
+        let error = from_place(band.clone(), Vec2::new(0.5, v)).expect_err("no place");
+        assert!(
+            matches!(error, FlatteningError::OriginBeyondApex),
+            "at v = {v}: {error:?}"
+        );
     }
 }
 
@@ -1709,7 +1900,7 @@ fn the_images_of_the_lanes_and_the_box_lie_on_the_main_turn_whichever_period_the
     // The same band, its upper ring given one and two periods on.
     let shifted = |periods: f64| {
         let mut patch = band(cylinder(2.0), 3.0);
-        patch.loops[1][0] = lane(Vec2::new(periods * TAU, 3.0), Vec2::X, TAU, true, None);
+        patch.loops[1][0] = around(Vec2::new(periods * TAU, 3.0), Vec2::X, true);
         Flattening::new(
             vec![patch],
             Vec::new(),
@@ -1743,7 +1934,7 @@ fn the_image_of_a_curve_of_a_patch_lies_on_the_main_turn_where_it_starts() {
     // A slanted line of the parameter plane, in the period after the window of the main turn (u from −π to π about the
     // origin) and on into the next: a line in the flat, exact, brought back by one turn.
     let line = PCurve::Line2(Line2::new(Vec2::new(TAU + 2.0, 0.5), Vec2::new(1.0, 0.5)));
-    let image = flat.image_of(0, &line, (0.0, 2.0), 0.0).expect("an exact image");
+    let image = flat.image_of(0, &line, (0.0, 2.0), 0.0, false).expect("an exact image");
     assert!(image.exact && matches!(image.curve, PCurve::Line2(_)));
     for t in [0.0, 0.7, 2.0] {
         let on_its_turn = flat.point(0, line.eval(t));
@@ -1756,13 +1947,15 @@ fn the_image_of_a_curve_of_a_patch_lies_on_the_main_turn_where_it_starts() {
     let start = flat.place_of(image.point(0.0), None).expect("a place");
     assert_eq!(start.turn, 0, "the start lies on the main turn");
     // Laid by its end, which lies one period on again: one turn further back than the copy laid by its start.
-    let by_end = flat.image_of(0, &line, (0.0, 2.0), 2.0).expect("an exact image");
+    let by_end = flat.image_of(0, &line, (0.0, 2.0), 2.0, false).expect("an exact image");
     let end = flat.place_of(by_end.point(2.0), None).expect("a place");
     assert_eq!(end.turn, 0, "the end lies on the main turn");
     assert!(by_end.point(0.0).coincides(r.inverse().apply(image.point(0.0)), 1e-9));
     // The curve of a lane has the image of the lane.
     let ring = &flat.patches()[0].loops[0][0];
-    let own = flat.image_of(0, &ring.pcurve, ring.range, ring.range.0).expect("exact");
+    let own = flat
+        .image_of(0, &ring.pcurve, ring.range, ring.range.0, true)
+        .expect("exact");
     let lane = &flat.lanes()[0];
     for t in [ring.range.0, 1.0, ring.range.1] {
         assert!(own.point(t).coincides(lane.point(t), 1e-12));
@@ -1770,13 +1963,34 @@ fn the_image_of_a_curve_of_a_patch_lies_on_the_main_turn_where_it_starts() {
     // An oblique segment of a cone has no exact image: fitted within the accuracy.
     let cone = oblique_cone();
     let chord = PCurve::Line2(Line2::new(Vec2::new(0.2, 0.1), Vec2::new(0.5, 0.8)));
-    let fitted = cone.image_of(0, &chord, (0.0, 1.0), 0.0).expect("fitted");
+    let fitted = cone.image_of(0, &chord, (0.0, 1.0), 0.0, false).expect("fitted");
     assert!(!fitted.exact);
     for i in 0..=50 {
         let t = f64::from(i) / 50.0;
         let exact = cone.point(0, chord.eval(t));
         assert!((fitted.point(t) - exact).length() <= FIT_ACCURACY, "{t}");
     }
+}
+
+#[test]
+fn the_image_of_a_curve_that_closes_goes_on_over_its_start() {
+    // A circle on an oblique cone, whose image is fitted: a part of it that runs past the end of the range lies on it
+    // as well. Taken as a curve that only ends where it starts, its image ends there.
+    let cone = oblique_cone();
+    let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(0.4, 0.5), Vec2::X, Vec2::Y), 0.2));
+    let of = |closes: bool| {
+        let image = cone.image_of(0, &circle, (0.0, TAU), 0.0, closes);
+        image.expect("fitted")
+    };
+    let closed = of(true);
+    assert!(!closed.exact);
+    assert_eq!(closed.curve.period(), Some(TAU));
+    for i in 0..=100 {
+        let t = TAU * f64::from(i) / 50.0;
+        let exact = cone.point(0, circle.eval(t));
+        assert!((closed.point(t) - exact).length() <= FIT_ACCURACY, "{t}");
+    }
+    assert_eq!(of(false).curve.period(), None);
 }
 
 #[test]
@@ -2106,6 +2320,7 @@ fn fitted(surface: &Surface, point: impl Fn(f64) -> Vec3, length: f64, near: Vec
         range: (0.0, length),
         backwards: false,
         join: None,
+        ring: false,
     }
 }
 
@@ -2145,7 +2360,7 @@ fn cap_about_its_pole(angle: f64) -> (Result<Flattening, FlatteningError>, Vec2)
     let cap = FlatPatch {
         surface: sphere(Vec3::Z, Vec3::X),
         against: false,
-        loops: vec![vec![lane(Vec2::new(0.0, FRAC_PI_2 - angle), Vec2::X, TAU, false, None)]],
+        loops: vec![vec![around(Vec2::new(0.0, FRAC_PI_2 - angle), Vec2::X, false)]],
         winds: Some(0),
     };
     let middle = Vec2::new(1.0, FRAC_PI_2 - angle / 2.0);
@@ -2280,7 +2495,7 @@ fn nurbs_dome() -> FlatPatch {
     FlatPatch {
         surface,
         against: false,
-        loops: vec![vec![lane(Vec2::new(0.0, CAP_ANGLE), Vec2::X, TAU, true, None)]],
+        loops: vec![vec![around(Vec2::new(0.0, CAP_ANGLE), Vec2::X, true)]],
         winds: Some(0),
     }
 }
@@ -2373,7 +2588,7 @@ fn a_hemisphere_below_its_equator_lies_flat_as_the_one_above_mirrored() {
     let hemisphere = |below: bool| FlatPatch {
         surface: surface.clone(),
         against: false,
-        loops: vec![vec![lane(Vec2::ZERO, Vec2::X, TAU, below, None)]],
+        loops: vec![vec![around(Vec2::ZERO, Vec2::X, below)]],
         winds: Some(0),
     };
     let flats = [false, true].map(|below| {
@@ -2696,8 +2911,8 @@ pub(super) fn sphere_band(lo: f64, hi: f64) -> FlatPatch {
         surface: sphere(Vec3::Z, Vec3::X),
         against: false,
         loops: vec![
-            vec![lane(Vec2::new(0.0, lo), Vec2::X, TAU, false, None)],
-            vec![lane(Vec2::new(0.0, hi), Vec2::X, TAU, true, None)],
+            vec![around(Vec2::new(0.0, lo), Vec2::X, false)],
+            vec![around(Vec2::new(0.0, hi), Vec2::X, true)],
         ],
         winds: Some(0),
     }
@@ -2795,6 +3010,7 @@ fn a_curved_patch_joined_to_developable_ones_is_refused_at_every_such_join() {
                 range: (0.0, FRAC_PI_2),
                 backwards: false,
                 join: Some(0),
+                ring: false,
             },
             segment(Vec2::new(0.0, rho), Vec2::ZERO, None),
         ],
@@ -2977,4 +3193,74 @@ fn a_screw_flight_short_of_a_revolution_lies_flat_nearly_unstrained() {
     let rise = FLIGHT_PITCH / TAU;
     let helix = 0.9 * TAU * pm_numerics::sqrt(FLIGHT_RADII.1 * FLIGHT_RADII.1 + rise * rise);
     assert!((length / helix - 1.0).abs() < 1e-2, "{length} against {helix}");
+}
+
+#[test]
+fn a_way_around_sets_out_the_same_way_however_wide_a_turn_is() {
+    // Cones whose flats turn by less than half a revolution (2π · sin 0.52 ≈ 0.99π) and by more: one turn on is the
+    // same way around the cone, that in which its angle grows, which sets out to +x at the origin.
+    for alpha in [0.4, 0.52, 0.53, 0.6, 0.8] {
+        let flat = cone_halves(alpha, 0.5);
+        let turns = flat.turns();
+        assert!(matches!(turns, Turns::About { .. }), "α {alpha}: {turns:?}");
+        assert!(turns.coordinate(Vec2::new(0.1, 0.0)) > 0.0, "α {alpha}: {turns:?}");
+        let coordinate = |u: f64| turns.coordinate(flat.point(usize::from(u > PI), Vec2::new(u, 1.0)));
+        assert!(coordinate(1.0) > coordinate(0.5), "α {alpha}");
+    }
+}
+
+#[test]
+fn the_turns_of_a_motion_alone_are_those_of_the_flat() {
+    for alpha in [0.4, 0.6, 0.8] {
+        let turns = cone_halves(alpha, 0.5).turns();
+        let Turns::About { motion, angle, .. } = turns else {
+            panic!("turns about a point, got {turns:?}")
+        };
+        let restored = Turns::about(motion, angle).expect("a rotation");
+        for p in [Vec2::ZERO, Vec2::new(0.7, 0.2), Vec2::new(-1.5, 0.4)] {
+            assert!(
+                (restored.coordinate(p) - turns.coordinate(p)).abs() < 1e-9,
+                "α {alpha}: {p:?}"
+            );
+        }
+    }
+    assert_eq!(Turns::about(Motion2::translation(Vec2::X), 0.0), None);
+}
+
+#[test]
+fn the_nearest_turn_is_counted_in_turns_and_not_in_lengths() {
+    let beside = |width: f64| Turns::Beside(Motion2::translation(Vec2::new(width, 0.0)));
+    let about = |angle: f64| Turns::about(Motion2::rotation_about(Vec2::new(0.0, 9.0), angle), angle);
+    // A place a share of a turn from the origin goes on there whatever the width of the turn was and is.
+    let flats = [
+        beside(80.0),
+        beside(9.0),
+        about(0.5).expect("a rotation"),
+        about(2.9).expect("a rotation"),
+    ];
+    for was in &flats {
+        for is in &flats {
+            for share in [-0.45, -0.1, 0.0, 0.3, 0.49] {
+                let at = |turns: &Turns, share: f64| match turns {
+                    Turns::About { angle, .. } => Motion2::rotation_about(Vec2::new(0.0, 9.0), angle * share),
+                    _ => Motion2::translation(turns.power(1).shift() * share),
+                };
+                let coordinate = was.coordinate(at(was, share).apply(Vec2::ZERO));
+                for k in [-1, 0, 1] {
+                    let copy = share + f64::from(k);
+                    // Beyond half a revolution from the origin lies the cut.
+                    if matches!(is, Turns::About { angle, .. } if (angle * copy).abs() > PI) {
+                        continue;
+                    }
+                    let p = at(is, copy).apply(Vec2::ZERO);
+                    assert_eq!(
+                        is.turn_nearest(p, coordinate),
+                        -k,
+                        "{was:?} to {is:?}: {share}, copy {k}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(Turns::None.turn_nearest(Vec2::new(5.0, 1.0), 3.0), 0);
 }

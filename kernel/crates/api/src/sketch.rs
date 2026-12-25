@@ -39,9 +39,9 @@ use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, ChamferSize, CircleEntity, ConicEntity, Constraint, ControlPointSplineEntity,
     CopyLoss, CurveOnFaces, Derivation, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry,
     EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane,
-    GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape,
-    Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent,
-    TextEntity, ValueConstraint as V, snap_points,
+    GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, OffsetSides, PointEntity,
+    Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace,
+    TextContent, TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -565,8 +565,8 @@ impl<'a> Translation<'a> {
                         name.to_text()
                     )));
                 };
-                let kind = kernel_kind(*kind)?;
                 let old = self.scope.sketch.derivation(id);
+                let kind = kernel_kind(*kind)?.in_place_of(old.kind);
                 if kind.token() != old.kind.token() {
                     return Err(Refusal::BadRequest(format!(
                         "{} cannot become a derivation of another kind",
@@ -576,7 +576,7 @@ impl<'a> Translation<'a> {
                 SketchEdit::SetDerivationKind {
                     derivation: SketchRef::Name(name),
                     kind,
-                    derived: yielded(kind, &old.sources, self.scope)?,
+                    derived: yielded(kind, &old.sources, Some(id), self.scope)?,
                 }
             }
         })
@@ -823,7 +823,7 @@ fn derivation_edit(
         .iter()
         .map(|name| Reference::new(scope.input, name.clone()).map_err(Refusal::Reference))
         .collect::<Result<Vec<_>, _>>()?;
-    let derived = yielded(kind, &references, scope)?;
+    let derived = yielded(kind, &references, None, scope)?;
     Ok(SketchEdit::AddDerivation {
         kind,
         sources: references,
@@ -833,7 +833,8 @@ fn derivation_edit(
 }
 
 /// What a derivation of `kind` from `sources` yields in the plane of the sketch now, in the flat of a Surface Sketch
-/// ([`State::derived`]).
+/// where the sketch has it already ([`State::derived_for`]); `derivation` is the one of the sketch it is, none for a
+/// new one.
 ///
 /// # Errors
 /// [`Refusal::Reference`] if a source cannot be resolved or is of a kind the derivation does not take;
@@ -841,7 +842,12 @@ fn derivation_edit(
 /// degenerates (e.g. an offset too large for a curve), with [`SketchError::LeavesFaces`] for an object of a Surface
 /// Sketch whose image leaves its Faces, and in a Surface Sketch with [`SketchError::NotOnFaces`] for a source that does
 /// not lie on its Faces and [`SketchError::PlanarOnly`] for an Intersection or a Silhouette.
-fn yielded(kind: DerivationKind, sources: &[Reference], scope: SketchScope<'_>) -> Result<Derived, Refusal> {
+fn yielded(
+    kind: DerivationKind,
+    sources: &[Reference],
+    derivation: Option<DerivationId>,
+    scope: SketchScope<'_>,
+) -> Result<Derived, Refusal> {
     let mut hits = Vec::new();
     for reference in sources {
         if !kind.accepts(reference.kind()) {
@@ -851,11 +857,11 @@ fn yielded(kind: DerivationKind, sources: &[Reference], scope: SketchScope<'_>) 
             .resolve(scope.input, Need::Many)
             .map_err(Refusal::Reference)?
             .hits;
-        hits.extend(found);
+        hits.extend(scope.input.taken_of(found, scope.faces));
     }
     scope
         .input
-        .derived(kind, &hits, scope.sketch.frame(), scope.sketch.space(), scope.faces)
+        .derived_for(kind, &hits, scope.sketch, scope.sketch.frame(), scope.faces, derivation)
         .map_err(|error| match error {
             FeatureError::Parameter(e) => Refusal::Parameter(e),
             FeatureError::Sketch(e) => Refusal::Sketch(e),
@@ -870,9 +876,8 @@ fn yielded(kind: DerivationKind, sources: &[Reference], scope: SketchScope<'_>) 
 fn kernel_kind(kind: DerivationKindSpec) -> Result<DerivationKind, Refusal> {
     Ok(match kind {
         DerivationKindSpec::Convert => DerivationKind::Convert,
-        DerivationKindSpec::Offset { distance } => {
-            DerivationKind::offset(distance).ok_or_else(|| Refusal::BadRequest(format!("an offset by {distance}")))?
-        }
+        DerivationKindSpec::Offset { distance } => DerivationKind::offset(distance, OffsetSides::AwayFromAreas)
+            .ok_or_else(|| Refusal::BadRequest(format!("an offset by {distance}")))?,
         DerivationKindSpec::Intersection => DerivationKind::Intersection,
         DerivationKindSpec::Silhouette => DerivationKind::Silhouette,
         DerivationKindSpec::Plane => DerivationKind::Plane,
@@ -919,7 +924,7 @@ pub(crate) fn copy_loss_view(loss: &CopyLoss, names: &mut NameTable) -> CopyLoss
 fn kind_spec(kind: DerivationKind) -> DerivationKindSpec {
     match kind {
         DerivationKind::Convert => DerivationKindSpec::Convert,
-        DerivationKind::Offset { distance } => DerivationKindSpec::Offset { distance },
+        DerivationKind::Offset { distance, .. } => DerivationKindSpec::Offset { distance },
         DerivationKind::Intersection => DerivationKindSpec::Intersection,
         DerivationKind::Silhouette => DerivationKindSpec::Silhouette,
         DerivationKind::Plane => DerivationKindSpec::Plane,

@@ -65,7 +65,7 @@ A face or an edge whose curves turn back in the image converts into the curves t
 |---|---|
 | within the tolerance of a point | the point |
 | within the tolerance of a line | one segment, from the smallest to the largest place the edge reaches along the line |
-| without a fold | one fixed curve of the exact image |
+| without a fold | one fixed curve of the exact image; without points where the edge is a ring, whose curve runs on over its start; with its vertex as the point at both ends where the edge starts and ends at one vertex, at which it may have a corner |
 | folds, the arcs between them cover one another | one fixed curve of the arc |
 | folds, an arc covers no other (a cusp) | one fixed curve per arc, the arcs meeting at the point of the fold, ranked along the edge |
 | the fit of an arc fails | none (`ProjectionUnsupported`) |
@@ -107,6 +107,45 @@ A face that the plane of the sketch passes through, e.g. the side of a tube cut 
 
 One intersection of the surface of the face with the plane over the range of the face, split at the places where an edge of the face pierces the plane (one intersection of an edge with the plane per edge of the face), a classification per branch, a fit per branch that is no conic. A face the plane does not reach costs a box.
 
+### The side of an offset
+
+**Status:** built (2026-12-24), to be signed off.
+
+#### Goal
+
+The outline of one or several faces moved outward stays outward, whatever a feature before the sketch does to the model, and however the edges are called or ordered then.
+
+#### Principle
+
+**An offset by a positive distance moves away from what was taken.** The curves an offset takes form chains. A closed chain moves away from the area it encloses. An open one, as the outlines of two faces with an edge in common are (the two outlines without that edge, and the edge), moves away from the first of the faces and regions taken that lies on one side of it. A negative distance moves either the other way.
+
+On which side an area lies follows from the model: from the direction into the face or the region in the middle of each of its curves, seen along the normal of the sketch. What is seen of a strip of the width 1 of the area along the chain is counted, positive on the left and negative on the right; the sign of the sum is the side. The sum is no side where no more than the linear resolution would be seen of the whole width of the area, or where what is seen on the left and on the right cancel each other: the corners of a face are solved for, so a face that is meant to be seen edge-on is tilted by their rounding over its width.
+
+| The chain | Its side for a positive distance |
+|---|---|
+| closed, also of one circle | outward; the areas do not count |
+| open, of edges of one of the faces taken | away from that face |
+| the edge two of the faces taken share | away from the face taken first |
+| of edges of three or more faces | the chain ends where three edges meet, so each of its pieces has the same faces beside it: the rows above |
+| of edges of a face that is seen edge-on | that face has no side; away from the next one taken, or as the last row |
+| an edge the same face lies on both sides of (a seam, a slit) | the two sides cancel each other: away from the next one taken, or as the last row |
+| the line between two pieces of a face that a feature before the sketch split | away from the piece that comes first in the model |
+| an edge taken with its face and once more on its own | away from the face: an edge on its own bounds nothing |
+| of edges a face lies on different sides of, as they are seen (the rim of a cylinder seen at a slant) | the side with more of the face along it |
+| the cut of a face with the plane, open | as the last row: the face lies on both sides of its cut |
+| of regions of an earlier sketch | as faces: away from the first region |
+| of edges and curves taken on their own | to the left of the direction of its first curve, in the order in which they were taken |
+
+In a Surface Sketch the same holds in its flat, where every Face lies on the left of its lanes.
+
+#### Files from before
+
+The side of an open chain used to be the left of its first curve in every case, in the order of the names of the edges, and turned over with it. A derivation says which of the two rules it follows and keeps it for good, also when its distance is changed: `awayFromAreas` in the file is the rule above, and an offset without it, which is every one from before, has the last row for every open chain. So no part changes when it is opened. The field is additive: an older kernel refuses a file that has it, as every field it does not know, so the version of the format stays.
+
+#### Cost
+
+A normal per lane of the faces taken, and per curve of an open chain a projection of its middle and its length.
+
 ### Pierce points
 
 The place where a curve pierces the plane anywhere along its length is given by the derivation `Intersection` (command Intersection Points) for every kind of curve: it puts one fixed point per piercing into the sketch, which then becomes coincident like any point. In one step, for one point, the relation Pierce does it.
@@ -137,14 +176,18 @@ What a sketch has taken from the model stays linked to it: curves that meet at a
 
 1. from the same source in the same role,
 2. from the same source under the name it has now,
-3. from a piece of the source, from what the source is a piece of, or from both.
+3. from a piece of the source, from what the source is a piece of, or from both,
+4. from one of several alike of which the names do not tell which it is, where the places in the sketch do.
 
-Where a rule leaves a choice, the places decide: the assignment with the least sum of the squares of the distances between where the objects lay and where they lie now. Moving all of them together changes nothing about it, however far they go, and equal distances are taken in their order. Something uses an object where a relation, an entity of the user, a copy on another turn or a pattern does ([sketch-mirror-pattern.md](sketch-mirror-pattern.md#cases), cases 27 to 30). The object keeps its ID, and with it everything on it, and takes the name its source has now; the names a part stores are brought up to date with every successful regeneration, so that several changes one after another are followed as well.
+**The fourth rule asks the places of the sketch what the names could not tell from the places in space.** A slot across a column leaves edges of one name on both sides of it, and which of them a reference means is told by how far they moved, normalized to their extent; a column that moves far at once and leaves one of the sides is unclear by that. A Surface Sketch goes along with its Faces, so on the mantle the edge that is left lies where it lay. The measure is the one of the names (at most a quarter of their extent away, and at least twice as near as the next). Where the places do not tell either, the object is lost and the user is told: a visible error is better than a silent swap. A source of a derivation of its own (Convert of that edge) is a reference of the feature and is told as unclear there.
+
+Where a rule leaves a choice, the places decide: the assignment with the least sum of the squares of the distances between where the objects lay and where they lie now. Moving all of them together changes nothing about it, however far they go, and equal distances are taken in their order. Something uses an object where a relation, an entity of the user, a copy on another turn or a pattern does ([sketch-mirror-pattern.md](sketch-mirror-pattern.md#cases), cases 27 to 30). The object keeps its ID, and with it everything on it, and takes the name its source has now; the names a part stores are brought up to date with every successful regeneration, so that several changes one after another are followed as well. That includes a name that stays but tells its object from others of the same name by where they lay: it takes the places of now. A file keeps every name with the places it tells its object by, also beside an equal name with other places.
 
 | What happens to the source | What the object does |
 |---|---|
 | it has another name | goes on |
 | it is cut into pieces that lie on one line, circle or curve | goes on as the whole from the first piece to the last, as construction geometry, if something uses it; the pieces are there next to it |
+| on Faces: it is cut into pieces together with a Face of the sketch, of which the sketch keeps one part | goes on in the pieces that lie on the Faces the sketch has |
 | it is cut into pieces that lie on no common curve | goes on in the nearest; lost where a relation needs the whole (a midpoint, an equal length, the angle of an arc, a share of a curve) |
 | it becomes part of something larger | goes on in it; if two became one, the second lies on it as construction geometry, if something uses it |
 | it becomes another kind of curve (a circle seen from the side) | takes the kind; a relation the new kind cannot take fails and names it |
