@@ -2579,6 +2579,10 @@ export const en = {
     '{o0} has no other turn: only a sketch on faces that go around repeats. Use it on the turn where it is.',
   'error.Sketch.NotCubic':
     'Only a cubic spline by control points becomes a spline through points without changing its shape. {o0} is not cubic.',
+  'error.Sketch.OnlyTangent':
+    '{o0} runs through points and continues another curve only tangentially (G1). For G2 or G3, turn it into a spline by control points first, with Convert spline.',
+  'error.Sketch.MeetsTwice':
+    'The bridge touches {o0} at both of its ends, and G2 or G3 cannot be held at each of them. Choose G1 there, or split {o0} first.',
   'error.Sketch.SpatialOnly': '{o0} exists only in a 3D sketch.',
   'error.Sketch.InvalidSpline': 'The spline is invalid.',
   'error.Internal.InvalidId': 'Internal error of the kernel (invalid ID). The part is unchanged.',

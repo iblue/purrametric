@@ -23,7 +23,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use pm_numerics::{SymmetricEnvelope, Vector, compare_exact, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, SymmetricEnvelope, Vector, compare_exact, larger_exact, sqrt};
 
 use crate::bernstein::Segment;
 use crate::fit::FitPoint;
@@ -105,6 +105,70 @@ pub fn centripetal_nodes<P: FitPoint>(points: &[P]) -> Vec<f64> {
     let last = nodes.len() - 1;
     nodes[last] = 1.0;
     nodes
+}
+
+/// The nodes of a spline after its points moved: every interval changes as the distance of its two points does, so that
+/// the spline runs over each span as fast as before against the others.
+///
+/// For a spline whose nodes are its own, as they are those of a curve it was cut out of or got a point more on. Kept as
+/// they are, they would no longer fit the points: a span that got long would be run over in a short interval, so fast
+/// that the curve shoots far past the points beside it. What comes out depends on where the points are and not on the
+/// way they took there, up to rounding: points that come back bring the nodes back.
+///
+/// # Parameters
+/// - `nodes`: the nodes before, ascending from 0 to 1, of a closed spline with one more for its return.
+/// - `was`: the points before, one per node, those of a closed spline with the first repeated at the end.
+/// - `is`: the points now, in the same order.
+///
+/// # Returns
+/// One node per point, ascending from 0 to 1. Two points within the linear resolution of each other count as that far
+/// apart, so that every span keeps an interval.
+///
+/// # Preconditions
+/// At least two nodes, and as many points before and now.
+///
+/// # Cost
+/// Two square roots per span; one allocation.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::moved_nodes;
+/// use pm_numerics::Vec2;
+///
+/// let [a, b, c] = [Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(8.0, 0.0)];
+/// // The second span gets three times as long, and so does its interval against the first one.
+/// let nodes = moved_nodes(&[0.0, 0.5, 1.0], &[a, b, c], &[a, b, Vec2::new(16.0, 0.0)]);
+/// assert_eq!(nodes, vec![0.0, 0.25, 1.0]);
+/// ```
+pub fn moved_nodes<P: FitPoint>(nodes: &[f64], was: &[P], is: &[P]) -> Vec<f64> {
+    assert!(
+        nodes.len() >= 2 && nodes.len() == was.len() && nodes.len() == is.len(),
+        "a spline has a point at every node, before and now: {} nodes, {} points before and {} now",
+        nodes.len(),
+        was.len(),
+        is.len()
+    );
+    let distance = |pair: &[P]| {
+        let d = pair[1] - pair[0];
+        larger_exact(
+            sqrt(d.dot(d)),
+            LINEAR_RESOLUTION,
+            "a distance against the shortest one that counts: at a tie both are the same",
+        )
+    };
+    let mut moved = Vec::with_capacity(nodes.len());
+    moved.push(0.0);
+    let mut sum = 0.0;
+    for ((interval, was), is) in nodes.windows(2).zip(was.windows(2)).zip(is.windows(2)) {
+        sum += (interval[1] - interval[0]) * (distance(is) / distance(was));
+        moved.push(sum);
+    }
+    for node in &mut moved {
+        *node /= sum;
+    }
+    let last = moved.len() - 1;
+    moved[last] = 1.0;
+    moved
 }
 
 impl<P: FitPoint> Nurbs<P> {
@@ -611,5 +675,48 @@ mod tests {
     #[should_panic(expected = "the points of a spline differ")]
     fn centripetal_nodes_need_points_apart() {
         centripetal_nodes(&[Vec2::new(1.0, 1.0), Vec2::new(1.0, 1.0)]);
+    }
+
+    #[test]
+    fn moved_nodes_keep_the_speed_over_every_span() {
+        let was = [(0.0, 0.0), (0.0, 9.0), (16.0, 9.0), (16.0, 0.0)].map(|(x, y)| Vec2::new(x, y));
+        let nodes = [0.0, 0.2, 0.7, 1.0];
+        let mut is = was;
+        is[1] = Vec2::new(-20.0, 14.0);
+        let moved = moved_nodes(&nodes, &was, &is);
+        assert_eq!((moved[0], moved[3]), (0.0, 1.0));
+        let speeds = |nodes: &[f64], points: &[Vec2]| -> Vec<f64> {
+            let spans = nodes.windows(2).zip(points.windows(2));
+            spans.map(|(t, p)| (p[1] - p[0]).length() / (t[1] - t[0])).collect()
+        };
+        let (before, now) = (speeds(&nodes, &was), speeds(&moved, &is));
+        for k in 0..3 {
+            assert!((now[k] / now[2] - before[k] / before[2]).abs() < 1e-12, "span {k}");
+        }
+    }
+
+    #[test]
+    fn moved_nodes_come_back_with_the_points_by_whatever_way() {
+        let was = [(0.0, 0.0), (3.0, 1.0), (5.0, 8.0), (16.0, 0.0)].map(|(x, y)| Vec2::new(x, y));
+        let nodes = [0.0, 0.45, 0.5, 1.0];
+        assert_eq!(moved_nodes(&nodes, &was, &was), nodes);
+        // On its way the second point passes over the first one, where the span between them has no length.
+        let (mut now, mut at) = (nodes.to_vec(), was);
+        for place in [Vec2::new(1.0, 7.0), was[0], Vec2::new(-30.0, 2.0), was[1]] {
+            let mut next = at;
+            next[1] = place;
+            now = moved_nodes(&now, &at, &next);
+            assert!(now.windows(2).all(|pair| pair[0] < pair[1]), "{now:?}");
+            at = next;
+        }
+        for (a, b) in now.iter().zip(nodes) {
+            assert!((a - b).abs() < 1e-12, "{now:?}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "a spline has a point at every node")]
+    fn moved_nodes_need_a_point_per_node() {
+        moved_nodes(&[0.0, 1.0], &[Vec2::ZERO], &[Vec2::ZERO]);
     }
 }

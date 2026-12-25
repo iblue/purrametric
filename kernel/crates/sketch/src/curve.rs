@@ -95,6 +95,16 @@ impl EntityCurve {
         }
     }
 
+    /// Whether `point` lies on the straight line or the circle the curve is a part of, within its range or beyond it,
+    /// up to the linear resolution; false for a curve of another kind.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn carries(&self, point: Vec3) -> bool {
+        let foot = self.foot_on_carrier(point).map(|t| self.curve.eval(t));
+        foot.is_some_and(|foot| point.coincides(foot, LINEAR_RESOLUTION))
+    }
+
     /// The point of the curve in the middle of its range by parameter, in the coordinates of the sketch: a point that
     /// lies on the entity away from its ends (on a closed entity opposite the start of its range), e.g. where a label
     /// of the entity can stand. By parameter, not by length: on a line and an arc the same, on a spline or an arc of
@@ -287,10 +297,7 @@ impl ConicEntity<Vec3> {
 /// [`Degenerate`] for consecutive fit points (of a closed spline also the last and the first) within the linear
 /// resolution of each other, which give no interval of the parameter.
 pub(crate) fn spline_nodes(spline: &InterpolatingSplineEntity<Vec3>) -> Result<Vec<f64>, Degenerate> {
-    let mut chain = spline.points.clone();
-    if spline.is_closed() {
-        chain.push(spline.points[0]);
-    }
+    let chain: Vec<Vec3> = spline.chain().copied().collect();
     if chain
         .windows(2)
         .any(|pair| pair[0].coincides(pair[1], LINEAR_RESOLUTION))

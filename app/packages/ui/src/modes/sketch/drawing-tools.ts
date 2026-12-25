@@ -816,10 +816,11 @@ function closesSpline(kind: SplineKind, clicks: Clicks, cursor: Snap): boolean {
 /**
  * A tool that draws a spline of a kind point by point: every click adds a point; a double click, Enter or Escape ends
  * it at the last one, as they end a chain of lines, the click that places the most points the kind takes ends it there,
- * and a click on the first point, which the pointer snaps to, closes it. What follows the pointer is never kept: with fewer clicks than an open
- * spline has points, Escape drops them and Enter or a double click waits for more; Escape without clicks leaves the
- * tool. The kernel previews the spline that would end at the pointer, as the kernel defines the curve; the tool draws
- * nothing of its own.
+ * and a click on the first point, which the pointer snaps to, closes it. What follows the pointer is never kept: with
+ * fewer clicks than an open spline has points, Escape drops them and Enter or a double click waits for more; Escape
+ * without clicks leaves the tool. The kernel previews the spline that would end at the pointer, as the kernel defines
+ * the curve, and the one through the clicks alone while the pointer rests on the last of them or is outside the view;
+ * the tool draws nothing of its own but the first click, on which the kernel has no spline to show yet.
  */
 function splineTool(kind: SplineKind): SketchTool<Clicks> {
   // The batch that ends the spline on `clicks` at `cursor`: closed on the first point, else open with the cursor as its
@@ -832,21 +833,25 @@ function splineTool(kind: SplineKind): SketchTool<Clicks> {
       ? splineBatch(kind, clicks, true, context)
       : splineBatch(kind, [...clicks, cursor], false, context);
   };
+  // The batch that ends the spline on its clicks; none while they are too few for one.
+  const ended = (clicks: Clicks, context: ToolContext): SketchBatch | null =>
+    clicks.length >= OPEN_SPLINE_POINTS ? splineBatch(kind, clicks, false, context) : null;
   return {
     id: kind.id,
     initial: () => [],
     handle(state, event, context) {
-      const ends = state.length >= OPEN_SPLINE_POINTS;
       switch (event.type) {
-        case 'escape':
-          return ends
-            ? { state, effects: [send(splineBatch(kind, state, false, context))] }
-            : escape(state.length > 0, []);
+        case 'escape': {
+          const batch = ended(state, context);
+          return batch ? { state, effects: [send(batch)] } : escape(state.length > 0, []);
+        }
         case 'applied':
           return stay([]);
         case 'enter':
-        case 'doubleClick':
-          return ends ? { state, effects: [send(splineBatch(kind, state, false, context))] } : stay(state);
+        case 'doubleClick': {
+          const batch = ended(state, context);
+          return batch ? { state, effects: [send(batch)] } : stay(state);
+        }
         case 'refused':
         case 'move':
         case 'up':
@@ -865,7 +870,8 @@ function splineTool(kind: SplineKind): SketchTool<Clicks> {
       return batch && last ? { state, effects: [send(batch)] } : stay(clicks);
     },
     draft,
-    preview: () => NO_PREVIEW,
+    ended,
+    preview: (state) => ({ ...NO_PREVIEW, points: state.slice(0, 1).map(({ position }) => position) }),
     anchor: (state) => state.at(-1)?.position ?? null,
     placed: (state) => [closingPoint(kind, state)].filter((position) => position !== null),
     revised: heldClicks,

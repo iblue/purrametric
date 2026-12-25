@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pm_naming::Name;
 use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, Freedom, Matrix, Vector, classify, compare_exact};
 
+use crate::curve::EntityCurve;
 use crate::entity::EntityGeometry;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
@@ -24,7 +25,8 @@ use crate::system::System;
 
 /// The result of the last analysis of a sketch.
 ///
-/// Invariant: `determined` and `held_radii` are sorted by name order without duplicates. Established by the analysis.
+/// Invariant: `determined`, `held_radii` and `held` are sorted by name order without duplicates. Established by the
+/// analysis.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SketchAnalysis {
     /// Unknowns minus the rank of the Jacobian: how many independent ways the sketch can still move.
@@ -33,6 +35,8 @@ pub struct SketchAnalysis {
     pub determined: Vec<Name>,
     /// The circles and the arcs whose radius the constraints determine, wherever their points can still move.
     pub held_radii: Vec<Name>,
+    /// Points with a curve each that the constraints hold them on ([`SketchAnalysis::held_on`]).
+    held: Vec<(Name, Name)>,
 }
 
 impl SketchAnalysis {
@@ -42,16 +46,36 @@ impl SketchAnalysis {
     /// - `renamed`: the new name of every such object by its old one.
     ///
     /// # Cost
-    /// A lookup per determined object, and sorting them.
+    /// A lookup per object named, and sorting them.
     pub(crate) fn rename(&mut self, renamed: &BTreeMap<Name, Name>) {
-        for names in [&mut self.determined, &mut self.held_radii] {
-            for name in names.iter_mut() {
-                if let Some(new) = renamed.get(name) {
-                    *name = new.clone();
-                }
+        let held = self.held.iter_mut().flat_map(|(point, curve)| [point, curve]);
+        for name in self.determined.iter_mut().chain(&mut self.held_radii).chain(held) {
+            if let Some(new) = renamed.get(name) {
+                *name = new.clone();
             }
-            names.sort();
         }
+        self.determined.sort();
+        self.held_radii.sort();
+        self.held.sort();
+    }
+
+    /// The curves the constraints hold the point on, but for those that are built on it, in name order: those a
+    /// constraint names with it, and of a point that can still move the lines, arcs and circles it stays on wherever it
+    /// goes because they go with it, e.g. the line that is tangent to a spline at its end for the handle there. A line
+    /// counts beyond its ends, an arc as its whole circle. A relation of the point with one of them says nothing new,
+    /// and it lies under the pointer that drags the point wherever that goes.
+    ///
+    /// Not named is a curve no equation links with the point, although the point cannot leave it either, e.g. the fixed
+    /// line it slides along because both are horizontal at the same height.
+    ///
+    /// # Cost
+    /// O(log n) comparisons of names for the first.
+    pub fn held_on(&self, point: &Name) -> impl Iterator<Item = &Name> {
+        let first = self.held.partition_point(|(p, _)| p < point);
+        self.held[first..]
+            .iter()
+            .take_while(move |(p, _)| p == point)
+            .map(|(_, curve)| curve)
     }
 
     /// True if the point or entity is determined.
@@ -138,6 +162,7 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
         degrees_of_freedom,
         determined,
         held_radii,
+        held: held(sketch, system, &free),
     }
 }
 
@@ -175,6 +200,77 @@ fn radius_stays(sketch: &Sketch, system: &System, free: &Freedom, entity: Entity
         | EntityGeometry::FixedCurve(_)
         | EntityGeometry::FixedPlane(_) => false,
     }
+}
+
+/// The pairs of [`SketchAnalysis::held_on`]: a point and a curve, sorted by name without duplicates.
+///
+/// 1. Every pair a constraint names ([`Constraint::held_on_curve`]).
+/// 2. A point that can still move with every line, arc and circle that shares a block of unknowns with it, is not built
+///    on it, lies under it now, and whose condition to hold it ([`System::derivatives_on_curve`]) no free direction
+///    changes. The points of instances without unknowns are left out, and the curves on them.
+///
+/// # Cost
+/// Per block a distance for each of its points and curves, which are fewer than its unknowns each, so less than its
+/// decomposition; per point that lies on a curve O(unknowns).
+fn held(sketch: &Sketch, system: &System, free: &Freedom) -> Vec<(Name, Name)> {
+    let mut held: BTreeSet<(SketchPointId, EntityId)> = sketch
+        .constraints()
+        .filter_map(|(_, c)| c.constraint.held_on_curve())
+        .filter(|&(_, on)| !matches!(sketch.entity(on).geometry, EntityGeometry::Point(_)))
+        .collect();
+    let blocks_of = |point: SketchPointId| {
+        let column = system.point_column(point);
+        (column..column + system.dimension()).map(|c| free.block_of(c))
+    };
+    let mut curves: BTreeMap<usize, BTreeSet<EntityId>> = BTreeMap::new();
+    let mut lies: BTreeMap<EntityId, EntityCurve> = BTreeMap::new();
+    for (id, entity) in sketch.entities() {
+        let points = entity.geometry.points();
+        let is_line_or_round = matches!(
+            entity.geometry,
+            EntityGeometry::Line(_) | EntityGeometry::Arc(_) | EntityGeometry::Circle(_)
+        );
+        if !is_line_or_round || !points.iter().all(|&p| system.has_unknowns(p)) {
+            continue;
+        }
+        // A curve that is none now, e.g. a line without a length, holds nothing.
+        let Ok(Some(curve)) = sketch.entity_curve(id) else {
+            continue;
+        };
+        lies.insert(id, curve);
+        let radius = system.radius_column(id).map(|c| free.block_of(c));
+        for block in points.into_iter().flat_map(blocks_of).chain(radius) {
+            curves.entry(block).or_default().insert(id);
+        }
+    }
+    for (point, column) in system.point_columns() {
+        if (column..column + system.dimension()).all(|c| !free.moves(c)) {
+            continue;
+        }
+        let place = sketch.point(point).position;
+        let near: BTreeSet<EntityId> = blocks_of(point)
+            .filter_map(|block| curves.get(&block))
+            .flatten()
+            .copied()
+            .collect();
+        for curve in near {
+            if !sketch.is_on_curve(point, curve)
+                && lies[&curve].carries(place)
+                && system
+                    .derivatives_on_curve(sketch, point, curve)
+                    .iter()
+                    .all(|row| !free.changes(row))
+            {
+                held.insert((point, curve));
+            }
+        }
+    }
+    let mut named: Vec<(Name, Name)> = held
+        .into_iter()
+        .map(|(point, curve)| (sketch.point(point).name.clone(), sketch.entity(curve).name.clone()))
+        .collect();
+    named.sort();
+    named
 }
 
 /// Whether a free direction of the solved system moves the point `point` of an instance, which has no unknown: whether
@@ -255,12 +351,15 @@ pub(crate) fn worst(sketch: &Sketch, system: &System, residuals: &Vector) -> Opt
 mod tests {
     use super::*;
     use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
+    use crate::entity::InterpolatingSplineEntity;
     use crate::solve::{Diagnosis, solve};
     use crate::test_support::{
-        arc, build, circle_edits, constrain, created, dimension, dimensioned_rectangle, empty, fix, line, point,
+        arc, build, circle, circle_edits, constrain, created, dimension, dimensioned_rectangle, empty, entity,
+        entity_id, fix, ground, line, point, rectangle, sketch_name,
     };
 
-    use pm_numerics::{ANALYSIS_RATIO, Vec3, max_abs};
+    use pm_geometry::CubicEnds;
+    use pm_numerics::{ANALYSIS_RATIO, LINEAR_RESOLUTION, Vec3, max_abs};
 
     /// The degrees of freedom and the unknowns that move, from one dense decomposition of the whole Jacobian: the
     /// general case.
@@ -351,5 +450,166 @@ mod tests {
         }
         // Met to the last digit the two conditions are the same, and the direction along the line counts.
         assert_eq!(touching(40.0, 0.0).0.analysis().degrees_of_freedom, 1);
+    }
+
+    /// A sketch where a line runs into another one, an arc or the handle of a spline at (0, 0) in the direction of x,
+    /// with the relation `relation(line, other)`, and the point of the other curve that lies on the line of the first
+    /// beyond it: (sketch, the line, that point).
+    fn running_on(
+        spatial: bool,
+        other: impl Fn(&mut Sketch, SketchPointId) -> (EntityId, SketchPointId),
+        relation: impl Fn(EntityId, EntityId) -> GeometricConstraint<SketchPointId, EntityId>,
+    ) -> (Sketch, EntityId, SketchPointId) {
+        let mut s = if spatial {
+            Sketch::new_spatial(sketch_name(), ground())
+        } else {
+            empty()
+        };
+        let (from, joint) = (point(&mut s, -20.0, 0.0), point(&mut s, 0.0, 0.0));
+        let l = line(&mut s, from, joint);
+        let (curve, on) = other(&mut s, joint);
+        constrain(&mut s, Constraint::Geometric(relation(l, curve)));
+        s.set_analysis(analyze_stored(&s));
+        (s, l, on)
+    }
+
+    fn held_on(s: &Sketch, p: SketchPointId) -> Vec<EntityId> {
+        let names = s.analysis().held_on(&s.point(p).name);
+        names.map(|name| entity_id(s, name)).collect()
+    }
+
+    #[test]
+    fn a_curve_that_goes_with_a_point_holds_it() {
+        let next_line = |s: &mut Sketch, joint| {
+            let end = point(s, 30.0, 0.0);
+            (line(s, joint, end), end)
+        };
+        let handle = |s: &mut Sketch, joint| {
+            let points = vec![joint, point(s, 20.0, 15.0), point(s, 40.0, 0.0)];
+            let handle = point(s, 10.0, 0.0);
+            // A relation with the spline goes to its leg.
+            let leg = line(s, joint, handle);
+            let spline = EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+                points,
+                ends: CubicEnds::Open([Some(handle), None]),
+                nodes: None,
+            });
+            entity(s, spline);
+            (leg, handle)
+        };
+        let parallel = |line_a, line_b| GeometricConstraint::Parallel { line_a, line_b };
+        for spatial in [false, true] {
+            // The line turns with the end of the next one, and with the handle of the spline it runs into.
+            let (s, l, end) = running_on(spatial, next_line, parallel);
+            assert_eq!(held_on(&s, end), [l]);
+            let (s, l, handle) = running_on(spatial, handle, parallel);
+            assert_eq!(held_on(&s, handle), [l]);
+        }
+        // Where only the lengths are equal, the point lies on the line now and leaves it.
+        let (s, _, end) = running_on(false, next_line, |line_a, line_b| GeometricConstraint::EqualLength {
+            line_a,
+            line_b,
+        });
+        assert_eq!(held_on(&s, end), []);
+    }
+
+    #[test]
+    fn a_circle_that_grows_with_a_point_holds_it() {
+        let mut s = empty();
+        let c = point(&mut s, 5.0, 5.0);
+        let k = circle(&mut s, c, 10.0);
+        let end = point(&mut s, 15.0, 5.0);
+        let radius = line(&mut s, c, end);
+        s.set_analysis(analyze_stored(&s));
+        assert_eq!(held_on(&s, end), []);
+        let other = circle(&mut s, c, 10.0);
+        constrain(
+            &mut s,
+            Constraint::Geometric(GeometricConstraint::PointOnCurve {
+                point: end,
+                curve: other,
+            }),
+        );
+        constrain(
+            &mut s,
+            Constraint::Geometric(GeometricConstraint::EqualRadius { a: k, b: other }),
+        );
+        s.set_analysis(analyze_stored(&s));
+        assert_eq!(held_on(&s, end), [k, other]);
+        assert_eq!(
+            held_on(&s, c),
+            [],
+            "the line of the radius is built on its centre: {radius:?}"
+        );
+    }
+
+    #[test]
+    fn a_curve_a_constraint_names_holds_a_point_that_cannot_move_as_well() {
+        let mut s = empty();
+        let (a, b) = (point(&mut s, 0.0, 10.0), point(&mut s, 20.0, 10.0));
+        let l = line(&mut s, a, b);
+        let on = point(&mut s, 5.0, 10.0);
+        constrain(
+            &mut s,
+            Constraint::Geometric(GeometricConstraint::PointOnCurve { point: on, curve: l }),
+        );
+        for p in [a, b, on] {
+            fix(&mut s, p);
+        }
+        s.set_analysis(analyze_stored(&s));
+        assert_eq!(held_on(&s, on), [l]);
+    }
+
+    /// The general case: a relation of a point with a curve that holds it takes no freedom from the sketch. Of the
+    /// curves that lie under a point that can move, one that is not named although that is so for it as well shares no
+    /// equation with the point.
+    #[test]
+    fn a_point_is_held_where_a_relation_with_the_curve_takes_no_freedom() {
+        let rectangles = [rectangle(0.0, 0.0, 40.0, 20.0), rectangle(60.0, 0.0, 90.0, 20.0)].concat();
+        let (mut s, _) = build(&rectangles);
+        // A line from a corner in the direction of a side, one that is parallel to it, and one that only lies there.
+        let corner = s
+            .points()
+            .find(|(_, p)| p.position.coincides(Vec3::new(40.0, 20.0, 0.0), LINEAR_RESOLUTION))
+            .map(|(id, _)| id)
+            .expect("the corner of the first rectangle");
+        let lines: Vec<EntityId> = (0..2)
+            .map(|k| {
+                let end = point(&mut s, 50.0, 20.0 + 10.0 * f64::from(k));
+                line(&mut s, corner, end)
+            })
+            .collect();
+        constrain(
+            &mut s,
+            Constraint::Geometric(GeometricConstraint::HorizontalLine { line: lines[0] }),
+        );
+        s.set_analysis(analyze_stored(&s));
+        let freedom = s.analysis().degrees_of_freedom;
+        let (mut held, mut left) = (0, 0);
+        let points: Vec<SketchPointId> = s.points().map(|(id, _)| id).collect();
+        for (curve, e) in s.entities() {
+            let EntityGeometry::Line(_) = e.geometry else { continue };
+            let under = s.entity_curve(curve).ok().flatten().expect("a line");
+            for &p in &points {
+                let place = s.point(p);
+                if s.is_on_curve(p, curve) || s.analysis().is_determined(&place.name) || !under.carries(place.position)
+                {
+                    continue;
+                }
+                let mut related = s.clone();
+                constrain(
+                    &mut related,
+                    Constraint::Geometric(GeometricConstraint::PointOnCurve { point: p, curve }),
+                );
+                let is_held = held_on(&s, p).contains(&curve);
+                assert_eq!(
+                    analyze_stored(&related).degrees_of_freedom == freedom,
+                    is_held,
+                    "{p:?} on {curve:?}"
+                );
+                if is_held { held += 1 } else { left += 1 }
+            }
+        }
+        assert!(held >= 3 && left >= 4, "both cases are met: {held}, {left}");
     }
 }

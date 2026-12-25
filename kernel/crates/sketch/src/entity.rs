@@ -449,7 +449,7 @@ impl ConicEntity<Vec3> {
 /// A spline through fit points: the cubic B-spline through `points` in their order at its parameters, C2 everywhere,
 /// its ends fixed by `ends` (see the curves of the entities). Its parameter runs from 0 at the first point to 1 at the
 /// last, by the centripetal nodes of the points ([`pm_geometry::centripetal_nodes`]) or by nodes of its own: a piece of
-/// another spline keeps that one's, as the same curve has no other ones.
+/// another spline has that one's, as the same curve has no other ones.
 ///
 /// The fit points are points of the sketch like any other, which other entities share and constraints hold; the
 /// spline adds no equation of its own to the solver, it follows its points. So does an end with a handle: a point H of
@@ -468,8 +468,10 @@ pub struct InterpolatingSplineEntity<P> {
     /// point and no handle of the other end.
     pub ends: CubicEnds<P>,
     /// The parameters at the fit points of a spline that has its own, ascending: one each, from 0 at the first to 1 at
-    /// the last of an open spline, from 0 at the first of a closed one, with one more, 1, for its return to the first;
-    /// empty for the centripetal ones, which follow the points as they move.
+    /// the last of an open spline, from 0 at the first of a closed one, with one more, 1, for its return to the first.
+    /// They belong to the places of the points: a solve that moves the points takes them along, each interval with the
+    /// distance of its two points ([`pm_geometry::moved_nodes`]). Empty for the centripetal ones, which are taken anew
+    /// wherever the points lie.
     pub nodes: Option<Vec<f64>>,
 }
 
@@ -588,6 +590,16 @@ impl<P> InterpolatingSplineEntity<P> {
             )
         };
         ascending && nodes.first().zip(nodes.last()).is_some_and(|(a, b)| spans(a, b))
+    }
+
+    /// The fit points in their order, one per node: of a closed spline the first one again at the end, where it
+    /// returns.
+    ///
+    /// # Cost
+    /// O(1), and O(1) per point.
+    pub fn chain(&self) -> impl Iterator<Item = &P> {
+        let returns = if self.is_closed() { &self.points[..1] } else { &[] };
+        self.points.iter().chain(returns)
     }
 
     /// The fewest fit points of a spline of its kind: [`OPEN_SPLINE_POINTS`] for an open spline,

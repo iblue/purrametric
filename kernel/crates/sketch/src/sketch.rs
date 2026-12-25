@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use pm_arena::{Arena, PersistentMap};
 use pm_expression::Expression;
-use pm_geometry::{CurveEval, Frame};
+use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::Vec3;
 
 use crate::analysis::SketchAnalysis;
 use crate::constraint::{Constraint, GeometricConstraint, SketchConstraint};
@@ -83,7 +83,7 @@ impl FramePlane {
 /// change and, except `drag`, analyse.
 ///
 /// # Cost
-/// 896 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
+/// 920 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
 /// derivation, about 200 per pattern and an entry of the index per object, in nodes shared between versions.
 #[derive(Clone, Debug)]
 pub struct Sketch {
@@ -559,8 +559,7 @@ impl Sketch {
         }
         let place = self.point(point).position;
         let other = self.entity_curve(other).ok().flatten();
-        let foot = other.and_then(|other| Some(other.curve.eval(other.foot_on_carrier(place)?)));
-        foot.is_some_and(|foot| place.coincides(foot, LINEAR_RESOLUTION))
+        other.is_some_and(|other| other.carries(place))
     }
 
     /// True if the name denotes an entity of this sketch that is construction geometry, which bounds no region; false
@@ -1225,8 +1224,8 @@ impl Sketch {
     /// turns become those of `keep` there, its images in patterns those of `keep`.
     ///
     /// # Preconditions
-    /// Both points exist and differ and are no copies of one original; `remove` is not the origin; no entity uses both
-    /// where it needs two points.
+    /// Both points exist and differ and are no copies of one original; `remove` is not the origin. The caller refuses
+    /// an entity that uses both, or an image of each, where it needs two points.
     pub(crate) fn replace_point(&mut self, keep: SketchPointId, remove: SketchPointId) {
         let original = |s: &Sketch, p: SketchPointId| s.point(p).copy.map_or(p, |c| c.of);
         assert!(

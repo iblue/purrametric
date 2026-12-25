@@ -116,6 +116,12 @@ pub enum SketchError {
     /// The spline by control points is no cubic, which a spline through points is: as one it would be another curve.
     /// The spline.
     NotCubic(Name),
+    /// The spline through points holds a direction at its ends and no more: its curvature there follows from all its
+    /// points, so it takes no G2 and no G3. The spline.
+    OnlyTangent(Name),
+    /// A bridge has both of its contacts on the curve, and its G2 or G3 at one of them could only be held at the other:
+    /// the constraint names the two curves, not the point. The curve.
+    MeetsTwice(Name),
     /// Surface Sketch: the point or entity is named on another turn, but the sketch does not go around (it is no
     /// Surface Sketch, or its Faces form no band), so it has no other turn. The point or entity.
     NoOtherTurn(Name),
@@ -202,6 +208,8 @@ impl SketchError {
             E::KnotMultiplicity(name) => E::KnotMultiplicity(f(name)),
             E::DegreeLimit(name) => E::DegreeLimit(f(name)),
             E::NotCubic(name) => E::NotCubic(f(name)),
+            E::OnlyTangent(name) => E::OnlyTangent(f(name)),
+            E::MeetsTwice(name) => E::MeetsTwice(f(name)),
             E::NoOtherTurn(name) => E::NoOtherTurn(f(name)),
             E::OverlapsItself(name) => E::OverlapsItself(f(name)),
             E::LeavesFaces(name) => E::LeavesFaces(f(name)),

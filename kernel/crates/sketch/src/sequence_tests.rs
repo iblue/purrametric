@@ -63,14 +63,14 @@ const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
 /// How far a mirror may move a point, in mm. It holds a point on its line that lies there within the linear resolution.
 /// Where a curve touches the line at that point, the place along the line is open by the root of what is missing:
 /// √(2 · 1e-5 · 45) for a radius as large as the sketches, 3e-2.
-const STAYS_AT_A_TOUCH: f64 = 3e-2;
+pub(crate) const STAYS_AT_A_TOUCH: f64 = 3e-2;
 
 /// The steps of a drag, each solved from the one before it as while the pointer moves.
 const DRAG_STEPS: u32 = 5;
 
 /// What a user does to a sketch.
 #[derive(Clone, Debug)]
-enum Act {
+pub(crate) enum Act {
     /// A batch of edits.
     Edit(SketchEdits),
     /// The point is pulled by the vector and let go.
@@ -80,11 +80,11 @@ enum Act {
 }
 
 /// A batch of edits.
-type SketchEdits = Vec<SketchEdit>;
+pub(crate) type SketchEdits = Vec<SketchEdit>;
 
 impl Act {
     /// The sketch after it.
-    fn apply(&self, s: &Sketch) -> Result<Sketch, SketchError> {
+    pub(crate) fn apply(&self, s: &Sketch) -> Result<Sketch, SketchError> {
         match self {
             Act::Edit(edits) => s.edit(edits).map(|(after, _)| after),
             Act::Drag(point, by) => {

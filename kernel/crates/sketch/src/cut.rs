@@ -54,8 +54,8 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::curve::{EntityCurve, NamedCurve, spline_nodes};
 use crate::edit::SplitPlace;
 use crate::entity::{
-    ArcEntity, CircleEntity, ConicEntity, ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, Entity,
-    EntityGeometry, InterpolatingSplineEntity, LineEntity, unit_nodes,
+    ArcEntity, CircleEntity, ConicEntity, ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, EntityGeometry,
+    InterpolatingSplineEntity, LineEntity, unit_nodes,
 };
 use crate::error::SketchError;
 use crate::graph::{intersect_in, intersections};
@@ -174,8 +174,8 @@ impl Sketch {
                 PieceEnd { t, point, cut: true }
             }
         };
-        let first = self.piece(&e, &curve, [start, middle], &mut created)?;
-        let second = self.piece(&e, &curve, [middle, end], &mut created)?;
+        let first = self.piece(entity, &curve, [start, middle], &mut created)?;
+        let second = self.piece(entity, &curve, [middle, end], &mut created)?;
         self.replace_with_pieces(entity, vec![first, second], created)
     }
 
@@ -227,11 +227,11 @@ impl Sketch {
             Some([start, end]) => {
                 if picked > 0 {
                     let cut = self.cut_end(&e.geometry, &curve, &cuts[picked - 1], &mut created);
-                    pieces.push(self.piece(&e, &curve, [start, cut], &mut created)?);
+                    pieces.push(self.piece(entity, &curve, [start, cut], &mut created)?);
                 }
                 if picked < cuts.len() {
                     let cut = self.cut_end(&e.geometry, &curve, &cuts[picked], &mut created);
-                    pieces.push(self.piece(&e, &curve, [cut, end], &mut created)?);
+                    pieces.push(self.piece(entity, &curve, [cut, end], &mut created)?);
                 }
             }
             None => {
@@ -250,7 +250,7 @@ impl Sketch {
                 {
                     to.t += period;
                 }
-                pieces.push(self.piece(&e, &curve, [from, to], &mut created)?);
+                pieces.push(self.piece(entity, &curve, [from, to], &mut created)?);
             }
         }
         self.replace_with_pieces(entity, pieces, created)
@@ -501,8 +501,9 @@ impl Sketch {
     /// piece has those of the original: so it is the original there. At a cut the piece gets a handle with its leg
     /// where its derivative there puts it ([`Sketch::put_handle`]); where the original ends, the end stays as it was: a
     /// natural end natural, and a handle moved towards its end by the share of the parameter of the original the piece
-    /// takes, as the parameter of the piece runs over it from 0 to 1 again. A handle that is held, e.g. that of an
-    /// instance, stays where it is, and the piece gets one of its own there.
+    /// takes, as the parameter of the piece runs over it from 0 to 1 again, and its instances with it. A handle
+    /// something else is on or holds ([`Sketch::is_of_leg_alone`]), e.g. that of an instance, stays where it is, and
+    /// the piece gets one of its own.
     ///
     /// # Preconditions
     /// `from` lies before `to` on the curve, of a closed curve at most a period before it.
@@ -512,11 +513,12 @@ impl Sketch {
     /// regular.
     fn piece(
         &mut self,
-        entity: &Entity,
+        original: EntityId,
         curve: &EntityCurve,
         [from, to]: [PieceEnd; 2],
         created: &mut Created,
     ) -> Result<EntityGeometry<SketchPointId>, SketchError> {
+        let entity = self.entity(original).clone();
         let geometry = &entity.geometry;
         let (start, end) = (from.point, to.point);
         Ok(match geometry {
@@ -556,19 +558,28 @@ impl Sketch {
                         (None, InterpolatingSplineEntity::handle_place(k, at, d))
                     } else if let Some(&h) = spline.handles()[k] {
                         let place = at + (self.point(h).position - at) * size;
-                        ((!self.is_held(h)).then_some(h), place)
+                        (self.is_of_leg_alone(original, [end.point, h]).then_some(h), place)
                     } else {
                         continue;
                     };
                     handles[k] = Some(match own {
                         Some(handle) => {
                             self.set_position(handle, place);
+                            let signs = self.clone();
+                            self.place_images(self.instances_behind(handle), &signs);
+                            self.carry_leg(original, [end.point, handle], handle);
                             handle
                         }
-                        None => {
+                        None if end.cut => {
                             let (handle, leg, [point, name]) = self.put_handle(end.point, place);
                             created.points.push(point);
                             created.legs.push((end.point, end.t, leg, name));
+                            handle
+                        }
+                        // The leg the original has there goes on to it.
+                        None => {
+                            let (handle, name) = self.insert_point(place);
+                            created.points.push(name);
                             handle
                         }
                     });
@@ -847,6 +858,7 @@ impl Sketch {
         let mut names = Vec::with_capacity(pieces.len());
         let mut legs = Vec::new();
         for geometry in pieces.iter().cloned() {
+            self.carry_end_legs(original, &geometry);
             let name = self.piece_name(&e.name);
             let id = self.insert_entity(name.clone(), geometry, e.construction);
             if !self.has_curve_of_its_kind(id) {

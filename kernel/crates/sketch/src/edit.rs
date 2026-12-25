@@ -400,9 +400,10 @@ impl Sketch {
     /// the contradicting constraints, [`SketchError::Against`] with those of this sketch that a constraint contradicts
     /// which a tool of the batch made ([`Sketch::told`]), [`SketchError::NotConverged`]. Underdetermined is no error.
     /// Where an entity that has a size has none with the edits, [`SketchError::Overconstrained`] with the constraints
-    /// that hold it at nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]). Where a curve
-    /// of a Surface Sketch comes to lie over itself, [`SketchError::OverlapsItself`] ([`Sketch::winding`]). A piece the
-    /// batch cut off an entity of this sketch is not there after a refusal: the error names the entity.
+    /// that hold it at nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]), and so where a
+    /// curve is lost with them, e.g. a spline that would run back on itself. Where a curve of a Surface Sketch comes to
+    /// lie over itself, [`SketchError::OverlapsItself`] ([`Sketch::winding`]). A piece the batch cut off an entity of
+    /// this sketch is not there after a refusal: the error names the entity.
     ///
     /// # Cost
     /// The edits (each O(1) to O(entities + constraints)), one solve and one QR decomposition of the Jacobian,
@@ -1011,6 +1012,7 @@ impl Sketch {
                 }
                 self.check_constraint(&constraint)?;
                 self.refuse_own_center(&constraint, |p| p)?;
+                self.refuse_own_leg(&constraint)?;
                 let raised = self.start_continuity(&constraint);
                 let mut made = vec![self.insert_constraint(constraint).1];
                 made.extend(raised);
@@ -1607,9 +1609,10 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Derived`] for two held points, [`SketchError::FollowsSeed`] if the one that would go is of an
-    /// instance of a pattern; [`SketchError::Degenerate`] for an entity whose points would coincide or that would run
-    /// through its own centre ([`Sketch::refuse_own_center`]), and with `remove` for a point and its own copy on
-    /// another turn or its own image in an instance, which never lie at one place.
+    /// instance of a pattern; [`SketchError::Degenerate`] for an entity whose points would coincide, itself or as an
+    /// image of them, or that would run through its own centre ([`Sketch::refuse_own_center`]), and with `remove` for a
+    /// point and its own copy on another turn or its own image in an instance, which never lie at one place. The sketch
+    /// is of no use after an error.
     pub(crate) fn merge(&mut self, keep: SketchPointId, remove: SketchPointId) -> Result<(), SketchError> {
         if keep == remove {
             return Ok(());
@@ -1626,17 +1629,21 @@ impl Sketch {
             (false, true) => (remove, keep),
             (true, false) | (false, false) => (keep, remove),
         };
-        let swap = |p: &SketchPointId| if *p == remove { keep } else { *p };
-        for e in self.entities_on_point(remove) {
-            if self.entity(e).geometry.map(swap).is_degenerate() {
-                return Err(SketchError::Degenerate(self.entity(e).name.clone()));
-            }
-        }
+        let swap = |p| if p == remove { keep } else { p };
         for c in [keep, remove].into_iter().flat_map(|p| self.constraints_on_point(p)) {
-            self.refuse_own_center(&self.constraint(c).constraint, |p| swap(&p))?;
+            self.refuse_own_center(&self.constraint(c).constraint, swap)?;
         }
+        // The images of the two points become one with them.
+        let on_turns = self.on_every_turn(remove).into_iter().map(|(p, _)| p);
+        let replaced: Vec<SketchPointId> = on_turns
+            .flat_map(|p| std::iter::once(p).chain(self.instances_behind(p)))
+            .collect();
+        let changed: Vec<EntityId> = replaced.into_iter().flat_map(|p| self.entities_on_point(p)).collect();
         self.replace_point(keep, remove);
-        Ok(())
+        match changed.into_iter().find(|&e| self.entity(e).geometry.is_degenerate()) {
+            Some(e) => Err(SketchError::Degenerate(self.entity(e).name.clone())),
+            None => Ok(()),
+        }
     }
 
     /// Refuses a point on the curve whose centre it is, with the points of both as `renamed` names them: only a curve
@@ -1655,6 +1662,28 @@ impl Sketch {
             let e = self.entity(curve);
             if e.geometry.center().is_some_and(|&c| renamed(c) == renamed(point)) {
                 return Err(SketchError::Degenerate(e.name.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses a tangency or a continuity of a spline by control points with a leg of its own, as one of a spline
+    /// through points is refused ([`Sketch::relate_spline_ends`]): the leg is its tangent already, and is shaped by the
+    /// points the continuity would move.
+    ///
+    /// Asked where a user relates two curves, not where a sketch is read: one that has such a relation opens.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] with the leg.
+    fn refuse_own_leg(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
+        let Some(([curve_a, curve_b], _)) = constraint.smooth_joint() else {
+            return Ok(());
+        };
+        for (spline, leg) in [(curve_a, curve_b), (curve_b, curve_a)] {
+            if matches!(self.entity(spline).geometry, EntityGeometry::ControlPointSpline(_))
+                && self.legs_of(spline).contains(&leg)
+            {
+                return Err(SketchError::WrongEntityKind(self.entity(leg).name.clone()));
             }
         }
         Ok(())
@@ -1756,8 +1785,9 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::OutOfRange`] for a value outside the range of its dimension (see [`Constraint::check_value`]),
-    /// [`SketchError::WrongEntityKind`] with the name of an entity of the wrong kind, [`SketchError::Degenerate`] with
-    /// a fixed curve that a `Midpoint` names and whose length does not converge, so that it has no middle.
+    /// [`SketchError::WrongEntityKind`] with the name of an entity of the wrong kind, [`SketchError::OnlyTangent`] with
+    /// a spline through points in a G2 or G3, [`SketchError::Degenerate`] with a fixed curve that a `Midpoint` names
+    /// and whose length does not converge, so that it has no middle.
     pub(crate) fn check_constraint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
         use GeometricConstraint as G;
         constraint.check_value()?;
@@ -1823,6 +1853,10 @@ impl Sketch {
         // ([`Sketch::meet`]): a line and an arc can never be curvature continuous, and a circle has no end point.
         let meet = |a: EntityId, b: EntityId| self.meet(a, b);
         let continuous = |a: EntityId, b: EntityId| {
+            let through = |e: &EntityId| matches!(kind(*e), EntityGeometry::InterpolatingSpline(_));
+            if let Some(e) = [a, b].into_iter().find(through) {
+                return Err(SketchError::OnlyTangent(self.entity(e).name.clone()));
+            }
             let pair = match (kind(a), kind(b)) {
                 (EntityGeometry::Line(_), EntityGeometry::Line(_))
                 | (EntityGeometry::Arc(_), EntityGeometry::Arc(_)) => true,

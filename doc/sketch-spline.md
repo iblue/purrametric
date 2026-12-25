@@ -8,7 +8,7 @@ A curve shaped by its control points outside a sketch, rebuilt from Edges, sketc
 
 ## Principle
 
-**A spline is the curve of its fit points at their parameters.** The parameters follow from the points, unless a piece of a spline brings those of the original (see Pieces). The fit points are points of the sketch like all others: other entities share them, constraints hold them, the solver moves them. The spline itself brings no equation into the solver; its curve follows from the position of its points, just as the curve of an arc follows from center, start, middle and end. The derivatives at the ends are given vectors of the plane (as the radius of a circle is stored, but is not an unknown); they stay as they are when the points move.
+**A spline is the curve of its fit points at their parameters.** The parameters follow from the points: centripetal ones are taken anew wherever the points lie, and those a spline has of its own, as a piece of another one, go with its points (see Pieces). The fit points are points of the sketch like all others: other entities share them, constraints hold them, the solver moves them. The spline itself brings no equation into the solver; its curve follows from the position of its points, just as the curve of an arc follows from center, start, middle and end. The derivatives at the ends are given vectors of the plane (as the radius of a circle is stored, but is not an unknown); they stay as they are when the points move.
 
 **The curve:** the cubic B-spline through the fit points, C2 everywhere, with simple knots at the parameters of the points. The parameters are centripetal: 0 at the first point, then the square roots of the distances of consecutive points summed up and divided by their sum, so that the last point lies at 1. At an open end the given first derivative with respect to this parameter applies; without it the end is natural (second derivative zero). A closed spline is periodic, C2 at the start too. The interpolation is a method of the geometry (`NurbsCurve::interpolating`, `centripetal_nodes`), the choice of parameters belongs to the definition of the entity (table of the curves in `pm-sketch`).
 
@@ -53,6 +53,8 @@ In the translator: `points` are the fit points, the first and the last as ends (
 
 **Principle 3: places of a curve are distinguished by their parameter, not by their location.** A spline that intersects itself is at one location twice; it is split at both parameters, and a fit point is the place of its parameter.
 
+**Principle 4: the parameters a spline has of its own go with its points** (`moved_nodes`, `Sketch::carry_own_nodes`). They belong to the places the points had when the parameters were taken: a short span there has a small interval. Where the points move and the intervals stay, the spline runs through a span that became long in the time of a short one, or lingers in a span that became short, and swings out in wide loops beside its points; it did so with every inserted point, piece and converted spline. So each interval grows by the factor by which the distance of its two points grew, and all are divided by their sum: over each span the spline keeps the speed it had. Three things follow. Points that stay keep the parameters to the last digit, so a split, an inserted point and a file change nothing. A rigid motion and a scaling keep the shape. And the factors of several steps multiply, so it does not matter whether a point was dragged there in small steps or in one, and dragged back it brings the old curve back. A distance counts at least as the linear resolution, so that a point that passes over its neighbor keeps an interval.
+
 | Entity | Piece | Trim needs intersections | Split |
 |---|---|---|---|
 | line | line | 1 | yes |
@@ -65,7 +67,7 @@ In the translator: `points` are the fit points, the first and the last as ends (
 | point, text | – (`WrongEntityKind`) | – | – |
 
 - **Point at the cut:** if it lies within the linear resolution on a fit point, on an end of the cutting entity or on the point of the other cut of the same operation (self-crossing), that point is taken, otherwise a new one, which the cutting entity holds if it takes `PointOnCurve`. The two ends of a single loop stay two points at the same location. Two pieces of a spline share it as a common end.
-- **Dragging afterwards:** the parameters and the given derivatives stay as they are, as a given derivative at an end does today. Two pieces stay tangent at their common point, because both have the same derivative.
+- **Dragging afterwards:** where a solve moves the points, the parameters go with them, and the given derivatives stay as they are (principle 4). Two pieces stay tangent at their common point, because both have the same derivative.
 - **Deleting a fit point of a piece:** its parameter goes with it; after an end the remaining ones run from 0 to 1 again, and the derivative at the other end is scaled with them.
 - **Constraints:** a spline has none of its own; those on its points stay with the points, and those on the legs of its handles with the legs (tangent and perpendicular at an end are relations of its leg: [space-curves.md](space-curves.md), principle 11).
 - **Not included:** extend of a spline or ellipse, a point on the spline, and dimensions on the spline.
@@ -116,3 +118,16 @@ The new first reasons of the parts that are not correct (last column): Unsupport
 ## Measurement of the pieces
 
 On the spline through (−30, 0), (0, 30), (30, 0), split at 10, 20 and 35% of the parameter (bug report 2026-11-24-192723): with the parameters of the original the piece deviates by 10⁻¹⁴ mm, with new centripetal parameters by 0.56, 1.19 and 2.45 mm.
+
+## Measurement of the moved parameters
+
+Largest distance of the curve from the polygon of its fit points, over about 3,400 random splines of 4 to 7 points in a square of 100 mm, each with a point inserted near one of its own and that point then dragged elsewhere. An interval changes by the change of its chord to the power given:
+
+| Parameters after the drag | largest distance |
+|---|---|
+| as they were (power 0) | 833 mm |
+| power 0.5 | 84 mm |
+| power 1 (principle 4) | 23 mm |
+| centripetal, taken anew | 12 mm |
+
+Taken anew they swing out the least, but the curve would jump with the first movement after an insert or a split, from the shape it was to keep to another one.

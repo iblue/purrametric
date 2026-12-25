@@ -69,6 +69,7 @@ mod detach;
 mod dimension;
 mod drag;
 mod edit;
+mod end_legs;
 mod end_relation;
 mod entity;
 mod error;
@@ -85,6 +86,7 @@ mod loops;
 mod mirror;
 mod offset;
 mod order;
+mod own_nodes;
 mod path;
 mod pattern;
 mod pieces;
@@ -112,6 +114,8 @@ mod wall;
 mod random_conics_tests;
 #[cfg(test)]
 mod sequence_tests;
+#[cfg(test)]
+mod spline_sequence_tests;
 
 #[cfg(test)]
 mod spatial_sequence_tests;
@@ -147,6 +151,8 @@ mod curve_on_faces_tests;
 #[cfg(test)]
 mod detach_tests;
 #[cfg(test)]
+mod end_legs_tests;
+#[cfg(test)]
 mod end_relation_tests;
 #[cfg(test)]
 mod fixed_curve_tests;
@@ -174,6 +180,8 @@ mod spline_tests;
 
 #[cfg(test)]
 mod far_start_tests;
+#[cfg(test)]
+mod runs_on_back_tests;
 #[cfg(test)]
 mod runs_on_conics_tests;
 #[cfg(test)]

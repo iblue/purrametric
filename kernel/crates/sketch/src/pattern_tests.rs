@@ -726,6 +726,63 @@ fn a_chain_that_runs_on_shares_its_points_and_closes_once_around() {
     }
 }
 
+#[test]
+fn a_pattern_whose_centre_goes_with_an_instance_of_another_goes_with_it() {
+    // A line repeated about the origin, one of the user from the start of an instance, and that one repeated about the
+    // end of the instance. Without that end the instance goes, and what stands on its start gets a point of its own.
+    let mut s = empty();
+    let c = s.origin();
+    let (seed, _) = slanted(&mut s);
+    let (mut s, first) = repeated(&s, &[seed], about(&s, c, 3, None));
+    let there = instance(&s, seed, (2, 1)).expect("an instance");
+    let there = s.entity(there).geometry.line().clone();
+    let away = point(&mut s, -20.0, 30.0);
+    let hanging = line(&mut s, there.start, away);
+    let (s, _) = repeated(&s, &[hanging], about(&s, there.end, 3, None));
+    let end = named(&s.point(there.end).name);
+    let after = edited(&s, SketchEdit::RemovePoint { point: end });
+    let left: Vec<PatternId> = after.patterns().map(|(id, _)| id).collect();
+    assert_eq!(left, [first]);
+    let [was, is] = [&s, &after].map(|s| {
+        let hanging = s.entity(hanging).geometry.line();
+        [hanging.start, hanging.end].map(|p| at(s, p))
+    });
+    assert_eq!(was, is);
+    assert_eq!(after.entities().filter(|(_, e)| e.instance.is_some()).count(), 1);
+}
+
+#[test]
+fn what_would_have_one_point_twice_by_its_images_refuses_the_merge() {
+    // A flank from A to B about the origin: where B becomes the image of A in the next instance, its image there
+    // becomes that of A in the one after, and a spline that runs through both has one point twice.
+    let mut s = empty();
+    let c = s.origin();
+    let ends = [point(&mut s, 20.0, 0.0), point(&mut s, 12.0, 14.0)];
+    let flank = line(&mut s, ends[0], ends[1]);
+    let (mut s, _) = repeated(&s, &[flank], about(&s, c, 5, None));
+    let image = |s: &Sketch, index: u32| {
+        let there = instance(s, flank, (index, 1)).expect("an instance");
+        let line = s.entity(there).geometry.line();
+        [line.start, line.end]
+    };
+    let (next, after_next) = (image(&s, 2), image(&s, 3));
+    let [between, last] = [point(&mut s, 40.0, 40.0), point(&mut s, 50.0, -20.0)];
+    let spline = entity(
+        &mut s,
+        EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: vec![next[1], between, after_next[0], last],
+            ends: CubicEnds::Open([None, None]),
+            nodes: None,
+        }),
+    );
+    let name = |s: &Sketch, p: SketchPointId| named(&s.point(p).name);
+    let (keep, remove) = (name(&s, next[0]), name(&s, ends[1]));
+    assert_eq!(
+        s.edit(&[SketchEdit::MergePoints { keep, remove }]).map(|_| ()),
+        Err(SketchError::Degenerate(s.entity(spline).name.clone()))
+    );
+}
+
 /// The sketch written and read again.
 fn read_again(s: &Sketch) -> Sketch {
     Sketch::from_content(s.name().clone(), *s.frame(), s.content()).expect("it opens")
@@ -1911,7 +1968,7 @@ fn an_instance_is_no_target_of_its_own_extension() {
 }
 
 #[test]
-fn a_spline_whose_leg_is_a_seed_is_trimmed_and_the_seed_goes_with_the_leg() {
+fn a_spline_whose_last_leg_is_a_seed_is_trimmed_and_the_seed_goes_or_stays_with_the_end_of_the_leg() {
     let mut s = empty();
     let [center, a, b, c, d, beside, from, to] = [
         (0.0, 40.0),
@@ -1957,12 +2014,27 @@ fn a_spline_whose_leg_is_a_seed_is_trimmed_and_the_seed_goes_with_the_leg() {
     ];
     let (related, _) = repeated.edit(&relations).expect("they hold");
     let curve = related.entity_curve(spline).expect("valid").expect("a curve");
-    let trimmed = related
-        .trim(&related.entity(spline).name, curve.curve.eval(0.1 * curve.t1))
-        .expect("trims");
-    assert!(!trimmed.has_entity(leg), "a leg of the whole spline");
+    let trimmed_at = |share: f64| {
+        let pick = curve.curve.eval(share * curve.t1);
+        related.trim(&related.entity(spline).name, pick).expect("trims")
+    };
+    let trimmed = trimmed_at(0.9);
+    assert!(!trimmed.has_entity(leg), "a leg of the end that is gone");
     assert_eq!(trimmed.pattern(id).seeds, [chord], "the pattern goes on without it");
     assert_eq!(instances(&trimmed).len(), 1);
+    // The end is left: its leg goes on, shorter, and so does its instance with the relation on it.
+    let trimmed = trimmed_at(0.1);
+    let short = trimmed.entity(leg).geometry.line();
+    assert!(short.start == d || short.end == d);
+    assert_eq!(trimmed.pattern(id).seeds, [chord, leg], "the pattern goes on with it");
+    assert_eq!(instances(&trimmed).len(), 2);
+    for (_, relation) in related.constraints() {
+        assert!(
+            trimmed.object(&relation.name).is_ok(),
+            "{:?} holds on",
+            relation.constraint
+        );
+    }
 }
 
 #[test]

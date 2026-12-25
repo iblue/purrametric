@@ -207,11 +207,22 @@ impl Sketch {
     /// O(points + entities) per pattern and O(log) per point of an instance; O(constraints) per seed more where
     /// something goes. Nothing in a sketch without patterns.
     pub(crate) fn settle_patterns(&mut self) -> Result<bool, SketchError> {
+        // One that lost what it follows from goes before any other is settled: what is freed there takes its images in
+        // every pattern that is left along.
+        let fallen: Vec<PatternId> = self
+            .patterns()
+            .map(|(id, _)| id)
+            .filter(|&id| !self.stands(id))
+            .collect();
+        for &id in &fallen {
+            self.remove_pattern(id);
+        }
         let mut left = BTreeSet::new();
         let mut changed = self.remove_instances(
             |sketch, pattern| sketch.patterns_arena().try_get(pattern).is_none(),
             &mut left,
         );
+        changed |= !fallen.is_empty();
         let ids: Vec<PatternId> = self.patterns().map(|(id, _)| id).collect();
         let mut kept = Vec::new();
         for id in ids {
@@ -220,6 +231,18 @@ impl Sketch {
         changed |= self.remove_unused_images(kept, &mut left);
         self.remove_left_points(left);
         Ok(changed)
+    }
+
+    /// Whether the pattern has what it repeats and what it follows from: a seed, its steps and its centre.
+    fn stands(&self, id: PatternId) -> bool {
+        let pattern = self.pattern(id);
+        let has_center = match &pattern.layout {
+            PatternLayout::Circular { center, .. } => self.has_point(*center),
+            PatternLayout::Linear { .. } => true,
+        };
+        has_center
+            && pattern.seeds.iter().any(|&seed| self.has_entity(seed))
+            && pattern.layout.steps().all(|&step| self.has_entity(step))
     }
 
     /// Settles one pattern, the ones before it settled already. Appends the points of its instances to `kept` that stay
@@ -234,18 +257,14 @@ impl Sketch {
         kept: &mut Vec<SketchPointId>,
         left: &mut BTreeSet<SketchPointId>,
     ) -> Result<bool, SketchError> {
-        let mut pattern = self.pattern(id).clone();
-        pattern.seeds.retain(|&seed| self.has_entity(seed));
-        pattern.taken.retain(|(seed, _)| pattern.seeds.contains(seed));
-        let center = match &pattern.layout {
-            PatternLayout::Circular { center, .. } => self.has_point(*center),
-            PatternLayout::Linear { .. } => true,
-        };
-        if pattern.seeds.is_empty() || !center || !pattern.layout.steps().all(|&step| self.has_entity(step)) {
+        if !self.stands(id) {
             self.remove_pattern(id);
             self.remove_instances(|_, pattern| pattern == id, left);
             return Ok(true);
         }
+        let mut pattern = self.pattern(id).clone();
+        pattern.seeds.retain(|&seed| self.has_entity(seed));
+        pattern.taken.retain(|(seed, _)| pattern.seeds.contains(seed));
         let lost = pattern != *self.pattern(id);
         if lost {
             *self.patterns_arena_mut().get_mut(id) = pattern.clone();

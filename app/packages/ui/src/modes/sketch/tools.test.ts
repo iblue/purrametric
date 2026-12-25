@@ -1,6 +1,6 @@
 import type { Revived, SketchEntityView, SnapKindView } from '@purrametric/protocol';
 import { named, type Op, type SketchPosition, turned } from '@purrametric/store';
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 
 import {
   ARC_TOOL,
@@ -690,6 +690,25 @@ describe('SPLINE_TOOL', () => {
   });
 });
 
+describe.each([
+  ['SPLINE_TOOL', SPLINE_TOOL],
+  ['CONTROL_POINT_SPLINE_TOOL', CONTROL_POINT_SPLINE_TOOL],
+])('%s between its clicks', (_, tool) => {
+  it('keeps showing what is drawn while the pointer rests on the last click or is outside the view', () => {
+    const { instance } = run<Clicks>(tool, [event('down', free(0, 0))]);
+    // One click is no spline yet: the tool marks it itself.
+    expect(instance.draft(free(0, 0), context())).toBeNull();
+    expect(instance.draft(null, context())).toBeNull();
+    expect(instance.preview(free(0, 0)).points).toEqual([[0, 0, 0]]);
+    instance.handle(event('down', free(4, 3)), context());
+    instance.handle(event('down', free(8, 0)), context());
+    const onLast = instance.draft(free(8, 0), context());
+    expect(onLast).toEqual(batch(instance.handle({ type: 'enter' }, context())));
+    expect(instance.draft(null, context())).toEqual(onLast);
+    expect(instance.draft(free(12, 1), context())).toHaveLength(5);
+  });
+});
+
 /** The tools' context with a chosen degree of a spline by control points. */
 const ofDegree = (splineDegree: number): ToolContext => ({ ...context(), splineDegree });
 /** The spline by control points on the points created by the first `n` operations. */
@@ -1334,6 +1353,32 @@ describe('BRIDGE_TOOL', () => {
     expect(instance.preview(null)).toEqual(NO_PREVIEW);
   });
 
+  it('takes the nearer end of a spline through points that is hit beside it, as it has no place inside', () => {
+    const spline = {
+      type: 'interpolatingSpline' as const,
+      points: [3, 5],
+      ends: { type: 'open' as const, start: null, end: null },
+      nodes: null,
+    };
+    const entities = TEST_SKETCH.entities.map((entity) =>
+      entity.name === 4 ? { ...entity, geometry: spline } : entity,
+    );
+    const tools = { ...context(), lookup: lookupSketch({ ...TEST_SKETCH, entities }) };
+    expect(batch(run(BRIDGE_TOOL, [at(2, 10, 0), nearLine4(1)], tools).effects)).toEqual([
+      { type: 'bridge', ends: [endAt(LINE_1, 2, 'G1', 1), endAt(4, 3, 'G1', 1)] },
+    ]);
+  });
+
+  it('takes the second end while the bridge to it is previewed, which ends there as well', () => {
+    const { instance } = run(BRIDGE_TOOL, [at(2, 10, 0), event('move', free(0, 5), point(3))]);
+    const line = TEST_SKETCH.entities.find((entity) => entity.name === LINE_1);
+    assert(line);
+    const bridge = { ...line, name: 999, geometry: { type: 'line' as const, start: 2, end: 3 } };
+    const shown = lookupSketch({ ...TEST_SKETCH, entities: [...TEST_SKETCH.entities, bridge], previewed: [999] });
+    const effects = instance.handle(at(3, 0, 5), { ...context(), lookup: shown });
+    expect(batch(effects)).toEqual([{ type: 'bridge', ends: [endAt(LINE_1, 2, 'G1', 1), endAt(4, 3, 'G1', 1)] }]);
+  });
+
   it('refuses a second pick of the same end, and takes the other end of the same curve', () => {
     const { instance, effects } = run(BRIDGE_TOOL, [at(2, 10, 0), at(2, 10, 0)]);
     expect(effects).toEqual([]);
@@ -1943,6 +1988,14 @@ describe('dragging onto a snap', () => {
     expect(excluded(1, 0)).toBe(true);
     expect(excluded(4, 0)).toBe(false);
     expect(instantiate(SELECT_TOOL).excluded(TEST_LOOKUP)(2, 0)).toBe(false);
+  });
+
+  it('excludes the curves the sketch holds the point on, which go with it', () => {
+    const points = TEST_SKETCH.points.map((p) => (p.name === 2 ? { ...p, heldOn: [4] } : p));
+    const lookup = lookupSketch({ ...TEST_SKETCH, points });
+    const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(2))], { ...context(), lookup });
+    const excluded = instance.excluded(lookup);
+    expect([excluded(4, 0), excluded(4, 1), excluded(7, 0)]).toEqual([true, true, false]);
   });
 
   it('marks the snap only while dragging a point or a curve', () => {

@@ -989,8 +989,7 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
         _ => None,
     };
     let was = before.entity_id(name).expect("what is cut was there");
-    // What the curve or a point of it is held by, there or in an instance, e.g. its length, does not let it go on
-    // alone.
+    // The curve and its instances, those of instances among them.
     let mut shown = vec![was];
     let mut next = 0;
     while let Some(&one) = shown.get(next) {
@@ -1002,6 +1001,8 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
                 .map(|(instance, _)| instance),
         );
     }
+    // What the curve or a point of it is held by, there or in an instance, e.g. its length, does not let it go on
+    // alone.
     let is_held = extended.is_some()
         && shown.iter().any(|&one| {
             let points = before.entity(one).geometry.points();
@@ -1010,13 +1011,34 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
                     .iter()
                     .any(|&p| !before.constraints_on_point(p).is_empty() || before.entities_on_point(p).len() > 1)
         });
-    let is_spline = matches!(
-        before.entity(was).geometry,
-        EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_)
-    );
-    if is_held || is_spline {
+    if is_held {
         return;
     }
+    // The derivative by the parameter of a piece is less than that of the whole, so a handle goes along its leg towards
+    // the end it is the handle of, and in an instance likewise.
+    let legs_of = |&one: &EntityId| -> Vec<(Name, [Vec3; 2])> {
+        let EntityGeometry::InterpolatingSpline(spline) = &before.entity(one).geometry else {
+            return Vec::new();
+        };
+        let ends = [spline.points.first(), spline.points.last()].into_iter();
+        let legs = ends
+            .zip(spline.handles())
+            .filter_map(|(end, handle)| Some((*end?, *handle?)));
+        legs.map(|(end, handle)| {
+            (
+                before.point(handle).name.clone(),
+                [end, handle].map(|p| place(before, p)),
+            )
+        })
+        .collect()
+    };
+    let handles: Vec<(Name, [Vec3; 2])> = shown.iter().flat_map(legs_of).collect();
+    let is_shortened = |name: &Name, at: Vec3| {
+        handles.iter().any(|(handle, [end, was])| {
+            let share = at.dist(*end) / was.dist(*end);
+            handle == name && share < 1.0 && at.dist(*end + (*was - *end) * share) <= OFF
+        })
+    };
     // The images of an end that is extended go with it.
     let goes = |p: SketchPointId| extended.is_some_and(|end| before.point(before.root_of(p)).name == *end);
     for (_, p) in before.points().filter(|&(id, _)| !goes(id)) {
@@ -1033,7 +1055,12 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
             .len()
             > 1;
         let most = if is_on_two { TOUCH } else { OFF };
-        assert!(moved <= most || is_middle, "{case}: {:?} moved by {moved}", p.name);
+        let at = place(after, id);
+        assert!(
+            moved <= most || is_middle || is_shortened(&p.name, at),
+            "{case}: {:?} moved by {moved}",
+            p.name
+        );
     }
     let places = |s: &Sketch, id: EntityId| -> Vec<Vec3> {
         let curve = s.entity_curve(id).expect("a curve").expect("a curve");

@@ -143,6 +143,21 @@ fn a_spline_that_crosses_itself_bounds_its_loop() {
 }
 
 #[test]
+fn each_loop_of_a_closed_spline_that_crosses_itself_is_a_profile_with_the_crossing_as_its_corner() {
+    let points = [(-10.0, -5.0), (10.0, 5.0), (10.0, -5.0), (-10.0, 5.0)];
+    let (s, _) = build(&spline_edits(0, &points, CubicEnds::Closed));
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 2);
+    for region in &regions {
+        let profiles = s.profiles(std::slice::from_ref(&region.name)).expect("profiles");
+        assert_eq!((profiles.len(), profiles[0].loops.len()), (1, 1));
+        let lane = &profiles[0].loops[0];
+        assert_eq!((lane.segments.len(), lane.corners.len()), (1, 1));
+        assert_eq!(lane.corners, region.loops[0].corners);
+    }
+}
+
+#[test]
 fn a_spline_follows_a_fit_point_that_a_dimension_moves() {
     // A line from the last fit point; a horizontal distance of 20 from the first moves the shared point.
     let mut edits = spline_edits(0, &[(0.0, 0.0), (4.0, 3.0), (8.0, 0.0)], NATURAL);

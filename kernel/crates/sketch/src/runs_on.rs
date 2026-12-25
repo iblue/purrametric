@@ -9,6 +9,7 @@
 //! leaves the other to the side it did before the change ([`Sketch::hinges`]), and where one does not, the solve starts
 //! once more with what hangs there turned along ([`Sketch::turned`]).
 
+mod back;
 mod start;
 
 use pm_geometric_algorithms::prelude::*;

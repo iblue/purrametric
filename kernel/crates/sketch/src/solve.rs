@@ -45,6 +45,11 @@ use crate::sight::{Pointer, Sights};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::system::System;
 
+/// How often a solve goes on from its solution at most because the lengths that scale its rows grew
+/// ([`solve_with_signs`]). The lengths of a solution that lies near its start hardly change, so the second solve is
+/// the last one but where a spline unfolds from a point.
+const RESCALINGS: usize = 4;
+
 /// A solved sketch with its system and the Jacobian at the solution, for the analysis.
 pub(crate) struct Solved {
     pub(crate) sketch: Sketch,
@@ -138,6 +143,9 @@ pub enum DragPull {
 /// The radius of a circle is an unknown that may pass 0, e.g. where a line that touches the circle is dragged across
 /// its centre. The solution is then the circle of the size of that radius, touched from the other side ([`solved`]).
 ///
+/// A spline through points with nodes of its own has those that go with where its points came to lie
+/// ([`Sketch::carry_own_nodes`]).
+///
 /// # Errors
 /// [`SketchError::Degenerate`] with a circle whose radius comes out below 0 and whose size does not fulfil the
 /// constraints, e.g. a difference of radii, or with a conic that is lost, as its shoulder comes out beyond the chord or
@@ -153,6 +161,25 @@ pub enum DragPull {
 /// drag, of [`Sketch::hinges`]; where something was turned over or the solution was followed all of it once more per
 /// start that moves something; of a start that is left out, that of [`contradicts_itself`] alone.
 pub(crate) fn solve(
+    sketch: &Sketch,
+    before: Before<'_>,
+    drag: &[DragPull],
+    diagnosis: Diagnosis,
+) -> Result<Solved, SketchError> {
+    let mut solved = least_turned_over(sketch, before, drag, diagnosis)?;
+    solved.sketch.carry_own_nodes(before.solved, sketch);
+    Ok(solved)
+}
+
+/// The solution [`solve`] takes, before the nodes of the splines follow their points: the one that turns over the
+/// least.
+///
+/// # Errors
+/// Those of [`solve`].
+///
+/// # Cost
+/// That of [`solve`].
+fn least_turned_over(
     sketch: &Sketch,
     before: Before<'_>,
     drag: &[DragPull],
@@ -201,6 +228,7 @@ pub(crate) fn solve(
             }
             (Again::Turned(turning), _) => sketch.turned(before, &hinges, &conics, turning),
             (_, Err(_)) => None,
+            (Again::TurnedBack, Ok((solved, _))) => solved.sketch.turned_back(sketch, before),
             (_, Ok((_, turned_over))) if turned_over.corners.is_empty() => None,
             (Again::CutFromItsStart, Ok((solved, turned_over))) => {
                 Some(best_start.cut_anew(before.laid, &solved.sketch, &turned_over.corners))
@@ -267,6 +295,9 @@ impl TurnedOver {
 enum Again {
     /// From the stored state with what hangs on a curve that changed its side turned along ([`Sketch::turned`]).
     Turned(Turning),
+    /// From the best solution so far with what flipped there turned back ([`Sketch::turned_back`]): the lengths the
+    /// change asks for hold there already, so that nothing short is overrun by what grows.
+    TurnedBack,
     /// From where the best solution so far was found from, with the corners it turned over cut anew
     /// ([`Sketch::cut_anew`]): the far ends of their segments are where the change found them.
     CutFromItsStart,
@@ -277,11 +308,12 @@ enum Again {
 impl Again {
     /// Every one, in the order they are tried. The corners come last: what hangs on a curve turns along with the
     /// corners in it, and a corner still turned over after that is cut anew where the turned solution has it.
-    const ALL: [Again; 6] = {
+    const ALL: [Again; 7] = {
         let [on_the_model, along, gave_way, turned_more] = Turning::ALL;
         [
             Again::Turned(on_the_model),
             Again::Turned(along),
+            Again::TurnedBack,
             Again::Turned(gave_way),
             Again::Turned(turned_more),
             Again::CutFromItsStart,
@@ -346,12 +378,48 @@ fn solve_from(
 /// Solves `sketch` from its stored state with the signs of `before`, whether or not the opening angles hold on the arcs
 /// as they come to lie; `was` is that of [`solve_from`].
 ///
+/// Rows that are scaled by a length of the state a system is built from ([`System::is_scaled_by_state`]) say less than
+/// they should where that length grew: with the points of a spline on each other a continuity holds however it runs on.
+/// So a solution is asked by the system of its own state, and where it is none there, the solve goes on from it.
+///
+/// # Errors
+/// Those of [`solve`]; [`SketchError::NotConverged`] where [`RESCALINGS`] solves leave the lengths still growing.
+///
+/// # Cost
+/// That of [`solve`], without its second start; with scaled rows a system is built and evaluated once more.
+fn solve_with_signs(
+    sketch: &Sketch,
+    was: &Sketch,
+    before: Before<'_>,
+    drag: &[DragPull],
+    diagnosis: Diagnosis,
+) -> Result<Solved, SketchError> {
+    let mut solved = solve_at_scale(sketch, was, before, drag, diagnosis)?;
+    let mut rescaled = 0;
+    while solved.system.is_scaled_by_state() {
+        let system = System::new(&solved.sketch);
+        let (residuals, _) = system.evaluate(&system.start());
+        if is_met(residuals.max_abs()) {
+            break;
+        }
+        if rescaled == RESCALINGS {
+            return Err(SketchError::NotConverged(worst(&solved.sketch, &system, &residuals)));
+        }
+        rescaled += 1;
+        let there = solved.sketch;
+        solved = solve_at_scale(&there, &there, (&there).into(), drag, Diagnosis::Worst)?;
+    }
+    Ok(solved)
+}
+
+/// [`solve_with_signs`] with the rows scaled as `sketch` lies.
+///
 /// # Errors
 /// Those of [`solve`].
 ///
 /// # Cost
 /// That of [`solve`], without its second start.
-fn solve_with_signs(
+fn solve_at_scale(
     sketch: &Sketch,
     was: &Sketch,
     before: Before<'_>,

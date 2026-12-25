@@ -346,6 +346,20 @@ pub enum ValueConstraint<P, E> {
     },
 }
 
+impl<P, E: Copy> Constraint<P, E> {
+    /// The two curves of a constraint that joins them smoothly and the order in which it does: 1 for a tangency, 2 for
+    /// a curvature continuity, 3 for a G3; none for any other constraint.
+    pub(crate) fn smooth_joint(&self) -> Option<([E; 2], usize)> {
+        use GeometricConstraint as G;
+        match *self {
+            Constraint::Geometric(G::Tangent { curve_a, curve_b }) => Some(([curve_a, curve_b], 1)),
+            Constraint::Geometric(G::CurvatureContinuous { curve_a, curve_b }) => Some(([curve_a, curve_b], 2)),
+            Constraint::Geometric(G::G3 { curve_a, curve_b }) => Some(([curve_a, curve_b], 3)),
+            _ => None,
+        }
+    }
+}
+
 impl<P, E: PartialEq> Constraint<P, E> {
     /// Whether the constraint holds only on the whole of `curve`, one of its entities, and not on any piece of it: a
     /// constraint on its length, on its middle or on a share of it does, and one that puts something on the curve does
