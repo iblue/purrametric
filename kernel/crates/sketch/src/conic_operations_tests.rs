@@ -176,6 +176,23 @@ fn the_image_of_a_conic_is_a_conic_with_its_legs_that_follows_it() {
         let dragged = after.drag(&after.point(shoulder).name, target).expect("drags");
         assert!((fullness(&dragged, source) - 0.85).abs() < 1e-3);
         assert_mirrored(&dragged, source, image);
+        // With the fullness of either held, the shoulder of either takes its triangle along, and that of the other.
+        for (dimensioned, dragged) in [(source, image), (image, source), (source, source), (image, image)] {
+            let (held, _) = after.edit(&[rho(&after, dimensioned, 0.3)]).expect("it holds");
+            for id in [source, image] {
+                let name = &held.entity(id).name;
+                assert!(held.analysis().is_fullness_held(name) && !after.analysis().is_fullness_held(name));
+            }
+            let shoulder = points(&held, dragged).shoulder;
+            let to = placed(&held, dragged).shoulder + Vec3::new(3.0, 2.0, 0.0);
+            let moved = held.drag(&held.point(shoulder).name, to).expect("drags");
+            assert!(
+                placed(&moved, dragged).shoulder.dist(to) < 1e-2,
+                "{dimensioned:?}, {dragged:?}"
+            );
+            assert!((fullness(&moved, source) - 0.3).abs() < SOLVED);
+            assert_mirrored(&moved, source, image);
+        }
         // Mirrored again nothing is made.
         let nothing = SketchError::AlreadyMirrored(after.entity(axis).name.clone());
         for sources in [vec![source], vec![source, image], vec![image, legs[0]]] {

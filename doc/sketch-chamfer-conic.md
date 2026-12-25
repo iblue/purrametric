@@ -99,7 +99,7 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 |---|---|---|
 | regions, contours, loops, profiles, snapping to intersections | yes | as `Curve::Nurbs`; needs the area below |
 | dragging a corner | yes | the triangle follows, the fullness stays (principle 8) |
-| dragging the shoulder | yes | it goes along the median, to the foot of the pointer, from 0.01 to 0.99; the triangle stays. Where a `Rho` holds the fullness, of this conic or of another instance of its pattern, the triangle comes along instead |
+| dragging the shoulder | yes | it goes along the median, to the foot of the pointer, from 0.01 to 0.99; the triangle stays. Where the constraints hold the fullness, the triangle comes along instead: by a `Rho` on this conic, on its mirror image or on another instance of its pattern, or by a construction, e.g. the shoulder in the middle of a line from the middle of the chord to the apex. Like the radius of an arc, that is told by the free directions of the sketch and not by its constraints (`SketchAnalysis::is_fullness_held`) |
 | dragging the curve | yes | all four points move with the pointer |
 | `Tangent` at an end | yes | principle 6; the other curve has the end as its own point or by `PointOnCurve`, so a circle is taken as well; two conics touch at an end of both |
 | G2, G3 at an end with a spline by control points; Bridge from an end | yes | principle 6 |

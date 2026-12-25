@@ -25,8 +25,8 @@ use crate::system::System;
 
 /// The result of the last analysis of a sketch.
 ///
-/// Invariant: `determined`, `held_radii` and `held` are sorted by name order without duplicates. Established by the
-/// analysis.
+/// Invariant: `determined`, `held_radii`, `held_fullnesses` and `held` are sorted by name order without duplicates.
+/// Established by the analysis.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SketchAnalysis {
     /// Unknowns minus the rank of the Jacobian: how many independent ways the sketch can still move.
@@ -35,6 +35,8 @@ pub struct SketchAnalysis {
     pub determined: Vec<Name>,
     /// The circles and the arcs whose radius the constraints determine, wherever their points can still move.
     pub held_radii: Vec<Name>,
+    /// The conics whose fullness the constraints determine, wherever their points can still move.
+    pub held_fullnesses: Vec<Name>,
     /// Points with a curve each that the constraints hold them on ([`SketchAnalysis::held_on`]).
     held: Vec<(Name, Name)>,
 }
@@ -49,13 +51,15 @@ impl SketchAnalysis {
     /// A lookup per object named, and sorting them.
     pub(crate) fn rename(&mut self, renamed: &BTreeMap<Name, Name>) {
         let held = self.held.iter_mut().flat_map(|(point, curve)| [point, curve]);
-        for name in self.determined.iter_mut().chain(&mut self.held_radii).chain(held) {
+        let sizes = self.held_radii.iter_mut().chain(&mut self.held_fullnesses);
+        for name in self.determined.iter_mut().chain(sizes).chain(held) {
             if let Some(new) = renamed.get(name) {
                 *name = new.clone();
             }
         }
         self.determined.sort();
         self.held_radii.sort();
+        self.held_fullnesses.sort();
         self.held.sort();
     }
 
@@ -92,6 +96,16 @@ impl SketchAnalysis {
     /// O(log n) comparisons of names.
     pub fn is_radius_held(&self, name: &Name) -> bool {
         self.held_radii.binary_search(name).is_ok()
+    }
+
+    /// True if the constraints determine the fullness of the conic of this name: a dimension of it, or anything that
+    /// comes to the same, e.g. one of the conic it is the mirror image of. Of a conic of a pattern the first one it
+    /// repeats is asked for.
+    ///
+    /// # Cost
+    /// O(log n) comparisons of names.
+    pub fn is_fullness_held(&self, name: &Name) -> bool {
+        self.held_fullnesses.binary_search(name).is_ok()
     }
 }
 
@@ -152,16 +166,17 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
         }
     }
     determined.sort();
-    let mut held_radii: Vec<Name> = sketch
-        .entities()
-        .filter(|&(id, _)| radius_stays(sketch, system, &free, id))
-        .map(|(_, entity)| entity.name.clone())
-        .collect();
-    held_radii.sort();
+    let named = |stays: &dyn Fn(EntityId) -> bool| {
+        let staying = sketch.entities().filter(|&(id, _)| stays(id));
+        let mut names: Vec<Name> = staying.map(|(_, entity)| entity.name.clone()).collect();
+        names.sort();
+        names
+    };
     SketchAnalysis {
         degrees_of_freedom,
         determined,
-        held_radii,
+        held_radii: named(&|id| radius_stays(sketch, system, &free, id)),
+        held_fullnesses: named(&|id| fullness_stays(sketch, system, &free, id)),
         held: held(sketch, system, &free, &fixed),
     }
 }
@@ -200,6 +215,40 @@ fn radius_stays(sketch: &Sketch, system: &System, free: &Freedom, entity: Entity
         | EntityGeometry::FixedCurve(_)
         | EntityGeometry::FixedPlane(_) => false,
     }
+}
+
+/// Whether `entity` is a conic whose fullness no free direction of the solved system changes. Asked is how far the
+/// shoulder leaves the place at the fullness ρ on the way of the length l from the middle of the chord to the apex: it
+/// goes along that way by the shoulder itself, by 1 − ρ of the way of the middle and by ρ of that of the apex, so
+/// the difference is l times the change of the fullness. Not told, and so false, for a conic of an instance, whose
+/// points follow its original without unknowns.
+///
+/// # Cost
+/// O(free directions of the blocks these unknowns are in).
+fn fullness_stays(sketch: &Sketch, system: &System, free: &Freedom, entity: EntityId) -> bool {
+    let EntityGeometry::Conic(points) = &sketch.entity(entity).geometry else {
+        return false;
+    };
+    if !points.to_array().into_iter().all(|p| system.has_unknowns(p)) {
+        return false;
+    }
+    let conic = points.map(|&p| sketch.point(p).position);
+    let Some(along) = (conic.apex - conic.middle()).normalized() else {
+        return false;
+    };
+    let rho = conic.fullness();
+    let by_an_end = (rho - 1.0) * 0.5;
+    let shares = [
+        (points.start, by_an_end),
+        (points.end, by_an_end),
+        (points.apex, -rho),
+        (points.shoulder, 1.0),
+    ];
+    let derivatives: Vec<(usize, f64)> = shares
+        .into_iter()
+        .flat_map(|(p, share)| (0..system.dimension()).map(move |k| (system.point_column(p) + k, share * along[k])))
+        .collect();
+    !free.changes(&derivatives)
 }
 
 /// The pairs of [`SketchAnalysis::held_on`]: a point and a curve, sorted by name without duplicates.

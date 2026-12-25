@@ -802,6 +802,28 @@ fn a_drag_of_the_shoulder_changes_the_fullness_alone() {
     assert!((fullness(&dragged, id) - 0.4).abs() < 1e-7);
 }
 
+/// Without a dimension of the fullness: the shoulder is the middle of a line from the middle of the chord to the apex,
+/// so the conic is an arc of a parabola wherever its corners go.
+#[test]
+fn a_fullness_that_a_construction_holds_lets_a_drag_of_the_shoulder_take_the_triangle_along() {
+    let mut s = empty();
+    let id = slanted(&mut s, 0.5);
+    let c = points(&s, id);
+    let chord = line(&mut s, c.start, c.end);
+    let middle = (s.point(c.start).position + s.point(c.end).position) * 0.5;
+    let middle = point(&mut s, middle.x, middle.y);
+    let median = line(&mut s, middle, c.apex);
+    for (point, curve) in [(middle, chord), (c.shoulder, median)] {
+        constrain(&mut s, geometric(G::Midpoint { point, curve }));
+    }
+    let s = solved(&s);
+    assert!(s.analysis().is_fullness_held(&s.entity(id).name));
+    let to = s.point(c.shoulder).position + Vec3::new(4.0, 2.0, 0.0);
+    let dragged = s.drag(&s.point(c.shoulder).name, to).expect("it follows");
+    assert!(dragged.point(c.shoulder).position.dist(to) < 1e-2);
+    assert!((fullness(&dragged, id) - 0.5).abs() < 1e-7);
+}
+
 #[test]
 fn a_dragged_curve_moves_by_all_its_points() {
     let mut s = empty();
