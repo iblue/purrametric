@@ -498,8 +498,14 @@ pub enum ParameterError {
         /// The distance from the seed to the reference less the offset, along the direction.
         distance: f64,
     },
-    /// Linear pattern up to a reference: the spacing gives more instances than a count holds.
-    TooManyInstances,
+    /// Pattern: more instances than a pattern may have, by its counts or by its spacing up to a reference.
+    TooManyInstances {
+        /// The instances asked for, of the whole pattern or, where the spacing gives them, along one direction, the
+        /// seed and the skipped ones included; the largest number of its type for more than it holds.
+        count: u64,
+        /// The most a pattern may have.
+        limit: u32,
+    },
     /// Pattern: an increment of the spacing of a direction that does not give its spacing: up to a reference, or
     /// with equal spacing.
     IncrementNotApplicable,

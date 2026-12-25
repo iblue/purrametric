@@ -1975,7 +1975,7 @@ export const en = {
   'error.Parameter.TooFewPlanes': 'Choose at least one construction plane.',
   'error.Parameter.ReferenceParallel': 'The direction runs along the plane of the reference and never reaches it.',
   'error.Parameter.ReferenceBehind': 'The reference, less the offset, does not lie ahead of the seed ({n0} mm).',
-  'error.Parameter.TooManyInstances': 'The spacing gives too many instances up to the reference.',
+  'error.Parameter.TooManyInstances': 'A pattern has at most {n1} instances ({n0} asked for).',
   'error.Parameter.VarySketchWithoutDimension': 'Vary sketch needs a dimension of a sketch as the direction.',
   'error.Parameter.GeometryVaried':
     'A geometry pattern copies what its features built and solves nothing of them again: it cannot vary their numbers or sketches.',

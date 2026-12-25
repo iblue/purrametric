@@ -536,6 +536,42 @@ fn wrong_numbers_and_objects_fail() {
         fails(circular(x(), AngularSpacing::Equal(7.0), 3), Vec::new(), true),
         ParameterError::AngleAboveFullTurn { angle: 7.0 }
     );
+    // More instances than a pattern may have: along one direction, by both together, or of both arms.
+    let too_many = |count: u64| ParameterError::TooManyInstances {
+        count,
+        limit: crate::MAX_INSTANCES,
+    };
+    assert_eq!(
+        fails(linear(along(x(), 10.0, 1_000_000_000)), Vec::new(), true),
+        too_many(1_000_000_000)
+    );
+    let y = || AxisChoice::Base(BaseAxis::Y);
+    let grid = |rows: u32, columns: u32, seed_only: bool| PatternLayout::Linear {
+        first: along(x(), 100.0, rows),
+        second: Some(along(y(), 100.0, columns)),
+        seed_only,
+    };
+    assert_eq!(fails(grid(101, 100, false), Vec::new(), true), too_many(10_100));
+    assert_eq!(
+        fails(grid(u32::MAX, u32::MAX, false), Vec::new(), true),
+        too_many(u64::from(u32::MAX).pow(2))
+    );
+    assert_eq!(fails(grid(9_000, 1_002, true), Vec::new(), true), too_many(10_001));
+    assert_eq!(
+        fails(circular(x(), AngularSpacing::Equal(TAU), 10_001), Vec::new(), true),
+        too_many(10_001)
+    );
+    let arms = PatternLayout::Circular {
+        axis: x(),
+        flip: false,
+        first: CircularDirection {
+            spacing: AngularSpacing::Instance(1e-4),
+            count: 5_001,
+            increment: 0.0,
+        },
+        second: Some(CircularSecond::Symmetric),
+    };
+    assert_eq!(fails(arms, Vec::new(), true), too_many(10_001));
     // A planar face gives a normal, no line for an axis.
     let mut block = block();
     let body = body_reference(&block.part, 1);
@@ -693,6 +729,18 @@ fn up_to_a_reference_the_spacing_gives_the_count_and_the_count_gives_the_spacing
     // An instance that ends exactly at the end counts.
     let exact = pattern_up_to(crate::UpToGiven::Spacing, 85.0 / 2.0, 0);
     assert_eq!(exact.len(), 3, "{exact:?}");
+    // A spacing far too small asks for more instances than a pattern may have, also for more than a count holds.
+    for (spacing, least) in [(1e-3, 85_000), (1e-30, u64::MAX)] {
+        let mut block = block();
+        let body = body_reference(&block.part, 1);
+        let plane = plane_at_x(&mut block.part, 100.0);
+        let layout = up_to_x(plane, 5.0, crate::UpToGiven::Spacing, spacing, 0, None);
+        let refused = parameter_error(pattern(&mut block.part, layout, vec![body], Vec::new()));
+        assert!(
+            matches!(refused, ParameterError::TooManyInstances { count, limit: crate::MAX_INSTANCES } if count >= least),
+            "{refused:?}"
+        );
+    }
 }
 
 #[test]

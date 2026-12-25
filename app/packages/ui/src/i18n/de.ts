@@ -2047,7 +2047,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.TooFewPlanes': 'Mindestens eine Konstruktionsebene wählen.',
   'error.Parameter.ReferenceParallel': 'Die Richtung läuft entlang der Ebene der Referenz und erreicht sie nie.',
   'error.Parameter.ReferenceBehind': 'Die Referenz liegt abzüglich des Abstands nicht vor dem Seed ({n0} mm).',
-  'error.Parameter.TooManyInstances': 'Der Abstand ergibt bis zur Referenz zu viele Instanzen.',
+  'error.Parameter.TooManyInstances': 'Ein Muster hat höchstens {n1} Instanzen (gewünscht: {n0}).',
   'error.Parameter.VarySketchWithoutDimension': '„Skizze variieren“ braucht eine Bemaßung einer Skizze als Richtung.',
   'error.Parameter.GeometryVaried':
     'Ein Geometriemuster kopiert, was seine Features gebaut haben, und berechnet nichts davon neu: Es kann ihre Zahlen und Skizzen nicht variieren.',

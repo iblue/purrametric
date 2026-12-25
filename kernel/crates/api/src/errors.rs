@@ -745,8 +745,10 @@ impl Coded for ParameterError {
             ParameterError::ReferenceBehind { distance } => {
                 data.segment("ReferenceBehind").number(*distance);
             }
-            ParameterError::TooManyInstances => {
-                data.segment("TooManyInstances");
+            ParameterError::TooManyInstances { count, limit } => {
+                data.segment("TooManyInstances")
+                    .number(*count as f64)
+                    .number(f64::from(*limit));
             }
             ParameterError::IncrementNotApplicable => {
                 data.segment("IncrementNotApplicable");

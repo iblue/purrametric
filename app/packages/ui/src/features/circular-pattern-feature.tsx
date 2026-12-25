@@ -16,7 +16,7 @@ import {
   type SpecOf,
 } from './feature-module';
 import { type Axis, AxisRow, axisChoiceField, instanceMarkers, SkipList } from './pattern';
-import { DEFAULT_CIRCULAR_COUNT, MIN_INSTANCES } from './pattern-instances';
+import { COUNT_FAILURES, DEFAULT_CIRCULAR_COUNT, MIN_INSTANCES } from './pattern-instances';
 import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
 import { modifiedPlaceNumbers, NO_VARY, VaryRows } from './vary';
 
@@ -27,9 +27,8 @@ type SpacingMode = Arm['spacing']['type'];
 /** The axis of a new pattern, and what the axis falls back to when its object is removed: Z, upright on Top. */
 const DEFAULT_AXIS: Axis = { type: 'base', axis: 'Z' };
 
-/** The codes of the errors of an angle and of a count. */
+/** The codes of the errors of an angle. */
 const ANGLE_FAILURES: ReadonlySet<string> = new Set(['Parameter.AngleNotPositive', 'Parameter.AngleAboveFullTurn']);
-const COUNT_FAILURE = 'Parameter.InstanceCountZero';
 
 /** The field of the axis. */
 const AXIS = axisChoiceField<CircularSpec>(
@@ -143,7 +142,7 @@ export function ArmRows({ arm, which, ofFeature, failure, change }: ArmRowsProps
         value={arm.count}
         min={MIN_INSTANCES}
         change={(count) => change({ ...arm, count })}
-        invalid={failure === COUNT_FAILURE}
+        invalid={failure !== null && COUNT_FAILURES.has(failure)}
       />
       {spacing.type === 'instance' && (
         <MeasureField

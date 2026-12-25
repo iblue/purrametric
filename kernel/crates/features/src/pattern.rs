@@ -32,6 +32,11 @@ use crate::state::State;
 /// The index of the seed: the first instance along both directions.
 pub const SEED: (u32, u32) = (1, 1);
 
+/// The most instances of one pattern, the seed and the skipped ones included. A regeneration, its memory and the
+/// picture grow with their number; a typing error of a few digits must not stop the application. A hundred by a hundred
+/// holes are a perforated plate.
+pub const MAX_INSTANCES: u32 = 10_000;
+
 /// An instance of a pattern: its index (along the first direction, along the second) and its rigid motion.
 type Instance = ((u32, u32), Transform);
 
@@ -354,8 +359,8 @@ impl PatternLayout {
     /// ([`ParameterError`] of a count, a spacing or an angle) before.
     ///
     /// # Errors
-    /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`], [`ParameterError::DirectionsParallel`]; those
-    /// of a direction up to a reference.
+    /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`], [`ParameterError::DirectionsParallel`];
+    /// [`ParameterError::TooManyInstances`] for more than [`MAX_INSTANCES`]; those of a direction up to a reference.
     ///
     /// # Cost
     /// O(instances log instances).
@@ -411,6 +416,9 @@ impl PatternLayout {
                     }
                     None => (Vec3::ZERO, 0.0, 1, 0.0),
                 };
+                let (rows, columns) = (u64::from(n1), u64::from(n2));
+                few_enough(if *seed_only { rows + columns - 1 } else { rows * columns })
+                    .map_err(FeatureError::Parameter)?;
                 for i in 1..=n1 {
                     for j in 1..=n2 {
                         if *seed_only && i > 1 && j > 1 {
@@ -433,15 +441,17 @@ impl PatternLayout {
                 };
                 let axis = if *flip { -line.direction() } else { line.direction() };
                 let turn = |angle: f64| Transform::from_rotation_about(line.origin(), axis, angle);
-                let step1 = step(first).map_err(FeatureError::Parameter)?;
-                for i in 1..=first.count {
-                    instances.push(((i, 1), turn(vary.place((i, 1), 0, step1, first.increment))));
-                }
                 let other = match second {
                     Some(CircularSecond::Symmetric) => Some(*first),
                     Some(CircularSecond::Own(direction)) => Some(*direction),
                     None => None,
                 };
+                let others = other.map_or(0, |other| u64::from(other.count) - 1);
+                few_enough(u64::from(first.count) + others).map_err(FeatureError::Parameter)?;
+                let step1 = step(first).map_err(FeatureError::Parameter)?;
+                for i in 1..=first.count {
+                    instances.push(((i, 1), turn(vary.place((i, 1), 0, step1, first.increment))));
+                }
                 if let Some(other) = other {
                     let step2 = step(&other).map_err(FeatureError::Parameter)?;
                     for j in 2..=other.count {
@@ -523,13 +533,27 @@ impl PatternLayout {
     }
 }
 
+/// `count`, the instances of a pattern or of one of its directions, the seed included, if a pattern has so many.
+///
+/// # Errors
+/// [`ParameterError::TooManyInstances`] for more than [`MAX_INSTANCES`].
+fn few_enough(count: u64) -> Result<u32, ParameterError> {
+    u32::try_from(count)
+        .ok()
+        .filter(|&count| count <= MAX_INSTANCES)
+        .ok_or(ParameterError::TooManyInstances {
+            count,
+            limit: MAX_INSTANCES,
+        })
+}
+
 /// The spacing and the count of `direction`, running along the unit vector `d` from the seed with the box `seed`: as
 /// given, or up to the reference `reach` ([`UpTo`]), measured from its point of the seed or the centre of the box.
 ///
 /// # Errors
 /// [`ParameterError::ReferenceParallel`] for a plane the direction runs along (|d · m| times [`PLANE_EXTENT`] at most
 /// the linear resolution); [`ParameterError::ReferenceBehind`] if the reference less the offset lies at most the linear
-/// resolution ahead of the seed; [`ParameterError::TooManyInstances`] if the spacing gives more than a count holds.
+/// resolution ahead of the seed; [`ParameterError::TooManyInstances`] if the spacing gives more than [`MAX_INSTANCES`].
 fn numbers(
     direction: &LinearDirection,
     d: Vec3,
@@ -561,17 +585,9 @@ fn numbers(
     match up_to.given {
         UpToGiven::Spacing => {
             // An instance exactly at the end counts: the end is measured, the spacing given.
-            let steps = ((end + LINEAR_RESOLUTION) / direction.spacing).floor();
-            let fits = compare_exact(
-                steps,
-                f64::from(u32::MAX - 1),
-                "a whole number of steps against the largest a count holds with the seed",
-            ) != Ordering::Greater;
-            if !fits {
-                return Err(ParameterError::TooManyInstances);
-            }
-            // `steps` is a whole number from 0 up to u32::MAX − 1, checked above.
-            let count = steps as u32 + 1;
+            // A whole number from 0 on, and u64::MAX for one a count cannot hold: the conversion saturates.
+            let steps = ((end + LINEAR_RESOLUTION) / direction.spacing).floor() as u64;
+            let count = few_enough(steps.saturating_add(1))?;
             Ok((direction.spacing, count))
         }
         UpToGiven::Count if direction.count > 1 => Ok((end / f64::from(direction.count - 1), direction.count)),

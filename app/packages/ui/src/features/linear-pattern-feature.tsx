@@ -27,7 +27,13 @@ import {
   type SpecOf,
 } from './feature-module';
 import { type Axis, AxisRow, axisChoiceField, instanceMarkers, SkipList } from './pattern';
-import { DEFAULT_LINEAR_COUNT, DEFAULT_LINEAR_SPACING, MIN_INSTANCES } from './pattern-instances';
+import {
+  COUNT_FAILURES,
+  DEFAULT_LINEAR_COUNT,
+  DEFAULT_LINEAR_SPACING,
+  MIN_INSTANCES,
+  TOO_MANY_INSTANCES,
+} from './pattern-instances';
 import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
 import { modifiedPlaceNumbers, NO_VARY, VaryRows } from './vary';
 
@@ -37,9 +43,8 @@ type Direction = Revived<LinearDirection>;
 /** The direction of a new pattern, and what a direction falls back to when its object is removed. */
 const DEFAULT_DIRECTION: Axis = { type: 'base', axis: 'X' };
 
-/** The codes of the errors of a spacing and of a count. */
+/** The code of the error of a spacing. */
 const SPACING_FAILURE = 'Parameter.LengthNotPositive';
-const COUNT_FAILURE = 'Parameter.InstanceCountZero';
 
 /** The code of the error of an increment where the direction does not give its spacing. */
 const INCREMENT_FAILURE = 'Parameter.IncrementNotApplicable';
@@ -257,7 +262,7 @@ function DirectionRows({ field, slot, spec, awaiting, change, failure, direction
       unit="length"
       value={direction.spacing}
       change={(next) => set({ ...direction, spacing: next })}
-      invalid={failure === SPACING_FAILURE}
+      invalid={failure === SPACING_FAILURE || (extent === 'upTo' && failure === TOO_MANY_INSTANCES)}
     />
   );
   const count = (
@@ -267,7 +272,7 @@ function DirectionRows({ field, slot, spec, awaiting, change, failure, direction
       value={direction.count}
       min={MIN_INSTANCES}
       change={(next) => set({ ...direction, count: next })}
-      invalid={failure === COUNT_FAILURE}
+      invalid={failure !== null && COUNT_FAILURES.has(failure)}
     />
   );
   return (
