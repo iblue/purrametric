@@ -6686,12 +6686,12 @@ mod tests {
         let x = (4.0 * 4.0 - 6.5 * 6.5 + 9.6 * 9.6) / (2.0 * -9.6);
         let upper = Vec3::new(x, sqrt(16.0 - x * x), 0.0);
         assert!((2.0 * upper.y - 4.11).abs() < 0.01);
-        // Seen along the edge the bore lies on the left and the wall of the rod on the right.
+        // Along the edge, seen from within the rod, the bore lies on the left and the wall of the rod on the right.
         let supports = [
             support(&cylinder(bore, 6.5), NormalSide::Positive),
             support(&cylinder(rod, 4.0), NormalSide::Negative),
         ];
-        let edge = Curve::Line(Line::new(upper, -Vec3::Z));
+        let edge = Curve::Line(Line::new(upper, Vec3::Z));
         for (length, degrees) in [(4.5, 30.0f64), (4.5, 10.0), (3.0, 30.0)] {
             let chord = EdgeChord::LengthAngle {
                 side: SupportSide::Left,
