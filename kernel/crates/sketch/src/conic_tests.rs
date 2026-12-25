@@ -1710,3 +1710,32 @@ fn sharp_conics_that_cross_twice_within_an_eighth_bound_all_their_regions() {
         assert_eq!(s.regions().map(|r| r.len()), Ok(3), "pair {k}");
     }
 }
+
+/// The closest solution leaves the start and the apex where they are and turns the conic over, and followed from the
+/// start the arc in whose centre it ends comes to nothing.
+#[test]
+fn a_conic_whose_end_is_merged_past_its_apex_stays_on_its_side() {
+    let mut s = empty();
+    let ends = [Vec2::new(-40.0, -40.0), Vec2::new(26.4, 10.8)];
+    let id = conic(&mut s, ends[0], ends[1], Vec2::new(10.7, 30.6), 0.45);
+    let end = points(&s, id).end;
+    circle(&mut s, end, 7.0);
+    let [center, start, mid, stop] =
+        [(-53.4, 8.9), (-10.0, 40.0), (-104.0, -8.0), (0.0, 10.0)].map(|(x, y)| point(&mut s, x, y));
+    let around = arc(&mut s, center, start, mid, stop);
+    let s = solved(&s);
+    let merged = SketchEdit::MergePoints {
+        keep: named(&s.point(center).name),
+        remove: named(&s.point(end).name),
+    };
+    let after = s.edit(&[merged]).expect("the points come together").0;
+    let was = placed(&s, id);
+    let id = again(&s, id, &after);
+    let is = placed(&after, id);
+    assert!(is.is_on_the_side_of(&was), "{is:?}");
+    assert!((fullness(&after, id) - 0.45).abs() < 1e-6, "{}", fullness(&after, id));
+    assert!(
+        after.entity_curve(again(&s, around, &after)).is_ok(),
+        "the arc is still one"
+    );
+}

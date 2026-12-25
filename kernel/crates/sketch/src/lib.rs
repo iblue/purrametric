@@ -54,6 +54,7 @@ mod analysis;
 mod before;
 mod bridge;
 mod chamfer;
+mod conics_put_back;
 mod constraint;
 mod content;
 mod contours;
