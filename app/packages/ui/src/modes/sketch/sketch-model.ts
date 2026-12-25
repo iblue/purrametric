@@ -393,10 +393,10 @@ export function stepsOf({ layout }: Revived<SketchPatternView>): readonly NameId
 }
 
 /**
- * The two lines or arcs that meet at a point with an end of each, in the order of the sketch, where nothing else is built
- * on the point; none if they are none or others. Construction geometry on the point counts only where it is one of the
- * two (the diagonals of a rectangle about its centre end at its corners), the step of a pattern never. Two separate
- * ends that lie on each other are one such point as well, where the kernel pairs them (`cornerPartner`).
+ * The two curves that meet at a point with an end of each (see `curveEnds`), in the order of the sketch, where nothing
+ * else is built on the point; none if there are none or others. Construction geometry on the point counts only where it
+ * is one of the two (the diagonals of a rectangle about its centre end at its corners), the step of a pattern never.
+ * Two separate ends that lie on each other are one such point as well, where the kernel pairs them (`cornerPartner`).
  *
  * # Cost
  * O(entities with their points).
@@ -411,17 +411,13 @@ export function cornerCurves(point: NameId, lookup: SketchLookup): readonly [Nam
   const drawn = all.filter(({ construction }) => !construction);
   const on = drawn.length === 2 ? drawn : all;
   const [first, second] = on;
-  const meet = on.every(
-    ({ geometry }) =>
-      (geometry.type === 'line' || geometry.type === 'arc') &&
-      (ends.includes(geometry.start) || ends.includes(geometry.end)),
-  );
+  const meet = on.every(({ geometry }) => curveEnds(geometry)?.some((end) => ends.includes(end)) === true);
   return first && second && on.length === 2 && meet ? [first.name, second.name] : null;
 }
 
 /**
- * Whether a tool can cut two curves back from their corner (see `cornerCurves`): neither was taken from the model or is a
- * copy on another turn. The kernel checks the angle and the lengths on preview.
+ * Whether a tool can cut two curves back from their corner (see `cornerCurves`): both are lines or arcs, and neither
+ * was taken from the model or is a copy on another turn. The kernel checks the angle and the lengths on preview.
  *
  * # Cost
  * O(1).
@@ -429,7 +425,12 @@ export function cornerCurves(point: NameId, lookup: SketchLookup): readonly [Nam
 export function canBeCutBack(curves: readonly NameId[], lookup: SketchLookup): boolean {
   return curves.every((name) => {
     const entity = lookup.entity(name);
-    return entity !== null && entity.derivation === null && entity.copy === null;
+    return (
+      entity !== null &&
+      (entity.geometry.type === 'line' || entity.geometry.type === 'arc') &&
+      entity.derivation === null &&
+      entity.copy === null
+    );
   });
 }
 

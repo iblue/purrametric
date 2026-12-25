@@ -345,14 +345,15 @@ export const TRIM_TOOL = pickTool(
 /**
  * Inserts a point into the spline under the pointer (through points or by control points), at the point of its curve
  * nearest the click: the kernel gives a spline through points a fit point there and one by control points a control
- * point more, and the curve stays. A click on a point of the sketch inserts none beside it.
+ * point more, and the curve stays. A click on a point of the sketch inserts none beside it, and one on another curve
+ * lets the kernel say that it takes none.
  */
 export const INSERT_SPLINE_POINT_TOOL: SketchTool<null> = {
-  ...pickTool('insertSplinePoint', isSpline, (entity, position) => ({
-    type: 'insertSplinePoint',
-    entity,
-    position,
-  })),
+  ...pickTool(
+    'insertSplinePoint',
+    () => true,
+    (entity, position) => ({ type: 'insertSplinePoint', entity, position }),
+  ),
   prefers: (_, { lookup }) => pointsAnd(changeable(isSpline, lookup), lookup),
 };
 
@@ -430,7 +431,8 @@ export interface FilletState {
 /**
  * Rounds the clicked corner of two Lines or Arcs using the radius on the page. The kernel previews the arc at
  * the corner under the pointer, as it defines it, and refuses a corner that takes no arc of that radius. A corner with
- * a curve taken from the model is not marked; a click on it lets the kernel say why it stays.
+ * another curve, e.g. a conic, or with one taken from the model is not marked; a click on it lets the kernel say why it
+ * stays.
  */
 export const FILLET_TOOL: SketchTool<FilletState> = {
   id: 'fillet',
@@ -513,6 +515,17 @@ function pickedEnd(
 }
 
 /**
+ * The end a click picks to extend: of a line or an arc, else of another curve with two ends, e.g. a conic, of which the
+ * kernel says at the click on the curve to extend to that it stays as it is. None where `pickedEnd` finds neither.
+ *
+ * # Cost
+ * That of `pickedEnd`.
+ */
+function endToExtend(hit: SketchHit | null, lookup: SketchLookup): PickedEnd | null {
+  return pickedEnd(hit, lookup, isExtendable) ?? pickedEnd(hit, lookup, hasTwoEnds);
+}
+
+/**
  * What the pointer says to extend to, as found on its turn: another curve, of the sketch or of the model before it; the
  * picked curve on another turn is another curve, its copy there. The end itself, which the preview puts on the target
  * under the pointer, leaves what it was extended to.
@@ -546,7 +559,7 @@ function extendBatch({ picked, target }: ExtendState): SketchBatch | null {
 }
 
 /**
- * Extends a line or an arc of the sketch: the first click picks the end (see `pickedEnd`), the second the curve to
+ * Extends a line or an arc of the sketch: the first click picks the end (see `endToExtend`), the second the curve to
  * extend it to, with a preview of the kernel over every curve. A click on the picked curve picks its end there instead.
  * Escape drops the end, then the tool.
  */
@@ -567,7 +580,7 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
         const batch = extendBatch(next);
         return batch
           ? { state: next, effects: [send(batch)] }
-          : { state: { picked: pickedEnd(hit, lookup, isExtendable) ?? state.picked, target: null }, effects: [] };
+          : { state: { picked: endToExtend(hit, lookup) ?? state.picked, target: null }, effects: [] };
       }
       case 'up':
       case 'doubleClick':

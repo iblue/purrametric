@@ -10,7 +10,7 @@ import { pointUnder, type ToolInput } from './tools';
 export interface PointedCorner {
   /** The point the pointer is on. */
   readonly corner: NameId;
-  /** The two lines or arcs that meet there, the one the pointer is nearer to first. */
+  /** The two curves that meet there, the one the pointer is nearer to first. */
   readonly curves: readonly [NameId, NameId];
 }
 
