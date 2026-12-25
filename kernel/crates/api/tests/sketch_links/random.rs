@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use pm_api::errors::Refusal;
+use pm_api::file::write_part;
 use pm_expression::{NumberKind, Variable, VariableTable};
 use pm_features::prelude::*;
 use pm_features::{
@@ -1300,6 +1301,8 @@ struct Story {
     refused: usize,
     /// What went wrong at the last act.
     wrong: Option<String>,
+    /// The part the last act left.
+    left: Play,
 }
 
 /// Does the acts of a sequence one after the other until something is wrong.
@@ -1310,6 +1313,7 @@ fn played(field: Field, start: u64, acts: &[u64]) -> Story {
         done: 0,
         refused: 0,
         wrong: None,
+        left: play.clone(),
     };
     // What a user can undo to, with what the sketch was.
     let mut past: Vec<(Play, Option<SketchContent>)> = Vec::new();
@@ -1339,12 +1343,9 @@ fn played(field: Field, start: u64, acts: &[u64]) -> Story {
                     .told
                     .push(format!("  {} fails: {:?}", e.feature_name.to_text(), e.error));
                 // An edit that leaves nothing of a line is accepted, and its sketch says so; so is one after which two
-                // conics touch so closely that the regions are not told, and a curve that runs around on the Faces and
-                // overlaps itself there.
-                let is_told = matches!(
-                    e.error,
-                    FeatureError::Sketch(SketchError::Degenerate(_) | SketchError::OverlapsItself(_))
-                ) || play.has_collapsed_stored()
+                // conics touch so closely that the regions are not told.
+                let is_told = matches!(e.error, FeatureError::Sketch(SketchError::Degenerate(_)))
+                    || play.has_collapsed_stored()
                     || play.has_osculating(&e.error);
                 if done.is_edit && was_whole && !is_told {
                     return Some(format!("an edit is accepted and fails: {}", said(&e.error)));
@@ -1367,6 +1368,7 @@ fn played(field: Field, start: u64, acts: &[u64]) -> Story {
         let wrong = wrong.or_else(|| is_buggy.then(|| "refused for a bug of the kernel".to_string()));
         if wrong.is_some() {
             story.wrong = wrong;
+            story.left = play;
             return story;
         }
         if story.told.len() > told {
@@ -1377,6 +1379,7 @@ fn played(field: Field, start: u64, acts: &[u64]) -> Story {
             (play, is_whole) = (before, was_whole);
         }
     }
+    story.left = play;
     for (mut then, content) in past.into_iter().rev() {
         let undone = then.model.bench.update();
         let is = then.solved().map(Sketch::content);
@@ -1393,7 +1396,7 @@ fn played(field: Field, start: u64, acts: &[u64]) -> Story {
 }
 
 /// Plays the acts the variable `SKETCH_PLAY` names, as `start:act,act,…`, on the field `SKETCH_FIELD` names, and tells
-/// them.
+/// them. If the variable `SKETCH_FILE` names a file, the part as the last act left it is written there.
 #[test]
 #[ignore = "one sequence, run by hand"]
 fn one_sequence_is_told() {
@@ -1403,6 +1406,9 @@ fn one_sequence_is_told() {
     let acts: Vec<u64> = acts.split(',').map(number).collect();
     let story = played(Field::wanted(), number(start), &acts);
     story.told.iter().for_each(|told| eprintln!("    {told}"));
+    if let Ok(file) = std::env::var("SKETCH_FILE") {
+        std::fs::write(file, write_part(&story.left.model.bench.part)).expect("the file is written");
+    }
     assert!(story.wrong.is_none(), "{}", story.wrong.unwrap_or_default());
 }
 

@@ -9,8 +9,9 @@
 //! directions, and decides the contact at a point by following both curves away from it until they lie
 //! [`CONTACT_PROBE_FACTOR`] tolerances apart: on the same side they touch, on opposite sides they cross. Points between
 //! which the curves stay within the tolerance are joined into one touch, the shallow cut that the closed forms report
-//! as one tangential point. The closed forms are optimizations that give the same within the tolerance and are tested
-//! against the general way.
+//! as one tangential point. So is a meeting in a common plane that the second curve crosses there and back within the
+//! tolerance, as a line across both legs of a needle ([`Turns`]). The closed forms are optimizations that give the same
+//! within the tolerance and are tested against the general way.
 //!
 //! The start values of a curve are taken only where it may come within the tolerance of the other: a cover by the
 //! Lipschitz constant of the distance, the bound of the speed of the curve, proves the rest farther away and leaves
@@ -62,10 +63,10 @@ use pm_geometry::{
     representative_in, unroll,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
-    compare_exact, compare_parameters, compare_with_tolerance, equal_exact, is_finite_range, is_tangent_within,
-    larger_exact, larger_tolerance, nearest_approaches, parameter_resolution_at, part_bound, same_parameter,
-    smaller_exact, smallest_exact, sqrt, total_order_key,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2,
+    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, is_finite_range,
+    is_tangent_within, larger_exact, larger_tolerance, nearest_approaches, parameter_resolution_at, part_bound,
+    same_parameter, smaller_exact, smallest_exact, sqrt, total_order_key,
 };
 
 mod gaps;
@@ -144,6 +145,51 @@ impl Probe {
         side: None,
         beyond: [None, None],
     };
+}
+
+/// The crossings that the candidates of one meeting find ([`Pair::is_one_meeting`]), for two curves in a common plane:
+/// to which side `b` crosses `a` at the first and at the last of them along `b`.
+///
+/// `b` crosses `a` to its left and to its right in turn. So it is on the other side of `a` after them exactly if the
+/// first and the last go to the same side, however many lie between, and however often a scan has found one of them.
+/// Otherwise `b` has come back: beside the tip of a needle, or in a bend sharper than the tolerance, both legs cross
+/// `a` in one meeting, and each of them alone would be a crossing.
+#[derive(Clone, Copy, Debug)]
+struct Turns {
+    first: (f64, Ordering),
+    last: (f64, Ordering),
+}
+
+impl Turns {
+    /// The crossing at the parameter `s` of `b` alone, to the side `side` of `a`.
+    fn at(s: f64, side: Ordering) -> Turns {
+        Turns {
+            first: (s, side),
+            last: (s, side),
+        }
+    }
+
+    /// With another crossing at the parameter `s` of `b`, to the side `side` of `a`.
+    fn and(self, s: f64, side: Ordering) -> Turns {
+        let order = |known: f64| compare_exact(s, known, "crossings in their order along b, of which two may be one");
+        Turns {
+            first: if order(self.first.0) == Ordering::Less {
+                (s, side)
+            } else {
+                self.first
+            },
+            last: if order(self.last.0) == Ordering::Greater {
+                (s, side)
+            } else {
+                self.last
+            },
+        }
+    }
+
+    /// Whether `b` lies on the side of `a` it came from after all of them.
+    fn come_back(self) -> bool {
+        self.first.1 != self.last.1
+    }
 }
 
 /// What continues a curve beyond the ends of its data by its definition, as the caller of an intersection knows it
@@ -1516,6 +1562,23 @@ impl Pair<'_> {
         }
     }
 
+    /// The side of `a` to which `b` crosses it at (t, s) by their tangents, `Greater` for the left seen against the
+    /// normal of their common plane. None for curves in no common plane, and where a tangent is not defined or the
+    /// tangents are parallel within the angular resolution.
+    ///
+    /// # Cost
+    /// The first derivative of both curves.
+    fn side_crossed_to(&self, (t, s): (f64, f64)) -> Option<Ordering> {
+        let normal = self.plane?;
+        let along = self.a.derivative(t).normalized()?;
+        let across = self.b.derivative(s).normalized()?;
+        match classify(normal.dot(along.cross(across)), ANGULAR_RESOLUTION) {
+            Comparison::Less => Some(Ordering::Less),
+            Comparison::Within => None,
+            Comparison::Greater => Some(Ordering::Greater),
+        }
+    }
+
     /// The overlap of `a` over [ta, tb] with `b`, if the curves lie within the tolerance of each other there in both
     /// directions and the section is longer than the tolerance on both of them; the parameters of `b` at the ends by
     /// projection.
@@ -2208,13 +2271,15 @@ impl Pair<'_> {
     /// where they come as close as there, as far as distances are known ([`is_as_close`]), is the point all the same:
     /// at a flat angle a crossing is found off its place by the accuracy of the distance over that angle, and a caller
     /// who knows the end would take it for another one. A candidate that repeats an earlier one ([`repeats_earlier`])
-    /// is skipped: the same candidate gives the same point.
+    /// is skipped: the same candidate gives the same point. A point that is a crossing by itself is a touch if `b` has
+    /// come back over `a` after all the candidates of its meeting ([`Turns`]).
     ///
     /// # Cost
     /// Per candidate two evaluations, a test against the overlaps and against the earlier candidates with the same t
     /// (O(1) where they are few); the candidates within the tolerance sorted by distance and each tested against the
-    /// points so far; per point the candidates once more, for an end, a probe and, at a touch, its golden section. One
-    /// allocation for the candidates within the tolerance beyond the points.
+    /// points so far; per point the candidates once more, for an end, a probe and, at a touch, its golden section; per
+    /// further candidate of the meeting of a crossing the tangents there. One allocation for the candidates within the
+    /// tolerance beyond the points and one for the crossings.
     fn candidate_points(&self, candidates: &[(f64, f64)], overlaps: &[CurveOverlap]) -> Vec<CurvePoint> {
         // The candidates where the curves meet within the tolerance: the distance there, the index, the point on `a`.
         let mut meeting: Vec<(f64, usize, Vec3)> = Vec::new();
@@ -2235,15 +2300,27 @@ impl Pair<'_> {
         }
         meeting.sort_by(|x, y| closer(x.0, y.0));
         let mut points: Vec<CurvePoint> = Vec::with_capacity(meeting.len());
+        // Per point the candidate it was found at, and the crossings of the candidates of its meeting.
+        let mut found: Vec<((f64, f64), Option<Turns>)> = Vec::with_capacity(meeting.len());
         // The places of the meetings in the zones: they take the candidates within the tolerance of them as a reported
         // point would, but are not probed.
         let mut left_out: Vec<Vec3> = Vec::new();
         for &(least, i, position) in &meeting {
-            if points
-                .iter()
-                .any(|p| self.is_one_meeting(p.place(), (candidates[i], position)))
-                || left_out.iter().any(|p| p.coincides(position, self.tol))
-            {
+            let is_there = |p: &CurvePoint| self.is_one_meeting(p.place(), (candidates[i], position));
+            if let Some(k) = points.iter().position(is_there) {
+                if points[k].contact == Contact::Transversal {
+                    let (place, turns) = &mut found[k];
+                    let (t, s) = candidates[i];
+                    *turns = turns.or_else(|| Some(Turns::at(place.1, self.side_crossed_to(*place)?)));
+                    if let (Some(known), Some(side)) = (*turns, self.side_crossed_to((t, s))) {
+                        // Beside the seam of a closed curve the crossings follow each other over it.
+                        let s = self.b.period().map_or(s, |period| unroll(s, place.1, period));
+                        *turns = Some(known.and(s, side));
+                    }
+                }
+                continue;
+            }
+            if left_out.iter().any(|p| p.coincides(position, self.tol)) {
                 continue;
             }
             if self.in_zone(position) {
@@ -2262,6 +2339,12 @@ impl Pair<'_> {
                 None => (t, s),
             };
             points.push(self.point(at, probe.contact));
+            found.push(((t, s), None));
+        }
+        for (point, (_, turns)) in points.iter_mut().zip(found) {
+            if turns.is_some_and(Turns::come_back) {
+                point.contact = Contact::Tangential;
+            }
         }
         points
     }
@@ -6258,6 +6341,56 @@ mod tests {
             "{} of {counted:?}: {:?}",
             wrong.len(),
             &wrong[..wrong.len().min(12)]
+        );
+    }
+
+    #[test]
+    fn a_line_across_a_needle_ends_on_the_side_it_began_on_wherever_it_meets_it() {
+        // Conics 5 mm long whose legs begin from 0.1 µm to 0.1 mm apart, and lines across them near their tips: both
+        // ends of a line lie outside of the needle, so that crossings alone come in pairs. Where both legs lie within
+        // the tolerance of each other, it meets them once and touches them.
+        const NEEDLES: usize = 2000;
+        const LENGTH: f64 = 5.0;
+        const REACH: f64 = 1.0;
+        let mut random = pm_numerics::SplitMix64::new(11);
+        let (mut found, mut wrong) = ([0; 3], Vec::new());
+        for needle in 0..NEEDLES {
+            let decades =
+                |random: &mut pm_numerics::SplitMix64, from, to| pm_numerics::pow(10.0, random.between(from, to));
+            let width = decades(&mut random, -7.0, -1.0);
+            let tip = Vec2::new(0.0, LENGTH);
+            let rho = random.between(0.3, 0.9);
+            let skew = random.between(-3.0, 3.0) * width;
+            let points = [Vec2::new(-width / 2.0, skew), tip, Vec2::new(width / 2.0, -skew)];
+            let b = conic(points, rho);
+            // The farthest place of the curve along the needle, and a place behind it.
+            let height = |s: f64| b.eval(s).y;
+            let s = (0..=1000)
+                .map(|k| k as f64 / 1000.0)
+                .max_by(|&x, &y| height(x).total_cmp(&height(y)));
+            let top = b.eval(s.expect("places")).xy();
+            let at = top - Vec2::new(0.0, decades(&mut random, -7.0, -2.0));
+            let angle = random.between(-0.7, 0.7);
+            let along = Vec2::new(pm_numerics::cos(angle), pm_numerics::sin(angle));
+            let a = Curve::Line(Line::new((at - along * REACH).with_z(0.0), along.with_z(0.0)));
+            let x = a
+                .intersect_curve_in_plane(&b, (0.0, 2.0 * REACH), (0.0, 1.0), TOL, Vec3::Z)
+                .expect("converges");
+            found[x.points.len().min(2)] += 1;
+            let is_crossed = x.points.iter().all(|p| p.contact == Contact::Transversal);
+            if is_crossed && x.points.len() % 2 == 1 || !x.overlaps.is_empty() {
+                wrong.push((needle, width, top.y - at.y, x));
+            }
+        }
+        assert!(
+            found[0] == 0 && found[1] > 10 && found[2] > 10,
+            "never, once and twice: {found:?}"
+        );
+        assert!(
+            wrong.is_empty(),
+            "{} of {found:?}: {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(6)]
         );
     }
 

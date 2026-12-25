@@ -54,7 +54,7 @@ use pm_numerics::{
 
 use crate::curve::{EntityCurve, NamedCurve};
 use crate::error::SketchError;
-use crate::id::SketchPointId;
+use crate::id::{EntityId, SketchPointId};
 use crate::sketch::{Sketch, SketchSpace};
 
 /// An edge of the arrangement: a piece of a curve between two nodes, directed like its entity.
@@ -280,6 +280,34 @@ impl Sketch {
             )
         });
         Ok(points)
+    }
+
+    /// The curve of an entity of a Surface Sketch, or the first stroke of a text, that lies on a copy of itself on
+    /// another turn, so that the arrangement refuses it with [`SketchError::OverlapsItself`]: its name. None in a
+    /// sketch that does not go around, and for an entity without a valid curve or one whose intersection with its copy
+    /// fails, of which the arrangement says that.
+    ///
+    /// # Preconditions
+    /// The entity exists in this sketch.
+    ///
+    /// # Cost
+    /// O(1) per curve that no copy of itself can reach, else that of [`copy_hits`] for it alone; the curves are
+    /// allocated.
+    pub(crate) fn curve_over_itself(&self, entity: EntityId) -> Option<Name> {
+        let turns = self.turns();
+        turns.motion()?;
+        self.entity_curves(entity).ok()?.into_iter().find_map(|curve| {
+            let alone = std::slice::from_ref(&curve);
+            let boxes = curve_boxes(alone);
+            let own = Box2::new(boxes[0].min.xy(), boxes[0].max.xy());
+            if turns.reaching(&own, &own).all(|turn| turn == 0) {
+                return None;
+            }
+            match copy_hits(alone, 1, &boxes, &BoxTree::new(boxes.clone()), turns, &mut Vec::new()) {
+                Err(SketchError::OverlapsItself(name)) => Some(name),
+                Ok(()) | Err(_) => None,
+            }
+        })
     }
 
     /// Steps 1 to 4 of the arrangement (see the module) for the regions: the curves of every entity that is no

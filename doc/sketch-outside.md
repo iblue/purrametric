@@ -187,6 +187,7 @@ Where a rule leaves a choice, the places decide: the assignment with the least s
 |---|---|
 | it has another name | goes on |
 | it is cut into pieces that lie on one line, circle or curve | goes on as the whole from the first piece to the last, as construction geometry, if something uses it; the pieces are there next to it |
+| it is a piece of an edge already, and a further cut parts it | the same: by what lies around them both new pieces are the old one, and it goes on as the whole of them; it is that piece again when the cut is taken back |
 | on Faces: it is cut into pieces together with a Face of the sketch, of which the sketch keeps one part | goes on in the pieces that lie on the Faces the sketch has |
 | it is cut into pieces that lie on no common curve | goes on in the nearest; lost where a relation needs the whole (a midpoint, an equal length, the angle of an arc, a share of a curve) |
 | it becomes part of something larger | goes on in it; if two became one, the second lies on it as construction geometry, if something uses it |

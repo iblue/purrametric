@@ -232,6 +232,7 @@ An entity is split where it crosses an end of the main turn or the cut inside it
 | one of several Edges that were one before, all under the name of that one or a new one | the turn nearest to the Edge as it was for the one the sketch goes on in: the one called as before, else the nearest; the others the main turn, by their middle |
 | the sketch knows nothing of it | the main turn, by its middle |
 | the sketch has several things of it, or it gives several (an Edge that bounds the flat on both its sides, an image split at the cut) | the main turn, by its middle |
+| two copies are equally near, within the linear resolution (the middle of a rim that is cut open opposite of it) | the one farther along R, whichever way the rounding goes |
 | the nearest copy lies beyond the reach | the main turn, by its middle |
 
 The turn follows from the stored sketch and the model alone. A sketch is not replaced by its regeneration, so the stored one is that of the last edit, in the session and in the file alike: a file that is opened and rebuilt gives the sketch of the session that wrote it. Only the names of what the sketch has taken follow the model with every regeneration ([sketch-outside.md](sketch-outside.md)), and no turn may depend on whether they already did: therefore of several Edges that were one only the one that keeps the object, and with it the name, has its turn from it.
@@ -351,7 +352,8 @@ The sketch gets R from its feature as data, just as it gets its frame.
 - **A point lies on the turn it lies over.** Its coordinates say which turn that is, and its place keeps it (section 6). A point dragged across an end of the main turn moves onto the next turn, and its place on the Faces continues across it.
 - **A relation may name a point or an entity on another turn**: its copy under R^k, with k fixed when the relation is made (from the turn the pointer ran to). The quantities of a copy are those of the point or entity moved by R^k. R is fixed during a solve, and its derivatives are those of a motion. So a line from p to the copy of p one turn on is a ring around a cylinder. A spline whose end coincides with the copy of its start, with the end tangent equal to the copy of the start tangent, closes smoothly around the part.
 - **Two curves meet where their images meet**: in the flat, that is where one curve meets the other or one of the other's copies (R^k as far as their boxes reach). This also splits a curve where it meets its own copy.
-- **Errors.** An image that lies on itself (on a cylinder, a line along the circumference that is longer than the circumference) is `OverlapsItself`. A relation to another turn when the Faces no longer form a band (a Face of the ring was lost upstream) is a lost reference.
+- **An edit after which a curve lies over itself is refused** (`OverlapsItself`, naming it): on a cylinder a line along the circumference that is longer than the circumference, on a cone a circle about its tip. Such a curve bounds nothing, and with it the sketch has no regions and no feature on it regenerates, so the user is told at the edit, as for an edit that takes an entity to nothing ([sketch-solver.md](sketch-solver.md), rule 11), and the sketch stays as it was. Construction geometry bounds no region and may. What is no edit goes on, also as there: a drag, undo, a file that is opened, and Faces that become smaller than what is drawn around them; there the sketch feature fails with the same error until the curve is shorter, and an edit that finds the curve over itself already is not refused for it, nor for the pieces it cuts it into.
+- **Errors.** A relation to another turn when the Faces no longer form a band (a Face of the ring was lost upstream) is a lost reference.
 
 ### 8. The images are exact wherever an exact Curve exists
 
@@ -554,7 +556,8 @@ For every point, the kernel sends its place on the Faces and its place in the fl
 | `FlatteningOverlaps` | the flat lies over itself (section 4); names the Faces that come to lie over each other | the Faces wind over themselves when laid flat; fewer Faces, winding less than once, can be laid flat |
 | `FlatteningFolds` | the least strain folds the Faces | the Faces are curved too strongly to be laid flat together; fewer Faces can be |
 | `FlatteningFails` | the flattening does not converge | a failure of the kernel |
-| `OverlapsItself`, `LeavesFaces` | per entity, naming it | as for errors of entities |
+| `OverlapsItself` | a curve that bounds a region lies over itself on the Faces, going around them more than once (section 7); names it; an edit that would make it so is refused | it runs around the Faces and on along its own start; make it shorter than once around |
+| `LeavesFaces` | per entity, naming it | as for errors of entities |
 | `NotOnFaces` | Convert of a source that does not lie on the Faces | the source does not lie on the Faces |
 | `NothingSplit` | Split Line: no curve splits a Face | no curve of the sketch splits a Face |
 | `SketchOnFaces` | a Transform Sketch, a mirror or a pattern would move the sketch off its Faces (section 12); names the sketch | the sketch lies on its Faces and does not move with a copy |

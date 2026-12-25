@@ -992,6 +992,25 @@ describe('FILLET_TOOL', () => {
     expect(batch(instance.handle(event('down', at, point(2)), tools))).toEqual([fillet]);
   });
 
+  it('lets the kernel say why a corner stays at which curves of the model end besides two of the user', () => {
+    const { sketch } = cornered;
+    const boundary = [
+      { ...lineOf(1002, 2, 5), derivation: 90 },
+      { ...lineOf(1003, 9, 2), derivation: 90 },
+    ];
+    const beside = (more: readonly Revived<SketchEntityView>[]) => ({
+      ...withCorner(),
+      lookup: lookupSketch({ ...sketch, entities: [...sketch.entities, ...more] }),
+    });
+    const at = snapped(10, 0, { kind: 'point', point: 2, turn: 0 });
+    const click = event('down', at, point(2));
+    const { instance, effects } = run(FILLET_TOOL, [event('move', at, point(2))], beside(boundary));
+    expect([effects, instance.draft(at, beside(boundary)), instance.marksSnap()]).toEqual([[], null, false]);
+    expect(batch(instance.handle(click, beside(boundary)))).toEqual([fillet]);
+    // A third line of the user makes it no corner at all.
+    expect(run(FILLET_TOOL, [click], beside([lineOf(1002, 2, 5)])).effects).toEqual([]);
+  });
+
   it('offers the two ends of an arc at a corner and excludes its centre and middle', () => {
     const arc = {
       name: 1002,

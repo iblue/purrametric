@@ -1056,6 +1056,50 @@ fn a_conic_that_comes_out_as_none_in_the_edit_that_draws_it_is_refused() {
 }
 
 #[test]
+fn a_conic_that_only_as_full_as_its_triangle_meets_its_leg_is_refused() {
+    // The conic touches its leg at the end and nowhere else, unless it runs along both legs: its distance from a point
+    // of the leg falls with the square of what is left between the shoulder and the apex, so that the solver comes to
+    // a solution by the root of its target before that.
+    let mut s = empty();
+    let [start, end, apex] = [(0.0, 0.0), (40.0, 0.0), (15.0, 30.0)].map(|(x, y)| point(&mut s, x, y));
+    for corner in [start, end, apex] {
+        fix(&mut s, corner);
+    }
+    let (mut s, id) = drawn(&s, [start, end, apex], 0.6);
+    let leg = line(&mut s, end, apex);
+    let on_leg = point(&mut s, 27.0, 16.0);
+    constrain(
+        &mut s,
+        Constraint::Geometric(G::Midpoint {
+            point: on_leg,
+            curve: leg,
+        }),
+    );
+    let beside_leg = point(&mut s, 27.0, 15.0);
+    fix(&mut s, beside_leg);
+    let s = solved(&s);
+    let through = |point| {
+        let point = named(&s.point(point).name);
+        let curve = named(&s.entity(id).name);
+        s.edit(&[SketchEdit::AddConstraint {
+            constraint: Constraint::Geometric(G::PointOnCurve { point, curve }),
+        }])
+    };
+    let refused = through(on_leg).map(|(s, _)| 1.0 - fullness(&s, id));
+    assert_eq!(refused, Err(SketchError::Degenerate(s.entity(id).name.clone())));
+    // A conic that is nearly as full is one, by a point it passes as well as by the dimension.
+    let (passed, _) = through(beside_leg).expect("a conic passes beside its leg");
+    assert!(fullness(&passed, id) < 0.999, "{}", fullness(&passed, id));
+    let (full, _) = s.edit(&[rho(&s, id, 0.9999)]).expect("a fullness that is asked for");
+    assert!((fullness(&full, id) - 0.9999).abs() < 1e-6, "{}", fullness(&full, id));
+    // And it goes on so: what the sketch has already is not refused with the next edit.
+    let next = full.edit(&[SketchEdit::AddPoint {
+        position: Vec3::X * 90.0,
+    }]);
+    assert!(next.is_ok(), "{:?}", next.err());
+}
+
+#[test]
 fn a_tangency_of_a_cut_conic_with_a_curve_between_its_ends_stays_at_the_end_it_is_at() {
     let ends = [Vec2::ZERO, Vec2::new(60.0, 0.0)];
     for (is_first, held) in [(true, ends[0]), (false, ends[1])] {

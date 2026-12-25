@@ -24,6 +24,11 @@
 //! | fixed, mirrored, the middle of another entity | 2 | no | stays on the carrier |
 //! | an end of another entity, with at most one equation that is not met along the carrier | | | stays for that entity, off the carrier |
 //! | an end of another entity, with more | | | stays for that entity, on the carrier |
+//! | the middle of an arc from which a conic starts tangent to it | | | stays on the carrier, with the tangency |
+//!
+//! The last row is of every relation of the entity that has no form without the point it is formulated at
+//! ([`Sketch::has_contact`]). The cut holds such a point on the piece itself, before the others are settled here
+//! ([`crate::cut`]).
 //!
 //! An end that only another entity ends on is let go: there the user cuts the corner open. A relation of a point
 //! another entity ends on stays with it. A spline takes no point on it, so nothing holds it through a point that was
@@ -70,7 +75,8 @@ impl Sketch {
     /// names of the new constraints.
     ///
     /// # Preconditions
-    /// The entity the points were cut off is gone from the sketch with its legs, and what is left of it is there.
+    /// The entity the points were cut off is gone from the sketch with its legs, and what is left of it is there. None
+    /// of the points is held on it already.
     ///
     /// # Errors
     /// [`SketchError::Lost`] with the copies on other turns in a sketch that does not go around any more; those of
@@ -113,7 +119,7 @@ impl Sketch {
     }
 
     /// The point itself and its copies on other turns, each with its turn, the point first.
-    fn on_every_turn(&self, point: SketchPointId) -> Vec<(SketchPointId, i32)> {
+    pub(crate) fn on_every_turn(&self, point: SketchPointId) -> Vec<(SketchPointId, i32)> {
         let copies = self.points().filter_map(|(id, p)| {
             let copy = p.copy.filter(|c| c.of == point)?;
             Some((id, copy.turn))
@@ -168,7 +174,7 @@ impl Sketch {
 
     /// [`Sketch::hold_on`] for a point that was cut off the entity of `piece`; none if the piece does not say any more
     /// where its carrier runs there ([`Sketch::tells_carrier_at`]).
-    fn hold_on_carrier(&mut self, point: SketchPointId, piece: EntityId) -> Option<Name> {
+    pub(crate) fn hold_on_carrier(&mut self, point: SketchPointId, piece: EntityId) -> Option<Name> {
         self.tells_carrier_at(piece, point)
             .then(|| self.hold_on(point, piece))
             .flatten()
@@ -193,7 +199,8 @@ impl Sketch {
     /// equations and whether they are met along the carrier of `piece`: at [`PLACES_ALONG`] places inside it,
     /// everything else where it is. Asked of the sketch with its patterns up to date, as they are after the edit: what
     /// went with the entity may have been a seed. A relation that goes with the instances of one, or with a pattern
-    /// left without a seed, holds nothing.
+    /// left without a seed, holds nothing; nor does one that lost the point it is formulated at, which goes at the end
+    /// of the edit ([`Sketch::release_relations`]) and has no equations until then.
     ///
     /// # Errors
     /// As for [`Sketch::settle_cut_off`].
@@ -207,6 +214,7 @@ impl Sketch {
         self.refuse_lost_copies()?;
         let mut settled = self.clone();
         settled.settle_patterns()?;
+        settled.release_relations();
         let system = System::new(&settled);
         let mut holds: Vec<Hold> = relations
             .into_iter()
