@@ -4,10 +4,11 @@
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
-use pm_geometry::{CubicEnds, Curve, CurveEval, NurbsCurve};
+use pm_geometry::{Continuity, CubicEnds, Curve, CurveEval, NurbsCurve};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
 
+use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef};
@@ -1170,5 +1171,33 @@ fn in_space_a_leg_turns_the_shortest_way_across_a_line() {
         for (_, point) in s.points() {
             assert!(position(&after, &point.name).dist(point.position) < SOLVED);
         }
+    }
+}
+
+#[test]
+fn a_relation_that_goes_on_from_the_handle_does_not_turn_the_leg() {
+    // The spline with the handle of its end, and a bridge from the handle on along the leg and back to a point of a line
+    // beside the end of the spline, which so lies nearer to that end of the bridge than to the handle.
+    let show = SketchEdit::ShowHandle {
+        entity: created(4, 0),
+        end: END,
+    };
+    let more = [vec![show], line_edits(6, 12.0, 3.0, 20.0, 1.0)].concat();
+    let (s, c) = with_spline(more);
+    let end = |curve: &Name, point: &Name, continuity| BridgeEnd {
+        curve: named(curve),
+        contact: BridgeContact::End(named(point)),
+        continuity,
+        tension: 1.0,
+    };
+    let (handle, leg) = (&c[5][0], &c[5][1]);
+    let ends = [
+        end(leg, handle, Continuity::G1),
+        end(&c[8][0], &c[6][0], Continuity::G0),
+    ];
+    let (bridged, _) = s.edit(&[SketchEdit::Bridge { ends }]).expect("bridges");
+    for (_, p) in s.points() {
+        let moved = p.position.dist(position(&bridged, &p.name));
+        assert!(moved < 1e-9, "{:?} moved by {moved}", p.name);
     }
 }

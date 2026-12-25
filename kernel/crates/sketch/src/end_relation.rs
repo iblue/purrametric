@@ -87,7 +87,8 @@ impl Sketch {
     /// leg that is to turn by nearly a right angle would shrink to nearly nothing, and the spline with it.
     ///
     /// A leg starts anew where
-    /// - the relation is new and no older constraint names the handle or a line on it, which could hold its direction; or
+    /// - the relation is new, the other curve does not meet the leg at its handle, from which the curve goes on without
+    ///   turning the leg, and no older constraint names the handle or a line on it, which could hold its direction; or
     /// - it collapsed, from which no solve finds a direction: its length is then that of the natural end of the spline.
     ///
     /// The direction, with the other curve as it lies in the sketch:
@@ -135,7 +136,7 @@ impl Sketch {
             let is_new = before.try_constraint(id).is_none();
             for (leg, other) in [(a, b), (b, a)] {
                 if let Some(leg) = self.leg_of(leg, &ends)
-                    && let Some(along) = self.leg_to_turn(before, &leg, is_new)
+                    && let Some(along) = self.leg_to_turn(before, &leg, is_new && !self.is_on_curve(leg.handle, other))
                 {
                     turned.push((other, LegTurn { leg, along, tangent }));
                 }
@@ -192,7 +193,7 @@ impl Sketch {
     /// # Parameters
     /// - `before`: the sketch before the change.
     /// - `leg`: the leg, or its copy on the turn of the relation.
-    /// - `is_new`: whether the change added the relation.
+    /// - `is_new`: whether the change added the relation, and did so away from the handle.
     fn leg_to_turn(&self, before: &Sketch, leg: &Leg, is_new: bool) -> Option<Vec3> {
         let along = self.point(leg.handle).position - self.point(leg.joint).position;
         let handle = self.point(leg.handle).copy.map_or(leg.handle, |copy| copy.of);
