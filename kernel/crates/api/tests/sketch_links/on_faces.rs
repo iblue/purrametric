@@ -624,6 +624,9 @@ fn holds_on_a_notched_arc<const K: usize>() {
         find: |s, n| {
             let [from, to] = arc(n);
             let start = vertex(s, on_column(n, from, n[3]));
+/// The number of features of the slotted column before those of its slot: a sketch and its Extrude.
+const BEFORE_THE_SLOT: usize = 2;
+
             (edge(s, on_column(n, (from + to) / 2.0, n[3])), Some(start))
         },
         shape: |_, n| rolled::<K>(n, |n| arc(n).map(|angle| (angle, n[3]))),
@@ -631,8 +634,16 @@ fn holds_on_a_notched_arc<const K: usize>() {
     });
     let (mut count, mut wrong) = (0, BTreeMap::new());
     let place = &scene.places[0];
-    // Where the notches are, as shares of the arc.
-    for shares in [&[0.5][..], &[0.3], &[0.8], &[0.25, 0.7]] {
+    // Where the notches are, as shares of the arc, and whether they are cut before the slot.
+    let notches = [
+        (&[0.5][..], false),
+        (&[0.3], false),
+        (&[0.8], false),
+        (&[0.25, 0.7], false),
+        (&[0.3], true),
+        (&[0.25, 0.7], true),
+    ];
+    for (shares, is_before_slot) in notches {
         for source in &scene.sources {
             let ends = match source.name {
                 "rim beside the slot" => across(&COLUMN, SLOT_SIDES[1]),
@@ -647,11 +658,24 @@ fn holds_on_a_notched_arc<const K: usize>() {
                 };
                 count += 1;
                 let shape = (source.shape)(linked.model.bench.input(&linked.sketch), &COLUMN);
-                let before = linked.model.bench.at(&linked.sketch);
-                let found = notched(&mut linked.model, before, &places, [LEVEL + 2.0, SLOT[1]])
-                    .and_then(|()| measure(&linked.model.bench, &linked, shape));
+                let before = match is_before_slot {
+                    true => BEFORE_THE_SLOT,
+                    false => linked.model.bench.at(&linked.sketch),
+                };
+                let features = linked.model.bench.part.features().len();
+                let mut found = notched(&mut linked.model, before, &places, [LEVEL + 2.0, SLOT[1]])
+                    .and_then(|()| measure(&linked.model.bench, &linked, shape.clone()));
+                if found.is_ok() {
+                    let bench = &mut linked.model.bench;
+                    (features..bench.part.features().len()).for_each(|_| bench.part.remove(before));
+                    found = (bench.update().map_err(|e| said(&e.error)))
+                        .and_then(|()| measure(&linked.model.bench, &linked, shape))
+                        .map_err(|e| format!("taken back: {e}"));
+                }
                 if let Err(e) = found {
-                    wrong.insert(format!("{shares:?} | {} | {}", source.name, link.name), vec![e]);
+                    let when = if is_before_slot { "before the slot" } else { "after it" };
+                    let what = format!("{shares:?} {when} | {} | {}", source.name, link.name);
+                    wrong.insert(what, vec![e]);
                 }
             }
         }

@@ -12,7 +12,9 @@
 //! leaves out the widest gap between them, and nothing where there is none.
 //!
 //! An object several sources of a derivation have, e.g. the edge between two faces that are both converted, is one
-//! object, not two pieces.
+//! object, not two pieces. Which objects of today are the pieces of one that is not there itself follows as for a
+//! reference: those that are it by their names, of which a piece that came into pieces again has several, else its
+//! parts.
 
 use std::cmp::Ordering;
 
@@ -75,10 +77,23 @@ pub(super) fn wholes(
             1 => continue,
             0 => {
                 let query = name.query();
-                let is_piece = |other: Name| {
-                    query.admits_name(&other) && matches!(relate(name, &other), Relation::Inside | Relation::Overlaps)
+                let related: Vec<(&CurveSource, Relation)> = curves
+                    .iter()
+                    .copied()
+                    .filter_map(|curve| {
+                        let other = source_of(curve).filter(|other| query.admits_name(other))?;
+                        Some((curve, relate(name, &other)))
+                    })
+                    .collect();
+                let that_are = |rule: fn(Relation) -> bool| {
+                    let which = related.iter().filter(move |&&(_, relation)| rule(relation));
+                    distinct(which.map(|&(curve, _)| curve))
                 };
-                distinct(curves.iter().copied().filter(|&c| source_of(c).is_some_and(is_piece)))
+                let same = that_are(|r| r == Relation::Same);
+                match same.is_empty() {
+                    true => that_are(|r| matches!(r, Relation::Inside | Relation::Overlaps)),
+                    false => same,
+                }
             }
             _ if used.iter().all(|u| u.ranked) => continue,
             _ => own,
@@ -486,12 +501,41 @@ mod tests {
         }
         let twice = [(0.0, 15.0, 1, 3), (0.0, 15.0, 1, 3)].map(|(a, b, p, q)| piece(2, &edge, (a, b), (p, q)));
         assert!(wholes(&twice, &known(false), all_pieces).is_empty(), "one piece twice");
+        // The object under another name, next to a part of it.
+        let under_another_name = |_: &Name, now: &Name| match *now == object(2) {
+            true => Relation::Same,
+            false => Relation::Inside,
+        };
+        assert!(wholes(&there[1..], &known(false), under_another_name).is_empty());
+        let and_a_part = [
+            piece(2, &edge, (0.0, 40.0), (1, 2)),
+            piece(3, &edge, (5.0, 10.0), (3, 4)),
+        ];
+        assert!(wholes(&and_a_part, &known(false), under_another_name).is_empty());
         // Unrelated objects are no pieces.
         let others = [
             piece(2, &edge, (0.0, 15.0), (1, 4)),
             piece(3, &edge, (25.0, 40.0), (5, 2)),
         ];
         assert!(wholes(&others, &known(false), |_, _| Relation::Disjoint).is_empty());
+    }
+
+    #[test]
+    fn several_objects_that_are_it_by_their_names_are_its_pieces() {
+        // A piece of an edge that a further cut parts: by their neighbours both parts are the piece.
+        let (edge, _) = line(Vec3::ZERO, Vec3::X * 40.0);
+        let pieces = [
+            piece(2, &edge, (0.0, 15.0), (1, 4)),
+            piece(3, &edge, (25.0, 30.0), (5, 6)),
+            piece(4, &edge, (35.0, 40.0), (7, 2)),
+        ];
+        let by_neighbours = |_: &Name, now: &Name| match *now == object(4) {
+            true => Relation::Disjoint,
+            false => Relation::Same,
+        };
+        let (whole, range, _) = only(wholes(&pieces, &known(false), by_neighbours));
+        assert_eq!(range, (0.0, 30.0));
+        assert_eq!(whole.pieces, [2, 3].map(|n| projected(&object(n))));
     }
 
     #[test]
