@@ -159,6 +159,14 @@ describe('the snap in space', () => {
     expect(snapped?.position).toEqual([100, 0, 5]);
   });
 
+  it('takes no point and no curve where the scope is nothing, but still follows an axis', () => {
+    const nothing = { ...NO_OPTIONS, scope: { kind: 'nothing' } } as const;
+    const onAxis = snapInSpace({ x: 100, y: 0 }, index, onPlane, [3, 1, 5], edge, nothing, alongX);
+    expect(onAxis).toMatchObject({ position: [100, 1, 5], target: { kind: 'free' }, guideOrigins: [[3, 1, 5]] });
+    const free = snapInSpace({ x: 1, y: 1 }, index, onPlane, [3, 1, 5], edge, nothing, noAxis);
+    expect(free).toMatchObject({ position: [1, -1, 2], target: { kind: 'free' }, guideOrigins: [] });
+  });
+
   it('else puts the position on the work plane', () => {
     const snapped = snapInSpace({ x: 40, y: -30 }, index, onPlane, null, NO_MODEL, NO_OPTIONS, noAxis);
     expect(snapped).toEqual({

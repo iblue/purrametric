@@ -34,9 +34,14 @@ towards: [number, number, number],
  */
 end: R | null, 
 /**
- * Whether the arc runs counterclockwise from `start`, else clockwise.
+ * Whether the arc runs counterclockwise from `start`, else clockwise, seen from where `normal` points to.
  */
-counterclockwise: boolean, } | { "type": "tangentArc", 
+counterclockwise: boolean, 
+/**
+ * The direction across the plane the arc is drawn in, in a 3D sketch the work plane; a planar sketch has its
+ * own plane and does not ask.
+ */
+normal: [number, number, number], } | { "type": "tangentArc", 
 /**
  * Start point.
  */

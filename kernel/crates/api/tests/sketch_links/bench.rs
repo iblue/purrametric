@@ -257,7 +257,7 @@ impl Bench {
         // On Faces only what the sketch has of the model lies in its flat.
         let curves = match faces {
             Some(_) => Vec::new(),
-            None => self.input(feature).snap_curves(sketch.frame(), &[]),
+            None => self.input(feature).snap_curves(sketch.frame(), sketch.space(), &[]),
         };
         let anchor = anchor.map(<[f64; 3]>::from);
         let turns = self.turns(feature);

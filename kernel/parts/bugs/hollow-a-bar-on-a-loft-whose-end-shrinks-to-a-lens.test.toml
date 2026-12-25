@@ -1,0 +1,16 @@
+description = "A bar across a Loft with rounded rims, hollowed by 2 through one end of the bar. The short Edges of that end collapse, but the images of its arc and of the line of the round cross twice and still bound a lens between them: the end does not vanish, so the Hollow names an Edge that collapses instead of building the end closed."
+
+[fails]
+feature = "Hollow 1"
+error = "Operation.Offset.Collapses"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 65014.980789491936
+area = 9519.56562768721
+centroid = [0.13351339537465856, 0.000000000011631911328008568, 28.375134088246032]

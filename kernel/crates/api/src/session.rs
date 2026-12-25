@@ -42,7 +42,7 @@ use crate::interference::{body_interference_view, body_region_view};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
-    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, dimension_candidates, known, sketch_edits,
+    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, dimension_candidates, known, pointer, sketch_edits,
     sketch_view, snap_point_views, unwrap_stage_view,
 };
 use crate::translation::{TranslationReport, translated_part, translation_view};
@@ -597,26 +597,31 @@ impl SessionState {
                 self.open()?.previewed = None;
                 Ok(self.sketch_body(&[], true, false, Vec::new(), writer))
             }
-            RequestBody::DragSketch { point, target } => {
+            RequestBody::DragSketch { point, target, sight } => {
                 let point = known(*point, &self.names)?;
                 let open = self.open()?;
                 // A drag starts from the sketch as its history has it.
                 open.previewed = None;
-                let target = pm_numerics::Vec3::from(*target);
-                let dragged = open.shown().drag(&point, target).map_err(Refusal::Sketch)?;
+                let to = pointer(*target, *sight)?;
+                let dragged = open.shown().drag(&point, to).map_err(Refusal::Sketch)?;
                 open.dragged = Some(dragged);
                 Ok(self.sketch_body(&[], false, false, Vec::new(), writer))
             }
-            RequestBody::DragSketchEntity { entity, grab, target } => {
+            RequestBody::DragSketchEntity {
+                entity,
+                grab,
+                target,
+                sight,
+            } => {
                 let entity = known(*entity, &self.names)?;
                 let open = self.open()?;
                 open.previewed = None;
-                let point = |p: &[f64; 3]| pm_numerics::Vec3::from(*p);
+                let to = pointer(*target, *sight)?;
                 // The pulls start from the sketch before the drag, the solve from the sketch as dragged so far.
                 let pulls = open
                     .history
                     .current()
-                    .entity_pulls(&entity, point(grab), point(target))
+                    .entity_pulls(&entity, pm_numerics::Vec3::from(*grab), to)
                     .map_err(Refusal::Sketch)?;
                 let dragged = open.shown().drag_pulls(&pulls).map_err(Refusal::Sketch)?;
                 open.dragged = Some(dragged);
@@ -809,7 +814,7 @@ impl SessionState {
                     // geometry of the sketch.
                     _ if open.faces.is_some() => Arc::new(Vec::new()),
                     _ => {
-                        let curves = Arc::new(open.input.snap_curves(sketch.frame(), &hidden));
+                        let curves = Arc::new(open.input.snap_curves(sketch.frame(), sketch.space(), &hidden));
                         open.snap_curves = Some((hidden.into_iter().cloned().collect(), curves.clone()));
                         curves
                     }

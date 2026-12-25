@@ -25,13 +25,16 @@ use crate::system::System;
 
 /// The result of the last analysis of a sketch.
 ///
-/// Invariant: `determined` and `held` are sorted by name order without duplicates. Established by the analysis.
+/// Invariant: `determined`, `held_radii` and `held` are sorted by name order without duplicates. Established by the
+/// analysis.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SketchAnalysis {
     /// Unknowns minus the rank of the Jacobian: how many independent ways the sketch can still move.
     pub degrees_of_freedom: usize,
     /// The points and entities whose unknowns are all determined, e.g. for their colour in the application.
     pub determined: Vec<Name>,
+    /// The circles and the arcs whose radius the constraints determine, wherever their points can still move.
+    pub held_radii: Vec<Name>,
     /// Points with a curve each that the constraints hold them on ([`SketchAnalysis::held_on`]).
     held: Vec<(Name, Name)>,
 }
@@ -46,12 +49,13 @@ impl SketchAnalysis {
     /// A lookup per object named, and sorting them.
     pub(crate) fn rename(&mut self, renamed: &BTreeMap<Name, Name>) {
         let held = self.held.iter_mut().flat_map(|(point, curve)| [point, curve]);
-        for name in self.determined.iter_mut().chain(held) {
+        for name in self.determined.iter_mut().chain(&mut self.held_radii).chain(held) {
             if let Some(new) = renamed.get(name) {
                 *name = new.clone();
             }
         }
         self.determined.sort();
+        self.held_radii.sort();
         self.held.sort();
     }
 
@@ -80,6 +84,14 @@ impl SketchAnalysis {
     /// O(log n) comparisons of names.
     pub fn is_determined(&self, name: &Name) -> bool {
         self.determined.binary_search(name).is_ok()
+    }
+
+    /// True if the constraints determine the radius of the circle or the arc of this name.
+    ///
+    /// # Cost
+    /// O(log n) comparisons of names.
+    pub fn is_radius_held(&self, name: &Name) -> bool {
+        self.held_radii.binary_search(name).is_ok()
     }
 }
 
@@ -140,10 +152,53 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
         }
     }
     determined.sort();
+    let mut held_radii: Vec<Name> = sketch
+        .entities()
+        .filter(|&(id, _)| radius_stays(sketch, system, &free, id))
+        .map(|(_, entity)| entity.name.clone())
+        .collect();
+    held_radii.sort();
     SketchAnalysis {
         degrees_of_freedom,
         determined,
+        held_radii,
         held: held(sketch, system, &free),
+    }
+}
+
+/// Whether `entity` is a circle or an arc whose radius no free direction of the solved system changes: of a circle its
+/// unknown, of an arc the distance of its start from its centre. Not told, and so false, for an arc of an instance,
+/// whose points follow its original without unknowns.
+///
+/// # Cost
+/// O(free directions of the blocks these unknowns are in).
+fn radius_stays(sketch: &Sketch, system: &System, free: &Freedom, entity: EntityId) -> bool {
+    match &sketch.entity(entity).geometry {
+        EntityGeometry::Circle(_) => system.radius_column(entity).is_some_and(|c| !free.moves(c)),
+        EntityGeometry::Arc(arc) => {
+            if ![arc.start, arc.center].into_iter().all(|p| system.has_unknowns(p)) {
+                return false;
+            }
+            let at = |p: SketchPointId| sketch.point(p).position;
+            let Some(outwards) = (at(arc.start) - at(arc.center)).normalized() else {
+                return false;
+            };
+            let (start, center) = (system.point_column(arc.start), system.point_column(arc.center));
+            let derivatives: Vec<(usize, f64)> = (0..system.dimension())
+                .flat_map(|k| [(start + k, outwards[k]), (center + k, -outwards[k])])
+                .collect();
+            !free.changes(&derivatives)
+        }
+        EntityGeometry::Point(_)
+        | EntityGeometry::Line(_)
+        | EntityGeometry::Ellipse(_)
+        | EntityGeometry::EllipticalArc(_)
+        | EntityGeometry::Conic(_)
+        | EntityGeometry::InterpolatingSpline(_)
+        | EntityGeometry::ControlPointSpline(_)
+        | EntityGeometry::Text(_)
+        | EntityGeometry::FixedCurve(_)
+        | EntityGeometry::FixedPlane(_) => false,
     }
 }
 

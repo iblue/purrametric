@@ -21,6 +21,7 @@ import {
   samePosition,
   type ToolContext,
 } from './tools';
+import { FLAT } from './space';
 
 const NO_POLYLINE = new Float32Array(0);
 
@@ -339,6 +340,7 @@ export const TOOL_CONTEXT: ToolContext = {
   editedPattern: null,
   pattern: null,
   activeField: null,
+  plane: FLAT,
   lookup: TEST_LOOKUP,
   outside: NO_OUTSIDE_CURVES,
   sameClick: samePosition,
