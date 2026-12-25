@@ -395,11 +395,7 @@ fn assert_sound(s: &Sketch, case: &str) {
             _ => continue,
         };
         let [ca, cb] = [a, b].map(|e| curve_of(s, e, case).expect("a curve"));
-        let joint = [ca.start, ca.end]
-            .into_iter()
-            .flatten()
-            .find(|&p| [cb.start, cb.end].contains(&Some(p)));
-        let Some(joint) = joint else { continue };
+        let Some(joint) = s.common_point(a, b) else { continue };
         let (Some(from_a), Some(from_b)) = (leaving(&ca, joint), leaving(&cb, joint)) else {
             continue;
         };
@@ -438,11 +434,40 @@ fn loose(s: &Sketch, case: &str) -> f64 {
     most
 }
 
+/// Checks that a bridge goes on smoothly from each curve at the end it was asked for at, where it has G1 or more.
+fn assert_bridged(before: &Sketch, ends: &[BridgeEnd<SketchRef, SketchRef>; 2], after: &Sketch, case: &str) {
+    let mut new = after.entities().filter(|(_, e)| before.entity_id(&e.name).is_err());
+    let bridge = new.find(|(_, e)| matches!(e.geometry, EntityGeometry::ControlPointSpline(_)));
+    let bridge = curve_of(after, bridge.expect("the bridge").0, case).expect("a spline has a curve");
+    for end in ends.iter().filter(|end| end.continuity != Continuity::G0) {
+        let (SketchRef::Name(curve), BridgeContact::End(SketchRef::Name(point))) = (&end.curve, &end.contact) else {
+            unreachable!("the bridges of these sequences run from ends that are there")
+        };
+        let point = after.point_id(point).expect("the end stays");
+        let curve = curve_of(after, after.entity_id(curve).expect("the curve stays"), case).expect("a curve");
+        let [from_bridge, from_curve] = [&bridge, &curve].map(|c| leaving(c, point).expect("an end of both"));
+        let open = (from_bridge + from_curve).length();
+        assert!(open <= OFF, "{case}: the bridge is open by {open} at {:?}", end.contact);
+    }
+}
+
 /// Checks what an edit leaves alone: an edit that keeps the curve of a spline leaves every curve where it was, and one
-/// that says how a spline goes on leaves every point where it was but the handles.
+/// that says how a spline goes on leaves every point where it was but the handles, as a bridge leaves every point.
 fn assert_left_alone(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     let Act::Edit(edits) = act else { return };
     let [edit] = &edits[..] else { return };
+    if let SketchEdit::Bridge { ends } = edit {
+        for (_, p) in before.points() {
+            let now = after.point_id(&p.name).expect("a bridge takes no point away");
+            let moved = after.point(now).position.dist(p.position);
+            assert!(
+                moved <= OFF || moved <= OFF + loose(before, case),
+                "{case}: {} moves by {moved}",
+                p.name.to_text()
+            );
+        }
+        return assert_bridged(before, ends, after, case);
+    }
     let named_spline = |r: &SketchRef| match r {
         SketchRef::Name(name) => Some(before.entity_id(name).expect("an entity of the sketch")),
         _ => None,

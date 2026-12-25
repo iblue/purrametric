@@ -1540,6 +1540,9 @@ impl Coded for SketchError {
             SketchError::OnlyTangent(name) => {
                 data.segment("OnlyTangent").objects([name]);
             }
+            SketchError::MeetsTwice(name) => {
+                data.segment("MeetsTwice").objects([name]);
+            }
         }
     }
 }

@@ -107,8 +107,9 @@ impl Sketch {
     /// is no end of its curve; [`SketchError::WrongEntityKind`] for a curve without a curve where it was solved, a
     /// contact inside a curve that holds no point at a fraction, or a curve that does not take the continuity asked (as
     /// the constraint checks it); [`SketchError::OnlyTangent`] for more than G1 with a spline through points;
-    /// [`SketchError::Degenerate`] with the name the bridge would have where its contacts coincide or a curve does not
-    /// run on at its contact; those of [`Sketch::leg_at`].
+    /// [`SketchError::MeetsTwice`] with a curve that has both contacts, for more than G1 at one that no constraint can
+    /// name ([`Sketch::joined_at`]); [`SketchError::Degenerate`] with the name the bridge would have where its contacts
+    /// coincide or a curve does not run on at its contact; those of [`Sketch::leg_at`].
     pub(crate) fn bridge(&mut self, ends: [BridgeEnd<EntityId, SketchPointId>; 2]) -> Result<Vec<Name>, SketchError> {
         if ends.iter().any(|end| !ValueRange::Positive.contains(end.tension)) {
             return Err(SketchError::OutOfRange(ValueRange::Positive));
@@ -181,6 +182,9 @@ impl Sketch {
             points.extend(made);
         }
         points.push(contacts[1]);
+        if self.runs_from_its_second_contact(&ends, contacts) {
+            points.reverse();
+        }
         let spline = EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
             points,
             degree,
@@ -191,48 +195,41 @@ impl Sketch {
         let id = self.entity_id(&made[0])?;
         let mut shown = Vec::new();
         for (k, end) in ends.iter().enumerate() {
-            let mut constraints = Vec::new();
+            let mut hold = |sketch: &mut Sketch, constraint: Constraint<SketchPointId, EntityId>| {
+                sketch.check_constraint(&constraint)?;
+                made.push(sketch.insert_constraint(constraint).1);
+                Ok::<(), SketchError>(())
+            };
             if touches[k].end.is_none() {
-                constraints.push(Constraint::Value(ValueConstraint::CurveFraction {
+                let at_fraction = ValueConstraint::CurveFraction {
                     point: contacts[k],
                     curve: end.curve,
                     value: touches[k].fraction,
-                }));
+                };
+                hold(self, Constraint::Value(at_fraction))?;
             }
-            let level = match end.continuity {
-                Continuity::G0 => None,
+            let partner = match end.continuity {
+                Continuity::G0 => continue,
                 Continuity::G1 => {
                     let (partner, names) = self.leg_at(end.curve, contacts[k])?;
                     shown.extend(names);
-                    Some(GeometricConstraint::Tangent {
-                        curve_a: id,
-                        curve_b: partner,
-                    })
+                    partner
                 }
-                Continuity::G2 => Some(GeometricConstraint::CurvatureContinuous {
-                    curve_a: id,
-                    curve_b: end.curve,
-                }),
-                Continuity::G3 => Some(GeometricConstraint::G3 {
-                    curve_a: id,
-                    curve_b: end.curve,
-                }),
+                Continuity::G2 | Continuity::G3 => end.curve,
             };
-            if let Some(level) = level {
-                constraints.push(Constraint::Geometric(level));
-                constraints.push(Constraint::Value(ValueConstraint::DistanceRatio {
-                    a: contacts[k],
-                    b: legs[k],
-                    c: contacts[0],
-                    d: contacts[1],
-                    parts: u32::try_from(degree).expect("the degree of a bridge is at most 7"),
-                    value: end.tension,
-                }));
-            }
-            for constraint in constraints {
-                self.check_constraint(&constraint)?;
-                made.push(self.insert_constraint(constraint).1);
-            }
+            let level = self
+                .joined_at([id, partner], [contacts[k], legs[k]], end.continuity)
+                .ok_or_else(|| SketchError::MeetsTwice(self.entity(end.curve).name.clone()))?;
+            hold(self, Constraint::Geometric(level))?;
+            let tension = ValueConstraint::DistanceRatio {
+                a: contacts[k],
+                b: legs[k],
+                c: contacts[0],
+                d: contacts[1],
+                parts: u32::try_from(degree).expect("the degree of a bridge is at most 7"),
+                value: end.tension,
+            };
+            hold(self, Constraint::Value(tension))?;
         }
         // The spline, its points, its legs and its constraints.
         let spline_name = made.remove(0);
@@ -241,6 +238,62 @@ impl Sketch {
         all.extend(made);
         all.extend(shown);
         Ok(all)
+    }
+
+    /// Whether a bridge between the contacts `contacts` has to run from the second to the first, so that the constraint
+    /// of a G2 or G3 can name its contact ([`Sketch::joined_at`]) with a curve that ends at both: it can where the bridge
+    /// or that curve starts there. From the first to the second where both ways do or neither does.
+    fn runs_from_its_second_contact(
+        &self,
+        ends: &[BridgeEnd<EntityId, SketchPointId>; 2],
+        contacts: [SketchPointId; 2],
+    ) -> bool {
+        let names_all = |first: usize| {
+            ends.iter().enumerate().all(|(k, end)| {
+                let runs_to_it = self.entity(end.curve).geometry.ends() == Some((contacts[1 - k], contacts[k]));
+                k == first || end.continuity.order() < 2 || !runs_to_it
+            })
+        };
+        !names_all(0) && names_all(1)
+    }
+
+    /// The constraint that holds the bridge `bridge` and the curve `partner` at the contact `joint` with the continuity
+    /// `level`. It names two curves and holds them at their common point ([`Sketch::common_point`]), of two shared ends
+    /// the first along the curve it names first. So the curves are named in the order that gives the contact; where
+    /// neither does, a G1 holds the leg of the bridge there instead, which has no other point on the partner.
+    ///
+    /// # Parameters
+    /// - `next`: the control point of the bridge after the contact.
+    ///
+    /// # Returns
+    /// None for a G2 or a G3 whose contact neither order gives.
+    ///
+    /// # Preconditions
+    /// `level` is G1 or more; a contact inside the partner is held there; the bridge has its legs.
+    ///
+    /// # Cost
+    /// That of [`Sketch::common_point`].
+    fn joined_at(
+        &self,
+        [bridge, partner]: [EntityId; 2],
+        [joint, next]: [SketchPointId; 2],
+        level: Continuity,
+    ) -> Option<GeometricConstraint<SketchPointId, EntityId>> {
+        let told = [[bridge, partner], [partner, bridge]]
+            .into_iter()
+            .find(|&[a, b]| self.common_point(a, b) == Some(joint));
+        match level {
+            Continuity::G0 => unreachable!("a G0 holds the contact alone"),
+            Continuity::G1 => {
+                let by_leg = || [self.leg([joint, next]).expect("a bridge has its legs"), partner];
+                let [curve_a, curve_b] = told.unwrap_or_else(by_leg);
+                Some(GeometricConstraint::Tangent { curve_a, curve_b })
+            }
+            Continuity::G2 => {
+                told.map(|[curve_a, curve_b]| GeometricConstraint::CurvatureContinuous { curve_a, curve_b })
+            }
+            Continuity::G3 => told.map(|[curve_a, curve_b]| GeometricConstraint::G3 { curve_a, curve_b }),
+        }
     }
 
     /// Starts the spline of a continuity about to be added (principle 10): where `constraint` is a tangency, G2 or G3

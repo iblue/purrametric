@@ -1323,3 +1323,143 @@ fn a_continuity_holds_as_well_by_the_lengths_the_curves_have_grown_to() {
         }
     }
 }
+
+#[test]
+fn a_bridge_between_both_ends_of_one_curve_continues_it_at_each() {
+    let levels = [Continuity::G1, Continuity::G2, Continuity::G3];
+    let at = [(0.0, 0.0), (10.0, 25.0), (35.0, 30.0), (50.0, 0.0)];
+    let points = at.map(|(x, y)| SketchEdit::AddPoint {
+        position: Vec3::new(x, y, 0.0),
+    });
+    let arc = SketchEdit::AddShape {
+        shape: Shape::ArcThrough {
+            start: created(0, 0),
+            end: created(3, 0),
+            through: Vec3::new(25.0, 30.0, 0.0),
+        },
+        construction: false,
+    };
+    let spline = SketchEdit::AddEntity {
+        geometry: EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points: (0..4).map(|k| created(k, 0)).collect(),
+            degree: 3,
+            closed: false,
+            knots: None,
+        }),
+        construction: false,
+    };
+    for curve in [arc, spline] {
+        let (s, c) = empty().edit(&[&points[..], &[curve]].concat()).expect("solves");
+        let curve = &c[4][0];
+        for [from, to] in [[0, 3], [3, 0]] {
+            let ends = [&c[from][0], &c[to][0]];
+            for (first, second) in levels.into_iter().flat_map(|a| levels.map(|b| (a, b))) {
+                let case = format!("{} from {from} with {first:?} and {second:?}", curve.to_text());
+                let end = |k: usize, continuity| BridgeEnd {
+                    curve: named(curve),
+                    contact: BridgeContact::End(named(ends[k])),
+                    continuity,
+                    tension: 1.0,
+                };
+                let bridge = SketchEdit::Bridge {
+                    ends: [end(0, first), end(1, second)],
+                };
+                let (bridged, made) = s.edit(&[bridge]).expect("bridges");
+                for (_, p) in s.points() {
+                    let moved = p.position.dist(position(&bridged, &p.name));
+                    assert!(moved < 1e-9, "{case}: {:?} moved by {moved}", p.name);
+                }
+                let to = position(&bridged, ends[0]) + Vec3::new(4.0, -3.0, 0.0);
+                let dragged = bridged.drag(ends[0], to).expect("drags");
+                for (after, near) in [(&bridged, 1e-9), (&dragged, 1e-6)] {
+                    for end in ends {
+                        let open = bend(after, [&made[0][0], curve], end);
+                        assert!(open < near, "{case}: open by {open} at {:?}", end);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bridge_from_the_corner_of_two_lines_to_the_far_end_of_one_leaves_both_where_they_are() {
+    for far in [Vec3::new(50.0, -80.0, 0.0), Vec3::new(-50.0, -80.0, 0.0)] {
+        let points = [Vec3::ZERO, Vec3::new(100.0, 0.0, 0.0), far];
+        let line = |end: usize| SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(0, 0),
+                end: created(end, 0),
+            }),
+            construction: false,
+        };
+        let points = points.map(|position| SketchEdit::AddPoint { position });
+        let (s, c) = empty()
+            .edit(&[&points[..], &[line(1), line(2)]].concat())
+            .expect("solves");
+        // From the corner on from the second line, back to the first line at its far end.
+        let (curves, ends) = ([&c[4][0], &c[3][0]], [&c[0][0], &c[1][0]]);
+        for level in [Continuity::G1, Continuity::G2, Continuity::G3] {
+            let (bridged, made) = s.edit(&[bridge_between(curves, ends, level)]).expect("bridges");
+            for (_, p) in s.points() {
+                assert!(p.position.dist(position(&bridged, &p.name)) < 1e-9, "{level:?}: moved");
+            }
+            for (curve, end) in curves.into_iter().zip(ends) {
+                assert!(bend(&bridged, [&made[0][0], curve], end) < 1e-9, "{level:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bridge_from_inside_a_curve_to_its_own_end_takes_g1_there_and_no_more() {
+    let points = [(0.0, 0.0), (10.0, 25.0), (35.0, 30.0), (50.0, 0.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let (s, c) = {
+        let points = points.map(|position| SketchEdit::AddPoint { position });
+        let spline = SketchEdit::AddEntity {
+            geometry: EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+                points: (0..4).map(|k| created(k, 0)).collect(),
+                degree: 3,
+                closed: false,
+                knots: None,
+            }),
+            construction: false,
+        };
+        empty().edit(&[&points[..], &[spline]].concat()).expect("solves")
+    };
+    let curve = &c[4][0];
+    let bridge = |inside: Continuity, at_end: Continuity| {
+        let end = |contact, continuity| BridgeEnd {
+            curve: named(curve),
+            contact,
+            continuity,
+            tension: 1.0,
+        };
+        let near = BridgeContact::Near {
+            near: Vec3::new(15.0, 20.0, 0.0),
+            flip: false,
+        };
+        SketchEdit::Bridge {
+            ends: [end(near, inside), end(BridgeContact::End(named(&c[3][0])), at_end)],
+        }
+    };
+    let (bridged, made) = s.edit(&[bridge(Continuity::G1, Continuity::G2)]).expect("bridges");
+    for (_, p) in s.points() {
+        assert!(p.position.dist(position(&bridged, &p.name)) < 1e-9, "moved");
+    }
+    assert!(bend(&bridged, [&made[0][0], curve], &c[3][0]) < 1e-9);
+    // Inside, the tangent of the bridge is that of the curve at the contact.
+    let place = position(&bridged, &made[0][1]);
+    let tangents = [&made[0][0], curve].map(|name| {
+        let of = bridged
+            .entity_curve(entity_id(&bridged, name))
+            .expect("a curve")
+            .expect("a curve");
+        let (t, away) = of.curve.project(place, of.t0, of.t1);
+        assert!(away < 1e-9);
+        of.curve.derivative(t).normalized().expect("regular")
+    });
+    assert!(tangents[0].cross(tangents[1]).length() < 1e-9);
+    let refused = s.edit(&[bridge(Continuity::G2, Continuity::G1)]);
+    assert_eq!(refused.err(), Some(SketchError::MeetsTwice(curve.clone())));
+}
