@@ -1,0 +1,36 @@
+blend.A | chain of 1 edges, convex, cross section Some(1.0)
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 0.0, y: 0.0, z: 10.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=10, plane; r = 1
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 8.999999999999998, y: -1.0 })
+fold.surface | torus R=8.999999999999998 r=1
+fold.facing | normal Vec3 { x: 0.03676955262170017, y: -0.7061501256815016, z: 0.7071067811865471 }, away from the centre Vec3 { x: 0.0367695526217002, y: -0.7061501256815017, z: 0.707106781186547 }: reversed false
+blend.B1 | torus R=8.999999999999998 r=1: normal_reversed false, radius 1, width 1.0000
+blend.B4 | edge over [4.764, 7.802], piece over [3.559, 9.008]
+ssi.no-closed-form | torus R=8.999999999999998 r=1 x cylinder r=10: no closed form applies to this position
+ssi.region | a = torus R=8.999999999999998 r=1, b = cylinder r=10, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 2.2389993612934767, y: 0.0 }, max: Vec2 { x: 6.084015351124907, y: 6.283185307179586 } }
+ssi.clean | 2 start points, 2 after merging those within the tolerance
+num.newton | 2 unknowns, target 1.00e-8
+0: |r| = 2.178e-15
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 2.512e-15, sin θ = 1.0000
+ssi.guide | ahead: 71 nodes, step width 0.009 .. 1.001, ended by Boundary { t: 36.27530809312534, bound: 36.27530809312534, limit: None }
+ssi.guide | behind: 11 nodes, step width 0.999 .. 1.001, ended by Boundary { t: -10.845000396477868, bound: -10.845000396477868, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 261 points over [-10.8450, 36.2753], closed: false, seed 0.0000000000000025121479338940403 from its start
+ssi.skip | start at [0.5200000000000033, -9.986470848102446, 9.0] lies on a branch already traced
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.no-closed-form | torus R=8.999999999999998 r=1 x cylinder r=10: no closed form applies to this position
+ssi.region | a = torus R=8.999999999999998 r=1, b = cylinder r=10, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 6.482355263234266, y: 0.0 }, max: Vec2 { x: 10.327371253065694, y: 6.283185307179586 } }
+ssi.clean | 2 start points, 2 after merging those within the tolerance
+num.newton | 2 unknowns, target 1.04e-9
+0: |r| = 1.776e-15
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 5.551e-16, sin θ = 0.1039
+ssi.guide | ahead: 39 nodes, step width 0.010 .. 1.001, ended by Boundary { t: 23.56015552950012, bound: 23.56015552950012, limit: None }
+ssi.guide | behind: 39 nodes, step width 0.010 .. 1.001, ended by Boundary { t: -23.560155529500136, bound: -23.560155529500136, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 249 points over [-23.5602, 23.5602], closed: false, seed 0.0000000000000005551115123125783 from its start
+ssi.skip | start at [-8.614615381283798, 2.605456167253311, 10.0] lies on a branch already traced
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+blend.B2 | piece 0 side 0 on FaceId(31): [Entering, Leaving]; piece 0 side 1 on FaceId(30): []
+procedural.first | start Section(4.764412443612639, [Vec2 { x: -1.5187728635669473, y: 9.0 }, Vec2 { x: 0.4679999999999958, y: -8.9878237632922 }]), radius 1
+procedural.first | start Section(4.764412443612639, [Vec2 { x: -1.5187728635669473, y: 9.0 }, Vec2 { x: 0.4679999999999958, y: -8.9878237632922 }]), radius 1
+procedural.first | start Section(-1.7365760671685888, [Vec2 { x: -2.3259415053225885, y: 9.0 }, Vec2 { x: -6.168549517448875, y: -6.553548416793624 }]), radius 1
+blend.failed | WallBeyondEnd(VertexId(35), FaceId(7))

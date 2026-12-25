@@ -1,0 +1,28 @@
+description = "A chamfer of 3 and a round of 3 on two plates, each between two steps that stand square to the blended edge. At the start of the edge the step is deeper than the contact on the top lies from the edge (3.01 and 3.1), and the blend runs out through it. At the end it is not as deep (2.99 and 2.9): the contact passes it by, and a flat face closes the blend beside the step, in its plane."
+
+# Checked by hand: each plate is a prism of 740 mm² by 10 mm. The blend takes its section (4.5 mm² and (1 − π/4)·9 mm²)
+# over the 20 mm between the steps. Of the area go the strips of 3 mm on the top and the front, the section on the deeper
+# step and as much of it as the lower step holds; the slope or the quarter cylinder comes, and beside the lower step the
+# rest of the section as a flat face (0.00005 and 0.0000556 mm²).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 29
+vertices = 19
+genus = 0
+volume = 7310.0
+area = 2635.852913742386
+centroid = [20.004103967168, 10.808480164159, 4.950752393981]
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 12
+edges = 29
+vertices = 19
+genus = 0
+volume = 7361.371669411541
+area = 2650.385057678485
+centroid = [20.040753274454, 50.741627859493, 4.977279144609]
