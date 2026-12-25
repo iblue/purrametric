@@ -279,10 +279,15 @@ export interface SketchTool<S> {
   /** The position the tool draws from, for aligning the pointer with it, or none. */
   anchor(state: S): SketchPosition | null;
   /**
-   * The position of what the tool holds under the pointer (a pressed point, the place a pressed curve was grabbed),
-   * which the work plane of a 3D sketch passes through while there is no anchor; none if not given.
+   * Where the tool took hold of what it moves (a pressed point, the place a pressed curve was grabbed): the work plane
+   * of a 3D sketch and the axes the pointer follows there pass through it while there is no anchor; none if not given.
    */
-  held?(state: S, lookup: SketchLookup): SketchPosition | null;
+  held?(state: S): SketchPosition | null;
+  /**
+   * The state after the user took another work plane: what the tool moves goes on from where it is now; unchanged if
+   * not given.
+   */
+  onNewPlane?(state: S, lookup: SketchLookup): S;
   /**
    * The dimension whose label the tool places now: a free position of a 3D sketch goes on its plane (see
    * `dimensionPlane`) instead of the work plane; none if it places none.
@@ -328,7 +333,9 @@ export interface ToolInstance {
   draft(cursor: Snap | null, context: ToolContext): readonly Op[] | null;
   preview(cursor: Snap | null): ToolPreview;
   anchor(): SketchPosition | null;
-  held(lookup: SketchLookup): SketchPosition | null;
+  held(): SketchPosition | null;
+  /** Takes over another work plane (see `SketchTool.onNewPlane`). */
+  takePlane(lookup: SketchLookup): void;
   labelOf(lookup: SketchLookup): DimensionGeometry | null;
   /** See `SketchTool.lineFrom`. */
   lineFrom(): LineOrigin | null;
@@ -370,7 +377,10 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
       tool.pending?.(context) ?? (cursor && (tool.draft?.(state, cursor, context)?.ops ?? null)),
     preview: (cursor) => tool.preview(state, cursor),
     anchor: () => tool.anchor(state),
-    held: (lookup) => tool.held?.(state, lookup) ?? null,
+    held: () => tool.held?.(state) ?? null,
+    takePlane(lookup) {
+      state = tool.onNewPlane?.(state, lookup) ?? state;
+    },
     labelOf: (lookup) => tool.labelOf?.(state, lookup) ?? null,
     lineFrom: () => tool.lineFrom?.(state) ?? null,
     excluded: (lookup) => tool.excluded?.(state, lookup) ?? NOTHING_EXCLUDED,
@@ -525,5 +535,5 @@ export function send(batch: SketchBatch): ToolEffect {
 
 /** Whether two positions coincide in the sketch: the same point, so nothing could be drawn between them. */
 export function samePosition(a: SketchPosition, b: SketchPosition): boolean {
-  return a[0] === b[0] && a[1] === b[1];
+  return a.every((coordinate, axis) => coordinate === b[axis]);
 }

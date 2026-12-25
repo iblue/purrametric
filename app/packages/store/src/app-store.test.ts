@@ -836,16 +836,18 @@ describe('createApp', () => {
     kernel.failSketchOps = true;
     await app.actions.editSketch([{ type: 'addPoint', position: [0, 0, 0] }]);
     await app.actions.editSketch([{ type: 'addPoint', position: [1, 0, 0] }]);
-    await app.actions.dragPoint(50, [3, 3, 0]);
+    await app.actions.dragPoint(50, [3, 3, 0], null);
     expect(app.store.getState().notices).toHaveLength(1);
   });
 
   it('drags without history and ends the drag as one step', async () => {
     const { app, transport } = await started();
     await openNewSketch(app);
-    await app.actions.dragPoint(100, [1, 2, 0]);
+    await app.actions.dragPoint(100, [1, 2, 0], null);
     await app.actions.endDrag([]);
-    expect(transport.requestsOf('dragSketch')).toEqual([{ type: 'dragSketch', point: 100, target: [1, 2, 0] }]);
+    expect(transport.requestsOf('dragSketch')).toEqual([
+      { type: 'dragSketch', point: 100, target: [1, 2, 0], sight: null },
+    ]);
     expect(transport.requestsOf('endDrag')).toHaveLength(1);
   });
 

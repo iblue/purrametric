@@ -132,7 +132,12 @@ point: NameId,
 /**
  * Where the pointer is, in the sketch's coordinates.
  */
-target: [number, number, number], } | { "type": "dragSketchEntity", 
+target: [number, number, number], 
+/**
+ * In a 3D sketch the direction in which the pointer is seen, of any length but 0: where the constraints keep
+ * the point off the target, it goes to the line of sight through it. None in every other sketch.
+ */
+sight: [number, number, number] | null, } | { "type": "dragSketchEntity", 
 /**
  * The entity.
  */
@@ -144,7 +149,11 @@ grab: [number, number, number],
 /**
  * Where the pointer is, in the sketch's coordinates.
  */
-target: [number, number, number], } | { "type": "endDrag", 
+target: [number, number, number], 
+/**
+ * As for [`RequestBody::DragSketch`].
+ */
+sight: [number, number, number] | null, } | { "type": "endDrag", 
 /**
  * The operations, in order.
  */

@@ -12,6 +12,7 @@ use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{CircleEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::shape::Shape;
+use crate::sight::Pointer;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{SOLVED, condition, created, dimension, entity_id, ground, named, position, sketch_name};
 
@@ -304,6 +305,98 @@ fn a_dragged_point_of_a_spatial_sketch_follows_in_z() {
     let target = Vec3::new(1.0, 2.0, 9.0);
     let dragged = s.drag(&c[0][0], target).expect("a free point follows");
     assert!(position(&dragged, &c[0][0]).coincides(target, SOLVED));
+}
+
+/// The direction in which a view from the front, the right and above sees a part.
+const FROM_THE_CORNER: Vec3 = Vec3::new(-1.0, 1.0, -1.0);
+
+/// The pointer at `at`, seen from the corner.
+fn seen(at: Vec3) -> Pointer {
+    Pointer::seen_along(at, FROM_THE_CORNER).expect("a direction")
+}
+
+/// How far `p` lies off the line of sight of `pointer`: what a user sees between them.
+fn beside(p: Vec3, pointer: &Pointer) -> f64 {
+    p.dist(p.nearest_on_line(pointer.at(), pointer.sight().expect("a pointer in space")))
+}
+
+#[test]
+fn an_arc_in_space_takes_its_radius_to_where_the_pointer_is_seen_on_its_plane() {
+    let (s, c) = build(&tilted_arc_edits(0, 0.0, 2.0, None));
+    let arc = &c[4][0];
+    assert!(!s.analysis().is_radius_held(arc));
+    let [center, start, grab, end] = arc_points(&s, arc);
+    // Seen from the corner, the plane of the arc stands edge-on.
+    let from_above = Vec3::new(-1.0, 1.0, -3.0);
+    let shifts = [
+        (3.0, 0.0, 0.0),
+        (0.0, 3.0, 0.0),
+        (-2.0, 2.0, 0.0),
+        (0.0, 0.0, 4.0),
+        (-1.0, -1.0, 0.0),
+    ];
+    for (x, y, z) in shifts {
+        let pointer = Pointer::seen_along(grab + Vec3::new(x, y, z), from_above).expect("a direction");
+        let pulls = s.entity_pulls(arc, grab, pointer).expect("an arc");
+        let dragged = s.drag_pulls(&pulls).expect("a free arc");
+        let [c1, s1, m1, e1] = arc_points(&dragged, arc);
+        assert!(c1.coincides(center, SOLVED), "the centre stays");
+        let radius = m1.dist(c1);
+        for (was, is) in [(start, s1), (grab, m1), (end, e1)] {
+            assert!(
+                is.coincides(center + (was - center) * (radius / 5.0), SOLVED),
+                "along its radius"
+            );
+        }
+        // The circle of the arc passes the pointer as it is seen.
+        let n = arc_normal(&s, arc);
+        let there = pointer.on_plane(center, n);
+        assert!((there.dist(center) - radius).abs() < SOLVED && beside(there, &pointer) < SOLVED);
+        assert!((there - center).dot(n).abs() < SOLVED);
+    }
+}
+
+#[test]
+fn what_the_constraints_keep_off_the_place_of_the_pointer_goes_to_its_line_of_sight() {
+    // A line from (0, 0, 0) up to (0, 0, 10) along z whose start is fixed: its end can go up and down alone.
+    let mut edits = line_edits(0, Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0));
+    edits.push(condition(G::DepthLine { line: created(2, 0) }));
+    edits.push(condition(G::Fix { point: created(0, 0) }));
+    let (s, c) = build(&edits);
+    let (top, line) = (&c[1][0], &c[2][0]);
+    // Seen from the corner, the place (−5, 5, 10) at the height of the end is seen at (0, 0, 15).
+    let pointer = seen(Vec3::new(-5.0, 5.0, 10.0));
+    let by_end = s.drag(top, pointer).expect("solves");
+    assert!(position(&by_end, top).coincides(Vec3::new(0.0, 0.0, 15.0), 1e-3));
+    // Without a line of sight the end is as near to the place as it can be, and stays.
+    let by_place = s.drag(top, pointer.at()).expect("solves");
+    assert!(position(&by_place, top).coincides(Vec3::new(0.0, 0.0, 10.0), 1e-3));
+    // The line grabbed in its middle.
+    let grab = Vec3::new(0.0, 0.0, 5.0);
+    let pulls = s
+        .entity_pulls(line, grab, seen(Vec3::new(-5.0, 5.0, 5.0)))
+        .expect("a line");
+    let by_line = s.drag_pulls(&pulls).expect("solves");
+    assert!(
+        position(&by_line, &c[0][0]).coincides(Vec3::ZERO, SOLVED),
+        "the start is fixed"
+    );
+    assert!(position(&by_line, top).z > 14.0);
+}
+
+#[test]
+fn what_is_free_in_space_goes_to_the_place_of_the_pointer_and_not_only_to_its_line_of_sight() {
+    let (s, c) = build(&two_lines());
+    let shift = Vec3::new(5.0, 3.0, 0.0);
+    let (a, b) = (position(&s, &c[0][0]), position(&s, &c[1][0]));
+    let grab = (a + b) * 0.5;
+    let pulls = s.entity_pulls(&c[2][0], grab, seen(grab + shift)).expect("a line");
+    let dragged = s.drag_pulls(&pulls).expect("a free line");
+    assert!(position(&dragged, &c[0][0]).coincides(a + shift, SOLVED));
+    assert!(position(&dragged, &c[1][0]).coincides(b + shift, SOLVED));
+    let by_point = s.drag(&c[0][0], seen(a + shift)).expect("a free point");
+    assert!(position(&by_point, &c[0][0]).coincides(a + shift, SOLVED));
+    assert!(position(&by_point, &c[1][0]).coincides(b, SOLVED));
 }
 
 #[test]

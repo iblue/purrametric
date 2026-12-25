@@ -94,6 +94,7 @@ mod regions;
 mod runs_on;
 mod shape;
 mod shoulder;
+mod sight;
 mod sketch;
 mod snap_points;
 mod solve;
@@ -109,6 +110,9 @@ mod wall;
 mod random_conics_tests;
 #[cfg(test)]
 mod sequence_tests;
+
+#[cfg(test)]
+mod spatial_sequence_tests;
 
 #[cfg(test)]
 mod test_support;
@@ -220,6 +224,7 @@ pub use place::{FacesLaidFlat, KeptTurns, PointPlace, SurfacePlace};
 pub use profiles::SketchProfile;
 pub use regions::Region;
 pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};
+pub use sight::Pointer;
 pub use sketch::{FramePlane, Sketch, SketchSpace};
 pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, snap_points};
 pub use solve::DragPull;

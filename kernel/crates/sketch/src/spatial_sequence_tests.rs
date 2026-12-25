@@ -1,0 +1,1033 @@
+//! Random sequences of what a user does to a 3D sketch: drawing lines, arcs and splines, relating them to each other,
+//! to the axes and the planes of the frame and to edges of the model, dimensioning, cutting, dragging points and whole
+//! curves along any line of sight, and changing the model under the sketch. After every act the sketch is measured from
+//! the places of its points alone, without the equations the solver uses. A sequence depends on its number only, so
+//! that one that fails is found again. Every build runs the first ones, and [`many_spatial_sequences_are_told`] any
+//! others.
+
+use std::collections::BTreeSet;
+use std::f64::consts::{PI, TAU};
+use std::sync::Arc;
+
+use pm_geometric_algorithms::GeometricAlgorithmsCurve;
+use pm_geometry::{Circle, CubicEnds, Curve, CurveEval, Frame, NurbsCurve};
+use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec3, cos, sin};
+
+use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+use crate::derivation::{DerivationKind, Derived, DerivedKey};
+use crate::edit::{SketchEdit, SketchRef, SplitPlace};
+use crate::entity::{
+    ArcEntity, ControlPointSplineEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity,
+};
+use crate::error::SketchError;
+use crate::id::{EntityId, SketchPointId};
+use crate::sequence_tests::{Doing, chosen};
+use crate::sight::Pointer;
+use crate::sketch::{Sketch, SketchSpace};
+use crate::test_support::{Nowhere, created, ground, named, sketch_name};
+
+/// How many sequences run: enough for every act with every other, and few enough for a test of every build.
+const SEQUENCES: u64 = 60;
+
+/// The acts of a sequence.
+const ACTS: u32 = 25;
+
+/// The first acts of a sequence draw, so that there is something to edit.
+const DRAWN_FIRST: u32 = 3;
+
+/// The side of the cube the sketches are drawn in, in mm.
+const ROOM: f64 = 100.0;
+
+/// How far a place may be off, in mm: five linear resolutions, because a solve ends within one per equation and a place
+/// measured here depends on a few.
+const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
+
+/// The steps of a drag, each solved from the one before it as while the pointer moves.
+const DRAG_STEPS: u32 = 5;
+
+/// How the model lies: turned about the z axis by the angle, then moved by the vector.
+#[derive(Clone, Copy, Debug)]
+struct Lie {
+    /// The angle, in radians.
+    turn: f64,
+    /// The way, in mm.
+    shift: Vec3,
+}
+
+impl Lie {
+    /// The model as the sketch takes it first.
+    const FIRST: Lie = Lie {
+        turn: 0.0,
+        shift: Vec3::ZERO,
+    };
+
+    /// A direction of the model.
+    fn vector(&self, v: Vec3) -> Vec3 {
+        let (s, c) = (sin(self.turn), cos(self.turn));
+        Vec3::new(c * v.x - s * v.y, s * v.x + c * v.y, v.z)
+    }
+
+    /// A point of the model.
+    fn point(&self, p: Vec3) -> Vec3 {
+        self.vector(p) + self.shift
+    }
+}
+
+/// The edges of the model a sketch takes: a straight one, one on an arc, one on a circle all around and one on a
+/// B-spline.
+const EDGES: u32 = 4;
+
+/// The edge `edge` of the model.
+fn model(edge: u32) -> Name {
+    Name::numbered(None, Token::SideEdge, edge)
+}
+
+/// What `Convert` yields for the edge `edge` of the model as it lies.
+fn taken(edge: u32, lie: &Lie) -> Derived {
+    let mut derived = Derived::in_space(SketchSpace::Spatial);
+    let key = |role| DerivedKey::new(role, vec![model(edge)]);
+    let geometry = match edge {
+        1 => {
+            let start = derived.point(key(Token::Start), lie.point(Vec3::new(-30.0, 20.0, 10.0)));
+            let end = derived.point(key(Token::End), lie.point(Vec3::new(20.0, 30.0, 40.0)));
+            EntityGeometry::Line(LineEntity { start, end })
+        }
+        2 | 3 => {
+            let (normal, x) = (Vec3::new(0.3, -0.5, 1.0), Vec3::X);
+            let center = lie.point(Vec3::new(10.0, -20.0, 5.0 * f64::from(edge)));
+            let frame = Frame::new(center, lie.vector(normal), lie.vector(x)).expect("a frame");
+            let circle = Circle::new(frame, 15.0);
+            let at = |t: f64| circle.eval(t);
+            if edge == 2 {
+                let center = derived.point(key(Token::Center), center);
+                let start = derived.point(key(Token::Start), at(0.3));
+                let mid = derived.point(key(Token::Mid), at(1.4));
+                let end = derived.point(key(Token::End), at(2.5));
+                EntityGeometry::Arc(ArcEntity {
+                    center,
+                    start,
+                    mid,
+                    end,
+                })
+            } else {
+                derived.point(key(Token::Center), center);
+                EntityGeometry::FixedCurve(FixedCurveEntity {
+                    curve: Arc::new(Curve::Circle(circle)),
+                    t0: 0.0,
+                    t1: TAU,
+                    ends: None,
+                    on_faces: None,
+                })
+            }
+        }
+        _ => {
+            let through = [
+                Vec3::new(-40.0, -10.0, 0.0),
+                Vec3::new(-20.0, 5.0, 15.0),
+                Vec3::new(0.0, -5.0, 25.0),
+                Vec3::new(30.0, 10.0, 20.0),
+            ];
+            let through = through.map(|p| lie.point(p));
+            let nodes = [0.0, 0.3, 0.6, 1.0];
+            let curve = NurbsCurve::interpolating(&nodes, &through, CubicEnds::Open([None, None])).expect("regular");
+            let start = derived.point(key(Token::Start), through[0]);
+            let end = derived.point(key(Token::End), through[3]);
+            EntityGeometry::FixedCurve(FixedCurveEntity {
+                curve: Arc::new(Curve::Nurbs(Arc::new(curve))),
+                t0: 0.0,
+                t1: 1.0,
+                ends: Some([start, end]),
+                on_faces: None,
+            })
+        }
+    };
+    derived.entity(key(Token::Projected), geometry);
+    derived
+}
+
+/// What a drag takes hold of.
+#[derive(Clone, Debug)]
+enum Held {
+    /// A point.
+    Point(Name),
+    /// A whole curve, at a place on it.
+    Curve(Name, Vec3),
+}
+
+impl Held {
+    /// Where the pointer takes hold of it in `s`.
+    fn at(&self, s: &Sketch) -> Vec3 {
+        match self {
+            Held::Point(name) => s.point(s.point_id(name).expect("a point of the sketch")).position,
+            Held::Curve(_, grab) => *grab,
+        }
+    }
+}
+
+/// What a user does to a 3D sketch.
+#[derive(Clone, Debug)]
+enum Act {
+    /// A batch of edits.
+    Edit(Vec<SketchEdit>),
+    /// Something is pulled by `by`, seen along `sight`, and let go.
+    Drag { held: Held, by: Vec3, sight: Vec3 },
+    /// The model comes to lie another way.
+    Lie(Lie),
+}
+
+impl Act {
+    /// The sketch after it.
+    fn apply(&self, s: &Sketch) -> Result<Sketch, SketchError> {
+        match self {
+            Act::Edit(edits) => s.edit(edits).map(|(after, _)| after),
+            Act::Drag { held, by, sight } => {
+                let mut now = s.clone();
+                for step in 1..=DRAG_STEPS {
+                    let share = f64::from(step) / f64::from(DRAG_STEPS);
+                    let to = Pointer::seen_along(held.at(s) + *by * share, *sight).expect("a direction");
+                    let dragged = match held {
+                        // A whole curve is pulled from where it was when the drag began.
+                        Held::Curve(name, grab) => now.drag_pulls(&s.entity_pulls(name, *grab, to)?),
+                        Held::Point(name) => now.drag(name, to),
+                    };
+                    let dragged = match dragged {
+                        // The sketch stays before a curve is lost, and where it could only go away from the pointer.
+                        Err(SketchError::Degenerate(_) | SketchError::NotConverged(None)) => continue,
+                        dragged => dragged?,
+                    };
+                    if let Held::Point(name) = held {
+                        assert_follows(&now, &dragged, name, held.at(s) + *by * share, *sight);
+                    }
+                    now = dragged;
+                }
+                now.edit(&[]).map(|(after, _)| after)
+            }
+            Act::Lie(lie) => {
+                let edges = s.live_derivations().map(|(_, d)| {
+                    let source = d.sources[0].name();
+                    (1..=EDGES)
+                        .find(|&e| model(e) == *source)
+                        .expect("an edge of the model")
+                });
+                let derived: Vec<Derived> = edges.map(|edge| taken(edge, lie)).collect();
+                s.with_derived(&derived, &Nowhere)?
+                    .solve()?
+                    .edit(&[])
+                    .map(|(after, _)| after)
+            }
+        }
+    }
+}
+
+/// Draws the acts of one sequence.
+struct Hand {
+    random: SplitMix64,
+}
+
+/// An entity as the sketch has it.
+type Geometry = EntityGeometry<SketchPointId>;
+
+/// Whether an entity is a line.
+fn is_line(g: &Geometry) -> bool {
+    matches!(g, EntityGeometry::Line(_))
+}
+
+/// Whether an entity is a line, an arc or a curve of the model, which have a middle and hold a point.
+fn holds_points(g: &Geometry) -> bool {
+    matches!(
+        g,
+        EntityGeometry::Line(_) | EntityGeometry::Arc(_) | EntityGeometry::FixedCurve(_)
+    )
+}
+
+/// Whether an entity is one of the planes of the frame.
+fn is_plane(g: &Geometry) -> bool {
+    matches!(g, EntityGeometry::FixedPlane(_))
+}
+
+/// Whether an entity is a curve.
+fn is_curve(g: &Geometry) -> bool {
+    !matches!(g, EntityGeometry::FixedPlane(_) | EntityGeometry::Point(_))
+}
+
+impl Hand {
+    /// A number in 0..n.
+    fn below(&mut self, n: usize) -> usize {
+        self.random.below(n as u64) as usize
+    }
+
+    /// Yes once in `n`.
+    fn once_in(&mut self, n: usize) -> bool {
+        self.below(n) == 0
+    }
+
+    /// One of the list; none of an empty one.
+    fn of<T: Clone>(&mut self, list: &[T]) -> Option<T> {
+        (!list.is_empty()).then(|| list[self.below(list.len())].clone())
+    }
+
+    /// A vector whose coordinates are at most `most`.
+    fn vector(&mut self, most: f64) -> Vec3 {
+        let mut one = || self.random.between(-most, most);
+        Vec3::new(one(), one(), one())
+    }
+
+    /// A direction: one time of three along an axis of the frame.
+    fn direction(&mut self) -> Vec3 {
+        if self.once_in(3) {
+            return [Vec3::X, Vec3::Y, Vec3::Z][self.below(3)];
+        }
+        loop {
+            // Off the zero vector, whose direction is none.
+            if let Some(direction) = self.vector(1.0).normalized() {
+                return direction;
+            }
+        }
+    }
+
+    /// A place in the room, two times of three on a grid of ten in every direction, so that things lie on each other.
+    fn place(&mut self) -> Vec3 {
+        let at = self.vector(ROOM / 2.0);
+        let snapped = |v: f64| (v / 10.0).round() * 10.0;
+        if self.once_in(3) {
+            at
+        } else {
+            Vec3::new(snapped(at.x), snapped(at.y), snapped(at.z))
+        }
+    }
+
+    /// The name of one of the entities that are `kind`.
+    fn entity(&mut self, s: &Sketch, kind: fn(&Geometry) -> bool) -> Option<Name> {
+        let all = s.entities().filter(|(_, e)| kind(&e.geometry));
+        let all: Vec<Name> = all.map(|(_, e)| e.name.clone()).collect();
+        self.of(&all)
+    }
+
+    /// The name of one of the points.
+    fn point(&mut self, s: &Sketch) -> Name {
+        let all: Vec<Name> = s.points().map(|(_, p)| p.name.clone()).collect();
+        self.of(&all).expect("the origin")
+    }
+
+    /// A point to draw from: one of the sketch, or a new one.
+    fn end(&mut self, s: &Sketch, edits: &mut Vec<SketchEdit>) -> SketchRef {
+        if self.once_in(3) {
+            return named(&self.point(s));
+        }
+        edits.push(SketchEdit::AddPoint { position: self.place() });
+        created(edits.len() - 1, 0)
+    }
+
+    /// Lines one after the other, an arc, a spline of either kind, or an edge of the model the sketch has not yet.
+    fn draw(&mut self, s: &Sketch) -> Vec<SketchEdit> {
+        let mut edits = Vec::new();
+        let construction = self.once_in(6);
+        let geometry = match self.below(5) {
+            0 | 1 => {
+                let mut start = self.end(s, &mut edits);
+                for _ in 0..1 + self.below(3) {
+                    let end = self.end(s, &mut edits);
+                    let geometry = EntityGeometry::Line(LineEntity {
+                        start,
+                        end: end.clone(),
+                    });
+                    edits.push(SketchEdit::AddEntity { geometry, construction });
+                    start = end;
+                }
+                return edits;
+            }
+            2 => {
+                let (normal, x) = (self.direction(), self.direction());
+                let Some(frame) = Frame::new(self.place(), normal, x) else {
+                    return edits;
+                };
+                let circle = Circle::new(frame, self.random.between(0.05, 0.3) * ROOM);
+                let (from, over) = (self.random.between(0.0, TAU), self.random.between(0.3, 0.9 * TAU));
+                let places = [
+                    frame.origin(),
+                    circle.eval(from),
+                    circle.eval(from + over / 2.0),
+                    circle.eval(from + over),
+                ];
+                edits.extend(places.map(|position| SketchEdit::AddPoint { position }));
+                EntityGeometry::Arc(ArcEntity {
+                    center: created(0, 0),
+                    start: created(1, 0),
+                    mid: created(2, 0),
+                    end: created(3, 0),
+                })
+            }
+            3 => {
+                let count = 3 + self.below(3);
+                let points: Vec<SketchRef> = (0..count).map(|_| self.end(s, &mut edits)).collect();
+                if self.once_in(2) {
+                    let closed = self.once_in(4);
+                    let ends = if closed {
+                        CubicEnds::Closed
+                    } else {
+                        CubicEnds::Open([None, None])
+                    };
+                    EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+                        points,
+                        ends,
+                        nodes: None,
+                    })
+                } else {
+                    EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+                        points,
+                        degree: 2,
+                        closed: false,
+                        knots: None,
+                    })
+                }
+            }
+            _ => {
+                let has = |edge: u32| s.live_derivations().any(|(_, d)| *d.sources[0].name() == model(edge));
+                let left: Vec<u32> = (1..=EDGES).filter(|&edge| !has(edge)).collect();
+                let Some(edge) = self.of(&left) else { return edits };
+                return vec![SketchEdit::AddDerivation {
+                    kind: DerivationKind::Convert,
+                    sources: vec![Reference::restore(EntityKind::Edge, model(edge))],
+                    construction,
+                    derived: taken(edge, &Lie::FIRST),
+                }];
+            }
+        };
+        edits.push(SketchEdit::AddEntity { geometry, construction });
+        edits
+    }
+
+    /// A relation between lines, points, curves and planes, or a dimension of what is picked.
+    fn relate(&mut self, s: &Sketch) -> Option<SketchEdit> {
+        let a_line = |hand: &mut Hand| hand.entity(s, is_line).map(|name| named(&name));
+        let a_point = |hand: &mut Hand| named(&hand.point(s));
+        let relation = match self.below(16) {
+            0 => G::HorizontalLine { line: a_line(self)? },
+            1 => G::VerticalLine { line: a_line(self)? },
+            2 => G::DepthLine { line: a_line(self)? },
+            3 => {
+                let (a, b) = (a_point(self), a_point(self));
+                match self.below(3) {
+                    0 => G::HorizontalPoints { a, b },
+                    1 => G::VerticalPoints { a, b },
+                    _ => G::DepthPoints { a, b },
+                }
+            }
+            4 => G::PointOnPlane {
+                point: a_point(self),
+                plane: named(&self.entity(s, is_plane)?),
+            },
+            5 => G::LineOnPlane {
+                line: a_line(self)?,
+                plane: named(&self.entity(s, is_plane)?),
+            },
+            6 => G::Perpendicular {
+                line_a: a_line(self)?,
+                line_b: a_line(self)?,
+            },
+            7 => G::Parallel {
+                line_a: a_line(self)?,
+                line_b: a_line(self)?,
+            },
+            8 => G::EqualLength {
+                line_a: a_line(self)?,
+                line_b: a_line(self)?,
+            },
+            9 | 10 => G::PointOnCurve {
+                point: a_point(self),
+                curve: named(&self.entity(s, holds_points)?),
+            },
+            11 => G::Midpoint {
+                point: a_point(self),
+                curve: named(&self.entity(s, holds_points)?),
+            },
+            12 => self.tangent(s)?,
+            _ => {
+                let mut picks: Vec<Name> = s.points().map(|(_, p)| p.name.clone()).collect();
+                picks.extend(
+                    s.entities()
+                        .filter(|(_, e)| !is_plane(&e.geometry))
+                        .map(|(_, e)| e.name.clone()),
+                );
+                let picks = [self.of(&picks)?, self.of(&picks)?];
+                let candidates = s.dimension_candidates(&picks).ok()?;
+                let constraint = self.of(&candidates)?.constraint.map(named, named);
+                return Some(SketchEdit::AddConstraint { constraint });
+            }
+        };
+        let constraint = Constraint::Geometric(relation);
+        Some(SketchEdit::AddConstraint { constraint })
+    }
+
+    /// Two curves that end at one point held tangent there.
+    fn tangent(&mut self, s: &Sketch) -> Option<G<SketchRef, SketchRef>> {
+        let open: Vec<(Name, [SketchPointId; 2])> = s
+            .entities()
+            .filter_map(|(_, e)| e.geometry.ends().map(|(a, b)| (e.name.clone(), [a, b])))
+            .collect();
+        let pairs: Vec<(Name, Name)> = open
+            .iter()
+            .enumerate()
+            .flat_map(|(i, (a, ends))| {
+                let meet = open[i + 1..]
+                    .iter()
+                    .filter(|(_, other)| other.iter().any(|p| ends.contains(p)));
+                meet.map(|(b, _)| (a.clone(), b.clone()))
+            })
+            .collect();
+        let (a, b) = self.of(&pairs)?;
+        Some(G::Tangent {
+            curve_a: named(&a),
+            curve_b: named(&b),
+        })
+    }
+
+    /// Another value for one of the dimensions.
+    fn value(&mut self, s: &Sketch) -> Option<SketchEdit> {
+        let valued = s
+            .constraints()
+            .filter_map(|(_, c)| Some((c.name.clone(), c.constraint.value()?)));
+        let (name, value) = self.of(&valued.collect::<Vec<_>>())?;
+        Some(SketchEdit::SetValue {
+            constraint: named(&name),
+            value: value * self.random.between(0.7, 1.4),
+        })
+    }
+
+    /// A fillet of a point at which two lines meet and nothing else.
+    fn round_corner(&mut self, s: &Sketch) -> Option<SketchEdit> {
+        let meets = |p: SketchPointId| {
+            let there = s.entities().filter(move |(_, e)| e.geometry.points().contains(&p));
+            there.map(|(_, e)| is_line(&e.geometry)).collect::<Vec<_>>() == [true, true]
+        };
+        let corners = s.points().filter(|&(id, _)| meets(id)).map(|(_, p)| p.name.clone());
+        Some(SketchEdit::Fillet {
+            corner: named(&self.of(&corners.collect::<Vec<_>>())?),
+            radius: self.random.between(0.01, 0.15) * ROOM,
+        })
+    }
+
+    /// A curve with a place on it, off its ends.
+    fn on_curve(&mut self, s: &Sketch) -> Option<(Name, Vec3)> {
+        let name = self.entity(s, is_curve)?;
+        let curve = s
+            .entity_curve(s.entity_id(&name).expect("an entity of the sketch"))
+            .ok()??;
+        let share = self.random.between(0.05, 0.95);
+        Some((name, curve.curve.eval(curve.t0 + share * (curve.t1 - curve.t0))))
+    }
+
+    /// Any of these; none if the sketch has not what it needs.
+    fn any(&mut self, s: &Sketch) -> Option<Act> {
+        let edit = match self.below(18) {
+            0 => return Some(Act::Edit(self.draw(s))),
+            1..6 => self.relate(s)?,
+            6 => self.value(s)?,
+            7 => self.round_corner(s)?,
+            8 => {
+                let (entity, at) = self.on_curve(s)?;
+                SketchEdit::Split {
+                    entity: named(&entity),
+                    at: SplitPlace::Nearest(at),
+                }
+            }
+            9 => {
+                let (entity, pick) = self.on_curve(s)?;
+                SketchEdit::Trim {
+                    entity: named(&entity),
+                    pick,
+                }
+            }
+            10 => {
+                let is_spline = |g: &Geometry| matches!(g, EntityGeometry::InterpolatingSpline(_));
+                let entity = named(&self.entity(s, is_spline)?);
+                SketchEdit::InsertSplinePoint {
+                    entity,
+                    near: self.place(),
+                }
+            }
+            11 => SketchEdit::RemoveEntity {
+                entity: named(&self.entity(s, is_curve)?),
+            },
+            12 => SketchEdit::MergePoints {
+                keep: named(&self.point(s)),
+                remove: named(&self.point(s)),
+            },
+            13 => {
+                let lie = Lie {
+                    turn: self.random.between(-0.3, 0.3),
+                    shift: self.vector(0.1 * ROOM),
+                };
+                return s.live_derivations().next().map(|_| Act::Lie(lie));
+            }
+            _ => {
+                let held = if self.once_in(2) {
+                    let free = s.points().filter(|&(id, _)| id != s.origin());
+                    Held::Point(self.of(&free.map(|(_, p)| p.name.clone()).collect::<Vec<_>>())?)
+                } else {
+                    let (curve, at) = self.on_curve(s)?;
+                    Held::Curve(curve, at)
+                };
+                return Some(Act::Drag {
+                    held,
+                    by: self.vector(0.2 * ROOM),
+                    sight: self.direction(),
+                });
+            }
+        };
+        Some(Act::Edit(vec![edit]))
+    }
+}
+
+/// Where a point lies.
+fn place(s: &Sketch, p: SketchPointId) -> Vec3 {
+    s.point(p).position
+}
+
+/// The ends of a line; none of another entity.
+fn line(s: &Sketch, e: EntityId) -> Option<[Vec3; 2]> {
+    match &s.entity(e).geometry {
+        EntityGeometry::Line(l) => Some([place(s, l.start), place(s, l.end)]),
+        _ => None,
+    }
+}
+
+/// How far `p` lies from the line through two points.
+fn from_line(p: Vec3, [a, b]: [Vec3; 2]) -> f64 {
+    (p - a).cross(b - a).length() / (b - a).length()
+}
+
+/// How far `p` lies from the circle of an arc by its centre, start, middle and end. Its plane is that of the last
+/// three: the centre may lie on the line through two of them.
+fn from_arc(p: Vec3, [center, start, mid, end]: [Vec3; 4]) -> f64 {
+    let normal = (mid - start)
+        .cross(end - start)
+        .normalized()
+        .expect("an arc has a plane");
+    let above = (p - center).dot(normal);
+    let beside = (p - center - normal * above).length() - start.dist(center);
+    Vec3::new(above, beside, 0.0).length()
+}
+
+/// The centre, the start, the middle and the end of an arc; none of another entity.
+fn arc(s: &Sketch, e: EntityId) -> Option<[Vec3; 4]> {
+    match &s.entity(e).geometry {
+        EntityGeometry::Arc(a) => Some([a.center, a.start, a.mid, a.end].map(|p| place(s, p))),
+        _ => None,
+    }
+}
+
+/// The direction in which a curve leaves the end `at`, a unit vector; none of one that does not end there.
+fn leaving(s: &Sketch, e: EntityId, at: SketchPointId) -> Option<Vec3> {
+    let curve = s.entity_curve(e).ok()??;
+    let along = match (curve.start == Some(at), curve.end == Some(at)) {
+        (true, _) => curve.curve.derivative(curve.t0),
+        (false, true) => -curve.curve.derivative(curve.t1),
+        (false, false) => return None,
+    };
+    along.normalized()
+}
+
+/// How far a constraint of the kinds the acts here make is off, in mm; none for another kind.
+fn off(s: &Sketch, constraint: &Constraint<SketchPointId, EntityId>) -> Option<f64> {
+    let p = |p: SketchPointId| place(s, p);
+    let along = |e: EntityId| line(s, e).map(|[a, b]| b - a);
+    let across = |v: Vec3, axis: Vec3| v.cross(axis).length();
+    let above = |p: Vec3, plane: EntityId| match &s.entity(plane).geometry {
+        EntityGeometry::FixedPlane(plane) => (p - plane.origin).dot(plane.normal).abs(),
+        other => panic!("a plane: {other:?}"),
+    };
+    Some(match *constraint {
+        Constraint::Geometric(G::HorizontalLine { line }) => across(along(line)?, Vec3::X),
+        Constraint::Geometric(G::VerticalLine { line }) => across(along(line)?, Vec3::Y),
+        Constraint::Geometric(G::DepthLine { line }) => across(along(line)?, Vec3::Z),
+        Constraint::Geometric(G::HorizontalPoints { a, b }) => across(p(b) - p(a), Vec3::X),
+        Constraint::Geometric(G::VerticalPoints { a, b }) => across(p(b) - p(a), Vec3::Y),
+        Constraint::Geometric(G::DepthPoints { a, b }) => across(p(b) - p(a), Vec3::Z),
+        Constraint::Geometric(G::PointOnPlane { point, plane }) => above(p(point), plane),
+        Constraint::Geometric(G::LineOnPlane { line: on, plane }) => {
+            let [a, b] = line(s, on)?;
+            above(a, plane).max(above(b, plane))
+        }
+        Constraint::Geometric(G::Perpendicular { line_a, line_b }) => {
+            let (a, b) = (along(line_a)?, along(line_b)?);
+            a.dot(b).abs() / a.length().max(b.length())
+        }
+        Constraint::Geometric(G::Parallel { line_a, line_b }) => {
+            let (a, b) = (along(line_a)?, along(line_b)?);
+            a.cross(b).length() / a.length().max(b.length())
+        }
+        Constraint::Geometric(G::EqualLength { line_a, line_b }) => {
+            (along(line_a)?.length() - along(line_b)?.length()).abs()
+        }
+        Constraint::Geometric(G::Midpoint { point, curve }) => match (line(s, curve), arc(s, curve)) {
+            (Some([a, b]), _) => p(point).dist((a + b) * 0.5),
+            (None, Some(on)) => from_arc(p(point), on),
+            (None, None) => from_curve(s, p(point), curve)?,
+        },
+        Constraint::Geometric(G::PointOnCurve { point, curve }) => match (line(s, curve), arc(s, curve)) {
+            (Some(on), _) => from_line(p(point), on),
+            (None, Some(on)) => from_arc(p(point), on),
+            (None, None) => from_curve(s, p(point), curve)?,
+        },
+        Constraint::Geometric(G::Tangent { curve_a, curve_b }) => {
+            let at = s.common_point(curve_a, curve_b)?;
+            leaving(s, curve_a, at)?.cross(leaving(s, curve_b, at)?).length()
+        }
+        Constraint::Value(V::PointPointDistance { a, b, value }) => (p(a).dist(p(b)) - value).abs(),
+        Constraint::Value(V::PointLineDistance { point, line: on, value }) => {
+            (from_line(p(point), line(s, on)?) - value).abs()
+        }
+        Constraint::Value(V::Radius { circle, value }) => {
+            let [center, start, ..] = arc(s, circle)?;
+            (start.dist(center) - value).abs()
+        }
+        Constraint::Value(V::Angle {
+            line_a,
+            line_b,
+            value,
+            supplementary,
+        }) => {
+            let (a, b) = (along(line_a)?, along(line_b)?);
+            // Between the lines as they run or the one turned around, by which way of them the dimension is.
+            let between = a.angle(b);
+            let nearest = (between - value).abs().min((PI - between - value).abs());
+            let _ = supplementary;
+            nearest * a.length().min(b.length()).min(1.0)
+        }
+        _ => return None,
+    })
+}
+
+/// How far `p` lies from a curve of the model: from the curve, or from the tangents that continue it beyond its ends.
+fn from_curve(s: &Sketch, p: Vec3, e: EntityId) -> Option<f64> {
+    let EntityGeometry::FixedCurve(f) = &s.entity(e).geometry else {
+        return None;
+    };
+    let (_, on) = f.curve.project(p, f.t0, f.t1);
+    let beyond = |t: f64| {
+        let at = f.curve.eval(t);
+        from_line(p, [at, at + f.curve.derivative(t)])
+    };
+    Some(if f.ends.is_some() {
+        on.min(beyond(f.t0)).min(beyond(f.t1))
+    } else {
+        on
+    })
+}
+
+/// Whether all of `points` lie on one straight line.
+fn is_straight(s: &Sketch, points: &[SketchPointId]) -> bool {
+    let from = place(s, points[0]);
+    let ways = || points.iter().map(|&p| place(s, p) - from);
+    let longest = ways().fold(
+        Vec3::ZERO,
+        |long, way| if way.length() > long.length() { way } else { long },
+    );
+    ways().all(|way| way.cross(longest).length() <= 100.0 * LINEAR_RESOLUTION * longest.length())
+}
+
+/// Whether an entity has lost its size, which a solve can do to a line whose ends come to lie on each other. Nothing is
+/// measured on such a sketch.
+fn is_collapsed(s: &Sketch) -> bool {
+    // A hundred resolutions: shorter, the direction of a line is not known well enough to measure from it.
+    let small = |a: SketchPointId, b: SketchPointId| place(s, a).dist(place(s, b)) < 100.0 * LINEAR_RESOLUTION;
+    s.entities().any(|(id, e)| match &e.geometry {
+        EntityGeometry::Line(l) => small(l.start, l.end),
+        EntityGeometry::Arc(a) => small(a.start, a.mid) || small(a.mid, a.end) || small(a.start, a.center),
+        // Two points in a row in one place, or all of them on one straight line, along which the curve turns back.
+        EntityGeometry::InterpolatingSpline(spline) => {
+            let is_closed = matches!(spline.ends, CubicEnds::Closed);
+            let back = is_closed
+                .then(|| spline.points.first().zip(spline.points.last()))
+                .flatten();
+            let in_a_row = spline.points.windows(2).map(|p| (&p[0], &p[1])).chain(back);
+            in_a_row.into_iter().any(|(&a, &b)| small(a, b))
+                || (s.entity_curve(id).is_err() && is_straight(s, &spline.points))
+        }
+        // Folded onto itself, as where its first point comes to lie on its last of three.
+        EntityGeometry::ControlPointSpline(_) => s.entity_curve(id).is_err(),
+        _ => false,
+    })
+}
+
+/// Checks a sketch as it stands: every relation holds, every arc is one, every curve is a curve, a name is that of one
+/// object, and a file with its content gives the same sketch.
+fn assert_sound(s: &Sketch, case: &str) {
+    for (_, c) in s.constraints() {
+        if let Some(off) = off(s, &c.constraint) {
+            assert!(off <= OFF, "{case}: {:?} {:?} is {off} off", c.name, c.constraint);
+        }
+    }
+    for (id, e) in s.entities() {
+        if let EntityGeometry::Arc(a) = &e.geometry {
+            let of = arc(s, id).expect("an arc");
+            let beside = from_arc(place(s, a.end), of);
+            assert!(beside <= OFF, "{case}: the end of {:?} is {beside} off", e.name);
+            let radius = of[1].dist(of[0]);
+            assert!(
+                (of[2].dist(of[0]) - radius).abs() <= OFF,
+                "{case}: the middle of {:?}",
+                e.name
+            );
+        }
+        if is_curve(&e.geometry) {
+            let curve = s.entity_curve(id);
+            assert!(
+                matches!(curve, Ok(Some(_))),
+                "{case}: {:?} is no curve: {curve:?}",
+                e.name
+            );
+        }
+    }
+    let content = s.content();
+    let points = s.points().map(|(_, p)| &p.name);
+    let names: Vec<&Name> = points.chain(s.entities().map(|(_, e)| &e.name)).collect();
+    assert_eq!(
+        names.iter().collect::<BTreeSet<_>>().len(),
+        names.len(),
+        "{case}: a name twice"
+    );
+    let read = Sketch::from_content(s.name().clone(), *s.frame(), content.clone());
+    let read = read.unwrap_or_else(|e| panic!("{case}: the file does not open: {e:?}"));
+    assert_eq!(read.content(), content, "{case}: the file");
+}
+
+/// Checks a step of a drag from `before` to `after`: the user sees the point it holds no farther from the pointer,
+/// which is at `to` and looks along `sight`, than it was.
+fn assert_follows(before: &Sketch, after: &Sketch, held: &Name, to: Vec3, sight: Vec3) {
+    let beside = |s: &Sketch| {
+        let at = place(s, s.point_id(held).expect("a point of the sketch"));
+        (at - to).cross(sight).length()
+    };
+    let (was, is) = (beside(before), beside(after));
+    assert!(is <= was + OFF, "{held:?} is seen {is} from the pointer, {was} before");
+}
+
+/// Plays the sequence `sequence` and checks every sketch it comes to. Returns how many of its acts were done and how
+/// many refused.
+fn play(sequence: u64) -> (u32, u32) {
+    let (mut done, mut refused) = (0, 0);
+    let mut hand = Hand {
+        random: SplitMix64::new(sequence),
+    };
+    let mut s = Sketch::new_spatial(sketch_name(), ground());
+    for step in 0..ACTS {
+        let act = if step < DRAWN_FIRST {
+            Some(Act::Edit(hand.draw(&s)))
+        } else {
+            hand.any(&s)
+        };
+        let Some(act) = act else { continue };
+        let case = format!("sequence {sequence}, act {step}, {act:?}");
+        let doing = Doing(&case);
+        let after = act.apply(&s);
+        match (&after, act.apply(&s)) {
+            (Ok(a), Ok(b)) => assert_eq!(a.content(), b.content(), "{case}: the same act twice"),
+            (Err(a), Err(b)) => assert_eq!(*a, b, "{case}: the same refusal twice"),
+            (a, b) => panic!("{case}: {:?} once and {:?} again", a.is_ok(), b.is_ok()),
+        }
+        drop(doing);
+        let after = match after {
+            Ok(after) => after,
+            Err(refusal) => {
+                assert!(
+                    !matches!(act, Act::Drag { .. }),
+                    "{case}: a drag is refused: {refusal:?}"
+                );
+                refused += 1;
+                continue;
+            }
+        };
+        done += 1;
+        if is_collapsed(&after) {
+            break;
+        }
+        assert_sound(&after, &case);
+        s = after;
+    }
+    (done, refused)
+}
+
+#[test]
+fn whatever_is_drawn_related_and_dragged_in_space_the_sketch_stays_sound() {
+    let played = (0..SEQUENCES).map(play);
+    let (done, refused) = played.fold((0, 0), |(done, refused), (d, r)| (done + d, refused + r));
+    // Most of what is drawn at random can be done, so that the sequences test acts and not refusals.
+    assert!(done > refused, "{done} acts done and {refused} refused");
+}
+
+/// The edit that draws an entity.
+fn drawn(geometry: EntityGeometry<SketchRef>) -> SketchEdit {
+    SketchEdit::AddEntity {
+        geometry,
+        construction: false,
+    }
+}
+
+/// A 3D sketch with the edge on an arc taken from the model, and an arc of its own about the end of that, 240° of a
+/// circle of the radius 8 across x. With the names of the end and of the arc.
+fn arc_about_the_end_of_an_edge() -> (Sketch, Name, Name) {
+    let convert = SketchEdit::AddDerivation {
+        kind: DerivationKind::Convert,
+        sources: vec![Reference::restore(EntityKind::Edge, model(2))],
+        construction: false,
+        derived: taken(2, &Lie::FIRST),
+    };
+    let s = Sketch::new_spatial(sketch_name(), ground());
+    let (s, _) = s.edit(&[convert]).expect("an edge can be taken");
+    let taken = s.entities().find_map(|(_, e)| match &e.geometry {
+        EntityGeometry::Arc(arc) => Some(arc.end),
+        _ => None,
+    });
+    let end = s.point(taken.expect("the edge is an arc")).clone();
+    let around = |degrees: f64| {
+        let angle = degrees.to_radians();
+        SketchEdit::AddPoint {
+            position: end.position + (Vec3::Y * cos(angle) + Vec3::Z * sin(angle)) * 8.0,
+        }
+    };
+    let arc = drawn(EntityGeometry::Arc(ArcEntity {
+        center: named(&end.name),
+        start: created(0, 0),
+        mid: created(1, 0),
+        end: created(2, 0),
+    }));
+    let (s, made) = s
+        .edit(&[around(-120.0), around(0.0), around(120.0), arc])
+        .expect("an arc");
+    let arc = made[3][0].clone();
+    (s, end.name, arc)
+}
+
+#[test]
+fn an_arc_stays_one_wherever_the_model_takes_its_centre() {
+    // The centre leaves the circle and its plane by up to several radii, and the model turns as well.
+    let (s, _, arc) = arc_about_the_end_of_an_edge();
+    let chords = |s: &Sketch| {
+        let arc = s.entity(s.entity_id(&arc).expect("the arc")).geometry.arc().clone();
+        let [a, b, c] = [arc.start, arc.mid, arc.end].map(|p| place(s, p));
+        [a.dist(b), b.dist(c), c.dist(a)]
+    };
+    let was = chords(&s);
+    let away = Vec3::new(-0.35, -0.46, 0.81);
+    for (turn, way) in [
+        (0.0, 5.0),
+        (0.0, 30.0),
+        (-0.14, 5.0),
+        (-0.14, 15.0),
+        (0.5, 0.0),
+        (0.5, 40.0),
+    ] {
+        for direction in [Vec3::X, away, Vec3::new(0.0, -0.6, 0.8), -Vec3::Y] {
+            let lie = Lie {
+                turn,
+                shift: direction * way,
+            };
+            let moved = Act::Lie(lie).apply(&s).expect("nothing holds the arc but its centre");
+            for (was, is) in was.into_iter().zip(chords(&moved)) {
+                assert!(is > 0.3 * was, "{lie:?}: {is} is left of a chord of {was}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_drag_moves_no_point_of_the_model() {
+    // A line from the end of an edge to a rounded corner, pulled as a whole far beyond the corner, which turns the
+    // corner over: wherever the solve starts again, the end of the edge stays.
+    let (s, end, _) = arc_about_the_end_of_an_edge();
+    let position = |s: &Sketch| s.point(s.point_id(&end).expect("the end of the edge")).position;
+    let was = position(&s);
+    let at = |x: f64, y: f64, z: f64| SketchEdit::AddPoint {
+        position: was + Vec3::new(x, y, z),
+    };
+    let line = |start, end| drawn(EntityGeometry::Line(LineEntity { start, end }));
+    let edits = [
+        at(30.0, 0.0, 6.0),
+        at(30.0, 25.0, 0.0),
+        line(named(&end), created(0, 0)),
+        line(created(0, 0), created(1, 0)),
+        SketchEdit::Fillet {
+            corner: created(0, 0),
+            radius: 6.0,
+        },
+    ];
+    let (s, made) = s.edit(&edits).expect("a rounded corner");
+    let grab = was + Vec3::new(10.0, 0.0, 2.0);
+    for k in 0..12 {
+        let angle = TAU * f64::from(k) / 12.0;
+        let to = grab + (Vec3::X * cos(angle) + Vec3::Y * sin(angle)) * 60.0;
+        let pulls = s.entity_pulls(&made[2][0], grab, to).expect("a line can be pulled");
+        let dragged = s.drag_pulls(&pulls).expect("the corner is free");
+        let is = position(&dragged);
+        assert!(
+            is.dist(was) < OFF,
+            "direction {k}: the end of the edge went from {was:?} to {is:?}"
+        );
+    }
+}
+
+#[test]
+fn an_arc_that_could_only_come_to_nothing_is_refused_in_space() {
+    // A line that touches the arc at its start, and the end of the arc in the middle of that line: on no circle.
+    let s = Sketch::new_spatial(sketch_name(), ground());
+    let at = |x: f64, y: f64, z: f64| SketchEdit::AddPoint {
+        position: Vec3::new(x, y, z),
+    };
+    let relation = |relation| SketchEdit::AddConstraint {
+        constraint: Constraint::Geometric(relation),
+    };
+    let edits = [
+        at(40.0, 15.0, 5.0),
+        at(0.0, 15.0, 5.0),
+        at(28.0, -23.0, 5.0),
+        at(75.0, -4.0, 5.0),
+        at(0.0, 3.0, 5.0),
+        drawn(EntityGeometry::Arc(ArcEntity {
+            center: created(0, 0),
+            start: created(1, 0),
+            mid: created(2, 0),
+            end: created(3, 0),
+        })),
+        drawn(EntityGeometry::Line(LineEntity {
+            start: created(4, 0),
+            end: created(1, 0),
+        })),
+        relation(G::Tangent {
+            curve_a: created(5, 0),
+            curve_b: created(6, 0),
+        }),
+    ];
+    let (s, made) = s.edit(&edits).expect("a line that touches an arc");
+    let refused = s.edit(&[relation(G::Midpoint {
+        point: named(&made[3][0]),
+        curve: named(&made[6][0]),
+    })]);
+    assert!(
+        matches!(
+            refused,
+            Err(SketchError::Degenerate(_) | SketchError::Overconstrained(_))
+        ),
+        "{:?}",
+        refused.map(|(s, _)| s.content())
+    );
+}
+
+/// Plays the sequences the variable `PM_SEQUENCES` names, e.g. `PM_SEQUENCES=60..5000`, and names every one that fails
+/// with its message.
+#[test]
+#[ignore = "a long run after a change of the solver or of a tool, not one of every build"]
+fn many_spatial_sequences_are_told() {
+    let mut failed = Vec::new();
+    let (mut done, mut refused) = (0, 0);
+    for sequence in chosen() {
+        match std::panic::catch_unwind(|| play(sequence)) {
+            Ok((d, r)) => (done, refused) = (done + d, refused + r),
+            Err(_) => failed.push(sequence),
+        }
+    }
+    assert!(failed.is_empty(), "{done} done, {refused} refused, failed: {failed:?}");
+    println!("{done} done, {refused} refused");
+}

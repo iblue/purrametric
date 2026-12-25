@@ -1566,6 +1566,33 @@ describe('SELECT_TOOL', () => {
     ]);
   });
 
+  it('moves things from where it took hold of them, and after another work plane from where they are', () => {
+    const pressedPoint = run(SELECT_TOOL, [event('down', free(10, 0), { kind: 'point', name: 2, turn: 0 })]).instance;
+    expect(pressedPoint.held()).toEqual([10, 0, 0]);
+    pressedPoint.handle(event('move', free(20, 0)), context());
+    expect(pressedPoint.held()).toEqual([10, 0, 0]);
+    // The kernel has the point at (18, 1, 0) by then: the constraints keep it off the pointer.
+    const points = TEST_SKETCH.points.map((p) => (p.name === 2 ? { ...p, position: [18, 1, 0] as const } : p));
+    pressedPoint.takePlane(lookupSketch({ ...TEST_SKETCH, points }));
+    expect(pressedPoint.held()).toEqual([18, 1, 0]);
+
+    const pressedCurve = run(SELECT_TOOL, [
+      event('down', free(5, 0), { kind: 'curve', name: LINE_1, turn: 0, position: [5, 0, 0] }),
+    ]).instance;
+    pressedCurve.takePlane(TEST_LOOKUP);
+    expect(pressedCurve.held()).toEqual([5, 0, 0]);
+    pressedCurve.handle(event('move', free(7, 9)), context());
+    pressedCurve.takePlane(TEST_LOOKUP);
+    expect(pressedCurve.held()).toEqual([7, 9, 0]);
+    // The drag still counts from where the curve was grabbed.
+    expect(pressedCurve.handle(event('move', free(7, 12)), context())).toEqual([
+      { type: 'dragEntity', entity: LINE_1, grab: [5, 0, 0], target: [7, 12, 0] },
+    ]);
+    const nothing = instantiate(SELECT_TOOL);
+    nothing.takePlane(TEST_LOOKUP);
+    expect(nothing.held()).toBeNull();
+  });
+
   it('selects what the sketch took from the model and the origin, which cannot move, but drags neither', () => {
     const derived = { ...TEST_SKETCH.points[1], name: 2, position: [10, 0, 0], derivation: 90 } as const;
     const lookup = lookupSketch({
@@ -1907,7 +1934,7 @@ describe('dragging onto a snap', () => {
     expect(instantiate(SELECT_TOOL).excluded(TEST_LOOKUP)(2, 0)).toBe(false);
   });
 
-  it('marks the snap only while dragging a point', () => {
+  it('marks the snap only while dragging a point or a curve', () => {
     expect(instantiate(SELECT_TOOL).marksSnap()).toBe(false);
     const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(2))]);
     expect(instance.marksSnap()).toBe(false);
@@ -1917,7 +1944,10 @@ describe('dragging onto a snap', () => {
       event('down', free(5, 0), { kind: 'curve', name: LINE_1, turn: 0, position: [5, 0, 0] }),
       event('move', free(5, 40)),
     ]).instance;
-    expect(onCurve.marksSnap()).toBe(false);
+    expect(onCurve.marksSnap()).toBe(true);
+    // A curve goes with the pointer and takes nothing under it.
+    expect(onCurve.snapScope()).toEqual({ kind: 'nothing' });
+    expect(instance.snapScope()).toEqual({ kind: 'everything' });
     expect(instantiate(TRIM_TOOL).marksSnap()).toBe(false);
     expect(instantiate(DIMENSION_TOOL).marksSnap()).toBe(false);
     expect(instantiate(LINE_TOOL).marksSnap()).toBe(true);

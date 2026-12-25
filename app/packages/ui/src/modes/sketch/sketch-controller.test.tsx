@@ -81,6 +81,35 @@ describe('The status line', () => {
   });
 });
 
+/** The test kernel with the first segment in the open sketch, which lies in `space`; a drag changes nothing. */
+function withFirst(space: SketchView['space']) {
+  const { points, ...opened } = answerOfOpen();
+  const sketch: SketchView = { ...opened, space, points: [...points, ...FIRST.points], entities: [FIRST.entity] };
+  return (request: Request): ScriptedAnswer =>
+    request.body.type === 'openSketch' || request.body.type === 'dragSketch'
+      ? { kind: 'ok', body: { type: 'sketch', sketch, views: [] } }
+      : answer(request);
+}
+
+describe('A drag', () => {
+  it('goes to a place in a plane, and in space along the line of sight', async () => {
+    // The start of the first segment, away from every axis through it.
+    const [on, to] = [pointerAt(-60, 40), pointerAt(-35, 75)];
+    const dragged = async ({ overlay, transport }: Awaited<ReturnType<typeof openSketchShell>>) => {
+      fireEvent.pointerMove(overlay, on);
+      fireEvent.pointerDown(overlay, on);
+      fireEvent.pointerMove(overlay, to);
+      await waitFor(() => expect(transport.requestsOf('dragSketch')).toHaveLength(1));
+      return transport.requestsOf('dragSketch')[0];
+    };
+    const drag = { type: 'dragSketch', point: 61, target: [-35, 75, 0] };
+    expect(await dragged(await openSketchShell(withFirst('planar')))).toEqual({ ...drag, sight: null });
+    cleanup();
+    const spatial = await openSketchShell(withFirst('spatial'));
+    expect(await dragged(spatial)).toEqual({ ...drag, sight: spatial.viewer.viewDirection() });
+  });
+});
+
 describe('A tool chosen by its key while the pointer rests', () => {
   it('shows at once what its first click takes there', async () => {
     const { container, overlay } = await openSketchShell();

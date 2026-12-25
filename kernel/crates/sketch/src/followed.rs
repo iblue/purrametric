@@ -21,10 +21,14 @@
 //! stays where it is.
 //!
 //! **Where it starts.** Where the solve does: points the model moved lie at their new places there, and what hangs on
-//! them does not. That tears a conic: a chord moved past the apex has it on its other side by then, so the conic is
-//! lost before anything is solved. Then the way starts with all that the model holds where it was, and what the conic
-//! was is taken from there ([`beginning`]). The same tears it where one of its points was merged into another one: that
-//! starts where the conic had the point it replaced.
+//! them does not. From there no way may lead on: an arc whose centre went out of its circle would have to come from
+//! far away, as the differences of its radii are taken back evenly, and closes instead. Then a second way starts with
+//! all that the model holds where it was, so that nothing is torn and the model takes along what hangs on it
+//! ([`beginnings`]). It comes second, as it leads an edge that turned far along straight ways, on which that shrinks.
+//! A conic is torn by the start itself: a chord moved past the apex has it on its other side by then, so the conic is
+//! lost before anything is solved. There only the second way is tried, and what the conic was is taken from its start.
+//! The same tears it where one of its points was merged into another one: that starts where the conic had the point it
+//! replaced.
 //!
 //! A point of a group lies at x + t + R(q) · v − v: x its own unknowns, t and q the motion of the group and v its place
 //! at the start seen from the middle of the group. R(q) is the rotation of the quaternion q = (a, b) of any length,
@@ -529,7 +533,7 @@ pub(crate) fn contradicted(sketch: &Sketch, before: &Sketch, of: &[ConstraintId]
     Vec::new()
 }
 
-/// Where a way starts ([`beginning`]).
+/// Where a way starts ([`beginnings`]).
 struct Beginning {
     /// The places of all points and the radii.
     start: Vector,
@@ -549,28 +553,44 @@ struct Replaced {
     beside: Vec3,
 }
 
-/// Where the way of [`followed`] starts: the start of `system`, or if the change tore one of the conics among `sizes`,
-/// so that some of its points are where they went and the others where they were, the start as it lay in `was`: with
-/// what the model holds where it was ([`System::start_as_it_lay`]), and with a point that a conic has got in the place
-/// of another one where the conic had that one.
+/// Where the ways of [`followed`] start, in the order they are tried: the start of `system`, and if the change moved
+/// something the model holds or a conic has got another point, the start as it lay ([`as_it_lay`]). Where that tore one
+/// of the conics among `sizes`, so that some of its points are where they went and the others where they were, only the
+/// latter, as the conic is lost at the former.
 ///
 /// # Cost
-/// O(points + entities) where there are conics among `sizes`, else that of a copy of the start.
-fn beginning(sketch: &Sketch, was: &Sketch, system: &System, sizes: &[(EntityId, Size)]) -> Beginning {
+/// O(points + entities).
+fn beginnings(sketch: &Sketch, was: &Sketch, system: &System, sizes: &[(EntityId, Size)]) -> Vec<Beginning> {
     let as_the_solve = Beginning {
         start: system.start(),
         replaced: Vec::new(),
     };
-    let conics: Vec<ConicEntity<usize>> = sizes
-        .iter()
-        .filter_map(|&(_, size)| match size {
-            Size::Side(conic) => Some(conic),
-            Size::Radius(_) | Size::Distance(..) | Size::Between(_) => None,
-        })
-        .collect();
-    if conics.is_empty() {
-        return as_the_solve;
+    let lay = as_it_lay(sketch, was, system);
+    let dimension = system.dimension();
+    let is_elsewhere = |column: usize| {
+        let [a, b] = [&as_the_solve.start, &lay.start].map(|x| place(x, dimension, column));
+        !a.coincides(b, CONSTRAINT_RESOLUTION)
+    };
+    let is_torn = |&(_, size): &(EntityId, Size)| match size {
+        Size::Side(conic) => conic.to_array().into_iter().any(is_elsewhere),
+        Size::Radius(_) | Size::Distance(..) | Size::Between(_) => false,
+    };
+    if sizes.iter().any(is_torn) {
+        return vec![lay];
     }
+    let mut points = system.point_columns();
+    match points.any(|(_, column)| is_elsewhere(column)) {
+        true => vec![as_the_solve, lay],
+        false => vec![as_the_solve],
+    }
+}
+
+/// The start of `system` as it lay in `was`: with what the model holds where it was ([`System::start_as_it_lay`]), and
+/// with a point that a conic has got in the place of another one where the conic had that one.
+///
+/// # Cost
+/// O(points + entities).
+fn as_it_lay(sketch: &Sketch, was: &Sketch, system: &System) -> Beginning {
     let dimension = system.dimension();
     let mut start = system.start_as_it_lay(sketch, was);
     let mut replaced = Vec::new();
@@ -601,17 +621,7 @@ fn beginning(sketch: &Sketch, was: &Sketch, system: &System, sizes: &[(EntityId,
             start[replaced.column + k] = replaced.there[k];
         }
     }
-    let is_elsewhere = |column: usize| {
-        let [a, b] = [&as_the_solve.start, &start].map(|x| place(x, dimension, column));
-        !a.coincides(b, CONSTRAINT_RESOLUTION)
-    };
-    match conics
-        .iter()
-        .any(|conic| conic.to_array().into_iter().any(is_elsewhere))
-    {
-        true => Beginning { start, replaced },
-        false => as_the_solve,
-    }
+    Beginning { start, replaced }
 }
 
 /// A course on which [`followed`] seeks a solution.
@@ -653,7 +663,8 @@ impl Course {
 /// O(entities) where the direct solve found a solution in which enough is left of every size. Else a decomposition to
 /// tell what is free ([`free_along`]) or in contradiction, and nothing more where the constraints determine what is
 /// short or contradict each other; else up to three times the steps of [`GaussNewton::follow`] ([`Course`]) with four
-/// further unknowns per group of points and two per point it is held at, in space seven and three.
+/// further unknowns per group of points and two per point it is held at, in space seven and three; twice that where
+/// something still vanishes then, or nothing is found, and the change moved what the model holds ([`beginnings`]).
 pub(crate) fn followed(
     sketch: &Sketch,
     was: &Sketch,
@@ -664,13 +675,10 @@ pub(crate) fn followed(
     bounds: (f64, f64),
 ) -> Option<GaussNewtonResult> {
     let sizes = own_sizes(sketch, system);
-    // The start in the unknowns of the solve, and where every point is there, the shoulders in their triangles.
-    let Beginning {
-        start: own_start,
-        replaced,
-    } = &beginning(sketch, was, system, &sizes);
-    let start = &shoulders.carried(own_start);
-    let vanishing = |x: &Vector| vanishing(system, &sizes, start, x);
+    let beginnings = beginnings(sketch, was, system, &sizes);
+    // What had which size, told where the first way starts, with the shoulders in their triangles.
+    let sized = shoulders.carried(&beginnings.first().expect("a way starts somewhere").start);
+    let vanishing = |x: &Vector| vanishing(system, &sizes, &sized, x);
     let mut least = direct.map(vanishing);
     if least.as_ref().is_some_and(Vec::is_empty) {
         return None;
@@ -680,49 +688,57 @@ pub(crate) fn followed(
     if direct.is_none() && contradicts_itself(sketch, system, &system.start()) {
         return None;
     }
-    let groups = Group::all(sketch, system, start, replaced);
-    let mut carried = Carried::new(system, &groups, start, shoulders);
-    let mut beside = moved_beside(system, &groups, start);
-    shoulders.stay(&mut beside, own_start);
-    let mut vanishes = least.clone().unwrap_or_default();
     let shapes = |of: &[EntityId]| -> Vec<Size> {
         let shape = |&entity| Size::shape(&sketch.entity(entity).geometry, entity, system);
         of.iter().flat_map(shape).collect()
     };
     let has_own_unknowns = |size: &Size| !size.own_unknowns(system.dimension()).is_empty();
-    let first_holds = shapes(&vanishes).iter().any(has_own_unknowns);
     let mut best = None;
-    for course in Course::ALL {
-        if least.as_ref().is_some_and(Vec::is_empty) {
-            break;
-        }
-        let mut weights = weights.clone();
-        let from = match course {
-            Course::Held | Course::HeldBeside => {
-                let shapes = shapes(&vanishes);
-                for column in shapes.iter().flat_map(|size| size.own_unknowns(system.dimension())) {
-                    weights[column] = DRAG_WEIGHT;
+    for Beginning {
+        start: own_start,
+        replaced,
+    } in &beginnings
+    {
+        let mut vanishes = least.clone().unwrap_or_default();
+        // The start in the unknowns of the solve, and where every point is there, the shoulders in their triangles.
+        let start = &shoulders.carried(own_start);
+        let groups = Group::all(sketch, system, start, replaced);
+        let mut carried = Carried::new(system, &groups, start, shoulders);
+        let mut beside = moved_beside(system, &groups, start);
+        shoulders.stay(&mut beside, own_start);
+        let first_holds = shapes(&vanishes).iter().any(has_own_unknowns);
+        for course in Course::ALL {
+            let mut weights = weights.clone();
+            let from = match course {
+                Course::Held | Course::HeldBeside => {
+                    let shapes = shapes(&vanishes);
+                    for column in shapes.iter().flat_map(|size| size.own_unknowns(system.dimension())) {
+                        weights[column] = DRAG_WEIGHT;
+                    }
+                    if course == Course::Held {
+                        own_start
+                    } else {
+                        carried.keep(start, &shapes);
+                        &beside
+                    }
                 }
-                if course == Course::Held {
+                Course::GivingWay if first_holds => {
+                    carried.kept.clear();
                     own_start
-                } else {
-                    carried.keep(start, &shapes);
-                    &beside
                 }
+                Course::GivingWay => break,
+            };
+            let Ok(found) = carried.follow(own_start, from, &weights, bounds) else {
+                continue;
+            };
+            let left = vanishing(&found.x);
+            if left.is_empty() {
+                return Some(found);
             }
-            Course::GivingWay if first_holds => {
-                carried.kept.clear();
-                own_start
+            vanishes.extend(&left);
+            if least.as_ref().is_none_or(|least| left.len() < least.len()) {
+                (best, least) = (Some(found), Some(left));
             }
-            Course::GivingWay => break,
-        };
-        let Ok(found) = carried.follow(own_start, from, &weights, bounds) else {
-            continue;
-        };
-        let left = vanishing(&found.x);
-        vanishes.extend(&left);
-        if least.as_ref().is_none_or(|least| left.len() < least.len()) {
-            (best, least) = (Some(found), Some(left));
         }
     }
     best
