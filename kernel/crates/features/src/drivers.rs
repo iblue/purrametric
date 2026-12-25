@@ -10,7 +10,7 @@ use std::sync::Arc;
 use pm_expression::{Expression, ExpressionError, Number, NumberKind, VariableError, VariableValues};
 use pm_naming::Name;
 use pm_numerics::compare_exact;
-use pm_sketch::{SketchError, ValueRange};
+use pm_sketch::{Sketch, SketchError, ValueRange};
 
 use crate::feature::Feature;
 use crate::parameter::FeatureParameter;
@@ -302,18 +302,32 @@ impl Feature {
             .map(|(number, e)| (*number, e.renamed(renames)))
             .collect();
         feature.header_mut().set_drivers(drivers);
-        if let Some(stored) = feature.edited_sketch() {
-            let expressions: Vec<(Name, Option<Expression>)> = stored
-                .constraints()
-                .filter_map(|(_, c)| Some((c.name.clone(), Some(c.expression.as_ref()?.renamed(renames)))))
-                .collect();
-            let sketch = stored
-                .with_expressions(&expressions)
-                .expect("the driven dimensions of a sketch take expressions");
+        if let Some(sketch) = feature.edited_sketch().and_then(|stored| renamed_in(stored, renames)) {
             feature.set_edited_sketch(Arc::new(sketch));
         }
         Some(feature)
     }
+}
+
+/// `sketch` with the variables renamed at once in the expressions of its dimensions; none if they name none of them.
+/// No value changes.
+///
+/// # Cost
+/// O(constraints); a parse per expression, where one changes.
+pub(crate) fn renamed_in(sketch: &Sketch, renames: &[(&str, &str)]) -> Option<Sketch> {
+    let is_renamed = |e: &Expression| e.names().iter().any(|n| renames.iter().any(|(old, _)| old == n));
+    let expressions: Vec<(Name, Option<Expression>)> = sketch
+        .constraints()
+        .filter_map(|(_, c)| {
+            let expression = c.expression.as_ref().filter(|e| is_renamed(e))?;
+            Some((c.name.clone(), Some(expression.renamed(renames))))
+        })
+        .collect();
+    (!expressions.is_empty()).then(|| {
+        sketch
+            .with_expressions(&expressions)
+            .expect("the driven dimensions of a sketch take expressions")
+    })
 }
 
 /// The value of `expression` under `values` as a number of `kind`.
