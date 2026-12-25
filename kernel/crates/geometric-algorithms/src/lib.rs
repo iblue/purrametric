@@ -736,7 +736,9 @@ pub trait GeometricAlgorithmsCurve {
     /// The foot of `point` on the curve over [t0, t1], found by Newton from `start` alone with the ends as
     /// candidates, with the derivatives of the curve there and how the foot moves with the point ([`CurveFoot`]): the
     /// projection onto a curve near a foot known from before, e.g. in a solver that moves the point a little at a
-    /// time. Where Newton does not converge, the general projection ([`GeometricAlgorithmsCurve::project`]).
+    /// time. Where Newton finds no minimum of the distance, as from the far side of a circle, the general projection
+    /// ([`GeometricAlgorithmsCurve::project`]). A whole period of a periodic curve has no ends: the foot lies wherever
+    /// the curve is nearest.
     ///
     /// # Preconditions
     /// t0 ≤ t1, finite; `start` lies in [t0, t1].

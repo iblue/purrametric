@@ -22,7 +22,9 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_cache::Cache;
-use pm_geometry::{ChainPiece, Circle, Curve, CurveDerivatives, CurveEval, Ellipse, Line, representative_from};
+use pm_geometry::{
+    ChainPiece, Circle, Curve, CurveDerivatives, CurveEval, Ellipse, Line, covers_period, representative_from,
+};
 use pm_numerics::{
     Box3, Comparison, Extremum, LINEAR_RESOLUTION, Newton, Roots, Vec3, acos, atan2, cbrt, clamp_exact, classify,
     compare_exact, compare_with_tolerance, is_finite_range, larger_exact, parameter_resolution_at, part_bound,
@@ -1272,14 +1274,10 @@ fn falls_into(at: &CurveDerivatives, point: Vec3, start: bool) -> bool {
 }
 
 /// The foot of `point` on `curve` by Newton from `start` on f(t) = (C − p) · C′ with f′ = C′ · C′ + (C − p) · C″,
-/// bounded by [w0, w1], and its distance from `point`; empty where the curve stands still at `start` or Newton does
-/// not converge.
-fn newton_foot(curve: &Curve, point: Vec3, start: f64, w0: f64, w1: f64) -> Option<(f64, f64)> {
-    newton_foot_at(curve, point, start, w0, w1).map(|(t, d, _)| (t, d))
-}
-
-/// [`newton_foot`] with the derivatives of the curve at the foot, up to the second order.
-fn newton_foot_at(curve: &Curve, point: Vec3, start: f64, w0: f64, w1: f64) -> Option<(f64, f64, CurveDerivatives)> {
+/// bounded by [w0, w1], its distance from `point` and the derivatives of the curve there, up to the second order; empty
+/// where the curve stands still at `start` or Newton does not converge. Newton ends wherever f vanishes, which is also
+/// at a place where the distance is largest.
+fn newton_foot(curve: &Curve, point: Vec3, start: f64, w0: f64, w1: f64) -> Option<(f64, f64, CurveDerivatives)> {
     newton_foot_from(curve, point, (start, curve.derivatives(start, 2)), (w0, w1))
         .map(|(t, at_foot)| (t, point.dist(at_foot.at(0)), at_foot))
 }
@@ -1341,38 +1339,60 @@ fn newton_foot_from(
 /// candidates: the projection onto a short piece of a curve near which the point is known to lie (e.g. between two
 /// nodes of the guide of an intersection), without the start values of every span. A start at an end from which the
 /// distance grows into the range is the foot: the point lies beyond that end, where Newton could not take a step.
-/// Where Newton does not converge, the general projection.
+///
+/// The general projection where Newton leads to no foot: where it does not converge, where it ends at the place
+/// farthest from the point (it does from a start on the far side of a round curve, where the distance is concave), and
+/// where the range is a whole period, which has no ends ([`has_ends`]), and the place where it begins is nearer than
+/// what Newton found.
 ///
 /// # Preconditions
 /// t0 ≤ t1, finite; `start` lies in [t0, t1].
 ///
 /// # Cost
-/// Newton from one start value and two evaluations at the ends; [`project`] where it fails.
+/// Newton from one start value and two evaluations at the ends; [`project`] where it leads to no foot.
 pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: f64) -> (f64, f64) {
     let order = |a: f64, b: f64| compare_exact(a, b, "a start against the ends of its range, as given");
     assert!(
         order(t0, start) != Ordering::Greater && order(start, t1) != Ordering::Greater,
         "a projection starts in its range [{t0}, {t1}], got {start}"
     );
+    let has_ends = has_ends(curve, t0, t1);
     let (at_t0, at_t1) = (order(start, t0) == Ordering::Equal, order(start, t1) == Ordering::Equal);
-    if at_t0 || at_t1 {
+    if has_ends && (at_t0 || at_t1) {
         let d = curve.derivatives(start, 1);
         if !falls_into(&d, point, at_t0) {
             return (start, point.dist(d.at(0)));
         }
     }
-    let Some(foot) = newton_foot(curve, point, start, t0, t1) else {
+    let found = newton_foot(curve, point, start, t0, t1).filter(|(_, _, at)| {
+        let (_, second) = at.squared_distance_derivatives(point);
+        match convexity(second, at.at(2)) {
+            Comparison::Greater | Comparison::Within => true,
+            Comparison::Less => false,
+        }
+    });
+    let Some((t, distance, _)) = found else {
         return project(curve, point, t0, t1);
     };
     let end = nearer_end(curve, point, t0, t1);
     match compare_exact(
         end.1,
-        foot.1,
+        distance,
         "distances of the candidates of one projection, the nearest of which is the foot; a tie keeps the foot",
     ) {
-        Ordering::Less => end,
-        Ordering::Equal | Ordering::Greater => foot,
+        Ordering::Less if has_ends => end,
+        Ordering::Less => project(curve, point, t0, t1),
+        Ordering::Equal | Ordering::Greater => (t, distance),
     }
+}
+
+/// Whether the curve ends where the range [t0, t1] does: not over a whole period of a periodic curve, which goes on
+/// there.
+///
+/// # Cost
+/// O(1).
+fn has_ends(curve: &Curve, t0: f64, t1: f64) -> bool {
+    !curve.period().is_some_and(|period| covers_period(t0, t1, period))
 }
 
 /// The separation of `a` at t from `b` over [s0, s1]: the foot s, the distance d, the offset A − B of the point from
@@ -1661,8 +1681,8 @@ pub struct CurveFoot {
     /// The second derivative of the curve there.
     pub acceleration: Vec3,
     /// The gradient of the parameter of the foot with respect to the point: B′ / (B′ · B′ − (A − B) · B″), from
-    /// differentiating (A − B) · B′ = 0; zero at an end of the range, where the foot stays, and where the
-    /// denominator is not positive beyond its resolution.
+    /// differentiating (A − B) · B′ = 0; zero at an end of the range, where the foot stays (a whole period of a
+    /// periodic curve has none), and where the denominator is not positive beyond its resolution.
     pub rate: Vec3,
 }
 
@@ -1711,11 +1731,12 @@ pub(crate) fn foot_near(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: f64
     let d = curve.derivatives(t, 2);
     let (at, tangent, acceleration) = (d.at(0), d.at(1), d.at(2));
     let at_end = |end: f64| {
-        compare_exact(
-            t,
-            end,
-            "the foot as the projection returns it, which is the end itself where it clamps",
-        ) == Ordering::Equal
+        has_ends(curve, t0, t1)
+            && compare_exact(
+                t,
+                end,
+                "the foot as the projection returns it, which is the end itself where it clamps",
+            ) == Ordering::Equal
     };
     let rate = match at_end(t0) || at_end(t1) {
         true => Vec3::ZERO,
@@ -2337,7 +2358,7 @@ mod tests {
         for w in curve.spans(t0, t1).windows(2) {
             for start in distance_samples(w) {
                 consider(start);
-                if let Some((t, _)) = newton_foot(curve, point, start, w[0], w[1]) {
+                if let Some((t, ..)) = newton_foot(curve, point, start, w[0], w[1]) {
                     consider(t);
                 }
             }
@@ -2512,7 +2533,7 @@ mod tests {
                 let t = t0 + (t1 - t0) * f64::from(k) / 16.0;
                 let point = curve.eval(t) + frame().z() * 0.05 + frame().y() * 0.03;
                 for start in [t, t + 0.05 * (t1 - t0), t - 0.1 * (t1 - t0)].map(|s| s.clamp(t0, t1)) {
-                    let found = newton_foot(curve, point, start, t0, t1);
+                    let found = newton_foot(curve, point, start, t0, t1).map(|(t, d, _)| (t, d));
                     let from = newton_foot_from(curve, point, (start, curve.derivatives(start, 2)), (t0, t1));
                     assert_eq!(
                         from.map(|(t, _)| t),
@@ -2671,6 +2692,45 @@ mod tests {
                 let (tg, dg) = project(&e, p, t0, t1);
                 assert!((d - dg).abs() < 1e-9, "{p:?} over [{t0}, {t1}]: {d} against {dg}");
                 assert!(e.eval(t).dist(e.eval(tg)) < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn a_projection_from_any_start_on_a_closed_curve_is_a_foot_all_around_it() {
+        // Over a whole period, in and out of the plane, inside and outside, from a start anywhere: the place found is
+        // one where the distance changes no more along the curve, however far around it lies, and so it is a circle's
+        // nearest. A whole period has no ends, so none of them is found.
+        let closed = [
+            Curve::Circle(Circle::new(frame(), 2.0)),
+            Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0)),
+        ];
+        let place = |angle: f64, share: f64, above: f64| {
+            let f = frame();
+            f.origin() + (f.x() * cos(angle) + f.y() * sin(angle)) * share + f.z() * above
+        };
+        // The target of Newton is one of the speed where it starts, up to three times that at the foot on the ellipse.
+        let allowed = 3.0 * PROJECTION_TARGET;
+        for curve in &closed {
+            for start in [-PI, 0.0, 1.0] {
+                for k in 0..24 {
+                    let angle = TAU * (f64::from(k) + 0.25) / 24.0;
+                    for (share, above) in [(0.7, 0.0), (0.7, 1.5), (2.5, 0.0), (6.0, 4.0)] {
+                        let p = place(angle, share, above);
+                        let foot = foot_near(curve, p, -PI, PI, start);
+                        let slope = (p - foot.at).dot(foot.tangent) / foot.tangent.length();
+                        assert!(slope.abs() <= allowed, "{p:?} from {start}: {foot:?} leans by {slope}");
+                        assert_ne!(
+                            foot.rate,
+                            Vec3::ZERO,
+                            "{p:?} from {start}: the foot moves with the point"
+                        );
+                        if matches!(curve, Curve::Circle(_)) {
+                            let nearest = project(curve, p, -PI, PI).1;
+                            assert!((p.dist(foot.at) - nearest).abs() < 1e-9, "{p:?} from {start}");
+                        }
+                    }
+                }
             }
         }
     }
@@ -3075,7 +3135,7 @@ mod tests {
             frame().local(hairpin.eval(general.0)).y > 0.3,
             "the nearest point lies on the arm back: {general:?}"
         );
-        let (local, _) = newton_foot(&hairpin, point, 2.8, 0.0, 13.0).expect("Newton converges on the arm out");
+        let (local, ..) = newton_foot(&hairpin, point, 2.8, 0.0, 13.0).expect("Newton converges on the arm out");
         assert!(
             frame().local(hairpin.eval(local)).y < 0.1,
             "a local foot on the arm out: {local}"
