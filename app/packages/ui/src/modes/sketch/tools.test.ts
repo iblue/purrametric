@@ -576,6 +576,14 @@ describe('ARC_TOOL', () => {
 });
 
 describe('THREE_POINT_ARC_TOOL', () => {
+  it('goes on from its last click, where the work plane of a 3D sketch lies', () => {
+    const [start, end] = [free(0, 0), free(8, 3)];
+    const { instance } = run(THREE_POINT_ARC_TOOL, [event('down', start)]);
+    expect(instance.held()).toEqual(start.position);
+    instance.handle(event('down', end), context());
+    expect([instance.anchor(), instance.held()]).toEqual([null, end.position]);
+  });
+
   it('has the kernel construct the arc from the start to the end through the third point', () => {
     const { effects } = run(THREE_POINT_ARC_TOOL, [
       event('down', free(0, 0)),

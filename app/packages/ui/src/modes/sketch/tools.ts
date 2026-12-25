@@ -297,8 +297,9 @@ export interface SketchTool<S> {
   /** The position the tool draws from, for aligning the pointer with it, or none. */
   anchor(state: S): SketchPosition | null;
   /**
-   * Where the tool took hold of what it moves (a pressed point, the place a pressed curve was grabbed): the work plane
-   * of a 3D sketch and the axes the pointer follows there pass through it while there is no anchor; none if not given.
+   * Where the tool took hold of what it moves (a pressed point, the place a pressed curve was grabbed), or the last
+   * place it was given for what it draws: the work plane of a 3D sketch and the axes the pointer follows there pass
+   * through it while there is no anchor; none if not given.
    */
   held?(state: S): SketchPosition | null;
   /** The way the drag of what the tool holds goes from there (see `DragWay`); none if it drags nothing or not given. */

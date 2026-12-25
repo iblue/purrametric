@@ -342,6 +342,7 @@ function shapeTool<C extends Clicks>(
     draft,
     preview: (state, cursor) => (cursor && view.preview?.(state, cursor)) ?? NO_PREVIEW,
     anchor: (state) => view.anchor?.(state) ?? null,
+    held: (state) => state.at(-1)?.position ?? null,
     snapScope: (state) => (view.lastSetsValue && complete(state) ? ONLY_POINTS : WHOLE_SCOPE),
     lineFrom: (state) => view.lineFrom?.(state) ?? null,
     excluded: (state) => (view.lastSetsValue && complete(state) ? excludingPointsOf(state) : NOTHING_EXCLUDED),

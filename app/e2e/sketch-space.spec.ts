@@ -192,6 +192,26 @@ for (const { kind, ops, grab } of CURVES) {
   });
 }
 
+test('an arc through three points of a 3D sketch lies on the work plane through its ends', async ({ page, kernel }) => {
+  await openSketchOnBlock(page, appUrl(kernel), 'in space');
+  await turnView(page, 70, -60);
+  await choose(page, 'tool.threePointArc');
+  // Along the front Edge of the top of the block, and out at that height.
+  await clickWorld(page, [BLOCK.x, -BLOCK.y, BLOCK.height]);
+  await clickWorld(page, [-BLOCK.x, -BLOCK.y, BLOCK.height]);
+  await clickWorld(page, [0, -BLOCK.y - 15, BLOCK.height]);
+  const arc = await page.evaluate(() => {
+    const sketch = window.purrametric?.store.getState().sketch;
+    const entity = sketch?.entities.findLast(({ geometry }) => geometry.type === 'arc');
+    return entity?.geometry.type === 'arc'
+      ? sketch?.points.find(({ name }) => entity.geometry.type === 'arc' && name === entity.geometry.mid)?.position
+      : null;
+  });
+  expect(arc?.[2]).toBeCloseTo(BLOCK.height, DIGITS);
+  expect(Math.abs((arc?.[1] ?? 0) + BLOCK.y + 15)).toBeLessThan(1);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
 test('a point of a 3D sketch changes its height only where the drag sets out along z', async ({ page, kernel }) => {
   await openSketchOnBlock(page, appUrl(kernel), 'in space');
   await turnView(page, 70, -60);
