@@ -233,13 +233,14 @@ pub enum SketchEdit {
         /// The two ends, each a curve and one of its end points.
         ends: [BridgeEnd<SketchRef, SketchRef>; 2],
     },
-    /// Round the corner of two Lines or Arcs with a tangent Arc of `radius`. Distinct coincident ends of an
+    /// Round the corner of two Lines, Arcs or conics with a tangent Arc of `radius`. Distinct coincident ends of an
     /// unbranched corner merge at the selected Point. The corner stays on the supporting curves.
     /// Creates the Arc, its centre, its start (on the curve with the
     /// smaller ID), its middle and its end, then the two `Tangent`, the two `PointOnCurve` of the corner and the
     /// `Radius`. What was said of a whole segment (`EqualLength`, `Midpoint`) stays true of the sharp one: a Point held
     /// in the middle of a segment adds its relation to the curve. A shortened Arc with a referenced midpoint adds a new
-    /// midpoint and a relation of the original Point to its circle.
+    /// midpoint and a relation of the original Point to its circle. A shortened conic is the part of the same curve
+    /// with a new apex and a new shoulder; its fullness (`Rho`) goes.
     Fillet {
         /// The corner point.
         corner: SketchRef,

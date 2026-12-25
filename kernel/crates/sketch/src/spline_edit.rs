@@ -102,7 +102,7 @@ impl Sketch {
                     closed: spline.is_closed(),
                     knots: Some(nurbs.knots().knots().to_vec()),
                 });
-                names.extend(self.reshape(entity, &e.geometry, new));
+                names.extend(self.reshape(entity, &e.geometry, new)?);
                 Ok(names)
             }
             EntityGeometry::ControlPointSpline(spline) => {
@@ -148,7 +148,7 @@ impl Sketch {
                     nodes: Some(nodes),
                 });
                 let joints = self.smooth_joints_of(entity);
-                names.extend(self.reshape(entity, &e.geometry, new));
+                names.extend(self.reshape(entity, &e.geometry, new)?);
                 self.relate_by_legs(entity, &joints);
                 Ok(names)
             }
@@ -190,28 +190,30 @@ impl Sketch {
         self.delete_legs(&gone);
     }
 
-    /// Gives the spline `entity` its new form `new` in place of `old`, both of one curve: the legs at its ends go on
-    /// ([`Sketch::carry_end_legs`]), it gets those it lacks, and the old form is retired, its points with their
-    /// relations as those a cut leaves beside a curve ([`Sketch::let_go_beside`]). Returns the names of the new legs.
-    fn reshape(
+    /// Gives the spline or conic `entity` its new form `new` in place of `old`, of the same curve or a part of it: the
+    /// legs at its ends go on ([`Sketch::carry_end_legs`]), it gets those it lacks, and the old form is retired, its
+    /// points with their relations as those a cut takes off a curve ([`Sketch::settle_cut_off`]). Returns the names of
+    /// the new legs and of the constraints that hold a point of the old form on the curve.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::settle_cut_off`].
+    pub(crate) fn reshape(
         &mut self,
         entity: EntityId,
         old: &EntityGeometry<SketchPointId>,
         new: EntityGeometry<SketchPointId>,
-    ) -> Vec<Name> {
+    ) -> Result<Vec<Name>, SketchError> {
         self.carry_end_legs(entity, &new);
         self.set_geometry(entity, new.clone());
-        let legs = self.add_legs(entity);
+        let mut names = self.add_legs(entity);
         let kept = new.points();
         self.retire_legs(old, &[new]);
-        let old = old.points();
-        for &point in old.iter().filter(|p| !kept.contains(p)) {
-            if self.has_point(point) {
-                self.let_go_beside(point);
-            }
-        }
-        self.remove_unused(&old);
-        legs
+        let had = old.points();
+        let gone = had.iter().copied().filter(|&p| self.has_point(p) && !kept.contains(&p));
+        let gone: Vec<SketchPointId> = gone.collect();
+        names.extend(self.settle_cut_off(&gone, old, entity, None)?);
+        self.remove_unused(&had);
+        Ok(names)
     }
 
     /// The curve of the spline `e` with the ID `entity` where it was solved.
@@ -247,7 +249,7 @@ impl Sketch {
             closed: spline.closed,
             knots: Some(refined.knots().knots().to_vec()),
         });
-        names.extend(self.reshape(entity, &e.geometry, new));
+        names.extend(self.reshape(entity, &e.geometry, new)?);
         Ok(names)
     }
 
@@ -289,7 +291,7 @@ impl Sketch {
             nodes: Some(nodes),
         });
         let mut names = vec![name];
-        names.extend(self.reshape(entity, &e.geometry, new));
+        names.extend(self.reshape(entity, &e.geometry, new)?);
         Ok(names)
     }
 }

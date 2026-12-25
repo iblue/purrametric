@@ -39,6 +39,7 @@ mod blend_fixtures;
 mod branch_through;
 mod chain_offset;
 mod check;
+mod corner_round;
 mod create;
 mod curve_curve;
 mod curve_distance;
@@ -104,6 +105,7 @@ pub use blend_build::{
 };
 pub use chain_offset::{ChainOffsetError, Join, MovedFrom, MovedPiece};
 pub use check::{GeometricAlgorithmsSurfaceCurve, UnverifiedClearance};
+pub use corner_round::{CornerRound, CornerRoundError};
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft, reference_section};
 pub use curve_curve::{PreparedPCurve, Zone};
 pub use curve_distance::{CurveFoot, PreparedCurve};
@@ -2771,8 +2773,9 @@ pub trait GeometricAlgorithmsPCurve {
 }
 
 /// The extension of the geometric algorithms on [`CurveChain`]: the chain as a sweep carries something along it
-/// ([`Self::spines`]), the chain moved sideways in its plane ([`Self::offset_in`]), the chain rebuilt as one B-spline
-/// ([`Self::rebuilt`]), and the chain without the joints that are none of its shape ([`Self::smoothed`]).
+/// ([`Self::spines`]), the chain moved sideways in its plane ([`Self::offset_in`]), the circle that rounds a corner of
+/// it ([`Self::round_corner`]), the chain rebuilt as one B-spline ([`Self::rebuilt`]), and the chain without the joints
+/// that are none of its shape ([`Self::smoothed`]).
 pub trait GeometricAlgorithmsChain {
     /// The chain with every piece the spine of a sweep over its range ([`GeometricAlgorithmsCurve::spine`]), in the
     /// same order and direction of travel and with the same ranges: what a sweep along the chain carries its profile
@@ -2857,6 +2860,50 @@ pub trait GeometricAlgorithmsChain {
     /// assert_eq!(moved[0].end, moved[1].start);
     /// ```
     fn offset_in(&self, plane: &Plane, distance: f64, join: Join) -> Result<Vec<MovedPiece>, ChainOffsetError>;
+
+    /// The circle of `radius` that rounds the corner between piece `corner` and the next one: on the side to which the
+    /// chain turns there, touching both. Of several circles that touch them it is the one that grows out of the corner
+    /// with its radius (see the module `corner_round`), for curves of every kind; how a piece runs beyond its contact
+    /// does not matter.
+    ///
+    /// # Parameters
+    /// - `plane`: the plane the two pieces lie in.
+    /// - `corner`: the index of the piece that ends at the corner.
+    /// - `radius`: the radius of the circle.
+    ///
+    /// # Returns
+    /// The centre, and where the circle touches the two pieces.
+    ///
+    /// # Preconditions
+    /// The two pieces lie in `plane` within the linear resolution and meet; `corner` is not the last piece; `radius` is
+    /// finite and beyond the linear resolution.
+    ///
+    /// # Errors
+    /// [`CornerRoundError::NoCorner`] where the chain goes straight on or back, over the size of the circle within the
+    /// linear resolution; the other kinds where the circle stops to grow before it has the radius.
+    ///
+    /// # Cost
+    /// One step for two lines; otherwise about one per 0.1 rad that a contact turns along its curve, each a few
+    /// evaluations of both curves up to their second derivatives. A radius that has no circle costs up to some hundred.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::CornerRoundError;
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Frame, Line, Plane};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // Two lines of the length 10 that meet at a right angle in (10, 0).
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let along_x = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 10.0, false);
+    /// let along_y = ChainPiece::new(Curve::Line(Line::new(Vec3::new(10.0, 0.0, 0.0), Vec3::Y)), 0.0, 10.0, false);
+    /// let chain = CurveChain::new(vec![along_x, along_y], false);
+    /// let round = chain.round_corner(&plane, 0, 2.0).expect("both are longer than 2");
+    /// assert!(round.center.dist(Vec3::new(8.0, 2.0, 0.0)) < 1e-7);
+    /// assert!(round.touches[0].dist(Vec3::new(8.0, 0.0, 0.0)) < 1e-7);
+    /// assert_eq!(chain.round_corner(&plane, 0, 12.0), Err(CornerRoundError::Short { piece: 0 }));
+    /// ```
+    fn round_corner(&self, plane: &Plane, corner: usize, radius: f64) -> Result<CornerRound, CornerRoundError>;
 
     /// The chain rebuilt as one B-spline of the degree of `rebuild`, by least squares (see the module of the rebuild):
     /// knots over [0, 1] in the share of the arc length, a knot of multiplicity p with its control point held on every
@@ -3612,6 +3659,10 @@ impl GeometricAlgorithmsChain for CurveChain {
 
     fn offset_in(&self, plane: &Plane, distance: f64, join: Join) -> Result<Vec<MovedPiece>, ChainOffsetError> {
         chain_offset::offset_in(self, plane, distance, join)
+    }
+
+    fn round_corner(&self, plane: &Plane, corner: usize, radius: f64) -> Result<CornerRound, CornerRoundError> {
+        corner_round::round_corner(self, plane, corner, radius)
     }
 
     fn rebuilt(&self, kept: &[usize], rebuild: &Rebuild) -> Result<Rebuilt, RebuildError> {

@@ -267,7 +267,7 @@ fn row(distance: f64, count: u32) -> PatternSpec<crate::edit::SketchRef, crate::
 }
 
 /// The entity that repeats `seed` `k` − 1 steps on.
-fn instance(s: &Sketch, seed: EntityId, k: u32) -> Option<EntityId> {
+pub(crate) fn instance(s: &Sketch, seed: EntityId, k: u32) -> Option<EntityId> {
     let steps = Steps::to((k, 1));
     s.entities()
         .find(|(_, e)| e.instance.is_some_and(|i| i.of == seed && i.steps == steps))
@@ -459,7 +459,7 @@ fn a_conic_is_cut_in_one_instance_alone_and_at_the_seed_in_all() {
 
 /// Checks that every conic has two legs of its own, and that nothing else is there but the steps of the patterns: no leg
 /// twice and none of a conic that is gone.
-fn assert_each_has_its_legs(s: &Sketch, conics: usize) {
+pub(crate) fn assert_each_has_its_legs(s: &Sketch, conics: usize) {
     let is_conic = |e: &EntityGeometry<SketchPointId>| e.token() == Token::Conic;
     let all: Vec<EntityId> = s
         .own_entities()
@@ -477,7 +477,7 @@ fn assert_each_has_its_legs(s: &Sketch, conics: usize) {
 }
 
 /// The sketch with a row of `count` of `seeds`, 20 apart.
-fn with_row(s: &Sketch, seeds: &[EntityId], distance: f64, count: u32) -> Sketch {
+pub(crate) fn with_row(s: &Sketch, seeds: &[EntityId], distance: f64, count: u32) -> Sketch {
     let seeds = seeds.iter().map(|&e| named(&s.entity(e).name)).collect();
     let pattern = SketchEdit::AddPattern {
         seeds,

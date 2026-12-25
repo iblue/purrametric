@@ -1495,7 +1495,7 @@ fn what_a_conic_does_not_take_names_the_right_object() {
             "{value}"
         );
     }
-    // It does not grow, and has no corner for a round or a chamfer.
+    // It does not grow.
     let grown = SketchEdit::Extend {
         entity: named(&s.entity(id).name),
         end: named(&s.point(c.end).name),
@@ -1812,7 +1812,7 @@ fn a_conic_whose_end_is_merged_past_its_apex_stays_on_its_side() {
 
 /// How far a place of a solved sketch may be off, in mm: five linear resolutions, because a solve ends within one per
 /// equation and a place measured here depends on a few.
-const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
+pub(crate) const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
 
 /// A continuity in the curvature of the two curves, or with `changes` in the change of that as well.
 pub(crate) fn continues(s: &Sketch, curve_a: EntityId, curve_b: EntityId, changes: bool) -> SketchEdit {

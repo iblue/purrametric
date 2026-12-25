@@ -442,7 +442,7 @@ describe('a bridge at a conic', () => {
 });
 
 /** The pointer on the point `name` at (x, 0). */
-function onEnd(name: NameId, x: number, type: 'down' | 'move' = 'down'): ToolEvent {
+function onEnd(name: NameId, x: number, type: 'down' | 'move' = 'down'): Extract<ToolEvent, { type: 'down' | 'move' }> {
   const input = {
     snap: snap(x, 0, onPoint(name)),
     position: [x, 0, 0],
@@ -461,23 +461,32 @@ function drawn(name: NameId, ys: readonly number[], leg = false): ScreenCurve {
   return { name, turn: 0, leg, screen: ys.map((y, i) => ({ x: 20 * i, y })) };
 }
 
+/** The conic with its legs and the line its start is on, without the curves beside it. */
+const ALONE = lookupSketch({
+  ...CONIC_SKETCH,
+  entities: CONIC_SKETCH.entities.filter(({ name }) =>
+    [LINE_1, CONIC.conic, CONIC.legA, CONIC.legB].some((shown) => shown === name),
+  ),
+});
+
 describe('a click near the end of a conic', () => {
   const context = { ...TOOL_CONTEXT, lookup: LOOKUP };
   const points = [CONIC.start, CONIC.end, CONIC.apex, CONIC.shoulder];
   const objects = [...points, CONIC.conic, CONIC.legA, LINE_1];
-  const preferred = <S>(tool: SketchTool<S>) => objects.filter((name) => instantiate(tool).prefers(context)?.(name));
+  const preferred = <S>(tool: SketchTool<S>, lookup = LOOKUP) =>
+    objects.filter((name) => instantiate(tool).prefers({ ...context, lookup })?.(name));
 
   it('means the conic to a tool that cuts curves, before the point it ends on where that says nothing', () => {
     expect(preferred(TRIM_TOOL)).toEqual([CONIC.conic, CONIC.legA, LINE_1]);
     expect(preferred(SPLIT_TOOL)).toEqual(objects);
   });
 
-  it('means the line that ends there to one that extends curves, and no corner to one that cuts corners', () => {
+  it('means the line that ends there to one that extends curves, and the corner of both to one that rounds it', () => {
     // The start is the end of a line as well, which can be extended; at the end only curves meet that cannot. The leg
     // is a line, but where the conic is meant it is not extended in its place.
     expect(preferred(EXTEND_TOOL)).toEqual([CONIC.start, LINE_1]);
-    expect(preferred(FILLET_TOOL)).toEqual([]);
-    expect(preferred(CHAMFER_TOOL)).toEqual([]);
+    expect(preferred(FILLET_TOOL, ALONE)).toEqual([CONIC.start]);
+    expect(preferred(CHAMFER_TOOL, ALONE)).toEqual([]);
   });
 
   it('means the conic and not its leg where the two run along each other, whatever the click is for', () => {
@@ -499,30 +508,33 @@ describe('a click near the end of a conic', () => {
     expect(snapped?.target).toEqual({ kind: 'curve', curve: CONIC.conic, turn: 0 });
   });
 
-  describe('that a tool refuses', () => {
-    /** The conic with its legs and the line its start is on, without the curves beside it. */
-    const alone = {
-      ...context,
-      lookup: lookupSketch({
-        ...CONIC_SKETCH,
-        entities: CONIC_SKETCH.entities.filter(({ name }) =>
-          [LINE_1, CONIC.conic, CONIC.legA, CONIC.legB].some((shown) => shown === name),
-        ),
-      }),
-    };
+  it('is the corner of it and a line, which Sketch Fillet marks, previews and rounds', () => {
+    const alone = { ...context, lookup: ALONE };
+    const tool = instantiate(FILLET_TOOL);
+    const over = onEnd(CONIC.start, 10, 'move');
+    expect(tool.handle(over, alone)).toEqual([]);
+    expect(tool.marksSnap()).toBe(true);
+    const round = { type: 'fillet', corner: named(CONIC.start), radius: alone.filletRadius };
+    expect(tool.draft(over.input.snap, alone)).toEqual([round]);
+    expect(batches(tool.handle(onEnd(CONIC.start, 10), alone))).toEqual([[round]]);
+  });
 
-    it('is a corner the kernel says why it stays, with a line and at its free end, marked by none', () => {
-      const corners = [
-        [CONIC.start, 10],
-        [CONIC.end, 18],
-      ] as const;
-      for (const [corner, x] of corners) {
-        for (const tool of [instantiate(FILLET_TOOL), instantiate(CHAMFER_TOOL)]) {
-          expect(tool.handle(onEnd(corner, x, 'move'), alone)).toEqual([]);
-          expect([tool.draft(null, alone), tool.marksSnap()]).toEqual([null, false]);
-          expect(batches(tool.handle(onEnd(corner, x), alone))).toMatchObject([[{ corner: named(corner) }]]);
-        }
-      }
+  it('is no corner at its free end, where only its leg ends beside it', () => {
+    const alone = { ...context, lookup: ALONE };
+    for (const tool of [instantiate(FILLET_TOOL), instantiate(CHAMFER_TOOL)]) {
+      expect(tool.handle(onEnd(CONIC.end, 18), alone)).toEqual([]);
+      expect(tool.marksSnap()).toBe(false);
+    }
+  });
+
+  describe('that a tool refuses', () => {
+    const alone = { ...context, lookup: ALONE };
+
+    it('is a corner Sketch Chamfer does not mark, with a line, and the kernel says why it stays', () => {
+      const tool = instantiate(CHAMFER_TOOL);
+      expect(tool.handle(onEnd(CONIC.start, 10, 'move'), alone)).toEqual([]);
+      expect([tool.draft(null, alone), tool.marksSnap()]).toEqual([null, false]);
+      expect(batches(tool.handle(onEnd(CONIC.start, 10), alone))).toMatchObject([[{ corner: named(CONIC.start) }]]);
     });
 
     it('is taken to extend, unless a line ends there, and to insert a point into, for the kernel to refuse', () => {

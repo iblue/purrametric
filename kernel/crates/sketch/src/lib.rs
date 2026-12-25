@@ -140,6 +140,8 @@ mod wall_tests;
 #[cfg(test)]
 mod chamfer_tests;
 #[cfg(test)]
+mod conic_fillet_tests;
+#[cfg(test)]
 mod conic_operations_tests;
 #[cfg(test)]
 mod conic_tests;

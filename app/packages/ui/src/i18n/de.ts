@@ -426,7 +426,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Einem Spline an der geklickten Stelle einen Punkt hinzufügen: einen Durchgangspunkt oder einen Kontrollpunkt ' +
     'mehr. Der Spline behält seine Form.',
   'tip.tool.extend': 'Eine Linie oder einen Bogen an einem Ende bis zu einer anderen Kurve verlängern.',
-  'tip.tool.fillet': 'Eine Ecke zwischen Linien oder Bögen mit einem tangentialen Bogen abrunden.',
+  'tip.tool.fillet': 'Eine Ecke zwischen Linien, Bögen oder Kegelschnitten mit einem tangentialen Bogen abrunden.',
   'tip.tool.chamfer': 'Eine Ecke zwischen zwei Linien gerade abschneiden. Die Abstände bleiben als Bemaßungen.',
   'tip.tool.bridge':
     'Die Enden zweier Kurven durch einen Spline verbinden, der beide mit gewählter Stetigkeit und Spannung fortsetzt.',
@@ -1528,7 +1528,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Linie, einen Bogen, einen Kegelschnitt oder einen offenen Spline an der Teilungsstelle anklicken, oder einen Punkt, um alles zu teilen, worauf er liegt.',
   'hint.tool.insertSplinePoint': 'Einen Spline an der Stelle anklicken, an der ein Punkt hinzukommen soll.',
   'hint.tool.fillet':
-    'Eine Ecke anklicken, an der zwei Linien oder Bögen zusammentreffen. Die Ecke bleibt als Punkt auf beiden Kurven.',
+    'Eine Ecke anklicken, an der zwei Kurven zusammentreffen, jede eine Linie, ein Bogen oder ein Kegelschnitt. ' +
+    'Die Ecke bleibt als Punkt auf beiden Kurven.',
   'hint.tool.chamfer':
     'Eine Ecke anklicken, an der zwei Linien zusammentreffen. Der erste Abstand liegt auf der Linie, die dem Zeiger näher ist. Die Ecke bleibt als Punkt auf beiden Linien.',
   'hint.tool.extend':

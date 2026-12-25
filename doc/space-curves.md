@@ -167,27 +167,37 @@ The sweep surface divides each span of its spine so that over a span of the surf
 | no bound, or halving does not tighten it (a spine without bounds of its derivatives) | one span (as before, where no bound gave one span) |
 | halves would be slivers | one span |
 
-### 6. Rounding the corner of two Lines or Arcs
+### 6. Rounding the corner of two curves
 
 A Sketch Fillet trims two coplanar segments to a tangent Arc of the requested radius. In a spatial Sketch the incoming and outgoing tangents define the plane. Both segments must lie in it.
 
-The corner must have two ends. Where distinct free endpoints occupy one node of the Sketch arrangement, the kernel identifies the partner of each in the sketch view. This optional field is absent at ordinary corners. Only two independently editable ends with no additional entity at that node qualify. Construction geometry there is no additional entity where two other ones meet: it stays at the sharp corner, as the diagonals of a rectangle about its centre do. Applying the round merges the two Points at the selected one and transfers the constraints. Preview uses the same edit on a working copy.
+A segment is a Line, an Arc or a conic. An ellipse and a spline are none: the solver has no tangency of an ellipse, and a spline does not go on beyond its end, so nothing would hold the sharp corner. The rule for the circle below holds for them as well.
 
-Traverse the first segment toward the corner and the second away from it, in entity ID order. Orient the plane along the cross product of their tangents. The inside of the turn is now on the left. Offset this open chain to the left by the radius and take the mitre joint as the centre. The chain offset selects the nearest intersection of the two offsets to the original corner and rejects distinct equal-distance solutions. Project the centre onto each bounded segment. Both projections must be interior points at the requested radius. The radial bisector gives the midpoint of the minor Arc.
+The corner must have two ends. Where distinct free endpoints occupy one node of the Sketch arrangement, the kernel identifies the partner of each in the sketch view. This optional field is absent at ordinary corners. Only two independently editable ends with no additional entity at that node qualify. The leg of a conic, the construction line from its end to its apex, is no additional entity. Nor is other construction geometry where two other ones meet: it stays at the sharp corner, as the diagonals of a rectangle about its centre do. Applying the round merges the two Points at the selected one and transfers the constraints. Preview uses the same edit on a working copy.
+
+Traverse the first segment toward the corner and the second away from it, in entity ID order. Orient the plane along the cross product of their tangents. The inside of the turn is now on the left. **The circle grows out of the corner** ([`corner_round.rs`](../kernel/crates/geometric-algorithms/src/corner_round.rs)): with the radius 0 it is the corner itself, and from there it is followed to the radius asked for, touching both segments, each contact running along its curve. That is one rule for curves of every kind, and among several circles that touch both curves it takes the one that belongs to the corner. It reads a curve at the contacts alone, so a bend sharper than the circle farther along does not matter. Both contacts must be interior points of their segments. The radial bisector gives the midpoint of the minor Arc.
+
+| The circle stops growing | Refused with |
+| --- | --- |
+| a contact reaches the far end of its segment | the segment |
+| a segment bends as sharply as the circle at the contact | the segment |
+| the segments run parallel at the contacts | the corner |
 
 | Geometry | Result |
 | --- | --- |
-| Two Lines, one Line and one Arc, or two Arcs with admissible contacts | Shorten both segments and add two tangencies, two relations of the sharp corner to the supporting curves, and a radius constraint. |
+| Two Lines, Arcs or conics in any pairing with admissible contacts | Shorten both segments and add two tangencies, two relations of the sharp corner to the supporting curves, and a radius constraint. |
 | A shortened Arc whose midpoint has no other use | Move the midpoint to the middle of the retained angle. |
 | A shortened Arc with a referenced midpoint | Keep the old Point and its constraints on the supporting circle. Create a new midpoint for the retained Arc. |
+| A shortened conic | It is the part of the same curve, with the apex and the shoulder of that part. Its legs go along, the one at the cut without what held its direction. What becomes of the old apex and shoulder is what Trim leaves of them ([sketch-mirror-pattern.md](sketch-mirror-pattern.md)): the apex goes with its relations unless something else is on it, the shoulder stays on the conic where it holds it. |
+| The fullness of a shortened conic | It goes, as when the conic is trimmed: a part of a conic has another one. |
 | A segment with an equal length, or with a Point held in its middle | The relation stays, under its name, that of the sharp segment: `EqualDistance` between the ends it had, and for a middle the Point on the curve. The drawing does not move. |
 | An opening angle of a shortened Arc | It goes, as when the Arc is trimmed. |
 | A branch, a single end, an unsupported entity or a Point inside a segment | Return `WrongEntityKind`. |
 | A derived segment | Return `Derived`. |
 | A nonpositive or nonfinite radius | Return `OutOfRange(Positive)`. |
-| A radius below resolution, a tangent or reversing join, a non-planar pair, or no unique admissible contact pair | Return `Degenerate`. |
+| A radius below resolution, a tangent or reversing join, a non-planar pair, or no admissible contact pair | Return `Degenerate`. |
 
-For n Point references, identifying partners uses O(n log n) time and O(n) space. A shared corner needs only a scan of the entities. The construction of the tangent Arc is constant time for Lines and circles. The solver then applies all constraints of the batch. A free corner of two Lines retains its six degrees of freedom in the plane and nine in space.
+For n Point references, identifying partners uses O(n log n) time and O(n) space. A shared corner needs only a scan of the entities. The construction of the tangent Arc is one step for two Lines, otherwise about one per 0.1 rad that a contact turns along its curve. The solver then applies all constraints of the batch. A free corner of two Lines retains its six degrees of freedom in the plane and nine in space.
 
 ### 7. A spatial sketch takes the model as it is
 

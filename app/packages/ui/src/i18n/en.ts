@@ -407,7 +407,7 @@ export const en = {
   'tip.tool.insertSplinePoint':
     'Add a point to a spline where it is clicked: a fit point, or one control point more. The spline keeps its shape.',
   'tip.tool.extend': 'Extend a line or an arc at one end up to another curve.',
-  'tip.tool.fillet': 'Round a corner between lines or arcs with a tangent arc.',
+  'tip.tool.fillet': 'Round a corner between lines, arcs or conics with a tangent arc.',
   'tip.tool.chamfer': 'Cut a corner between two lines straight. The distances stay as dimensions.',
   'tip.tool.bridge':
     'Join the ends of two curves by a spline that continues both with a chosen continuity and tension.',
@@ -1479,7 +1479,8 @@ export const en = {
     'Click a line, an arc, a conic or an open spline where to split it, or a point to split what it lies on.',
   'hint.tool.insertSplinePoint': 'Click a spline where to add a point.',
   'hint.tool.fillet':
-    'Click a corner where two lines or arcs meet. The original corner stays as a point on both curves.',
+    'Click a corner where two curves meet, each a line, an arc or a conic. ' +
+    'The original corner stays as a point on both curves.',
   'hint.tool.chamfer':
     'Click a corner where two lines meet. The first distance lies on the line nearer to the pointer. The original corner stays as a point on both lines.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',

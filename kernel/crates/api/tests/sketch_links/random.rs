@@ -635,28 +635,36 @@ impl Hand {
         Some(derive(kind, &sources, self.once_in(3)))
     }
 
-    /// A corner of two lines cut or rounded, at times by more than one of them has.
+    /// A corner rounded, or one of two lines cut, at times by more than one of them has.
     fn corner(&mut self, play: &mut Play, s: &Sketch) -> Option<SketchOp> {
+        let legs: Vec<[SketchPointId; 2]> = s.entities().flat_map(|(_, e)| e.geometry.leg_pairs()).collect();
+        let is_leg = |e: &Entity| {
+            let ends = e.geometry.ends().filter(|_| e.construction && is_line(&e.geometry));
+            ends.is_some_and(|(a, b)| legs.contains(&[a, b]) || legs.contains(&[b, a]))
+        };
         let at = |p: SketchPointId| -> Vec<EntityId> {
-            let ends =
-                |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(l) if l.start == p || l.end == p);
+            let is_cut = |g: &EntityGeometry<SketchPointId>| {
+                is_line(g) || matches!(g, EntityGeometry::Arc(_) | EntityGeometry::Conic(_))
+            };
+            let ends_here = |e: &Entity| e.geometry.ends().is_some_and(|(a, b)| a == p || b == p);
             s.entities()
-                .filter(|(_, e)| ends(&e.geometry))
+                .filter(|(_, e)| is_cut(&e.geometry) && ends_here(e) && !is_leg(e))
                 .map(|(id, _)| id)
                 .collect()
         };
         let corners: Vec<(Name, Vec<EntityId>)> = s
             .points()
             .map(|(id, p)| (p.name.clone(), at(id)))
-            .filter(|(_, lines)| lines.len() == 2)
+            .filter(|(_, curves)| curves.len() == 2)
             .collect();
-        let (corner, lines) = self.of(&corners)?;
-        let first = s.entity(lines[self.below(2)]);
-        let (a, b) = first.geometry.ends().expect("a line has two ends");
+        let (corner, curves) = self.of(&corners)?;
+        let first = s.entity(curves[self.below(2)]);
+        let (a, b) = first.geometry.ends().expect("a curve of a corner has two ends");
         let distance = self.random.between(0.05, 1.1) * s.point(a).position.dist(s.point(b).position);
         let corner = play.bench().n(&corner);
+        let is_straight = curves.iter().all(|&id| is_line(&s.entity(id).geometry));
         let first = play.bench().n(&first.name);
-        if self.once_in(2) {
+        if !is_straight || self.once_in(2) {
             return Some(SketchOp::Fillet {
                 corner,
                 radius: distance / 2.0,
@@ -776,7 +784,6 @@ impl Hand {
 
     /// An edit of the sketch; none if it has not what the edit needs.
     fn edit(&mut self, play: &mut Play, s: &Sketch, input: &State) -> Option<Vec<SketchOp>> {
-        let is_line = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(_));
         let op = match self.below(24) {
             0..4 => return Some(self.draw(play, s, input)),
             4..10 => self.relate(play, s, input)?,
@@ -926,6 +933,10 @@ impl Hand {
             },
         })
     }
+}
+
+fn is_line(geometry: &EntityGeometry<SketchPointId>) -> bool {
+    matches!(geometry, EntityGeometry::Line(_))
 }
 
 /// The operations of an edit with the names they refer to, for the report.
@@ -1215,7 +1226,10 @@ fn free_fullnesses(s: &Sketch) -> BTreeMap<EntityId, f64> {
         {
             let [start, end, apex, shoulder] = [c.start, c.end, c.apex, c.shoulder].map(|p| s.point(p).position);
             let middle = (start + end) * 0.5;
-            free.insert(id, (shoulder - middle).length() / (apex - middle).length());
+            free.insert(
+                (id, c.shoulder),
+                (shoulder - middle).length() / (apex - middle).length(),
+            );
         }
     }
     free
@@ -1226,11 +1240,11 @@ fn free_fullnesses(s: &Sketch) -> BTreeMap<EntityId, f64> {
 fn fuller(before: Option<&Sketch>, is: Option<&Sketch>) -> Option<String> {
     let (before, is) = (before?, is?);
     let (was, now) = (free_fullnesses(before), free_fullnesses(is));
-    was.iter().find_map(|(id, was)| {
-        let now = now.get(id).filter(|now| (*now - was).abs() > FULLNESS_KEPT)?;
+    was.iter().find_map(|(conic, was)| {
+        let now = now.get(conic).filter(|now| (*now - was).abs() > FULLNESS_KEPT)?;
         Some(format!(
             "another fullness: {} from {was} to {now}",
-            is.entity(*id).name.to_text()
+            is.entity(conic.0).name.to_text()
         ))
     })
 }

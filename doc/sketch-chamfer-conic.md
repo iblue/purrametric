@@ -112,7 +112,8 @@ The sketcher draws an arc of a conic by its two ends, the point where its end ta
 | radius, equal radius, concentric, arc angle | refused | it has none |
 | split, trim | yes | principle 5; two pieces that meet stay tangent there; `Rho` measures the extent of the original and goes, as `ArcAngle` does. A cut that would leave a piece without a curve, a few micrometres that are straight within the resolution, is refused with `Degenerate`, as of an arc |
 | extend | refused, `WrongEntityKind`, naming the conic | as for ellipses and splines; only lines and arcs grow. The tool picks its end, and the click on the curve to extend it to says why it stays |
-| fillet, chamfer at its end | refused, `WrongEntityKind`, naming the conic | corners of lines and arcs, of lines. Such a corner is not marked, and a click on it says why, as of a corner with a curve of the model |
+| fillet at a corner with a line, an arc or another conic | yes | the conic is cut back to the round, the sharp corner stays on it, its fullness as a dimension goes ([space-curves.md](space-curves.md), section 6) |
+| chamfer at its end | refused, `WrongEntityKind`, naming the conic | lines only (principle 4 of Sketch Chamfer): along a conic the distance from the corner would be a chord as well, and it has no line for the angle to lie at. Such a corner is not marked, and a click on it says why, as of a corner with a curve of the model |
 | insert a point of a spline | refused, `WrongEntityKind`, naming the conic | it is no spline; a click on it says so, as on every other curve |
 | Offset | yes | a derivation, as of a spline |
 | delete | yes | its legs go with it, and its points that nothing else uses |

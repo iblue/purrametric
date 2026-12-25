@@ -25,6 +25,7 @@ import {
   addToSelection,
   clickAt,
   constraintTypes,
+  enter,
   expectAt,
   lines,
   measureView,
@@ -51,6 +52,12 @@ const GIVES_WAY = 0.02;
 
 /** The digits after the point with which the page shows a number. */
 const SHOWN_DIGITS = 2;
+
+/** The radius of the round at a corner of a conic, in mm: a tenth of its chord. */
+const ROUND = 12;
+
+/** What a round at a corner holds: it touches both curves, the sharp corner stays on both, and it has its radius. */
+const ROUNDED = ['tangent', 'tangent', 'pointOnCurve', 'pointOnCurve', 'radius'];
 
 /** The points of a conic where the kernel has them. */
 interface Placed {
@@ -574,6 +581,58 @@ test('the solid on a conic and its fullness come back out of a file', async ({ p
   expect((await snapshot(page)).notices).toEqual(['stored', 'opened']);
 });
 
+test('its corner with a line is rounded as previewed, and goes on from the line in the round', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await addLine(page, [-90, -60], START);
+  const drawn = await drawConic(page, toPage);
+  await choose(page, 'tool.fillet');
+  await enter(page, 'Radius', ROUND);
+  await pointAt(page, toPage, START);
+  await expect.poll(() => constraintTypes(page)).toEqual(ROUNDED);
+  const previewed = await conic(page);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('preview.png') });
+  await clickAt(page, toPage, START);
+  const made = await conic(page);
+  for (const point of ['start', 'end', 'apex', 'shoulder'] as const) {
+    expectAt(made[point], previewed[point]);
+  }
+  await page.keyboard.press('Escape');
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('rounded.png') });
+  // What is left is a part of the conic: it ends where it did, and its start lies on the conic that was drawn.
+  expectAt(made.end, drawn.end);
+  const pieces = 400;
+  const places = Array.from({ length: pieces + 1 }, (_, k) => placeOn(drawn, k / pieces));
+  const nearest = Math.min(...places.map((place) => Math.hypot(...minus(made.start, place))));
+  // Two places next to each other lie closer than half a millimetre.
+  expect(nearest).toBeLessThan(0.5);
+  expect(Math.hypot(...minus(made.start, drawn.start))).toBeGreaterThan(1);
+  const { entities, points } = await openSketchView(page);
+  const round = entities.find(({ geometry }) => geometry.type === 'arc');
+  if (round?.geometry.type !== 'arc') {
+    throw new Error('the corner has a round');
+  }
+  const { center } = round.geometry;
+  const centre = points.find(({ name }) => name === center)?.position;
+  if (!centre) {
+    throw new Error('the round has a centre');
+  }
+  // The conic leaves the round along its tangent.
+  const [along, out] = [minus(made.apex, made.start), minus(made.start, centre)];
+  expect(Math.hypot(...out)).toBeCloseTo(ROUND, 6);
+  expect(Math.abs(along[0] * out[0] + along[1] * out[1])).toBeLessThan(SOLVED * Math.hypot(...along) * ROUND);
+
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => constraintTypes(page)).toEqual([]);
+  expect(await conic(page)).toEqual(drawn);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
 test('a tool that does not take a conic says so at the click, and leaves the sketch as it is', async ({
   page,
   kernel,
@@ -584,10 +643,9 @@ test('a tool that does not take a conic says so at the click, and leaves the ske
   const placed = await drawConic(page, toPage, [START, END, APEX, HALF_WAY]);
   await page.keyboard.press('Escape');
   const drawn = await openSketchView(page);
-  // The corner with the line, a place on the conic away from its points and legs, and one in its second half, whose end
-  // is extended to the line.
+  // The corner with the line for Sketch Chamfer, a place on the conic away from its points and legs, and one in its
+  // second half, whose end is extended to the line.
   const clicks: readonly (readonly [tool: string, at: readonly Position[]])[] = [
-    ['tool.fillet', [START]],
     ['tool.chamfer', [START]],
     ['tool.insertSplinePoint', [placeOn(placed, 0.25)]],
     ['tool.extend', [placeOn(placed, 0.75), [-75, -45]]],

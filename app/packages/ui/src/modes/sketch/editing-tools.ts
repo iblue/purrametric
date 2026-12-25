@@ -518,10 +518,10 @@ export interface FilletState {
 }
 
 /**
- * Rounds the clicked corner of two Lines or Arcs using the radius on the page. The kernel previews the arc at
- * the corner under the pointer, as it defines it, and refuses a corner that takes no arc of that radius. A corner with
- * another curve, e.g. a conic, or with one taken from the model is not marked; a click on it lets the kernel say why it
- * stays.
+ * Rounds the clicked corner of two curves that can be cut back (see `canBeCutBack`) using the radius on the page. The
+ * kernel previews the arc at the corner under the pointer, as it defines it, and refuses a corner that takes no arc of
+ * that radius. A corner with another curve, e.g. a spline, or with one taken from the model is not marked; a click on
+ * it lets the kernel say why it stays.
  */
 export const FILLET_TOOL: SketchTool<FilletState> = {
   id: 'fillet',

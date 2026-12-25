@@ -107,12 +107,12 @@ pub enum SketchOp {
         /// The entity it extends to.
         target: SketchRef,
     },
-    /// Round the corner of two Lines or Arcs with a tangent Arc. The corner stays on both supporting curves.
+    /// Round the corner of two Lines, Arcs or conics with a tangent Arc. The corner stays on both supporting curves.
     /// Creates the Arc, its centre, start, middle and end, then two tangencies, two constraints of the
     /// corner on the curves and the radius. Each shortened Arc with a referenced midpoint adds its new
     /// midpoint and a constraint of the old one on its circle. An equal length and a point held in the middle of a
     /// segment stay those of the segment up to the sharp corner; the latter adds a constraint of the point on the
-    /// curve.
+    /// curve. A shortened conic adds its new apex and its new shoulder; its fullness (`rho`) goes.
     Fillet {
         /// The corner point.
         corner: SketchRef,

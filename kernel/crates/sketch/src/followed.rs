@@ -28,7 +28,7 @@
 //! A conic is torn by the start itself: a chord moved past the apex has it on its other side by then, so the conic is
 //! lost before anything is solved. There only the second way is tried, and what the conic was is taken from its start.
 //! The same tears it where one of its points was merged into another one: that starts where the conic had the point it
-//! replaced.
+//! replaced. A conic that is cut back has new points and is not torn.
 //!
 //! A point of a group lies at x + t + R(q) · v − v: x its own unknowns, t and q the motion of the group and v its place
 //! at the start seen from the middle of the group. R(q) is the rotation of the quaternion q = (a, b) of any length,
@@ -586,7 +586,8 @@ fn beginnings(sketch: &Sketch, was: &Sketch, system: &System, sizes: &[(EntityId
 }
 
 /// The start of `system` as it lay in `was`: with what the model holds where it was ([`System::start_as_it_lay`]), and
-/// with a point that a conic has got in the place of another one where the conic had that one.
+/// with a point that a conic has got in the place of another one where the conic had that one. Not so for a conic that
+/// was cut back since, as from a corner that is rounded: it lies as the part of the curve that is left.
 ///
 /// # Cost
 /// O(points + entities).
@@ -599,6 +600,10 @@ fn as_it_lay(sketch: &Sketch, was: &Sketch, system: &System) -> Beginning {
         let (EntityGeometry::Conic(now), Some(EntityGeometry::Conic(there))) = (&entity.geometry, there) else {
             continue;
         };
+        if was.try_point(now.shoulder).is_none() {
+            // Cut back: another part of the curve, on points of its own.
+            continue;
+        }
         let has_unknowns = |&(point, _): &(SketchPointId, SketchPointId)| system.has_unknowns(point);
         let points: Vec<(SketchPointId, SketchPointId)> = now
             .to_array()
