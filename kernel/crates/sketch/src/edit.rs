@@ -273,7 +273,7 @@ pub enum SketchEdit {
     /// dimension (of an arc the dimension alone). The instances are there for the next edit, by their names
     /// ([`Sketch::instance_name`]). Only in a planar sketch.
     AddPattern {
-        /// The seeds, at least one: entities whose points define them, so no fixed curve.
+        /// The seeds, at least one: entities whose points define them, so no fixed curve. A conic brings its legs.
         seeds: Vec<SketchRef>,
         /// Where the instances lie; every step is new.
         layout: PatternSpec<SketchRef, SketchRef>,
@@ -285,7 +285,7 @@ pub enum SketchEdit {
     SetPattern {
         /// The pattern.
         pattern: SketchRef,
-        /// The seeds from now on.
+        /// The seeds from now on. A conic the pattern does not repeat yet brings its legs.
         seeds: Vec<SketchRef>,
         /// The layout from now on, with the steps it keeps and new ones.
         layout: PatternSpec<SketchRef, SketchRef>,
@@ -1396,6 +1396,16 @@ impl Sketch {
             entity.construction
                 && matches!(&entity.geometry, EntityGeometry::Line(l) if (l.start, l.end) == (a, b) || (l.start, l.end) == (b, a))
         })
+    }
+
+    /// The legs the spline or the conic `entity` has ([`EntityGeometry::leg_pairs`], [`Sketch::leg`]); none for any other
+    /// kind.
+    ///
+    /// # Cost
+    /// O(legs · points of all entities).
+    pub(crate) fn legs_of(&self, entity: EntityId) -> Vec<EntityId> {
+        let pairs = self.entity(entity).geometry.leg_pairs();
+        pairs.into_iter().filter_map(|pair| self.leg(pair)).collect()
     }
 
     /// Adds the legs the spline or the conic `entity` lacks ([`EntityGeometry::leg_pairs`]): a construction line on

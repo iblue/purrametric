@@ -266,28 +266,43 @@ impl Sketch {
         self.delete_entity(step);
     }
 
-    /// The seeds of a pattern, each once: a copy on another turn of a Surface Sketch stands for its original.
+    /// The seeds of a pattern, each once: a copy on another turn of a Surface Sketch stands for its original, and a
+    /// conic that `own`, the pattern whose seeds they are to be, does not repeat yet brings its legs. One it repeats
+    /// already comes with those of them that are given.
     ///
     /// # Errors
     /// [`SketchError::NotRepeatable`] with a fixed curve or plane, which its points do not define;
-    /// [`SketchError::PatternOfItself`] with an entity of an instance of `own`, the pattern whose seeds they are to be,
-    /// or of a later one, and with a step of `own`.
+    /// [`SketchError::PatternOfItself`] with an entity of an instance of `own` or of a later one, and with a step of
+    /// `own`.
+    ///
+    /// # Cost
+    /// O(points of all entities) per conic that brings its legs, else O(seeds²).
     fn checked_seeds(&self, seeds: &[EntityId], own: Option<PatternId>) -> Result<Vec<EntityId>, SketchError> {
         assert!(!seeds.is_empty(), "something is repeated");
+        let is_of_itself = |seed: EntityId| {
+            own.is_some_and(|own| {
+                self.entity(seed).instance.is_some_and(|i| i.pattern >= own)
+                    || self.pattern(own).layout.steps().any(|&step| step == seed)
+            })
+        };
         let mut checked = Vec::with_capacity(seeds.len());
         for &seed in seeds {
             let seed = self.entity(seed).copy.map_or(seed, |copy| copy.of);
             self.refuse_unrepeatable(seed)?;
-            let entity = self.entity(seed);
-            let of_later = |own: PatternId| {
-                entity.instance.is_some_and(|i| i.pattern >= own)
-                    || self.pattern(own).layout.steps().any(|&step| step == seed)
-            };
-            if own.is_some_and(of_later) {
-                return Err(SketchError::PatternOfItself(entity.name.clone()));
+            if is_of_itself(seed) {
+                return Err(SketchError::PatternOfItself(self.entity(seed).name.clone()));
             }
-            if !checked.contains(&seed) {
-                checked.push(seed);
+            if checked.contains(&seed) {
+                continue;
+            }
+            checked.push(seed);
+            let is_new = own.is_none_or(|own| !self.pattern(own).seeds.contains(&seed));
+            if let (EntityGeometry::Conic(_), true) = (&self.entity(seed).geometry, is_new) {
+                for leg in self.legs_of(seed) {
+                    if !checked.contains(&leg) && !is_of_itself(leg) {
+                        checked.push(leg);
+                    }
+                }
             }
         }
         Ok(checked)
