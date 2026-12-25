@@ -82,8 +82,8 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_CUT_SINE,
     MIN_FEATURE_FACTOR, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact,
     compare_parameters, compare_with_tolerance, equal_exact, exceeds_local_tolerance, floored_tolerance, is_sliver,
-    larger_exact, larger_tolerance, largest_exact, parameter_step, part_bound, part_bounds, same_parameter,
-    second_order_reach, smaller_exact, smallest_exact, touch_zone,
+    larger_exact, larger_tolerance, largest_exact, largest_tolerance, parameter_step, part_bound, part_bounds,
+    same_parameter, second_order_reach, smaller_exact, smallest_exact, touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -545,7 +545,7 @@ pub(super) fn edge_blend(
             || !section.constant_size().is_some_and(|r| {
                 [left, right]
                     .into_iter()
-                    .any(|lane| ball_crosses_tip(lane, convex, at, r))
+                    .any(|lane| ball_crosses(lane.face(), lane.pcurve().eval(at), convex, r))
             })
         {
             return Err(stop);
@@ -555,14 +555,14 @@ pub(super) fn edge_blend(
     }
 }
 
-/// Whether the ball at the tangent end `at` lies beyond a centre of curvature of the support of `lane`. In that
-/// principal direction the Surface enters the ball. A singular chart or an unresolved curvature gives no proof.
+/// Whether the ball of the radius `radius` that touches `face` at `uv`, on the side of a blend of the convexity
+/// `convex`, crosses it there: it lies beyond a centre of curvature, and in that principal direction the Surface
+/// enters the ball, as a round smaller than the ball does from inside. A singular chart or an unresolved curvature
+/// gives no proof.
 ///
 /// # Cost
-/// One PCurve evaluation and the second derivatives of the Surface.
-fn ball_crosses_tip(lane: LaneRef<'_>, convex: bool, at: f64, radius: f64) -> bool {
-    let uv = lane.pcurve().eval(at);
-    let face = lane.face();
+/// The second derivatives of the Surface.
+pub(super) fn ball_crosses(face: FaceRef<'_>, uv: Vec2, convex: bool, radius: f64) -> bool {
     let surface = face.surface();
     let derivatives = surface.derivatives(uv.x, uv.y, 2);
     let (Some(normal), Some(forms)) = (derivatives.normal(), derivatives.fundamental_forms()) else {
@@ -8310,7 +8310,7 @@ fn short_contact(contact: &ContactCurve, lo: f64, hi: f64) -> bool {
 
 /// The parts of `over`, a range of the parameter of `piece`, on which its contact curve on `side` lies on its support:
 /// of the stretches between its crossings with the loops of the support, those whose middle lies on it, in the order
-/// of u; a stretch not longer than the parameter resolution is none ([`is_sliver`]). The whole of `over` for a side
+/// of u; a stretch within the tolerances of its ends is none ([`contact_intervals`]). The whole of `over` for a side
 /// without a contact curve (a pole) or one that rolls along a cliff edge, whose contact is that edge.
 ///
 /// # Errors
@@ -8329,8 +8329,18 @@ fn parts_on_support(world: &World, piece: &TracedPiece, side: usize, over: Range
     )
 }
 
-/// Every resolved contact interval between consecutive Loop crossings, in
-/// travel order, with its classification on the support.
+/// Every contact interval between consecutive places, in travel order, with its classification on the support. The
+/// places are the ends of `over` and the crossings with the Loops of the support. Each crossing is known only within
+/// the tolerances of the contact and of the Edge it crosses. Two places between which the contact covers no more than
+/// that are one place, at the end of `over` where one of them is that end: the noise of a crossing beside a Vertex
+/// makes no interval of its own.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the crossings fail.
+///
+/// # Cost
+/// The crossings of the contact with the Loops of its support over `over`, a box of the contact per place and a
+/// classification per interval.
 fn contact_intervals(
     world: &World,
     support: FaceId,
@@ -8338,8 +8348,8 @@ fn contact_intervals(
     over: Range,
     cell: BlendCell,
 ) -> Result<impl Iterator<Item = (Range, bool)>, BlendError> {
-    let crossings = world
-        .face(support)
+    let face = world.face(support);
+    let crossings = face
         .crossings(
             &contact.curve,
             &contact.on_support,
@@ -8348,19 +8358,36 @@ fn contact_intervals(
             contact.tolerance(),
         )
         .map_err(|why| BlendError::IntersectionFailed(cell, super::SewPartner::Face(support), why))?;
-    let mut bounds: Vec<f64> = std::iter::once(over.lo())
-        .chain(crossings.iter().flat_map(|c| [c.t0, c.t1]))
-        .chain([over.hi()])
-        .collect();
-    bounds.sort_by(|a, b| compare_exact(*a, *b, "parameters along one contact curve sorted into stretches"));
-    let mut previous = over.lo();
-    Ok(bounds.into_iter().skip(1).filter_map(move |u| {
-        let start = std::mem::replace(&mut previous, u);
-        (!is_sliver(start, u)).then(|| {
-            let on = on_support(world, (support, contact.on_support.eval((start + u) / 2.0)));
-            (Range::new(start, u), on)
+    // Each place with the tolerance of the Edges crossed there.
+    let mut places: Vec<(f64, f64)> = crossings
+        .iter()
+        .flat_map(|c| {
+            let crossed = largest_tolerance(c.lanes.iter().map(|span| face.lane_at(span.lane).edge().tolerance()));
+            [(c.t0, crossed), (c.t1, crossed)]
         })
-    }))
+        .collect();
+    places.sort_by(|a, b| compare_exact(a.0, b.0, "parameters along one contact curve sorted into stretches"));
+    let one_place = |(a, tol_a): (f64, f64), (b, tol_b): (f64, f64)| {
+        let extent = contact.curve.bounding_box(a, b).diagonal();
+        classify(extent, contact.tolerance() + larger_tolerance(tol_a, tol_b)) == Comparison::Within
+    };
+    let end = (over.hi(), 0.0);
+    let mut bounds = vec![(over.lo(), 0.0)];
+    for place in places {
+        let last = *bounds.last().expect("the start of the range is a place");
+        if !one_place(last, place) && !one_place(place, end) {
+            bounds.push(place);
+        }
+    }
+    bounds.push(end);
+    let stretches: Vec<(f64, f64)> = bounds.windows(2).map(|w| (w[0].0, w[1].0)).collect();
+    Ok(stretches
+        .into_iter()
+        .filter(|&(a, b)| !is_sliver(a, b))
+        .map(move |(a, b)| {
+            let on = on_support(world, (support, contact.on_support.eval((a + b) / 2.0)));
+            (Range::new(a, b), on)
+        }))
 }
 
 /// The places on the way from `from` to `target` at distances that double from `first`, and `target` last.
@@ -18898,6 +18925,22 @@ mod tests {
                 beyond.is_empty(),
                 "side {side}: {beyond:?} beyond the start of the edge"
             );
+        }
+        // The crossing at an end of the edge is known within the tolerances: a range that reaches less than that over
+        // it has no part there, one that reaches farther has.
+        let sum = |side: usize| piece.contact(side).tolerance() + LINEAR_RESOLUTION;
+        for side in 0..2 {
+            for noise in [1e-13, 1.5e-11, 1e-9, 1e-7, 0.5 * sum(side)] {
+                for over in [Range::new(a, t0 + noise), Range::new(t1 - noise, b)] {
+                    let held = parts_on_support(&world, piece, side, over).expect("crossings");
+                    assert!(held.is_empty(), "side {side}, {noise} over the end: {held:?}");
+                }
+            }
+            let more = 3.0 * sum(side);
+            let held = parts_on_support(&world, piece, side, Range::new(a, t0 + more)).expect("crossings");
+            assert!(same(&held, &[(t0, t0 + more)]), "side {side}, over the start: {held:?}");
+            let held = parts_on_support(&world, piece, side, Range::new(t1 - more, b)).expect("crossings");
+            assert!(same(&held, &[(t1 - more, t1)]), "side {side}, over the end: {held:?}");
         }
         // The same piece rolled along an edge of its support on side 0: its contact is that edge, and it holds it.
         let cliff = world

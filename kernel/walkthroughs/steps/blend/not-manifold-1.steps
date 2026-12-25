@@ -475,8 +475,8 @@ ssi.branch | branch 0: nurbs degree 5 with 60 points over [0.0000, 9.5505], clos
 ssi.classify | λ₁ = -0.20000, λ₂ = 0.20000, λ₁·λ₂ < 0, w₁ = 0.0100, w₂ = 0.0100, gap 3.66e-15: Junction, Q indefinite: two branches cross, four half directions
 ssi.singular | 3 candidates, classified as [Junction]
 ssi.assemble | 1 branches, points [Junction, Junction]
-blend.C2 | 13 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(5)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(6)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(5)), piece 0 x Piece(1), piece 0 x Piece(2), piece 0 x Piece(3), piece 1 x Piece(2), piece 2 x Piece(3); 100 points
-blend.C3 | 100 points in 36 groups
+blend.C2 | 13 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(5)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(6)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(5)), piece 0 x Piece(1), piece 0 x Piece(2), piece 0 x Piece(3), piece 1 x Piece(2), piece 2 x Piece(3); 104 points
+blend.C3 | 104 points in 36 groups
 blend.C4 | 13 strips: [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(12), FaceId(13), FaceId(14), FaceId(15), FaceId(24), FaceId(25), FaceId(26), FaceId(27)]
 blend.C5 | rerouted {}, lost {FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(12), FaceId(13), FaceId(14), FaceId(15), FaceId(24), FaceId(25), FaceId(26), FaceId(27)}
 blend.A | chain of 1 edges, convex, cross section Some(5.00005); chain of 1 edges, convex, cross section Some(5.00005); chain of 1 edges, convex, cross section Some(5.00005); chain of 1 edges, convex, cross section Some(5.00005)

@@ -1,0 +1,15 @@
+# Checked by hand: the boss adds 0.23 · 3 · 1.66 = 1.1454 mm³ to the block of 8000 mm³. The ball of 3.4 is higher than the
+# boss, so it touches the bottom and rolls along the top Edge of the front, its centre 2.9210 behind the front. The round
+# takes the 1.4162 mm² between the front, the bottom and that circle over the length of 0.23, and with them the front.
+description = "The Edge of 0.23 at the bottom of a boss that reaches beyond the wall of a block, rounded with 3.4. The wall is tilted by 1e-10 mm, as the solver of the sketch left it, and the round ends on it as on one that is not."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 8000.8196672662025
+area = 2801.8982066693975
+centroid = [20.002060739740013, 10.000382327538208, 4.9995875735556305]
