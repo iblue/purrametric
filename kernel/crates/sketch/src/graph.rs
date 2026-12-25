@@ -21,8 +21,8 @@
 //!    centre, a copy would lie over the flat of another turn, the same place of the plane but another of the Faces.
 //!    The one curve meets the copies with its own parts within the reach: beyond the cut it lies on nothing.
 //!    The point on the other curve lies at R⁻ᵏ of the point on the one, a node of its own. Sections lying on a copy
-//!    give intersection points at their ends; a curve lying on a copy of itself is `OverlapsItself`. A Surface Sketch
-//!    restored from its content meets no copies until its feature hands its Faces over.
+//!    give intersection points at their ends; a curve lying on a copy of itself or on itself is `OverlapsItself`. A
+//!    Surface Sketch restored from its content meets no copies until its feature hands its Faces over.
 //! 3. **Nodes:** the end points of the curves (points of the sketch, and the ends of the strokes of texts, which are
 //!    no points of the sketch), the intersection points and the marks; two that lie at most the linear resolution
 //!    apart are one node (connected components). Its position is that of the sketch point with the smallest ID among
@@ -246,7 +246,7 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for an entity without a valid curve; [`SketchError::IntersectionFailed`] if the
-    /// intersection fails.
+    /// intersection fails; [`SketchError::OverlapsItself`] if `a` lies on itself or on a copy of itself.
     ///
     /// # Cost
     /// One intersection of two curves; the list is allocated.
@@ -317,7 +317,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for an entity without a valid curve; [`SketchError::IntersectionFailed`] if the
-    /// intersection of two curves fails; [`SketchError::Crowded`] for chains of close points.
+    /// intersection of two curves fails; [`SketchError::OverlapsItself`] for a curve that lies on itself or on a copy
+    /// of itself; [`SketchError::Crowded`] for chains of close points.
     ///
     /// # Cost
     /// For n curves and k nodes: O(n log n) for the candidates, one intersection per candidate pair, O(k log k) for
@@ -338,8 +339,8 @@ impl Sketch {
     /// own, as the strokes of a text do.
     ///
     /// # Errors
-    /// [`SketchError::IntersectionFailed`] if the intersection of two curves fails; [`SketchError::Crowded`] for chains
-    /// of close points.
+    /// [`SketchError::IntersectionFailed`] if the intersection of two curves fails; [`SketchError::OverlapsItself`] for
+    /// a curve that lies on itself or on a copy of itself; [`SketchError::Crowded`] for chains of close points.
     ///
     /// # Cost
     /// As [`Sketch::arrangement`], without the curves of the entities.
@@ -357,8 +358,8 @@ impl Sketch {
     /// lying on each other: every curve cut at every node it passes.
     ///
     /// # Errors
-    /// [`SketchError::IntersectionFailed`] if the intersection of two curves fails; [`SketchError::Crowded`] for chains
-    /// of close points.
+    /// [`SketchError::IntersectionFailed`] if the intersection of two curves fails; [`SketchError::OverlapsItself`] for
+    /// a curve that lies on itself or on a copy of itself; [`SketchError::Crowded`] for chains of close points.
     ///
     /// # Cost
     /// O(n log n) for the candidates of n curves, one intersection per candidate pair, O(k log k) for k points and
@@ -697,7 +698,7 @@ fn passes_through_nodes(curves: &[NamedCurve], nodes: &[Vec3], occurrences: &mut
 ///
 /// # Errors
 /// [`SketchError::IntersectionFailed`] with the names of the first pair whose intersection fails;
-/// [`SketchError::OverlapsItself`] for a curve that lies on a copy of itself.
+/// [`SketchError::OverlapsItself`] for a curve that lies on itself or on a copy of itself.
 ///
 /// # Cost
 /// O(n log n) for the candidates of n curves and one intersection per candidate pair, and per curve that may cross
@@ -881,11 +882,12 @@ fn intersect_in(
 
 /// The points where the curve `arranged` crosses or touches itself, (t, s, position) with t < s
 /// ([`GeometricAlgorithmsCurve::self_crossings`] in the plane of the sketch or in space): none for a line, a circle or
-/// an ellipse. The sections where a curve lies on itself are left out: the curve of an entity is regular and spans at
-/// most a period, so it has none.
+/// an ellipse.
 ///
 /// # Errors
-/// [`SketchError::IntersectionFailed`] with the name of the curve if the intersection of two of its pieces fails.
+/// [`SketchError::OverlapsItself`] with the name of the curve where it lies on itself along a section, as a spline does
+/// that turns and runs back along itself within the linear resolution: an edge there would be a piece of the same curve
+/// twice. [`SketchError::IntersectionFailed`] with its name if the intersection of two of its pieces fails.
 ///
 /// # Cost
 /// That of [`GeometricAlgorithmsCurve::self_crossings`].
@@ -903,6 +905,9 @@ fn self_hits(arranged: &NamedCurve, space: SketchSpace) -> Result<Vec<(f64, f64,
             a: arranged.name.clone(),
             b: arranged.name.clone(),
         })?;
+    if !x.overlaps.is_empty() {
+        return Err(SketchError::OverlapsItself(arranged.name.clone()));
+    }
     Ok(x.points.iter().map(|p| (p.t, p.s, p.position)).collect())
 }
 

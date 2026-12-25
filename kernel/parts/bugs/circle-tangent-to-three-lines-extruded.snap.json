@@ -46,21 +46,21 @@
       "edges": 12,
       "vertices": 8,
       "genus": 0,
-      "volume": 377362.64513408,
-      "area": 34211.64367951848,
+      "volume": 377362.6451340799,
+      "area": 34211.643679518485,
       "centroid": [
-        -22.04806503162316,
+        -22.048065031623164,
         38.98884935672298,
         60.0
       ],
       "min": [
         -57.39612490303359,
-        -1.4210854715202004e-14,
+        -4.263256414560601e-14,
         10.0
       ],
       "max": [
-        2.1316282072803006e-14,
-        92.23809108254156,
+        4.800003574950349e-15,
+        92.23809108254157,
         110.0
       ],
       "faceNames": [
@@ -80,21 +80,21 @@
       "edges": 12,
       "vertices": 8,
       "genus": 0,
-      "volume": 11500.043260671897,
-      "area": 4193.454884003351,
+      "volume": 11500.043260671893,
+      "area": 4193.45488400335,
       "centroid": [
-        -18.053152840215255,
-        59.150739636499516,
+        -18.053152840215265,
+        59.15073963649952,
         115.0
       ],
       "min": [
         -42.384230876957275,
-        24.159603144900558,
+        24.15960314490055,
         110.0
       ],
       "max": [
         -4.999999997581618,
-        86.85470408057392,
+        86.85470408057394,
         120.00000000000001
       ],
       "faceNames": [
@@ -114,11 +114,11 @@
       "edges": 9,
       "vertices": 6,
       "genus": 0,
-      "volume": 787.7827242601255,
-      "area": 841.7069501427953,
+      "volume": 787.7827242601236,
+      "area": 841.7069501427948,
       "centroid": [
-        -9.279641066060414,
-        9.279641064400256,
+        -9.279641066060432,
+        9.279641064400245,
         115.0
       ],
       "min": [
@@ -128,7 +128,7 @@
       ],
       "max": [
         -4.999999997581618,
-        24.15960314490056,
+        24.159603144900565,
         120.0
       ],
       "faceNames": [
@@ -147,20 +147,20 @@
       "edges": 9,
       "vertices": 6,
       "genus": 0,
-      "volume": 1591.197706534748,
-      "area": 1206.4598882801392,
+      "volume": 1591.1977065347476,
+      "area": 1206.459888280139,
       "centroid": [
-        -42.40417203345348,
-        10.89763947783287,
+        -42.404172033453484,
+        10.897639477832872,
         115.0
       ],
       "min": [
-        -50.51759267638034,
+        -50.51759267638033,
         4.999999999802817,
         110.0
       ],
       "max": [
-        -24.15960314267936,
+        -24.159603142679362,
         30.071737837600633,
         120.00000000000001
       ],
@@ -208,16 +208,16 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 50,
-        "Projections": 2
+        "CurveEvaluations": 88,
+        "Projections": 8
       }
     },
     {
       "feature": "Extrude 5",
       "counters": {
-        "CurveEvaluations": 452,
+        "CurveEvaluations": 498,
         "CurveSurfaceIntersections": 24,
-        "Projections": 24,
+        "Projections": 30,
         "RootSteps": 4,
         "SurfaceEvaluations": 296
       }
@@ -225,19 +225,20 @@
     {
       "feature": "Sketch 5",
       "counters": {
-        "CurveEvaluations": 49,
+        "CurveEvaluations": 67,
         "GaussNewtonSteps": 4,
         "LeafCopies": 4,
         "MatrixRounds": 110,
-        "Projections": 2
+        "Projections": 4
       }
     },
     {
       "feature": "Extrude 7",
       "counters": {
-        "CurveEvaluations": 420,
+        "CurveEvaluations": 448,
         "CurveSurfaceIntersections": 24,
-        "Projections": 26,
+        "Projections": 30,
+        "RootSteps": 4,
         "SurfaceEvaluations": 264
       }
     },
@@ -248,26 +249,26 @@
     {
       "feature": "Sketch 8",
       "counters": {
-        "CurveEvaluations": 136,
+        "CurveEvaluations": 240,
         "LeafCopies": 2,
-        "Projections": 5
+        "Projections": 25
       }
     },
     {
       "feature": "Extrude 9",
       "counters": {
-        "CurveEvaluations": 1093,
+        "CurveEvaluations": 1223,
         "CurveSurfaceIntersections": 61,
-        "Projections": 63,
-        "RootSteps": 6,
+        "Projections": 85,
+        "RootSteps": 10,
         "SurfaceEvaluations": 724
       }
     },
     {
       "feature": "Extrude 10",
       "counters": {
-        "CurveEvaluations": 170,
-        "Projections": 5,
+        "CurveEvaluations": 268,
+        "Projections": 25,
         "SurfaceEvaluations": 132
       }
     }

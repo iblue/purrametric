@@ -56,12 +56,9 @@ const DRAWN_FIRST: u32 = 3;
 const PAPER: f64 = 100.0;
 
 /// How far a place may be off, in mm: five linear resolutions, because a solve ends within one per equation and a
-/// place measured here depends on a few.
+/// place measured here depends on a few. That is as well how far a point may move that a cut corner or a pattern leaves
+/// alone: what the edit adds holds where it is put, but the solve takes back what the one before it has left.
 const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
-
-/// How far a point may move that a cut corner or a pattern leaves alone, in mm. The sketch is solved before the edit,
-/// and what the edit adds holds where it is put, so nothing has to move but by rounding.
-const STAYS: f64 = LINEAR_RESOLUTION;
 
 /// How far a mirror may move a point, in mm. It holds a point on its line that lies there within the linear resolution.
 /// Where a curve touches the line at that point, the place along the line is open by the root of what is missing:
@@ -874,7 +871,7 @@ fn assert_added(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
         let moved = apart(place(after, now), place(before, id));
         let stays = match edits[0] {
             SketchEdit::Mirror { .. } => STAYS_AT_A_TOUCH,
-            _ => STAYS,
+            _ => OFF,
         } + slides;
         assert!(moved <= stays, "{case}: {:?} moves by {moved}", p.name);
     }
@@ -1044,10 +1041,10 @@ fn whatever_is_cut_mirrored_and_repeated_the_sketch_stays_sound() {
 /// One in some thousands fails without a failure of the edit:
 ///
 /// - A condition is met by a touch, e.g. a place on a line at a distance from a point that is its distance from the
-///   line. That is a double root: its place is open by up to [`STAYS_AT_A_TOUCH`], and rounding decides whether the
-///   condition counts as one of its own in the degrees of freedom.
+///   line. That is a double root: its place is open by up to [`STAYS_AT_A_TOUCH`], and where it is met to the last
+///   digits, the condition does not count as one of its own in the degrees of freedom.
 /// - An arc is nearly straight, e.g. of a radius of 30 mm over a chord of 1 mm, or a short line holds a long one at an
-///   angle, e.g. one of 2 mm one of 130 mm: the centre or the far end moves by more than [`STAYS`] where the points it
+///   angle, e.g. one of 2 mm one of 130 mm: the centre or the far end moves by more than [`OFF`] where the points it
 ///   follows move by less than the linear resolution.
 #[test]
 #[ignore = "a long run after a change of the solver or of a tool, not one of every build"]

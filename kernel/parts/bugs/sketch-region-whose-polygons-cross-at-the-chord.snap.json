@@ -8,19 +8,20 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 15
+        "CurveEvaluations": 41,
+        "Projections": 6
       }
     },
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 138
+        "CurveEvaluations": 206
       }
     },
     {
       "feature": "Sketch 3",
       "counters": {
-        "CurveEvaluations": 154,
+        "CurveEvaluations": 218,
         "Projections": 9
       }
     }

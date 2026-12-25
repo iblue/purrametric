@@ -53,12 +53,30 @@ pub struct PlanarPiece<'a> {
     pub reversed: bool,
 }
 
+impl PlanarPiece<'_> {
+    /// The point at which the loop enters the piece.
+    ///
+    /// # Cost
+    /// One evaluation.
+    pub fn start(&self) -> Vec3 {
+        self.curve.eval(if self.reversed { self.t1 } else { self.t0 })
+    }
+
+    /// The point at which the loop leaves the piece.
+    ///
+    /// # Cost
+    /// One evaluation.
+    pub fn finish(&self) -> Vec3 {
+        self.curve.eval(if self.reversed { self.t0 } else { self.t1 })
+    }
+}
+
 /// A closed loop of pieces of curves in one plane, in the direction of travel.
 ///
-/// Invariant: the pieces follow each other, the last one returning to the start of the first, and lie in one plane
-/// where the winding is asked (the area and its centroid take the projection of a loop that lies in none);
-/// `corners` holds the points where two pieces meet, in any order, and is empty for a loop of one piece on a closed
-/// curve. Established by the creator.
+/// Invariant: the pieces follow each other within the tolerance of whoever creates the loop, the last one returning to
+/// the start of the first, and lie in one plane where the winding is asked (the area and its centroid take the
+/// projection of a loop that lies in none); `corners` holds the points where two pieces meet, in any order, and is
+/// empty for a loop of one piece on a closed curve. Established by the creator.
 #[derive(Clone, Copy, Debug)]
 pub struct PlanarLoop<'a> {
     /// The pieces in the direction of travel.
@@ -123,8 +141,9 @@ impl<'a> PlanarLoop<'a> {
 
     /// The area the loop encloses, seen against `normal`: positive where the loop runs counterclockwise seen from
     /// the side `normal` points to, negative where it runs clockwise. The sum of ½ ∫ (C × C′) · n dt over the pieces
-    /// in the direction of travel ([`GeometricAlgorithmsCurve::area_vector_over`]); because the loop is closed, it
-    /// does not depend on where the origin lies.
+    /// in the direction of travel ([`GeometricAlgorithmsCurve::area_vector_over`]), closed by the chord from the end of
+    /// each piece to the start of the next where they meet within a tolerance only; because the loop is closed, it does
+    /// not depend on where the origin lies.
     ///
     /// # Parameters
     /// - `normal`: the unit normal of the plane of the loop.
@@ -134,8 +153,8 @@ impl<'a> PlanarLoop<'a> {
     /// [`SolveError::NotConverged`] where the integral of a piece without a closed form does not converge.
     ///
     /// # Cost
-    /// O(pieces): a closed form per line, circle, ellipse and NURBS curve without weights, an adaptive quadrature per
-    /// other piece.
+    /// O(pieces): two evaluations, and a closed form per line, circle, ellipse and NURBS curve without weights, an
+    /// adaptive quadrature per other piece.
     ///
     /// # Examples
     /// ```
@@ -159,6 +178,9 @@ impl<'a> PlanarLoop<'a> {
         for piece in self.pieces {
             let forward = piece.curve.area_vector_over(piece.t0, piece.t1, share)?.dot(normal);
             area += if piece.reversed { -forward } else { forward };
+        }
+        for (piece, next) in self.pieces.iter().zip(self.pieces.iter().cycle().skip(1)) {
+            area += piece.finish().cross(next.start()).dot(normal) / 2.0;
         }
         Ok(area)
     }
@@ -473,6 +495,36 @@ mod tests {
             corners: &corners,
         };
         assert!((ring.signed_area(Vec3::Z, 1e-9).expect("closed forms") + 16.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_area_of_a_loop_whose_pieces_meet_within_a_tolerance_does_not_depend_on_the_origin() {
+        // A strip 10 long and 1e-5 high whose left side is missing, at the origin and far from it.
+        const HEIGHT: f64 = 1e-5;
+        for origin in [Vec3::ZERO, Vec3::new(300.0, -200.0, 0.0)] {
+            let bottom = Curve::Line(Line::new(origin, Vec3::X));
+            let right = Curve::Line(Line::new(origin + Vec3::X * 10.0, Vec3::Y));
+            let top = Curve::Line(Line::new(origin + Vec3::Y * HEIGHT, Vec3::X));
+            let piece = |curve, t1, reversed| PlanarPiece {
+                curve,
+                t0: 0.0,
+                t1,
+                reversed,
+            };
+            let pieces = [
+                piece(&bottom, 10.0, false),
+                piece(&right, HEIGHT, false),
+                piece(&top, 10.0, true),
+            ];
+            assert_eq!(pieces[2].start(), origin + Vec3::new(10.0, HEIGHT, 0.0));
+            assert_eq!(pieces[2].finish(), origin + Vec3::Y * HEIGHT);
+            let ring = PlanarLoop {
+                pieces: &pieces,
+                corners: &[],
+            };
+            let area = ring.signed_area(Vec3::Z, 1e-9).expect("closed forms");
+            assert!((area - 10.0 * HEIGHT).abs() < 1e-10, "{area}");
+        }
     }
 
     #[test]

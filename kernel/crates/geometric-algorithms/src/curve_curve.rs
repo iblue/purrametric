@@ -65,8 +65,8 @@ use pm_geometry::{
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2,
     clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, is_finite_range,
-    is_tangent_within, larger_exact, nearest_approaches, parameter_resolution_at, part_bound, same_parameter,
-    smaller_exact, smallest_exact, sqrt, total_order_key,
+    is_tangent_within, larger_exact, larger_tolerance, nearest_approaches, parameter_resolution_at, part_bound,
+    same_parameter, smaller_exact, smallest_exact, sqrt, total_order_key,
 };
 
 mod gaps;
@@ -74,7 +74,8 @@ mod gaps;
 use self::gaps::{Gap, Gaps, Passings, Seen, ascending};
 use crate::create;
 use crate::curve_distance::{
-    PreparedCurve, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between, project, separation,
+    PreparedCurve, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between,
+    max_distance_to_piece, project, separation,
 };
 use crate::line_crossing::{clean_crossings, lies_along, passes_within};
 use crate::{
@@ -146,13 +147,13 @@ impl Probe {
     };
 }
 
-/// The crossings that the candidates within the tolerance of one point find, for two curves in a common plane: to which
-/// side `b` crosses `a` at the first and at the last of them along `b`.
+/// The crossings that the candidates of one meeting find ([`Pair::is_one_meeting`]), for two curves in a common plane:
+/// to which side `b` crosses `a` at the first and at the last of them along `b`.
 ///
 /// `b` crosses `a` to its left and to its right in turn. So it is on the other side of `a` after them exactly if the
 /// first and the last go to the same side, however many lie between, and however often a scan has found one of them.
-/// Otherwise `b` has come back: both legs of a needle, or of a bend sharper than the tolerance, cross `a` at one point,
-/// and each of them alone would be a crossing.
+/// Otherwise `b` has come back: beside the tip of a needle, or in a bend sharper than the tolerance, both legs cross `a`
+/// in one meeting, and each of them alone would be a crossing.
 #[derive(Clone, Copy, Debug)]
 struct Turns {
     first: (f64, Ordering),
@@ -296,40 +297,150 @@ pub(crate) fn intersect_curve_in_plane(
     )
 }
 
-/// The most halvings of a piece of a curve while it is cut into pieces that do not cross themselves
-/// ([`self_crossings`]): after 20 a piece is a millionth (2⁻²⁰) of its span, over which the tangent of a regular curve
-/// turns by far less than a right angle. Bounds the search only for a curve that is not regular. Depends on the
-/// parametrization, not on the size.
-const SIMPLE_PIECE_HALVINGS: usize = 20;
+/// How many tolerances two places of a curve in one meeting with another curve may lie apart: 3. Each lies within the
+/// tolerance of its place on the other curve, and those two within the tolerance of each other.
+const PLACES_OF_A_MEETING: f64 = 3.0;
 
-/// Whether a cone of tangents of the half angle `half_angle` lies within less than a right angle of its axis: then
-/// the piece of curve it bounds runs forward along the axis.
-fn within_right_angle(half_angle: f64) -> bool {
+/// The most cuts of a piece of a curve while it is cut into pieces that do not meet themselves ([`self_crossings`]):
+/// after 20 halvings a piece is a millionth (2⁻²⁰) of its span, over which the tangent of a regular curve turns by far
+/// less than a right angle, but at a sharp turn, which one cut divides ([`cut_of_turn`]). Bounds the search only for a
+/// curve that is not regular. Depends on the parametrization, not on the size.
+const SIMPLE_PIECE_CUTS: usize = 20;
+
+/// The half angle of a cone of tangents within which the piece of curve it bounds runs forward along its axis: 80°,
+/// whose cosine is 0.17. Two points of the piece are then at least a sixth as far apart as the arc between them is
+/// long, so the piece comes within a tolerance of itself only over an arc of six times the tolerance. Up to a right
+/// angle it could still not cross itself, but run back along itself within the tolerance over any length; a smaller
+/// bound cuts more pieces, whose neighbours have to be intersected.
+const FORWARD_HALF_ANGLE: f64 = PI * 4.0 / 9.0;
+
+/// Whether a piece of curve whose tangents lie in a cone of the half angle `half_angle` runs forward along its axis
+/// ([`FORWARD_HALF_ANGLE`]).
+fn runs_forward(half_angle: f64) -> bool {
     compare_exact(
         half_angle,
-        PI / 2.0,
-        "the half angle of a cone grown outward against a right angle: at a tie a tangent may be across",
+        FORWARD_HALF_ANGLE,
+        "the half angle of a cone grown outward against a bound of choice: at a tie either would do",
     ) == Ordering::Less
 }
 
 /// Whether two neighbouring pieces of a curve with the tangent cones `a` and `b` run forward together along one
-/// direction: the smallest cone that holds both, of the larger of their half angles and half the largest angle
-/// between a direction of one and one of the other ([`NormalCone::angles_to`]), lies within less than a right angle of
-/// its axis. Every point of the two pieces then lies ahead of every earlier one along that axis, so the two meet only
-/// at their joint.
+/// direction ([`runs_forward`]): so does the smallest cone that holds both, of the larger of their half angles and half
+/// the largest angle between a direction of one and one of the other ([`NormalCone::angles_to`]). The two then meet
+/// only at their joint.
 fn run_forward_together(a: &NormalCone, b: &NormalCone) -> bool {
     let (_, largest) = a.angles_to(b);
-    within_right_angle(a.half_angle()) && within_right_angle(b.half_angle()) && within_right_angle(largest / 2.0)
+    runs_forward(a.half_angle()) && runs_forward(b.half_angle()) && runs_forward(largest / 2.0)
+}
+
+/// Where `curve` is cut between `lo` and `hi` so that its tangent turns on both sides of the cut: the middle, but where
+/// the tangent there is more than a right angle from the one at an end alone, the turn lies between the two and is
+/// sought there, down to the parameter resolution. A turn far shorter than the piece, whose sides run back along each
+/// other, is thereby cut in the turn itself.
+///
+/// # Cost
+/// A tangent at both ends and at the middle, for a sharp turn one per halving down to it (some 40 at most).
+fn cut_of_turn(curve: &Curve, lo: f64, hi: f64) -> f64 {
+    let (at_lo, at_hi) = (curve.derivative(lo), curve.derivative(hi));
+    let is_turned = |a: Vec3, b: Vec3| Roots::sign(a.dot(b)) == Ordering::Less;
+    let (mut before, mut after) = (lo, hi);
+    loop {
+        let middle = (before + after) / 2.0;
+        if same_parameter(before, after) {
+            return middle;
+        }
+        let tangent = curve.derivative(middle);
+        match (is_turned(at_lo, tangent), is_turned(tangent, at_hi)) {
+            (true, false) => after = middle,
+            (false, true) => before = middle,
+            (true, true) | (false, false) => return middle,
+        }
+    }
+}
+
+/// A curve over the range in which it is intersected with itself ([`self_crossings`]): tells whether two places of it
+/// within the tolerance of each other are a meeting, or the two sides of a turn sharper than the tolerance beside its
+/// corner, where the curve is one curve and does not meet itself.
+struct Turning<'c> {
+    curve: &'c Curve,
+    range: (f64, f64),
+    closed: bool,
+    tol: f64,
+}
+
+impl Turning<'_> {
+    /// Whether the pieces `a` and `b` of the curve, which meet in a turn, lie on each other within `tol`, as sure as a
+    /// projection is ([`PROJECTION_TARGET`]): where they part is found as the place at the tolerance.
+    ///
+    /// # Cost
+    /// The largest distance of each from the other, up to the first point farther than the tolerance.
+    fn lie_on_each_other(&self, a: (f64, f64), b: (f64, f64), tol: f64) -> bool {
+        let is_point = |range: (f64, f64)| same_parameter(range.0, range.1);
+        if is_point(a) || is_point(b) {
+            return [a, b]
+                .into_iter()
+                .all(|(lo, hi)| is_point((lo, hi)) || !is_longer_than(self.curve, lo, hi, tol));
+        }
+        [(a, b), (b, a)].into_iter().all(|((t0, t1), (s0, s1))| {
+            let distance = max_distance_to_piece(self.curve, self.curve, t0, t1, s0, s1, tol + PROJECTION_TARGET);
+            matches!(distance, DistanceCheck::Within(_))
+        })
+    }
+
+    /// Whether the curve only turns between `t` and `s`, t < s, two places within `tol` of each other: it stays there,
+    /// or it turns once ([`cut_of_turn`]) and its sides lie on each other from there as far as to the two.
+    fn turns_between(&self, t: f64, s: f64, tol: f64) -> bool {
+        !is_longer_than(self.curve, t, s, tol) || {
+            let turn = cut_of_turn(self.curve, t, s);
+            self.lie_on_each_other((t, turn), (turn, s), tol)
+        }
+    }
+
+    /// [`Turning::turns_between`] the other way around a closed curve, from `s` over its joint to `t`, t < s: a curve
+    /// with a period runs on over the joint, one without can only turn in it.
+    fn turns_around(&self, t: f64, s: f64, tol: f64) -> bool {
+        let (t0, t1) = self.range;
+        match (self.closed, self.curve.period()) {
+            (false, _) => false,
+            (true, Some(period)) => self.turns_between(s, t + period, tol),
+            (true, None) => self.lie_on_each_other((t0, t), (s, t1), tol),
+        }
+    }
+
+    /// Whether the curve meets itself at `point`.
+    fn meets_at(&self, point: &CurvePoint) -> bool {
+        !self.turns_between(point.t, point.s, self.tol) && !self.turns_around(point.t, point.s, self.tol)
+    }
+
+    /// Whether the curve lies on itself along `section`: in one direction always; back along itself where the sides do
+    /// not part beside a turn, but stay on each other up to an end of the curve, or all around a closed one from one
+    /// turn to another.
+    fn lies_on_itself(&self, section: &CurveOverlap) -> bool {
+        let CurveOverlap { t0, t1, s0, s1, .. } = *section;
+        // By the parameters, not by the tangents, which turn along a section in a sharp corner itself.
+        let runs_back = compare_exact(
+            s1,
+            s0,
+            "the ends of a section on a piece of the curve, which has a length",
+        ) == Ordering::Less;
+        if !runs_back {
+            return true;
+        }
+        let tol = larger_tolerance(self.tol, section.deviation);
+        let (between, around) = (self.turns_between(t0, s0, tol), self.turns_around(t1, s1, tol));
+        let is_at_end = !self.closed && (same_parameter(t0, self.range.0) || same_parameter(s0, self.range.1));
+        between == around || is_at_end
+    }
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::self_crossings`]: none for a line, a circle or an ellipse, which never meet
-/// themselves within a period; every other curve is cut at its spans and then halved until the tangents of every piece
-/// lie within less than a right angle of one direction (its tangent cone, [`CurveEval::tangent_cone`]), so that the
-/// piece runs forward along that direction and cannot meet itself, and every two pieces whose boxes meet are
-/// intersected, in the plane with the normal `normal` where one is given. The joint of two neighbouring pieces is where
-/// they meet, no point of the curve meeting itself, and is left out; so is the joint of the ends of a `closed` curve.
-/// Two neighbours that run forward together ([`run_forward_together`]) meet only at their joint and are not
-/// intersected.
+/// themselves within a period; every other curve is cut at its spans and then where it turns ([`cut_of_turn`]) until
+/// every piece runs forward along the axis of its tangent cone ([`runs_forward`], [`CurveEval::tangent_cone`]) and so
+/// does not meet itself, and every two pieces whose boxes meet are intersected, in the plane with the normal `normal`
+/// where one is given. The joint of two neighbouring pieces is where they meet, no point of the curve meeting itself,
+/// and is left out; so is the joint of the ends of a `closed` curve, and what the sides of a turn sharper than
+/// the tolerance have in common beside its corner ([`Turning`]). Two neighbours that run forward together
+/// ([`run_forward_together`]) meet only at their joint and are not intersected.
 pub(crate) fn self_crossings(
     curve: &Curve,
     (t0, t1): (f64, f64),
@@ -349,21 +460,30 @@ pub(crate) fn self_crossings(
         }
         Curve::Nurbs(_) | Curve::Surface(_) => {}
     }
-    // The pieces, as the parameters between them, and their tangent cones: the spans, each halved while its tangents
-    // may turn by a right angle. The stack takes the lower half first, so the pieces of a span come in order.
+    // The pieces, as the parameters between them, and their tangent cones: the spans, each cut while it does not run
+    // forward. The stack takes the lower part first, so the pieces of a span come in order.
     let mut pieces: Vec<f64> = Vec::new();
     let mut cones: Vec<NormalCone> = Vec::new();
     for span in curve.spans(t0, t1).windows(2) {
         let mut stack = vec![(span[0], span[1], 0)];
         while let Some((lo, hi, depth)) = stack.pop() {
             let cone = curve.tangent_cone(lo, hi);
-            if !within_right_angle(cone.half_angle()) && depth < SIMPLE_PIECE_HALVINGS {
-                let mid = (lo + hi) / 2.0;
-                stack.push((mid, hi, depth + 1));
-                stack.push((lo, mid, depth + 1));
-            } else {
-                pieces.push(lo);
-                cones.push(cone);
+            // A piece within the tolerance of its start does not meet itself, whatever its tangents.
+            let is_cut =
+                !runs_forward(cone.half_angle()) && depth < SIMPLE_PIECE_CUTS && is_longer_than(curve, lo, hi, tol);
+            let cut = is_cut
+                .then(|| cut_of_turn(curve, lo, hi))
+                // A turn within the parameter resolution of an end is cut there.
+                .filter(|&cut| !same_parameter(lo, cut) && !same_parameter(cut, hi));
+            match cut {
+                Some(cut) => {
+                    stack.push((cut, hi, depth + 1));
+                    stack.push((lo, cut, depth + 1));
+                }
+                None => {
+                    pieces.push(lo);
+                    cones.push(cone);
+                }
             }
         }
     }
@@ -403,6 +523,14 @@ pub(crate) fn self_crossings(
             found.overlaps.extend(x.overlaps);
         }
     }
+    let turning = Turning {
+        curve,
+        range: (t0, t1),
+        closed,
+        tol,
+    };
+    found.points.retain(|point| turning.meets_at(point));
+    found.overlaps.retain(|section| turning.lies_on_itself(section));
     found.points.sort_by(|a, b| {
         compare_exact(
             a.t,
@@ -896,6 +1024,16 @@ fn intersect(
         ) => pair.general(),
         (Curve::Nurbs(_), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_))
         | (Curve::Surface(_), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_)) => swapped(),
+    }
+}
+
+/// A place where two curves meet: their parameters there and the point on the first of them.
+type Place = ((f64, f64), Vec3);
+
+impl CurvePoint {
+    /// Its place on the two curves.
+    fn place(&self) -> Place {
+        ((self.t, self.s), self.position)
     }
 }
 
@@ -1576,7 +1714,7 @@ impl Pair<'_> {
         points.sort_by(|x, y| closer(distance(x), distance(y)));
         let mut kept: Vec<CurvePoint> = Vec::with_capacity(points.len());
         for p in points {
-            if kept.iter().all(|k| !k.position.coincides(p.position, self.tol)) {
+            if kept.iter().all(|k| !self.is_one_meeting(k.place(), p.place())) {
                 kept.push(p);
             }
         }
@@ -1588,6 +1726,37 @@ impl Pair<'_> {
             points: kept,
             overlaps: merged,
         }
+    }
+
+    /// Whether the curves meet at two places, each its parameters and its point, in one meeting: the places lie within
+    /// the tolerance of each other, and both curves stay there between them. A curve that goes away and comes back, as
+    /// the sides of a sharp turn do across a line, passes the place twice, in a meeting each.
+    ///
+    /// # Cost
+    /// O(1), and for places within the tolerance of each other a few evaluations of the curves.
+    fn is_one_meeting(&self, ((t, s), one): Place, ((t_other, s_other), other): Place) -> bool {
+        one.coincides(other, self.tol)
+            && self.stays(self.a, (self.t0, self.t1), t, t_other)
+            && self.stays(self.b, (self.s0, self.s1), s, s_other)
+    }
+
+    /// Whether `curve` runs directly between its places at `u` and `v`, which lie in one meeting by the distance of the
+    /// other curve: from the one to the other, over a period of it, or over the joint of a range whose ends meet.
+    fn stays(&self, curve: &Curve, (lo, hi): (f64, f64), u: f64, v: f64) -> bool {
+        let runs_directly = |from: f64, to: f64| {
+            let (start, end) = (curve.eval(from), curve.eval(to));
+            start.coincides(end, PLACES_OF_A_MEETING * self.tol)
+                && curve.eval((from + to) / 2.0).coincides((start + end) * 0.5, self.tol)
+        };
+        let v = curve.period().map_or(v, |period| unroll(v, u, period));
+        let (first, last) = (
+            smaller_exact(u, v, "two parameters in their order"),
+            larger_exact(u, v, "two parameters in their order"),
+        );
+        runs_directly(first, last)
+            || (curve.eval(lo).coincides(curve.eval(hi), self.tol)
+                && runs_directly(lo, first)
+                && runs_directly(last, hi))
     }
 
     /// The caller already owns a meeting at this position.
@@ -2098,17 +2267,19 @@ impl Pair<'_> {
     /// curves meet there within the tolerance, apart from a point already found, classified by the probe and moved to
     /// the place of its touch ([`Pair::probe`], [`Pair::touch`]). The candidates are taken the closest first
     /// ([`closer`]; on a tie in their order), so that of candidates within the tolerance of each other the point is
-    /// where the curves come closest, not an end of a range beside it that still lies within the tolerance. A
-    /// candidate that repeats an earlier one ([`repeats_earlier`]) is skipped: the same candidate gives the same point.
-    /// A point that is a crossing by itself is a touch if `b` has come back over `a` after all the candidates within
-    /// the tolerance of it ([`Turns`]).
+    /// where the curves come closest, not an end of a range beside it that still lies within the tolerance. An end
+    /// where they come as close as there, as far as distances are known ([`is_as_close`]), is the point all the same:
+    /// at a flat angle a crossing is found off its place by the accuracy of the distance over that angle, and a caller
+    /// who knows the end would take it for another one. A candidate that repeats an earlier one ([`repeats_earlier`])
+    /// is skipped: the same candidate gives the same point. A point that is a crossing by itself is a touch if `b` has
+    /// come back over `a` after all the candidates of its meeting ([`Turns`]).
     ///
     /// # Cost
     /// Per candidate two evaluations, a test against the overlaps and against the earlier candidates with the same t
     /// (O(1) where they are few); the candidates within the tolerance sorted by distance and each tested against the
-    /// points so far; per point a probe and, at a touch, its golden section; per candidate within the tolerance of a
-    /// crossing the tangents there. One allocation for the candidates within the tolerance beyond the points and one
-    /// for the crossings.
+    /// points so far; per point the candidates once more, for an end, a probe and, at a touch, its golden section; per
+    /// further candidate of the meeting of a crossing the tangents there. One allocation for the candidates within the
+    /// tolerance beyond the points and one for the crossings.
     fn candidate_points(&self, candidates: &[(f64, f64)], overlaps: &[CurveOverlap]) -> Vec<CurvePoint> {
         // The candidates where the curves meet within the tolerance: the distance there, the index, the point on `a`.
         let mut meeting: Vec<(f64, usize, Vec3)> = Vec::new();
@@ -2129,13 +2300,14 @@ impl Pair<'_> {
         }
         meeting.sort_by(|x, y| closer(x.0, y.0));
         let mut points: Vec<CurvePoint> = Vec::with_capacity(meeting.len());
-        // Per point the candidate it was found at, and the crossings of the candidates within the tolerance of it.
+        // Per point the candidate it was found at, and the crossings of the candidates of its meeting.
         let mut found: Vec<((f64, f64), Option<Turns>)> = Vec::with_capacity(meeting.len());
         // The places of the meetings in the zones: they take the candidates within the tolerance of them as a reported
         // point would, but are not probed.
         let mut left_out: Vec<Vec3> = Vec::new();
-        for (_, i, position) in meeting {
-            if let Some(k) = points.iter().position(|p| p.position.coincides(position, self.tol)) {
+        for &(least, i, position) in &meeting {
+            let is_there = |p: &CurvePoint| self.is_one_meeting(p.place(), (candidates[i], position));
+            if let Some(k) = points.iter().position(is_there) {
                 if points[k].contact == Contact::Transversal {
                     let (place, turns) = &mut found[k];
                     let (t, s) = candidates[i];
@@ -2155,7 +2327,12 @@ impl Pair<'_> {
                 left_out.push(position);
                 continue;
             }
-            let (t, s) = candidates[i];
+            let of_meeting = |&&(distance, k, there): &&(f64, usize, Vec3)| {
+                is_as_close(distance, least)
+                    && self.is_at_an_end(candidates[k])
+                    && self.is_one_meeting((candidates[i], position), (candidates[k], there))
+            };
+            let (t, s) = candidates[meeting.iter().find(of_meeting).map_or(i, |&(_, end, _)| end)];
             let probe = self.probe(t, s);
             let at = match probe.side {
                 Some(side) => self.touch((t, s), side, probe.beyond),
@@ -2467,12 +2644,12 @@ impl Pair<'_> {
         is_as_close(distance, apart((t, s))).then_some(end)
     }
 
-    /// Joins points between which the curves stay within the tolerance into one tangential point: the curves cut each
-    /// other less deeply than the tolerance there, the case the closed forms report as one touch where they come
-    /// closest. It lies in the middle of the chain, but at an end of one of the curves where one is in the chain and
-    /// they come as close there as at its other points ([`is_as_close`]), of several such ends at the closest: curves
-    /// that leave a common end along each other lie within the tolerance beside it, far longer than that where they
-    /// bend alike, and a caller who knows the end would take a place beside it for another one.
+    /// Joins points between which the curves stay within the tolerance of each other, each of them, into one tangential
+    /// point: the curves cut each other less deeply than the tolerance there, the case the closed forms report as one
+    /// touch where they come closest. It lies in the middle of the chain, but at an end of one of the curves where one
+    /// is in the chain and they come as close there as at its other points ([`is_as_close`]), of several such ends at
+    /// the closest: curves that leave a common end along each other lie within the tolerance beside it, far longer than
+    /// that where they bend alike, and a caller who knows the end would take a place beside it for another one.
     fn join_shallow(&self, mut points: Vec<CurvePoint>) -> Vec<CurvePoint> {
         points.sort_by(|x, y| {
             compare_exact(
@@ -2485,11 +2662,19 @@ impl Pair<'_> {
             return points;
         }
         let onto = PreparedCurve::new(self.b, self.s0, self.s1);
-        let within = |from: f64, to: f64| {
-            matches!(
-                max_distance_between(self.a, &onto, from, to, Some(self.tol)),
-                DistanceCheck::Within(_)
-            )
+        let lies_on = |check: DistanceCheck| matches!(check, DistanceCheck::Within(_));
+        let within = |from: f64, to: f64| lies_on(max_distance_between(self.a, &onto, from, to, Some(self.tol)));
+        // The same of `b` between two points: it may leave `a` and come back to it.
+        let within_on_b = |from: f64, to: f64| {
+            let to = self.b.period().map_or(to, |period| unroll(to, from, period));
+            let (first, last) = (
+                smaller_exact(from, to, "two parameters in their order"),
+                larger_exact(from, to, "two parameters in their order"),
+            );
+            same_parameter(first, last)
+                || lies_on(max_distance_to_piece(
+                    self.b, self.a, first, last, self.t0, self.t1, self.tol,
+                ))
         };
         let mut joined: Vec<CurvePoint> = Vec::with_capacity(points.len());
         let mut chain_start: Option<f64> = None;
@@ -2497,7 +2682,9 @@ impl Pair<'_> {
         let mut places: Vec<((f64, f64), f64)> = Vec::new();
         for p in points {
             // From the place of the chain so far, which lies in it.
-            let close = joined.last().is_some_and(|last: &CurvePoint| within(last.t, p.t));
+            let close = joined
+                .last()
+                .is_some_and(|last: &CurvePoint| within(last.t, p.t) && within_on_b(last.s, p.s));
             if !close {
                 chain_start = Some(p.t);
                 places.clear();
@@ -3078,22 +3265,22 @@ fn scan_values(
             };
             let (lo, hi): (Seen, Seen) = ((at(i), seps[i]), (at(i + 1), seps[i + 1]));
             let mut found: Vec<Seen> = Vec::new();
-            if falls_and_rises {
+            let is_told = if falls_and_rises {
                 let t = Roots::find_in(slope, at(i), at(i + 1), 0.0)
                     .map_err(|_| IntersectionError::NotConverged(a.eval(at(i))))?;
                 let least = (t, separation(t));
                 found.push(least);
-                passings.between(lo, least, &mut found)?;
-                passings.between(least, hi, &mut found)?;
+                let before = passings.between(lo, least, &mut found)?;
+                passings.between(least, hi, &mut found)? && before
             } else {
-                passings.between(lo, hi, &mut found)?;
-            }
+                passings.between(lo, hi, &mut found)?
+            };
             for &(t, there) in &found {
                 candidate(t, there.s);
             }
             let mut last = lo;
             for next in ascending(found).into_iter().chain([hi]) {
-                gap(Gap::between(&last, &next));
+                gap(Gap::between(&last, &next, is_told));
                 last = next;
             }
         }
@@ -4306,6 +4493,46 @@ mod tests {
             let closed = intersect(&l, &c, (0.0, 12.0), full);
             let in_plane = general_with(&l, &c, (0.0, 12.0), full, Some(frame().z()));
             same_within_tolerance(&l, &closed, &in_plane);
+        }
+    }
+
+    #[test]
+    fn a_crossing_at_a_flat_angle_at_an_end_lies_at_that_end() {
+        // A curve over the x axis that crosses it at x = 0 and at x = 3 at an angle of 7·10⁻⁴, and begins or ends up to
+        // 10⁻⁶ mm beside the second place, where the axis is no farther than the accuracy of a projection: the crossing
+        // is at that end, although the curves come closer beside it. The same against a circle through both places.
+        const RATE: f64 = 7e-4 / 3.0;
+        const RADIUS: f64 = 1e4;
+        let points = [(0.0, 0.0), (2.5, 2.5 * 3.0 * RATE), (5.0, -2.0 * 5.0 * RATE)];
+        let points = points.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec();
+        let knots = KnotVector::new(2, [[0.0; 3], [5.0; 3]].concat(), false).expect("one span");
+        let curve = NurbsCurve::new(Arc::new(knots), points, vec![1.0; 3]).expect("regular");
+        let curve = Curve::Nurbs(Arc::new(curve));
+        let axis = Curve::Line(Line::new(Vec3::X * -1.0, Vec3::X));
+        let center = Vec3::new(1.5, sqrt(RADIUS * RADIUS - 1.5 * 1.5), 0.0);
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(center, Vec3::Z, Vec3::X).expect("not parallel"),
+            RADIUS,
+        ));
+        let others = [
+            (&axis, (0.0, 6.0)),
+            (&axis, (0.5, 4.5)),
+            (&circle, (-PI / 2.0 - 0.1, -PI / 2.0 + 0.1)),
+        ];
+        for k in -40..=40 {
+            let end = 3.0 + f64::from(k) * 2.5e-8;
+            for whole in [(0.0, end), (1e-7, end), (0.5, end), (end, 5.0)] {
+                for (other, range) in others {
+                    let one = intersect(&curve, other, whole, range);
+                    let swapped = intersect(other, &curve, range, whole);
+                    let of_one = one.points.iter().map(|p| p.t);
+                    let of_swapped = swapped.points.iter().map(|p| p.s);
+                    for t in of_one.chain(of_swapped).filter(|t| (t - end).abs() < 0.1) {
+                        assert!(same_parameter(t, end), "{k}, {whole:?}, {range:?}: {t}");
+                    }
+                    assert!(!one.points.is_empty() && one.points.len() == swapped.points.len());
+                }
+            }
         }
     }
 
@@ -5852,8 +6079,8 @@ mod tests {
     }
 
     #[test]
-    fn two_neighbours_run_forward_together_where_their_cones_fit_within_a_right_angle_of_one_axis() {
-        // Cones of 0.4 about axes 1 apart lie within 0.9 of their middle; axes 2.5 apart reach 3.3, beyond π.
+    fn two_neighbours_run_forward_together_where_their_cones_fit_into_one_that_runs_forward() {
+        // Cones of 0.4 about axes 1 apart lie within 0.9 of their middle, below 80° (1.40); axes 2.5 apart reach 1.65.
         let x = NormalCone::new(Vec3::X, 0.4);
         let turned =
             |angle: f64| NormalCone::new(Vec3::new(pm_numerics::cos(angle), pm_numerics::sin(angle), 0.0), 0.4);
@@ -5910,6 +6137,101 @@ mod tests {
             .expect("converges");
         assert_eq!(x.points.len(), 1);
         assert!(x.points[0].t < 1e-9 && x.points[0].s > 1.0 - 1e-9, "{x:?}");
+    }
+
+    /// The quadratic from (0, 2) down and back up to (0, 71) in the plane z = 0, whose apex lies `aside` of the line
+    /// between them: it turns at t = 2/7 and comes back to its start at t = 4/7.
+    fn fold(aside: f64) -> Curve {
+        let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("knots of one span"));
+        let points = [(0.0, 2.0), (aside, -44.0), (0.0, 71.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+        Curve::Nurbs(Arc::new(
+            Nurbs::new(knots, points.to_vec(), Vec::new()).expect("regular while the apex lies aside"),
+        ))
+    }
+
+    #[test]
+    fn a_line_across_a_sharp_turn_crosses_both_of_its_sides_however_close_they_lie() {
+        // The turn at t = 2/7 lies at y = −78/7; the sides across a height above it are 1.7 · aside · |t − 2/7| apart.
+        for (aside, above) in [4e-5, 1e-4, 1e-3]
+            .into_iter()
+            .flat_map(|w| [1e-3, 0.1, 5.0, 13.0].map(|h| (w, h)))
+        {
+            let line = Curve::Line(Line::new(Vec3::new(-1.0, above - 78.0 / 7.0, 0.0), Vec3::X));
+            let curve = fold(aside);
+            let ranges = [(0.0, 10.0), (0.0, 1.0)];
+            for normal in [Some(Vec3::Z), None] {
+                let x = match normal {
+                    Some(n) => line.intersect_curve_in_plane(&curve, ranges[0], ranges[1], TOL, n),
+                    None => line.intersect_curve(&curve, 0.0, 10.0, 0.0, 1.0, TOL),
+                }
+                .expect("converges");
+                assert_eq!(x.points.len(), 2, "{aside} {above} {normal:?}: {x:?}");
+                let turn_between = (x.points[0].s - 2.0 / 7.0) * (x.points[1].s - 2.0 / 7.0) < 0.0;
+                assert!(
+                    turn_between && x.overlaps.is_empty(),
+                    "{aside} {above} {normal:?}: {x:?}"
+                );
+                assert!(x.points.iter().all(|p| p.contact == Contact::Transversal), "{x:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_curve_that_runs_back_along_itself_within_the_tolerance_lies_on_itself_as_far_as_its_end() {
+        // The sides of the turn are at most 0.49 times as far apart as the apex lies aside.
+        for aside in [4e-11, 1e-9, 1e-6, 1e-5, 2e-5] {
+            for normal in [Some(Vec3::Z), None] {
+                let x = fold(aside)
+                    .self_crossings((0.0, 1.0), false, TOL, normal)
+                    .expect("converges");
+                assert!(x.points.is_empty(), "{aside}: {x:?}");
+                assert_eq!(x.overlaps.len(), 1, "{aside}: {x:?}");
+                let CurveOverlap {
+                    t0,
+                    t1,
+                    s0,
+                    s1,
+                    same_direction,
+                    ..
+                } = x.overlaps[0];
+                assert!(!same_direction);
+                for (found, expected) in [(t0, 0.0), (t1, 2.0 / 7.0), (s0, 4.0 / 7.0), (s1, 2.0 / 7.0)] {
+                    assert!((found - expected).abs() < 1e-6, "{aside}: {x:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_sides_of_a_turn_sharper_than_the_tolerance_are_no_place_where_a_curve_meets_itself() {
+        // From the turn on the sides part, and are apart by more than the tolerance where the curve comes back to its
+        // start.
+        for aside in [3e-5, 1e-4, 1e-3, 1e-2, 1.0] {
+            let x = fold(aside).self_crossings((0.0, 1.0), false, TOL, Some(Vec3::Z));
+            assert_eq!(x, Ok(CurveIntersection::default()), "{aside}");
+        }
+        // The arc of a pointed conic, which turns about a radius of 7·10⁻⁷ mm.
+        let pointed = conic(
+            [(0.0, 0.0), (5.0, 80.0), (0.1, 0.0)].map(|(x, y)| Vec2::new(x, y)),
+            0.98,
+        );
+        let x = pointed.self_crossings((0.0, 1.0), false, TOL, Some(Vec3::Z));
+        assert_eq!(x, Ok(CurveIntersection::default()));
+        // Closed curves of 20 mm by a few thousandths, with a turn at both ends, one of them in the joint or not.
+        let around = [(-10.0, 0.0), (0.0, 1.0), (10.0, 0.0), (0.0, -1.0)];
+        for (first, height) in (0..4).flat_map(|first| [2e-3, 1e-2].map(|height| (first, height))) {
+            let points: Vec<Vec3> = (0..4)
+                .map(|i| around[(first + i) % 4])
+                .map(|(x, y)| Vec3::new(x, y * height, 0.0))
+                .collect();
+            let chain: Vec<Vec3> = points.iter().chain(&points[..1]).copied().collect();
+            let nodes = pm_geometry::centripetal_nodes(&chain);
+            let closed = pm_geometry::NurbsCurve::interpolating(&nodes, &points, pm_geometry::CubicEnds::Closed);
+            let closed = Curve::Nurbs(Arc::new(closed.expect("regular")));
+            let period = closed.period().expect("a closed spline");
+            let x = closed.self_crossings((0.0, period), true, TOL, Some(Vec3::Z));
+            assert_eq!(x, Ok(CurveIntersection::default()), "{first} {height}");
+        }
     }
 
     /// The arc of a conic with the control points `points`, the ends and the apex between them, whose middle point lies

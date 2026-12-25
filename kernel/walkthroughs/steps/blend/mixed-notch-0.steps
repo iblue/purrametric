@@ -51,7 +51,7 @@ ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.157e-13, sin θ =
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0065943491674389535, bound: 0.0065943491674389535, limit: None }
 ssi.guide | behind: 17 nodes, step width 0.300 .. 0.300, ended by Boundary { t: -4.885966693585068, bound: -4.885966693585068, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 57 points over [-4.8860, 0.0066], closed: false, seed 0.0000000000003157233802629008 from its start
-ssi.skip | start at [4.803038522999424, 37.12228624414009, 30.61904088512842] lies on a branch already traced
+ssi.skip | start at [4.803038522999423, 37.12228624414009, 30.619040885128417] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along line x cone r=90.39229704714376 half angle=0.9308286015285332: no closed form applies to this position
@@ -63,7 +63,7 @@ ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.944e-15, sin θ =
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.012265724763500005, bound: 0.012265724763500005, limit: None }
 ssi.guide | behind: 17 nodes, step width 0.300 .. 0.300, ended by Boundary { t: -4.880081806469741, bound: -4.880081806469741, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 57 points over [-4.8801, 0.0123], closed: false, seed 0.000000000000007944109290391274 from its start
-ssi.skip | start at [5.974151818948177, 24.959553944176765, 35.184867492956684] lies on a branch already traced
+ssi.skip | start at [5.974151818948176, 24.95955394417676, 35.184867492956684] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | torus R=71.7979174964218 r=3 x plane: a closed form applies, 1 branches, 0 regions
@@ -86,7 +86,7 @@ fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 52.046662
 fold.surface | torus R=52.046662332364804 r=3
 fold.facing | normal Vec3 { x: 0.7053754089047732, y: 0.705817785504273, z: 0.06532064128794357 }, away from the centre Vec3 { x: 0.7053754089047733, y: 0.705817785504273, z: 0.06532064128794357 }: reversed false
 fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 13.093818796919372, y: -0.8252980967786361 }, Vec2 { x: 5.588801180325786, y: -36.91324440525357 }]), radius 3
+procedural.first | start Edge([Vec2 { x: 13.093818796919372, y: -0.8252980967786351 }, Vec2 { x: 5.588801180325786, y: -36.91324440525358 }]), radius 3
 procedural.march | 18 cross sections through the spans of the edge, stopped None
 procedural.fit | 26 spans, deviation 4.754e-7, of the contact points 3.707e-7
 fold.declined | EdgeWithoutSymmetry
@@ -98,7 +98,7 @@ fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 56.247522
 fold.surface | torus R=56.247522453786786 r=3
 fold.facing | normal Vec3 { x: 0.7069219970790098, y: -0.7072443517825868, z: 0.008168042449282974 }, away from the centre Vec3 { x: 0.7069219970790098, y: -0.7072443517825867, z: 0.008168042449282997 }: reversed false
 fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 5.598473821064274, y: -43.334945301130794 }, Vec2 { x: 0.05052762381101999, y: -0.8194389645528395 }]), radius 3
+procedural.first | start Edge([Vec2 { x: 5.598473821064272, y: -43.33494530113079 }, Vec2 { x: 0.05052762381101993, y: -0.8194389645528388 }]), radius 3
 procedural.march | 18 cross sections through the spans of the edge, stopped None
 procedural.fit | 20 spans, deviation 6.907e-7, of the contact points 4.875e-7
 blend.B1 | blend along nurbs degree 5 with 60 points: normal_reversed false, radius 3, width 2.9987
@@ -109,11 +109,11 @@ blend.B1 | torus R=56.247522453786786 r=3: normal_reversed false, radius 3, widt
 blend.B1 | blend along nurbs degree 5 with 60 points: normal_reversed false, radius 3, width 3.1050
 blend.B4 | edge over [0.000, 4.872], piece over [-6.890, 4.872]; edge over [0.066, 5.589], piece over [0.066, 5.589]; edge over [-4.872, 0.000], piece over [-4.872, 6.890]; edge over [0.000, 4.849], piece over [-7.523, 4.849]; edge over [0.056, 5.598], piece over [0.056, 5.598]; edge over [-4.849, 0.000], piece over [-4.849, 7.523]
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(0.0014801424454129065, [Vec2 { x: -1.0074915831690325, y: 27.562902462810648 }, Vec2 { x: -0.06355638798086032, y: -39.91324440516307 }]), radius 3
+procedural.first | start Section(0.0014801424465777247, [Vec2 { x: -1.0074915831690328, y: 27.56290246281065 }, Vec2 { x: -0.06355638798085778, y: -39.91324440516073 }]), radius 3
 procedural.march | 2 cross sections through the spans of the edge, stopped None
-procedural.fit | 2 spans, deviation 5.625e-15, of the contact points 3.957e-10
+procedural.fit | 2 spans, deviation 1.516e-14, of the contact points 3.953e-10
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(-4.8079478900821355, [Vec2 { x: 5.591310388635518, y: -10.034618724285444 }, Vec2 { x: 5.591310388762857, y: -33.91324440500287 }]), radius 3
+procedural.first | start Section(-4.80794789008184, [Vec2 { x: 5.591310388635518, y: -10.034618724285458 }, Vec2 { x: 5.5913103887628575, y: -33.91324440500288 }]), radius 3
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 2 spans, deviation 7.082e-9, of the contact points 9.151e-10
 fold.declined | EdgeNotOnSupports
@@ -125,37 +125,37 @@ procedural.first | start Section(4.807947890081285, [Vec2 { x: 0.063556387826134
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 2 spans, deviation 7.082e-9, of the contact points 9.151e-10
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(-0.0014801424464159193, [Vec2 { x: -1.007491583169034, y: 27.562902462810158 }, Vec2 { x: 5.718423164442484, y: -39.9132444051612 }]), radius 3
+procedural.first | start Section(-0.001480142447581632, [Vec2 { x: -1.007491583169034, y: 27.562902462810158 }, Vec2 { x: 5.7184231644424806, y: -39.91324440515887 }]), radius 3
 procedural.march | 2 cross sections through the spans of the edge, stopped None
-procedural.fit | 2 spans, deviation 1.277e-14, of the contact points 3.949e-10
+procedural.fit | 2 spans, deviation 8.354e-15, of the contact points 3.945e-10
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(5.59650742249261, [Vec2 { x: 5.59650742249261, y: -40.33494530113806 }, Vec2 { x: 3.0522904858300435, y: -0.8206296721062043 }]), radius 3
+procedural.first | start Section(5.59650742249261, [Vec2 { x: 5.59650742249261, y: -40.33494530113806 }, Vec2 { x: 3.052290485830043, y: -0.8206296721062041 }]), radius 3
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 2 spans, deviation 1.085e-8, of the contact points 9.088e-9
 blend.B2 | piece 0 side 0 on FaceId(1): [Entering, Leaving]; piece 0 side 1 on FaceId(22): []; piece 1 side 0 on FaceId(23): []; piece 1 side 1 on FaceId(22): []; piece 2 side 0 on FaceId(23): [Leaving]; piece 2 side 1 on FaceId(22): []; piece 3 side 0 on FaceId(9): [Entering]; piece 3 side 1 on FaceId(35): [Entering]; piece 4 side 0 on FaceId(9): []; piece 4 side 1 on FaceId(35): [Leaving]; piece 5 side 0 on FaceId(9): [Leaving]; piece 5 side 1 on FaceId(38): [Leaving]; piece 6 side 0 on FaceId(35): [Entering, Leaving]; piece 6 side 1 on FaceId(22): [Entering]; piece 7 side 0 on FaceId(38): [Entering, Leaving]; piece 7 side 1 on FaceId(22): [Leaving]; piece 8 side 0 on FaceId(9): []; piece 8 side 1 on FaceId(23): [Entering, Leaving]; piece 9 side 0 on FaceId(23): [Entering]; piece 9 side 1 on FaceId(22): []; piece 10 side 0 on FaceId(20): [Entering, Leaving]; piece 10 side 1 on FaceId(22): []; piece 11 side 0 on FaceId(9): []; piece 11 side 1 on FaceId(38): [Entering]
 blend.B6 | 12 pieces, 46 curves, 36 corners, supports [FaceId(1), FaceId(9), FaceId(20), FaceId(22), FaceId(23), FaceId(35), FaceId(38)]
 blend.C1 | 36 corners became vertices, 14 edges of the body split at them, 46 curves became edges
 ssi.no-closed-form | blend along nurbs degree 5 with 60 points x torus R=62.79020747232717 r=36.61771631453519: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 60 points, b = torus R=62.79020747232717 r=36.61771631453519, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -4.106376674689061, y: -0.7769923510076467 }, max: Vec2 { x: 0.0014801424454129065, y: 0.9902061818732725 } }
+ssi.region | a = blend along nurbs degree 5 with 60 points, b = torus R=62.79020747232717 r=36.61771631453519, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -4.106376675880523, y: -0.7769923510076453 }, max: Vec2 { x: 0.0014801424465777247, y: 0.9902061818742696 } }
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 1.047e-10
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.392e-10, sin θ = 1.0000
-ssi.guide | ahead: 2 nodes, step width 0.602 .. 0.602, ended by Boundary { t: 1.1646379080202338, bound: 1.1646379080202338, limit: None }
-ssi.guide | behind: 20 nodes, step width 0.154 .. 0.602, ended by Boundary { t: -6.033820606096162, bound: -6.033820606096162, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 69 points over [-6.0338, 1.1646], closed: false, seed 0.0000000001392314802016718 from its start
-ssi.skip | start at [20.367479235985765, 30.590078560125846, 2.821551570269816] lies on a branch already traced
+ssi.guide | ahead: 2 nodes, step width 0.602 .. 0.602, ended by Boundary { t: 1.1646379080202964, bound: 1.1646379080202964, limit: None }
+ssi.guide | behind: 20 nodes, step width 0.154 .. 0.602, ended by Boundary { t: -6.033820606099155, bound: -6.033820606099155, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 69 points over [-6.0338, 1.1646], closed: false, seed 0.00000000013923148020100786 from its start
+ssi.skip | start at [20.36747923598573, 30.590078560125846, 2.8215515702698175] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 5 with 60 points x cone r=53.09253207933743 half angle=0.47306616332456414: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 60 points, b = cone r=53.09253207933743 half angle=0.47306616332456414, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -4.106376674689061, y: -0.7769923510076467 }, max: Vec2 { x: 0.0014801424454129065, y: 0.9902061818732725 } }
+ssi.region | a = blend along nurbs degree 5 with 60 points, b = cone r=53.09253207933743 half angle=0.47306616332456414, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -4.106376675880523, y: -0.7769923510076453 }, max: Vec2 { x: 0.0014801424465777247, y: 0.9902061818742696 } }
 ssi.clean | 1 start points, 1 after merging those within the tolerance
 num.newton | 2 unknowns, target 4.42e-9
 0: |r| = 2.594e-10
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 2.285e-12, sin θ = 0.4419
-ssi.guide | ahead: 10 nodes, step width 0.122 .. 0.228, ended by Boundary { t: 1.4827587308823622, bound: 1.4827587308823622, limit: None }
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.005139023710876299, bound: -0.005139023710876299, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 36 points over [-0.0051, 1.4828], closed: false, seed 0.000000000002285292739237494 from its start
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 2.282e-12, sin θ = 0.4419
+ssi.guide | ahead: 10 nodes, step width 0.122 .. 0.228, ended by Boundary { t: 1.4827587308823509, bound: 1.4827587308823509, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.005139023713875916, bound: -0.005139023713875916, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 36 points over [-0.0051, 1.4828], closed: false, seed 0.0000000000022817291933731356 from its start
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 5 with 60 points x plane: no closed form applies to this position
@@ -216,23 +216,23 @@ num.newton | 2 unknowns, target 7.65e-14
 45: |r| = 6.883e-11
 46: |r| = 6.882e-11
 47: |r| = 6.882e-11
-48: |r| = 6.882e-11
-49: |r| = 2.676e-5
-50: |r| = 6.689e-6
-51: |r| = 1.672e-6
-52: |r| = 4.182e-7
-53: |r| = 1.046e-7
-54: |r| = 2.620e-8
-55: |r| = 6.601e-9
-56: |r| = 1.702e-9
-57: |r| = 4.769e-10
-58: |r| = 1.708e-10
-59: |r| = 9.427e-11
-60: |r| = 7.517e-11
-61: |r| = 7.040e-11
-62: |r| = 6.921e-11
-63: |r| = 6.892e-11
-64: |r| = 6.884e-11
+48: |r| = 2.467e-6
+49: |r| = 6.168e-7
+50: |r| = 1.542e-7
+51: |r| = 3.861e-8
+52: |r| = 9.702e-9
+53: |r| = 2.476e-9
+54: |r| = 6.701e-10
+55: |r| = 2.189e-10
+56: |r| = 1.062e-10
+57: |r| = 7.810e-11
+58: |r| = 7.111e-11
+59: |r| = 6.938e-11
+60: |r| = 6.895e-11
+61: |r| = 6.885e-11
+62: |r| = 6.883e-11
+63: |r| = 6.882e-11
+64: |r| = 6.882e-11
 65: |r| = 6.882e-11
 66: |r| = 6.882e-11
 67: |r| = 6.882e-11
@@ -247,14 +247,13 @@ num.newton | 2 unknowns, target 7.65e-14
 76: |r| = 6.882e-11
 77: |r| = 6.882e-11
 78: |r| = 6.882e-11
-79: |r| = 6.882e-11
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 8.882e-16
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.110e-16, sin θ = 1.0000
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.16023990321492113, bound: 0.16023990321492113, limit: None }
-ssi.guide | behind: 31 nodes, step width 0.000 .. 0.450, ended by Singular(-6.1985987409754495, Vec3 { x: -1.013844535611269, y: 20.523527899919845, z: -2.220446049250313e-16 })
-ssi.branch | branch 1: nurbs degree 5 with 96 points over [-6.1986, 0.1602], closed: false, seed 0.00000000000000011102230246251565 from its start
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 9.930e-16, sin θ = 1.0000
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.16023990321492418, bound: 0.16023990321492418, limit: None }
+ssi.guide | behind: 31 nodes, step width 0.000 .. 0.450, ended by Singular(-6.198598740990446, Vec3 { x: -1.0138445355937622, y: 20.523527899923472, z: 4.440892098500626e-16 })
+ssi.branch | branch 1: nurbs degree 5 with 96 points over [-6.1986, 0.1602], closed: false, seed 0.0000000000000009930136612989092 from its start
 ssi.classify | λ₁ = 0.33333, λ₂ = -0.33337, λ₁·λ₂ < 0, w₁ = 0.0077, w₂ = 0.0077, gap 2.28e-10: Junction, Q indefinite: two branches cross, four half directions
 ssi.guide | ahead: 5 nodes, step width 0.000 .. 0.003, ended by Singular(0.00547705828947039, Vec3 { x: -1.0137503275161759, y: 20.523624146044227, z: 2.8954616482224083e-13 })
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.10000999477036356, bound: -0.10000999477036356, limit: None }
@@ -269,19 +268,19 @@ num.newton | 2 unknowns, target 2.52e-10
 0: |r| = 9.681e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.0252
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.07366317485020733, bound: -0.07366317485020733, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.07366317485020786, bound: -0.07366317485020786, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 6 points over [-0.0737, 0.0000], closed: false, seed 0 from its start
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 1 branches, points [Junction, Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 5 with 60 points x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 60 points, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -4.84861573554741, y: -0.8336698367280835 }, max: Vec2 { x: 7.523048846037717, y: 0.8189123427049043 } }
+ssi.region | a = blend along nurbs degree 5 with 60 points, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -4.848615735547408, y: -0.8336698367280815 }, max: Vec2 { x: 7.523048846037713, y: 0.818912342704905 } }
 ssi.clean | 5 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
-0: |r| = 1.421e-14
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 4.441e-16, sin θ = 1.0000
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.1602398495180294, bound: 0.1602398495180294, limit: None }
-ssi.guide | behind: 31 nodes, step width 0.000 .. 0.450, ended by Singular(-6.198598554938285, Vec3 { x: 6.852081224024219, y: 26.37965970254908, z: 30.181245406022942 })
-ssi.branch | branch 0: nurbs degree 5 with 96 points over [-6.1986, 0.1602], closed: false, seed 0.0000000000000004440892098500626 from its start
+0: |r| = 6.217e-15
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.105e-15, sin θ = 1.0000
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.1602398495180361, bound: 0.1602398495180361, limit: None }
+ssi.guide | behind: 31 nodes, step width 0.000 .. 0.450, ended by Singular(-6.198598550366503, Vec3 { x: 6.852081221409256, y: 26.379659699912686, z: 30.18124540869072 })
+ssi.branch | branch 0: nurbs degree 5 with 96 points over [-6.1986, 0.1602], closed: false, seed 0.000000000000007105427357601002 from its start
 num.newton | 2 unknowns, target 1.11e-13
 0: |r| = 6.895e-11
 1: |r| = 8.190e-8
@@ -294,7 +293,7 @@ num.newton | 2 unknowns, target 1.11e-13
 8: |r| = 7.341e-11
 9: |r| = 6.993e-11
 10: |r| = 6.913e-11
-11: |r| = 6.897e-11
+11: |r| = 6.896e-11
 12: |r| = 6.894e-11
 13: |r| = 3.202e-6
 14: |r| = 8.006e-7
@@ -310,108 +309,85 @@ num.newton | 2 unknowns, target 1.11e-13
 24: |r| = 6.967e-11
 25: |r| = 6.911e-11
 26: |r| = 6.898e-11
-27: |r| = 6.895e-11
+27: |r| = 6.894e-11
 28: |r| = 6.894e-11
 29: |r| = 6.894e-11
-30: |r| = 6.894e-11
-31: |r| = 6.894e-11
-32: |r| = 7.684e-6
-33: |r| = 1.921e-6
-34: |r| = 4.803e-7
-35: |r| = 1.201e-7
-36: |r| = 3.008e-8
-37: |r| = 7.572e-9
-38: |r| = 1.944e-9
-39: |r| = 5.375e-10
-40: |r| = 1.859e-10
-41: |r| = 9.812e-11
-42: |r| = 7.620e-11
-43: |r| = 7.074e-11
-44: |r| = 6.938e-11
-45: |r| = 6.905e-11
-46: |r| = 6.896e-11
+30: |r| = 1.835e-5
+31: |r| = 4.588e-6
+32: |r| = 1.147e-6
+33: |r| = 2.868e-7
+34: |r| = 7.174e-8
+35: |r| = 1.798e-8
+36: |r| = 4.547e-9
+37: |r| = 1.188e-9
+38: |r| = 3.486e-10
+39: |r| = 1.388e-10
+40: |r| = 8.637e-11
+41: |r| = 7.328e-11
+42: |r| = 7.002e-11
+43: |r| = 6.921e-11
+44: |r| = 6.900e-11
+45: |r| = 6.896e-11
+46: |r| = 6.894e-11
 47: |r| = 6.894e-11
 48: |r| = 6.894e-11
 49: |r| = 6.894e-11
 50: |r| = 6.894e-11
 51: |r| = 6.894e-11
 52: |r| = 6.894e-11
-53: |r| = 1.239e-5
-54: |r| = 3.098e-6
-55: |r| = 7.747e-7
-56: |r| = 1.937e-7
-57: |r| = 4.848e-8
-58: |r| = 1.217e-8
-59: |r| = 3.094e-9
-60: |r| = 8.249e-10
-61: |r| = 2.578e-10
-62: |r| = 1.161e-10
-63: |r| = 8.069e-11
-64: |r| = 7.186e-11
-65: |r| = 6.966e-11
-66: |r| = 6.911e-11
-67: |r| = 6.898e-11
-68: |r| = 6.895e-11
-69: |r| = 6.894e-11
-70: |r| = 6.894e-11
-71: |r| = 6.894e-11
-72: |r| = 6.894e-11
-73: |r| = 6.894e-11
-74: |r| = 6.894e-11
-75: |r| = 6.894e-11
-76: |r| = 6.894e-11
-77: |r| = 6.894e-11
-78: |r| = 6.894e-11
-79: |r| = 6.894e-11
-80: |r| = 6.894e-11
-81: |r| = 6.894e-11
-82: |r| = 6.894e-11
-83: |r| = 6.894e-11
+53: |r| = 6.894e-11
+54: |r| = 6.894e-11
+55: |r| = 6.894e-11
+56: |r| = 6.894e-11
+57: |r| = 6.894e-11
+58: |r| = 6.894e-11
+59: |r| = 6.894e-11
+60: |r| = 6.894e-11
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
 num.newton | 2 unknowns, target 1.00e-8
-0: |r| = 7.105e-15
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.776e-15, sin θ = 1.0000
-ssi.guide | ahead: 37 nodes, step width 0.000 .. 0.449, ended by Singular(6.197883797798364, Vec3 { x: 6.85224220158973, y: 26.37964689203649, z: 30.18115715110243 })
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.15723626674993843, bound: -0.15723626674993843, limit: None }
-ssi.branch | branch 1: nurbs degree 5 with 114 points over [-0.1572, 6.1979], closed: false, seed 0.0000000000000017763568394002505 from its start
+0: |r| = 2.220e-14
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.972e-15, sin θ = 1.0000
+ssi.guide | ahead: 37 nodes, step width 0.000 .. 0.449, ended by Singular(6.197883787650866, Vec3 { x: 6.852242208530916, y: 26.379646884956717, z: 30.18115715012901 })
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.15723626679640268, bound: -0.15723626679640268, limit: None }
+ssi.branch | branch 1: nurbs degree 5 with 114 points over [-0.1572, 6.1979], closed: false, seed 0.000000000000003972054645195637 from its start
 ssi.classify | λ₁ = 0.33333, λ₂ = -0.33337, λ₁·λ₂ < 0, w₁ = 0.0077, w₂ = 0.0077, gap 2.28e-10: Junction, Q indefinite: two branches cross, four half directions
-ssi.guide | ahead: 4 nodes, step width 0.004 .. 0.004, ended by Boundary { t: 0.10009622359510195, bound: 0.10009622359510195, limit: None }
-ssi.guide | behind: 3 nodes, step width 0.001 .. 0.004, ended by Singular(-0.005477056630771306, Vec3 { x: 6.852155154368436, y: 26.379740886537153, z: 30.181167098363364 })
-ssi.guide | ahead: 5 nodes, step width 0.000 .. 0.003, ended by Singular(0.00547705831213132, Vec3 { x: 6.852155154368436, y: 26.379740886537153, z: 30.181167098363364 })
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.10001001340117514, bound: -0.10001001340117514, limit: None }
+ssi.guide | ahead: 4 nodes, step width 0.004 .. 0.004, ended by Boundary { t: 0.10009622359469601, bound: 0.10009622359469601, limit: None }
+ssi.guide | behind: 3 nodes, step width 0.001 .. 0.004, ended by Singular(-0.005477056630794182, Vec3 { x: 6.852155154368436, y: 26.37974088653715, z: 30.181167098363364 })
+ssi.guide | ahead: 5 nodes, step width 0.000 .. 0.003, ended by Singular(0.005477058312087122, Vec3 { x: 6.852155154368436, y: 26.37974088653715, z: 30.181167098363364 })
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.10001001340113982, bound: -0.10001001340113982, limit: None }
 ssi.singular | 6 candidates, classified as [Junction]
 ssi.assemble | 6 branches, points [Junction, Junction, Junction, Touching, Touching, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 5 with 60 points x cone r=55.63268601928905 half angle=0.6399677252663631: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 60 points, b = cone r=55.63268601928905 half angle=0.6399677252663631, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -4.84861573554741, y: -0.8336698367280835 }, max: Vec2 { x: 7.523048846037717, y: 0.8189123427049043 } }
+ssi.region | a = blend along nurbs degree 5 with 60 points, b = cone r=55.63268601928905 half angle=0.6399677252663631, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -4.848615735547408, y: -0.8336698367280815 }, max: Vec2 { x: 7.523048846037713, y: 0.818912342704905 } }
 ssi.clean | 1 start points, 1 after merging those within the tolerance
 num.newton | 2 unknowns, target 2.52e-10
-0: |r| = 8.749e-14
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 8.882e-16, sin θ = 0.0252
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.07366317602064318, bound: 0.07366317602064318, limit: None }
+0: |r| = 9.970e-14
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.0252
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.07366317602090604, bound: 0.07366317602090604, limit: None }
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.0737], closed: false, seed 0.0000000000000008881784197001252 from its start
+ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.0737], closed: false, seed 0 from its start
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 1 branches, points [Junction, Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 5 with 60 points x torus R=62.79020747232717 r=36.61771631453519: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 60 points, b = torus R=62.79020747232717 r=36.61771631453519, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.0014801424464159193, y: -0.7769923510076886 }, max: Vec2 { x: 4.106376675579028, y: 0.9902061818734011 } }
+ssi.region | a = blend along nurbs degree 5 with 60 points, b = torus R=62.79020747232717 r=36.61771631453519, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.001480142447581632, y: -0.7769923510076899 }, max: Vec2 { x: 4.106376676771405, y: 0.9902061818744007 } }
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 2 unknowns, target 5.53e-9
 0: |r| = 3.704e-11
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.809e-12, sin θ = 0.5531
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.006682887151729046, bound: 0.006682887151729046, limit: None }
-ssi.guide | behind: 20 nodes, step width 0.153 .. 0.609, ended by Boundary { t: -7.191776006116451, bound: -7.191776006116451, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 66 points over [-7.1918, 0.0067], closed: false, seed 0.0000000000018091520741541577 from its start
-ssi.skip | start at [28.19582678942074, 30.685337503572303, 15.874635772251828] lies on a branch already traced
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.806e-12, sin θ = 0.5531
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.006682887154731007, bound: 0.006682887154731007, limit: None }
+ssi.guide | behind: 20 nodes, step width 0.153 .. 0.609, ended by Boundary { t: -7.1917760061165215, bound: -7.1917760061165215, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 66 points over [-7.1918, 0.0067], closed: false, seed 0.00000000000180636625615583 from its start
+ssi.skip | start at [28.19582678942071, 30.685337503572306, 15.874635772251846] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 5 with 60 points x cone r=53.09253207933743 half angle=0.47306616332456414: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 60 points, b = cone r=53.09253207933743 half angle=0.47306616332456414, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.0014801424464159193, y: -0.7769923510076886 }, max: Vec2 { x: 4.106376675579028, y: 0.9902061818734011 } }
+ssi.region | a = blend along nurbs degree 5 with 60 points, b = cone r=53.09253207933743 half angle=0.47306616332456414, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.001480142447581632, y: -0.7769923510076899 }, max: Vec2 { x: 4.106376676771405, y: 0.9902061818744007 } }
 ssi.clean | 1 start points, 1 after merging those within the tolerance
 num.newton | 2 unknowns, target 4.42e-9
 0: |r| = 2.594e-10
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 2.283e-12, sin θ = 0.4419
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.005139022930208629, bound: 0.005139022930208629, limit: None }
-ssi.guide | behind: 10 nodes, step width 0.122 .. 0.228, ended by Boundary { t: -1.482758731816384, bound: -1.482758731816384, limit: None }
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.005139022933211307, bound: 0.005139022933211307, limit: None }
+ssi.guide | behind: 10 nodes, step width 0.122 .. 0.228, ended by Boundary { t: -1.4827587318163737, bound: -1.4827587318163737, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 36 points over [-1.4828, 0.0051], closed: false, seed 0.0000000000022828224304054887 from its start
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
@@ -516,17 +492,17 @@ procedural.first | start Section(2.5109968460626964, [Vec2 { x: -1.0074916240748
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 2 spans, deviation 1.770e-10, of the contact points 4.310e-11
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(0.94096534939399, [Vec2 { x: 5.604704124986151, y: -40.33494530113806 }, Vec2 { x: -7.0236196524022505, y: 14.516276536422449 }]), radius 3
+procedural.first | start Section(0.9409653493939891, [Vec2 { x: 5.604704124986151, y: -40.33494530113806 }, Vec2 { x: -7.023619652402257, y: 14.51627653642245 }]), radius 3
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 2 spans, deviation 2.560e-10, of the contact points 6.377e-11
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(3.052290485857142, [Vec2 { x: 5.596507422476888, y: 2.501624928323431 }, Vec2 { x: -1.0137503274967254, y: 20.523624146003062 }]), radius 3
+procedural.first | start Section(3.052290485857143, [Vec2 { x: 5.596507422476888, y: 2.501624928323431 }, Vec2 { x: -1.0137503274967252, y: 20.523624146003062 }]), radius 3
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 2 spans, deviation 1.037e-9, of the contact points 8.005e-10
 fold.declined | EdgeNotOnSupports
-procedural.first | start Section(2.510996846054693, [Vec2 { x: 5.591310388446224, y: -10.03461872080647 }, Vec2 { x: -1.0074916240843415, y: 27.56290246422059 }]), radius 3
+procedural.first | start Section(2.5109968460546948, [Vec2 { x: 5.591310388446224, y: -10.03461872080647 }, Vec2 { x: -1.007491624084342, y: 27.562902464220603 }]), radius 3
 procedural.march | 2 cross sections through the spans of the edge, stopped None
-procedural.fit | 2 spans, deviation 1.791e-10, of the contact points 4.309e-11
+procedural.fit | 2 spans, deviation 1.791e-10, of the contact points 4.308e-11
 fold.declined | EdgeNotOnSupports
 procedural.first | start Section(4.0601107008059865, [Vec2 { x: -7.0094362763923295, y: 33.56145462149637 }, Vec2 { x: 0.061941672890623516, y: -33.91324440527733 }]), radius 3
 procedural.march | 2 cross sections through the spans of the edge, stopped None

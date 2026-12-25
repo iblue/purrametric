@@ -12,12 +12,12 @@
       "edges": 32,
       "vertices": 20,
       "genus": 0,
-      "volume": 222119.18327815933,
-      "area": 21621.9295597502,
+      "volume": 222119.18327818063,
+      "area": 21621.929559752665,
       "centroid": [
-        -0.0009806390743246113,
-        0.43623177943203795,
-        25.63198368683576
+        -0.0009806390756794635,
+        0.4362317794314502,
+        25.631983686836158
       ],
       "min": [
         -41.10768133771211,
@@ -51,7 +51,7 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 4
+        "CurveEvaluations": 8
       }
     },
     {
@@ -61,36 +61,38 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 44
+        "CurveEvaluations": 60
       }
     },
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 17866,
+        "CurveEvaluations": 18502,
+        "CurveSurfaceIntersections": 8,
         "Fits": 8,
         "MatrixRounds": 1190,
+        "Projections": 12,
         "QuadratureIntervals": 18,
-        "RootSteps": 14744,
-        "SurfaceEvaluations": 11338
+        "RootSteps": 15500,
+        "SurfaceEvaluations": 11362
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "BlendSections": 1497,
+        "BlendSections": 1324,
         "Classifications": 64,
-        "CurveEvaluations": 79197,
-        "CurveSurfaceIntersections": 71,
+        "CurveEvaluations": 84383,
+        "CurveSurfaceIntersections": 94,
         "Fits": 84,
-        "LeafCopies": 16,
-        "MatrixRounds": 2128,
-        "NewtonSolves": 4048,
-        "NewtonSteps": 3823,
-        "NotConverged": 55,
-        "Projections": 2120,
-        "RootSteps": 41605,
-        "SurfaceEvaluations": 55595
+        "LeafCopies": 33,
+        "MatrixRounds": 1518,
+        "NewtonSolves": 4085,
+        "NewtonSteps": 3615,
+        "NotConverged": 47,
+        "Projections": 3499,
+        "RootSteps": 40177,
+        "SurfaceEvaluations": 63170
       }
     }
   ]

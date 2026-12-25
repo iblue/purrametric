@@ -423,26 +423,6 @@ impl Matrix {
         basis
     }
 
-    /// The largest Euclidean norm of a column, 0 for a matrix without columns or rows: the magnitude of the first
-    /// pivot of [`Matrix::qr`] ([`QR::largest_pivot`]), without the decomposition. A scale for the
-    /// thresholds of the rank where only the threshold is needed, or where the matrix is decomposed in blocks
-    /// ([`Matrix::blocks`]), whose first pivots are smaller than that of the whole.
-    ///
-    /// The squares are summed row by row into one sum per column, in row order as the norm of one column sums them,
-    /// so that the matrix is read in its order in memory instead of a column at a time.
-    ///
-    /// # Cost
-    /// O(m · n), one allocation of n sums.
-    pub fn largest_column_norm(&self) -> f64 {
-        let mut squares = vec![0.0; self.columns];
-        for i in 0..self.rows {
-            for (s, &v) in squares.iter_mut().zip(self.row(i)) {
-                *s += v * v;
-            }
-        }
-        squares.into_iter().fold(0.0, |m: f64, s| m.max(sqrt(s)))
-    }
-
     /// The blocks of the matrix: the connected components of the graph in which a row and a column are linked when
     /// their entry is not zero. Every row and every column lies in exactly one block; a row or a column without an
     /// entry that is not zero is a block of its own. The entries outside the blocks are zero, so the matrix is,
@@ -1679,16 +1659,6 @@ mod tests {
         let sub = a.submatrix(&[3, 0], &[5, 0, 3]);
         assert_eq!(sub, Matrix::from_rows(2, 3, vec![3.0, 1.0, 3.0, 0.0, 1.0, 2.0]));
         assert_eq!(a.submatrix(&[], &[1]).rows(), 0);
-    }
-
-    #[test]
-    fn the_largest_column_norm_is_the_first_pivot() {
-        let a = interleaved();
-        assert_eq!(a.largest_column_norm(), a.qr().largest_pivot());
-        let b = Matrix::from_rows(2, 3, vec![0.3, -1.7, 2.9, 1.1, 0.7, -0.2]);
-        assert_eq!(b.largest_column_norm(), b.qr().largest_pivot());
-        assert_eq!(Matrix::zeros(0, 3).largest_column_norm(), 0.0);
-        assert_eq!(Matrix::zeros(3, 0).largest_column_norm(), 0.0);
     }
 
     #[test]
