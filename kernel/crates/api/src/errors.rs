@@ -232,6 +232,11 @@ impl Coded for ImportError {
             ImportError::Unbounded(face) => {
                 data.segment("Unbounded").index(*face);
             }
+            ImportError::OutsideModel { coordinate } => {
+                data.segment("OutsideModel")
+                    .number(*coordinate)
+                    .number(pm_numerics::MODEL_EXTENT);
+            }
             ImportError::OutOfTolerance { cell, deviation } => {
                 let (kind, index) = match cell {
                     ImportCell::Body(i) => ("Body", i),

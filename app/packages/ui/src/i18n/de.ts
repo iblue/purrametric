@@ -2246,6 +2246,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Import.Step.Import.Fit': 'Der Rand einer Fläche der Datei ließ sich nicht auf ihre Fläche legen.',
   'error.Import.Step.Import.Unbounded':
     'Eine Fläche der Datei hat keinen Rand auf einer Fläche, die sich nicht von selbst schließt.',
+  'error.Import.Step.Import.OutsideModel':
+    'Die Datei reicht bis {n0} mm vom Ursprung weg; ein Bauteil hat bis {n1} mm Platz. Die Längeneinheit in der Datei prüfen.',
   'error.Import.Step.Import.OutOfTolerance.Body':
     'Ein Körper der Datei weicht um {n1} mm ab, mehr als der Kern zulässt (die größte Toleranz).',
   'error.Import.Step.Import.OutOfTolerance.Face':

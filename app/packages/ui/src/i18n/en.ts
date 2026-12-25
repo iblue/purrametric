@@ -2158,6 +2158,8 @@ export const en = {
   'error.Import.Step.Import.Fit': 'The boundary of a face of the file could not be laid onto its surface.',
   'error.Import.Step.Import.Unbounded':
     'A face of the file has no boundary on a surface that does not close by itself.',
+  'error.Import.Step.Import.OutsideModel':
+    'The file reaches {n0} mm away from the origin; a part has room up to {n1} mm. Check the unit of length in the file.',
   'error.Import.Step.Import.OutOfTolerance.Body':
     'A body of the file deviates by {n1} mm, more than the kernel allows (the largest tolerance).',
   'error.Import.Step.Import.OutOfTolerance.Face':
