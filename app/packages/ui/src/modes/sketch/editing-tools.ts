@@ -679,18 +679,21 @@ export interface BridgeState {
 
 const NO_BRIDGE: BridgeState = { first: null, second: null };
 
+/** The curves of a sketch that take a bridge at a place inside them, as they hold a point at a fraction of them. */
+const TOUCHED_INSIDE: ReadonlySet<ViewGeometry['type']> = new Set(['line', 'arc', 'controlPointSpline', 'fixedCurve']);
+
 /**
  * The contact the pointer means: at a point of the sketch the end of the only curve with two ends that ends there (see
  * `pickedEnd`); on such a curve elsewhere the place it is hit, inside it, also on an edge or a curve of the model
- * before the sketch, which the kernel takes in; on a conic, which takes a bridge only at its ends, the end nearer to
- * that place. None for anything else.
+ * before the sketch, which the kernel takes in; on a curve that takes a bridge only at its ends (all but
+ * `TOUCHED_INSIDE`, e.g. a spline through points or a conic) the end nearer to that place. None for anything else.
  */
 function touched(hit: SketchHit | null, lookup: SketchLookup): BridgeTouch | null {
   if (hit?.kind !== 'point' && hit?.kind !== 'curve') {
     return null;
   }
   const geometry = lookup.entity(hit.name)?.geometry;
-  if (hit.kind === 'point' || geometry?.type === 'conic') {
+  if (hit.kind === 'point' || (geometry && !TOUCHED_INSIDE.has(geometry.type))) {
     const end = pickedEnd(hit, lookup, hasTwoEnds);
     return end ? { entity: end.entity, turn: end.turn, contact: { type: 'end', point: end.end } } : null;
   }

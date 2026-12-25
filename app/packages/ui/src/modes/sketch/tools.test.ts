@@ -1353,6 +1353,22 @@ describe('BRIDGE_TOOL', () => {
     expect(instance.preview(null)).toEqual(NO_PREVIEW);
   });
 
+  it('takes the nearer end of a spline through points where the spline is hit beside it, as it has no place inside', () => {
+    const spline = {
+      type: 'interpolatingSpline' as const,
+      points: [3, 5],
+      ends: { type: 'open' as const, start: null, end: null },
+      nodes: null,
+    };
+    const entities = TEST_SKETCH.entities.map((entity) =>
+      entity.name === 4 ? { ...entity, geometry: spline } : entity,
+    );
+    const tools = { ...context(), lookup: lookupSketch({ ...TEST_SKETCH, entities }) };
+    expect(batch(run(BRIDGE_TOOL, [at(2, 10, 0), nearLine4(1)], tools).effects)).toEqual([
+      { type: 'bridge', ends: [endAt(LINE_1, 2, 'G1', 1), endAt(4, 3, 'G1', 1)] },
+    ]);
+  });
+
   it('takes the second end while the bridge to it is previewed, which ends there as well', () => {
     const { instance } = run(BRIDGE_TOOL, [at(2, 10, 0), event('move', free(0, 5), point(3))]);
     const line = TEST_SKETCH.entities.find((entity) => entity.name === LINE_1);
