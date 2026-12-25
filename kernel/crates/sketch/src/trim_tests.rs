@@ -1,18 +1,24 @@
 //! Tests of what becomes of an end that Trim takes off: where it holds the carrier of the piece that is left (held
 //! where it is, or by more than one equation) it stays on it, so that the piece keeps the freedom the entity had; what
-//! says all of the carrier passes to the new end; an end that only another entity ends on is let go; everything else
-//! goes.
+//! says all of the carrier passes to the new end; an end that only another entity ends on is let go; the middle of an
+//! arc at which a relation of the arc is formulated stays on it; everything else goes.
 
+use std::sync::Arc;
+
+use pm_geometric_algorithms::GeometricAlgorithmsCurve;
+use pm_geometry::{Curve, CurveEval, KnotVector, NurbsCurve};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{CONSTRAINT_RESOLUTION, Vec3, sqrt};
 
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
-use crate::edit::{SketchEdit, SketchRef};
-use crate::entity::{EllipticalArcEntity, EntityGeometry, LineEntity};
+use crate::edit::{SketchEdit, SketchRef, SplitPlace};
+use crate::entity::{ConicEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity, LineEntity};
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
-use crate::test_support::{arc, circle, constrain, empty, entity, fix, line, point, spline_edits, with_model};
+use crate::test_support::{
+    SOLVED, arc, circle, constrain, empty, entity, fix, line, model, named, point, spline_edits, with_model,
+};
 
 /// What holds the end that is trimmed off.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -524,4 +530,140 @@ fn the_middle_of_a_cut_arc_and_the_fit_points_of_a_cut_spline_go_by_the_same_rul
             .constraints()
             .all(|(_, c)| !matches!(c.constraint, Constraint::Value(_)))
     );
+}
+
+/// An arc about the origin from (10, 0) over the top to (−10, 0), and its middle.
+fn half_circle(s: &mut Sketch) -> (EntityId, SketchPointId) {
+    let points = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0), (-10.0, 0.0)].map(|(x, y)| point(s, x, y));
+    let [center, start, mid, end] = points;
+    (arc(s, center, start, mid, end), mid)
+}
+
+/// Checks that `other` is still tangent to an arc of `s` at `mid`, which is held on that arc.
+fn check_tangent_at(s: &Sketch, other: EntityId, mid: SketchPointId, case: &str) {
+    let arc = s
+        .constraints()
+        .find_map(|(_, c)| match c.constraint {
+            Constraint::Geometric(G::Tangent { curve_a, curve_b }) if curve_a == other => Some(curve_b),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{case}: the tangency stays"));
+    assert!(s.constraints().any(|(_, c)| c.constraint == on(mid, arc)), "{case}");
+    let place = s.point(mid).position;
+    let center = s.point(s.entity(arc).geometry.arc().center).position;
+    let round = s.entity_curve(arc).expect("a curve").expect("an arc").curve;
+    let Curve::Circle(round) = round else {
+        panic!("{case}: an arc lies on a circle")
+    };
+    assert!(
+        (place.dist(center) - round.radius()).abs() < SOLVED,
+        "{case}: on the arc"
+    );
+    let curve = s.entity_curve(other).expect("a curve").expect("one curve");
+    let (t, off) = curve.curve.project(place, curve.t0, curve.t1);
+    let along = curve.curve.derivative(t).normalized().expect("regular");
+    assert!(
+        off < SOLVED && along.dot(place - center).abs() < SOLVED,
+        "{case}: tangent"
+    );
+}
+
+#[test]
+fn the_middle_of_an_arc_from_which_a_conic_starts_tangent_stays_on_the_arc_that_is_left() {
+    // The conic starts at the middle (0, 10) along the arc. A line at 45 degrees cuts the arc beside it.
+    for (is_related, is_split) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut s = empty();
+        let (of, mid) = half_circle(&mut s);
+        let [end, apex, shoulder] = [(20.0, 30.0), (12.0, 10.0), (11.0, 15.0)].map(|(x, y)| point(&mut s, x, y));
+        let conic = entity(
+            &mut s,
+            EntityGeometry::Conic(ConicEntity {
+                start: mid,
+                end,
+                apex,
+                shoulder,
+            }),
+        );
+        s.add_legs(conic);
+        constrain(
+            &mut s,
+            Constraint::Geometric(G::Tangent {
+                curve_a: conic,
+                curve_b: of,
+            }),
+        );
+        if is_related {
+            let beside = point(&mut s, -30.0, 10.0);
+            constrain(&mut s, Constraint::Geometric(G::HorizontalPoints { a: beside, b: mid }));
+        }
+        let ends = [point(&mut s, 0.0, 0.0), point(&mut s, 20.0, 20.0)];
+        line(&mut s, ends[0], ends[1]);
+        let (s, _) = s.edit(&[]).expect("the sketch solves");
+        let entity = named(&s.entity(of).name);
+        let cut = match is_split {
+            true => SketchEdit::Split {
+                entity,
+                at: SplitPlace::Nearest(Vec3::new(9.2, 3.9, 0.0)),
+            },
+            false => SketchEdit::Trim {
+                entity,
+                pick: Vec3::new(9.2, 3.9, 0.0),
+            },
+        };
+        let case = format!("related {is_related}, split {is_split}");
+        let (after, _) = s.edit(&[cut]).expect("the arc is cut");
+        assert!(!after.has_entity(of), "{case}");
+        check_tangent_at(&after, conic, mid, &case);
+        assert!(after.point(mid).position.dist(s.point(mid).position) < SOLVED, "{case}");
+        // The end of the conic goes elsewhere, and what holds the tangency goes on doing so.
+        let end = after.point(end).name.clone();
+        let dragged = after.drag(&end, Vec3::new(25.0, 24.0, 0.0)).expect("the end is free");
+        check_tangent_at(&dragged, conic, mid, &case);
+    }
+}
+
+#[test]
+fn the_middle_of_an_arc_that_touches_a_curve_of_the_model_there_stays_on_the_arc_that_is_left() {
+    // A parabola with its lowest point at the middle (0, 10) of the arc.
+    let corners = [(-20.0, 30.0), (0.0, -10.0), (20.0, 30.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let knots = KnotVector::new(2, [[0.0; 3], [1.0; 3]].concat(), false).expect("one span");
+    let parabola = NurbsCurve::new(Arc::new(knots), corners.to_vec(), vec![1.0; 3]).expect("regular");
+    let mut derived = Derived::default();
+    let ends = [(2, corners[0]), (3, corners[2])]
+        .map(|(n, at)| derived.point(DerivedKey::new(Token::Projected, vec![model(n)]), at));
+    derived.entity(
+        DerivedKey::new(Token::Projected, vec![model(1)]),
+        EntityGeometry::FixedCurve(FixedCurveEntity {
+            curve: Arc::new(Curve::Nurbs(Arc::new(parabola))),
+            t0: 0.0,
+            t1: 1.0,
+            ends: Some(ends),
+            on_faces: None,
+        }),
+    );
+    let (mut s, _) = empty()
+        .edit(&[SketchEdit::AddDerivation {
+            kind: DerivationKind::Convert,
+            sources: vec![Reference::restore(EntityKind::Edge, model(1))],
+            construction: false,
+            derived,
+        }])
+        .expect("the edge is taken in");
+    let is_edge = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::FixedCurve(_));
+    let edge = s.entities().find(|(_, e)| is_edge(&e.geometry)).map(|(id, _)| id);
+    let edge = edge.expect("the curve of the model");
+    let (of, mid) = half_circle(&mut s);
+    constrain(&mut s, on(mid, edge));
+    constrain(
+        &mut s,
+        Constraint::Geometric(G::Tangent {
+            curve_a: edge,
+            curve_b: of,
+        }),
+    );
+    let ends = [point(&mut s, 0.0, 0.0), point(&mut s, 20.0, 20.0)];
+    line(&mut s, ends[0], ends[1]);
+    let (_, after, _) = trimmed(&s, of, Vec3::new(9.2, 3.9, 0.0));
+    check_tangent_at(&after, edge, mid, "an edge");
+    assert!(after.constraints().any(|(_, c)| c.constraint == on(mid, edge)));
 }

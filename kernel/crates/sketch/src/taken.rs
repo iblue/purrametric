@@ -857,6 +857,9 @@ impl Sketch {
         for n in self.ends_go_on(&mut plans) {
             self.follow(&plans[n], &mut update);
         }
+        for plan in &mut plans {
+            self.lead_by_rank(plan);
+        }
         let mut taken = Vec::with_capacity(plans.len());
         for plan in &plans {
             taken.push(self.put(plan, &mut update)?);
@@ -1127,6 +1130,24 @@ impl Sketch {
             }
         }
         changed
+    }
+
+    /// Of several points of one source that go on in one, lets the first by its rank go on in it and the others with
+    /// it, now that they have their names: the one the curves run to, as the next update finds it
+    /// ([`Sketch::plan_wholes`]). An end that goes on in another vertex ([`Sketch::ends_go_on`]) may come to a point of
+    /// that one so.
+    ///
+    /// # Cost
+    /// O(points that go on with another).
+    fn lead_by_rank(&self, plan: &mut Plan<'_>) {
+        for (point, at) in &mut plan.points_with {
+            let Some(leads) = &mut plan.point_of[*at] else { continue };
+            let key = &plan.derived.points[*at].key;
+            let [other, first] = [*point, *leads].map(|p| &self.point(p).name);
+            if is_named_after(other, key) && is_named_after(first, key) && rank_of(other) < rank_of(first) {
+                std::mem::swap(point, leads);
+            }
+        }
     }
 
     /// The end in which the end `point` of a curve of the derivation goes on, by its position in what the derivation

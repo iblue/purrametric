@@ -119,8 +119,17 @@ enum Fate {
     Stays,
     /// Nothing is left of it.
     Vanishes,
-    /// Little is left of it ([`VANISHING_SHARE`]), in the direction of this unit vector.
-    Dwindles(Vec3),
+    /// Little is left of it ([`VANISHING_SHARE`]): a short way between two points.
+    Dwindles(Rest),
+}
+
+/// What little is left of a size: the way from one point to another, by the columns of their unknowns.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Rest {
+    /// The columns of the two points.
+    points: (usize, usize),
+    /// The direction of the way, a unit vector.
+    along: Vec3,
 }
 
 impl Size {
@@ -180,7 +189,8 @@ impl Size {
     }
 
     /// What becomes of the size from `start` to `x`, in a sketch of `dimension` coordinates per point. What had no size
-    /// at the start has none to lose.
+    /// at the start has none to lose. Of the way of the shoulder of a conic, that to the apex can dwindle: there the
+    /// conic comes to run along its legs by the square of what is left, while it leaves its chord in proportion.
     fn fate(self, start: &Vector, x: &Vector, dimension: usize) -> Fate {
         // What is there at the start and not in the solution, vanishes.
         let lost = |is_there: &dyn Fn(&Vector) -> bool| match is_there(start) && !is_there(x) {
@@ -197,7 +207,10 @@ impl Size {
                     Fate::Vanishes
                 };
             }
-            Size::Between(conic) => return lost(&|x| conic.map(|&c| place(x, dimension, c)).has_shoulder_between()),
+            Size::Between(conic) => match lost(&|x| conic.map(|&c| place(x, dimension, c)).has_shoulder_between()) {
+                Fate::Stays => (conic.apex, conic.shoulder),
+                fate => return fate,
+            },
             Size::Distance(a, b) => (a, b),
         };
         let (was, is) = (way(start, dimension, a, b), way(x, dimension, a, b));
@@ -215,7 +228,7 @@ impl Size {
             };
         let along_what_it_was = was.dot(is).abs() / was.length();
         match is_below(is.length(), VANISHING_SHARE) && is_below(along_what_it_was, VANISHING_SHARE * VANISHING_SHARE) {
-            true => Fate::Dwindles(along),
+            true => Fate::Dwindles(Rest { points: (a, b), along }),
             false => Fate::Stays,
         }
     }
@@ -274,15 +287,14 @@ fn free(jacobian: &Matrix, gradients: &[Vector]) -> Vec<bool> {
         .collect()
 }
 
-/// Which of the distances `sizes` the constraints leave free at `x` while none of them changes its direction: each by
-/// the columns of its two points and its direction, a unit vector.
+/// Which of the distances `sizes` the constraints leave free at `x` while none of them changes its direction.
 ///
 /// # Cost
 /// An evaluation of the system and a decomposition of its rows with `dimension` more per size.
-fn free_along(system: &System, x: &Vector, sizes: &[(usize, usize, Vec3)]) -> Vec<bool> {
+fn free_along(system: &System, x: &Vector, sizes: &[Rest]) -> Vec<bool> {
     let dimension = system.dimension();
     // The change of the way from a to b along a direction.
-    let change = |&(a, b, _): &(usize, usize, Vec3), along: Vec3| {
+    let change = |&Rest { points: (a, b), .. }: &Rest, along: Vec3| {
         let mut row = Vector::zeros(system.unknowns());
         for k in 0..dimension {
             row[a + k] = -along[k];
@@ -294,12 +306,12 @@ fn free_along(system: &System, x: &Vector, sizes: &[(usize, usize, Vec3)]) -> Ve
     let mut rows = jacobian.values().to_vec();
     for size in sizes {
         for axis in &Axis::ALL[..dimension] {
-            let across = axis.unit() - size.2 * size.2.dot(axis.unit());
+            let across = axis.unit() - size.along * size.along.dot(axis.unit());
             rows.extend(change(size, across).values());
         }
     }
     let held = Matrix::from_rows(jacobian.rows() + sizes.len() * dimension, system.unknowns(), rows);
-    let gradients: Vec<Vector> = sizes.iter().map(|size| change(size, size.2)).collect();
+    let gradients: Vec<Vector> = sizes.iter().map(|size| change(size, size.along)).collect();
     free(&held, &gradients)
 }
 
@@ -319,37 +331,43 @@ fn own_sizes(sketch: &Sketch, system: &System) -> Vec<(EntityId, Size)> {
         .collect()
 }
 
-/// The entities of `sizes` that vanish from `start` to `x` (see the module), one per size that does.
+/// The entities of `sizes` that vanish from `start` to `x` (see the module), one per size that does. A conic left free
+/// to become as full as its triangle does not vanish by that: only one that the constraints hold there.
 ///
 /// # Cost
-/// O(sizes) where enough is left of each; else that of [`free_along`].
+/// O(sizes) where enough is left of each; else that of [`free_along`], and of [`is_rest_of_nothing`] per size.
 fn vanishing(system: &System, sizes: &[(EntityId, Size)], start: &Vector, x: &Vector) -> Vec<EntityId> {
     let (mut vanishing, mut little, mut of) = (Vec::new(), Vec::new(), Vec::new());
     for &(entity, size) in sizes {
         match (size.fate(start, x, system.dimension()), size) {
             (Fate::Stays, _) => {}
-            (Fate::Dwindles(along), Size::Distance(a, b)) => {
-                little.push((a, b, along));
+            (Fate::Vanishes, _) => vanishing.push(entity),
+            (Fate::Dwindles(rest), Size::Between(_)) => {
+                if is_rest_of_nothing(system, x, rest) {
+                    vanishing.push(entity);
+                }
+            }
+            (Fate::Dwindles(rest), Size::Distance(..) | Size::Radius(_) | Size::Side(_)) => {
+                little.push(rest);
                 of.push(entity);
             }
-            (Fate::Vanishes | Fate::Dwindles(_), _) => vanishing.push(entity),
         }
     }
     if !little.is_empty() {
         let is_free = free_along(system, x, &little);
         let left = of.into_iter().zip(&little).zip(is_free);
-        vanishing.extend(left.filter_map(|((entity, &distance), is_free)| {
-            (is_free || is_rest_of_nothing(system, x, distance)).then_some(entity)
+        vanishing.extend(left.filter_map(|((entity, &rest), is_free)| {
+            (is_free || is_rest_of_nothing(system, x, rest)).then_some(entity)
         }));
     }
     vanishing
 }
 
-/// Whether what is left at `x`, a solution, of the distance of the points at the columns `a` and `b` along the unit
-/// vector `along` is nothing up to the accuracy of a solve.
+/// Whether what is left of a size at `x`, a solution, is nothing up to the accuracy of a solve.
 ///
 /// An equation can hold for a distance of nothing alone and change by its square, e.g. that of the middle of an arc on
-/// the middle of a side whose corner is one end of the arc: how far the arc is high over its chord. A solve stops where
+/// the middle of a side whose corner is one end of the arc: how far the arc is high over its chord. Or that of a conic
+/// through a point of one of its legs, which it meets only as full as its triangle. A solve stops where
 /// the square is within its target, by the root of that before nothing ([`second_order_reach`]). So the constraints
 /// hold as well with both points at one place, and do not with the points well farther apart ([`WELL_BEYOND`]). A
 /// distance they determine otherwise, however short, does not become nothing without breaking one, and one that is free
@@ -357,7 +375,8 @@ fn vanishing(system: &System, sizes: &[(EntityId, Size)], start: &Vector, x: &Ve
 ///
 /// # Cost
 /// O(points); for a distance within that reach one or two solves of the system with an equation more per coordinate.
-fn is_rest_of_nothing(system: &System, x: &Vector, (a, b, along): (usize, usize, Vec3)) -> bool {
+fn is_rest_of_nothing(system: &System, x: &Vector, rest: Rest) -> bool {
+    let Rest { points: (a, b), along } = rest;
     let dimension = system.dimension();
     let points = Box3::from_points(system.point_columns().map(|(_, column)| place(x, dimension, column)));
     let reach = second_order_reach(1.0 / points.diagonal(), CONSTRAINT_RESOLUTION);
@@ -453,8 +472,7 @@ pub(crate) fn collapse(sketch: &Sketch, before: &Sketch, solution: &Sketch, syst
     let is_lost = |start: &Vector, size: Size| match (size, size.fate(start, &x, system.dimension())) {
         (Size::Side(_), _) | (_, Fate::Stays) => false,
         (_, Fate::Vanishes) => true,
-        (Size::Distance(a, b), Fate::Dwindles(along)) => is_rest_of_nothing(system, &x, (a, b, along)),
-        (Size::Radius(_) | Size::Between(_), Fate::Dwindles(_)) => unreachable!("only a distance dwindles"),
+        (_, Fate::Dwindles(rest)) => is_rest_of_nothing(system, &x, rest),
     };
     let (entity, size, start) = own_sizes(sketch, system).into_iter().find_map(|(entity, size)| {
         let start = start_of(entity);
@@ -1668,7 +1686,10 @@ mod tests {
             let start = system.start();
             let (a, b) = (system.point_column(a), system.point_column(b));
             let along = way(&start, 2, a, b).normalized().expect("a line");
-            assert_eq!(free_along(&system, &start, &[(a, b, along)]), [!is_dimensioned]);
+            assert_eq!(
+                free_along(&system, &start, &[Rest { points: (a, b), along }]),
+                [!is_dimensioned]
+            );
         }
     }
 

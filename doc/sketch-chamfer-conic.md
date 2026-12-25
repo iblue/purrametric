@@ -45,7 +45,7 @@ A click on the corner of two lines cuts it by an equal distance, by two distance
 | 2 | in a 3D sketch | the same, in the plane of the two lines |
 | 3 | both lines construction geometry | the chamfer is as well |
 | 4 | an arc or another curve at the corner, a third entity, an end alone | refused, naming it; construction geometry beside two drawn lines is no third entity: it stays at the sharp corner, as the diagonals of a rectangle about its centre do |
-| 5 | a line of a derivation | refused (`Derived`) |
+| 5 | a line of a derivation; two lines of the user at a corner where lines of a derivation end as well, e.g. the boundary of the Faces of a Surface Sketch | refused, naming the line that is taken from the model (`Derived`): it follows the model, and no tool cuts it. As construction geometry beside two drawn lines it is no third entity, as in case 4 |
 | 6 | a line straight on or back | refused: no corner |
 | 7 | a distance not shorter than its line | refused, naming the line that would vanish |
 | 8 | an angle that leaves no triangle with the angle of the corner | refused, naming the second line |

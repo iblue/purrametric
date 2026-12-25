@@ -389,7 +389,8 @@ impl Sketch {
     /// the contradicting constraints, [`SketchError::Against`] with those of this sketch that a constraint contradicts
     /// which a tool of the batch made ([`Sketch::told`]), [`SketchError::NotConverged`]. Underdetermined is no error.
     /// Where an entity that has a size has none with the edits, [`SketchError::Overconstrained`] with the constraints
-    /// that hold it at nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]). A piece the
+    /// that hold it at nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]). Where a curve
+    /// of a Surface Sketch comes to lie over itself, [`SketchError::OverlapsItself`] ([`Sketch::winding`]). A piece the
     /// batch cut off an entity of this sketch is not there after a refusal: the error names the entity.
     ///
     /// # Cost
@@ -405,7 +406,7 @@ impl Sketch {
     ///
     /// # Cost
     /// O(log n) per piece of a piece.
-    fn uncut(&self, piece: Name) -> Name {
+    pub(crate) fn uncut(&self, piece: Name) -> Name {
         let mut whole = &piece;
         while self.object(whole).is_err() {
             match whole.body() {
@@ -422,6 +423,9 @@ impl Sketch {
         let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts)
             .map_err(|refusal| self.told(refusal, &work, edits, &created))?;
         if let Some(refusal) = self.collapsing(&work, &solved, edits, &created) {
+            return Err(refusal);
+        }
+        if let Some(refusal) = self.winding(&solved.sketch) {
             return Err(refusal);
         }
         Ok((solved.analyzed(), created))
