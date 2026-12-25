@@ -354,9 +354,9 @@ impl EdgeBlended {
 ///
 /// # Errors
 /// [`Unblended::NoSection`] with [`BlendError::NoSection`] where there is no cross section on the faces of the edge, or
-/// with [`BlendUnsupported::RunOut`] where the blend runs out at an end; [`Unblended::Fails`] with
-/// [`BlendError::NoSection`] where the band between the contact curves folds ([`Blended::band_folds`]) other than beyond
-/// the axis it crosses once, and with the other failures of the surface.
+/// with [`BlendUnsupported::RunOut`] where the blend runs out at an end; [`Unblended::Fails`] where the band between the
+/// contact curves folds ([`Blended::band_folds`]) other than beyond the axis it crosses once, as [`edge_blended`] says,
+/// and with the other failures of the surface.
 ///
 /// # Cost
 /// Folded O(1); otherwise the fit of the blend surface over the edge and its check for running backwards.
@@ -416,8 +416,10 @@ impl Unblended {
 /// ([`EdgeBlended::ends_before`]), with the apex of its band where it folds beyond the axis of its folded blend.
 ///
 /// # Errors
-/// [`BlendError::NoSection`] where the band between the contact curves folds ([`Blended::band_folds`]) over the part of
-/// the edge the blend holds over, other than beyond the axis it crosses once.
+/// Where the band between the contact curves folds ([`Blended::band_folds`]) over the part of the edge the blend holds
+/// over, other than beyond the axis it crosses once: [`BlendUnsupported::Fold`] where the chain goes on at both ends of
+/// the edge, whose blends there would close the band beyond the fold, and [`BlendError::NoSection`] where nothing goes
+/// on beyond an end.
 ///
 /// # Cost
 /// The check of the blend over that part for running backwards.
@@ -452,6 +454,11 @@ fn edge_blended(
             && let Some(ridge) = b.inner_ridge()
         {
             edge_blended.ridge = Some(Arc::new(ridge));
+        } else if [false, true]
+            .iter()
+            .all(|&at_end| chain.joined_to((edge, at_end)).is_some())
+        {
+            return Err(BlendError::Unsupported(BlendUnsupported::Fold(edge)));
         } else {
             return Err(BlendError::NoSection(edge, SectionStop::limit(t)));
         }

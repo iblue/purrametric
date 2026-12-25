@@ -502,7 +502,7 @@ The contacts of a rolling ball may both advance while the arc between them turns
 | Shape of the band | Treatment |
 | --- | --- |
 | The whole section advances at every fit knot | Keep the band. |
-| A folded analytic band has a known apex | Use the axis trim and its checks at the adjoining bands. |
+| A folded analytic band has a known apex | Use the axis trim and its checks at the adjoining bands ([Blends around an arc that bends more tightly than they are wide](blend-folds.md)). |
 | A constant circular section on a ring has one interior fold | Solve for a common ridge and verify both sides before inserting the Loop. |
 | A fold reaches a contact, crosses the seam, needs multiple ridges or cannot be resolved | Reject the section. |
 | The ring is subsequently opened by another cut | Reject the folded piece until the new trim can be intersected with the ridge. |

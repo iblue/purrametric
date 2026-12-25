@@ -29,6 +29,7 @@ The other way to read the size was to end the chain at the joint before the arc,
 | The same, and the contact point lies beyond the axis by no more than ten times the linear resolution | Refused, `Blend.Unsupported.Fold`: the apex and the crossing are closer to each other than the shortest Edge. |
 | The same, and the contact Curves of the blends beside the arc do not cross, as at the half circle of a slot narrower than twice the size | Refused, `Blend.Unsupported.Fold`. |
 | The same, and a blend beside the arc folds itself, or touches another Face on the side of the fold | Refused, `Blend.Unsupported.Fold`. |
+| An arc of any other Curve between two blends of the chain | Refused, `Blend.Unsupported.Fold`: the shape exists, its trim is not built ([Open](#open)). |
 | The chain ends at the arc, or it is a rim that closes on itself as a circle | Refused, `Blend.TooBig`: no other place of the chain takes away what the band would need beyond the axis. The rim of a rod of radius 5 has no chamfer of 6 on its top. |
 | A closed Curve on which only a part bends more tightly than the blend is wide, as the rim of a slanted hole | The band meets itself in a sharp Edge between two points inside it ([A ridge inside a closed band](fillet-centres.md#a-ridge-inside-a-closed-band)). |
 
@@ -50,5 +51,5 @@ It goes on without a step at a = ρ, and it does not know of apices or sharp Edg
 
 ## Open
 
-1. **Arcs that are no circles.** Along an ellipse or a spline the band folds as well, but not in one point: it meets itself in a sharp Edge that begins inside the band and runs over the joints. These are refused with `Blend.TooBig` as yet, which is false where the chain goes on at both ends.
+1. **Arcs that are no circles.** Along an ellipse or a spline the band folds as well, but not in one point: it meets itself in a sharp Edge that begins inside the band and runs over the joints. Where the chain goes on at both ends, such an arc is refused with `Blend.Unsupported.Fold`, not with `Blend.TooBig`: nothing is proven of the size.
 2. **An arc no larger than the resolution beyond the blend.** Where the apex and the crossing are closer than the shortest Edge, one Vertex could stand for both.

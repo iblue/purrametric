@@ -1550,12 +1550,32 @@ pub(crate) fn rounded_block(world: &mut World) -> BodyId {
 /// The rectangle from (0, 0) to (20, 10) with corners rounded by 3, extruded `height` up from z = `z` into a solid
 /// named after `n`, its objects named.
 fn rounded_prism(world: &mut World, n: u32, z: f64, height: f64) -> BodyId {
+    prism_with_corners(world, n, (z, height), (3.0, 3.0), |frame| {
+        Curve::Circle(Circle::new(frame, 3.0))
+    })
+}
+
+/// The block (0, 0, 0)–(20, 10, 10) whose upright edges are quarters of ellipses with the semi-axes `rx` along x and
+/// `ry` along y, `rx` ≥ `ry`: most tightly curved where they meet the short walls, with the radius `ry`²/`rx`.
+fn block_with_elliptical_corners(world: &mut World, (rx, ry): (f64, f64)) -> BodyId {
+    prism_with_corners(world, 1, (0.0, 10.0), (rx, ry), |frame| {
+        Curve::Ellipse(Ellipse::new(frame, rx, ry))
+    })
+}
+
+/// The rectangle from (0, 0) to (20, 10) whose corners are quarters of `round`, a closed curve of the semi-axes `rx`
+/// along x and `ry` along y about the origin of the frame it is given, extruded `height` up from z = `z` into a solid
+/// named after `n`, its objects named.
+fn prism_with_corners(
+    world: &mut World,
+    n: u32,
+    (z, height): (f64, f64),
+    (rx, ry): (f64, f64),
+    round: impl Fn(Frame) -> Curve,
+) -> BodyId {
     let p = |x: f64, y: f64| Vec3::new(x, y, z);
     let arc = |cx: f64, cy: f64, t0: f64, n: u32| ProfileSegment {
-        curve: Curve::Circle(Circle::new(
-            Frame::new(p(cx, cy), Vec3::Z, Vec3::X).expect("not parallel"),
-            3.0,
-        )),
+        curve: round(Frame::new(p(cx, cy), Vec3::Z, Vec3::X).expect("not parallel")),
         t0,
         t1: t0 + PI / 2.0,
         direction: Direction::Along,
@@ -1563,24 +1583,24 @@ fn rounded_prism(world: &mut World, n: u32, z: f64, height: f64) -> BodyId {
     };
     let loops = [ProfileLoop {
         segments: vec![
-            segment(p(3.0, 0.0), p(17.0, 0.0), 1),
-            arc(17.0, 3.0, -PI / 2.0, 2),
-            segment(p(20.0, 3.0), p(20.0, 7.0), 3),
-            arc(17.0, 7.0, 0.0, 4),
-            segment(p(17.0, 10.0), p(3.0, 10.0), 5),
-            arc(3.0, 7.0, PI / 2.0, 6),
-            segment(p(0.0, 7.0), p(0.0, 3.0), 7),
-            arc(3.0, 3.0, PI, 8),
+            segment(p(rx, 0.0), p(20.0 - rx, 0.0), 1),
+            arc(20.0 - rx, ry, -PI / 2.0, 2),
+            segment(p(20.0, ry), p(20.0, 10.0 - ry), 3),
+            arc(20.0 - rx, 10.0 - ry, 0.0, 4),
+            segment(p(20.0 - rx, 10.0), p(rx, 10.0), 5),
+            arc(rx, 10.0 - ry, PI / 2.0, 6),
+            segment(p(0.0, 10.0 - ry), p(0.0, ry), 7),
+            arc(rx, ry, PI, 8),
         ],
         corners: vec![
-            p(3.0, 0.0),
-            p(17.0, 0.0),
-            p(20.0, 3.0),
-            p(20.0, 7.0),
-            p(17.0, 10.0),
-            p(3.0, 10.0),
-            p(0.0, 7.0),
-            p(0.0, 3.0),
+            p(rx, 0.0),
+            p(20.0 - rx, 0.0),
+            p(20.0, ry),
+            p(20.0, 10.0 - ry),
+            p(20.0 - rx, 10.0),
+            p(rx, 10.0),
+            p(0.0, 10.0 - ry),
+            p(0.0, ry),
         ],
     }];
     let body = extruded(world, n, z, &loops, height);
@@ -6642,6 +6662,65 @@ fn a_rim_chamfered_wider_than_its_corner_arcs_trims_their_bands_at_the_apex() {
             body,
             rounded_block_volume() - slices_of_a_chamfer(on_top, on_wall),
         );
+    }
+}
+
+#[test]
+fn a_fold_at_an_arc_that_is_no_circle_is_no_proof_that_the_blend_is_too_large() {
+    // The corners are quarters of ellipses, curved with the radius 1 where they meet the short walls. A blend wider than
+    // that folds there, and the chain goes on at both ends of the arc: the blends beside it would close it, so nothing
+    // is proven of the size.
+    let sections = [(0.9, true), (1.5, false)].into_iter().flat_map(|(size, fits)| {
+        [
+            (BlendSection::circular(Law::Constant(size)), fits),
+            (BlendSection::EdgeChord(EdgeChord::Lengths([size, size])), fits),
+        ]
+    });
+    for (section, fits) in sections {
+        let mut world = World::new();
+        let body = block_with_elliptical_corners(&mut world, (4.0, 2.0));
+        let edge = edge_between(&world, body, Vec3::new(4.0, 0.0, 10.0), Vec3::new(16.0, 0.0, 10.0));
+        let name = format!("{section:?}");
+        let result = blend_sections(
+            &mut world,
+            body,
+            &[(vec![edge], Arc::new(section))],
+            BlendOptions::default(),
+        );
+        match result {
+            Ok(result) => assert!(fits && result.faces.len() == 8, "{name}: {} faces", result.faces.len()),
+            Err(BlendError::Unsupported(BlendUnsupported::Fold(arc))) => {
+                assert!(!fits, "{name} fits");
+                assert!(matches!(world.edge(arc).curve(), Curve::Ellipse(_)), "{name}");
+            }
+            Err(other) => panic!("{name}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_fold_where_nothing_goes_on_beyond_the_arc_is_a_limit_of_the_size() {
+    // The arc of the segment of an ellipse ends at sharp corners. It is curved with the radius 12²/20 = 7.2 at the
+    // middle: the point 7.5 inwards of the edge runs backwards there, and no blend beside the arc closes the band.
+    let mut world = World::new();
+    let body = ellipse_segment(&mut world, 10.0);
+    let rim = world
+        .body(body)
+        .edges()
+        .find(|e| matches!(e.curve(), Curve::Ellipse(_)) && e.middle().z > 5.0)
+        .map(|e| e.id())
+        .expect("the upper rim of the arc");
+    for (on_top, fits) in [(6.5, true), (7.5, false)] {
+        // The arc runs against the clock seen from above, the top on its left.
+        let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([on_top, 1.0])));
+        let mut world = world.clone();
+        match blend_sections(&mut world, body, &[(vec![rim], section)], BlendOptions::default()) {
+            Err(BlendError::NoSection(edge, stop)) => {
+                assert!(!fits && stop.rejection.is_none() && edge == rim, "{on_top}: {stop:?}");
+            }
+            Ok(_) => assert!(fits, "{on_top} fits nowhere at the middle of the arc"),
+            Err(other) => assert!(fits, "{on_top}: {other:?}"),
+        }
     }
 }
 
