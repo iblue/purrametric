@@ -1,4 +1,4 @@
-//! Patterns: entities of a sketch repeated along one or two directions, or about a point.
+//! Patterns: entities of a sketch repeated along one or two directions, or about an axis.
 //!
 //! **A pattern is its seeds, its step and its number** ([`SketchPattern`]). It is an object of the sketch and owns its
 //! instances: every instance that is not skipped has, per seed, one entity of the kind of the seed on the images of its
@@ -7,17 +7,19 @@
 //! ([`Sketch::instance_name`]).
 //!
 //! **The step is geometry the user sees:** a construction line from a point of the seed to where that point lies in the
-//! next instance (or in the last one), or a construction arc about the centre. What drives it are ordinary relations: a
+//! next instance (or in the last one), or a construction arc about the axis. What drives it are ordinary relations: a
 //! dimension of its length or its opening, and its direction. A circular pattern without a step divides the full turn.
 //!
 //! | Layout | Where the instance (i, j) has the point S |
 //! |---|---|
 //! | linear | S + (i − 1) · u₁ + (j − 1) · u₂, u = B − A for a step from A to B, or (B − A) / (n − 1) over the whole row |
-//! | circular | S turned about the centre by (i − 1) times the opening of the step, or its (n − 1)-th part |
-//! | circular, full turn | S turned about the centre by (i − 1) · 2π / n |
+//! | circular | S turned about the axis by (i − 1) times the opening of the step, or its (n − 1)-th part |
+//! | circular, full turn | S turned about the axis by (i − 1) · 2π / n |
 //!
-//! A linear pattern exists in a spatial sketch as well, its steps in any direction. A circular one is of the plane: in
-//! space a centre alone gives no axis to turn about.
+//! The steps of a linear pattern go any way in a spatial sketch. A circular pattern of the plane lies about a point,
+//! the centre of the arc of its step, and one of a spatial sketch about a line ([`PatternAxis`]). The arc of its step
+//! lies across that line, with its centre, a point of its own, on it: the pattern holds it there without a relation the
+//! user could delete ([`crate::system`]).
 //!
 //! **An instance follows; it costs nothing until something holds it.** A point of an instance that only instances use
 //! has no unknown: it is placed from the solved seed and step ([`Sketch::place_images`]). One that something else
@@ -44,19 +46,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
 use pm_naming::{Name, Token};
-use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, Vec2, Vec3, compare_with_tolerance, equal_exact, sin_cos};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_with_tolerance,
+    equal_exact, sin_cos,
+};
 
 use crate::constraint::{Constraint, ValueConstraint};
 use crate::curve::beyond_resolution;
-use crate::entity::{ArcEntity, EntityGeometry};
+use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, PatternId, SketchObject, SketchPointId};
-use crate::quantity::{angle_between, arc_counterclockwise, opening};
 use crate::sketch::Sketch;
 
 pub use make::{AngularStep, LinearStep, PatternAngle, PatternDirection, PatternSpec, StepSpec};
-pub(crate) use motion::InstanceMotion;
-use motion::StepShift;
+use motion::{Axis, StepShift};
+pub(crate) use motion::{InstanceMotion, TurnAxis};
 
 /// The most instances of one pattern, the seed and the skipped ones included. A regeneration, the regions and the
 /// picture grow with their number; a typing error of a few digits must not stop the application. A hundred by ten holes
@@ -65,6 +69,14 @@ pub const MAX_PATTERN_INSTANCES: u32 = 1000;
 
 /// The index of the seed along each direction: instances are counted from 1.
 const FIRST_INDEX: u32 = 1;
+
+/// The weight of the points of a step about a line that its start leads ([`Sketch::points_behind_start`]) in a solve,
+/// which seeks the solution closest to where everything is; every other unknown has the weight 1. They follow from the
+/// seed and the line alone and lie as far from the line as the seed does: where the line turns, they move by that
+/// lever, and as heavy as the rest they would shift the line and the seed instead of letting it turn. At a
+/// millionth a line that is a hundredth of its distance from the seed long still turns, and shifts by a hundredth of
+/// that; far less would cost the system digits it needs, as [`pm_numerics::DRAG_WEIGHT`] does on the other side of 1.
+pub(crate) const LED_WEIGHT: f64 = 1e-6;
 
 /// What the length or the opening of a step spans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -82,7 +94,7 @@ pub enum Spacing {
 /// 8 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Steps {
-    /// Along the first direction, or about the centre.
+    /// Along the first direction, or about the axis.
     pub first: u32,
     /// Along the second direction; 0 without one.
     pub second: u32,
@@ -178,13 +190,48 @@ pub struct LinearDirection<E> {
     pub count: u32,
 }
 
-/// The step of a circular pattern that is no full turn: a construction arc about the centre.
+/// The step of a circular pattern that is no full turn: a construction arc about the axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AngularDirection<E> {
     /// The arc whose start and end are one step, or the whole range, apart; the instances follow its sense.
     pub step: E,
     /// What the arc spans.
     pub spacing: Spacing,
+}
+
+/// What the instances of a circular pattern lie about. `P` refers to a point and `E` to an entity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatternAxis<P, E> {
+    /// The straight line across the plane through this point, counterclockwise in the plane; of a planar sketch.
+    Center(P),
+    /// This line, right-handed about the direction from its start to its end; of a spatial sketch.
+    Line(E),
+}
+
+impl<P, E> PatternAxis<P, E> {
+    /// The same axis with its point translated by `point` or its line by `entity`, or the error of that.
+    ///
+    /// # Errors
+    /// Those of `point` and `entity`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::PatternAxis;
+    ///
+    /// let axis: PatternAxis<u32, &str> = PatternAxis::Line("7");
+    /// let read = axis.try_map(|&p| Ok(p), |line| line.parse::<u32>());
+    /// assert_eq!(read, Ok(PatternAxis::Line(7)));
+    /// ```
+    pub fn try_map<Q, F, X>(
+        &self,
+        point: impl FnOnce(&P) -> Result<Q, X>,
+        entity: impl FnOnce(&E) -> Result<F, X>,
+    ) -> Result<PatternAxis<Q, F>, X> {
+        Ok(match self {
+            PatternAxis::Center(center) => PatternAxis::Center(point(center)?),
+            PatternAxis::Line(line) => PatternAxis::Line(entity(line)?),
+        })
+    }
 }
 
 /// Where the instances of a pattern lie. `P` refers to a point and `E` to an entity, as in [`Constraint`].
@@ -197,10 +244,10 @@ pub enum PatternLayout<P, E> {
         /// The second direction, if there is one.
         second: Option<LinearDirection<E>>,
     },
-    /// About a point.
+    /// About an axis.
     Circular {
-        /// The point the instances lie about.
-        center: P,
+        /// What the instances lie about.
+        axis: PatternAxis<P, E>,
         /// The number of instances, the seed included: at least 1.
         count: u32,
         /// The step; none divides the full turn.
@@ -224,6 +271,14 @@ impl<P, E> PatternLayout<P, E> {
             PatternLayout::Circular { turn, .. } => (turn.as_ref().map(|t| &t.step), None),
         };
         first.into_iter().chain(second)
+    }
+
+    /// What the instances of a circular pattern lie about; none of a linear one.
+    pub fn axis(&self) -> Option<&PatternAxis<P, E>> {
+        match self {
+            PatternLayout::Linear { .. } => None,
+            PatternLayout::Circular { axis, .. } => Some(axis),
+        }
     }
 
     /// The kind of the pattern, which names it.
@@ -251,7 +306,7 @@ impl<P, E> PatternLayout<P, E> {
         mut point: impl FnMut(&P) -> Result<Q, X>,
         mut entity: impl FnMut(&E) -> Result<F, X>,
     ) -> Result<PatternLayout<Q, F>, X> {
-        let mut direction = |d: &LinearDirection<E>| {
+        let direction = |d: &LinearDirection<E>, entity: &mut dyn FnMut(&E) -> Result<F, X>| {
             Ok(LinearDirection {
                 step: entity(&d.step)?,
                 spacing: d.spacing,
@@ -260,11 +315,11 @@ impl<P, E> PatternLayout<P, E> {
         };
         Ok(match self {
             PatternLayout::Linear { first, second } => PatternLayout::Linear {
-                first: direction(first)?,
-                second: second.as_ref().map(direction).transpose()?,
+                first: direction(first, &mut entity)?,
+                second: second.as_ref().map(|d| direction(d, &mut entity)).transpose()?,
             },
-            PatternLayout::Circular { center, count, turn } => PatternLayout::Circular {
-                center: point(center)?,
+            PatternLayout::Circular { axis, count, turn } => PatternLayout::Circular {
+                axis: axis.try_map(&mut point, &mut entity)?,
                 count: *count,
                 turn: match turn {
                     Some(t) => Some(AngularDirection {
@@ -280,10 +335,12 @@ impl<P, E> PatternLayout<P, E> {
 
 /// A pattern of a sketch: which entities it repeats, where, and what it leaves out (see the module).
 ///
-/// Invariants: there is at least one seed, each once; seeds, steps and centre exist, are no instances of this or a
-/// later pattern, and lie on none of its instances' points that follow from themselves; the steps are lines, or an arc
-/// about the centre; every number is at least 1 and there are at most [`MAX_PATTERN_INSTANCES`] instances; the seed is
-/// not skipped. Established by the edits that make and change a pattern and by the settling after every batch.
+/// Invariants: there is at least one seed, each once; seeds, steps and axis exist, are no instances of this or a
+/// later pattern, and lie on none of its instances' points that follow from themselves; the axis is a point in a planar
+/// sketch and a line in a spatial one; the steps are lines, or an arc about the axis, its centre the point that the
+/// axis is or a point held on the line; every number is at least 1 and there are at most [`MAX_PATTERN_INSTANCES`]
+/// instances; the seed is not skipped. Established by the edits that make and change a pattern and by the settling
+/// after every batch.
 ///
 /// # Cost
 /// 104 bytes; on the heap 4 per seed, and in trees 8 per skipped instance and 12 per entity taken over.
@@ -302,7 +359,7 @@ pub struct SketchPattern {
 }
 
 impl SketchPattern {
-    /// Whether the pattern divides the full turn about its centre, so that the instance after the last is the seed.
+    /// Whether the pattern divides the full turn about its axis, so that the instance after the last is the seed.
     pub fn is_full_turn(&self) -> bool {
         matches!(self.layout, PatternLayout::Circular { turn: None, .. })
     }
@@ -501,7 +558,71 @@ impl Sketch {
     /// O(patterns).
     pub(crate) fn is_center_of_pattern(&self, point: SketchPointId) -> bool {
         self.patterns()
-            .any(|(_, p)| matches!(p.layout, PatternLayout::Circular { center, .. } if center == point))
+            .any(|(_, p)| p.layout.axis() == Some(&PatternAxis::Center(point)))
+    }
+
+    /// Whether a circular pattern lies about the entity, a line.
+    ///
+    /// # Cost
+    /// O(patterns).
+    pub(crate) fn is_axis_of_pattern(&self, entity: EntityId) -> bool {
+        self.patterns()
+            .any(|(_, p)| p.layout.axis() == Some(&PatternAxis::Line(entity)))
+    }
+
+    /// The axis with the points it follows from.
+    ///
+    /// # Preconditions
+    /// The axis is one of this sketch: a point, or a line.
+    pub(crate) fn turn_axis(&self, axis: &PatternAxis<SketchPointId, EntityId>) -> TurnAxis<SketchPointId> {
+        match *axis {
+            PatternAxis::Center(center) => TurnAxis::Center(center),
+            PatternAxis::Line(line) => {
+                let line = self.entity(line).geometry.line();
+                TurnAxis::Line {
+                    from: line.start,
+                    to: line.end,
+                }
+            }
+        }
+    }
+
+    /// The axis as it lies here.
+    ///
+    /// # Preconditions
+    /// Those of [`Sketch::turn_axis`].
+    pub(super) fn placed_axis(&self, axis: &PatternAxis<SketchPointId, EntityId>) -> Axis {
+        self.turn_axis(axis).placed(|p| self.point(p).position)
+    }
+
+    /// What the arc of the step `step` lies about; none for an entity that is the step of no circular pattern.
+    ///
+    /// # Cost
+    /// O(patterns).
+    pub(crate) fn axis_of_step(&self, step: EntityId) -> Option<PatternAxis<SketchPointId, EntityId>> {
+        self.patterns_of_step(step)
+            .find_map(|id| self.pattern(id).layout.axis().copied())
+    }
+
+    /// The line the arc `arc` lies across as the step of a pattern of a spatial sketch, with its centre on it; none for
+    /// every other arc.
+    ///
+    /// # Cost
+    /// O(patterns).
+    pub(crate) fn line_across_step(&self, arc: EntityId) -> Option<EntityId> {
+        match self.axis_of_step(arc)? {
+            PatternAxis::Line(line) => Some(line),
+            PatternAxis::Center(_) => None,
+        }
+    }
+
+    /// The points of a step that its start and what drives it put where they are: the end, the middle of an arc, and
+    /// the centre of one about a line, which lies on that across from the start.
+    pub(crate) fn points_behind_start(&self, step: EntityId) -> impl Iterator<Item = SketchPointId> + use<> {
+        let geometry = &self.entity(step).geometry;
+        let center = self.line_across_step(step).and(geometry.center().copied());
+        let end = geometry.ends().map(|(_, end)| end);
+        [end, geometry.mid().copied(), center].into_iter().flatten()
     }
 
     /// The dimension that holds a step: the distance of the ends of a line, the opening of an arc; the first of
@@ -528,10 +649,10 @@ impl Sketch {
     }
 
     /// Lays the steps out anew that hang on something else now than in `before`, the sketch before a change: those
-    /// whose start or centre lies elsewhere, and those that do not measure in `before` what their dimension says now. A
-    /// step keeps its direction from its start, an arc its sense about its centre, and it is as long, or opens as far,
-    /// as its dimension says, without one as before; its end goes there, and the middle of an arc. Nothing for a step
-    /// that is new since, and for a point that is held ([`Sketch::is_held`]).
+    /// whose start or axis lies elsewhere, and those that do not measure in `before` what their dimension says now. A
+    /// step keeps its direction from its start, an arc its sense about its axis, and it is as long, or opens as far, as
+    /// its dimension says, without one as before; its end goes there, the middle of an arc and the centre of one about
+    /// a line. Nothing for a step that is new since, and for a point that is held ([`Sketch::is_held`]).
     ///
     /// The dimension is asked against the places and not against its value in `before`: a variable of the part may have
     /// set the value there already, while everything lies where the last solve left it ([`Sketch::with_values`]).
@@ -550,22 +671,30 @@ impl Sketch {
         }
     }
 
-    /// The ends of the steps of the patterns, and the middles of the arcs among them, that nothing holds
-    /// ([`Sketch::is_held`]): what [`Sketch::lay_out_steps`] puts where the start of the step leads it.
+    /// The points of the steps of the patterns that nothing holds ([`Sketch::is_held`]) and that
+    /// [`Sketch::lay_out_steps`] puts where the start of the step leads them.
     ///
     /// # Cost
-    /// O(log points) per step.
+    /// O(log points + patterns) per step.
     pub(crate) fn led_by_steps(&self) -> BTreeSet<SketchPointId> {
         let steps = self.patterns().flat_map(|(_, pattern)| pattern.layout.steps());
-        let led = steps.flat_map(|&step| {
-            let geometry = &self.entity(step).geometry;
-            [geometry.ends().map(|(_, end)| end), geometry.mid().copied()]
-        });
-        led.flatten().filter(|&point| !self.is_held(point)).collect()
+        let led = steps.flat_map(|&step| self.points_behind_start(step));
+        led.filter(|&point| !self.is_held(point)).collect()
     }
 
-    /// The ends of the steps, and the middles of the arcs among them, that [`Sketch::lay_out_steps`] puts elsewhere,
-    /// with where they go; held ones are among them.
+    /// The points of the arcs of steps about lines that weigh little in a solve ([`LED_WEIGHT`]).
+    ///
+    /// # Cost
+    /// O(patterns²).
+    pub(crate) fn led_about_lines(&self) -> impl Iterator<Item = SketchPointId> + '_ {
+        let steps = self.patterns().flat_map(|(_, pattern)| pattern.layout.steps());
+        steps
+            .filter(|&&step| self.line_across_step(step).is_some())
+            .flat_map(|&step| self.points_behind_start(step))
+    }
+
+    /// The points of the steps that [`Sketch::lay_out_steps`] puts elsewhere, with where they go; held ones are among
+    /// them.
     ///
     /// # Cost
     /// O(constraints) per step.
@@ -610,26 +739,33 @@ impl Sketch {
                     vec![(m.end, now(m.start) + way * (length / way.length()))]
                 }
                 (EntityGeometry::Arc(a), EntityGeometry::Arc(b)) => {
-                    let (at, now) = (|p| at(p).xy(), |p| now(p).xy());
-                    let sense = match arc_counterclockwise(at(a.start), at(a.mid), at(a.end)) {
-                        true => 1.0,
-                        false => -1.0,
+                    // The axis of a step that was made for another pattern than the one it had is new.
+                    let (Some(had), Some(has)) = (before.axis_of_step(step), self.axis_of_step(step)) else {
+                        continue;
                     };
-                    let radius = at(a.start) - at(a.center);
-                    let (turned, ..) = angle_between(radius, at(a.end) - at(a.center));
-                    let opens = opening(sense * turned);
-                    if stands(&[a.center, a.start], &[b.center, b.start], opens, radius.length()) {
+                    let (turned_about, turns_about) = (before.turn_axis(&had), self.turn_axis(&has));
+                    let (old, new) = (turned_about.placed(at), turns_about.placed(now));
+                    let sense = old.sense(at(a.start), at(a.mid), at(a.end));
+                    let opens = old.opening(at(a.start), at(a.end), sense);
+                    let lever = old.lever(at(a.start)).length();
+                    let from: Vec<SketchPointId> = turned_about.points().chain([a.start]).collect();
+                    let to: Vec<SketchPointId> = turns_about.points().chain([b.start]).collect();
+                    if stands(&from, &to, opens, lever) {
                         continue;
                     }
                     let angle = value.unwrap_or(opens);
-                    let out = now(b.start) - now(b.center);
+                    let foot = new.foot(now(b.start));
+                    let out = new.lever(now(b.start));
                     let along = |share: f64| {
                         let (sin, cos) = sin_cos(sense * angle * share);
-                        now(b.center) + out * cos + out.perpendicular() * sin
+                        foot + out * cos + new.direction.cross(out) * sin
                     };
-                    [(b.end, 1.0), (b.mid, 0.5)]
-                        .map(|(p, share)| (p, along(share).with_z(0.0)))
-                        .to_vec()
+                    let center = match has {
+                        PatternAxis::Center(_) => None,
+                        PatternAxis::Line(_) => Some((b.center, foot)),
+                    };
+                    let turned = [(b.end, 1.0), (b.mid, 0.5)].map(|(p, share)| (p, along(share)));
+                    turned.into_iter().chain(center).collect()
                 }
                 _ => continue,
             };
@@ -651,13 +787,11 @@ impl Sketch {
         let pattern = self.pattern(id);
         let anchor = match pattern.layout.steps().next() {
             Some(&step) => self.entity(step).geometry.ends().expect("a step has two ends").0,
-            None => {
-                let PatternLayout::Circular { center, .. } = pattern.layout else {
-                    unreachable!("a linear pattern has a step");
-                };
-                // Where every seed lies on the centre, so does every instance.
-                self.anchor(&pattern.seeds, Some(center)).unwrap_or(center)
-            }
+            // Where every seed lies on the axis, so does every instance.
+            None => self
+                .anchor(&pattern.seeds, pattern.layout.axis())
+                .or_else(|| self.anchor(&pattern.seeds, None))
+                .expect("every entity a pattern repeats has a point"),
         };
         let at = self.point(anchor).position;
         std::iter::once(Steps::SEED)
@@ -670,18 +804,18 @@ impl Sketch {
             .collect()
     }
 
-    /// The point a step starts at: the centre of the first seed that has one, else its first point; about `center` the
+    /// The point a step starts at: the centre of the first seed that has one, else its first point; about `axis` the
     /// first such, then the first point of a seed, that does not lie on it. None if every point of the seeds does.
-    fn anchor(&self, seeds: &[EntityId], center: Option<SketchPointId>) -> Option<SketchPointId> {
+    fn anchor(&self, seeds: &[EntityId], axis: Option<&PatternAxis<SketchPointId, EntityId>>) -> Option<SketchPointId> {
+        let axis = axis.map(|axis| self.placed_axis(axis));
         let candidates = seeds.iter().flat_map(|&seed| {
             let geometry = &self.entity(seed).geometry;
             geometry.center().copied().into_iter().chain(geometry.points())
         });
-        let mut away = candidates.filter(|&p| match center {
-            Some(c) => !self
-                .point(p)
-                .position
-                .coincides(self.point(c).position, pm_numerics::LINEAR_RESOLUTION),
+        let mut away = candidates.filter(|&p| match axis {
+            Some(axis) => !axis
+                .lever(self.point(p).position)
+                .coincides(Vec3::ZERO, LINEAR_RESOLUTION),
             None => true,
         });
         away.next()
@@ -716,60 +850,78 @@ impl Sketch {
                 second: second.as_ref().map(|d| shift(d, steps.second)),
             },
             PatternLayout::Circular {
+                axis,
                 count,
                 turn: Some(turn),
-                ..
             } => {
                 let arc = self.entity(turn.step).geometry.arc();
                 InstanceMotion::Turn {
-                    center: arc.center,
+                    axis: self.turn_axis(axis),
                     start: arc.start,
                     end: arc.end,
                     times: times(steps.first, turn.spacing, *count),
-                    sense: match signs.runs_counterclockwise(arc) {
-                        true => 1.0,
-                        false => -1.0,
-                    },
+                    sense: signs.sense_of_step(turn.step, self.turn_axis(axis)),
                 }
             }
             PatternLayout::Circular {
-                center,
+                axis,
                 count,
                 turn: None,
-            } => {
-                let share = f64::from(steps.first) / f64::from(*count);
-                let (y, x) = sin_cos(std::f64::consts::TAU * share);
-                InstanceMotion::Share {
-                    center: *center,
-                    rotation: Vec2::new(x, y),
-                }
-            }
+            } => InstanceMotion::Share {
+                axis: self.turn_axis(axis),
+                angle: std::f64::consts::TAU * (f64::from(steps.first) / f64::from(*count)),
+            },
         }
     }
 
-    /// Whether the arc through these points runs counterclockwise as they lie here ([`arc_counterclockwise`]).
+    /// The sense in which the arc of the step runs about `axis` as its points lie here ([`Axis::sense`]).
     ///
     /// # Preconditions
-    /// The sketch has its points.
-    pub(crate) fn runs_counterclockwise(&self, arc: &ArcEntity<SketchPointId>) -> bool {
-        let [start, mid, end] = [arc.start, arc.mid, arc.end].map(|p| self.point(p).position.xy());
-        arc_counterclockwise(start, mid, end)
+    /// The sketch has the step, an arc, and its points and those of the axis.
+    fn sense_of_step(&self, step: EntityId, axis: TurnAxis<SketchPointId>) -> f64 {
+        let at = |p: SketchPointId| self.point(p).position;
+        let arc = self.entity(step).geometry.arc();
+        axis.placed(at).sense(at(arc.start), at(arc.mid), at(arc.end))
     }
 
-    /// This sketch, as it goes into the solve of a change, with the points of the steps about a centre where `before`
-    /// has them: the places the sense of a step is taken from, the same the equations take their signs from
-    /// ([`crate::system`]). A point `before` does not have, e.g. the new end of an arc whose old one was removed, is
-    /// where the solve starts with it.
+    /// Whether the arc of the step runs about its axis against the sense it has in `signs`. One that opens by nothing
+    /// runs in neither.
+    ///
+    /// # Preconditions
+    /// The entity is the step of a circular pattern; `signs` has the points of the step and of its axis.
+    ///
+    /// # Cost
+    /// O(patterns).
+    pub(crate) fn runs_back(&self, step: EntityId, signs: &Sketch) -> bool {
+        let axis = self.axis_of_step(step).expect("the step of a circular pattern");
+        let axis = self.turn_axis(&axis);
+        let at = |p: SketchPointId| self.point(p).position;
+        let arc = self.entity(step).geometry.arc();
+        let turned = axis.placed(at).turn_through(at(arc.start), at(arc.mid), at(arc.end));
+        match classify(turned * signs.sense_of_step(step, axis), ANGULAR_RESOLUTION) {
+            Comparison::Less => true,
+            Comparison::Greater | Comparison::Within => false,
+        }
+    }
+
+    /// This sketch, as it goes into the solve of a change, with the points of the steps about an axis, and those of the
+    /// axis, where `before` has them: the places the sense of a step is taken from, the same the equations take their
+    /// signs from ([`crate::system`]). A point `before` does not have, e.g. the new end of an arc whose old one was
+    /// removed, is where the solve starts with it.
     ///
     /// # Cost
     /// O(patterns), and a copy of the sketch, which shares what does not change.
     pub(crate) fn signs_since(&self, before: &Sketch) -> Sketch {
         let mut signs = self.clone();
         for (_, pattern) in self.patterns() {
-            let PatternLayout::Circular { turn: Some(turn), .. } = &pattern.layout else {
+            let PatternLayout::Circular {
+                axis, turn: Some(turn), ..
+            } = &pattern.layout
+            else {
                 continue;
             };
-            for point in self.entity(turn.step).geometry.points() {
+            let of_step = self.entity(turn.step).geometry.points();
+            for point in of_step.into_iter().chain(self.turn_axis(axis).points()) {
                 if let Some(was) = before.try_point(point) {
                     signs.set_position(point, was.position);
                 }
@@ -801,7 +953,7 @@ impl Sketch {
     /// The points of instances that need no unknown of their own: those that nothing but instances uses and that are
     /// not `pulled`. Every other one is named by a relation (itself or through an entity), ends an entity that is no
     /// instance, has a copy on another turn of a Surface Sketch, or is what another pattern follows from: an original,
-    /// an end of a step or a centre.
+    /// an end of a step or a point of an axis.
     ///
     /// # Cost
     /// O(points + entities + constraints); nothing in a sketch without patterns.
@@ -838,8 +990,13 @@ impl Sketch {
             }
         }
         for (_, pattern) in self.patterns() {
-            if let PatternLayout::Circular { center, .. } = &pattern.layout {
-                followers.remove(center);
+            for p in pattern
+                .layout
+                .axis()
+                .into_iter()
+                .flat_map(|axis| self.turn_axis(axis).points())
+            {
+                followers.remove(&p);
             }
         }
         followers

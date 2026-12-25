@@ -8,10 +8,13 @@ use pm_numerics::{Vec3, cos, sin};
 use pm_protocol::sketch::{
     ConstraintSpec as C, CurvePoint, DerivationKindSpec, EntitySpec, SketchOp, SketchRef as R, SplineEndsSpec,
 };
+use pm_protocol::sketch_pattern::{SketchAngularStepSpec, SketchPatternSpec, SketchSpacing, SketchTurnSpec};
 use pm_sketch::{EntityGeometry, SketchObject};
 
 use crate::bench::{Refused, con, created, derive, geometry, line, position};
-use crate::link::{ANGLE, COLLAPSED, Check, DISTANCE, Found, HALVES, Link, Target, View, by, is_near, near};
+use crate::link::{
+    ANGLE, COLLAPSED, Check, DISTANCE, Found, HALVES, INSTANCES, Link, Target, View, by, is_near, near, repeat_along,
+};
 use crate::shape::{Image, Kind};
 use crate::smooth::{can_be_continued, continued};
 
@@ -73,6 +76,54 @@ fn by_line(
         con(relate(created(2), src)),
     ];
     by(t, &ops, move |v, n| check(v, ends(v, &n[2])))
+}
+
+/// The ends of the entity the pattern repeats, each with where it lies in the third instance.
+fn seed_to_third(view: &View<'_>) -> [[Vec3; 2]; 2] {
+    let [[a, b], [c, d]] = view.seed_and_third().map(|entity| ends(view, &entity));
+    [[a, c], [b, d]]
+}
+
+/// Repeats a line beside the object about it, in a full turn or by `angle` to the next instance, and checks that the
+/// third one lies as far along the object and as far from it as the first; `turned` compares the ways to the two from
+/// the object.
+fn repeated_about(
+    t: &mut Target<'_>,
+    angle: Option<f64>,
+    turned: fn(Vec3, Vec3) -> Found,
+) -> Option<Result<Check, Refused>> {
+    let (axis, q) = (t.src(), t.image.middle());
+    let turn = angle.map(|angle| SketchTurnSpec {
+        step: SketchAngularStepSpec::New { reverse: false, angle },
+        spacing: SketchSpacing::Step,
+    });
+    let ops = [
+        pt(q + BESIDE),
+        pt(q + BESIDE * 2.0 + Vec3::Y),
+        line(created(0), created(1)),
+        SketchOp::AddPattern {
+            seeds: vec![created(2)],
+            layout: SketchPatternSpec::CircularAboutLine {
+                axis,
+                count: INSTANCES,
+                turn,
+            },
+            skipped: Vec::new(),
+        },
+    ];
+    by(t, &ops, move |v, _| {
+        let (from, along) = (v.image.ends()[0], tangent(v.image));
+        for places in seed_to_third(v) {
+            let ways = places.map(|p| p - from);
+            near("the way along the object", ways[1].dot(along), ways[0].dot(along))?;
+            let [seed, third] = ways.map(|way| way - along * way.dot(along));
+            near("the distance from the object", third.length(), seed.length())?;
+            if seed.length() > COLLAPSED {
+                turned(seed, third)?;
+            }
+        }
+        Ok(())
+    })
 }
 
 fn is_point(image: &Image) -> bool {
@@ -427,6 +478,44 @@ pub const SPACE_LINKS: &[Link] = &[
                 },
             )
         },
+    },
+    Link {
+        name: "repeated along",
+        fits: is_line,
+        on_end: false,
+        make: |t| {
+            let (along, q) = (t.src(), t.image.middle());
+            let ops = [
+                pt(q + BESIDE),
+                pt(q + BESIDE * 2.0 + Vec3::Y),
+                line(created(0), created(1)),
+                repeat_along(vec![created(2)], Some(along), DISTANCE),
+            ];
+            by(t, &ops, |v, _| {
+                for [from, to] in seed_to_third(v) {
+                    let way = to - from;
+                    near("the way", way.length(), 2.0 * DISTANCE)?;
+                    near("the way across the line", way.cross(tangent(v.image)).length(), 0.0)?;
+                }
+                Ok(())
+            })
+        },
+    },
+    Link {
+        name: "repeated about",
+        fits: is_line,
+        on_end: false,
+        make: |t| {
+            repeated_about(t, None, |from, to| {
+                near("the turn of the third of four", from.angle(to), std::f64::consts::PI)
+            })
+        },
+    },
+    Link {
+        name: "repeated about by an angle",
+        fits: is_line,
+        on_end: false,
+        make: |t| repeated_about(t, Some(ANGLE), |from, to| near("the turn", from.angle(to), 2.0 * ANGLE)),
     },
     Link {
         name: "line tangent where the curve starts",

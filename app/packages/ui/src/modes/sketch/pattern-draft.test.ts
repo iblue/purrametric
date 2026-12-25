@@ -36,6 +36,9 @@ const ORIGIN = 50;
 
 const PATTERN_LOOKUP = lookupSketch(PATTERN_SKETCH);
 
+/** The test sketch as a 3D sketch. */
+const SPACE_LOOKUP = lookupSketch({ ...TEST_SKETCH, space: 'spatial' });
+
 /** The pointer on a hit. */
 function over(hit: SketchHit | null): ToolInput {
   return { snap: null, position: [1, 2, 0], hit, screen: { x: 0, y: 0 }, toggle: false };
@@ -241,6 +244,55 @@ describe('a pattern that exists', () => {
   });
 });
 
+describe('a circular pattern of a 3D sketch', () => {
+  it('turns about a line, which has to be picked', () => {
+    const draft = newPattern('circular', [CIRCLE], SPACE_LOOKUP);
+    expect(patternOps(draft)).toBeNull();
+    expect(firstField(draft)).toBe('patternAxis');
+    const field = patternField(draft, 'patternAxis');
+    expect(field?.vacant?.(draft)).toBe(true);
+    expect(patternField(draft, 'patternCenter')).toBeNull();
+    expect(picked(draft, 'patternAxis', { kind: 'point', name: 3, turn: 0 })).toBeNull();
+    expect(picked(draft, 'patternAxis', curve(CIRCLE))).toBeNull();
+    const about = picked(draft, 'patternAxis', curve(MODEL.line));
+    expect(about && patternOps(about)).toEqual([
+      {
+        type: 'addPattern',
+        seeds: [named(CIRCLE)],
+        layout: { type: 'circularAboutLine', axis: named(MODEL.line), count: 4, turn: null },
+        skipped: [],
+      },
+    ]);
+    expect(about && patternPicks(about)).toEqual([CIRCLE, MODEL.line]);
+    expect(about && field?.items(about)).toEqual([{ kind: 'name', name: MODEL.line }]);
+    expect(about && field?.vacant?.(about)).toBe(false);
+    const without = about && field?.remove(about, { kind: 'name', name: MODEL.line });
+    expect(without && patternOps(without)).toBeNull();
+  });
+
+  it('keeps its step as long as its line', () => {
+    const view: Revived<SketchPatternView> = {
+      ...PATTERN.view,
+      layout: {
+        type: 'circularAboutLine',
+        axis: LINE_2,
+        count: 3,
+        turn: { entity: PATTERN.step, dimension: null, spacing: 'whole' },
+      },
+    };
+    const draft = existingPattern(view, lookupSketch({ ...PATTERN_SKETCH, space: 'spatial' }));
+    expect(patternOps(draft)).toMatchObject([
+      { layout: { type: 'circularAboutLine', axis: named(LINE_2), count: 3, turn: { step: { type: 'kept' } } } },
+    ]);
+    const moved = picked(draft, 'patternAxis', curve(LINE_1));
+    expect(moved && patternOps(moved)).toMatchObject([
+      { layout: { axis: named(LINE_1), turn: { step: { type: 'new', reverse: false } } } },
+    ]);
+    const again = moved && picked(moved, 'patternAxis', curve(LINE_2));
+    expect(again && patternOps(again)).toMatchObject([{ layout: { turn: { step: { type: 'kept' } } } }]);
+  });
+});
+
 describe('a pattern whose sketch changed under its page', () => {
   it('keeps of a new one what the sketch still has', () => {
     const draft = newPattern('linear', [CIRCLE, 9999], TEST_LOOKUP);
@@ -248,8 +300,10 @@ describe('a pattern whose sketch changed under its page', () => {
     const revised = revisedPattern(along, TEST_LOOKUP);
     expect(revised).toMatchObject({ seeds: [CIRCLE], layout: { first: { along: null, count: 7 } } });
     const about = picked(newPattern('circular', [CIRCLE], TEST_LOOKUP), 'patternCenter', curve(MODEL.circle));
-    expect(about && circular(about).center?.shown).toBe(MODEL.circle);
-    expect(about && revisedPattern(about, TEST_LOOKUP)).toMatchObject({ layout: { center: null } });
+    expect(about && circular(about).axis).toMatchObject({ center: { shown: MODEL.circle } });
+    expect(about && revisedPattern(about, TEST_LOOKUP)).toMatchObject({ layout: { axis: { center: null } } });
+    const turned = picked(newPattern('circular', [CIRCLE], SPACE_LOOKUP), 'patternAxis', curve(MODEL.line));
+    expect(turned && revisedPattern(turned, SPACE_LOOKUP)).toMatchObject({ layout: { axis: { line: null } } });
   });
 
   it('reads one that exists again, and is none where it is gone', () => {

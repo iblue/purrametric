@@ -18,7 +18,7 @@ use crate::entity::{
 };
 use crate::error::SketchError;
 use crate::id::SketchObject;
-use crate::pattern::PatternSpec;
+use crate::pattern::{PatternAxis, PatternSpec};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{
     Mantle, SOLVED, build, circle_edits, condition, created, entity_id, ground, line_edits, named, position,
@@ -1210,7 +1210,7 @@ fn a_leg_that_turns_takes_its_instances_along() {
     let about = |seed: SketchRef, center: SketchRef| SketchEdit::AddPattern {
         seeds: vec![seed],
         layout: PatternSpec::Circular {
-            center,
+            axis: PatternAxis::Center(center),
             count: 3,
             turn: None,
         },

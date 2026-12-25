@@ -3,11 +3,13 @@
 //! the user made later lie between them in the order the solver works in.
 //!
 //! Added without a new version of the format: a file without patterns reads as before, and an older kernel refuses one
-//! with them as an unknown field.
+//! with them as an unknown field. So it does a pattern about a line, as an unknown kind of layout.
 
 use pm_naming::Name;
 use pm_protocol::sketch_pattern::SketchSpacing;
-use pm_sketch::{AngularDirection, ContentInstance, ContentPattern, LinearDirection, PatternLayout, Steps};
+use pm_sketch::{
+    AngularDirection, ContentInstance, ContentPattern, LinearDirection, PatternAxis, PatternLayout, Steps,
+};
 use serde::{Deserialize, Serialize};
 
 use super::NameIndex;
@@ -66,6 +68,14 @@ enum LayoutFile {
     },
     Circular {
         center: NameIndex,
+        count: u32,
+        /// The step; missing where the pattern divides the full turn.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<TurnFile>,
+    },
+    /// About a line of a 3D sketch.
+    CircularAboutLine {
+        axis: NameIndex,
         count: u32,
         /// The step; missing where the pattern divides the full turn.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -150,14 +160,27 @@ impl PatternFile {
                 first: direction(first),
                 second: second.as_ref().map(direction),
             },
-            PatternLayout::Circular { center, count, turn } => LayoutFile::Circular {
-                center: name(center),
-                count: *count,
-                turn: turn.as_ref().map(|t| TurnFile {
-                    step: name(&t.step),
-                    spacing: spacing_view(t.spacing),
-                }),
-            },
+            PatternLayout::Circular { axis, count, turn } => {
+                let count = *count;
+                let turn = |name: &mut dyn FnMut(&Name) -> NameIndex| {
+                    turn.as_ref().map(|t| TurnFile {
+                        step: name(&t.step),
+                        spacing: spacing_view(t.spacing),
+                    })
+                };
+                match axis {
+                    PatternAxis::Center(center) => LayoutFile::Circular {
+                        center: name(center),
+                        count,
+                        turn: turn(&mut name),
+                    },
+                    PatternAxis::Line(line) => LayoutFile::CircularAboutLine {
+                        axis: name(line),
+                        count,
+                        turn: turn(&mut name),
+                    },
+                }
+            }
         };
         PatternFile {
             name: own,
@@ -192,6 +215,12 @@ impl PatternFile {
                 count: d.count,
             })
         };
+        let angle = |t: &TurnFile| {
+            Ok::<_, Refusal>(AngularDirection {
+                step: name(t.step)?,
+                spacing: spacing_of(t.spacing),
+            })
+        };
         Ok(ContentPattern {
             name: own,
             seeds: self.seeds.iter().map(|&seed| name(seed)).collect::<Result<_, _>>()?,
@@ -201,15 +230,14 @@ impl PatternFile {
                     second: second.as_ref().map(direction).transpose()?,
                 },
                 LayoutFile::Circular { center, count, turn } => PatternLayout::Circular {
-                    center: name(*center)?,
+                    axis: PatternAxis::Center(name(*center)?),
                     count: *count,
-                    turn: match turn {
-                        None => None,
-                        Some(t) => Some(AngularDirection {
-                            step: name(t.step)?,
-                            spacing: spacing_of(t.spacing),
-                        }),
-                    },
+                    turn: turn.as_ref().map(angle).transpose()?,
+                },
+                LayoutFile::CircularAboutLine { axis, count, turn } => PatternLayout::Circular {
+                    axis: PatternAxis::Line(name(*axis)?),
+                    count: *count,
+                    turn: turn.as_ref().map(angle).transpose()?,
                 },
             },
             skipped: self.skipped.iter().map(|&at| steps_of(at)).collect::<Result<_, _>>()?,

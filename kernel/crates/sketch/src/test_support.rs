@@ -19,7 +19,7 @@ use crate::entity::{
 };
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::place::{FacesLaidFlat, PointPlace, SurfacePlace};
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 use crate::system::System;
 use crate::text::{TextContent, TextEntity};
 
@@ -181,7 +181,12 @@ pub(crate) fn model(number: u32) -> Name {
 
 /// What the projection of straight edges of the model from and to these places yields: a line each, on its two ends.
 pub(crate) fn projected(lines: &[(u32, Vec3, Vec3)]) -> Derived {
-    let mut derived = Derived::default();
+    projected_in(SketchSpace::Planar, lines)
+}
+
+/// [`projected`] for a sketch of the space `space`.
+pub(crate) fn projected_in(space: SketchSpace, lines: &[(u32, Vec3, Vec3)]) -> Derived {
+    let mut derived = Derived::in_space(space);
     for &(number, from, to) in lines {
         let ends = [(Token::Start, from), (Token::End, to)]
             .map(|(role, at)| derived.point(DerivedKey::new(role, vec![model(number)]), at));

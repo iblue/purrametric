@@ -85,14 +85,19 @@ fn instance(view: &SketchView, seed: NameId, k: u32) -> Option<NameId> {
         .map(|e| e.name)
 }
 
-/// The first of the two ends of a line.
-fn start_of(view: &SketchView, line: NameId) -> Vec3 {
+/// The ends of a line.
+fn ends_of(view: &SketchView, line: NameId) -> [Vec3; 2] {
     let entity = view.entities.iter().find(|e| e.name == line).expect("the line");
-    let EntitySpec::Line { start, .. } = entity.geometry else {
+    let EntitySpec::Line { start, end } = entity.geometry else {
         panic!("a line, got {:?}", entity.geometry);
     };
-    let point = view.points.iter().find(|p| p.name == start).expect("its start");
-    Vec3::from(point.position)
+    let place = |name: NameId| view.points.iter().find(|p| p.name == name).expect("an end").position;
+    [start, end].map(|end| Vec3::from(place(end)))
+}
+
+/// The first of the two ends of a line.
+fn start_of(view: &SketchView, line: NameId) -> Vec3 {
+    ends_of(view, line)[0]
 }
 
 /// Applies the operation and returns the view.
@@ -407,6 +412,189 @@ fn a_ring_about_a_point_of_the_model_is_made_and_turned_into_a_range() {
     let last = start_of(&range, instance(&range, seed, 3).expect("the last"));
     let chord = 2.0 * radius * pm_numerics::sin_cos(0.5).0;
     assert!((last.dist(start_of(&range, seed)) - chord).abs() < LINEAR_RESOLUTION);
+}
+
+/// The 3D sketch after a block of 20 × 10 × 10, and the upright edges of the block.
+fn spatial_sketch_beside_a_block(ui: &mut Ui) -> (SketchView, Vec<NameId>) {
+    let (_, _, views) = block(ui, 10.0);
+    ui.send(RequestBody::EndPreview);
+    let mut upright: Vec<NameId> = Vec::new();
+    for edge in views[0].faces.iter().flat_map(|face| face.edges.iter()) {
+        // Halfway up only the middles of the upright ones lie.
+        if (edge.middle[2] - 5.0).abs() < LINEAR_RESOLUTION && !upright.contains(&edge.edge) {
+            upright.push(edge.edge);
+        }
+    }
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::SpatialSketch,
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: inserted.features[2].name,
+        quality: None,
+    }));
+    (opened, upright)
+}
+
+#[test]
+fn a_ring_about_an_edge_of_the_model_in_a_3d_sketch_is_previewed_made_changed_saved_and_opened() {
+    let mut ui = Ui::new();
+    let (opened, upright) = spatial_sketch_beside_a_block(&mut ui);
+    assert_eq!(upright.len(), 4);
+    let mut drawing = slanted_line();
+    drawing[1] = SketchOp::AddPoint {
+        position: [35.0, 7.0, 4.0],
+    };
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops: drawing }));
+    let seed = drawn.created[2][0];
+    let about = |axis: NameId, count, turn| SketchPatternSpec::CircularAboutLine {
+        axis: by_name(axis),
+        count,
+        turn,
+    };
+    let ring = repeat(&[seed], about(upright[0], 4, None));
+    let (preview, _) = sketch(ui.send(RequestBody::PreviewSketch {
+        ops: vec![ring.clone()],
+    }));
+    let made = apply(&mut ui, ring);
+    let places = |view: &SketchView| {
+        view.patterns[0]
+            .instances
+            .iter()
+            .map(|i| i.position)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(places(&made), places(&preview));
+    let SketchPatternLayoutView::CircularAboutLine {
+        axis,
+        count: 4,
+        turn: None,
+    } = made.patterns[0].layout
+    else {
+        panic!("a full turn about a line, got {:?}", made.patterns[0].layout);
+    };
+    // The edge is taken along as reference geometry; across from the seed lies the third of four.
+    let line = made.entities.iter().find(|e| e.name == axis).expect("the axis");
+    assert!(line.derivation.is_some());
+    let foot = ends_of(&made, axis)[0];
+    let across = |view: &SketchView, k: u32| {
+        let copy = instance(view, seed, k).expect("an instance");
+        [seed, copy].map(|line| {
+            let way = start_of(view, line) - foot;
+            Vec3::new(way.x, way.y, 0.0)
+        })
+    };
+    let [from, to] = across(&made, 3);
+    assert!((from + to).length() < LINEAR_RESOLUTION, "{from:?} and {to:?}");
+    // An angle over the whole range, right-handed about the way of the edge.
+    let turn = |step| {
+        Some(SketchTurnSpec {
+            step,
+            spacing: SketchSpacing::Whole,
+        })
+    };
+    let quarter = SketchAngularStepSpec::New {
+        reverse: false,
+        angle: std::f64::consts::FRAC_PI_2,
+    };
+    let range = apply(&mut ui, change(&made, about(axis, 3, turn(quarter)), &[]));
+    let [from, to] = across(&range, 3);
+    let [a, b] = ends_of(&range, axis);
+    let way = (b - a).normalized().expect("a direction");
+    assert!(
+        way.cross(from).dist(to) < LINEAR_RESOLUTION,
+        "{from:?} turned to {to:?}"
+    );
+    // The step it has stays with another number and only with the same axis.
+    let more = apply(
+        &mut ui,
+        change(
+            &range,
+            about(axis, 5, turn(SketchAngularStepSpec::Kept)),
+            &[index(2, 1)],
+        ),
+    );
+    assert_eq!(
+        (more.patterns[0].instances.len(), more.patterns[0].skipped.clone()),
+        (4, vec![index(2, 1)])
+    );
+    let other = change(&more, about(upright[1], 5, turn(SketchAngularStepSpec::Kept)), &[]);
+    let refused = ui.refused(RequestBody::EditSketch { ops: vec![other] });
+    assert!(
+        matches!(refused, RequestError::Sketch { ref error } if error.code == "Sketch.WrongEntityKind"),
+        "{refused:?}"
+    );
+    let (undone, _) = sketch(ui.send(RequestBody::UndoSketch));
+    assert_eq!((&undone.entities, &undone.patterns), (&range.entities, &range.patterns));
+    // Saved and opened, everything lies where it lay.
+    let feature = opened.feature;
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file");
+    };
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features[2].status, FeatureStatus::Ok);
+    let (again, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    assert_eq!(places(&again), places(&range));
+    assert!(matches!(
+        again.patterns[0].layout,
+        SketchPatternLayoutView::CircularAboutLine {
+            count: 3,
+            turn: Some(_),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_pattern_lies_about_a_point_in_a_plane_and_about_a_line_in_space() {
+    let mut ui = Ui::new();
+    let (_, upright) = spatial_sketch_beside_a_block(&mut ui);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops: slanted_line() }));
+    let (seed, point) = (drawn.created[2][0], drawn.created[0][0]);
+    let code = |error: RequestError| match error {
+        RequestError::Sketch { error } => error.code,
+        other => panic!("an error of the sketch, got {other:?}"),
+    };
+    let center = SketchPatternSpec::Circular {
+        center: by_name(point),
+        count: 3,
+        turn: None,
+    };
+    let refused = ui.refused(RequestBody::EditSketch {
+        ops: vec![repeat(&[seed], center)],
+    });
+    assert_eq!(code(refused), "Sketch.PlanarOnly");
+    let about = |axis| SketchPatternSpec::CircularAboutLine {
+        axis: by_name(axis),
+        count: 3,
+        turn: None,
+    };
+    apply(&mut ui, repeat(&[seed], about(upright[0])));
+    let mut ui = Ui::new();
+    sketch_beside_a_block(&mut ui);
+    let mut drawing = slanted_line();
+    drawing.extend([
+        SketchOp::AddPoint {
+            position: [0.0, 30.0, 0.0],
+        },
+        SketchOp::AddEntity {
+            geometry: EntitySpec::Line {
+                start: created(0),
+                end: created(3),
+            },
+            construction: true,
+        },
+    ]);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops: drawing }));
+    let (seed, line) = (drawn.created[2][0], drawn.created[4][0]);
+    let refused = ui.refused(RequestBody::EditSketch {
+        ops: vec![repeat(&[seed], about(line))],
+    });
+    assert_eq!(code(refused), "Sketch.SpatialOnly");
 }
 
 #[test]

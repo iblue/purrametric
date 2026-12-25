@@ -53,8 +53,8 @@ export const DRAWING_TOOLS: ReadonlySet<SketchToolId> = new Set([
 /**
  * The tools a 3D sketch has: those that make what a sketch holds in space (lines, arcs, splines of both kinds, points,
  * the fillet and the chamfer of two lines, the bridge of two ends), those that cut and extend it, inserting a point
- * into a spline, the pattern along directions, and selecting, dragging and dimensioning. The others make shapes of a
- * plane, or images in one.
+ * into a spline, the patterns, and selecting, dragging and dimensioning. The others make shapes of a plane, or images
+ * in one.
  */
 export const SPATIAL_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'select',
@@ -71,6 +71,7 @@ export const SPATIAL_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'split',
   'extend',
   'linearPattern',
+  'circularPattern',
   'fillet',
   'chamfer',
   'bridge',

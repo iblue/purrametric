@@ -28,13 +28,14 @@ use crate::id::{EntityId, PatternId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
 
 use super::settle::Images;
-use super::{InstanceOf, Steps};
+use super::{InstanceOf, PatternAxis, PatternLayout, Steps};
 
 impl Sketch {
     /// The entity an edit of its extent changes: the entity itself, or in the place of one of an instance a new one of
     /// the user on the same points (module doc), with its relations; a circle keeps the radius of its seed by an
     /// `EqualRadius`. The legs of a spline or a conic in that instance come with it, as they go with it. What repeats
-    /// the replaced one in a later pattern repeats the new one, with the relations on it; a point that lay on it as the
+    /// the replaced one in a later pattern repeats the new one, with the relations on it, and a pattern about the
+    /// replaced one lies about the new one; a point that lay on it as the
     /// image of one a cut took off, e.g. of a sharp corner, and that such a pattern repeats as well, is held on it.
     ///
     /// # Errors
@@ -78,7 +79,7 @@ impl Sketch {
             let equal = GeometricConstraint::EqualRadius { a: instance.of, b: own };
             self.insert_constraint(Constraint::Geometric(equal));
         }
-        self.replace_seed(id, &[own]);
+        self.replace_in_patterns(id, &[own]);
         self.repeat_instead(id, own);
         self.remove_entity_only(id);
         let pattern = self.patterns_arena_mut().get_mut(instance.pattern);
@@ -137,11 +138,25 @@ impl Sketch {
     }
 
     /// Puts `pieces` in the place of the entity `old` in every pattern that repeats it, also among what the user took
-    /// over: each piece has the instances `old` had.
+    /// over: each piece has the instances `old` had. A pattern about `old` lies about the first of them, which goes the
+    /// same way.
+    ///
+    /// # Preconditions
+    /// There is a piece; every one runs along `old` in its direction.
     ///
     /// # Cost
     /// O(patterns · seeds).
-    pub(crate) fn replace_seed(&mut self, old: EntityId, pieces: &[EntityId]) {
+    pub(crate) fn replace_in_patterns(&mut self, old: EntityId, pieces: &[EntityId]) {
+        let about: Vec<PatternId> = self
+            .patterns()
+            .filter(|(_, p)| p.layout.axis() == Some(&PatternAxis::Line(old)))
+            .map(|(id, _)| id)
+            .collect();
+        for id in about {
+            if let PatternLayout::Circular { axis, .. } = &mut self.patterns_arena_mut().get_mut(id).layout {
+                *axis = PatternAxis::Line(pieces[0]);
+            }
+        }
         for id in self.patterns_with(&[old]) {
             let pattern = self.patterns_arena_mut().get_mut(id);
             let at = pattern.seeds.iter().position(|&seed| seed == old);
@@ -167,8 +182,8 @@ impl Sketch {
     /// an instance gets the legs that the pattern repeats with its seed.
     ///
     /// # Preconditions
-    /// `pieces` are seeds in the place of the entity ([`Sketch::replace_seed`]); they have their legs, or repeat pieces
-    /// that do, and the legs of `old` are still there.
+    /// `pieces` are seeds in the place of the entity ([`Sketch::replace_in_patterns`]); they have their legs, or repeat
+    /// pieces that do, and the legs of `old` are still there.
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for a leg that is degenerate.

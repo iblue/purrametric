@@ -1,4 +1,4 @@
-//! Patterns of a sketch: entities repeated along one or two directions, or about a point.
+//! Patterns of a sketch: entities repeated along one or two directions, about a point, or in a 3D sketch about a line.
 //!
 //! A pattern is an object of the sketch that owns its instances: points and entities of the sketch like any other, each
 //! marked with what it repeats ([`InstanceOfView`]). Its step is geometry of the sketch, a construction line or arc,
@@ -50,9 +50,10 @@ pub enum SketchLinearStepSpec {
 pub enum SketchAngularStepSpec {
     /// The one the pattern has already, with what drives it: only in a change of a pattern.
     Kept,
-    /// A new construction arc about the centre with the dimension of its opening.
+    /// A new construction arc about the centre, or across the line, with the dimension of its opening.
     New {
-        /// Clockwise instead of counterclockwise.
+        /// Clockwise instead of counterclockwise; about a line left-handed about the direction from its start to its
+        /// end instead of right-handed.
         reverse: bool,
         /// Its opening, in radians: in (0, 2π).
         angle: f64,
@@ -100,6 +101,16 @@ pub enum SketchPatternSpec {
         /// The point: one of the sketch, or a vertex or a point outside it, whose reference geometry the sketch takes.
         /// A change of a pattern that keeps its step keeps its centre.
         center: SketchRef,
+        /// The number of instances, the seed included: at least 1.
+        count: u32,
+        /// The step; none divides the full turn.
+        turn: Option<SketchTurnSpec>,
+    },
+    /// About a line, in a 3D sketch.
+    CircularAboutLine {
+        /// The line: one of the sketch, or a straight edge or a line outside it, whose reference geometry the sketch
+        /// takes. A change of a pattern that keeps its step keeps its line.
+        axis: SketchRef,
         /// The number of instances, the seed included: at least 1.
         count: u32,
         /// The step; none divides the full turn.
@@ -160,6 +171,15 @@ pub enum SketchPatternLayoutView {
     Circular {
         /// The point.
         center: NameId,
+        /// The number of instances, the seed included.
+        count: u32,
+        /// The step; none where the pattern divides the full turn.
+        turn: Option<SketchStepView>,
+    },
+    /// About a line, in a 3D sketch.
+    CircularAboutLine {
+        /// The line.
+        axis: NameId,
         /// The number of instances, the seed included.
         count: u32,
         /// The step; none where the pattern divides the full turn.

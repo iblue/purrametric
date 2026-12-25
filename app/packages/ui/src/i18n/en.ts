@@ -635,6 +635,7 @@ export const en = {
   'sketch.pattern.directionHint.kept': 'That of its construction line, or click another line or a straight edge.',
   'sketch.pattern.center': 'Centre',
   'sketch.pattern.centerHint': 'Click a point, or a circle or an arc for its centre.',
+  'sketch.pattern.axisHint': 'Click a line or a straight edge to turn about.',
   'sketch.pattern.spacing.step': 'To the next',
   'sketch.pattern.spacing.whole': 'To the last',
   'sketch.pattern.fullTurn': 'Full turn',

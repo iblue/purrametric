@@ -8,15 +8,15 @@ use pm_protocol::sketch_pattern::{
     SketchPatternLayoutView, SketchPatternSpec, SketchPatternView, SketchSpacing, SketchStepView, SketchTurnSpec,
 };
 use pm_sketch::{
-    AngularStep, EntityId, InstanceOf, LinearDirection, LinearStep, PatternAngle, PatternDirection, PatternId,
-    PatternLayout, PatternSpec, Sketch, SketchRef, Spacing, StepSpec,
+    AngularStep, EntityId, InstanceOf, LinearDirection, LinearStep, PatternAngle, PatternAxis, PatternDirection,
+    PatternId, PatternLayout, PatternSpec, Sketch, SketchRef, Spacing, StepSpec,
 };
 
 use crate::errors::Refusal;
 use crate::names::NameTable;
 
-/// What a pattern of an operation refers to: the lines its directions run along and its centre. Its seeds are entities
-/// of the sketch.
+/// What a pattern of an operation refers to: the lines its directions run along, and its centre or the line it lies
+/// about. Its seeds are entities of the sketch.
 pub(crate) fn outside_of(layout: &SketchPatternSpec) -> Vec<WireRef> {
     let along = |direction: &SketchDirectionSpec| match direction.step {
         SketchLinearStepSpec::Kept => None,
@@ -27,7 +27,9 @@ pub(crate) fn outside_of(layout: &SketchPatternSpec) -> Vec<WireRef> {
             .into_iter()
             .chain(second.as_ref().and_then(along))
             .collect(),
-        SketchPatternSpec::Circular { center, .. } => vec![*center],
+        SketchPatternSpec::Circular { center: axis, .. } | SketchPatternSpec::CircularAboutLine { axis, .. } => {
+            vec![*axis]
+        }
     }
 }
 
@@ -77,30 +79,35 @@ pub(crate) fn pattern_of(
             count: d.count,
         })
     };
+    let angle = |SketchTurnSpec { step, spacing }: &SketchTurnSpec| {
+        Ok::<_, Refusal>(PatternAngle {
+            step: match *step {
+                SketchAngularStepSpec::Kept => {
+                    kept()?;
+                    StepSpec::Kept
+                }
+                SketchAngularStepSpec::New { reverse, angle } => StepSpec::New(AngularStep {
+                    reverse,
+                    angle: finite(angle)?,
+                }),
+            },
+            spacing: spacing_of(*spacing),
+        })
+    };
     Ok(match layout {
         SketchPatternSpec::Linear { first, second } => PatternSpec::Linear {
             first: direction(first)?,
             second: second.as_ref().map(direction).transpose()?,
         },
         SketchPatternSpec::Circular { center, count, turn } => PatternSpec::Circular {
-            center: reference(center)?,
+            axis: PatternAxis::Center(reference(center)?),
             count: *count,
-            turn: match turn {
-                None => None,
-                Some(SketchTurnSpec { step, spacing }) => Some(PatternAngle {
-                    step: match *step {
-                        SketchAngularStepSpec::Kept => {
-                            kept()?;
-                            StepSpec::Kept
-                        }
-                        SketchAngularStepSpec::New { reverse, angle } => StepSpec::New(AngularStep {
-                            reverse,
-                            angle: finite(angle)?,
-                        }),
-                    },
-                    spacing: spacing_of(*spacing),
-                }),
-            },
+            turn: turn.as_ref().map(angle).transpose()?,
+        },
+        SketchPatternSpec::CircularAboutLine { axis, count, turn } => PatternSpec::Circular {
+            axis: PatternAxis::Line(reference(axis)?),
+            count: *count,
+            turn: turn.as_ref().map(angle).transpose()?,
         },
     })
 }
@@ -184,12 +191,19 @@ fn pattern_view(sketch: &Sketch, id: PatternId, names: &mut NameTable) -> Sketch
             first: direction(first),
             second: second.as_ref().map(direction),
         },
-        PatternLayout::Circular { center, count, turn } => {
-            let turn = turn.as_ref().map(|t| step(t.step, t.spacing));
-            SketchPatternLayoutView::Circular {
-                center: names.id(&sketch.point(*center).name),
-                count: *count,
-                turn,
+        &PatternLayout::Circular { axis, count, turn } => {
+            let turn = turn.map(|t| step(t.step, t.spacing));
+            match axis {
+                PatternAxis::Center(center) => SketchPatternLayoutView::Circular {
+                    center: names.id(&sketch.point(center).name),
+                    count,
+                    turn,
+                },
+                PatternAxis::Line(line) => SketchPatternLayoutView::CircularAboutLine {
+                    axis: names.id(&sketch.entity(line).name),
+                    count,
+                    turn,
+                },
             }
         }
     };

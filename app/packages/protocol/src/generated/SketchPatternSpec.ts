@@ -27,4 +27,17 @@ count: number,
 /**
  * The step; none divides the full turn.
  */
+turn: SketchTurnSpec | null, } | { "type": "circularAboutLine", 
+/**
+ * The line: one of the sketch, or a straight edge or a line outside it, whose reference geometry the sketch
+ * takes. A change of a pattern that keeps its step keeps its line.
+ */
+axis: SketchRef, 
+/**
+ * The number of instances, the seed included: at least 1.
+ */
+count: number, 
+/**
+ * The step; none divides the full turn.
+ */
 turn: SketchTurnSpec | null, };

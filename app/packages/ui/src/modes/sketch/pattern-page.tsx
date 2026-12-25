@@ -95,7 +95,7 @@ interface CountProps {
   readonly change: (count: number) => void;
 }
 
-/** The number of instances along a direction or about the centre, what is repeated included. */
+/** The number of instances along a direction or about the axis, what is repeated included. */
 function Count({ count, change }: CountProps) {
   return (
     <WholeNumberField
@@ -178,14 +178,14 @@ function LinearSections({ draft, change }: PartProps) {
   );
 }
 
-/** Where the instances of a circular pattern go: the centre, how they spread, the angle and their number. */
+/** Where the instances of a circular pattern go: what they turn about, how they spread, the angle and their number. */
 function CircularSection({ draft, change, layout }: PartProps & { readonly layout: CircularDraft }) {
-  const { center } = patternFields(draft);
+  const { axis } = patternFields(draft);
   const { turn } = layout;
   const set = (edit: (now: CircularDraft) => CircularDraft) => change((now) => withCircular(now, edit));
   return (
     <Section title="pm.parameters" icon="sketchCircularPattern">
-      {center && <PatternBox draft={draft} change={change} field={center} />}
+      {axis && <PatternBox draft={draft} change={change} field={axis} />}
       <ChoiceField
         label="pattern.spacingMode"
         value={turnKind(layout)}

@@ -659,6 +659,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die seiner Konstruktionslinie, oder eine andere Linie oder gerade Kante anklicken.',
   'sketch.pattern.center': 'Mittelpunkt',
   'sketch.pattern.centerHint': 'Einen Punkt anklicken, oder einen Kreis oder Bogen für seinen Mittelpunkt.',
+  'sketch.pattern.axisHint': 'Eine Linie oder gerade Kante anklicken, um die gedreht wird.',
   'sketch.pattern.spacing.step': 'Bis zur nächsten',
   'sketch.pattern.spacing.whole': 'Bis zur letzten',
   'sketch.pattern.fullTurn': 'Volle Drehung',

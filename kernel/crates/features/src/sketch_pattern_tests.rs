@@ -10,8 +10,8 @@ use pm_geometry::{CurveEval, Surface};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sin_cos};
 use pm_sketch::{
-    CircleEntity, Constraint, EntityGeometry, LineEntity, LinearStep, PatternDirection, PatternSpec, Sketch,
-    SketchEdit, SketchRef, Spacing, StepSpec, ValueConstraint,
+    CircleEntity, Constraint, EntityGeometry, LineEntity, LinearStep, PatternAxis, PatternDirection, PatternSpec,
+    Sketch, SketchEdit, SketchRef, Spacing, StepSpec, ValueConstraint,
 };
 
 use crate::hole_tests::{located, plain};
@@ -281,7 +281,7 @@ fn a_ring_of_teeth_that_run_on_is_one_region_and_one_body() {
     edits.push(SketchEdit::AddPattern {
         seeds: (5..9).map(created).collect(),
         layout: PatternSpec::Circular {
-            center: origin(&name),
+            axis: PatternAxis::Center(origin(&name)),
             count: teeth,
             turn: None,
         },

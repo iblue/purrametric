@@ -270,10 +270,11 @@ pub enum SketchEdit {
         /// The line; it may be a source as well.
         line: SketchRef,
     },
-    /// Repeat entities along one or two directions or about a point ([`crate::SketchPattern`]). Creates the pattern,
-    /// then per direction the step, its new points (its end; of an arc its middle and its end), its direction and its
+    /// Repeat entities along one or two directions or about an axis ([`crate::SketchPattern`]): in a planar sketch
+    /// about a point, in a spatial one about a line. Creates the pattern, then per direction the step, its new points
+    /// (its end; of an arc its middle and its end, and before them its centre about a line), its direction and its
     /// dimension (of an arc the dimension alone). The instances are there for the next edit, by their names
-    /// ([`Sketch::instance_name`]). Only in a planar sketch.
+    /// ([`Sketch::instance_name`]).
     AddPattern {
         /// The seeds, at least one: entities whose points define them, so no fixed curve. A conic brings its legs.
         seeds: Vec<SketchRef>,
@@ -923,17 +924,12 @@ impl Sketch {
     /// The layout of a pattern on the objects its references denote.
     ///
     /// # Errors
-    /// [`SketchError::PlanarOnly`] for a pattern about a point in a spatial sketch; those of [`Sketch::resolve_point`]
-    /// and [`Sketch::resolve_entity`].
+    /// Those of [`Sketch::resolve_point`] and [`Sketch::resolve_entity`].
     fn resolve_pattern(
         &mut self,
         layout: &PatternSpec<SketchRef, SketchRef>,
         created: &[Vec<Name>],
     ) -> Result<PatternSpec<SketchPointId, EntityId>, SketchError> {
-        match layout {
-            PatternSpec::Linear { .. } => {}
-            PatternSpec::Circular { .. } => self.refuse_spatial(None)?,
-        }
         // Every reference is resolved first, since on another turn its copy is made.
         let (mut points, mut entities) = (Vec::new(), Vec::new());
         layout.try_map(
@@ -1370,8 +1366,8 @@ impl Sketch {
         }
     }
 
-    /// Refuses an operation that exists only in the plane (a mirror, a pattern about a point, a derivation other than
-    /// Convert, which projects into the plane) in a spatial sketch.
+    /// Refuses an operation that exists only in the plane (a mirror, a derivation other than Convert, which projects
+    /// into the plane) in a spatial sketch.
     ///
     /// # Errors
     /// [`SketchError::PlanarOnly`] with the name of `entity`, if given, in a spatial sketch.

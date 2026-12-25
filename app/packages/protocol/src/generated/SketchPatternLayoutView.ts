@@ -26,4 +26,16 @@ count: number,
 /**
  * The step; none where the pattern divides the full turn.
  */
+turn: SketchStepView | null, } | { "type": "circularAboutLine", 
+/**
+ * The line.
+ */
+axis: NameId, 
+/**
+ * The number of instances, the seed included.
+ */
+count: number, 
+/**
+ * The step; none where the pattern divides the full turn.
+ */
 turn: SketchStepView | null, };

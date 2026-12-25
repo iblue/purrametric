@@ -135,6 +135,8 @@ mod regions_tests;
 mod wall_tests;
 
 #[cfg(test)]
+mod axis_pattern_tests;
+#[cfg(test)]
 mod chamfer_tests;
 #[cfg(test)]
 mod conic_operations_tests;
@@ -230,7 +232,7 @@ pub use offset::AreaBeside;
 pub use path::SketchPath;
 pub use pattern::{
     AngularDirection, AngularStep, InstanceOf, LinearDirection, LinearStep, MAX_PATTERN_INSTANCES, PatternAngle,
-    PatternDirection, PatternLayout, PatternPlace, PatternSpec, SketchPattern, Spacing, StepSpec, Steps,
+    PatternAxis, PatternDirection, PatternLayout, PatternPlace, PatternSpec, SketchPattern, Spacing, StepSpec, Steps,
 };
 pub use pieces::SketchPiece;
 pub use place::{FacesLaidFlat, KeptTurns, PointPlace, SurfacePlace};

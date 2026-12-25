@@ -912,22 +912,22 @@ pub(crate) fn opening(angle: f64) -> f64 {
     representative_from(angle, 0.0, TAU)
 }
 
-/// The angle by which a direction turns from `a` through `b` to `c`, from each to the next the shorter way, in
-/// [−2π, 2π] and counterclockwise above 0: of an arc with these directions from its centre to its start, its middle and
-/// its end the opening angle with the sense it runs in.
-pub(crate) fn turn_through(a: Vec2, b: Vec2, c: Vec2) -> f64 {
-    a.angle(b) + b.angle(c)
+/// Whether an arc from `start` through `mid` to `end` runs counterclockwise in the plane ([`runs_right_handed`] about
+/// z).
+pub(crate) fn arc_counterclockwise(start: Vec2, mid: Vec2, end: Vec2) -> bool {
+    let [start, mid, end] = [start, mid, end].map(|p| p.with_z(0.0));
+    runs_right_handed(start, mid, end, Vec3::Z)
 }
 
-/// Whether an arc from `start` through `mid` to `end` runs counterclockwise: the triangle of the three points
-/// ([`Vec2::double_area`]) has a positive area.
+/// Whether an arc from `start` through `mid` to `end` runs right-handed about the direction `axis`: the triangle of the
+/// three points, seen against the axis, has a positive area.
 ///
 /// The sense as a branch of the equations and of a measured dimension, taken from the positions as they stand, not a
 /// decision about the arc as a curve: an arc whose points lie on a line within the linear resolution has no curve
-/// (`placed_curve`), and for it both senses lie equally near; the convention is clockwise.
-pub(crate) fn arc_counterclockwise(start: Vec2, mid: Vec2, end: Vec2) -> bool {
+/// (`placed_curve`), and for it both senses lie equally near; the convention is the left-handed one, clockwise.
+pub(crate) fn runs_right_handed(start: Vec3, mid: Vec3, end: Vec3, axis: Vec3) -> bool {
     compare_exact(
-        Vec2::double_area(start, mid, end),
+        axis.dot((mid - start).cross(end - start)),
         0.0,
         "the sense of an arc as a branch, from its positions as they stand: on a straight arc both senses lie \
          equally near, and clockwise is the convention",
@@ -943,31 +943,6 @@ mod tests {
         let (s, e) = (Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0));
         assert!(arc_counterclockwise(s, Vec2::new(0.0, 1.0), e));
         assert!(!arc_counterclockwise(s, Vec2::new(0.0, -1.0), e));
-    }
-
-    #[test]
-    fn a_turn_through_a_direction_is_that_of_the_arc_through_it() {
-        let at = |degrees: f64| {
-            let angle = degrees.to_radians();
-            Vec2::new(pm_numerics::cos(angle), pm_numerics::sin(angle))
-        };
-        let turn = |a, b, c| turn_through(at(a), at(b) * 3.0, at(c) * 0.5).to_degrees();
-        for (start, middle, end, turned) in [
-            (0.0, 45.0, 90.0, 90.0),
-            // The rest of the circle, which runs the other way, and both the other way round.
-            (0.0, 225.0, 90.0, -270.0),
-            (90.0, 45.0, 0.0, -90.0),
-            (90.0, 225.0, 0.0, 270.0),
-            // The middle anywhere on the arc, less than half a turn from each end.
-            (10.0, 170.0, 300.0, 290.0),
-            // Back to where it began.
-            (20.0, 80.0, 20.0, 0.0),
-        ] {
-            assert!(
-                (turn(start, middle, end) - turned).abs() < 1e-12,
-                "{start} {middle} {end}"
-            );
-        }
     }
 
     /// Central difference quotient of `f` by the coordinates of `v`.

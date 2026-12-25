@@ -17,7 +17,7 @@ use crate::derivation::{Derivation, DerivationKind, Derived};
 use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, LineEntity, SketchPoint, TurnCopy};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, SketchPointId};
-use crate::pattern::{InstanceOf, PatternLayout, SketchPattern};
+use crate::pattern::{InstanceOf, PatternAxis, PatternLayout, SketchPattern};
 use crate::place::{FacesLaidFlat, FacesMemory};
 use crate::solve::{Diagnosis, solve};
 
@@ -1247,17 +1247,17 @@ impl Sketch {
             .filter_map(|(id, p)| Some((id, p.instance.filter(|i| i.of == remove)?)))
             .collect();
         for (image, instance) in images {
-            // The instances of a pattern that is gone go at the next settling.
-            if self.patterns.try_get(instance.pattern).is_some() {
+            // The instances of a pattern that is gone, or that lost what it lies about, go at the next settling.
+            if self.patterns.try_get(instance.pattern).is_some() && self.stands(instance.pattern) {
                 let target = self.point_in_instance(instance.pattern, keep, instance.steps);
                 self.replace_point(target, image);
             }
         }
         for id in self.patterns.iter().map(|(id, _)| id).collect::<Vec<_>>() {
-            if let PatternLayout::Circular { center, .. } = &mut self.patterns.get_mut(id).layout
-                && *center == remove
+            if let PatternLayout::Circular { axis, .. } = &mut self.patterns.get_mut(id).layout
+                && *axis == PatternAxis::Center(remove)
             {
-                *center = keep;
+                *axis = PatternAxis::Center(keep);
             }
         }
         let swap = |p: &SketchPointId| if *p == remove { keep } else { *p };

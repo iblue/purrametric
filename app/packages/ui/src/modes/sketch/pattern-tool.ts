@@ -48,7 +48,8 @@ export function openingPattern(
   { patterns }: Pick<Revived<SketchView>, 'patterns'>,
 ): Pick<UiState, 'sketchTool' | 'editedPattern' | 'dimension'> | null {
   const view = patterns.find((pattern) => pattern.name === name);
-  return view ? { sketchTool: TOOLS[view.layout.type], editedPattern: name, dimension: null } : null;
+  const kind = view?.layout.type === 'linear' ? 'linear' : 'circular';
+  return view ? { sketchTool: TOOLS[kind], editedPattern: name, dimension: null } : null;
 }
 
 /**

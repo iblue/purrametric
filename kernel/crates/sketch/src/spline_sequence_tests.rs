@@ -17,7 +17,7 @@ use crate::curve::EntityCurve;
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{CircleEntity, ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::id::{EntityId, SketchPointId};
-use crate::pattern::PatternSpec;
+use crate::pattern::{PatternAxis, PatternSpec};
 use crate::sequence_tests::{Act, Doing, STAYS_AT_A_TOUCH, SketchEdits, chosen};
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
@@ -336,7 +336,7 @@ impl Hand {
             26 => SketchEdit::AddPattern {
                 seeds: vec![named(&s.entity(self.entity(s, is_spline)?).name)],
                 layout: PatternSpec::Circular {
-                    center: named(&s.point(self.point(s)).name),
+                    axis: PatternAxis::Center(named(&s.point(self.point(s)).name)),
                     count: 2 + self.below(3) as u32,
                     turn: None,
                 },

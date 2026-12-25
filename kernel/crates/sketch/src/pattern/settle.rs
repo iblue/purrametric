@@ -4,8 +4,7 @@
 //! The patterns are settled in the order they were made, each on what the ones before it leave, so that a pattern of
 //! instances finds its seeds as they are now. For each:
 //!
-//! 1. A seed that is gone is no seed any more. A pattern without seeds, or without one of its steps or its centre,
-//!    goes.
+//! 1. A seed that is gone is no seed any more. A pattern without seeds, or without one of its steps or its axis, goes.
 //! 2. Every instance that is not skipped gets one entity per seed: the kind of the seed on the images of its points,
 //!    made where they do not exist yet. One that exists keeps its ID, its name and the relations on it. An entity the
 //!    user took over is not made; the points it stands on are kept where something uses them.
@@ -26,7 +25,7 @@
 //!    with them, unless a point of an instance that stays repeats it: a seed can end on the image of an end of one of
 //!    its own instances, and where that corner is cut, the seed and the instance leave both.
 //!
-//! A pattern whose step, centre or seed would follow from its own instances is refused: it would be placed by itself.
+//! A pattern whose step, axis or seed would follow from its own instances is refused: it would be placed by itself.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,7 +35,7 @@ use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, PatternId, SketchPointId};
 use crate::sketch::Sketch;
 
-use super::{InstanceOf, PatternLayout, Spacing, Steps};
+use super::{InstanceOf, PatternAxis, PatternLayout, Spacing, Steps};
 
 /// The points of the instances of one pattern, by what they repeat.
 pub(super) struct Images {
@@ -175,7 +174,7 @@ impl Uses {
         uses.ends
             .extend(sketch.points().filter_map(|(_, p)| p.copy.map(|copy| copy.of)));
         for (_, pattern) in sketch.patterns() {
-            if let PatternLayout::Circular { center, .. } = &pattern.layout {
+            if let Some(PatternAxis::Center(center)) = pattern.layout.axis() {
                 uses.ends.insert(*center);
             }
         }
@@ -199,7 +198,7 @@ impl Sketch {
     /// True if a point, an entity or a pattern was made, went or changed what it stands on.
     ///
     /// # Errors
-    /// [`SketchError::PatternOfItself`] with a pattern whose step, centre or seed follows from its own instances;
+    /// [`SketchError::PatternOfItself`] with a pattern whose step, axis or seed follows from its own instances;
     /// [`SketchError::WrongEntityKind`] if a seed changed its kind and a relation on an instance of it needs the old
     /// one; [`SketchError::NotRepeatable`] with a seed that became a curve its points do not define.
     ///
@@ -243,14 +242,22 @@ impl Sketch {
         !patterns.iter().all(is_there)
     }
 
-    /// Whether the pattern has what it repeats and what it follows from: a seed, its steps and its centre.
-    fn stands(&self, id: PatternId) -> bool {
+    /// Whether the pattern has what it repeats and what it follows from: a seed, its steps and its axis. One that has
+    /// not goes at the next settling, and until then nothing says where its instances lie.
+    ///
+    /// # Preconditions
+    /// The pattern exists.
+    ///
+    /// # Cost
+    /// O(seeds).
+    pub(crate) fn stands(&self, id: PatternId) -> bool {
         let pattern = self.pattern(id);
-        let has_center = match &pattern.layout {
-            PatternLayout::Circular { center, .. } => self.has_point(*center),
-            PatternLayout::Linear { .. } => true,
+        let has_axis = match pattern.layout.axis() {
+            Some(PatternAxis::Center(center)) => self.has_point(*center),
+            Some(PatternAxis::Line(line)) => self.has_entity(*line),
+            None => true,
         };
-        has_center
+        has_axis
             && pattern.seeds.iter().any(|&seed| self.has_entity(seed))
             && pattern.layout.steps().all(|&step| self.has_entity(step))
     }
@@ -583,7 +590,7 @@ impl Sketch {
             .collect()
     }
 
-    /// Refuses a pattern whose step, centre or seed follows from one of its own instances. A seed may end on an
+    /// Refuses a pattern whose step, axis or seed follows from one of its own instances. A seed may end on an
     /// instance of a pattern that is settled later and whose original is gone: that point follows from nothing and is
     /// freed when its pattern is settled.
     ///
@@ -596,10 +603,15 @@ impl Sketch {
         let pattern = self.pattern(id);
         let own = |instance: Option<PatternId>| instance.is_some_and(|p| p >= id);
         let circle = || Err(SketchError::PatternOfItself(pattern.name.clone()));
+        let axis = pattern.layout.axis().and_then(|axis| match axis {
+            PatternAxis::Center(_) => None,
+            PatternAxis::Line(line) => Some(line),
+        });
         if pattern
             .seeds
             .iter()
-            .any(|&seed| own(self.entity(seed).instance.map(|i| i.pattern)))
+            .chain(axis)
+            .any(|&entity| own(self.entity(entity).instance.map(|i| i.pattern)))
         {
             return circle();
         }
@@ -638,7 +650,7 @@ impl Sketch {
         Ok(())
     }
 
-    /// The points the motions of a pattern follow from: the ends of its steps and its centre.
+    /// The points the motions of a pattern follow from: those of its steps and of its axis.
     fn points_of_steps(&self, id: PatternId) -> Vec<SketchPointId> {
         let layout = &self.pattern(id).layout;
         let mut points: Vec<SketchPointId> = layout
@@ -646,9 +658,10 @@ impl Sketch {
             .filter(|&&step| self.has_entity(step))
             .flat_map(|&step| self.entity(step).geometry.points())
             .collect();
-        if let PatternLayout::Circular { center, .. } = layout {
-            points.push(*center);
-        }
+        points.extend(layout.axis().into_iter().flat_map(|axis| match *axis {
+            PatternAxis::Line(line) if !self.has_entity(line) => Vec::new(),
+            PatternAxis::Line(_) | PatternAxis::Center(_) => self.turn_axis(axis).points().collect(),
+        }));
         points
     }
 }

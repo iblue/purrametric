@@ -133,6 +133,9 @@ describe('openingPattern', () => {
       editedPattern: PATTERN.name,
       dimension: null,
     });
+    const layout = { type: 'circularAboutLine', axis: LINE_1, count: 3, turn: null } as const;
+    const aboutLine = { ...PATTERN_SKETCH, patterns: [{ ...PATTERN.view, layout }] };
+    expect(openingPattern(PATTERN.name, aboutLine)?.sketchTool).toBe('circularPattern');
     expect(openingPattern(PATTERN.name, TEST_SKETCH)).toBeNull();
   });
 });

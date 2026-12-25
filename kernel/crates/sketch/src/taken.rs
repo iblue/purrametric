@@ -92,8 +92,8 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Lost`] with the objects the derivations no longer yield although constraints or entities of the
     /// user still use them; [`SketchError::Degenerate`] for a yielded entity that is degenerate;
-    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it needs the old one; those
-    /// of the solve ([`Sketch::solve`]).
+    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it, or a pattern about it,
+    /// needs the old one; those of the solve ([`Sketch::solve`]).
     ///
     /// # Cost
     /// O(yielded objects · (entities + constraints)) for the checks of what is removed and changed, a relation of names
@@ -852,7 +852,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Lost`] with what is lost; [`SketchError::Degenerate`] for a yielded entity that is degenerate;
-    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it needs the old one.
+    /// [`SketchError::WrongEntityKind`] if an entity changed its kind and a constraint on it, or a pattern about it,
+    /// needs the old one.
     fn bring_up_to_date(
         &mut self,
         yields: &[(DerivationId, &Derived)],
@@ -897,6 +898,9 @@ impl Sketch {
             self.set_entity_derivations(entity, derivations, construction);
             for c in self.constraints_on_entity(entity) {
                 self.check_constraint(&self.constraint(c).constraint)?;
+            }
+            if self.is_axis_of_pattern(entity) {
+                self.line(entity)?;
             }
         }
         Ok((taken, update))

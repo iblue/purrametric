@@ -24,7 +24,7 @@ use crate::entity::{CircleEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::pattern::{
-    AngularStep, LinearStep, PatternAngle, PatternDirection, PatternLayout, PatternSpec, Spacing, StepSpec,
+    AngularStep, LinearStep, PatternAngle, PatternAxis, PatternDirection, PatternLayout, PatternSpec, Spacing, StepSpec,
 };
 use crate::shape::Shape;
 use crate::sketch::Sketch;
@@ -403,7 +403,7 @@ impl Hand {
                 spacing: self.spacing(),
             };
             PatternSpec::Circular {
-                center: self.point(s),
+                axis: PatternAxis::Center(self.point(s)),
                 count: 1 + self.below(6) as u32,
                 turn: self.once_in(2).then_some(turn),
             }
@@ -694,7 +694,15 @@ fn motion(s: &Sketch, layout: &PatternLayout<SketchPointId, EntityId>, (i, j): (
             let second = second.as_ref().map_or(Vec2::ZERO, |d| way(d, j));
             Motion2::translation(way(first, i) + second)
         }
-        PatternLayout::Circular { center, count, turn } => {
+        PatternLayout::Circular {
+            axis: PatternAxis::Line(_),
+            ..
+        } => panic!("a pattern of the plane lies about a point"),
+        PatternLayout::Circular {
+            axis: PatternAxis::Center(center),
+            count,
+            turn,
+        } => {
             let angle = match turn {
                 None => TAU * f64::from(i - 1) / f64::from(*count),
                 Some(turn) => {

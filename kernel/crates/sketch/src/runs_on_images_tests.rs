@@ -12,7 +12,9 @@ use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{ControlPointSplineEntity, EntityGeometry, LineEntity};
 use crate::id::SketchPointId;
-use crate::pattern::{AngularStep, LinearStep, PatternAngle, PatternDirection, PatternSpec, Spacing, StepSpec};
+use crate::pattern::{
+    AngularStep, LinearStep, PatternAngle, PatternAxis, PatternDirection, PatternSpec, Spacing, StepSpec,
+};
 use crate::runs_on_tests::{ALIKE, EDGE, Edge, JOINT, LENGTH, add, at, drawn, motions, taken};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{Nowhere, condition, dimension, entity_id, named, position};
@@ -180,7 +182,7 @@ impl Drawing {
             }
             Images::Row => row(None, APART),
             Images::Ring | Images::FullTurn => PatternSpec::Circular {
-                center: named(&self.held(Vec3::new(5.0, -70.0, 0.0))),
+                axis: PatternAxis::Center(named(&self.held(Vec3::new(5.0, -70.0, 0.0)))),
                 count: COUNT,
                 turn: (images == Images::Ring).then_some(PatternAngle {
                     step: StepSpec::New(AngularStep {

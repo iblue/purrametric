@@ -12,7 +12,7 @@ use std::sync::Arc;
 use pm_geometric_algorithms::GeometricAlgorithmsCurve;
 use pm_geometry::{Circle, CubicEnds, Curve, CurveEval, Frame, NurbsCurve};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{DRAG_WEIGHT, LINEAR_RESOLUTION, SplitMix64, Vec3, cos, sin, sqrt};
+use pm_numerics::{DRAG_WEIGHT, LINEAR_RESOLUTION, SplitMix64, Transform, Vec3, cos, sin, sqrt};
 
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
@@ -22,8 +22,11 @@ use crate::entity::{
     LineEntity,
 };
 use crate::error::SketchError;
-use crate::id::{EntityId, SketchPointId};
-use crate::pattern::{LinearStep, PatternDirection, PatternLayout, PatternSpec, Spacing, StepSpec};
+use crate::id::{EntityId, PatternId, SketchPointId};
+use crate::pattern::{
+    AngularStep, LinearDirection, LinearStep, PatternAngle, PatternAxis, PatternDirection, PatternLayout, PatternSpec,
+    Spacing, StepSpec, Steps,
+};
 use crate::sequence_tests::{Doing, chosen};
 use crate::shape::Shape;
 use crate::sight::{DEPTH_WEIGHT, Pointer};
@@ -616,8 +619,62 @@ impl Hand {
         }
     }
 
-    /// A pattern of up to two entities the user drew, in a row along a line of the sketch or along x, or in a grid;
-    /// none where there are patterns enough.
+    /// A circular pattern about a line of the sketch: a full turn, or by an angle to the next or the last instance,
+    /// which is up to more than a half turn; `is_kept` keeps the step of the one that is changed.
+    fn turn(&mut self, axis: &Name, is_kept: bool) -> PatternSpec<SketchRef, SketchRef> {
+        let step = match is_kept {
+            true => StepSpec::Kept,
+            false => StepSpec::New(AngularStep {
+                reverse: self.once_in(2),
+                angle: self.random.between(0.1, 0.7) * TAU,
+            }),
+        };
+        let spacing = if self.once_in(2) { Spacing::Step } else { Spacing::Whole };
+        PatternSpec::Circular {
+            axis: PatternAxis::Line(named(axis)),
+            count: 2 + self.below(4) as u32,
+            turn: (is_kept || !self.once_in(3)).then_some(PatternAngle { step, spacing }),
+        }
+    }
+
+    /// Another layout of a pattern of its kind, with its step where it has one or with a new one, about the same line
+    /// or another, and one instance skipped or none.
+    fn lay_out_again(&mut self, s: &Sketch) -> Option<SketchEdit> {
+        let all: Vec<PatternId> = s.patterns().map(|(id, _)| id).collect();
+        let pattern = s.pattern(self.of(&all)?);
+        let layout = match &pattern.layout {
+            PatternLayout::Linear { .. } => {
+                let along = if self.once_in(2) { self.entity(s, is_line) } else { None };
+                let mut first = self.pattern_direction(along);
+                if self.once_in(2) {
+                    first.step = StepSpec::Kept;
+                }
+                PatternSpec::Linear { first, second: None }
+            }
+            PatternLayout::Circular { axis, turn, .. } => {
+                let PatternAxis::Line(line) = axis else {
+                    panic!("a pattern in space lies about a line")
+                };
+                let is_kept = turn.is_some() && self.once_in(2);
+                let line = s.entity(*line).name.clone();
+                let axis = match is_kept || self.once_in(2) {
+                    true => line,
+                    false => self.entity(s, is_line)?,
+                };
+                self.turn(&axis, is_kept)
+            }
+        };
+        let skipped = if self.once_in(2) { vec![(2, 1)] } else { Vec::new() };
+        Some(SketchEdit::SetPattern {
+            pattern: named(&pattern.name),
+            seeds: pattern.seeds.iter().map(|&seed| named(&s.entity(seed).name)).collect(),
+            layout,
+            skipped,
+        })
+    }
+
+    /// A pattern of up to two entities the user drew, about a line of the sketch, in a row along one or along x, or in
+    /// a grid; none where there are patterns enough.
     fn repeat(&mut self, s: &Sketch) -> Option<SketchEdit> {
         if s.patterns().count() == MOST_PATTERNS {
             return None;
@@ -627,16 +684,22 @@ impl Hand {
             .filter(|(_, e)| is_curve(&e.geometry) && !e.is_taken() && !e.construction);
         let drawn: Vec<Name> = drawn.map(|(_, e)| e.name.clone()).collect();
         let seeds: BTreeSet<Name> = [self.of(&drawn)?, self.of(&drawn)?].into();
-        let along = if self.once_in(2) { self.entity(s, is_line) } else { None };
-        let first = self.pattern_direction(along);
-        let second = if self.once_in(3) {
-            Some(self.pattern_direction(None))
+        let layout = if self.once_in(2) {
+            let axis = self.entity(s, is_line)?;
+            self.turn(&axis, false)
         } else {
-            None
+            let along = if self.once_in(2) { self.entity(s, is_line) } else { None };
+            let first = self.pattern_direction(along);
+            let second = if self.once_in(3) {
+                Some(self.pattern_direction(None))
+            } else {
+                None
+            };
+            PatternSpec::Linear { first, second }
         };
         Some(SketchEdit::AddPattern {
             seeds: seeds.iter().map(named).collect(),
-            layout: PatternSpec::Linear { first, second },
+            layout,
             skipped: Vec::new(),
         })
     }
@@ -653,8 +716,15 @@ impl Hand {
 
     /// Any of these; none if the sketch has not what it needs.
     fn any(&mut self, s: &Sketch) -> Option<Act> {
-        let edit = match self.below(23) {
-            22 => self.repeat(s)?,
+        let edit = match self.below(26) {
+            22 | 23 => self.repeat(s)?,
+            24 => self.lay_out_again(s)?,
+            25 => {
+                let all: Vec<Name> = s.patterns().map(|(_, p)| p.name.clone()).collect();
+                SketchEdit::RemovePattern {
+                    pattern: named(&self.of(&all).filter(|_| self.once_in(3))?),
+                }
+            }
             0 => return Some(Act::Edit(self.draw(s))),
             18 => return self.draw_arc(s).map(Act::Edit),
             19 => return self.extend(s).map(Act::Edit),
@@ -916,6 +986,49 @@ fn is_collapsed(s: &Sketch) -> bool {
     })
 }
 
+/// The motion of the instance `steps` away, by the steps of the pattern as they lie. The arc of a step about a line
+/// lies across that, its centre on it and its middle halfway.
+fn motion_of(s: &Sketch, layout: &PatternLayout<SketchPointId, EntityId>, steps: Steps) -> Transform {
+    let share = |k: u32, spacing: Spacing, count: u32| match spacing {
+        Spacing::Step => f64::from(k),
+        Spacing::Whole => f64::from(k) / f64::from(count - 1),
+    };
+    match layout {
+        PatternLayout::Linear { first, second } => {
+            let way = |d: &LinearDirection<EntityId>, k: u32| {
+                let [from, to] = line(s, d.step).expect("a step is a line");
+                (to - from) * share(k, d.spacing, d.count)
+            };
+            let second = second.as_ref().map_or(Vec3::ZERO, |d| way(d, steps.second));
+            Transform::from_translation(way(first, steps.first) + second)
+        }
+        PatternLayout::Circular { axis, count, turn } => {
+            let PatternAxis::Line(axis) = axis else {
+                panic!("a pattern in space lies about a line")
+            };
+            let [from, to] = line(s, *axis).expect("a pattern in space lies about a line");
+            let along = (to - from).normalized().expect("a line has a length");
+            let angle = match turn {
+                None => TAU * f64::from(steps.first) / f64::from(*count),
+                Some(turn) => {
+                    let [center, start, mid, end] = arc(s, turn.step).expect("the step about a line is an arc");
+                    let foot = start.nearest_on_line(from, along);
+                    assert!(
+                        center.dist(foot) <= OFF,
+                        "the centre of a step is across from its start"
+                    );
+                    // From the start to the middle and as far again, which is less than a full turn.
+                    let half = (start - foot).angle_about(mid - foot, along);
+                    let turned = Transform::from_rotation_about(from, along, 2.0 * half).apply_point(start);
+                    assert!(turned.dist(end) <= OFF, "the middle of a step halves it");
+                    2.0 * half * share(steps.first, turn.spacing, *count)
+                }
+            };
+            Transform::from_rotation_about(from, along, angle)
+        }
+    }
+}
+
 /// Checks a sketch as it stands: every relation holds, every arc is one, every curve is a curve, a name is that of one
 /// object, and a file with its content gives the same sketch.
 fn assert_sound(s: &Sketch, case: &str) {
@@ -925,7 +1038,11 @@ fn assert_sound(s: &Sketch, case: &str) {
         }
     }
     for (id, e) in s.entities() {
-        if let EntityGeometry::Arc(a) = &e.geometry {
+        // An arc of an instance is the one it repeats, moved, which its points say below. Its plane would be known from
+        // them only with the lever of a flat arc, its radius over its height.
+        if let EntityGeometry::Arc(a) = &e.geometry
+            && e.instance.is_none()
+        {
             let of = arc(s, id).expect("an arc");
             let beside = from_arc(place(s, a.end), of);
             assert!(beside <= OFF, "{case}: the end of {:?} is {beside} off", e.name);
@@ -947,18 +1064,8 @@ fn assert_sound(s: &Sketch, case: &str) {
     }
     for (id, p) in s.points() {
         let Some(instance) = p.instance else { continue };
-        let PatternLayout::Linear { first, second } = &s.pattern(instance.pattern).layout else {
-            panic!("{case}: a pattern in space goes along directions")
-        };
-        let way = |step: EntityId, times: u32| {
-            let [from, to] = line(s, step).expect("a step is a line");
-            (to - from) * f64::from(times)
-        };
-        let shift = way(first.step, instance.steps.first)
-            + second
-                .as_ref()
-                .map_or(Vec3::ZERO, |d| way(d.step, instance.steps.second));
-        let beside = place(s, id).dist(place(s, instance.of) + shift);
+        let motion = motion_of(s, &s.pattern(instance.pattern).layout, instance.steps);
+        let beside = place(s, id).dist(motion.apply_point(place(s, instance.of)));
         assert!(
             beside <= OFF,
             "{case}: {:?} is {beside} beside its place in the instance",

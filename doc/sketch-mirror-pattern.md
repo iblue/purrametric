@@ -2,7 +2,7 @@ Status: approved by the maintainer session, to be confirmed by the user; built.
 
 # Mirror and Pattern in the sketch
 
-This document specifies two tools of the planar sketch that make images of what is drawn: **Mirror** makes the mirror image of entities at a line, **Pattern** repeats entities along one or two directions or about a point. The Pattern along directions works in the 3D sketch as well. It says what an image is, how it follows its source, what becomes of it when it is edited, and what cannot have one. The Mirror and the patterns of bodies and features are other features ([pattern.md](pattern.md)); the copy of a whole sketch is in [sketch-copies.md](sketch-copies.md), geometry from outside the sketch in [sketch-outside.md](sketch-outside.md), Chamfer and Conic in [sketch-chamfer-conic.md](sketch-chamfer-conic.md). How the code is documented is in [writing-docs.md](writing-docs.md).
+This document specifies two tools of the sketch that make images of what is drawn: **Mirror** makes the mirror image of entities at a line, **Pattern** repeats entities along one or two directions, about a point, or in the 3D sketch about a line. Mirror is a tool of the planar sketch alone. It says what an image is, how it follows its source, what becomes of it when it is edited, and what cannot have one. The Mirror and the patterns of bodies and features are other features ([pattern.md](pattern.md)); the copy of a whole sketch is in [sketch-copies.md](sketch-copies.md), geometry from outside the sketch in [sketch-outside.md](sketch-outside.md), Chamfer and Conic in [sketch-chamfer-conic.md](sketch-chamfer-conic.md). How the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Decisions to confirm
 
@@ -12,7 +12,8 @@ The maintainer session decided the first two, the others were made while Pattern
 2. **A point left with nothing but `Symmetric` goes with its entity**, for every deletion ([below](#deleting-one-side-a-rule-of-deleting)).
 3. **An edit of the extent of an instance takes its entity over** as one of the user; no construction geometry stays under it ([below](#principle-1), principle 5).
 4. **A new spacing leaves the seeds where they are** and moves the end of the step, instead of moving both by half of the change ([below](#principle-1), principle 2).
-5. **A converted seed or centre whose source is gone is reported** instead of repeating less without a word, and an edge that is a seed and is cut into pieces is repeated in all of them ([below](#cases-1), cases 28 and 29).
+5. **A step about a line of a 3D sketch is an arc across that line with a centre of its own on it** ([below](#principle-1), principle 2). The instances turn as that arc runs, not as the line does, so a line that is turned over leaves them where they are.
+6. **A converted seed, centre or axis whose source is gone is reported** instead of repeating less without a word, and an edge that is a seed and is cut into pieces is repeated in all of them ([below](#cases-1), cases 28 and 29).
 
 Two more, on Chamfer and Conic, are in [sketch-chamfer-conic.md](sketch-chamfer-conic.md).
 
@@ -158,8 +159,11 @@ A third way, instances computed after the solve and fixed for it like converted 
 | linear, one or two directions | per direction a construction line from A to B; it spans one step, or the whole row | S + (i − 1) · u₁ + (j − 1) · u₂ with u = B − A, or (B − A) / (n − 1) over the whole row |
 | circular | a construction arc around the centre C; its opening is one step, or the whole range | S turned about C by (i − 1) · φ with φ the opening, or the opening / (n − 1) |
 | circular, full turn | the centre alone | S turned about C by (i − 1) · 2π / n |
+| circular in a 3D sketch | a construction arc across the line L the pattern lies about, its centre C on L; its opening as in the plane. A full turn needs only the line | S turned about L by the same angles, in the sense in which the arc runs |
 
 **2. The step is geometry the user sees.** The tool makes the construction line or arc from a point of the seed to where that point lies in the first instance (the centre of a circle or an arc, else the first point of the first seed; for a circular pattern the first that does not lie on the centre), with the dimension of its length or its opening. A direction picked from an edge or a line holds it `Parallel`; without one it is horizontal, a second direction vertical (in a 3D sketch along x and along y). From then on they are ordinary: the spacing takes an expression, the direction another relation, and instead of the step a user may dimension the distance to the last instance. Before a solve, which moves everything as little as it can from where it is, the step is laid out anew from what it hangs on: along the direction it had from its start, or in its sense about the centre, as long or as open as its dimension says. So with a new value of the dimension, on the page, at the dimension or from an expression, the instances move and the seeds stay, as far as nothing else holds the end of the step. And where the model or an edit puts the seed somewhere else, the instances go along: an end left behind by more than a step would lie nearer on the other side of the seed, and the row would turn over to it.
+
+The arc of a step about a line of a 3D sketch starts at the same point of the seed, and its centre is the foot of that point on the line. That it lies across the line is no relation the user sees or could delete but belongs to the step, as the plane of an arc belongs to an arc: the centre is on the line, and the ways from it to the start, the middle and the end are at a right angle to it. The three rows hold a half turn and one near the full turn as well as a small one, where a plane taken from the ends of the arc would be lost. The line is a line of the sketch or a straight edge of the model, which is taken along as reference geometry as the direction of a linear pattern is. In a drag the centre, the middle and the end of the step count next to nothing against what the user drew: they lie as far out as the seed does, and the line would turn over to spare them the way. A point is no axis there, because it gives no direction, and a line is none in the plane.
 
 **3. An instance follows; it costs nothing until something holds it.** An instance point that only instances use has no unknown: it is placed from the solved seed and step after every solve, and it is determined exactly if no free direction of the solution moves it. A point that something else names (a dimension or a relation on the instance, an entity of the user that ends there, a drag) enters the system with its own unknowns and the equation P = M(i, j)(S), as the copy of a point on another turn of a Surface Sketch does today. So an instance is dimensioned, dragged and built on like any geometry, and each such use costs two unknowns (in a 3D sketch three). An instance entity has no equation: a rigid motion keeps an arc an arc. An instance of a circle shares the radius unknown of its seed.
 
@@ -179,7 +183,7 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 4 | the number 1 | no instance; the pattern stays and can grow again |
 | 5 | the user deletes an entity or a point of an instance | the whole instance is skipped |
 | 6 | the user deletes a seed | its instances go; with the last seed the pattern |
-| 7 | the user deletes the step, the centre or the pattern | the pattern goes with its instances as in case 2; the seeds stay. The sharp corner of a fillet or a chamfer that the user made in one instance becomes a point of the user as well: the relations on it hold what was cut there |
+| 7 | the user deletes the step, the centre, the axis or the pattern | the pattern goes with its instances as in case 2; the seeds stay. The sharp corner of a fillet or a chamfer that the user made in one instance becomes a point of the user as well: the relations on it hold what was cut there |
 | 8 | a drag of an instance | pulls its point; seed and step follow, as far as they are free |
 | 9 | a dimension or relation on an instance, also between two of them | allowed; it moves the seed and the step (principle 3) |
 | 10 | trim, split, extend, fillet, chamfer on an instance | its entity becomes one of the user (principle 5) |
@@ -193,18 +197,21 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 18 | instances that lie on each other, on the seed or across it | allowed, each is made; the regions take curves on each other as one |
 | 19 | a chain that runs on (principle 4), closed in a full turn | one closed contour that shares its points. The point of the instance at which the seed ends stays also where that instance is skipped or its entity became one of the user; where what the point repeats is deleted, it becomes a point of the user at its place. The same holds once that point is the sharp corner of a fillet or a chamfer at the end of the seed |
 | 20 | a Surface Sketch | the motion acts in the flat: true on Faces that unroll; on Faces laid with strain only the first step has the length of its dimension on the Faces |
-| 21 | a 3D sketch | a linear pattern as in the plane; the line or edge that gives a direction runs any way in space. A circular one is refused (`PlanarOnly`): a centre alone gives no axis to turn about |
+| 21 | a 3D sketch | both patterns as in the plane; the line or edge that gives a direction, or that a circular one turns about, runs any way in space. A point as the centre is refused (`PlanarOnly`), and so is a line as the axis in the plane (`SpatialOnly`) |
 | 22 | a copy of the sketch (Transform Sketch) | the pattern goes with it, renamed |
 | 23 | fillet or chamfer of the corner where a seed runs on into its own next instance | refused (`FollowsSeed`): the two sides of the corner are one seed at two places; between two instances it is rounded there |
 | 24 | trim, split, extend of the step | refused (`StepOfPattern`) |
 | 25 | the corner at which the step starts | rounded as if the step was not there |
 | 26 | the value of the dimension of the step changes | the end of the step goes there and the seeds stay; where the end is held, the seeds move (principle 2) |
-| 27 | the source of a seed, of the direction or of the centre gets another name, moves, or changes its size | the pattern goes along, however far (principle 2), and the instances are named after the seed as it is called now |
+| 27 | the source of a seed, of the direction, of the centre or of the axis gets another name, moves, or changes its size | the pattern goes along, however far (principle 2), and the instances are named after the seed as it is called now |
 | 28 | an edge that is a seed is cut into pieces that lie on one curve | the seed stays as the whole, as construction geometry, and the pieces become seeds next to it: every instance shows what the original shows. An edge the cut adds is not repeated |
-| 29 | the source of a seed or of the centre is gone | the sketch reports it (`Lost`), naming it, instead of repeating less without a word |
+| 29 | the source of a seed, of the centre or of the axis is gone | the sketch reports it (`Lost`), naming it, instead of repeating less without a word |
 | 30 | a seed becomes a curve its points do not define | reported (`NotRepeatable`) |
 | 31 | a curve of the user runs on from an instance or stands on it, and the seed turns, or a new number of the step takes the instance past its other end | the curve goes along with the instance and keeps its side, the seed stays where the user or the model has it ([sketch-solver.md](sketch-solver.md), 7) |
 | 32 | a conic as a seed | brings its two legs, selected or not, each once: every instance shows its triangle, as the image of a mirror does. The pieces of one whose legs are seeds have their legs repeated as well, and a conic the user takes over in an instance (10) takes its legs there along. A pattern that has the conic already keeps the seeds it is given: legs left out stay out, and one stored without them stays as it is |
+| 33 | the axis of a pattern is trimmed or split | the pattern stays, about the first of the pieces: they lie on one line |
+| 34 | the axis is a seed or an instance of another pattern | allowed; with that pattern or its instance gone the one about it goes as well. An instance of the pattern itself or of a later one is refused (`PatternOfItself`) |
+| 35 | the axis becomes a curve that is no line with its source, or loses its length | reported (`WrongEntityKind`, `Degenerate`) |
 
 ### Errors
 
@@ -214,13 +221,14 @@ A third way, instances computed after the solve and fixed for it like converted 
 | `Sketch.SourceOutside { object }` | a seed that is no entity of the sketch |
 | `Sketch.InstanceCount { count, limit }` (new) | a number of 0, or more than `MAX_PATTERN_INSTANCES` = 1,000 in all |
 | `Sketch.SkipSeed` (new) | the instance (1, 1) is to be skipped |
-| `Sketch.PatternOfItself { entity }` (new) | a seed, a step or a centre is an instance of the pattern itself or of a later one |
+| `Sketch.PatternOfItself { entity }` (new) | a seed, a step, a centre or an axis is an instance of the pattern itself or of a later one |
 | `Sketch.FollowsSeed { object }` (new) | cases 12 and 23, and merging two points that are both held |
 | `Sketch.StepOfPattern { step }` (new) | case 24 |
 | `Sketch.OutOfRange` | a spacing or an angle outside the range of its dimension |
-| `Sketch.Degenerate` | every point of the seeds lies on the centre of a circular pattern with a step |
-| `Sketch.WrongEntityKind` | a direction that is no line, a pattern asked for that is none |
-| `Sketch.PlanarOnly` | a circular pattern in a 3D sketch |
+| `Sketch.Degenerate` | every point of the seeds lies on the centre or the axis of a circular pattern with a step; an axis without a length |
+| `Sketch.WrongEntityKind` | a direction or an axis that is no line, a pattern asked for that is none, a step kept about another centre or axis |
+| `Sketch.PlanarOnly` | a point as the centre in a 3D sketch |
+| `Sketch.SpatialOnly { line }` | a line as the axis in the plane |
 
 ### Cost
 
@@ -234,24 +242,26 @@ For I instances of a seed with E entities and P points, of which U points are us
 
 ### Data
 
-- `SketchPattern { name, seeds, layout, skipped, taken }` with `PatternLayout::Linear { first, second }` (the second is optional; each `LinearDirection { step, spacing, count }`) and `PatternLayout::Circular { center, count, turn }` (no turn is the full turn, else `AngularDirection { step, spacing }`), `Spacing::{Step, Whole}`; `taken` holds what the user took over (principle 5). Invariant: seeds, steps and centre exist and are no instances of this or a later pattern.
+- `SketchPattern { name, seeds, layout, skipped, taken }` with `PatternLayout::Linear { first, second }` (the second is optional; each `LinearDirection { step, spacing, count }`) and `PatternLayout::Circular { axis, count, turn }` (`PatternAxis::Center` a point of the plane, `PatternAxis::Line` a line of a 3D sketch; no turn is the full turn, else `AngularDirection { step, spacing }`), `Spacing::{Step, Whole}`; `taken` holds what the user took over (principle 5). Invariant: seeds, steps and the centre or axis exist and are no instances of this or a later pattern.
 - `SketchPoint::instance` and `Entity::instance`: the pattern, the original and the steps to it. At most one of derivation, copy on a turn and instance is set.
 - The end of a step from instance to instance is the image of its start and no point of its own; a step over the whole row or range has an end of its own.
 - `Equation::InInstance`: a row per coordinate (two, in a 3D sketch three), P − M(S), with the derivatives by S and by the points of the step, for the points something else holds. The others have no unknown: `Sketch::place_images` places them after the solve, and `Freedom::changes` in `pm-numerics` tells whether a free direction moves them.
 - `Sketch::lay_out_steps`, before every solve that follows an edit, new values or a change of the derivations: puts the steps where principle 2 says.
-- `Sketch::carry_images_of`, after every batch: puts the images of the points an edit moved, e.g. of an end that is extended, where these go. An image with unknowns of its own that began where the point was would hold it back.
+- `InstanceMotion` (`pattern/motion.rs`) is the only place that knows M(i, j) and its derivatives. A turn about a centre in the plane is the turn about the line through it along z.
+- `Builder::step_across` in `system.rs`: the rows that hold the step about a line across it.
+- `Sketch::carry_images_of`, after every batch: puts the images of the points an edit moved, e.g. of an end that is extended, where these go, and the middles of the arcs that end there halfway. An image with unknowns of its own that began where the point was would hold it back, and so would the middle of an arc.
 - `Sketch::settle_patterns`, after every batch, when the sketch is opened and when its derivations change: makes, updates and removes the instances. Within a batch the objects of an instance that goes stay, so that a later operation may still name them.
 - Edits: `AddPattern` (seeds; per direction where along, the value, the number and the spacing; the skipped instances; it makes the pattern, then per step the construction line or arc, its new points, its direction and its dimension), `SetPattern` (all of it anew; a step is kept or new), `RemovePattern`. Module `pattern.rs` with `pattern/make.rs` for the edits, `pattern/motion.rs` for M(i, j), `pattern/settle.rs`, `pattern/rule.rs` for principle 5 and `pattern/restore.rs` for the file.
 - Protocol: the three operations, `SketchView::patterns` (with the place of the marker of every instance, skipped ones included) and `instance` in the views of points and entities.
-- File: `patterns` in the sketch and `instance` on points and entities, all optional. A file without them reads as before, an older kernel refuses a file with them as an unknown field, and the version of the format stays 1.
+- File: `patterns` in the sketch and `instance` on points and entities, all optional. A file without them reads as before, an older kernel refuses a file with them as an unknown field, and the version of the format stays 1. A pattern about a line is a layout of its own there (`circularAboutLine`, as in the protocol), which leaves the one about a centre as it was; an older kernel refuses it as an unknown kind.
 
 ### In the sketcher
 
-**Linear Sketch Pattern** and **Circular Sketch Pattern** (panel Modify, on their buttons Linear pattern and Circular pattern) are tools with a page of their own. The page begins with the selected entities, a linear one along one horizontal direction, a circular one over the full turn about the origin of the sketch, and holds: the entities; per direction the line or straight edge it runs along, reversible, the distance to the next instance or from the first to the last, and the number; a second direction to switch on; or the centre (a point, or a circle or an arc for its centre), the full turn or an angle to the next instance or from the first to the last, and the number. The other way of spacing keeps the instances where they are. A click in the view picks what the active box of the page takes; a line or a curve it takes is also picked where an axis of the origin is drawn on it, as for the line of a mirror.
+**Linear Sketch Pattern** and **Circular Sketch Pattern** (panel Modify, on their buttons Linear pattern and Circular pattern) are tools with a page of their own. The page begins with the selected entities, a linear one along one horizontal direction, a circular one over the full turn about the origin of the sketch, in a 3D sketch about a line that is still to pick, and holds: the entities; per direction the line or straight edge it runs along, reversible, the distance to the next instance or from the first to the last, and the number; a second direction to switch on; or the centre (a point, or a circle or an arc for its centre), in a 3D sketch the axis (a line or a straight edge), the full turn or an angle to the next instance or from the first to the last, and the number. The other way of spacing keeps the instances where they are. A click in the view picks what the active box of the page takes; a line or a curve it takes is also picked where an axis of the origin is drawn on it, as for the line of a mirror.
 
 The kernel previews the page at every change, wherever the pointer is, and the page says why it refuses one. Every instance has a marker in the view: a click on it skips the instance, or brings it back. OK or Enter makes the pattern in one step; Cancel, Escape or another tool drops it. Enter and Escape do so also while a number is typed on the page, Enter only once every number has a value. What it repeats is selected again after that, so that a tool chosen instead begins with it. An undo under the page takes away what it no longer finds.
 
-A double click on an instance or on the step, or the edit button on the page of a selection that belongs to a pattern (a seed, an instance, the step), opens the same page for it; the page of the selection also removes the pattern with its instances. A step that exists stays until another direction or another centre is picked: its size on the page is the number of its dimension, and where that follows an expression or was removed the page says that it is changed in the sketch. An instance is coloured as every entity by whether it is determined.
+A double click on an instance or on the step, or the edit button on the page of a selection that belongs to a pattern (a seed, an instance, the step), opens the same page for it; the page of the selection also removes the pattern with its instances. A step that exists stays until another direction, centre or axis is picked: its size on the page is the number of its dimension, and where that follows an expression or was removed the page says that it is changed in the sketch. An instance is coloured as every entity by whether it is determined.
 
 ## Measured on what is built
 
@@ -294,6 +304,6 @@ Also measured: an arc and its image have as many degrees of freedom as the arc a
 2. **Large mirrors.** From about 200 image points on an edit takes longer than 0.1 s. Points that only one relation holds could be eliminated before the analysis; this would help Mirror, the turns of a Surface Sketch and every sketch with many ties. It belongs into `pm-numerics`.
 3. **The corner where a chain runs on** (case 23), rounded in every instance: the two trimmed ends of the seed would be tied over the step.
 4. **Dissolve a pattern** into free entities.
-5. **Patterns along a curve**, and in the 3D sketch a circular pattern about a line as its axis.
+5. **Patterns along a curve.**
 6. **A face as a seed.** The outline of a face that was converted is repeated line by line, so an edge the face gets later is not in the instances (case 28), and a contour that needs it is open there.
 7. **The legs of a spline.** The handles and the control polygon of a spline are repeated only where they are selected with it, unlike the legs of a conic (case 32) and unlike in a mirror. To bring them, every edit of the points of a spline has to give its new legs to the patterns, as the cut into pieces does.

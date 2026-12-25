@@ -18,8 +18,8 @@ use crate::entity::{
 use crate::error::SketchError;
 use crate::id::{EntityId, PatternId, SketchPointId};
 use crate::pattern::{
-    AngularStep, LinearStep, MAX_PATTERN_INSTANCES, PatternAngle, PatternDirection, PatternLayout, PatternSpec,
-    SketchPattern, Spacing, StepSpec, Steps,
+    AngularStep, LinearStep, MAX_PATTERN_INSTANCES, PatternAngle, PatternAxis, PatternDirection, PatternLayout,
+    PatternSpec, SketchPattern, Spacing, StepSpec, Steps,
 };
 use crate::sketch::Sketch;
 use crate::system::System;
@@ -42,7 +42,7 @@ fn direction(distance: f64, count: u32) -> PatternDirection<SketchRef> {
 }
 
 /// A row to the right.
-fn row(distance: f64, count: u32) -> PatternSpec<SketchRef, SketchRef> {
+pub(crate) fn row(distance: f64, count: u32) -> PatternSpec<SketchRef, SketchRef> {
     PatternSpec::Linear {
         first: direction(distance, count),
         second: None,
@@ -64,7 +64,7 @@ fn kept_row(count: u32) -> PatternSpec<SketchRef, SketchRef> {
 /// So many instances about `center`: a full turn, or one every `angle`.
 fn about(s: &Sketch, center: SketchPointId, count: u32, angle: Option<f64>) -> PatternSpec<SketchRef, SketchRef> {
     PatternSpec::Circular {
-        center: named(&s.point(center).name),
+        axis: PatternAxis::Center(named(&s.point(center).name)),
         count,
         turn: angle.map(|angle| PatternAngle {
             step: StepSpec::New(AngularStep { reverse: false, angle }),
@@ -74,7 +74,7 @@ fn about(s: &Sketch, center: SketchPointId, count: u32, angle: Option<f64>) -> P
 }
 
 /// The edit that repeats `seeds`.
-fn add(s: &Sketch, seeds: &[EntityId], layout: PatternSpec<SketchRef, SketchRef>) -> SketchEdit {
+pub(crate) fn add(s: &Sketch, seeds: &[EntityId], layout: PatternSpec<SketchRef, SketchRef>) -> SketchEdit {
     SketchEdit::AddPattern {
         seeds: refs(s, seeds),
         layout,
@@ -88,12 +88,16 @@ fn refs(s: &Sketch, entities: &[EntityId]) -> Vec<SketchRef> {
 }
 
 /// The sketch with one edit more.
-fn edited(s: &Sketch, edit: SketchEdit) -> Sketch {
+pub(crate) fn edited(s: &Sketch, edit: SketchEdit) -> Sketch {
     s.edit(&[edit]).expect("the edit applies").0
 }
 
 /// The sketch solved, then with a pattern of `seeds`, and the pattern.
-fn repeated(s: &Sketch, seeds: &[EntityId], layout: PatternSpec<SketchRef, SketchRef>) -> (Sketch, PatternId) {
+pub(crate) fn repeated(
+    s: &Sketch,
+    seeds: &[EntityId],
+    layout: PatternSpec<SketchRef, SketchRef>,
+) -> (Sketch, PatternId) {
     let (s, _) = s.edit(&[]).expect("the sketch solves");
     let after = edited(&s, add(&s, seeds, layout));
     let (id, _) = after.patterns().last().expect("the pattern");
@@ -101,7 +105,7 @@ fn repeated(s: &Sketch, seeds: &[EntityId], layout: PatternSpec<SketchRef, Sketc
 }
 
 /// The edit that changes the only pattern of `s`: the same seeds with another layout and other skipped instances.
-fn change(s: &Sketch, layout: PatternSpec<SketchRef, SketchRef>, skipped: &[(u32, u32)]) -> SketchEdit {
+pub(crate) fn change(s: &Sketch, layout: PatternSpec<SketchRef, SketchRef>, skipped: &[(u32, u32)]) -> SketchEdit {
     let (_, pattern) = s.patterns().next().expect("a pattern");
     SketchEdit::SetPattern {
         pattern: named(&pattern.name),
@@ -112,7 +116,7 @@ fn change(s: &Sketch, layout: PatternSpec<SketchRef, SketchRef>, skipped: &[(u32
 }
 
 /// The entity that repeats `seed` in the instance `index` of the only pattern.
-fn instance(s: &Sketch, seed: EntityId, index: (u32, u32)) -> Option<EntityId> {
+pub(crate) fn instance(s: &Sketch, seed: EntityId, index: (u32, u32)) -> Option<EntityId> {
     let steps = Steps::to(index);
     s.entities()
         .find(|(_, e)| e.instance.is_some_and(|i| i.of == seed && i.steps == steps))
@@ -120,7 +124,7 @@ fn instance(s: &Sketch, seed: EntityId, index: (u32, u32)) -> Option<EntityId> {
 }
 
 /// The name of every instance entity, sorted.
-fn instances(s: &Sketch) -> Vec<Name> {
+pub(crate) fn instances(s: &Sketch) -> Vec<Name> {
     let mut names: Vec<Name> = s
         .entities()
         .filter(|(_, e)| e.instance.is_some())
@@ -551,7 +555,7 @@ fn the_rows_of_held_instances_are_the_derivatives() {
         second: Some(direction(9.0, 3)),
     };
     let clockwise = PatternSpec::Circular {
-        center: named(&s.point(center).name),
+        axis: PatternAxis::Center(named(&s.point(center).name)),
         count: 4,
         turn: Some(PatternAngle {
             step: StepSpec::New(AngularStep {
@@ -1307,7 +1311,7 @@ fn what_hangs_on_the_corner_of_an_instance_of_an_instance_stays_and_goes_with_it
     // A column of the second instance, whose third instance has a dimension on its corner.
     let second = seeds.map(|seed| instance(&s, seed, (2, 1)).expect("the second"));
     let column = PatternSpec::Circular {
-        center: named(&s.point(beside).name),
+        axis: PatternAxis::Center(named(&s.point(beside).name)),
         count: 4,
         turn: None,
     };
@@ -2537,7 +2541,7 @@ fn a_content_with_an_object_that_repeats_itself_or_lies_too_far_from_its_origina
 /// The layout about `center` with the step it has.
 fn about_kept(s: &Sketch, center: SketchPointId, count: u32) -> PatternSpec<SketchRef, SketchRef> {
     PatternSpec::Circular {
-        center: named(&s.point(center).name),
+        axis: PatternAxis::Center(named(&s.point(center).name)),
         count,
         turn: Some(PatternAngle {
             step: StepSpec::Kept,
@@ -2727,7 +2731,7 @@ fn arc_of_step(pattern: &SketchPattern) -> EntityId {
 /// the third, and the pattern.
 fn hung_on_a_turn(s: &Sketch, seed: EntityId) -> (Sketch, PatternId) {
     let layout = PatternSpec::Circular {
-        center: named(&s.point(s.origin()).name),
+        axis: PatternAxis::Center(named(&s.point(s.origin()).name)),
         count: 5,
         turn: Some(PatternAngle {
             step: StepSpec::New(AngularStep {
@@ -2814,7 +2818,7 @@ fn the_instances_about_a_centre_keep_their_sense_where_their_step_loses_the_inst
     let center = s.entity(there((1, 3))).geometry.line().start;
     for reverse in [false, true] {
         let turn = PatternSpec::Circular {
-            center: named(&s.point(center).name),
+            axis: PatternAxis::Center(named(&s.point(center).name)),
             count: 4,
             turn: Some(PatternAngle {
                 step: StepSpec::New(AngularStep { reverse, angle: 2.7 }),
@@ -2875,7 +2879,7 @@ fn the_instances_about_a_centre_keep_their_sense_where_the_start_of_their_step_i
         constrain(&mut s, Constraint::Value(away));
         let length = s.constraints().last().expect("the distance").1.name.clone();
         let layout = PatternSpec::Circular {
-            center: named(&s.point(center).name),
+            axis: PatternAxis::Center(named(&s.point(center).name)),
             count: 5,
             turn: Some(PatternAngle {
                 step: StepSpec::New(AngularStep {
@@ -2963,7 +2967,7 @@ fn two_lines_from_the_centre_of_an_instance_stay_as_they_were_drawn_when_it_goes
 
 /// A sketch in space with a line from (1, 2, 3) to (4, 2, 7), an arc that goes on from its end in a slanted plane, a
 /// spline through three places and a free line along (1, 2, 2), in this order.
-fn in_space() -> (Sketch, [EntityId; 4]) {
+pub(crate) fn in_space() -> (Sketch, [EntityId; 4]) {
     let s = Sketch::new_spatial(sketch_name(), ground());
     let add = |x: f64, y: f64, z: f64| SketchEdit::AddPoint {
         position: Vec3::new(x, y, z),
@@ -3157,18 +3161,6 @@ fn a_cut_in_space_reaches_every_instance_from_the_seed_and_one_from_an_instance(
     let of_instance = split(&s, last, middle + Vec3::X * 20.0);
     assert_eq!(instances(&of_instance).len(), 1, "the last one is the user's now");
     assert!(instance(&of_instance, first, (2, 1)).is_some());
-}
-
-#[test]
-fn a_pattern_about_a_point_is_of_the_plane() {
-    let (s, [first, ..]) = in_space();
-    let center = s.origin();
-    let refused = Some(SketchError::PlanarOnly(None));
-    for angle in [None, Some(FRAC_PI_3)] {
-        assert_eq!(s.edit(&[add(&s, &[first], about(&s, center, 3, angle))]).err(), refused);
-    }
-    let (s, _) = repeated(&s, &[first], row(10.0, 3));
-    assert_eq!(s.edit(&[change(&s, about(&s, center, 3, None), &[])]).err(), refused);
 }
 
 #[test]

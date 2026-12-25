@@ -950,15 +950,17 @@ impl Sketch {
                 pieces: copied,
             });
         }
-        // The pieces of a seed are seeds in its place. Where a relation is on an instance of it, or a later pattern
-        // repeats that, the entities of the pieces there take its place by the same rules, and so on through the
-        // patterns; the other instances follow when the patterns are settled.
-        self.replace_seed(original, &ids);
+        // The pieces of a seed are seeds in its place, and the first of an axis the axis. Where a relation is on an
+        // instance of it, or a later pattern repeats that or lies about it, the entities of the pieces there take its
+        // place by the same rules, and so on through the patterns; the other instances follow when the patterns are
+        // settled.
+        self.replace_in_patterns(original, &ids);
         self.replace_seed_legs(&e.geometry, &ids)?;
         let mut cut = vec![(original, ids.clone())];
         while let Some((seed, seed_pieces)) = cut.pop() {
             for (copy, instance) in self.instances_of_entity(seed) {
-                if self.constraints_on_entity(copy).is_empty() && !self.is_seed(copy) {
+                let is_followed = self.is_seed(copy) || self.is_axis_of_pattern(copy);
+                if self.constraints_on_entity(copy).is_empty() && !is_followed {
                     continue;
                 }
                 let mut repeated = Vec::with_capacity(seed_pieces.len());
@@ -969,7 +971,7 @@ impl Sketch {
                     continue;
                 }
                 let geometry = self.entity(copy).geometry.clone();
-                self.replace_seed(copy, &repeated);
+                self.replace_in_patterns(copy, &repeated);
                 self.replace_seed_legs(&geometry, &repeated)?;
                 let pieces = repeated
                     .iter()

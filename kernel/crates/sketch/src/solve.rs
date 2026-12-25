@@ -22,9 +22,8 @@ use std::f64::consts::TAU;
 
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, DRAG_WEIGHT, GaussNewton,
-    GaussNewtonResult, LINEAR_RESOLUTION, Matrix, SKETCH_METRIC_TARGET, SolveError, Vec3, Vector, classify,
-    compare_exact, equal_exact,
+    CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, DRAG_WEIGHT, GaussNewton, GaussNewtonResult, LINEAR_RESOLUTION, Matrix,
+    SKETCH_METRIC_TARGET, SolveError, Vec3, Vector, compare_exact, equal_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -37,8 +36,7 @@ use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::{contradicts_itself, followed};
 use crate::id::{EntityId, SketchPointId};
-use crate::pattern::PatternLayout;
-use crate::quantity::turn_through;
+use crate::pattern::{LED_WEIGHT, PatternLayout, TurnAxis};
 use crate::runs_on::{Among, Hinge, Turning};
 use crate::shoulder::Shoulders;
 use crate::sight::{Pointer, Sights};
@@ -338,7 +336,7 @@ fn is_hopeless(sketch: &Sketch, before: Before<'_>) -> bool {
 /// some of it and the rest is where it was, `sketch` itself where all of it has gone along.
 ///
 /// The opening angle of an arc in the plane is measured in the sense in which the arc runs as signs are taken
-/// ([`System::after`]), and the instances of a pattern about a centre lie in the sense of the arc of its step. The
+/// ([`System::after`]), and the instances of a pattern about an axis lie in the sense of the arc of its step. The
 /// solution may have the arc run the other way, as its middle came to lie on the other part of the circle. Then the
 /// sketch is solved with the signs of that solution:
 /// - An opening angle is that of the rest of the circle there ([`Sketch::opening_not_held`]), so the solution does not
@@ -445,6 +443,12 @@ fn solve_at_scale(
         let start = sights.seen(&system.start());
         let mut anchor = start.clone();
         let mut weights = Vector::from_values(vec![1.0; n]);
+        for point in sketch.led_about_lines() {
+            let c = system.point_column(point);
+            for k in 0..system.dimension() {
+                weights[c + k] = LED_WEIGHT;
+            }
+        }
         for pull in drag {
             match *pull {
                 DragPull::Point { point, target, .. } => {
@@ -699,12 +703,12 @@ fn written(sketch: &Sketch, before: Before<'_>, system: &System, x: &Vector) -> 
 
 impl Sketch {
     /// The angle by which an arc in the plane turns from its start through its middle to its end, with the sense it
-    /// runs in ([`turn_through`]).
+    /// runs in.
     fn turn_of(&self, arc: EntityId) -> f64 {
         let arc = self.entity(arc).geometry.arc();
-        let at = |p: SketchPointId| self.point(p).position.xy();
-        let [start, middle, end] = [arc.start, arc.mid, arc.end].map(|p| at(p) - at(arc.center));
-        turn_through(start, middle, end)
+        let at = |p: SketchPointId| self.point(p).position;
+        let axis = TurnAxis::Center(arc.center).placed(at);
+        axis.turn_through(at(arc.start), at(arc.mid), at(arc.end))
     }
 
     /// The first opening angle of an arc in the plane that is the one of the rest of the circle: the arc through its
@@ -731,11 +735,11 @@ impl Sketch {
         })
     }
 
-    /// The first step of a pattern about a centre whose arc runs the other way than in `signs`, from where the sense of
+    /// The first step of a pattern about an axis whose arc runs the other way than in `signs`, from where the sense of
     /// its instances was taken ([`Sketch::instance_motion`]).
     ///
     /// # Preconditions
-    /// `signs` has the points of the steps.
+    /// `signs` has the points of the steps and of the axes.
     ///
     /// # Cost
     /// O(patterns).
@@ -744,15 +748,7 @@ impl Sketch {
             PatternLayout::Circular { turn, .. } => turn.as_ref().map(|turn| turn.step),
             PatternLayout::Linear { .. } => None,
         });
-        let mut run_back = steps.filter(|&step| {
-            let was_counterclockwise = signs.runs_counterclockwise(self.entity(step).geometry.arc());
-            match classify(self.turn_of(step), ANGULAR_RESOLUTION) {
-                Comparison::Less => was_counterclockwise,
-                Comparison::Greater => !was_counterclockwise,
-                // An arc that opens by nothing runs in neither sense.
-                Comparison::Within => false,
-            }
-        });
+        let mut run_back = steps.filter(|&step| self.runs_back(step, signs));
         run_back.next().map(|step| &self.entity(step).name)
     }
 

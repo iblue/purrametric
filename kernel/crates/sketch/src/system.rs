@@ -14,15 +14,16 @@
 //! own rows. A planar sketch has no z column, so its rows are those of the plane exactly.
 //!
 //! **Rows**, in this order: the implicit equations of the entities ascending by ID (an arc keeps start, mid and end
-//! equally far from its centre and mid equally far from start and end; an ellipse keeps its semi-axes perpendicular,
-//! an arc of one also its start, mid and end on the ellipse; a conic keeps its shoulder on the way from the middle of
-//! its chord to its apex; a spline has none; a copy on another turn of a Surface Sketch or an entity of an instance of
-//! a pattern has none, it follows its original), every copy of a point at its original moved by Rᵗᵘʳⁿ ascending by ID
-//! (a copy of a circle shares the radius of its original), every point of an instance that something holds at its
-//! original moved to the instance ascending by ID, the held points (the origin at (0, 0), then every point of a
-//! derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the constraints
-//! ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the order they
-//! were added, so the newer of two contradicting constraints is the one reported.
+//! equally far from its centre and mid equally far from start and end, in space also its centre in the plane of the
+//! three, or as the step of a pattern about a line its centre on that and the three across it; an ellipse keeps its
+//! semi-axes perpendicular, an arc of one also its start, mid and end on the ellipse; a conic keeps its shoulder on the
+//! way from the middle of its chord to its apex; a spline has none; a copy on another turn of a Surface Sketch or an
+//! entity of an instance of a pattern has none, it follows its original), every copy of a point at its original moved
+//! by Rᵗᵘʳⁿ ascending by ID (a copy of a circle shares the radius of its original), every point of an instance that
+//! something holds at its original moved to the instance ascending by ID, the held points (the origin at (0, 0), then
+//! every point of a derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the
+//! constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the
+//! order they were added, so the newer of two contradicting constraints is the one reported.
 //!
 //! **Lengths** that the dimensions hold (a distance, a length, a radius, their ratios and equalities) are measured in
 //! the metric of the sketch, through [`Lengths`]: on the Faces of a Surface Sketch their own, elsewhere the flat's own,
@@ -57,7 +58,7 @@ use pm_geometry::{Curve, CurveEval, PlaneMetric, unroll};
 
 use crate::before::Before;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::entity::{Entity, EntityGeometry, FixedCurveEntity, RoundEntity};
+use crate::entity::{ArcEntity, Entity, EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::lengths::Lengths;
 use crate::pattern::InstanceMotion;
@@ -1322,7 +1323,11 @@ impl System {
                             end: builder.column(a.end),
                         },
                     );
-                    if dimension == 3 {
+                    let across = sketch.line_across_step(id);
+                    if let Some(line) = across {
+                        builder.step_across(a, line);
+                    }
+                    if dimension == 3 && across.is_none() {
                         let arc = builder.arc(id);
                         builder.push(
                             None,
@@ -1822,6 +1827,25 @@ impl Builder<'_> {
             start,
             t0,
             t1,
+        }
+    }
+
+    /// Holds the arc of the step of a pattern about `line` across that, owned by no constraint: its centre on the line
+    /// unless that is one of its ends, and the ways from there to its start, its middle and its end perpendicular to
+    /// it. With these the arc lies in a plane at any opening; two of the three would leave it free to tilt where they
+    /// lie on one line, at a half turn or near a full one.
+    fn step_across(&mut self, arc: &ArcEntity<SketchPointId>, line: EntityId) {
+        let axis = self.line(line);
+        let center = self.column(arc.center);
+        if center != axis.start && center != axis.end {
+            self.on_curve(None, arc.center, line);
+        }
+        for point in [arc.start, arc.mid, arc.end] {
+            let way = LineColumns {
+                start: center,
+                end: self.column(point),
+            };
+            self.push(None, Equation::Perpendicular { a: way, b: axis });
         }
     }
 
