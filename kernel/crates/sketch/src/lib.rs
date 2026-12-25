@@ -25,15 +25,16 @@
 //! A sketch is planar or spatial ([`SketchSpace`]). The points of a planar sketch lie in the plane z = 0 of its frame,
 //! and z is no unknown. A spatial sketch has x, y and z of every point as unknowns and takes points, lines, arcs (in
 //! the plane of their three points) and splines; what works in the plane (circles, ellipses, conics, texts, the shapes
-//! but the arcs, mirrors, patterns, derivations but Convert, tangency of an arc anywhere but at a shared end, regions)
-//! it refuses with [`SketchError::PlanarOnly`] or, for regions, has none. It is split, trimmed and extended where
-//! curves meet in space. The constraints are the same in both; a condition at a point has a row per coordinate, a
-//! condition across a direction one row per component across it (one in the plane, two in space), and distances from
-//! lines and angles have no side or sense in space. Ellipses, splines and texts take fewer constraints and edits than
-//! lines and arcs: only a line and an arc are extended, a text is not split or trimmed and takes no constraint of its
-//! own, an ellipse takes a point on it, a spline by control points continuity at its ends, and a spline through points
-//! tangency and perpendicularity at its ends, by the legs of its handles ([`Sketch::relate_spline_ends`]). A text is
-//! one entity with many curves, the strokes of its outline, which the sketch names after the text.
+//! but the arcs, mirrors, patterns about a point, derivations but Convert, tangency of an arc anywhere but at a shared
+//! end, regions) it refuses with [`SketchError::PlanarOnly`] or, for regions, has none. It is split, trimmed and
+//! extended where curves meet in space. The constraints are the same in both; a condition at a point has a row per
+//! coordinate, a condition across a direction one row per component across it (one in the plane, two in space), and
+//! distances from lines and angles have no side or sense in space. Ellipses, splines and texts take fewer constraints
+//! and edits than lines and arcs: only a line and an arc are extended, a text is not split or trimmed and takes no
+//! constraint of its own, an ellipse takes a point on it, a spline by control points continuity at its ends, and a
+//! spline through points tangency and perpendicularity at its ends, by the legs of its handles
+//! ([`Sketch::relate_spline_ends`]). A text is one entity with many curves, the strokes of its outline, which the
+//! sketch names after the text.
 //!
 //! # Interface
 //!
@@ -80,6 +81,7 @@ mod history;
 mod id;
 mod images;
 mod lengths;
+mod linked;
 mod loops;
 mod mirror;
 mod offset;
@@ -155,6 +157,8 @@ mod end_relation_tests;
 #[cfg(test)]
 mod fixed_curve_tests;
 #[cfg(test)]
+mod linked_tests;
+#[cfg(test)]
 mod metric_tests;
 #[cfg(test)]
 mod mirror_tests;
@@ -220,6 +224,7 @@ pub use fillet::FILLET_CREATES;
 pub use graph::{Arrangement, ArrangementEdge, EntityIntersection, OtherCurve};
 pub use history::SketchHistory;
 pub use id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, SketchPointId};
+pub use linked::Followed;
 pub use loops::{EntityPiece, SketchLoop, SketchSegment};
 pub use offset::AreaBeside;
 pub use path::SketchPath;

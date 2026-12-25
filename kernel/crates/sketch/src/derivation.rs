@@ -13,10 +13,12 @@
 //! hands it to the sketch: [`SketchEdit::AddDerivation`](crate::SketchEdit::AddDerivation) for a new derivation,
 //! [`Sketch::with_derived`] to bring every derivation up to date before a solve.
 //!
-//! **Held.** A derivation whose sources a copy of the sketch could not take over is held ([`Derivation::held`]): it has
-//! no sources anymore and yields, at every regeneration, what it yielded when it was held, where it lay then. Its
-//! points and entities stay fixed for the solver, as those of every derivation, so the constraints on them hold as
-//! before. Nothing brings it back to the model; it can be removed as every derivation.
+//! **Held.** A derivation is held ([`Derivation::held`]) where a copy of the sketch could not take its sources over,
+//! where the user broke its link, and where its sources lie outside the part of the sketch: it has no sources and
+//! yields, at every regeneration, what it yielded when it was held, where it lay then. Its points and entities stay
+//! fixed for the solver, as those of every derivation, so the constraints on them hold as before. The sketch cannot
+//! bring it back to the model; who knows its sources can ([`Sketch::following`]). It can be removed as every
+//! derivation.
 //!
 //! **Names.** A derivation is named after the sketch and its kind, e.g. Sketch 2 / Convert 1. What it yields is named
 //! after the derivation, a role and its sources, `created(derivation, role, sources)`, e.g. the line projected from
@@ -225,8 +227,10 @@ impl DerivationKind {
 ///
 /// Invariant: every point and entity that belongs to this derivation was yielded by it, and is named by the derivation
 /// that took it first ([`Derivation::yielded_name`]), also after that one was removed; a held derivation has no sources
-/// and is no boundary, every other one has at least one source, the boundary none. Established by the editing methods
-/// of the sketch, by [`Sketch::with_derived`] and by [`Sketch::from_content`], which checks it.
+/// and is no boundary, every other one has at least one source, the boundary none; an object belongs to held
+/// derivations or to others, never to both. Established by the editing methods of the sketch, by
+/// [`Sketch::with_derived`], [`Sketch::held_where`] and [`Sketch::following`], and by [`Sketch::from_content`], which
+/// checks all but the last.
 ///
 /// # Cost
 /// About 60 bytes inline, a reference per source on the heap.
@@ -243,7 +247,7 @@ pub struct Derivation {
     /// region.
     pub construction: bool,
     /// Whether the derivation is held (module doc): it has no sources and keeps what it yields, fixed, as it was when
-    /// a copy of its sketch could not take its sources over.
+    /// it was held.
     pub held: bool,
 }
 
@@ -420,6 +424,14 @@ impl DerivedKey {
         self.rank != NO_RANK || self.also.iter().any(|alias| alias.rank != NO_RANK)
     }
 
+    /// Names the sources, the further ones as well, as `name` names them.
+    fn name_sources(&mut self, name: &impl Fn(&Name) -> Name) {
+        let further = self.also.iter_mut().map(|alias| &mut alias.sources);
+        for source in std::iter::once(&mut self.sources).chain(further).flatten() {
+            *source = name(source);
+        }
+    }
+
     /// The key of the part of rank `rank` in the role `role` of the object this key names, under each of its names:
     /// the same sources and further sources, each with the rank `rank` in place of its own; e.g. one of the arcs the
     /// image of a curve splits into.
@@ -550,6 +562,48 @@ impl Derived {
         if self.entities.iter().all(|e| e.key != key) {
             self.entities.push(DerivedEntity { key, geometry });
         }
+    }
+
+    /// This yield with every source, also those of its wholes, named as `name` names it: a yield computed in one state
+    /// for a sketch that knows the objects of that state by other names, e.g. those of another part of an assembly.
+    ///
+    /// # Preconditions
+    /// `name` gives different names to different sources.
+    ///
+    /// # Cost
+    /// One call of `name` per source of every key.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{Derived, DerivedKey, SketchSpace};
+    ///
+    /// let vertex = Name::numbered(None, Token::Import, 1);
+    /// let known = vertex.of_component(&[Name::numbered(None, Token::Component, 2)]);
+    /// let mut derived = Derived::in_space(SketchSpace::Planar);
+    /// derived.point(DerivedKey::new(Token::Projected, vec![vertex]), Vec3::X);
+    /// let derived = derived.with_sources_named(&|name| if *name == known { name.clone() } else { known.clone() });
+    /// assert_eq!(derived.points[0].key, DerivedKey::new(Token::Projected, vec![known]));
+    /// ```
+    pub fn with_sources_named(mut self, name: &impl Fn(&Name) -> Name) -> Derived {
+        for point in &mut self.points {
+            point.key.name_sources(name);
+        }
+        for entity in &mut self.entities {
+            entity.key.name_sources(name);
+        }
+        self.wholes = self.wholes.map(|wholes| {
+            let Wholes { derived, mut pieces } = *wholes;
+            for key in pieces.iter_mut().flatten() {
+                key.name_sources(name);
+            }
+            Box::new(Wholes {
+                derived: derived.with_sources_named(name),
+                pieces,
+            })
+        });
+        self
     }
 }
 

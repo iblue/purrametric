@@ -24,6 +24,7 @@
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+mod component;
 mod group;
 mod keys;
 mod link;

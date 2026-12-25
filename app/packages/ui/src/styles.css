@@ -1095,8 +1095,12 @@ button {
   width: 14px;
   height: 14px;
 }
-.pm-li-btn:hover {
+.pm-li-btn:hover:not(:disabled) {
   color: var(--accent);
+}
+.pm-li-btn:disabled {
+  cursor: default;
+  opacity: 0.35;
 }
 .pm-selbox {
   min-height: 44px;

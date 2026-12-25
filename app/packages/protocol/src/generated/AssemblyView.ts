@@ -46,7 +46,8 @@ explodes: Array<ExplodedViewView>,
  */
 exploded: NameId | null, 
 /**
- * Why patterns, mirrors or the exploded view shown place or move nothing.
+ * Why patterns, mirrors or the exploded view shown place or move nothing, and which in-context values lost their
+ * source or were not brought up to date.
  */
 problems: Array<ErrorView>, 
 /**

@@ -1,18 +1,26 @@
 // The page of the feature settings while a sketch is open: its status, the hint of the active tool, the selection with
-// the relations it allows, the derivations and constraints of the selection, and the commands that close the sketch;
-// or the page of a pattern of the sketch, or of a value a command of it asks for (e.g. the distance of Offset
-// Entities).
-import type { NameId } from '@purrametric/protocol';
-import { named, sketchStatus, viewObjects } from '@purrametric/store';
+// the relations it allows, the derivations and constraints of the selection, the links to other components of the
+// assembly, and the commands that close the sketch; or the page of a pattern of the sketch, or of a value a command of
+// it asks for (e.g. the distance of Offset Entities).
+import type { ErrorView, NameId, Revived, SketchDerivationView, SketchLinkView } from '@purrametric/protocol';
+import { named, sketchStatus, outsideObjects } from '@purrametric/store';
 
 import { commandById } from '../../commands/registry';
 import { useValueEntry } from '../../components/DimensionEditor';
 import { commandAction, ErrorBox, PageHeader } from '../../components/PageHeader';
 import { useCommandContext } from '../../components/use-commands';
-import { useNameLabel, useOwnNameLabel, useTranslate, useUi, useUiContext } from '../../context';
+import {
+  useAppState,
+  useNameLabel,
+  useOwnNameLabel,
+  useTranslate,
+  useUi,
+  useUiContext,
+  useVocabulary,
+} from '../../context';
 import { CONTINUITY_OPTIONS } from '../../evaluate/settings';
 import { CheckField, ChoiceField, MeasureField, Section, ValueRow, WholeNumberField } from '../../features/fields';
-import { requestErrorMessage } from '../../i18n/errors';
+import { errorMessage, requestErrorMessage } from '../../i18n/errors';
 import { formatNumber, type MessageKey } from '../../i18n/i18n';
 import { Icon } from '../../icons';
 import type { DimensionEditing } from '../../ui-store';
@@ -49,6 +57,9 @@ const BRIDGE_END_LABELS: readonly [BridgeEndLabels, BridgeEndLabels] = [
   { continuity: 'sketch.bridgeContinuity2', tension: 'sketch.bridgeTension2', flip: 'sketch.bridgeFlip2' },
 ];
 
+/** How the codes begin by which an assembly says that a value of a part no longer follows what it was taken from. */
+const LOST_LINK = 'InContext.Lost.';
+
 /** Properties of the fields of one end of the bridge. */
 interface BridgeEndFieldsProps {
   readonly labels: BridgeEndLabels;
@@ -82,6 +93,101 @@ function BridgeEndFields({ labels, value, change }: BridgeEndFieldsProps) {
   );
 }
 
+/** Whether a problem of the assembly is that the derivation `name` of a sketch no longer follows a component. */
+function isLostLink({ code, objects }: Revived<ErrorView>, name: NameId): boolean {
+  return code.startsWith(LOST_LINK) && objects[0] === name;
+}
+
+/**
+ * The derivations of the open sketch listed on its page, each with its distance if it is an offset, the component it
+ * follows if it takes its geometry from one, and what can be done with it: another distance, and to break its link,
+ * after which it keeps its geometry where it is. The boundary of the Faces of a Surface Sketch keeps its link, as the
+ * sketch lies on them; a link made from another place of the part in the assembly can only be broken there, which its
+ * button says. Below them stands which of them no longer follow their component, with the reason.
+ */
+function DerivationList({ derivations }: { readonly derivations: readonly Revived<SketchDerivationView>[] }) {
+  const t = useTranslate();
+  const nameLabel = useNameLabel();
+  const ownNameLabel = useOwnNameLabel();
+  const words = useVocabulary();
+  const { app, ui } = useUiContext();
+  const locale = useUi((state) => state.locale);
+  const problems = useAppState((state) => state.assembly?.view.problems) ?? [];
+  if (derivations.length === 0) {
+    return null;
+  }
+  const component = (path: readonly NameId[]) => words.component(path) ?? words.list(path.map(nameLabel));
+  const followed = ({ component: path, from }: Revived<SketchLinkView>) =>
+    from === null
+      ? t('sketch.link.follows', { component: component(path) })
+      : t('sketch.link.followsFrom', { component: component(path), place: component(from) });
+  const notes = ({ kind, link, held }: Revived<SketchDerivationView>): readonly string[] => [
+    ...(kind.type === 'offset' ? [t('sketch.offsetDistance', { distance: formatNumber(locale, kind.distance) })] : []),
+    ...(link === null ? [] : [followed(link)]),
+    ...(held && link === null ? [t('sketch.link.none')] : []),
+  ];
+  return (
+    <Section title="sketch.derivations" icon="convert">
+      <ul className="pm-list">
+        {derivations.map((derivation) => {
+          const offset = existingOffsetDraft(derivation);
+          const { name, kind, link, held, sources } = derivation;
+          const from = link?.from ?? null;
+          const linked = !held && sources.length > 0 && kind.type !== 'boundary';
+          const breaks =
+            from === null ? t('sketch.link.break') : t('sketch.link.elsewhere', { place: component(from) });
+          return (
+            <li
+              key={name}
+              onPointerEnter={() => app.actions.setHover(name)}
+              onPointerLeave={() => app.actions.setHover(null)}
+            >
+              <span>
+                {ownNameLabel(name)}
+                {notes(derivation).map((note) => (
+                  <span key={note} className="pm-li-value">
+                    {note}
+                  </span>
+                ))}
+              </span>
+              {offset && (
+                <button
+                  className="pm-li-btn"
+                  title={t('sketch.editOffset')}
+                  aria-label={t('sketch.editOffset')}
+                  onClick={() => ui.setState({ dimension: { draft: offset, place: OFFSET_PAGE } })}
+                >
+                  <Icon name="edit" />
+                </button>
+              )}
+              {(from !== null || linked) && (
+                <button
+                  className="pm-li-btn"
+                  title={breaks}
+                  aria-label={breaks}
+                  disabled={from !== null}
+                  onClick={() => {
+                    // The row goes from under the pointer, which then leaves it unseen.
+                    app.actions.setHover(null);
+                    editInTurn(app, ui, [{ type: 'holdDerivation', derivation: named(name) }]);
+                  }}
+                >
+                  <Icon name="breakLink" />
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {derivations
+        .flatMap(({ name, link }) => (link === null ? [] : problems.filter((problem) => isLostLink(problem, name))))
+        .map((problem) => (
+          <ErrorBox key={JSON.stringify(problem)} message={errorMessage(locale, problem, nameLabel)} />
+        ))}
+    </Section>
+  );
+}
+
 function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation }) {
   const t = useTranslate();
   const nameLabel = useNameLabel();
@@ -97,11 +203,13 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
   const status = sketchStatus(sketch);
   const tool = uiState.sketchTool;
   const selected = new Set(state.selection);
-  const lookup = lookupSketch(sketch, viewObjects(state.views.Base));
+  const lookup = lookupSketch(sketch, outsideObjects(state));
   const text = selectedText(state.selection, lookup);
   const fullness = tool === 'conic' ? previewedFullness(lookup) : null;
-  const derivationsOfSelection = sketch.derivations.filter(
+  // The links to other components always show: what follows another component is no matter of the selection.
+  const listedDerivations = sketch.derivations.filter(
     (derivation) =>
+      derivation.link !== null ||
       selected.has(derivation.name) ||
       sketch.entities.some((entity) => entity.derivation === derivation.name && selected.has(entity.name)) ||
       sketch.points.some((point) => point.derivation === derivation.name && selected.has(point.name)),
@@ -226,37 +334,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
           )}
         </Section>
       )}
-      {derivationsOfSelection.length > 0 && (
-        <Section title="sketch.derivations" icon="convert">
-          <ul className="pm-list">
-            {derivationsOfSelection.map((derivation) => {
-              const offset = existingOffsetDraft(derivation);
-              return (
-                <li key={derivation.name}>
-                  <span>
-                    {nameLabel(derivation.name)}
-                    {derivation.kind.type === 'offset' && (
-                      <span className="pm-li-value">
-                        {t('sketch.offsetDistance', { distance: formatNumber(locale, derivation.kind.distance) })}
-                      </span>
-                    )}
-                  </span>
-                  {offset && (
-                    <button
-                      className="pm-li-btn"
-                      title={t('sketch.editOffset')}
-                      aria-label={t('sketch.editOffset')}
-                      onClick={() => ui.setState({ dimension: { draft: offset, place: OFFSET_PAGE } })}
-                    >
-                      <Icon name="edit" />
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </Section>
-      )}
+      <DerivationList derivations={listedDerivations} />
       <PatternList sketch={sketch} selection={state.selection} />
       {constraintsOfSelection.length > 0 && (
         <Section title="sketch.constraints" icon="horizontal">

@@ -130,10 +130,11 @@ export function useTranslate(): Translate {
   return useMemo(() => (key: MessageKey, params?: MessageParams) => translate(locale, key, params), [locale]);
 }
 
-/** The words of names in the chosen language. */
+/** The words of names in the chosen language, with the components of the assembly the session holds. */
 export function useVocabulary(): NameVocabulary {
   const locale = useUi((state) => state.locale);
-  return useMemo(() => nameVocabulary(locale), [locale]);
+  const assembly = useAppState((state) => state.assembly?.view ?? null);
+  return useMemo(() => nameVocabulary(locale, assembly), [locale, assembly]);
 }
 
 /**

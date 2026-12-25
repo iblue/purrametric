@@ -9,9 +9,10 @@ import {
   canUndoDocument,
   documentReady,
   isReady,
+  neighbourOf,
   type Op,
+  outsideObjects,
   selectedFeature,
-  viewObjects,
 } from '@purrametric/store';
 import type { DisplayStyle } from '@purrametric/viewer/api';
 
@@ -346,9 +347,9 @@ const CONSTRAINT_LOOK: { readonly [K in ConstraintKind]: { icon: IconName; label
   onPlane: { icon: 'onPlane', label: 'constraint.onPlane', tip: 'tip.constraint.onPlane' },
 };
 
-/** The open sketch by name, with the objects of the model before it, or none if no sketch is open. */
+/** The open sketch by name, with the objects outside it, or none if no sketch is open. */
 function openLookup(state: AppState) {
-  return state.sketch ? lookupSketch(state.sketch, viewObjects(state.views.Base)) : null;
+  return state.sketch ? lookupSketch(state.sketch, outsideObjects(state)) : null;
 }
 
 /** The operations of a constraint kind on the sketch's selection. */
@@ -391,13 +392,14 @@ function convertedSplines({ state }: CommandContext): readonly Op[] {
   return state.sketch ? convertSplineOps(state.selection, lookupSketch(state.sketch)) : [];
 }
 
-/** The operation that takes the objects of the model among the open sketch's selection into it by a derivation. */
+/** The operations that take the objects outside the open sketch among its selection into it by a derivation. */
 function derivation(kind: DerivationKindSpec, { state, uiState }: CommandContext): readonly Op[] {
   const lookup = openLookup(state);
-  return lookup ? derivationOps(state.selection, lookup, kind, uiState.construction) : [];
+  const componentOf = (name: NameId) => neighbourOf(state, name)?.join() ?? '';
+  return lookup ? derivationOps(state.selection, lookup, kind, uiState.construction, componentOf) : [];
 }
 
-/** The objects of the model among the open sketch's selection that an offset takes. */
+/** The objects outside the sketch among the open sketch's selection that an offset takes. */
 function offsetSources({ state }: CommandContext): readonly number[] {
   const lookup = openLookup(state);
   return lookup ? derivationSources(state.selection, lookup, 'offset') : [];

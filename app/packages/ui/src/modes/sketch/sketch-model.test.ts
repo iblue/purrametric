@@ -461,7 +461,7 @@ describe('seenOf', () => {
 
 /** The derivation `name` that takes the object `source` of the model into the sketch. */
 function taking(name: NameId, source: NameId) {
-  return { name, kind: { type: 'convert' }, sources: [source], construction: true, held: false } as const;
+  return { name, kind: { type: 'convert' }, sources: [source], construction: true, held: false, link: null } as const;
 }
 
 describe('hasRelation', () => {

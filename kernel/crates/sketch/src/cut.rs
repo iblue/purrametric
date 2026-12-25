@@ -258,9 +258,10 @@ impl Sketch {
 
     /// Extends a line or an arc at `end` to its nearest intersection with `target` beyond that end and keeps the end
     /// there with `PointOnCurve` if the target takes it ([`Sketch::hold_on`]). An arc keeps its centre and grows around
-    /// it, short of closing on its other end; its mid point moves to the middle. Other entities that share the end
-    /// point move with it, and so do the images of the end about lines ([`Sketch::carry_images`]). Returns the name of
-    /// the new constraint, if there is one.
+    /// it, short of closing on its other end; its mid point moves to the middle or, where something else holds it, gives
+    /// way to a new one ([`Sketch::move_middle`]). Other entities that share the end point move with it, and so do the
+    /// images of the end about lines ([`Sketch::carry_images`]). Returns the names of the new constraint, if there is
+    /// one, and of what a new middle brings.
     ///
     /// # Preconditions
     /// The end is not held ([`Sketch::refuse_held`]).
@@ -368,12 +369,62 @@ impl Sketch {
             return Err(SketchError::NoIntersection(e.name));
         };
         self.set_position(end, curve.curve.eval(t));
-        if let EntityGeometry::Arc(a) = &e.geometry {
+        let mut of_middle = Vec::new();
+        if matches!(e.geometry, EntityGeometry::Arc(_)) {
             let (from, to) = if at_end { (curve.t0, t) } else { (t, curve.t1) };
-            self.set_position(a.mid, curve.curve.eval((from + to) / 2.0));
+            of_middle = self.move_middle(entity, curve.curve.eval((from + to) / 2.0))?;
         }
         self.carry_images(end);
-        Ok(self.hold_on(end, target).into_iter().collect())
+        Ok(self.hold_on(end, target).into_iter().chain(of_middle).collect())
+    }
+
+    /// Gives an arc whose extent changed its middle at `position`. The point that is its middle goes there if it is
+    /// that and nothing else ([`Sketch::is_middle_alone`]) and not held. Otherwise the arc gets a new one, and the old
+    /// one stays, held on the circle, for what is said of it; one of an instance that is alone goes with it.
+    ///
+    /// # Returns
+    /// The names of the new middle, if there is one, and of the constraint that holds the old one, if it stays.
+    ///
+    /// # Preconditions
+    /// `arc` is an arc.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::check_constraint`].
+    ///
+    /// # Cost
+    /// That of [`Sketch::is_middle_alone`].
+    pub(crate) fn move_middle(&mut self, arc: EntityId, position: Vec3) -> Result<Vec<Name>, SketchError> {
+        let middle = self.entity(arc).geometry.arc().mid;
+        let is_alone = self.is_middle_alone(middle);
+        if is_alone && !self.is_held(middle) {
+            self.set_position(middle, position);
+            return Ok(Vec::new());
+        }
+        let (new, name) = self.insert_point(position);
+        self.replace_in(arc, middle, new);
+        if is_alone && self.point(middle).instance.is_some() {
+            return Ok(vec![name]);
+        }
+        let on_circle = Constraint::Geometric(GeometricConstraint::PointOnCurve {
+            point: middle,
+            curve: arc,
+        });
+        self.check_constraint(&on_circle)?;
+        Ok(vec![name, self.insert_constraint(on_circle).1])
+    }
+
+    /// True if a point is the middle of one arc and nothing else: no other entity and no constraint uses it, nor one
+    /// of the points that repeat it in an instance or on another turn, beyond the arc each of these is the middle of.
+    ///
+    /// # Preconditions
+    /// The point is the middle of an arc.
+    ///
+    /// # Cost
+    /// O(points), and O(entities + constraints) per point that repeats it.
+    pub(crate) fn is_middle_alone(&self, middle: SketchPointId) -> bool {
+        self.points()
+            .filter(|&(id, _)| self.origins_of(id).any(|origin| origin == middle))
+            .all(|(id, _)| self.entities_on_point(id).len() <= 1 && self.constraints_on_point(id).is_empty())
     }
 
     /// Keeps a point of an edit on a curve with `PointOnCurve` if the curve takes that constraint

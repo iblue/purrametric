@@ -28,7 +28,8 @@ use crate::measure::{
 use crate::model::{MeshQualityView, ModelView, ViewKind};
 use crate::name::{NameId, NameNode};
 use crate::sketch::{
-    CopyLossView, DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView, UnwrapStageView,
+    CopyLossView, DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView,
+    SurroundingObjectView, UnwrapStageView,
 };
 use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdView};
 use crate::translation::TranslationView;
@@ -308,6 +309,16 @@ pub enum RequestBody {
         /// Where a line being drawn starts, in the sketch's coordinates, if one is: it adds the tangent points and the
         /// feet from there. Without effect in a 3D sketch.
         anchor: Option<[f64; 3]>,
+        /// The components of the assembly around the part, each by its path from the root, whose edges the pointer
+        /// snaps to as well; none outside an edit in context.
+        around: Vec<Vec<NameId>>,
+    },
+    /// The names by which the open sketch of a part edited in context knows the faces, the edges and the vertices of
+    /// another component, by which every operation on the sketch takes them. Changes nothing. The reply is
+    /// [`ReplyBody::SketchSurroundings`].
+    SketchSurroundings {
+        /// The component: an occurrence of a part, by its path from the root.
+        path: Vec<NameId>,
     },
     /// Tell what the kernel knows about an object of the model in the state the main view shows (a face, an edge or
     /// a vertex), for the inspectors of the UI (X-Ray, the debug tools).
@@ -885,6 +896,11 @@ pub enum ReplyBody {
     SnapPoints {
         /// The points, in the order the kernel offers them.
         points: Vec<SnapPointView>,
+    },
+    /// The answer to [`RequestBody::SketchSurroundings`].
+    SketchSurroundings {
+        /// The faces, the edges and the vertices of the component.
+        objects: Vec<SurroundingObjectView>,
     },
     /// The answer to [`RequestBody::Inspect`].
     Inspection {

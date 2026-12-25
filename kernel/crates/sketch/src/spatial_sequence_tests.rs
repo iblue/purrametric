@@ -1,6 +1,6 @@
 //! Random sequences of what a user does to a 3D sketch: drawing lines, arcs and splines, relating them to each other,
 //! to the axes and the planes of the frame and to edges of the model, dimensioning, splitting, trimming, extending,
-//! dragging points and whole curves along any line of sight, and changing the model under the sketch. After every act
+//! repeating in patterns, dragging points and whole curves along any line of sight, and changing the model under the sketch. After every act
 //! the sketch is measured from the places of its points alone, without the equations the solver uses. A sequence
 //! depends on its number only, so that one that fails is found again. Every build runs the first ones, and
 //! [`many_spatial_sequences_are_told`] any others.
@@ -18,10 +18,12 @@ use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{
-    ArcEntity, ControlPointSplineEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity,
+    ArcEntity, ControlPointSplineEntity, Entity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity,
+    LineEntity,
 };
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
+use crate::pattern::{LinearStep, PatternDirection, PatternLayout, PatternSpec, Spacing, StepSpec};
 use crate::sequence_tests::{Doing, chosen};
 use crate::shape::Shape;
 use crate::sight::Pointer;
@@ -47,6 +49,10 @@ const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
 /// How far a point on two curves that touch may slide along them, in mm: √(2 · resolution · radius) for the largest
 /// radius a sequence comes to, about ten times the room.
 const TOUCH: f64 = 0.05;
+
+/// How many patterns a sequence makes at most: patterns of patterns multiply what there is, and with two one can repeat
+/// an instance of the other.
+const MOST_PATTERNS: usize = 2;
 
 /// The steps of a drag, each solved from the one before it as while the pointer moves.
 const DRAG_STEPS: u32 = 5;
@@ -597,6 +603,44 @@ impl Hand {
         })
     }
 
+    /// A new direction of a pattern with two or three instances.
+    fn pattern_direction(&mut self, along: Option<Name>) -> PatternDirection<SketchRef> {
+        PatternDirection {
+            step: StepSpec::New(LinearStep {
+                along: along.as_ref().map(named),
+                reverse: self.once_in(2),
+                distance: self.random.between(0.1, 0.5) * ROOM,
+            }),
+            spacing: Spacing::Step,
+            count: if self.once_in(2) { 2 } else { 3 },
+        }
+    }
+
+    /// A pattern of up to two entities the user drew, in a row along a line of the sketch or along x, or in a grid;
+    /// none where there are patterns enough.
+    fn repeat(&mut self, s: &Sketch) -> Option<SketchEdit> {
+        if s.patterns().count() == MOST_PATTERNS {
+            return None;
+        }
+        let drawn = s
+            .entities()
+            .filter(|(_, e)| is_curve(&e.geometry) && !e.is_taken() && !e.construction);
+        let drawn: Vec<Name> = drawn.map(|(_, e)| e.name.clone()).collect();
+        let seeds: BTreeSet<Name> = [self.of(&drawn)?, self.of(&drawn)?].into();
+        let along = if self.once_in(2) { self.entity(s, is_line) } else { None };
+        let first = self.pattern_direction(along);
+        let second = if self.once_in(3) {
+            Some(self.pattern_direction(None))
+        } else {
+            None
+        };
+        Some(SketchEdit::AddPattern {
+            seeds: seeds.iter().map(named).collect(),
+            layout: PatternSpec::Linear { first, second },
+            skipped: Vec::new(),
+        })
+    }
+
     /// A curve with a place on it, off its ends.
     fn on_curve(&mut self, s: &Sketch) -> Option<(Name, Vec3)> {
         let name = self.entity(s, is_curve)?;
@@ -609,7 +653,8 @@ impl Hand {
 
     /// Any of these; none if the sketch has not what it needs.
     fn any(&mut self, s: &Sketch) -> Option<Act> {
-        let edit = match self.below(22) {
+        let edit = match self.below(23) {
+            22 => self.repeat(s)?,
             0 => return Some(Act::Edit(self.draw(s))),
             18 => return self.draw_arc(s).map(Act::Edit),
             19 => return self.extend(s).map(Act::Edit),
@@ -877,6 +922,26 @@ fn assert_sound(s: &Sketch, case: &str) {
             );
         }
     }
+    for (id, p) in s.points() {
+        let Some(instance) = p.instance else { continue };
+        let PatternLayout::Linear { first, second } = &s.pattern(instance.pattern).layout else {
+            panic!("{case}: a pattern in space goes along directions")
+        };
+        let way = |step: EntityId, times: u32| {
+            let [from, to] = line(s, step).expect("a step is a line");
+            (to - from) * f64::from(times)
+        };
+        let shift = way(first.step, instance.steps.first)
+            + second
+                .as_ref()
+                .map_or(Vec3::ZERO, |d| way(d.step, instance.steps.second));
+        let beside = place(s, id).dist(place(s, instance.of) + shift);
+        assert!(
+            beside <= OFF,
+            "{case}: {:?} is {beside} beside its place in the instance",
+            p.name
+        );
+    }
     let content = s.content();
     let points = s.points().map(|(_, p)| &p.name);
     let names: Vec<&Name> = points.chain(s.entities().map(|(_, e)| &e.name)).collect();
@@ -923,43 +988,55 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
         _ => None,
     };
     let was = before.entity_id(name).expect("what is cut was there");
-    // What the end or the curve is held by, e.g. its length, does not let it go on alone.
-    let is_held = extended.is_some_and(|end| {
-        let end = before.point_id(end).expect("the end was there");
-        let others = [before.constraints_on_entity(was), before.constraints_on_point(end)].concat();
-        let points = before.entity(was).geometry.points();
-        !others.is_empty()
-            || points
-                .iter()
-                .any(|&p| !before.constraints_on_point(p).is_empty() || before.entities_on_point(p).len() > 1)
-    });
+    // What the curve or a point of it is held by, there or in an instance, e.g. its length, does not let it go on alone.
+    let mut shown = vec![was];
+    let mut next = 0;
+    while let Some(&one) = shown.get(next) {
+        next += 1;
+        shown.extend(
+            before
+                .instances_of_entity(one)
+                .into_iter()
+                .map(|(instance, _)| instance),
+        );
+    }
+    let is_held = extended.is_some()
+        && shown.iter().any(|&one| {
+            let points = before.entity(one).geometry.points();
+            !before.constraints_on_entity(one).is_empty()
+                || points
+                    .iter()
+                    .any(|&p| !before.constraints_on_point(p).is_empty() || before.entities_on_point(p).len() > 1)
+        });
     if is_held {
         return;
     }
     // The derivative by the parameter of a piece is less than that of the whole, so a handle goes along its leg towards
-    // the end it is the handle of.
-    let handles: Vec<(Name, [Vec3; 2])> = match &before.entity(was).geometry {
-        EntityGeometry::InterpolatingSpline(spline) => {
-            let ends = [spline.points.first(), spline.points.last()];
-            let legs = ends.into_iter().zip(spline.handles());
-            legs.filter_map(|(end, handle)| Some((*end?, *handle?)))
-                .map(|(end, handle)| {
-                    (
-                        before.point(handle).name.clone(),
-                        [end, handle].map(|p| place(before, p)),
-                    )
-                })
-                .collect()
+    // the end it is the handle of, and its images along theirs.
+    let mut handles: Vec<(Name, [Vec3; 2])> = Vec::new();
+    for &one in &shown {
+        let EntityGeometry::InterpolatingSpline(spline) = &before.entity(one).geometry else {
+            continue;
+        };
+        for (end, handle) in [spline.points.first(), spline.points.last()]
+            .into_iter()
+            .zip(spline.handles())
+        {
+            if let (Some(&end), Some(&handle)) = (end, handle) {
+                let places = [end, handle].map(|p| place(before, p));
+                handles.push((before.point(handle).name.clone(), places));
+            }
         }
-        _ => Vec::new(),
-    };
+    }
     let is_shortened = |name: &Name, at: Vec3| {
         handles.iter().any(|(handle, [end, was])| {
             let share = at.dist(*end) / was.dist(*end);
             handle == name && share < 1.0 && at.dist(*end + (*was - *end) * share) <= OFF
         })
     };
-    for (_, p) in before.points().filter(|(_, p)| Some(&p.name) != extended) {
+    // The images of an end that is extended go with it.
+    let goes = |p: SketchPointId| extended.is_some_and(|end| before.point(before.root_of(p)).name == *end);
+    for (_, p) in before.points().filter(|&(id, _)| !goes(id)) {
         let Ok(id) = after.point_id(&p.name) else { continue };
         let moved = place(after, id).dist(p.position);
         // The middle of an arc goes to the middle of what it is after.
@@ -994,14 +1071,17 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
         };
         ids.iter().map(one).fold(f64::INFINITY, f64::min)
     };
-    let now: Vec<EntityId> = match extended {
-        Some(_) => vec![after.entity_id(name).expect("what is extended stays")],
+    // An instance that is extended becomes an entity of the user under a new name.
+    let stayed = extended.and_then(|_| after.entity_id(name).ok());
+    let now: Vec<EntityId> = match stayed {
+        Some(id) => vec![id],
         None => {
-            let is_piece = |e: &Name| before.entity_id(e).is_err();
-            let curves = after.entities().filter(|(_, e)| is_piece(&e.name));
+            // What a cut of a seed makes in the instances lies there.
+            let is_piece = |e: &Entity| before.entity_id(&e.name).is_err() && e.instance.is_none();
             // The legs a piece of a spline gets are no pieces.
             let same = |g: &Geometry| std::mem::discriminant(g) == std::mem::discriminant(&before.entity(was).geometry);
-            curves.filter(|(_, e)| same(&e.geometry)).map(|(id, _)| id).collect()
+            let pieces = after.entities().filter(|(_, e)| is_piece(e) && same(&e.geometry));
+            pieces.map(|(id, _)| id).collect()
         }
     };
     let beside = |from: &Sketch, ids: &[EntityId], onto: &Sketch, on: &[EntityId]| {

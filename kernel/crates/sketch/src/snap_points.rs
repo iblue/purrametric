@@ -46,6 +46,48 @@ pub struct SnapCurve {
     pub points: Vec<SnapPoint>,
 }
 
+impl SnapCurve {
+    /// This curve outside the sketch and its points under the name `name`: for a sketch that knows the object by
+    /// another name than the state that supplies the curve.
+    ///
+    /// # Cost
+    /// O(points of the curve).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{EntityGeometry, LineEntity, SnapCurve, SnapKind, SnapPoint};
+    ///
+    /// let edge = Name::numbered(None, Token::Import, 1);
+    /// let middle = SnapKind::Midpoint { curve: edge.clone() };
+    /// let curve = SnapCurve {
+    ///     name: edge.clone(),
+    ///     geometry: EntityGeometry::Line(LineEntity { start: -Vec3::X, end: Vec3::X }),
+    ///     points: vec![SnapPoint { position: Vec3::ZERO, seen: Vec3::ZERO, kind: middle, turn: 0 }],
+    /// };
+    /// let known = edge.of_component(&[Name::numbered(None, Token::Component, 2)]);
+    /// let curve = curve.named(&known);
+    /// assert_eq!(curve.name, known);
+    /// assert_eq!(curve.points[0].kind, SnapKind::Midpoint { curve: known });
+    /// ```
+    pub fn named(mut self, name: &Name) -> SnapCurve {
+        for point in &mut self.points {
+            match &mut point.kind {
+                SnapKind::Midpoint { curve }
+                | SnapKind::ArcMiddle { curve }
+                | SnapKind::Center { curve }
+                | SnapKind::Quadrant { curve, .. }
+                | SnapKind::Tangent { curve }
+                | SnapKind::Foot { curve, .. } => curve.clone_from(name),
+                SnapKind::Intersection { .. } => panic!("the points of a curve alone are no intersections"),
+            }
+        }
+        self.name.clone_from(name);
+        self
+    }
+}
+
 /// The axis through the centre of a circle that a quadrant lies on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnapAxis {

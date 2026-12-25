@@ -132,7 +132,7 @@ impl Images {
             Err(instance) => {
                 let pattern = &sketch.pattern(self.pattern).name;
                 let name = Sketch::instance_name(pattern, &sketch.point(instance.of).name, instance.steps.index());
-                let at = sketch.point(instance.of).position.xy();
+                let at = sketch.point(instance.of).position;
                 let position = sketch.place_in(self.pattern, at, instance.steps);
                 let id = sketch.insert_named_point(name, position);
                 sketch.set_point_instance(id, instance);

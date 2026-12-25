@@ -351,6 +351,7 @@ function useAssemblyDrawing(viewer: Viewer | null) {
   const hover = useAppState((state) => state.hover);
   const mode = useAppState((state) => state.mode);
   const placing = useUi((state) => state.placing);
+  const neighbours = useAppState((state) => state.neighbours);
   const shown = useMemo(() => {
     if (assembly === null) {
       return null;
@@ -358,8 +359,8 @@ function useAssemblyDrawing(viewer: Viewer | null) {
     const focus = mode.kind === 'assembly' ? pageFocus(mode.page, assembly.view) : null;
     const held = mode.kind === 'assembly' ? pageComponents(mode.page) : emphasizedMembers(assembly, selection);
     const selected = focus === null ? held : [];
-    return shownAssembly(assembly, { selected, hover, focus }, mode.kind === 'assembly' ? placing : null);
-  }, [assembly, selection, hover, mode, placing]);
+    return shownAssembly(assembly, { selected, hover, focus }, mode.kind === 'assembly' ? placing : null, neighbours);
+  }, [assembly, selection, hover, mode, placing, neighbours]);
   useEffect(() => {
     viewer?.setAssembly(shown);
   }, [viewer, shown]);

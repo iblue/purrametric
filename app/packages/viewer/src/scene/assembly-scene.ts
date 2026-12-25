@@ -10,8 +10,9 @@ import { EMPHASIS_NONE, emphasisCode } from '../emphasis';
 import type { Bounds } from '../math/bounds';
 import { BoundsBuilder, boundsCorners } from '../math/bounds';
 import { frameToWorld } from '../math/frame';
+import { pointAt } from '../math/vec3';
 import { sameValue } from '../same';
-import type { ViewGeometry } from './view-geometry';
+import type { PickPolyline, ViewGeometry } from './view-geometry';
 import { assembleViewGeometry, bodyNumber } from './view-geometry';
 import { ViewState } from './view-state';
 
@@ -48,6 +49,12 @@ interface DefinitionUnits {
   readonly states: ReadonlyMap<NameId, ViewState>;
 }
 
+/** An object the caller knows by a name of its own (see `Placement.known`): its placement and its name there. */
+interface KnownObject {
+  readonly placement: Placement;
+  readonly object: NameId;
+}
+
 /**
  * The assembly shown. Invariant: every placement's definition has its units, assembled from the view shown; `revision`
  * grows with every change, so that the GPU copy can tell whether it is current. The caches are of the assembly shown.
@@ -58,6 +65,7 @@ export class AssemblyScene {
   private placedCache: readonly PlacedUnit[] | null = null;
   private boundsCache: { readonly bounds: Bounds | null } | null = null;
   private looksCache: readonly Look[] | null = null;
+  private knownCache: ReadonlyMap<NameId, KnownObject> | null = null;
   private revisionNumber = 0;
 
   /**
@@ -105,6 +113,7 @@ export class AssemblyScene {
     this.placedCache = null;
     this.boundsCache = null;
     this.looksCache = null;
+    this.knownCache = null;
     this.revisionNumber++;
     return true;
   }
@@ -137,8 +146,7 @@ export class AssemblyScene {
       const instances = new Map<AssemblyUnit, UnitInstance[]>();
       this.placements.forEach((placement, index) => {
         for (const unit of this.unitsOf(placement).units) {
-          const own = placement.bodies.find((moved) => moved.body === unit.body);
-          const instance = { placement: index, pose: own?.pose ?? placement.pose };
+          const instance = { placement: index, pose: poseOf(placement, unit.body) };
           const list = instances.get(unit);
           if (list === undefined) {
             instances.set(unit, [instance]);
@@ -201,12 +209,119 @@ export class AssemblyScene {
     return this.looksCache;
   }
 
+  /**
+   * The edge a placement knows by `name` (see `Placement.known`), in world coordinates; empty if none does, or for an
+   * object of another kind.
+   *
+   * # Cost
+   * O(k) for the k objects known the first time after a change, then O(e) for the e edges of the definition.
+   */
+  knownEdge(name: NameId): readonly PickPolyline[] {
+    const known = this.knownObjects().get(name);
+    if (known === undefined) {
+      return [];
+    }
+    const { placement, object } = known;
+    for (const unit of this.unitsOf(placement).units) {
+      const edge = unit.geometry.edges.find((candidate) => candidate.name === object);
+      if (edge !== undefined) {
+        return [{ name, points: placedPoints(poseOf(placement, unit.body), edge.points) }];
+      }
+    }
+    return [];
+  }
+
+  /**
+   * The objects placements know by `names` (see `Placement.known`), under these names and in world coordinates, a face
+   * with its boundary; none if no placement knows any of them.
+   *
+   * # Cost
+   * O(k) for the k objects known the first time after a change, then O(f + p) for the f faces of the definitions placed
+   * where names are known and the p points of the faces at the objects named.
+   */
+  knownGeometry(names: Iterable<NameId>): ViewGeometry | null {
+    const wanted = new Map<Placement, Set<NameId>>();
+    const found = new Set<NameId>();
+    for (const name of names) {
+      const known = this.knownObjects().get(name);
+      if (known !== undefined) {
+        found.add(name);
+        const group = wanted.get(known.placement) ?? new Set<NameId>();
+        wanted.set(known.placement, group.add(known.object));
+      }
+    }
+    if (found.size === 0) {
+      return null;
+    }
+    const bodies = new Map<NameId, ComposedView['bodies'][number]>();
+    const faces = new Map<NameId, Revived<FaceMesh>>();
+    for (const [placement, objects] of wanted) {
+      const { view } = this.unitsOf(placement);
+      const known = (name: NameId) => placement.known?.get(name) ?? name;
+      for (const mesh of view.faces.values()) {
+        const whole = objects.has(mesh.face);
+        const edges = mesh.edges.filter(({ edge }) => whole || objects.has(edge));
+        const vertices = mesh.vertices.filter(({ vertex }) => whole || objects.has(vertex));
+        const body = view.bodies.find(({ name }) => name === mesh.body);
+        if (edges.length === 0 && vertices.length === 0 && !whole) {
+          continue;
+        }
+        check(body !== undefined, `face ${mesh.face} of body ${mesh.body}, which its definition does not list`);
+        bodies.set(body.name, body);
+        const pose = poseOf(placement, mesh.body);
+        const turned = { ...pose, origin: [0, 0, 0] as const };
+        faces.set(known(mesh.face), {
+          ...mesh,
+          face: known(mesh.face),
+          positions: placedPoints(pose, mesh.positions),
+          normals: placedPoints(turned, mesh.normals),
+          // Of a face at an object, but not named itself, only the boundary is drawn.
+          sideNormals: whole ? placedPoints(turned, mesh.sideNormals) : new Float32Array(),
+          triangles: whole ? mesh.triangles : new Uint32Array(),
+          edges: edges.map((edge) => Object.assign({}, edge, { edge: known(edge.edge) })),
+          vertices: vertices.map((vertex) => Object.assign({}, vertex, { vertex: known(vertex.vertex) })),
+        });
+      }
+    }
+    const state = new ViewState();
+    state.set({ ...EMPTY_VIEW, bodies: [...bodies.values()], faces });
+    return assembleViewGeometry(state, found);
+  }
+
+  /** The objects the placements know by names of the caller's, by these names. */
+  private knownObjects(): ReadonlyMap<NameId, KnownObject> {
+    if (this.knownCache === null) {
+      const objects = new Map<NameId, KnownObject>();
+      for (const placement of this.placements) {
+        for (const [object, name] of placement.known ?? []) {
+          objects.set(name, { placement, object });
+        }
+      }
+      this.knownCache = objects;
+    }
+    return this.knownCache;
+  }
+
   /** The units of a placement's definition. */
   private unitsOf(placement: Placement): DefinitionUnits {
     const units = this.definitions.get(placement.definition);
     check(units !== undefined, `definition ${placement.definition} of a placement is not shown`);
     return units;
   }
+}
+
+/** The pose a placement draws a body of its definition at: the body's own, or else the placement's. */
+function poseOf(placement: Placement, body: NameId): Pose {
+  return placement.bodies.find((moved) => moved.body === body)?.pose ?? placement.pose;
+}
+
+/** The points of a definition (packed `x, y, z`) at a pose, in world coordinates. */
+function placedPoints(pose: Pose, points: ArrayLike<number>): Float32Array<ArrayBuffer> {
+  const placed = new Float32Array(points.length);
+  for (let i = 0; i + 2 < points.length; i += 3) {
+    placed.set(frameToWorld(pose, pointAt(points, i / 3)), i);
+  }
+  return placed;
 }
 
 /**

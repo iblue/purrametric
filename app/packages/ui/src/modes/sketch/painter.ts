@@ -161,8 +161,9 @@ export interface SketchPaint {
   readonly frame: Revived<FrameView>;
   readonly selection: ReadonlySet<NameId>;
   /**
-   * The hovered object; a hovered constraint also emphasizes the objects it constrains, as hover does them, so that the
-   * user sees what it relates (from its label in the view or its row in a list).
+   * The hovered object; a hovered constraint also emphasizes the objects it constrains, as hover does them, and a
+   * derivation the objects it made, so that the user sees what it relates or made (from its label in the view or its
+   * row in a list).
    */
   readonly hover: NameId | null;
   readonly preview: ToolPreview;
@@ -498,18 +499,23 @@ function polylinesOf(entity: Revived<SketchEntityView>): readonly (readonly Sket
 }
 
 /**
- * The names the hover emphasizes: the hovered object, and for a constraint of the sketch also the objects it
- * constrains; none without a hover.
+ * The names the hover emphasizes: the hovered object, for a constraint of the sketch also the objects it constrains,
+ * and for a derivation the points and entities it made; none without a hover.
  *
  * # Cost
- * O(constraints) to find a hovered constraint.
+ * O(constraints) to find a hovered constraint, O(points + entities) for a derivation.
  */
 export function hoveredNames(sketch: Revived<SketchView>, hover: NameId | null): ReadonlySet<NameId> {
   if (hover === null) {
     return new Set();
   }
   const constraint = sketch.constraints.find((candidate) => candidate.name === hover);
-  return new Set([hover, ...(constraint ? constrainedNames(constraint.constraint) : [])]);
+  const made = [...sketch.points, ...sketch.entities].filter(({ derivation }) => derivation === hover);
+  return new Set([
+    hover,
+    ...(constraint ? constrainedNames(constraint.constraint) : []),
+    ...made.map(({ name }) => name),
+  ]);
 }
 
 /** The axes of a sketch's origin: its x and y axes. */

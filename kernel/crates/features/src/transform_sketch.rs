@@ -31,7 +31,7 @@ use crate::plane_choice::{PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 use crate::sketch_feature::{SketchPlacement, face_ids, placed_sketch, solved_entry};
-use crate::state::SketchEntry;
+use crate::state::{PlacedSketch, SketchEntry};
 use crate::surface_placement::SurfacePlacement;
 
 /// What a Transform Sketch makes of its source.
@@ -556,10 +556,7 @@ impl TransformSketchFeature {
     ///
     /// # Cost
     /// Steps 1 to 3 and a clone of the sketch with its points carried to where it lies.
-    pub(crate) fn copy_placed(
-        &self,
-        ctx: &mut Regeneration<'_>,
-    ) -> Result<(Sketch, Option<Arc<SurfacePlacement>>), FeatureError> {
+    pub(crate) fn copy_placed(&self, ctx: &mut Regeneration<'_>) -> Result<PlacedSketch, FeatureError> {
         let stored = self.copy().expect("only a copy has a sketch of its own");
         let Laid { frame, faces, .. } = self.laid(ctx)?;
         let fitted = fitted_copy(stored, self.header.name(), frame, faces.as_deref()).map_err(FeatureError::Sketch)?;

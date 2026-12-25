@@ -729,6 +729,13 @@ export interface Placement {
   readonly emphasis: Emphasis | null;
   /** The look of all its faces, or none for the looks of its definition. */
   readonly look: Look | null;
+  /**
+   * The names by which the caller knows the faces, the edges and the vertices of this placement among the objects of
+   * the model, by their names in the definition; none where it knows none of them. By these names they are emphasized
+   * ([`Viewer.setEmphasis`]) and found in the view ([`Viewer.curveDepth`]) as the objects of the model views are.
+   * Invariant: no two placements have an object of one name, and no object of the model views has a name of theirs.
+   */
+  readonly known: ReadonlyMap<NameId, NameId> | null;
 }
 
 /**
@@ -806,7 +813,10 @@ export interface Viewer {
    * base planes and debug values stay. Shown until hidden.
    */
   setModelShown(shown: boolean): void;
-  /** Replaces the emphasized objects. Objects of earlier calls lose their emphasis. */
+  /**
+   * Replaces the emphasized objects. Objects of earlier calls lose their emphasis. An object of a placement of the
+   * assembly shown is emphasized by the name the placement knows it by ([`Placement.known`]), drawn over the model.
+   */
   setEmphasis(sets: readonly EmphasisSet[]): void;
   /**
    * Shows the faces in their looks, or with `false` every face in the default look of its body (`DEFAULT_SOLID_LOOK`,
@@ -908,10 +918,11 @@ export interface Viewer {
    */
   occluded(point: Vec3): boolean;
   /**
-   * How deep along the line of sight the view shows the edge, the curve of a sketch or the construction curve `name` at
-   * `place`, in millimetres, smaller nearer to the viewer; none where it does not show it there: the curve of a hidden
-   * object, an edge behind faces that are drawn, what the section cuts away. It is what `pick` takes there, whatever is
-   * pickable. The sketcher offers the points the kernel finds on curves of the model only where the curve is seen.
+   * How deep along the line of sight the view shows the edge, the curve of a sketch or the construction curve `name`,
+   * or the edge a placement of the assembly knows by it ([`Placement.known`]), at `place`, in millimetres, smaller
+   * nearer to the viewer; none where it does not show it there: the curve of a hidden object, an edge behind faces that
+   * are drawn, what the section cuts away. It is what `pick` takes there, whatever is pickable. The sketcher offers the
+   * points the kernel finds on curves of the model only where the curve is seen.
    *
    * # Preconditions
    * The direction of `place`, if it has one, has unit length.

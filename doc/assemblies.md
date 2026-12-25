@@ -191,17 +191,50 @@ A row is a definition, by its identity: a part used at several levels of nesting
 
 `EditInContext { path }` makes the definition at the end of the path the active part of the session: every request of a part session (features, sketches, rollback, undo inside the edit) applies to it. The views show the assembly with the edited occurrence's frame as the frame of the part: every other occurrence is shown under P(edited)⁻¹ ∘ P(other), translucent; the part's own geometry is in its own coordinates, as it would be in its own window.
 
+The other occurrences are shown where the mates place them, also while the assembly shows an exploded view: what the part takes from them lies there, not where the exploded view moves them.
+
 A selection of geometry of another occurrence in a part request becomes a value, by the one rule of the principle:
 
 | Selection in context | Becomes in the part | Recorded link |
 |---|---|---|
 | A planar face as the plane of a sketch or construction plane | a fixed plane: the frame of the face's plane in the part's coordinates | (part feature, occurrence reference) |
-| Edges or curves converted into a sketch | fixed curves (`FixedCurveEntity`) in the sketch's coordinates | (sketch entity, occurrence reference) |
-| A point or vertex | a fixed point of the sketch | likewise |
+| Vertices, edges, their middles and centres and faces, by any operation of a sketch that takes an object outside it | a held derivation of the sketch with the points and curves it made, fixed in the sketch's coordinates | per object taken (derivation, occurrence reference) |
 
-A plane as a value is a construction plane given by a point and its normal, `PlaneDefinition::Fixed { point, normal }`, which the part does not have yet (section Where the code lives); its frame follows from the normal by the rule of every construction plane, the frame of the offset plane it coincides with, so the value has no x axis of its own to store. A sketch in context lies on such a plane, made before it. Fixed curves and a fixed point are what a sketch has today (`FixedCurveEntity`, `GeometricConstraint::Fix`).
+A plane as a value is a construction plane given by a point and its normal, `PlaneDefinition::Fixed { point, normal }`; its frame follows from the normal by the rule of every construction plane, the frame of the offset plane it coincides with, so the value has no x axis of its own to store. A sketch in context lies on such a plane, made before it, or on a plane of the part itself.
 
-The links live in the root assembly of the document, per definition: `InContextLink { definition, feature: Name of the part feature, source: OccurrenceReference, edited_from: OccurrencePath }`. The root is where the paths of `source` and `edited_from` start; a link of a definition that is no longer reached is dropped with it. `UpdateInContext { definition }` evaluates each source at the current poses, transforms it into the frame of the occurrence it was edited from, and writes the new value into the part as one edit (a new revision of the definition that every occurrence shares). A source that no longer resolves is reported (`InContext.Lost`) and its value stays. A definition used by several components shares the edit, as in the earlier application, where every instance with identical content took it.
+**An object of another component is an object outside the sketch like one of the part** ([sketch-outside.md](sketch-outside.md)), so that every way to take one (a click of a drawing tool, a relation, a dimension, Convert Entities, Pierce, Silhouette, an Offset) takes both by the same code and the same rules. Two things differ, and one place knows each:
+
+- **Its name.** The sketch knows the object x of the occurrence c1 / c2 as `c1 · Copy(c2 · Copy(x))` (`Name::of_component`), the name a copy of x by these components would have. So two occurrences of one part offer different objects, no object of the part has the name of one, and the relations of names that let an object go on under another name (cut, joined, renamed) hold for it as they do for x.
+- **Where it lies.** The part is asked in its own coordinates, with the frame of the sketch carried there by P(edited)⁻¹ ∘ P(other) (`Surroundings`, `Neighbour` of `pm-assembly`). So a circle, an ellipse and a spline become there what they become for a sketch of their own part.
+
+While the sketch is open its derivations are **live** on these names. When it closes, the part gets them **held** (`Derivation::held`: without sources, with what they yielded), and the root assembly gets the sources as links. So the part stands alone and a file of it opens without the assembly; the format of both files is the one from before. Opening the sketch again in context makes them live again without moving anything: only the update moves what was taken.
+
+| Case | Rule |
+|---|---|
+| objects of several components in one derivation | refused (`InContext.Mixed`): a derivation follows one part. The UI sends one derivation per component |
+| an object of the occurrence edited itself, or inside it | refused (`InContext.Itself`): the part has it as its own object |
+| an object that gives no such image (a text, a curved edge to offset it by nothing, a face without a silhouette) | refused with the reason of a sketch of the part, wrapped with the component (`InContext.Taken`) |
+| an object of another component in a Surface Sketch | refused: it lies on none of the Faces the sketch is drawn on |
+| a sketch in space | takes the object as it lies, as from the part, and is offered the middles and the centres of its edges |
+| the same object taken twice | one point, one entity, as from the part |
+| the part is edited from another occurrence than the one a link was made from | the derivation stays held, and the sketch shows what it follows and from where; its link is broken only from there (`InContext.Elsewhere`), as what it holds lies where the component lies as seen from there |
+| the sketch is copied (Transform Sketch, a copied feature) | the copy holds the geometry without a link |
+| the edit is undone, or the sketch closed without OK | the links are those of the step shown |
+
+The links live in the root assembly of the document, per definition: `InContextLink { definition, feature: Name of the part feature or of the derivation of a sketch, source: OccurrenceReference, edited_from: OccurrencePath }`. The root is where the paths of `source` and `edited_from` start. A link that holds nothing any more is dropped with the next step: of a definition that is no longer reached, of a feature or a derivation the part no longer has (a broken link is one), and of an occurrence that places another definition now.
+
+`UpdateInContext { definition }` evaluates each source at the current poses, transforms it into the frame of the occurrence it was edited from, and writes the new values into the part as one edit (a new revision of the definition that every occurrence shares). The features are updated first to last, so that a sketch on a plane taken in context takes its geometry where the plane lies now. A sketch takes all its derivations at once and is solved with them, as after a change of a feature before it: what the user hung on an edge goes along with it. What a source is called now is written into its link.
+
+| After the last update | The update |
+|---|---|
+| the other component moved or turned, or the edited one did | the geometry goes where the object lies as seen from the part |
+| the part of the other component changed | the object goes on by the rules of an object of the part: renamed, cut, joined, shortened |
+| the object, the component or the assembly around it is gone; the component is suppressed; another part stands in its place, without the object | reported (`InContext.Lost`) with what holds the value and why, as long as it is so; the value stays. If it is there again, the next update takes it |
+| one of several objects of a derivation is gone | the whole derivation stays, as it follows one state of the part; the other derivations of the sketch follow |
+| the sketch has no solution with what it would take | reported for the sketch with the reason of the solver; the whole sketch stays |
+| a feature before the sketch is not computed (it failed, or the part is rolled back before it) | reported (`InContext.NotComputed`); the sketch stays |
+
+A definition used by several components shares the edit, as in the earlier application, where every instance with identical content took it.
 
 ### New component
 
@@ -266,8 +299,11 @@ The requests of an assembly are `RequestBody::Assembly { request: AssemblyReques
 | `AddExplodedView`, `EditExplodeStep { view, step?, moved, motion }`, `ShowExploded { view or none }` | |
 | `Bom { structure }` | rows (definition, label, quantity, volume, mass) |
 | `Interference { scope, options }`, `InterferenceRegion { a, b }` | [interference.md](interference.md) |
-| `EditInContext { path }`, `ExitInContext`, `UpdateInContext { definition }` | |
+| `EditInContext { path }`, `ExitInContext`, `UpdateInContext { definition }` | section Editing a part in context |
 | `AddInContextPlane { source: OccurrenceReference }` | in an edit: a fixed plane where the face or plane of another occurrence lies, linked to it; a sketch is then placed on it as on any plane, so that no request of a part has to name an object of another definition |
+| `SketchSurroundings { path }` (a request of a part) | with a sketch open in an edit: the names the sketch knows the faces, edges and vertices of the component by, per name in its definition |
+| `SnapPoints { anchor, around }` (a request of a part) | the points of the edges of the components `around` as well |
+| `SketchOp::HoldDerivation { derivation }` | breaks the link of a derivation, to a component or to the part: it keeps what it made |
 | `UpdateFromLibrary { definition, bytes, hash }` | replaces the content; references resolved again |
 | `ExportDefinition { definition }` | the part file of a part definition, or the assembly file with an assembly definition as its root and the definitions it reaches, e.g. to put it into the library |
 
@@ -296,8 +332,12 @@ The requests of an assembly are `RequestBody::Assembly { request: AssemblyReques
 | `Component.PoseOutside` | — | a pose whose origin lies outside the model space |
 | `Pattern.*` | pattern, then the error of `PatternLayout` | a component pattern's direction or axis does not resolve or does not fit |
 | `Mirror.PlaneLost.*` | mirror, then the error of the plane | its plane does not resolve or is no plane |
-| `InContext.Lost.*` | the part feature, then the error of the source | a source no longer resolves; the value stays |
+| `InContext.Lost.*` | the part feature or the derivation, then the error of the source | a source no longer resolves, or the sketch cannot take it; the value stays |
 | `InContext.Itself` | — | an in-context value to be taken from the occurrence edited itself |
+| `InContext.Mixed` | — | a derivation of objects of several components, or of a component and the part |
+| `InContext.Taken.*` | the component, then the error of the sketch or of the feature | an object of a component that gives no such geometry |
+| `InContext.Elsewhere` | the component it was edited from then | a link to be broken that was made while the part was edited from another occurrence |
+| `InContext.NotComputed` | the feature | a sketch to be updated whose input is not computed |
 | `Explode.Motion` | — | the motion of a step with a number out of its range: a direction or an axis of no length, a factor not above 0 |
 | `Explode.Missing` | step, the path, the body | a step moves an occurrence that is gone or suppressed, or a body its definition does not have |
 | `Mate.*` | | [mates.md](mates.md) |
@@ -336,7 +376,8 @@ The views of a drag must keep up with the pointer: the kernel's part of a frame 
 - **Component patterns and Mirror Components.** The pattern pages have the rows of the patterns of features where components can use them: per direction an axis of the world or a face of a component, reversed or not, the spacing, the number of instances and the increment; a second direction, for a linear pattern with Pattern seed only, for a circular one symmetric or an arm of its own; and for a pattern that exists the instances to skip, which a click on an instance (in the view or the tree) skips or brings back, as its faces cannot carry the pattern's own direction. A new pattern has no instances to click until it is made. Mirror Components: the seeds and the plane, a base plane or a planar face of a component.
 - **Exploded View.** A page with the steps of the view, each removable; the components the next step moves are picked, and a drag of the handles at the first of them adds a translate or rotate step; the spread moves the components picked away from the centre of all of them by its factor; a button between exploded and assembled; a double click on a view in the tree does the same.
 - **BOM.** A dialog with the three structures, item numbers by level, quantity and volume; the CSV export is written by the UI from the rows the kernel sends (`;` between fields, a field with a separator, a quote or a line break quoted).
-- **Edit Part.** The other occurrences translucent, drawn in the frame of the part edited; the part's own tree and Command Toolbar as in a part document; a banner with Update In-Context References and Exit Part. The context menu on a face of another component offers In-Context Plane.
+- **Edit Part.** The other occurrences translucent, drawn in the frame of the part edited; the part's own tree and Command Toolbar as in a part document; a banner with Update In-Context References and Exit Part. The context menu on a face of another component offers In-Context Plane. In an open sketch the pointer finds the vertices, edges and faces of the other components as those of the part; the first time it meets a component the store asks the kernel for the names the sketch knows its objects by (`SketchSurroundings`), and what the user does before the answer waits for it. Of two corners or edges under the pointer the nearer on the screen is taken, whoever has it, and where the part touches the component that of the part. The page of the sketch lists the derivations that follow a component, with the component and, for a link made from another occurrence, with that; it breaks their links and says below which of them no longer follow, and why.
+- **Problems.** What the assembly cannot place, show or bring up to date (`AssemblyView.problems`) stands above the tree as long as it is so: above that of the assembly, and above that of the part while one is edited in context.
 - **i18n keys**, in English and German: `tab.assembly`; `command.newAssembly`, `command.insertComponent`, `command.newComponent`, `command.editInContext`, `command.exitInContext`, `command.inContextPlane`, `command.componentLinearPattern`, `command.componentCircularPattern`, `command.mirrorComponents`, `command.moveComponent`, `command.explodedView`, `command.bom`; `tree.explodedViews`, `tree.state.fixed`, `tree.state.free`; `asm.component.instance` (the `Label<k>` pattern), `asm.menu.*` for the component menu, `asm.outdated`, `asm.newComponent.label`, the texts of the pages under `asm.*`; `explode.stepText`, `explode.translate`, `explode.rotate`, `explode.spread`, `explode.factor`, `explode.show`, `explode.collapse`; `bom.title`, `bom.structure.*`, `bom.column.item`, `bom.column.part`, `bom.column.quantity`, `bom.column.volume`, `bom.export`; `document.unnamedAssembly`, `document.defaultAssemblyName`, `title.renameAssembly`, `title.renameAssemblyTip`; and `error.<code>` for every code of the Contracts, with the wrappers `Pattern`, `Mirror.PlaneLost` and `InContext.Lost`, and `wrongState.AssemblyOpen`, `.InContextOpen`, `.InContextClosed`, `.PartOpen`. The keys of the mates (`command.mate`, `tree.mates`, `tree.state.conflict`, `asm.menu.deleteWithMates`) and of Interference Detection come with them, the columns of material and mass with the physical material.
 
 ## Translation of old files
@@ -400,6 +441,7 @@ Unit tests per public function of `pm-assembly`, each normal case and each speci
 - Exploded view: step order, nesting (a step on a sub-assembly moves its components), a body step moves only that body, the spread against the old formula for a step of all occurrences.
 - BOM: the three structures on a nested assembly with a part used at two levels, which is one row with the occurrences of both levels; suppressed occurrences not counted; mirrored definitions as rows of their own.
 - Edit in context: a sketch plane taken from another occurrence's face is a fixed plane in the part's coordinates; Update In-Context after moving that occurrence moves the plane; a lost source keeps the value.
+- Edit in context, sketches: every edge and vertex of a part with every kind of curve, taken from a component at random poses, lies where the component itself has it, before and after an update; every kind of derivation gives what the same derivation gives in a sketch of the part when the part contains the object itself; the cases of the tables above, each once; undo, redo and the file keep the links, and a refusal changes nothing.
 
 Assembly tests (the counterpart of the part tests): the five old assemblies translated; for each, the counts (components, definitions, mates), every mate holding, the degrees of freedom per component, the total volume and centroid of all occurrences (`MassProperties::combined` of the transformed properties) against the old application's values, the exploded poses of the two old exploded views, and the BOM quantities. A synthetic assembly of 300 components (60 definitions) for the costs: open, one solve, one drag frame.
 

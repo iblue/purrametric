@@ -51,6 +51,54 @@ export interface NameVocabulary {
   owned(part: string, whole: string): string;
   /** A list of words, e.g. `Extrude 1 and Cut 1`. */
   list(items: readonly string[]): string;
+  /** What the user calls the component of the assembly at `path` from the root, e.g. `Bracket<2>`; none without one. */
+  component(path: readonly NameId[]): string | null;
+  /**
+   * What the user calls the components named `name`, at any depth of the assembly; none if there is none, or if they
+   * are called differently, as components of two assemblies of the document can have one name.
+   */
+  componentNamed(name: NameId): string | null;
+}
+
+/** An object of another component of the assembly, as the part edited in context names it. */
+export interface ComponentObject {
+  /** The component, from the root of the assembly down. */
+  readonly path: readonly NameId[];
+  /** The object by its name in the part of the component. */
+  readonly object: NameId;
+}
+
+/** Whether a name is that of a component of an assembly. */
+function isComponent(body: Revived<NameBody> | undefined): boolean {
+  return body?.type === 'numbered' && body.owner === null && body.kind === 'Component';
+}
+
+/**
+ * The component and the object of it that `id` names, where it is the name a part edited in context knows an object of
+ * another component by: the object's own name copied by each component of the path, the innermost first. None for every
+ * other name.
+ *
+ * # Cost
+ * O(components of the path).
+ */
+export function componentObject(table: NameTable, id: NameId): ComponentObject | null {
+  const path: NameId[] = [];
+  let object = id;
+  for (;;) {
+    const body = table.get(object);
+    const [source, ...others] = body?.type === 'created' ? body.sources : [];
+    if (
+      body?.type !== 'created' ||
+      body.role !== 'Copy' ||
+      source === undefined ||
+      others.length > 0 ||
+      !isComponent(table.get(body.creator))
+    ) {
+      return path.length === 0 ? null : { path, object };
+    }
+    path.push(body.creator);
+    object = source;
+  }
 }
 
 /**
@@ -128,7 +176,9 @@ function text(table: NameTable, id: NameId, words: NameVocabulary, depth: number
  * it comes from, without the sources and links that tell it apart from its neighbours. `Extrude 1`,
  * `Line 4 of Sketch 1`, `Side face of Extrude 2` (a face by the noun of its role), `Body of Extrude 1`,
  * `Edge of Extrude 1 and Cut 1` (an edge or a vertex by the features of the faces around it), a merged object by the
- * distinct labels of its parts, and a linked object as its base. Two objects can have the same label; where they must
+ * distinct labels of its parts, and a linked object as its base; a component of the assembly by what the user calls it
+ * where that is one name, and an object of another component as its own label there with the component,
+ * `Edge of Extrude 1 of Bracket<2>`. Two objects can have the same label; where they must
  * be told apart, `nameText` does it.
  *
  * The faces of an extrusion keep the kernel's roles (start and end face) rather than top and bottom, which would be
@@ -153,6 +203,12 @@ function label(table: NameTable, id: NameId, words: NameVocabulary, depth: numbe
     return words.unknown(id);
   }
   const inner = (name: NameId) => label(table, name, words, depth + 1);
+  const outside = componentObject(table, id);
+  if (outside !== null) {
+    const { path, object } = outside;
+    // The object is no part of the component's name: it is as deep as it would be in its own part.
+    return words.owned(label(table, object, words, depth), componentLabel(table, path, words));
+  }
   const ofFeatures = (part: string, names: readonly NameId[]) => {
     const features = distinct(names.flatMap((name) => featuresOf(table, name, depth + 1)));
     return words.owned(part, words.list(distinct(features.map(inner))));
@@ -160,6 +216,9 @@ function label(table: NameTable, id: NameId, words: NameVocabulary, depth: numbe
   switch (body.type) {
     case 'numbered': {
       const own = numberedOwn(body, words);
+      if (isComponent(body)) {
+        return words.componentNamed(id) ?? own;
+      }
       return body.owner === null ? own : words.owned(own, inner(body.owner));
     }
     case 'created':
@@ -173,6 +232,11 @@ function label(table: NameTable, id: NameId, words: NameVocabulary, depth: numbe
     case 'linked':
       return inner(body.base);
   }
+}
+
+/** What the user calls the component at `path`, or the components of the path as numbered if there is none now. */
+function componentLabel(table: NameTable, path: readonly NameId[], words: NameVocabulary): string {
+  return words.component(path) ?? words.list(path.map((component) => ownNameLabel(table, component, words)));
 }
 
 /**
