@@ -869,6 +869,27 @@ fn is_straight(s: &Sketch, points: &[SketchPointId]) -> bool {
     ways().all(|way| way.cross(longest).length() <= 100.0 * LINEAR_RESOLUTION * longest.length())
 }
 
+/// Whether a curve through `points` goes back from one of them through the places it came by: the ones before it and
+/// after it lie on each other in pairs, of a closed curve all the way around.
+fn goes_there_and_back(s: &Sketch, points: &[SketchPointId], is_closed: bool) -> bool {
+    let count = points.len();
+    let before = |k: usize, by: usize| match k.checked_sub(by) {
+        Some(at) => Some(points[at]),
+        None => is_closed.then(|| points[k + count - by]),
+    };
+    let after = |k: usize, by: usize| match points.get(k + by) {
+        Some(&at) => Some(at),
+        None => is_closed.then(|| points[k + by - count]),
+    };
+    (0..count).any(|k| {
+        (1..count).all(|by| match (before(k, by), after(k, by)) {
+            (Some(a), Some(b)) => place(s, a).coincides(place(s, b), LINEAR_RESOLUTION),
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+        })
+    })
+}
+
 /// Whether an entity has lost its size, which a solve can do to a line whose ends come to lie on each other. Nothing is
 /// measured on such a sketch.
 fn is_collapsed(s: &Sketch) -> bool {
@@ -877,7 +898,8 @@ fn is_collapsed(s: &Sketch) -> bool {
     s.entities().any(|(id, e)| match &e.geometry {
         EntityGeometry::Line(l) => small(l.start, l.end),
         EntityGeometry::Arc(a) => small(a.start, a.center) || is_straight(s, &[a.start, a.mid, a.end]),
-        // Two points in a row in one place, or all of them on one straight line, along which the curve turns back.
+        // Two points in a row in one place, or all of them on one straight line, along which the curve turns back, or
+        // the same places there and back.
         EntityGeometry::InterpolatingSpline(spline) => {
             let is_closed = matches!(spline.ends, CubicEnds::Closed);
             let back = is_closed
@@ -885,7 +907,8 @@ fn is_collapsed(s: &Sketch) -> bool {
                 .flatten();
             let in_a_row = spline.points.windows(2).map(|p| (&p[0], &p[1])).chain(back);
             in_a_row.into_iter().any(|(&a, &b)| small(a, b))
-                || (s.entity_curve(id).is_err() && is_straight(s, &spline.points))
+                || (s.entity_curve(id).is_err()
+                    && (is_straight(s, &spline.points) || goes_there_and_back(s, &spline.points, is_closed)))
         }
         // Folded onto itself, as where its first point comes to lie on its last of three.
         EntityGeometry::ControlPointSpline(_) => s.entity_curve(id).is_err(),
