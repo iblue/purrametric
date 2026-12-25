@@ -1909,6 +1909,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'evidence.Bounded': 'Begrenzt von',
   'evidence.Around': 'Umgeben von',
 
+  'error.moreObjects': '{count} weitere',
   'error.unknownCode': 'Der Kernel hat einen Fehler gemeldet, für den es hier keinen Text gibt ({code}).',
   'warning.unknownCode': 'Der Kernel meldet eine Warnung, zu der es hier keinen Text gibt ({code}).',
   'warning.Pattern.InstanceWithoutEffect':

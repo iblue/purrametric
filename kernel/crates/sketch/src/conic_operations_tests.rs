@@ -317,7 +317,10 @@ fn the_instances_of_a_conic_have_its_fullness_wherever_it_is_dimensioned_or_drag
             Err(SketchError::Overconstrained(names)) => {
                 let sketch = held.name().clone();
                 // The step of the pattern has two, the first fullness is the third.
-                assert_eq!(names, [Name::numbered(Some(sketch), Token::Constraint, 4)]);
+                assert_eq!(
+                    names,
+                    [4, 3].map(|k| Name::numbered(Some(sketch.clone()), Token::Constraint, k))
+                );
             }
             refused => panic!("two fullnesses at once: {refused:?}"),
         }

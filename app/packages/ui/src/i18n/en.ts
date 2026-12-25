@@ -1846,6 +1846,7 @@ export const en = {
   'evidence.Bounded': 'Bounded by',
   'evidence.Around': 'Around',
 
+  'error.moreObjects': '{count} more',
   'error.unknownCode': 'The kernel reported an error without a text here ({code}).',
   'warning.unknownCode': 'The kernel reported a warning without a text here ({code}).',
   'warning.Pattern.InstanceWithoutEffect': 'Instance ({n0}, {n1}) is not made: there {o0} reaches no body.',

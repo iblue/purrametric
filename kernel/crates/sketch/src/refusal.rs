@@ -86,19 +86,20 @@ impl Sketch {
     }
 
     /// The refusal `refusal` of the edits `edits` of this sketch as the user can take it, `work` being the sketch with
-    /// them. Constraints that contradict the others are named as they are if the user sees all of them
-    /// ([`Sketch::is_seen`]). If a tool made one of them in this edit, the refusal names the constraints of this sketch
-    /// they contradict instead ([`contradicted`]).
+    /// them: constraints that contradict the others are named with the constraints of this sketch they contradict
+    /// ([`contradicted`]), so that the user finds what is in the way. If a tool made one of them in this edit, the user
+    /// does not see it ([`Sketch::is_seen`]), and those of this sketch are named alone.
     ///
     /// # Parameters
     /// - `created`: per edit the names of what it created.
     ///
     /// # Returns
-    /// [`SketchError::Against`] with those constraints where a tool made one of the contradicting ones;
-    /// `refusal` itself where it did not, where none of this sketch is found, and for every other failure.
+    /// [`SketchError::Overconstrained`] with the contradicting constraints, then those they contradict;
+    /// [`SketchError::Against`] with the latter where a tool made one of the former; `refusal` itself where none of
+    /// this sketch is found, and for every other failure.
     ///
     /// # Cost
-    /// O(1) where it stays as it is, else that of [`contradicted`].
+    /// That of [`contradicted`] for constraints that contradict each other, else O(1).
     pub(crate) fn told(
         &self,
         refusal: SketchError,
@@ -109,9 +110,6 @@ impl Sketch {
         let SketchError::Overconstrained(names) = &refusal else {
             return refusal;
         };
-        if names.iter().all(|name| self.is_seen(name, edits, created)) {
-            return refusal;
-        }
         let conflicting: Vec<ConstraintId> = work
             .constraints()
             .filter(|(_, constraint)| names.contains(&constraint.name))
@@ -120,11 +118,14 @@ impl Sketch {
         let mut held: Vec<Name> = contradicted(work, self, &conflicting)
             .into_iter()
             .map(|id| work.constraint(id).name.clone())
-            .chain(names.iter().cloned())
-            .filter(|name| self.object(name).is_ok())
+            .filter(|name| self.object(name).is_ok() && !names.contains(name))
             .collect();
         held.sort();
-        held.dedup();
+        if names.iter().all(|name| self.is_seen(name, edits, created)) {
+            return SketchError::Overconstrained(names.iter().cloned().chain(held).collect());
+        }
+        held.extend(names.iter().filter(|name| self.object(name).is_ok()).cloned());
+        held.sort();
         match held.is_empty() {
             true => refusal,
             false => SketchError::Against(held),
