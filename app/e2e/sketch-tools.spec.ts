@@ -12,6 +12,7 @@ import {
   addToSelection,
   clickAt,
   constraintTypes,
+  drawnKinds,
   expectAt,
   lines,
   measureView,
@@ -279,9 +280,7 @@ async function sketchAcrossSplineStart(
     await clickAt(page, toPage, at);
   }
   await page.keyboard.press('Enter');
-  await expect
-    .poll(async () => (await openSketchView(page)).entities.map(({ geometry }) => geometry.type))
-    .toEqual(['interpolatingSpline']);
+  await expect.poll(() => drawnKinds(page)).toEqual(['interpolatingSpline']);
   const [spline] = (await openSketchView(page)).entities;
   const start = spline?.geometry.type === 'interpolatingSpline' ? spline.geometry.points[0] : undefined;
   if (!spline || start === undefined) {
@@ -408,9 +407,7 @@ test('a spline goes through the start of a spline of an earlier sketch, previewe
   // The spline goes on from there: every preview of it names the point outside again.
   await clickAt(page, toPage, [at[0] - 15, at[1] + 9]);
   await page.keyboard.press('Enter');
-  await expect
-    .poll(async () => (await openSketchView(page)).entities.map(({ geometry }) => geometry.type))
-    .toEqual(['interpolatingSpline']);
+  await expect.poll(() => drawnKinds(page)).toEqual(['interpolatingSpline']);
   const { points, entities } = await openSketchView(page);
   const [spline] = entities;
   const through = spline?.geometry.type === 'interpolatingSpline' ? spline.geometry.points : [];
@@ -453,9 +450,7 @@ async function sketchOverSpline(
     await clickAt(page, first, at);
   }
   await page.keyboard.press('Enter');
-  await expect
-    .poll(async () => (await openSketchView(page)).entities.map(({ geometry }) => geometry.type))
-    .toEqual(['interpolatingSpline']);
+  await expect.poll(() => drawnKinds(page)).toEqual(['interpolatingSpline']);
   const [spline] = (await openSketchView(page)).entities;
   if (!spline) {
     throw new Error('a spline was drawn');
@@ -605,9 +600,7 @@ test('a spline whose end is put on a spline of an earlier sketch is made tangent
     await clickAt(page, toPage, at);
   }
   await page.keyboard.press('Enter');
-  await expect
-    .poll(async () => (await openSketchView(page)).entities.map(({ geometry }) => geometry.type))
-    .toEqual(['interpolatingSpline']);
+  await expect.poll(() => drawnKinds(page)).toEqual(['interpolatingSpline']);
   const drawn = (await openSketchView(page)).entities[0];
   const through = drawn?.geometry.type === 'interpolatingSpline' ? drawn.geometry.points : [];
   const end = through.at(-1);

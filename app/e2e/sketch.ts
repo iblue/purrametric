@@ -60,6 +60,18 @@ export function openSketchView(page: Page) {
   });
 }
 
+/**
+ * The kinds of the entities drawn in the open sketch, without what the kernel previews: until it has answered the click
+ * or the key that ends an entity, its preview stands among the entities as if it were drawn.
+ */
+export async function drawnKinds(page: Page): Promise<readonly string[]> {
+  return page.evaluate(() => {
+    const sketch = window.purrametric?.store.getState().sketch;
+    const previewed = new Set(sketch?.previewed);
+    return (sketch?.entities ?? []).filter(({ name }) => !previewed.has(name)).map(({ geometry }) => geometry.type);
+  });
+}
+
 /** The positions of the ends of every line of the open sketch. */
 export async function lines(page: Page): Promise<readonly (readonly [Position, Position])[]> {
   const { points, entities } = await openSketchView(page);
