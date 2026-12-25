@@ -15,10 +15,10 @@
 //!   the band ends there by the choice of its Edges, and no Face ends it ([`ChainEnd::goes_on`]).
 //! - **One wall.** A Face at the Vertex that has a rim there on the supports of both sides, or on what continues them,
 //!   ends the band where both contacts come to it or to the Faces it goes on into over smooth Edges
-//!   ([`ChainEnd::is_ended_by_wall`]). Beyond the Vertex a contact comes to such a Face itself, across its rim. Before
-//!   the Vertex the Surface of the Face at the Vertex counts beyond its rim as well, as far as the middle of the last
-//!   Edge: the blend works between its contacts up to the section through the Vertex, and before that section only as
-//!   far as the walls and what continues them allow.
+//!   ([`ChainEnd::is_ended_by_wall`]). A contact comes to such a Face itself, across its rim. Where the Face looks back
+//!   at the chain ([`Stance::Rises`]), it grows over the end: before the Vertex its Surface counts beyond its rim as
+//!   well, as far as the middle of the last Edge. One that looks on does not grow: beside a contact that passes its rim
+//!   by, the band goes on, e.g. before a side of a body lower than the radius of a round.
 //! - **Several walls.** Where both contacts have left their supports for good and nothing of a section lies in the
 //!   material any more, or outside of it for a concave blend, the Faces around it end the band together
 //!   ([`ChainEnd::is_ended_by_faces`]). They count as they are, without what continues them: a band that runs on in the
@@ -55,6 +55,36 @@ use pm_numerics::tan;
 /// every place costs the cuts of one section with the Faces near it, and an opening between those Faces that is shorter
 /// than the way from one place to the next can be missed.
 const PLACES_PER_WIDTH: f64 = 8.0;
+
+/// How a Face at the Vertex where a chain ends stands to the way on of the chain ([`stance`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stance {
+    /// It looks back at the blend and stands in its way, so that it can grow over the end.
+    Rises,
+    /// Its plane holds the way on: no blend can end on it there.
+    RunsAlong,
+    /// It looks on: the blend runs out through it.
+    FallsOff,
+}
+
+/// How the Face of `lane` stands at the Vertex where a chain ends to the way on of the chain, the unit vector `out`: by
+/// the sine at which `out` meets its tangent plane there. A blend that takes material away (`convex`) ends at a Face
+/// whose normal points back, one that fills a concave Edge at a Face whose normal points on. Up to [`MIN_CUT_SINE`] the
+/// Face runs along: no Vertex could hold the place where a contact meets it.
+///
+/// # Preconditions
+/// `t` is the parameter of the Edge of `lane` at that Vertex.
+///
+/// # Cost
+/// One normal of the Face.
+fn stance(lane: LaneRef<'_>, t: f64, (out, convex): (Vec3, bool)) -> Stance {
+    let sine = lane.normal(t).dot(out);
+    match classify(if convex { sine } else { -sine }, MIN_CUT_SINE) {
+        Comparison::Less => Stance::Rises,
+        Comparison::Within => Stance::RunsAlong,
+        Comparison::Greater => Stance::FallsOff,
+    }
+}
 
 /// The question stays open: a cut with the Body failed, or no cross section stands at the end of the chain.
 struct Untold;
@@ -93,7 +123,10 @@ enum Barrier {
 /// A Face at the Vertex that may end a band alone.
 struct Wall {
     face: FaceId,
-    /// Where its Surface counts before the Vertex: beyond its rims as far as the band reaches there.
+    /// Whether it grows over the end of the chain, so that its Surface counts beyond its rims before the Vertex: where
+    /// it rises there ([`Stance::Rises`]).
+    grows: bool,
+    /// Its Surface beyond its rims as far as the band reaches before the Vertex.
     region: Box2,
     /// The Face with those it goes on into over smooth Edges, one after the other.
     faces: Vec<FaceId>,
@@ -892,10 +925,17 @@ impl<'a> ChainEnd<'a> {
     /// The Face `id` at the Vertex as a wall, without the Faces of the `fans` of both supports there.
     ///
     /// # Cost
-    /// O(Edges of the Faces it goes on into over smooth Edges).
+    /// O(Edges of the Faces it goes on into over smooth Edges), and one normal of the Face.
     fn wall_of(&self, id: FaceId, fans: &[BTreeSet<FaceId>; 2]) -> Wall {
         let world = self.edge.world();
         let face = world.face(id);
+        let rim = world.vertex(self.v).edges().find_map(|x| {
+            let lane = x.lanes().find(|lane| lane.face().id() == id)?;
+            Some((lane, x.leaving(self.v).0))
+        });
+        let stands = rim
+            .zip(self.edge.direction_at(self.v).1)
+            .map(|((lane, t), into)| stance(lane, t, (-into, self.convex)));
         let (piece, range) = self.pieces.last().expect("the chain has a piece at its end");
         let [inner, _] = self.direction.ordered([range.lo(), range.hi()]);
         let reach = world.vertex(self.v).point().dist(piece.contact_point(0, inner)) + self.radius;
@@ -911,6 +951,7 @@ impl<'a> ChainEnd<'a> {
         }
         Wall {
             face: id,
+            grows: stands == Some(Stance::Rises),
             region: face.surface().grown_range(face.uv_box(), reach),
             faces,
         }
@@ -989,7 +1030,8 @@ impl<'a> ChainEnd<'a> {
         for (side, place) in places.iter_mut().enumerate() {
             *place = match &self.exits[side] {
                 Some(exit) if exit.over.iter().any(is_rim) => Some(exit.station),
-                Some(_) | None => self.crosses_before_end(side, (face, wall.region))?,
+                Some(_) | None if wall.grows => self.crosses_before_end(side, (face, wall.region))?,
+                Some(_) | None => None,
             };
         }
         let rest = |section: &BandSection, stays: usize| {

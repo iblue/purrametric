@@ -10,7 +10,7 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3, sin_cos, sqrt, tan};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, World};
 
-use super::ChainEnd;
+use super::{ChainEnd, Stance, stance};
 use crate::blend::definition::chains_of_whole_edges;
 use crate::blend::trace::{Continuations, Tracing, trace};
 use crate::blend_tests::{blend_sections, edge_between};
@@ -191,22 +191,77 @@ fn a_wall_that_both_contacts_pass_by_ends_nothing() {
 fn a_step_that_leaves_a_narrower_ridge_ends_nothing() {
     // At the Vertex the front steps back by 1, half as far as the contact on the top lies from the Edge. The step leans
     // away from the section there, and its plane comes to that contact 1 beyond the Vertex, where the step itself has
-    // ended and the narrower ridge goes on behind it.
-    let mut world = World::new();
-    let corners = [
-        (0.0, 0.0),
-        (END.x, 0.0),
-        (END.x + 0.5, 1.0),
-        (BLOCK.x, 1.0),
-        (BLOCK.x, BLOCK.y),
-        (0.0, BLOCK.y),
-    ];
-    let body = prism_at(&mut world, 1, &corners, 0.0, BLOCK.z);
-    name_all(&mut world);
-    let edge = edge_to_end(&world, body);
-    for section in &sections() {
-        assert_eq!(wall_at(&world, (body, edge), section, END), None, "{section:?}");
+    // ended and the narrower ridge goes on behind it. It is the same where the step lies in that section, and where it
+    // leans back from it, so that its plane comes to that contact 0.2 before the Vertex.
+    for lean in [0.5, 0.0, -0.1] {
+        let mut world = World::new();
+        let corners = [
+            (0.0, 0.0),
+            (END.x, 0.0),
+            (END.x + lean, 1.0),
+            (BLOCK.x, 1.0),
+            (BLOCK.x, BLOCK.y),
+            (0.0, BLOCK.y),
+        ];
+        let body = prism_at(&mut world, 1, &corners, 0.0, BLOCK.z);
+        name_all(&mut world);
+        let edge = edge_to_end(&world, body);
+        for section in &sections() {
+            assert_eq!(wall_at(&world, (body, edge), section, END), None, "{lean}, {section:?}");
+        }
     }
+}
+
+#[test]
+fn a_step_square_to_the_edge_ends_a_blend_only_as_far_as_it_goes_itself() {
+    // The step lies in the section through the Vertex, so that both contacts come to its plane at the Vertex, whether
+    // it goes on that far or not. The contact on the top, SIZE from the Edge, just reaches it or just passes it.
+    for (past, ends) in [(0.01, true), (-0.01, false)] {
+        let mut world = World::new();
+        let depth = SIZE + past;
+        let corners = [
+            (0.0, 0.0),
+            (END.x, 0.0),
+            (END.x, depth),
+            (BLOCK.x, depth),
+            (BLOCK.x, BLOCK.y),
+            (0.0, BLOCK.y),
+        ];
+        let body = prism_at(&mut world, 1, &corners, 0.0, BLOCK.z);
+        name_all(&mut world);
+        let edge = edge_to_end(&world, body);
+        let step = face_at(&world, body, Vec3::new(END.x, 1.0, 5.0));
+        for section in &sections() {
+            let wall = wall_at(&world, (body, edge), section, END);
+            assert_eq!(wall, ends.then_some(step), "{depth} deep, {section:?}");
+        }
+    }
+}
+
+#[test]
+fn a_face_stands_to_the_way_on_by_its_normal_for_both_convexities() {
+    // The side across the Edge of a block, asked along x and against it, and the front, which holds the way on.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, BLOCK);
+    name_all(&mut world);
+    let far = Vec3::new(BLOCK.x, 0.0, BLOCK.z);
+    let foot = world.edge(edge_between(&world, body, far, Vec3::new(BLOCK.x, 0.0, 0.0)));
+    let side = face_at(&world, body, Vec3::new(BLOCK.x, 5.0, 5.0));
+    let front = face_at(&world, body, Vec3::new(20.0, 0.0, 5.0));
+    let ask = |face: FaceId, out: Vec3, convex: bool| {
+        let lane = foot.lanes().find(|lane| lane.face().id() == face);
+        stance(lane.expect("a Lane on the Face"), foot.t0(), (out, convex))
+    };
+    assert_eq!(ask(side, Vec3::X, true), Stance::FallsOff);
+    assert_eq!(ask(side, Vec3::X, false), Stance::Rises);
+    assert_eq!(ask(side, -Vec3::X, true), Stance::Rises);
+    assert_eq!(ask(front, Vec3::X, true), Stance::RunsAlong);
+    assert_eq!(ask(front, Vec3::X, false), Stance::RunsAlong);
+    // A sine of a thousandth lies below what a Vertex can hold, one of a tenth above.
+    let turned = |sine: f64| Vec3::new(sqrt(1.0 - sine * sine), -sine, 0.0);
+    assert_eq!(ask(front, turned(1e-3), true), Stance::RunsAlong);
+    assert_eq!(ask(front, turned(0.1), true), Stance::FallsOff);
+    assert_eq!(ask(front, turned(-0.1), true), Stance::Rises);
 }
 
 #[test]
