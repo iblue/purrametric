@@ -2927,22 +2927,22 @@ fn scan_values(
             };
             let (lo, hi): (Seen, Seen) = ((at(i), seps[i]), (at(i + 1), seps[i + 1]));
             let mut found: Vec<Seen> = Vec::new();
-            if falls_and_rises {
+            let is_told = if falls_and_rises {
                 let t = Roots::find_in(slope, at(i), at(i + 1), 0.0)
                     .map_err(|_| IntersectionError::NotConverged(a.eval(at(i))))?;
                 let least = (t, separation(t));
                 found.push(least);
-                passings.between(lo, least, &mut found)?;
-                passings.between(least, hi, &mut found)?;
+                let before = passings.between(lo, least, &mut found)?;
+                passings.between(least, hi, &mut found)? && before
             } else {
-                passings.between(lo, hi, &mut found)?;
-            }
+                passings.between(lo, hi, &mut found)?
+            };
             for &(t, there) in &found {
                 candidate(t, there.s);
             }
             let mut last = lo;
             for next in ascending(found).into_iter().chain([hi]) {
-                gap(Gap::between(&last, &next));
+                gap(Gap::between(&last, &next, is_told));
                 last = next;
             }
         }

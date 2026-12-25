@@ -12,7 +12,12 @@
 //! crosses its image three times where it runs nearly at a right angle to the axis has two of them on one side of a
 //! value. The scan of the other curve has its values elsewhere and mostly finds one of the two; with it the sides tell
 //! of the other one ([`Pair::beside_meetings`]).
+//!
+//! The sides at two values tell of a passing only if both are those of one part of the other curve. Where the nearest
+//! place jumps to another part between the values, or the curves meet there on another part, the gap does not count as
+//! seen.
 
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 
 use pm_geometry::{Curve, CurveEval};
@@ -64,16 +69,18 @@ pub(super) struct Gap {
     feet: (f64, f64),
     /// How far the scanned curve bends away from its chord ([`bend`]), none if it does not run along it.
     bend: Option<f64>,
-    /// Whether the other curve runs along the chord from foot to foot: then no other branch lies between them.
+    /// Whether the other curve runs along the chord from foot to foot and the scan has found every passing the sides
+    /// tell of ([`Passings::between`]): then no other branch lies between them.
     feet_run: bool,
 }
 
 impl Gap {
-    /// The gap between two neighbouring values.
+    /// The gap between two neighbouring values, `is_told` whether every passing between them is found
+    /// ([`Passings::between`]).
     ///
     /// # Cost
     /// O(1), no evaluation of a curve.
-    pub(super) fn between((t, x): &Seen, (u, y): &Seen) -> Gap {
+    pub(super) fn between((t, x): &Seen, (u, y): &Seen, is_told: bool) -> Gap {
         let ends = [x.point, y.point];
         let feet = [x.point - x.offset, y.point - y.offset];
         Gap {
@@ -81,7 +88,7 @@ impl Gap {
             ends,
             feet: (x.s, y.s),
             bend: bend(ends, [x.tangents[0], y.tangents[0]], u - t),
-            feet_run: bend(feet, [x.tangents[1], y.tangents[1]], y.s - x.s).is_some(),
+            feet_run: is_told && bend(feet, [x.tangents[1], y.tangents[1]], y.s - x.s).is_some(),
         }
     }
 
@@ -104,6 +111,28 @@ impl Gap {
     /// ([`WAY_LIMIT`]). Where the curves meet in such a gap they meet at that end already.
     fn is_short(&self, tol: f64) -> bool {
         self.bend.is_some() && self.ends[0].coincides(self.ends[1], tol)
+    }
+
+    /// Whether the curves meet inside the gap at a place of the other one outside its gap `other`, by the known places
+    /// `known`: the feet beside that place lie on that part of the other curve, so what the scan knows of the gap is
+    /// about that part and not about `other`. A meeting within the tolerance `tol` of an end of the gap has a value of
+    /// the scan to itself.
+    ///
+    /// # Cost
+    /// O(log n + k) for k of n places in the gap; where one of them lies outside `other`, once what [`Known::points`]
+    /// costs.
+    fn meets_beside(&self, other: &Gap, known: &Known, tol: f64) -> bool {
+        let [range, beside] = [self, other].map(|gap| Range::new(gap.range.0, gap.range.1));
+        let first = known
+            .places
+            .partition_point(|&(t, _)| range.holds(t) == Placement::Before);
+        known.places[first..]
+            .iter()
+            .enumerate()
+            .take_while(|(_, (t, _))| range.holds(*t) == Placement::Within)
+            .filter(|(_, (_, s))| beside.holds(*s) != Placement::Within)
+            .filter_map(|(k, _)| known.points(tol)[first + k])
+            .any(|point| self.ends.iter().all(|end| !end.coincides(point, tol)))
     }
 
     /// Whether the scan has seen how the gap `other` of the other curve passes this one: both curves run along their
@@ -230,6 +259,48 @@ impl Gaps {
     }
 }
 
+/// What the scans of a pair of curves have found, as the scan of one of them sees it.
+struct Known<'c> {
+    /// The scanned curve and the other one.
+    curves: [&'c Curve; 2],
+    /// The parameters on both, ascending by the first.
+    places: Vec<(f64, f64)>,
+    /// What [`Self::points`] has told.
+    points: OnceCell<Vec<Option<Vec3>>>,
+}
+
+impl<'c> Known<'c> {
+    fn new(curves: [&'c Curve; 2], places: impl Iterator<Item = (f64, f64)>) -> Known<'c> {
+        Known {
+            curves,
+            places: by_first(places),
+            points: OnceCell::new(),
+        }
+    }
+
+    /// Per place the point where the curves meet there within the tolerance `tol`, none where they do not.
+    ///
+    /// # Cost
+    /// Two evaluations per place, the first time alone.
+    fn points(&self, tol: f64) -> &[Option<Vec3>] {
+        let [scanned, onto] = self.curves;
+        self.points.get_or_init(|| {
+            let meeting = |&(t, s): &(f64, f64)| {
+                let point = scanned.eval(t);
+                point.coincides(onto.eval(s), tol).then_some(point)
+            };
+            self.places.iter().map(meeting).collect()
+        })
+    }
+}
+
+/// `places` ascending by their first parameter.
+fn by_first(places: impl Iterator<Item = (f64, f64)>) -> Vec<(f64, f64)> {
+    let mut places: Vec<(f64, f64)> = places.collect();
+    places.sort_by_key(|&(t, _)| total_order_key(t));
+    places
+}
+
 /// The candidates that only another scan than that of one curve has found, by the parameter on that curve, ascending:
 /// those of `candidates` outside `own`, the ones of its scan, that none of `own` repeats ([`same_parameter`] in both
 /// parameters). `seen_from` puts the parameter on that curve first.
@@ -241,16 +312,12 @@ fn only_by_others(
     own: &std::ops::Range<usize>,
     seen_from: impl Fn(&(f64, f64)) -> (f64, f64),
 ) -> Vec<(f64, f64)> {
-    let ascending = |mut places: Vec<(f64, f64)>| {
-        places.sort_by_key(|&(t, _)| total_order_key(t));
-        places
-    };
     let others = candidates[..own.start].iter().chain(&candidates[own.end..]);
     let others: Vec<(f64, f64)> = others.map(&seen_from).collect();
     if others.is_empty() {
         return others;
     }
-    let own = ascending(candidates[own.clone()].iter().map(&seen_from).collect());
+    let own = by_first(candidates[own.clone()].iter().map(&seen_from));
     let is_repeated = |&(t, s): &(f64, f64)| {
         let first = own.partition_point(|&(u, _)| compare_parameters(u, t) == Comparison::Less);
         own[first..]
@@ -258,7 +325,7 @@ fn only_by_others(
             .take_while(|&&(u, _)| same_parameter(u, t))
             .any(|&(_, r)| same_parameter(r, s))
     };
-    ascending(others.into_iter().filter(|place| !is_repeated(place)).collect())
+    by_first(others.into_iter().filter(|place| !is_repeated(place)))
 }
 
 /// Adds to `found` the places where the curve `a` passes the other one, `b`, prepared as `onto`, in a gap of its scan
@@ -337,39 +404,44 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     /// it are: there the foot jumps, e.g. to the next turn of a helix, or the other curve lies far away and its side
     /// turns around, as it does in space.
     ///
+    /// # Returns
+    /// Whether every passing the sides tell of is found. False where the search comes to a place at which the foot
+    /// jumps to another branch: the sides on its two ends are those of two branches, and what they tell of lies
+    /// elsewhere.
+    ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
     ///
     /// # Cost
     /// No separation where the sides are the same. Otherwise one in the middle, then a root search per passing, and one
     /// or two separations at an end where the curves meet.
-    pub(super) fn between(&self, lo: Seen, hi: Seen, found: &mut Vec<Seen>) -> Result<(), IntersectionError> {
+    pub(super) fn between(&self, lo: Seen, hi: Seen, found: &mut Vec<Seen>) -> Result<bool, IntersectionError> {
         self.divide(lo, hi, 0, found)
     }
 
     /// [`Self::between`] after `depth` divisions of the gap.
-    fn divide(&self, lo: Seen, hi: Seen, depth: usize, found: &mut Vec<Seen>) -> Result<(), IntersectionError> {
+    fn divide(&self, lo: Seen, hi: Seen, depth: usize, found: &mut Vec<Seen>) -> Result<bool, IntersectionError> {
         let gap = hi.0 - lo.0;
         let (Some(from), Some(to)) = (self.side(&lo, 1.0, gap), self.side(&hi, -1.0, gap)) else {
-            return Ok(());
+            return Ok(true);
         };
         if depth == PASSING_DEPTH || !is_opposite((from, lo.1.tangents[1]), (to, hi.1.tangents[1])) {
-            return Ok(());
+            return Ok(true);
         }
         if self.is_too_short(&lo, &hi) {
-            return Ok(());
+            return Ok(true);
         }
         let t = lo.0 + gap / 2.0;
         let middle = (t, (self.separation)(t));
         if self.is_too_short(&lo, &middle) && self.is_too_short(&middle, &hi) {
-            return Ok(());
+            return Ok(true);
         }
         let (Some(first), Some(last)) = (self.apart(lo, 1.0, gap), self.apart(hi, -1.0, gap)) else {
-            return Ok(());
+            return Ok(true);
         };
         let (towards, along) = (first.1.offset * (1.0 / first.1.distance), first.1.tangents[1]);
         if !is_opposite((towards, along), (last.1.offset, last.1.tangents[1])) {
-            return Ok(());
+            return Ok(true);
         }
         let across = |t: f64| {
             let there = (self.separation)(t);
@@ -379,14 +451,21 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
         let t = Roots::find_in(across, first.0, last.0, PROJECTION_TARGET)
             .map_err(|_| IntersectionError::NotConverged(lo.1.point))?;
         let place = (t, (self.separation)(t));
-        found.push(place);
         match classify(place.1.distance, self.tol) {
             Comparison::Less | Comparison::Within => {
-                self.divide(lo, place, depth + 1, found)?;
-                self.divide(place, hi, depth + 1, found)
+                found.push(place);
+                let before = self.divide(lo, place, depth + 1, found)?;
+                Ok(self.divide(place, hi, depth + 1, found)? && before)
             }
-            // The offset turned past the side without vanishing: the foot jumped, and the curves do not meet there.
-            Comparison::Greater => Ok(()),
+            Comparison::Greater => match classify(across(t).0, self.tol) {
+                // The offset turned past the side without vanishing: the curves pass each other at a distance.
+                Comparison::Within => {
+                    found.push(place);
+                    Ok(true)
+                }
+                // It changes from one side to the other at once.
+                Comparison::Less | Comparison::Greater => Ok(false),
+            },
         }
     }
 
@@ -516,19 +595,30 @@ impl Pair<'_> {
         (of_a, of_b): (&Gaps, &Gaps),
         candidates: &mut Vec<(f64, f64)>,
     ) -> Result<(), IntersectionError> {
-        self.unseen_after((of_a, of_b), 0, candidates)
+        self.unseen_after((of_a, of_b), 0..candidates.len(), 0, candidates)
     }
 
-    /// [`Self::unseen`] after `round` rounds of scans of gaps.
+    /// [`Self::unseen`] after `round` rounds of scans of gaps; `known` are the places in `candidates` of what the scans
+    /// the gaps are from have found.
     fn unseen_after(
         &self,
         (of_a, of_b): (&Gaps, &Gaps),
+        known: std::ops::Range<usize>,
         round: usize,
         candidates: &mut Vec<(f64, f64)>,
     ) -> Result<(), IntersectionError> {
         if round == UNSEEN_ROUNDS || of_a.list.is_empty() || of_b.list.is_empty() {
             return Ok(());
         }
+        let found = &candidates[known];
+        let known_a = Known::new([self.a, self.b], found.iter().copied());
+        let known_b = Known::new([self.b, self.a], found.iter().map(|&(t, s)| (s, t)));
+        let sees_b = |i: usize, gap_a: &Gap, gap_b: &Gap| {
+            of_a.sees(i, gap_b, self.tol) && !gap_a.meets_beside(gap_b, &known_a, self.tol)
+        };
+        let sees_a = |j: usize, gap_a: &Gap, gap_b: &Gap| {
+            of_b.sees(j, gap_a, self.tol) && !gap_b.meets_beside(gap_a, &known_b, self.tol)
+        };
         let tree = BoxTree::new(of_b.list.iter().map(|gap| gap.region(self.b)).collect());
         let mut near = Vec::new();
         for (i, gap_a) in of_a.list.iter().enumerate() {
@@ -538,7 +628,7 @@ impl Pair<'_> {
             tree.query_into(&gap_a.region(self.a).expanded(self.tol), &mut near);
             for &j in &near {
                 let gap_b = &of_b.list[j];
-                if gap_b.is_short(self.tol) || of_a.sees(i, gap_b, self.tol) || of_b.sees(j, gap_a, self.tol) {
+                if gap_b.is_short(self.tol) || sees_b(i, gap_a, gap_b) || sees_a(j, gap_a, gap_b) {
                     continue;
                 }
                 let (onto_a, onto_b) = (
@@ -567,7 +657,7 @@ impl Pair<'_> {
                 )?;
                 let by_b = by_a.end..candidates.len();
                 self.beside_meetings((&onto_a, &gaps.0), (&onto_b, &gaps.1), [by_a, by_b], candidates)?;
-                self.unseen_after((&gaps.0, &gaps.1), round + 1, candidates)?;
+                self.unseen_after((&gaps.0, &gaps.1), before..candidates.len(), round + 1, candidates)?;
             }
         }
         Ok(())
@@ -679,6 +769,60 @@ mod tests {
             2,
             "{found:?}"
         );
+    }
+
+    #[test]
+    fn a_closed_spline_crosses_its_image_where_another_part_of_that_is_nearer() {
+        // Splines through points, some of them far away, and their images over the line y = `axis`: between two start
+        // values lie crossings with two parts of the image.
+        type Case = (f64, usize, &'static [(f64, f64)]);
+        let cases: [Case; 3] = [
+            // The side changes where the nearest place jumps from one part to the other.
+            (
+                -47.5792,
+                10,
+                &[
+                    (35.0036, -47.5792),
+                    (-9.3663, 10.4966),
+                    (1303.7434, -933.8453),
+                    (-0.3005, -24.0677),
+                ],
+            ),
+            // The scan finds the crossing with the other part only, once beside three on the axis at flat angles.
+            (
+                -17.1153,
+                10,
+                &[
+                    (43.785, -17.1153),
+                    (33.4121, -26.7187),
+                    (101.7202, 290.1084),
+                    (-34.6819, 23.2503),
+                    (-30.6836, -4.27),
+                    (-1417.5471, -722.3258),
+                ],
+            ),
+            (
+                1.16604,
+                12,
+                &[
+                    (4.3758, -32.5282),
+                    (9.5386, -12.8038),
+                    (27.2951, 26.7715),
+                    (2.7874, 18.7232),
+                    (360.6638, 779.0645),
+                    (1.7101, -21.6073),
+                ],
+            ),
+        ];
+        for (axis, crossings, points) in cases {
+            let points: Vec<Vec3> = points.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
+            let [spline, image] =
+                [&points[..], &mirrored(&points, axis)].map(|p| closed_spline(p).expect("determined"));
+            let found = meetings(&spline, (0.0, 1.0), &image, (0.0, 1.0));
+            let all = meetings_of_pieces(&spline, (0.0, 1.0), &image, (0.0, 1.0));
+            assert_the_same(&found, &all, &format!("over {axis}"));
+            assert_eq!(found.len(), crossings, "over {axis}: {found:?}");
+        }
     }
 
     #[test]
