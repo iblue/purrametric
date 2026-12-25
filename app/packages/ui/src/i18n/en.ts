@@ -2265,6 +2265,8 @@ export const en = {
   'error.Operation.Blend.UnresolvedSection': 'Could not determine the cross section along {o0}.',
   'error.Operation.Blend.Overflow':
     'The round or chamfer along {o0} runs over the edge {o1}, which cannot be kept. Choose another overflow or a smaller size.',
+  'error.Operation.Blend.TakesAnotherEdge':
+    'The round or chamfer along {o0} does not fit beside the edge {o1}, which lies between the same faces but is not selected, and would take it away too. Choose a smaller size, or select that edge as well.',
   'error.Operation.Blend.CannotExtend': 'A surface would have to grow beyond its end. Choose a smaller size.',
   'error.Operation.Blend.NoCap': 'The round or chamfer cannot be closed at {o0}.',
   'error.Operation.Blend.CornerFailed': 'The corner at {o0} could not be built.',
@@ -2480,6 +2482,7 @@ export const en = {
     'The axis of a hole cannot be intersected with {o0} yet.',
   'error.Sketch.Overconstrained.one': 'The sketch is over constrained: {o0} contradicts what already holds.',
   'error.Sketch.Overconstrained.other': 'The sketch is over constrained: {objects} contradict each other.',
+  'error.Sketch.Against': 'The sketch would be over constrained: the change contradicts {objects}.',
   'error.Sketch.ArcDiameterTooSmall':
     'The fixed endpoints of {o0} are farther apart than its diameter. Increase the radius or release an endpoint.',
   'error.Sketch.NotConverged': 'The sketch could not be solved.',

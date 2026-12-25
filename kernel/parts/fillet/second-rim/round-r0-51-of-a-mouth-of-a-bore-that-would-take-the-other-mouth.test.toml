@@ -1,0 +1,18 @@
+description = "Round by 0.51 mm one mouth of a bore of 4 mm diameter across a shaft of 20 mm diameter, its axis 7 mm above that of the shaft. The wall above the bore is 1 mm thick, so a ball of 0.5 mm just fits between the two mouths. A ball of 0.51 mm rolls around both mouths and would take away the other one, which nobody chose, so the round is refused."
+
+# Checked by hand: half the wall above the bore, (10 − 9) / 2 = 0.5 mm, is the largest radius. The error names the other mouth.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.TakesAnotherEdge"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 12390.56891693638
+area = 3276.616776492634
+centroid = [19.999999999999307, -0.0000000000015974330960514947, -0.09724251782352673]

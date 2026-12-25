@@ -1,0 +1,82 @@
+{
+  "test": "fillet/second-rim/round-r3-6-of-an-edge-of-half-a-cone-that-would-take-the-other-edge",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.TakesAnotherEdge"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 6,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 150419.45625387933,
+      "area": 20815.564613705257,
+      "centroid": [
+        43.53383458646617,
+        1.857160703188915e-15,
+        21.02281233261968
+      ],
+      "min": [
+        -7.105427357601002e-15,
+        -66.00000000000001,
+        0.0
+      ],
+      "max": [
+        60.00000000000001,
+        66.00000000000001,
+        66.0
+      ],
+      "faceNames": [
+        "Merged(Revolve 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))",
+        "Revolve 1 · Side(Sketch 1 / Line 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)",
+        "Revolve 1 · Side(Sketch 1 / Line 3)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 46,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 387,
+        "CurveSurfaceIntersections": 15,
+        "Projections": 34,
+        "SurfaceEvaluations": 178
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 1345,
+        "Classifications": 22,
+        "CurveEvaluations": 8042,
+        "CurveSurfaceIntersections": 33,
+        "Fits": 3,
+        "IsolationParts": 174,
+        "LeafCopies": 14,
+        "MarchingSteps": 314,
+        "MatrixRounds": 889,
+        "NewtonSolves": 3641,
+        "NewtonSteps": 3930,
+        "NotConverged": 148,
+        "Projections": 776,
+        "RootSteps": 1402,
+        "SurfaceEvaluations": 28401,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

@@ -2,20 +2,22 @@
 
 use std::f64::consts::PI;
 
-use pm_geometry::{Curve, Line};
+use pm_geometry::{CubicEnds, Curve, Line};
 use pm_naming::{Bound, Name, RegionSide, Token};
-use pm_numerics::{Vec2, Vec3, asin, cos, sin};
+use pm_numerics::{SplitMix64, Vec2, Vec3, asin, cos, sin};
 
 use crate::curve::{EntityCurve, NamedCurve};
 use crate::edit::SketchEdit;
+use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
 use crate::error::SketchError;
 use crate::graph::{ArrangementEdge, OtherCurve};
 use crate::id::SketchObject;
 use crate::loops::{EntityPiece, SketchSegment};
 use crate::regions::{Region, areas};
+use crate::sketch::Sketch;
 use crate::test_support::{
-    SOLVED, arc, build, circle, circle_edits, created, empty, halved_rectangle, line, line_edits, point, position,
-    rectangle,
+    SOLVED, arc, build, circle, circle_edits, created, empty, entity, halved_rectangle, line, line_edits, point,
+    position, rectangle,
 };
 
 /// The bounds of a region as (entity text, side).
@@ -652,6 +654,82 @@ fn a_short_line_tangent_to_two_touching_arcs_lies_on_both() {
     assert!((profiles[0].loops[0].signed_area().expect("converges") - 0.5).abs() < 1e-4);
 }
 
+/// Two times `count` circles of radius 21.25, the second half `beside` further on, each off by at most `noise`
+/// in its place and its radius.
+fn nearly_equal_circles(count: usize, beside: f64, noise: f64, seed: u64) -> Sketch {
+    let mut random = SplitMix64::new(seed);
+    let mut s = empty();
+    for x in [0.0, beside] {
+        for _ in 0..count {
+            let [dx, dy, dr] = [(); 3].map(|()| noise * random.between(-1.0, 1.0));
+            let center = point(&mut s, 18.75 + x + dx, dy);
+            circle(&mut s, center, 21.25 + dr);
+        }
+    }
+    s
+}
+
+#[test]
+fn circles_that_meet_at_a_flat_angle_bound_the_same_regions_wherever_they_leave_each_other() {
+    // Three circles that are one but for the noise of a solve, and three beside them: each pair leaves each other at a
+    // place that is only as sure as the noise over the angle, 1e-4, which comes to the linear resolution and more.
+    for noise in [0.0, 1e-10, 1e-9, 1e-8, 1e-7, 1e-6] {
+        for seed in 0..100 {
+            let case = format!("noise {noise}, seed {seed}");
+            let regions = nearly_equal_circles(3, 0.002, noise, seed).regions();
+            // What both discs have in common, and a crescent on either side.
+            assert_eq!(regions.unwrap_or_else(|e| panic!("{case}: {e:?}")).len(), 3, "{case}");
+        }
+    }
+}
+
+#[test]
+fn arcs_that_touch_near_one_point_bound_the_same_regions_whatever_the_noise() {
+    // An arc of radius 52.38 that ends at the origin, its mirror image, and the images of both beyond the origin: each
+    // pair leaves the other within 1e-4, the last arc touches the ones above it and crosses the one below.
+    let (radius, beside) = (52.380518932583, 0.0016147675);
+    let arcs = [
+        (Vec2::new(beside, radius), 205.1, 57.5),
+        (Vec2::new(-beside, radius), -25.1, 122.5),
+        (Vec2::new(beside, -radius), 154.9, -57.5),
+        (Vec2::new(-beside, -radius), -90.0, 0.0),
+    ];
+    for noise in [0.0, 1e-10, 1e-9, 1e-8, 1e-7, 1e-6] {
+        for seed in 0..100 {
+            let mut random = SplitMix64::new(seed);
+            let mut s = empty();
+            for (center, start, mid) in arcs {
+                let on =
+                    |degrees: f64| center + Vec2::new(cos(degrees.to_radians()), sin(degrees.to_radians())) * radius;
+                let [c, a, m, b] = [center, on(start), on(mid), Vec2::ZERO].map(|p| {
+                    let [dx, dy] = [(); 2].map(|()| noise * random.between(-1.0, 1.0));
+                    point(&mut s, p.x + dx, p.y + dy)
+                });
+                arc(&mut s, c, a, m, b);
+            }
+            let regions = s.regions().map(|r| r.len());
+            // A crescent above the origin and one below.
+            assert_eq!(regions, Ok(2), "noise {noise}, seed {seed}");
+        }
+    }
+}
+
+#[test]
+fn circles_as_far_apart_as_the_resolution_bound_regions_or_fail_with_their_names() {
+    // They lie on each other in places and beside each other in others, and a node of two may lie as far off a third
+    // as the resolution. What they bound is a matter of the noise; it is told, and nothing aborts.
+    for (count, beside) in [(2, 0.0), (3, 0.0), (3, 0.0002)] {
+        for seed in 0..200 {
+            match nearly_equal_circles(count, beside, 1e-5, seed).regions() {
+                Ok(regions) => assert!(!regions.is_empty(), "seed {seed}"),
+                Err(SketchError::Crowded(names)) => assert!(!names.is_empty(), "seed {seed}"),
+                Err(SketchError::IntersectionFailed { .. }) => {}
+                Err(e) => panic!("seed {seed}: {e:?}"),
+            }
+        }
+    }
+}
+
 #[test]
 fn an_arc_and_its_chord_are_one_edge_below_the_resolution_apart() {
     // An arc of radius 0.5 and the line between its ends bend apart by the sagitta c²/8r for a chord c. At c = 0.005
@@ -860,6 +938,42 @@ fn a_segment_lies_on_the_curve_of_a_line_that_covers_it_also_of_construction() {
     );
     assert!(!segment_of(bottom).lies_on(&curve(beside)));
     assert!(!segment_of(right).lies_on(&curve(over)));
+}
+
+#[test]
+fn a_closed_spline_and_its_image_bound_regions_where_both_turn_sharply_on_the_axis() {
+    // The spline makes a narrow turn at its last point, over whose height it is mirrored: both cross there and once
+    // more beside it. A crossing lost leaves a piece that ends nowhere, and no regions.
+    let points = [
+        (2957.7689, -1959.0183),
+        (3030.2325, -1972.3355),
+        (0.0, 0.0),
+        (2999.068, -2026.0827),
+    ];
+    let mut s = empty();
+    let mut draw = |image: &dyn Fn(f64) -> f64| {
+        let points = points.iter().map(|&(x, y)| point(&mut s, x, image(y))).collect();
+        entity(
+            &mut s,
+            EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+                points,
+                ends: CubicEnds::Closed,
+                nodes: None,
+            }),
+        )
+    };
+    draw(&|y| y);
+    draw(&|y| 2.0 * points[3].1 - y);
+    let regions = s.regions().expect("every crossing is found");
+    // Every meeting is a crossing, where four edges end, so by Euler's formula the connected curves bound one region
+    // more than they have crossings.
+    let crossings = s.arrangement().expect("arranged").nodes.len();
+    let areas: Vec<f64> = regions
+        .iter()
+        .map(|r| r.loops.iter().map(|l| l.signed_area().expect("converges")).sum())
+        .collect();
+    assert!(areas.iter().all(|&area| area > 0.0), "{areas:?}");
+    assert_eq!((regions.len(), crossings), (3, 2), "{areas:?}");
 }
 
 #[test]

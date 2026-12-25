@@ -1376,42 +1376,29 @@ pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: 
 }
 
 /// The separation of `a` at t from `b` over [s0, s1]: the foot s, the distance d, the offset A − B of the point from
-/// its foot, whose length is d, D′ and D″ of D(t) = d² / 2, and the derivative B′ at the foot, along which `b` runs
-/// past the point.
+/// its foot, whose length is d, and D′ and D″ of D(t) = d² / 2.
 ///
 /// D′ = (A − B) · A′ by the envelope theorem (the foot is a minimum in s). D″ = A′ · A′ + (A − B) · A″ − (A′ · B′) · s′
 /// with s′ = (A′ · B′) / (B′ · B′ − (A − B) · B″) from differentiating (A − B) · B′ = 0, where the foot lies inside
 /// the range; at an end s′ = 0. Where the denominator is not positive (beyond a centre of curvature of b) the last
 /// term is left out; the root searches that use D″ are safeguarded and need only a usable slope.
+///
+/// # Cost
+/// 128 bytes, no allocation.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Separation {
     pub(crate) s: f64,
     pub(crate) distance: f64,
+    /// The point A(t).
+    pub(crate) point: Vec3,
+    /// A′ at t and B′ at the foot.
+    pub(crate) tangents: [Vec3; 2],
     pub(crate) offset: Vec3,
     pub(crate) slope: f64,
     pub(crate) curvature: f64,
-    pub(crate) along: Vec3,
 }
 
 impl Separation {
-    /// The unit direction across the other curve at the foot, to its left as it runs, in a plane with the unit normal
-    /// `normal` in which both curves lie. None where the other curve has no direction.
-    ///
-    /// # Cost
-    /// O(1).
-    pub(crate) fn left(&self, normal: Vec3) -> Option<Vec3> {
-        normal.cross(self.along).normalized()
-    }
-
-    /// The distance from the other curve with a sign, positive to its left ([`Separation::left`]): beyond an end of it
-    /// that from the straight line it runs on along there, which a point crosses that goes around the end.
-    ///
-    /// # Cost
-    /// O(1).
-    pub(crate) fn beside(&self, normal: Vec3) -> Option<f64> {
-        Some(self.offset.dot(self.left(normal)?))
-    }
-
     /// The side of the slope of the distance here, by the rule of [`pm_numerics::Lipschitz::isolate`] (a value within
     /// the target of its root search has no side): `Within` where the curves meet to the accuracy of the projection
     /// (the distance within [`PROJECTION_TARGET`], the target of the searches of the distance: the place is a root
@@ -1431,24 +1418,6 @@ impl Separation {
             Comparison::Less | Comparison::Within => Comparison::Within,
             Comparison::Greater => classify(self.distance_slope() * lever, PROJECTION_TARGET),
         }
-    }
-
-    /// True if the point lies on the other side of the curve than at `other`: the offsets from the feet point against
-    /// each other. Between two such places of a curve that crosses the other one once the offset vanishes. False where
-    /// the curves meet at one of them (the distance within [`PROJECTION_TARGET`]), which has no side.
-    ///
-    /// # Cost
-    /// O(1).
-    pub(crate) fn is_opposite(&self, other: &Separation) -> bool {
-        let apart = |s: &Separation| classify(s.distance, PROJECTION_TARGET) == Comparison::Greater;
-        apart(self)
-            && apart(other)
-            && compare_exact(
-                self.offset.dot(other.offset),
-                0.0,
-                "the sign of the product of two offsets, each longer than the target: a sign that rounding turns lets \
-                 a search between them run or not that has no meeting to find",
-            ) == Ordering::Less
     }
 
     /// The derivative of the distance d itself: D′ / d, since D = ½·d²; 0 where the curves meet, where d has none.
@@ -1476,10 +1445,11 @@ pub(crate) fn separation(a: &Curve, b: &impl DistanceTarget, t: f64) -> Separati
     Separation {
         s: foot.s,
         distance: foot.distance,
+        point: da.at(0),
+        tangents: [da.at(1), db.at(1)],
         offset,
         slope,
         curvature,
-        along: db.at(1),
     }
 }
 

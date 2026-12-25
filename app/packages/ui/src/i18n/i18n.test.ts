@@ -240,6 +240,17 @@ describe('the codes of a Surface Sketch', () => {
   });
 });
 
+describe('the refusal of a change of a sketch that what holds already forbids', () => {
+  it('names every constraint the change contradicts, in both languages', () => {
+    const error = { code: 'Sketch.Against', objects: [3, 4], numbers: [], position: null };
+    for (const locale of LOCALES) {
+      const text = messageText(errorMessage(locale, error, nameOf));
+      expect(text).toContain('#3');
+      expect(text).toContain('#4');
+    }
+  });
+});
+
 describe('the codes of the mirror of a sketch', () => {
   it('have a text in both languages, and an edge outside the sketch is told to be converted first', () => {
     for (const locale of LOCALES) {
@@ -280,6 +291,7 @@ describe('the codes of a chamfer', () => {
       'Operation.Blend.CannotRunOut',
       'Operation.Blend.AngleMisses',
       'Operation.Blend.Overflow',
+      'Operation.Blend.TakesAnotherEdge',
       'Operation.Blend.Unsupported.Strip',
       'Operation.Blend.Unsupported.Vertex',
       'Operation.Blend.Unsupported.Surface',

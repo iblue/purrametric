@@ -1,0 +1,14 @@
+description = "Chamfer by 2 mm the longer part of an upper edge of a block of 100 × 40 × 30 mm that a nick of 4 mm width and 2 mm depth interrupts 5 mm from its end. The chamfer is as deep as the nick and ends at its slanted side."
+
+# Checked by hand: the volume, 119992 − 2 · (93 + 2/3) = 119804.666667 mm³.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 22
+vertices = 14
+genus = 0
+volume = 119804.66666666672
+area = 16290.357431100387
+centroid = [50.001944832421664, 20.0315012770788, 14.976634187872481]

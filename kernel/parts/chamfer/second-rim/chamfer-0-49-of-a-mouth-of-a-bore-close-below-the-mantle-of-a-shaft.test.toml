@@ -1,0 +1,14 @@
+description = "Chamfer by 0.49 mm one mouth of a bore of 4 mm diameter across a shaft of 20 mm diameter, its axis 7 mm above that of the shaft. The chamfer is the chord between the contacts of a ball of 0.49 mm, which still fits into the wall of 1 mm above the bore, and leaves the other mouth as it is."
+
+# Checked by hand: the volume, 12383.680696 mm³ by an integral over the columns between the ruled surface through the contacts and the mantle.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 5
+vertices = 0
+genus = 1
+volume = 12383.680695261017
+area = 3262.067847517486
+centroid = [19.99999999997693, -0.002012636121077422, -0.10218149320750736]
