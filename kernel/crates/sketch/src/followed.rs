@@ -1255,11 +1255,10 @@ mod tests {
     use super::*;
     use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
     use crate::edit::SketchEdit;
-    use crate::entity::{ArcEntity, EllipticalArcEntity, SketchPoint};
+    use crate::entity::{EllipticalArcEntity, SketchPoint};
     use crate::pattern::{LinearStep, PatternDirection, PatternSpec, Spacing, StepSpec, Steps};
     use crate::sketch::SketchSpace;
     use crate::test_support::{arc, constrain, empty, entity, ground, line, named, point, sketch_name};
-    use pm_naming::Name;
 
     #[test]
     fn a_quaternion_of_any_length_turns_a_place_and_its_derivatives_match_difference_quotients() {
@@ -1788,9 +1787,9 @@ mod tests {
         );
     }
 
-    /// An arc about (0, 0, 0) of the radius 10 from azimuth 0 to `opening` degrees in a sketch of the space, tilted
-    /// about the x axis in one in space, with a point held at `far`: the sketch, the arc and its centre and the point.
-    fn arc_and_a_held_point(space: SketchSpace, opening: f64, far: Vec3) -> (Sketch, EntityId, [Name; 2]) {
+    /// An arc about (0, 0, 0) of the radius 10 from azimuth 0 to `opening` degrees, tilted about the x axis in a sketch
+    /// in space, with a point held at `far`: the sketch, the arc and that point.
+    fn arc_and_a_held_point(space: SketchSpace, opening: f64, far: Vec3) -> (Sketch, EntityId, SketchPointId) {
         let (mut s, tilt) = match space {
             SketchSpace::Planar => (empty(), 0.0),
             SketchSpace::Spatial => (Sketch::new_spatial(sketch_name(), ground()), 0.6),
@@ -1805,52 +1804,44 @@ mod tests {
         let far = s.insert_point(far).0;
         let id = arc(&mut s, center, start, mid, end);
         constrain(&mut s, Constraint::Geometric(G::Fix { point: far }));
-        let names = [center, far].map(|p| s.point(p).name.clone());
-        (s, id, names)
+        (s, id, far)
     }
 
-    /// The centre, the start, the middle and the end of an arc.
-    fn placed_arc(s: &Sketch, id: EntityId) -> ArcEntity<Vec3> {
-        let arc = s.entity(id).geometry.arc();
-        let at = |p: SketchPointId| s.point(p).position;
-        ArcEntity {
-            center: at(arc.center),
-            start: at(arc.start),
-            mid: at(arc.mid),
-            end: at(arc.end),
-        }
-    }
-
-    fn merged(s: &Sketch, keep: &Name, remove: &Name) -> Sketch {
-        let merge = SketchEdit::MergePoints {
-            keep: named(keep),
-            remove: named(remove),
-        };
+    /// The sketch with `remove` merged into `keep`.
+    fn merged(s: &Sketch, keep: SketchPointId, remove: SketchPointId) -> Sketch {
+        let [keep, remove] = [keep, remove].map(|p| named(&s.point(p).name));
+        let merge = SketchEdit::MergePoints { keep, remove };
         s.edit(&[merge]).expect("the entity goes along").0
     }
 
+    /// Where the points of an entity lie, in the order of [`EntityGeometry::points`].
+    fn places(s: &Sketch, id: EntityId) -> Vec<Vec3> {
+        let points = s.entity(id).geometry.points();
+        points.into_iter().map(|p| s.point(p).position).collect()
+    }
+
     #[test]
-    fn an_arc_whose_centre_is_merged_into_a_point_far_away_stays_an_arc_about_it() {
+    fn an_arc_one_of_whose_points_is_merged_into_a_point_far_away_stays_an_arc_through_it() {
+        let ways = [(20.0, 0.0), (-60.0, 10.0), (30.0, 150.0), (0.0, -150.0)];
         for space in [SketchSpace::Planar, SketchSpace::Spatial] {
             for opening in [60.0, 170.0, 250.0, 330.0] {
-                for far in [
-                    Vec3::new(20.0, 0.0, 0.0),
-                    Vec3::new(-60.0, 10.0, 0.0),
-                    Vec3::new(30.0, 150.0, 0.0),
-                    Vec3::new(0.0, -150.0, 0.0),
-                ] {
-                    let what = format!("{space:?}, open by {opening}, to {far:?}");
-                    let (s, id, [center, held]) = arc_and_a_held_point(space, opening, far);
-                    let after = merged(&s, &held, &center);
-                    let arc = placed_arc(&after, id);
-                    assert!(arc.center.coincides(far, LINEAR_RESOLUTION), "{what}");
-                    let radius = arc.start.dist(arc.center);
-                    for p in [arc.mid, arc.end] {
-                        assert!((p.dist(arc.center) - radius).abs() < 1e-8, "{what}");
+                for (x, y) in ways {
+                    let far = Vec3::new(x, y, 0.0);
+                    let (s, id, held) = arc_and_a_held_point(space, opening, far);
+                    for (i, point) in s.entity(id).geometry.points().into_iter().enumerate() {
+                        let what = format!("{space:?}, open by {opening}, its point {i} to {far:?}");
+                        let after = merged(&s, held, point);
+                        let at = places(&after, id);
+                        assert!(at[i].coincides(far, LINEAR_RESOLUTION), "{what}");
+                        let radii = [1, 2, 3].map(|k| at[k].dist(at[0]));
+                        assert!(
+                            (radii[1] - radii[0]).abs() < 1e-8 && (radii[2] - radii[0]).abs() < 1e-8,
+                            "{what}"
+                        );
+                        // Less than a tenth of what it was counts as vanished.
+                        assert!(radii[0] > 1.0, "{what}: {radii:?}");
+                        assert!(after.entity_curve(id).expect("an arc").is_some(), "{what}");
                     }
-                    // A tenth of what they were is what counts as vanished.
-                    assert!(radius > 1.0, "{what}: {radius}");
-                    assert!(after.entity_curve(id).expect("an arc").is_some(), "{what}");
                 }
             }
         }
@@ -1859,11 +1850,9 @@ mod tests {
     #[test]
     fn an_arc_whose_end_is_merged_into_a_point_close_to_its_start_becomes_short_and_the_point_stays() {
         let close = Vec3::new(10.0, 0.5, 0.0);
-        let (s, id, [_, held]) = arc_and_a_held_point(SketchSpace::Planar, 60.0, close);
-        let end = s.point(s.entity(id).geometry.arc().end).name.clone();
-        let after = merged(&s, &held, &end);
-        let arc = placed_arc(&after, id);
-        assert!(arc.end.coincides(close, LINEAR_RESOLUTION));
+        let (s, id, held) = arc_and_a_held_point(SketchSpace::Planar, 60.0, close);
+        let after = merged(&s, held, s.entity(id).geometry.arc().end);
+        assert!(places(&after, id)[3].coincides(close, LINEAR_RESOLUTION));
         assert!(after.entity_curve(id).expect("an arc").is_some());
     }
 
@@ -1888,15 +1877,8 @@ mod tests {
                 }),
             );
             constrain(&mut s, Constraint::Geometric(G::Fix { point: held }));
-            let [keep, remove] = [held, center].map(|p| s.point(p).name.clone());
-            let after = merged(&s, &keep, &remove);
-            let points: Vec<Vec3> = after
-                .entity(id)
-                .geometry
-                .points()
-                .iter()
-                .map(|&p| after.point(p).position)
-                .collect();
+            let after = merged(&s, held, center);
+            let points = places(&after, id);
             assert!(points[0].coincides(far, LINEAR_RESOLUTION), "{far:?}");
             assert!(
                 points[1].dist(far) > 1.5 && points[2].dist(far) > 0.8,
