@@ -28,6 +28,7 @@ import {
   isExtendable,
   isFixed,
   isLeg,
+  legsOf,
   linesOnLegs,
   isSpline,
   outsideKind,
@@ -693,8 +694,12 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
       return (name) => name === picked.end || isSource(name, lookup);
     }
     const extendable = changeable(isExtendable, lookup);
+    const legs = legsOf(lookup.sketch);
+    // A leg is extended where it alone is meant, not in the place of its curve, which it runs along at its end.
     // A point several curves end at names none of them: there the curve under the pointer does.
-    return (name) => extendable(name) || pickedEnd({ kind: 'point', name, turn: 0 }, lookup, isExtendable) !== null;
+    return (name) =>
+      (extendable(name) && !legs.has(name)) ||
+      pickedEnd({ kind: 'point', name, turn: 0 }, lookup, isExtendable) !== null;
   },
   revised: (state, lookup) =>
     state.picked && lookup.entity(state.picked.entity) && lookup.point(state.picked.end) ? state : NO_END,

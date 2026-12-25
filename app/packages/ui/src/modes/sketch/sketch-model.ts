@@ -333,6 +333,26 @@ export function isLeg(entity: Revived<SketchEntityView>, source: Revived<SketchV
   return 'entities' in source ? source.entities.some((curve) => joins(curve.geometry)) : joins(source);
 }
 
+/** What a pair of points is found by, whichever comes first. */
+function pairKey([a, b]: readonly [NameId, NameId]): string {
+  return a < b ? `${a} ${b}` : `${b} ${a}`;
+}
+
+/**
+ * The legs of all curves of a sketch (see {@link isLeg}).
+ *
+ * # Cost
+ * O(entities and their points).
+ */
+export function legsOf(sketch: Revived<SketchView>): ReadonlySet<NameId> {
+  const joined = new Set(sketch.entities.flatMap(({ geometry }) => legPairs(geometry)).map(pairKey));
+  const legs = sketch.entities.filter(
+    ({ geometry, construction }) =>
+      construction && geometry.type === 'line' && joined.has(pairKey([geometry.start, geometry.end])),
+  );
+  return new Set(legs.map(({ name }) => name));
+}
+
 /**
  * The ends of an open spline that have no handle point, as the fit points there: the first, then the last; none for a
  * closed spline.

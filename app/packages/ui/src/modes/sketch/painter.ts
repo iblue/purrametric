@@ -40,7 +40,7 @@ import {
 } from './projection';
 import { isDimension, type ValueConstraint } from './dimensions';
 import { gridLines, gridStep, type PlaneBounds } from './grid';
-import { constrainedNames, isFixed, lookupSketch, sharedEnd, type ViewConstraint } from './sketch-model';
+import { constrainedNames, isFixed, legsOf, lookupSketch, sharedEnd, type ViewConstraint } from './sketch-model';
 import { freeBox, middleOfPath } from './screen-index';
 import type {
   ScreenBox,
@@ -282,6 +282,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   // the pointer would snap to what it is about to create: what the operations of the preview make, and the reference
   // geometry the kernel takes for them from an object outside the sketch, e.g. the point of a vertex under the pointer.
   const previewed = new Set(paint.sketch.previewed);
+  const legs = legsOf(paint.sketch);
   const curves: ScreenCurve[] = [];
   const midpoints: ScreenMidpoint[] = [];
   const points: ScreenSketchPoint[] = [];
@@ -312,6 +313,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
           turn: copy.turn,
           screen: copy.screen.map((at) => (found(at, copy.clip) ? at : null)),
           stroke: entity.geometry.type === 'text',
+          leg: legs.has(entity.name),
           positions: copy.positions,
         });
       }

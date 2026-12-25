@@ -32,7 +32,11 @@ const LABELS: SketchLabels = { dimension: () => 'D', workPlane: (plane) => plane
  * with these objects as what a preview adds.
  */
 function indexOf(previewed: readonly number[]) {
-  const sketch = { ...TEST_SKETCH, previewed, created: [[3, 5], [4], [13]] };
+  return painted({ ...TEST_SKETCH, previewed, created: [[3, 5], [4], [13]] });
+}
+
+/** The screen index of a sketch drawn alone, with its origin and no preview. */
+function painted(sketch: Revived<SketchView>) {
   return paintSketch(OVERLAY, {
     sketch,
     frame: sketch.frame,
@@ -98,6 +102,23 @@ describe('paintSketch', () => {
     ]);
     // A knob is a disc with its rim, a ring a circle on its wider rim.
     expect(calls).toEqual(['fill', 'stroke', 'stroke', 'stroke']);
+  });
+
+  it('indexes a leg as one, so that the pointer finds its curve before it', () => {
+    const [line] = TEST_SKETCH.entities;
+    if (line?.geometry.type !== 'line') {
+      throw new Error('the test sketch begins with a line');
+    }
+    const { start, end } = line.geometry;
+    const conic = { ...line, name: 600, geometry: { type: 'conic', start, end: 5, apex: end, shoulder: 3 } } as const;
+    const legsIn = (construction: boolean) => {
+      const entities = [{ ...line, construction }, ...TEST_SKETCH.entities.slice(1), conic];
+      const { curves } = painted({ ...TEST_SKETCH, entities });
+      return curves.filter(({ leg }) => leg).map(({ name }) => name);
+    };
+    expect(legsIn(true)).toEqual([line.name]);
+    // A line of the profile between the same points is a curve of its own.
+    expect(legsIn(false)).toEqual([]);
   });
 
   it('indexes the points the kernel offers where they lie on the screen', () => {
