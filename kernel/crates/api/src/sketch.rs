@@ -38,7 +38,7 @@ use pm_protocol::sketch::{
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, ChamferSize, CircleEntity, ConicEntity, Constraint, ControlPointSplineEntity,
     CopyLoss, CurveOnFaces, Derivation, DerivationId, DerivationKind, Derived, DerivedPoint, DimensionGeometry,
-    EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane,
+    EllipseEntity, EllipticalArcEntity, Entity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane,
     GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, OffsetSides, PointEntity,
     Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace,
     TextContent, TextEntity, ValueConstraint as V, snap_points,
@@ -1262,6 +1262,16 @@ pub fn known(id: NameId, names: &NameTable) -> Result<Name, Refusal> {
         .ok_or_else(|| Refusal::BadRequest(format!("the session has no name {}", id.0)))
 }
 
+/// The characters of a text its font lacks ([`pm_font::TextOutline::missing`]); none for a text the font has all
+/// characters of and for every other entity.
+fn missing_characters(entity: &Entity) -> Option<String> {
+    let EntityGeometry::Text(text) = &entity.geometry else {
+        return None;
+    };
+    let missing = text.content.outline().missing();
+    (!missing.is_empty()).then(|| missing.iter().collect())
+}
+
 /// The content of a text: `text` set in the font `font` of `fonts`.
 ///
 /// # Errors
@@ -1967,6 +1977,7 @@ pub fn sketch_view(
                 .instance
                 .map(|i| instance_view(sketch, i, |s, of| &s.entity(of).name, names)),
             fullness: sketch.fullness(id),
+            missing_characters: missing_characters(sketch.entity(id)),
         })
         .collect();
     let constraints = sketch

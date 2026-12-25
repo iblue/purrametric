@@ -244,6 +244,8 @@ export function lookupSketch(
 export interface TextView {
   readonly name: NameId;
   readonly geometry: Extract<ViewGeometry, { readonly type: 'text' }>;
+  /** The characters its font lacks, a box in the place of each; absent if it has all. */
+  readonly missingCharacters?: string;
 }
 
 /** The geometry of a spline through fit points as the kernel sends it. */
@@ -465,7 +467,7 @@ export function previewedFullness({ sketch }: SketchLookup): number | null {
 export function selectedText(selection: readonly NameId[], lookup: SketchLookup): TextView | null {
   const [name] = selection;
   const entity = name === undefined || selection.length > 1 ? null : lookup.entity(name);
-  return entity?.geometry.type === 'text' ? { name: entity.name, geometry: entity.geometry } : null;
+  return entity?.geometry.type === 'text' ? { ...entity, geometry: entity.geometry } : null;
 }
 
 /** The fewest fit points of an open spline: its two ends. */

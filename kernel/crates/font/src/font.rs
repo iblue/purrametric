@@ -20,6 +20,9 @@ use crate::reader::{Cursor, Table, U16_SIZE, U32_SIZE, index};
 /// for a character it has no glyph for.
 pub type GlyphId = u16;
 
+/// The glyph `.notdef`, which every font has: it stands in the place of a character the font has no glyph for.
+pub(crate) const NOTDEF: GlyphId = 0;
+
 /// The deepest nesting of composite glyphs that is read: a composite whose components are composites, and so on.
 /// The specification bounds it by `maxComponentDepth` of `maxp`, which real fonts keep at 1 to 3; 16 reads every font
 /// and stops a glyph that refers to itself.

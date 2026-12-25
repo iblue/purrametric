@@ -13610,6 +13610,19 @@ fn a_text_arrives_over_the_wire_bounds_regions_changes_and_survives_the_part_fil
         }],
     }));
     assert_eq!(texts(&changed), vec![("A\nA".to_string(), "Sample.ttf".to_string(), 2)]);
+    // The view tells the characters the font lacks, as it draws a box for each.
+    let missing = |view: &SketchView| view.entities.iter().find_map(|e| e.missing_characters.clone());
+    assert_eq!(missing(&changed), None);
+    let (typed, _) = sketch(ui.send(RequestBody::PreviewSketch {
+        ops: vec![SketchOp::SetText {
+            entity: SketchRef::Name { name: text },
+            text: "本A本".to_string(),
+            font: "Sample.ttf".to_string(),
+        }],
+    }));
+    assert_eq!(missing(&typed), Some("本".to_string()));
+    assert_eq!(texts(&typed)[0].2, 3);
+    ui.send(RequestBody::EndSketchPreview);
     part(ui.send(RequestBody::FinishSketch { quality: None }));
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")

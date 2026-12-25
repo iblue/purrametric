@@ -683,6 +683,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.textHeight': 'Höhe',
   'sketch.newText': 'Text',
   'sketch.loadFont': 'Schrift laden…',
+  'sketch.textMissing':
+    'Die Schrift hat kein Zeichen für {characters}. An seiner Stelle steht ein Kästchen; für den Text eine andere Schrift wählen.',
   'sketch.gridSnap': 'Am Raster fangen',
   'sketch.angleRaster': 'In Schritten von 15° fangen',
   'sketch.snapHint': 'Strg halten, um frei zu platzieren: kein Fangen, keine Constraints.',

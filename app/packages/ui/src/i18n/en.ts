@@ -660,6 +660,8 @@ export const en = {
   'sketch.textHeight': 'Height',
   'sketch.newText': 'Text',
   'sketch.loadFont': 'Load font…',
+  'sketch.textMissing':
+    'The font has no character for {characters}. A box stands in its place; choose another font for the text.',
   'sketch.gridSnap': 'Snap to the grid',
   'sketch.angleRaster': 'Snap to steps of 15°',
   'sketch.snapHint': 'Hold Ctrl to place freely: no snapping, no constraints.',
