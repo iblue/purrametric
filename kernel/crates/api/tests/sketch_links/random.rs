@@ -1343,12 +1343,9 @@ fn played(field: Field, start: u64, acts: &[u64]) -> Story {
                     .told
                     .push(format!("  {} fails: {:?}", e.feature_name.to_text(), e.error));
                 // An edit that leaves nothing of a line is accepted, and its sketch says so; so is one after which two
-                // conics touch so closely that the regions are not told, and a curve that runs around on the Faces and
-                // overlaps itself there.
-                let is_told = matches!(
-                    e.error,
-                    FeatureError::Sketch(SketchError::Degenerate(_) | SketchError::OverlapsItself(_))
-                ) || play.has_collapsed_stored()
+                // conics touch so closely that the regions are not told.
+                let is_told = matches!(e.error, FeatureError::Sketch(SketchError::Degenerate(_)))
+                    || play.has_collapsed_stored()
                     || play.has_osculating(&e.error);
                 if done.is_edit && was_whole && !is_told {
                     return Some(format!("an edit is accepted and fails: {}", said(&e.error)));

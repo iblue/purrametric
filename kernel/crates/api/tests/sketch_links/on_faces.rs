@@ -417,13 +417,13 @@ fn every_link_on_a_cone_holds_while_it_changes_its_sizes() {
 }
 
 #[test]
-fn a_circle_about_the_tip_of_a_cone_overlaps_itself() {
+fn a_circle_about_the_tip_of_a_cone_overlaps_itself_and_is_refused() {
     let scene = cone();
     let link = links(&scene.places[0]).find(|link| link.name == ABOUT_THE_TIP);
     for source in &scene.sources {
         let made = linked(&scene, &scene.places[0], source, link.expect("the link")).expect("it fits a rim");
         let error = made.err().expect("no such circle");
-        assert!(error.contains("OverlapsItself"), "{error}");
+        assert!(error.contains("refused") && error.contains("OverlapsItself"), "{error}");
     }
 }
 
