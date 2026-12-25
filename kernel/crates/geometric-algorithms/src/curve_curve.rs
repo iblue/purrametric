@@ -261,11 +261,12 @@ const PLACES_OF_A_MEETING: f64 = 3.0;
 /// curve that is not regular. Depends on the parametrization, not on the size.
 const SIMPLE_PIECE_CUTS: usize = 20;
 
-/// The half angle of a cone of tangents within which the piece of curve it bounds runs forward along its axis: 60°,
-/// whose cosine is one half. Two points of the piece are then at least half as far apart as the arc between them is
-/// long, so the piece comes within a tolerance of itself only over an arc of twice the tolerance. Up to a right angle
-/// it could still not cross itself, but run back along itself within the tolerance over any length.
-const FORWARD_HALF_ANGLE: f64 = PI / 3.0;
+/// The half angle of a cone of tangents within which the piece of curve it bounds runs forward along its axis: 80°,
+/// whose cosine is 0.17. Two points of the piece are then at least a sixth as far apart as the arc between them is
+/// long, so the piece comes within a tolerance of itself only over an arc of six times the tolerance. Up to a right
+/// angle it could still not cross itself, but run back along itself within the tolerance over any length; a smaller
+/// bound cuts more pieces, whose neighbours have to be intersected.
+const FORWARD_HALF_ANGLE: f64 = PI * 4.0 / 9.0;
 
 /// Whether a piece of curve whose tangents lie in a cone of the half angle `half_angle` runs forward along its axis
 /// ([`FORWARD_HALF_ANGLE`]).
@@ -5936,7 +5937,7 @@ mod tests {
 
     #[test]
     fn two_neighbours_run_forward_together_where_their_cones_fit_into_one_that_runs_forward() {
-        // Cones of 0.4 about axes 1 apart lie within 0.9 of their middle, below 60° (1.05); axes 2.5 apart reach 1.65.
+        // Cones of 0.4 about axes 1 apart lie within 0.9 of their middle, below 80° (1.40); axes 2.5 apart reach 1.65.
         let x = NormalCone::new(Vec3::X, 0.4);
         let turned =
             |angle: f64| NormalCone::new(Vec3::new(pm_numerics::cos(angle), pm_numerics::sin(angle), 0.0), 0.4);

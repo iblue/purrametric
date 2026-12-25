@@ -914,7 +914,7 @@ pub trait GeometricAlgorithmsCurve {
     ///
     /// # Cost
     /// For a curve without a closed form its spans, a tangent cone per piece and per halving, and an intersection per
-    /// pair of pieces whose boxes meet, but for two neighbours whose tangents lie together within 60° of one direction,
+    /// pair of pieces whose boxes meet, but for two neighbours whose tangents lie together within 80° of one direction,
     /// which meet only at their joint; for a sharp turn some 40 tangents to find it, and per place found a measurement
     /// whether the sides of a turn lie on each other there; allocations of the pieces, their cones and their tree.
     ///
