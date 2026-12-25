@@ -2700,6 +2700,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{o0} hat keinen anderen Umlauf: Nur eine Skizze auf Flächen, die ringsum laufen, wiederholt sich. Das Element auf seinem eigenen Umlauf verwenden.',
   'error.Sketch.NotCubic':
     'Nur ein kubischer Kontrollpunkt-Spline wird ohne Formänderung zu einem Spline durch Punkte. {o0} ist nicht kubisch.',
+  'error.Sketch.OnlyTangent':
+    '{o0} läuft durch Punkte und setzt eine andere Kurve nur tangential fort (G1). Für G2 oder G3 zuerst mit „Spline umwandeln“ einen Kontrollpunkt-Spline daraus machen.',
   'error.Sketch.SpatialOnly': '{o0} gibt es nur in einer 3D-Skizze.',
   'error.Sketch.InvalidSpline': 'Der Spline ist ungültig.',
   'error.Internal.InvalidId': 'Interner Fehler des Kernels (ungültige ID). Das Bauteil ist unverändert.',

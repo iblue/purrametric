@@ -1750,8 +1750,9 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::OutOfRange`] for a value outside the range of its dimension (see [`Constraint::check_value`]),
-    /// [`SketchError::WrongEntityKind`] with the name of an entity of the wrong kind, [`SketchError::Degenerate`] with
-    /// a fixed curve that a `Midpoint` names and whose length does not converge, so that it has no middle.
+    /// [`SketchError::WrongEntityKind`] with the name of an entity of the wrong kind, [`SketchError::OnlyTangent`] with a
+    /// spline through points in a G2 or G3, [`SketchError::Degenerate`] with a fixed curve that a `Midpoint` names and
+    /// whose length does not converge, so that it has no middle.
     pub(crate) fn check_constraint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
         use GeometricConstraint as G;
         constraint.check_value()?;
@@ -1817,6 +1818,10 @@ impl Sketch {
         // ([`Sketch::meet`]): a line and an arc can never be curvature continuous, and a circle has no end point.
         let meet = |a: EntityId, b: EntityId| self.meet(a, b);
         let continuous = |a: EntityId, b: EntityId| {
+            let through = |e: &EntityId| matches!(kind(*e), EntityGeometry::InterpolatingSpline(_));
+            if let Some(e) = [a, b].into_iter().find(through) {
+                return Err(SketchError::OnlyTangent(self.entity(e).name.clone()));
+            }
             let pair = match (kind(a), kind(b)) {
                 (EntityGeometry::Line(_), EntityGeometry::Line(_))
                 | (EntityGeometry::Arc(_), EntityGeometry::Arc(_)) => true,

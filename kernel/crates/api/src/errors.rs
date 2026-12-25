@@ -1537,6 +1537,9 @@ impl Coded for SketchError {
             SketchError::NotCubic(name) => {
                 data.segment("NotCubic").objects([name]);
             }
+            SketchError::OnlyTangent(name) => {
+                data.segment("OnlyTangent").objects([name]);
+            }
         }
     }
 }

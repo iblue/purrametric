@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame};
+use pm_geometry::{Circle, Continuity, CubicEnds, Curve, CurveEval, Frame};
 use pm_naming::Name;
 use pm_numerics::{Vec3, sin_cos};
 
@@ -21,7 +21,8 @@ use crate::quantity::{binormal_curvature, binormal_curvature_change};
 use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::test_support::{
-    assert_rows_match_quotients, condition, constrain, created, dimension, empty, entity, ground, named, sketch_name,
+    assert_rows_match_quotients, condition, constrain, created, dimension, empty, entity, entity_id, ground, named,
+    position, sketch_name,
 };
 
 /// The kinds of partner of a spline by control points at its start.
@@ -246,7 +247,7 @@ fn continuity_refuses_a_spline_through_points_and_curves_without_a_common_end() 
     };
     assert_eq!(
         s.edit(&[g2(&through, &line)]).err(),
-        Some(SketchError::WrongEntityKind(through.clone()))
+        Some(SketchError::OnlyTangent(through.clone()))
     );
     // A spline by control points from (6, 0) on, which shares no end with the line.
     let more = [
@@ -452,6 +453,106 @@ fn a_bridge_refuses_no_tension_a_point_off_the_ends_and_one_end_twice() {
         bridge([end(first, a.1, 1.0), end(first, a.1, 1.0)]),
         Some(SketchError::Degenerate(_))
     ));
+}
+
+/// Two splines through the points (−30, 0), (−20, 8), (−8, 1) and (10, 3), (22, 9), (30, −4), lifted out of the plane in a
+/// spatial sketch; the names of the points and of the splines.
+fn two_splines(spatial: bool) -> (Sketch, Vec<Name>, [Name; 2]) {
+    let at = [
+        (-30.0, 0.0),
+        (-20.0, 8.0),
+        (-8.0, 1.0),
+        (10.0, 3.0),
+        (22.0, 9.0),
+        (30.0, -4.0),
+    ];
+    let lift = |(x, y): (f64, f64)| Vec3::new(x, y, if spatial { 0.3 * x - 0.02 * x * y } else { 0.0 });
+    let points = at.map(|p| SketchEdit::AddPoint { position: lift(p) });
+    let splines = [0..3, 3..6].map(|range| SketchEdit::AddEntity {
+        geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: range.map(|i| created(i, 0)).collect(),
+            ends: CubicEnds::Open([None, None]),
+            nodes: None,
+        }),
+        construction: false,
+    });
+    let space = if spatial {
+        Sketch::new_spatial(sketch_name(), ground())
+    } else {
+        empty()
+    };
+    let (s, c) = space.edit(&[&points[..], &splines].concat()).expect("solves");
+    let names = c[..6].iter().map(|made| made[0].clone()).collect();
+    (s, names, [c[6][0].clone(), c[7][0].clone()])
+}
+
+/// The bridge with the continuity `level` from the end `points[0]` of the curve `curves[0]` to that of the other.
+fn bridge_between(curves: [&Name; 2], points: [&Name; 2], level: Continuity) -> SketchEdit {
+    let end = |k: usize| BridgeEnd {
+        curve: named(curves[k]),
+        contact: BridgeContact::End(named(points[k])),
+        continuity: level,
+        tension: 1.0,
+    };
+    SketchEdit::Bridge { ends: [end(0), end(1)] }
+}
+
+/// The sine of the angle in which the curves named `a` and `b` meet at the point they share, as measured on them; the
+/// sense in which they go on through it counts.
+fn bend(s: &Sketch, [a, b]: [&Name; 2], at: &Name) -> f64 {
+    let place = position(s, at);
+    let away = |name: &Name| {
+        let id = entity_id(s, name);
+        let curve = s.entity_curve(id).expect("a curve").expect("a curve");
+        let from_start = curve.curve.eval(curve.t0).dist(place) < curve.curve.eval(curve.t1).dist(place);
+        let along = if from_start {
+            curve.curve.derivative(curve.t0)
+        } else {
+            -curve.curve.derivative(curve.t1)
+        };
+        along.normalized().expect("regular")
+    };
+    let (from_a, from_b) = (away(a), away(b));
+    assert!(from_a.dot(from_b) < 0.0, "the curves go on and do not turn back");
+    from_a.cross(from_b).length()
+}
+
+#[test]
+fn a_bridge_continues_splines_through_points_by_the_legs_of_their_ends() {
+    for spatial in [false, true] {
+        let (s, points, [first, second]) = two_splines(spatial);
+        // Between two splines, and from one end of a spline to its other.
+        for (curves, ends) in [([&first, &second], [2, 3]), ([&first, &first], [0, 2])] {
+            let ends = ends.map(|k| &points[k]);
+            let (bridged, made) = s
+                .edit(&[bridge_between(curves, ends, Continuity::G1)])
+                .expect("bridges");
+            let bridge = &made[0][0];
+            for (_, p) in s.points() {
+                let now = position(&bridged, &p.name);
+                assert!(p.position.dist(now) < 1e-9, "{:?} moved", p.name);
+            }
+            for (curve, end) in curves.into_iter().zip(ends) {
+                assert!(bend(&bridged, [bridge, curve], end) < 1e-9);
+            }
+            // The bridge follows the spline: a fit point moves, and both are tangent still.
+            let to = position(&bridged, &points[1]) + Vec3::new(3.0, -9.0, 0.0);
+            let dragged = bridged.drag(&points[1], to).expect("drags");
+            for (curve, end) in curves.into_iter().zip(ends) {
+                assert!(bend(&dragged, [bridge, curve], end) < 1e-6);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bridge_refuses_g2_and_g3_with_a_spline_through_points() {
+    let (s, points, [first, second]) = two_splines(false);
+    let ends = [&points[2], &points[3]];
+    for level in [Continuity::G2, Continuity::G3] {
+        let refused = s.edit(&[bridge_between([&first, &second], ends, level)]);
+        assert_eq!(refused.err(), Some(SketchError::OnlyTangent(first.clone())));
+    }
 }
 
 #[test]

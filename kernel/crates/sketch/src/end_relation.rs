@@ -451,6 +451,34 @@ impl Sketch {
             .map(|(end, _)| end))
     }
 
+    /// What stands for `curve` in a relation of direction at its end point `point`: of an open spline through points its
+    /// leg there ([`Sketch::end_leg`]), any other curve itself.
+    ///
+    /// # Returns
+    /// The entity, and the names of the handle and the leg where the edit made them.
+    ///
+    /// # Preconditions
+    /// `point` is an end of `curve` if that is a spline through points.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::end_leg`].
+    pub(crate) fn leg_at(
+        &mut self,
+        curve: EntityId,
+        point: SketchPointId,
+    ) -> Result<(EntityId, Vec<Name>), SketchError> {
+        if !self.is_through_points(curve) {
+            return Ok((curve, Vec::new()));
+        }
+        let (first, last) = self.entity(curve).geometry.ends().expect("an open spline has ends");
+        let end = ENDS
+            .into_iter()
+            .zip([first, last])
+            .find_map(|(end, at)| (at == point).then_some(end))
+            .expect("the point is an end of the spline");
+        self.end_leg(curve, end)
+    }
+
     /// The leg of the open spline through points `spline` at its end `end` (by [`ENDS`]): the construction line from
     /// the end to its handle. The handle is shown where the end has none ([`Sketch::show_handle`]), and the leg is made
     /// where the handle has none. Of the copy of a spline on another turn of a Surface Sketch it is the copy of the leg

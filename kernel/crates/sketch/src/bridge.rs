@@ -17,7 +17,8 @@
 //!
 //! The bridge is held by constraints of the sketch, which it follows on every solve: its ends on the curves, per end of
 //! G1 or more the constraint of its level with the curve (`Tangent`, `CurvatureContinuous`, `G3`) and its tension as
-//! the length of the first leg over the chord in as many parts as its degree (`DistanceRatio`). A continuity added to
+//! the length of the first leg over the chord in as many parts as its degree (`DistanceRatio`). A spline through points
+//! takes part by the leg of its end, as in every relation of direction, so with G0 and G1. A continuity added to
 //! a spline by control points starts the spline the same way, with the legs of its control polygon as long as they are
 //! ([`Sketch::start_continuity`]), so that the solve begins on the smooth continuation and not on the cusp that tangency
 //! alone cannot tell from it, and a spline that is smooth there already stays as it is.
@@ -98,14 +99,16 @@ impl Sketch {
     /// Builds a bridge between the two ends `ends` (see the module): its new points (the contacts inside curves, then
     /// its control points), the spline with its control polygon, and per end the constraint that holds a contact inside
     /// its curve, and of G1 or more the constraint of its continuity and that of its tension. Returns the name of the
-    /// spline, then of its new points, of its legs and of its constraints.
+    /// spline, then of its new points, of its legs and of its constraints, then of the handles and legs shown at the
+    /// ends of splines through points.
     ///
     /// # Errors
     /// [`SketchError::OutOfRange`] for a tension not above 0 and finite; [`SketchError::NotOnEntity`] for a point that
     /// is no end of its curve; [`SketchError::WrongEntityKind`] for a curve without a curve where it was solved, a
     /// contact inside a curve that holds no point at a fraction, or a curve that does not take the continuity asked (as
-    /// the constraint checks it); [`SketchError::Degenerate`] with the name the bridge would have where its contacts
-    /// coincide or a curve does not run on at its contact.
+    /// the constraint checks it); [`SketchError::OnlyTangent`] for more than G1 with a spline through points;
+    /// [`SketchError::Degenerate`] with the name the bridge would have where its contacts coincide or a curve does not
+    /// run on at its contact; those of [`Sketch::leg_at`].
     pub(crate) fn bridge(&mut self, ends: [BridgeEnd<EntityId, SketchPointId>; 2]) -> Result<Vec<Name>, SketchError> {
         if ends.iter().any(|end| !ValueRange::Positive.contains(end.tension)) {
             return Err(SketchError::OutOfRange(ValueRange::Positive));
@@ -186,6 +189,7 @@ impl Sketch {
         });
         let mut made = self.add_checked_entity(spline, false)?;
         let id = self.entity_id(&made[0])?;
+        let mut shown = Vec::new();
         for (k, end) in ends.iter().enumerate() {
             let mut constraints = Vec::new();
             if touches[k].end.is_none() {
@@ -197,10 +201,14 @@ impl Sketch {
             }
             let level = match end.continuity {
                 Continuity::G0 => None,
-                Continuity::G1 => Some(GeometricConstraint::Tangent {
-                    curve_a: id,
-                    curve_b: end.curve,
-                }),
+                Continuity::G1 => {
+                    let (partner, names) = self.leg_at(end.curve, contacts[k])?;
+                    shown.extend(names);
+                    Some(GeometricConstraint::Tangent {
+                        curve_a: id,
+                        curve_b: partner,
+                    })
+                }
                 Continuity::G2 => Some(GeometricConstraint::CurvatureContinuous {
                     curve_a: id,
                     curve_b: end.curve,
@@ -231,6 +239,7 @@ impl Sketch {
         let mut all = vec![spline_name];
         all.extend(names);
         all.extend(made);
+        all.extend(shown);
         Ok(all)
     }
 
