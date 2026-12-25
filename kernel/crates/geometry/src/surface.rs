@@ -4344,7 +4344,8 @@ mod tests {
             )
             .expect("a regular profile");
             Surface::Nurbs(std::sync::Arc::new(
-                crate::NurbsSurface::revolution(&profile, &axes(), TAU, REVOLUTION_ACCURACY).expect("regular"),
+                crate::NurbsSurface::revolution(&profile, &axes(), TAU, REVOLUTION_ACCURACY, LINEAR_RESOLUTION)
+                    .expect("regular"),
             ))
         };
         let (s, c) = sin_cos(FRAC_PI_2 / 2.0);

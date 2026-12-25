@@ -309,7 +309,7 @@ pub struct NurbsSurface {
     points: Vec<Vec3>,
     weights: Vec<f64>,
     core: Domain,
-    /// Polynomial sides where the first two control rows each reduce to a point. The normal
+    /// Sides where the first two control rows each reduce to a point with one weight. The normal
     /// numerator has a second factor of the distance from that side, verified at construction.
     second_order_poles: [bool; 4],
     transitions: [[Option<f64>; 2]; 2],
@@ -558,17 +558,25 @@ impl NurbsSurface {
             poles[SurfaceSide::VMin.index()] = one_point(&points, (0..nu).map(|i| i * nv));
             poles[SurfaceSide::VMax.index()] = one_point(&points, (0..nu).map(|i| i * nv + nv - 1));
         }
-        // A constant inner row makes the transverse derivative constant along a collapsed side.
-        // With weights the quotient can still vary along that side.
+        // A constant inner row makes the transverse derivative constant along a collapsed side. With weights the
+        // quotient still varies along that side, unless those of both rows are constant as well.
         let mut second_order_poles = [false; 4];
-        if weights.is_empty() {
-            if u_knots.degree() >= 2 {
-                second_order_poles[0] = poles[0] && one_point(&points, nv..2 * nv);
-                second_order_poles[1] = poles[1] && one_point(&points, (nu - 2) * nv..(nu - 1) * nv);
+        let row = |i: usize| (0..nv).map(move |j| i * nv + j);
+        let column = |j: usize| (0..nu).map(move |i| i * nv + j);
+        if u_knots.degree() >= 2 {
+            for (side, [outer, inner]) in [(0, [0, 1]), (1, [nu - 1, nu - 2])] {
+                second_order_poles[side] = poles[side]
+                    && one_point(&points, row(inner))
+                    && one_weight(&weights, row(outer))
+                    && one_weight(&weights, row(inner));
             }
-            if v_knots.degree() >= 2 {
-                second_order_poles[2] = poles[2] && one_point(&points, (0..nu).map(|i| i * nv + 1));
-                second_order_poles[3] = poles[3] && one_point(&points, (0..nu).map(|i| i * nv + nv - 2));
+        }
+        if v_knots.degree() >= 2 {
+            for (side, [outer, inner]) in [(2, [0, 1]), (3, [nv - 1, nv - 2])] {
+                second_order_poles[side] = poles[side]
+                    && one_point(&points, column(inner))
+                    && one_weight(&weights, column(outer))
+                    && one_weight(&weights, column(inner));
             }
         }
         let transitions = [
@@ -2399,6 +2407,22 @@ fn one_point(points: &[Vec3], mut indices: impl Iterator<Item = usize>) -> bool 
             &points[i],
             &first,
             "control points as given: a side is a pole only where they are one point exactly",
+        )
+    })
+}
+
+/// True if the control points at `indices` have one weight, as those of a surface that is not rational (`weights`
+/// empty) do.
+fn one_weight(weights: &[f64], mut indices: impl Iterator<Item = usize>) -> bool {
+    if weights.is_empty() {
+        return true;
+    }
+    let first = weights[indices.next().expect("a row has control points")];
+    indices.all(|i| {
+        equal_exact(
+            &weights[i],
+            &first,
+            "weights as given: the derivative across a pole is constant along it only where they are one exactly",
         )
     })
 }

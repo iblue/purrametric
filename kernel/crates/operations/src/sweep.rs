@@ -107,8 +107,8 @@ pub enum SweepError {
     /// profile, on both sides of the line in its plane where the turn moves its points along the plane: the result
     /// would intersect itself.
     CrossesAxis(u32),
-    /// The surface this edge of the profile sweeps in the turn of this segment has no analytic type (e.g. the
-    /// revolution of an ellipse) and it touches the axis, where the sweep surface along a circle about the axis would
+    /// The surface this edge of the profile sweeps in the turn of this segment has no type of its own (e.g. that of a
+    /// curve on a surface) and it touches the axis, where the sweep surface along a circle about the axis would
     /// not be regular, or its copy on the mitre at the start of this segment has no exact form (a curve on a surface, a
     /// rational or periodic NURBS curve); or, for an extrusion of curves read over a plane, segment 0, the image of
     /// this edge along the direction is not provably regular or its fit does not reach its accuracy

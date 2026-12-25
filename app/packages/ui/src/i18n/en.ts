@@ -2175,7 +2175,8 @@ export const en = {
   'error.Operation.Sweep.Unsupported':
     'No surface can be built from {o0} yet: only lines, circles and arcs of circles are drafted, only lines, ' +
     'circles, ellipses and splines without weights are mitred at a corner of the path, and a curve without a ' +
-    'surface of revolution of its own (such as an ellipse) turns only about an axis it does not touch.',
+    'surface of revolution of its own (such as the intersection of two faces) turns only about an axis it does ' +
+    'not touch.',
   'error.Operation.Sweep.DraftCollapses':
     'The draft moves {o0} to nothing before the end. Make the draft angle or the depth smaller.',
   'error.Operation.Sweep.DraftCrosses':

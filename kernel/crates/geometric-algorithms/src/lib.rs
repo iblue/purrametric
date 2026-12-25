@@ -234,11 +234,11 @@ pub trait GeometricAlgorithmsCurve {
     ///
     /// Takes the range of the curve, which decides which of its arcs is revolved (for a circle that crosses the axis,
     /// a lemon or an apple), and the angle, for the rim of the turned curve; returns the curves of the rims with the
-    /// surface, as the extrusion does. A NURBS curve without weights sweeps its NURBS surface of revolution within
+    /// surface, as the extrusion does. A NURBS curve, rational or not, sweeps its NURBS surface of revolution within
     /// [`pm_numerics::FIT_ACCURACY`] ([`pm_geometry::NurbsSurface::revolution`]), with its pole at an end within `tol`
     /// of the axis. An ellipse ending on the axis uses a cubic meridian with the same angles and a pole there
-    /// ([`pm_geometry::Ellipse::revolution_at_axis`]). Empty for a failed fit, or for an ellipse off the axis,
-    /// a rational curve or a curve on a surface. Their turn is the sweep surface along a circle about the
+    /// ([`pm_geometry::Ellipse::revolution_at_axis`]). Empty for a failed fit, or for an ellipse off the axis
+    /// or a curve on a surface. Their turn is the sweep surface along a circle about the
     /// axis ([`pm_geometry::SweepSurface::along`]), which the caller builds.
     ///
     /// # Preconditions

@@ -2269,8 +2269,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Sweep.Unsupported':
     'Aus {o0} lässt sich noch keine Fläche bilden: Nur Linien, Kreise und Kreisbögen werden mit einer Formschräge ' +
     'versehen, an einer Ecke des Pfads nur Linien, Kreise, Ellipsen und Splines ohne Gewichte auf Gehrung ' +
-    'geschnitten, und eine Kurve ohne eigene Rotationsfläche (etwa eine Ellipse) dreht sich nur um eine Achse, die ' +
-    'sie nicht berührt.',
+    'geschnitten, und eine Kurve ohne eigene Rotationsfläche (etwa der Schnitt zweier Flächen) dreht sich nur um ' +
+    'eine Achse, die sie nicht berührt.',
   'error.Operation.Sweep.DraftCollapses':
     'Die Formschräge lässt {o0} vor dem Ende verschwinden. Winkel der Formschräge oder Tiefe verkleinern.',
   'error.Operation.Sweep.DraftCrosses':

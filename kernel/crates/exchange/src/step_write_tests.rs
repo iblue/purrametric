@@ -10,7 +10,7 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    BlendSection, ChainPiece, Circle, Coincidence, Curve, CurveChain, Ellipse, Frame, KnotVector, Law, Line,
+    BlendSection, ChainPiece, Circle, Coincidence, ConicArc, Curve, CurveChain, Ellipse, Frame, KnotVector, Law, Line,
     NurbsCurve, NurbsSurface, Plane, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
@@ -185,6 +185,89 @@ pub(crate) fn half_annulus(inner: f64, outer: f64) -> ProfileLoop {
         ],
         corners: vec![at(-outer), at(outer), at(inner), at(-inner)],
     }
+}
+
+/// Four profiles beside the y axis with a rational curve or an arc of an ellipse, by what they are: a vase, whose side
+/// is a conic flatter than a parabola between a foot and a brim; a nut, a full conic from the axis to the axis; a
+/// thorn on a foot, whose conic runs into the axis along it; and a bowl, an arc of an ellipse from its vertex on the
+/// axis on to a point beside it.
+pub(crate) fn rational_profiles() -> [(&'static str, ProfileLoop); 4] {
+    let at = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let conic = |start: Vec3, apex: Vec3, end: Vec3, rho: f64| {
+        let curve = NurbsCurve::conic(start, apex, end, ConicArc::weight_of(rho)).expect("regular");
+        ProfileSegment {
+            curve: Curve::Nurbs(Arc::new(curve)),
+            t0: 0.0,
+            t1: 1.0,
+            direction: Direction::Along,
+            name: named(Token::Conic, 0),
+        }
+    };
+    let vase = [at(0.0, 0.0), at(6.0, 0.0), at(4.0, 9.0), at(0.0, 9.0)];
+    let nut = [at(0.0, 0.0), at(0.0, 8.0)];
+    let thorn = [at(0.0, -1.0), at(5.0, -1.0), at(5.0, 0.0), at(0.0, 8.0)];
+    let (half_axes, end) = ((3.0, 2.0), 2.0);
+    let ellipse = Ellipse::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, -Vec3::Y).expect("not parallel"),
+        half_axes.0,
+        half_axes.1,
+    );
+    let (sin, cos) = sin_cos(end);
+    let bowl = [
+        at(0.0, -half_axes.0),
+        at(half_axes.1 * sin, -half_axes.0 * cos),
+        at(0.0, -half_axes.0 * cos),
+    ];
+    [
+        (
+            "a vase",
+            ProfileLoop {
+                segments: vec![
+                    segment(vase[0], vase[1], 1),
+                    conic(vase[1], at(9.0, 5.0), vase[2], 0.3),
+                    segment(vase[2], vase[3], 2),
+                    segment(vase[3], vase[0], 3),
+                ],
+                corners: vase.to_vec(),
+            },
+        ),
+        (
+            "a nut",
+            ProfileLoop {
+                segments: vec![conic(nut[0], at(7.0, 3.0), nut[1], 0.7), segment(nut[1], nut[0], 1)],
+                corners: nut.to_vec(),
+            },
+        ),
+        (
+            "a thorn",
+            ProfileLoop {
+                segments: vec![
+                    segment(thorn[0], thorn[1], 1),
+                    segment(thorn[1], thorn[2], 2),
+                    conic(thorn[2], Vec3::ZERO, thorn[3], 0.4),
+                    segment(thorn[3], thorn[0], 3),
+                ],
+                corners: thorn.to_vec(),
+            },
+        ),
+        (
+            "a bowl",
+            ProfileLoop {
+                segments: vec![
+                    ProfileSegment {
+                        curve: Curve::Ellipse(ellipse),
+                        t0: 0.0,
+                        t1: end,
+                        direction: Direction::Along,
+                        name: named(Token::Ellipse, 0),
+                    },
+                    segment(bowl[1], bowl[2], 1),
+                    segment(bowl[2], bowl[0], 2),
+                ],
+                corners: bowl.to_vec(),
+            },
+        ),
+    ]
 }
 
 /// A clamped cubic NURBS curve through `points` with uniform inner knots.

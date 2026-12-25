@@ -144,7 +144,7 @@ Every row is a test through the feature layer (`conic_sketch_tests.rs` of `pm-fe
 | Feature | Conic | |
 |---|---|---|
 | Extrude, Sweep, Loft, Planar Surface, Rib, thin walls | yes | as every rational NURBS curve; the conic fillet builds its bands on the same extrusions and sweeps |
-| Revolve | refused, `Unsupported` | a rational curve has no surface of revolution here, as an ellipse ([sketch-spline.md](sketch-spline.md)) |
+| Revolve | one Face, named `Side` of the conic, on a NURBS Surface with the weights of the conic | as for a spline, with a pole where the conic ends on the axis ([sweep.md](sweep.md)) |
 | Convert into another sketch, Offset of what it gives | yes | a fixed curve of the exact image, which Offset moves |
 | Intersection of a conic with the plane of another sketch | yes | the points where the curve crosses the plane, as for every curve; a Face over a conic gives its section with the plane by Convert, as every Face does |
 | STEP | exact | a rational B-spline; read back, the solid has the same volume |
@@ -197,5 +197,4 @@ Mirror (with the rule of Trim), Chamfer (after `corner.rs`), Pattern, Conic (aft
 
 1. **A conic by five points or tangent to three curves.**
 2. **Convert to a conic entity:** a conic of an earlier sketch comes as a fixed curve; as four fixed points it would take a dimension of its ρ. A parallel projection keeps ρ, so it could.
-3. **Revolve of a rational curve,** which would serve the ellipse as well.
-4. **Conic in the 3D sketch.**
+3. **Conic in the 3D sketch.**
