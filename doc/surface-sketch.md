@@ -232,6 +232,7 @@ An entity is split where it crosses an end of the main turn or the cut inside it
 | one of several Edges that were one before, all under the name of that one or a new one | the turn nearest to the Edge as it was for the one the sketch goes on in: the one called as before, else the nearest; the others the main turn, by their middle |
 | the sketch knows nothing of it | the main turn, by its middle |
 | the sketch has several things of it, or it gives several (an Edge that bounds the flat on both its sides, an image split at the cut) | the main turn, by its middle |
+| two copies are equally near, within the linear resolution (the middle of a rim that is cut open opposite of it) | the one farther along R, whichever way the rounding goes |
 | the nearest copy lies beyond the reach | the main turn, by its middle |
 
 The turn follows from the stored sketch and the model alone. A sketch is not replaced by its regeneration, so the stored one is that of the last edit, in the session and in the file alike: a file that is opened and rebuilt gives the sketch of the session that wrote it. Only the names of what the sketch has taken follow the model with every regeneration ([sketch-outside.md](sketch-outside.md)), and no turn may depend on whether they already did: therefore of several Edges that were one only the one that keeps the object, and with it the name, has its turn from it.

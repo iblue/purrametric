@@ -3264,3 +3264,30 @@ fn the_nearest_turn_is_counted_in_turns_and_not_in_lengths() {
     }
     assert_eq!(Turns::None.turn_nearest(Vec2::new(5.0, 1.0), 3.0), 0);
 }
+
+#[test]
+fn halfway_between_two_copies_the_nearest_turn_is_the_one_farther_along_whatever_the_rounding() {
+    let center = Vec2::new(0.0, 9.0);
+    let beside = Turns::Beside(Motion2::translation(Vec2::new(12.0, 5.0)));
+    let about = |angle: f64| Turns::about(Motion2::rotation_about(center, angle), angle).expect("a rotation");
+    for turns in [beside, about(0.5), about(-1.9)] {
+        let along = |share: f64| match turns {
+            Turns::About { angle, .. } => Motion2::rotation_about(center, angle * share),
+            _ => Motion2::translation(turns.power(1).shift() * share),
+        };
+        for off in [0.0, 1e-13, -1e-13, 1e-9, -1e-9] {
+            // Half a turn before the place and half a turn after it: both go to the end of the turn.
+            let p = |share: f64| along(share + off).apply(Vec2::ZERO);
+            assert_eq!(turns.turn_nearest(p(-0.5), 0.0), 1, "{turns:?}, {off}");
+            assert_eq!(turns.turn_nearest(p(0.5), 0.0), 0, "{turns:?}, {off}");
+        }
+        // Farther from the middle than the resolution of a place the nearer one, on either side.
+        for (share, turn) in [(-0.501, 1), (-0.499, 0), (0.499, 0), (0.501, -1)] {
+            let p = along(share).apply(Vec2::ZERO);
+            assert_eq!(turns.turn_nearest(p, 0.0), turn, "{turns:?}, {share}");
+        }
+    }
+    // At the centre every copy is the same point.
+    let at_center = center + Vec2::new(1e-12, -3e-13);
+    assert_eq!(about(0.5).turn_nearest(at_center, 2.0), 0);
+}
