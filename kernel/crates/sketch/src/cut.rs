@@ -17,7 +17,9 @@
 //!   [`Sketch::common_point`]) go to the piece that ends at the point; if that piece was trimmed away, the condition
 //!   has nothing left to hold and goes with it. Where only the model puts the point on the other curve, nothing but
 //!   the carrier was held there, and the condition goes to the first piece. So it does at a common point inside the
-//!   original that no cut falls on: the point stays on the carrier with the constraint that holds it.
+//!   original that no cut falls on: the point stays on the carrier with the constraint that holds it. The middle of an
+//!   arc has none, as the arc is built on it, and no piece is: where the condition has no form without its point
+//!   ([`Sketch::has_contact`]), as the tangency with a conic that starts there, the point is held on the first piece.
 //! - **A point on the curve that becomes an end of a piece** holds by construction; the constraint goes.
 //! - **A point of the original that no piece has** goes with its relations, unless something else ends on it or it
 //!   holds the carrier: the piece then keeps the freedom the original had ([`crate::cut_off`]).
@@ -936,6 +938,8 @@ impl Sketch {
                 None => self.delete_constraint(c),
             }
         }
+        let (contacts, held) = self.hold_contacts(&views);
+        created.constraints.extend(held);
         for view in &views[1..] {
             self.delete_entity(view.entity);
         }
@@ -948,6 +952,7 @@ impl Sketch {
             .iter()
             .copied()
             .filter(|&p| self.has_point(p) && !kept.contains(&p))
+            .filter(|&p| self.on_every_turn(p).iter().all(|(there, _)| !contacts.contains(there)))
             .collect();
         let end = pieces[0]
             .ends()
@@ -961,6 +966,38 @@ impl Sketch {
         names.extend(legs);
         names.extend(created.constraints);
         Ok(names)
+    }
+
+    /// Holds the points of the original that no piece has on the first piece where a relation that went to it is
+    /// formulated at them and has no other form (module doc), on every turn and in every instance of `views`.
+    ///
+    /// # Returns
+    /// The points, and the names of the constraints that hold them.
+    ///
+    /// # Cost
+    /// O(points of the original · constraints) per view with a relation that lost its point, else O(constraints).
+    fn hold_contacts(&mut self, views: &[TurnView]) -> (Vec<SketchPointId>, Vec<Name>) {
+        let (mut contacts, mut names) = (Vec::new(), Vec::new());
+        for view in views {
+            let piece = view.pieces[0].0;
+            let others: Vec<EntityId> = self
+                .constraints_on_entity(piece)
+                .into_iter()
+                .map(|c| &self.constraint(c).constraint)
+                .filter(|constraint| !self.has_contact(constraint))
+                .flat_map(|constraint| constraint.entities())
+                .filter(|&other| other != piece)
+                .collect();
+            for point in view.geometry.points_on_curve() {
+                if others.iter().any(|&other| self.is_on_curve(point, other))
+                    && let Some(name) = self.hold_on_carrier(point, piece)
+                {
+                    contacts.push(point);
+                    names.push(name);
+                }
+            }
+        }
+        (contacts, names)
     }
 
     /// The piece of `view` that a constraint on the entity of `view` goes to when the entity is split (module doc),

@@ -62,6 +62,7 @@ Trim deletes the piece the user clicks. If the end it takes off has a constraint
 | one equation that is met all along the carrier: the height of a horizontal line, on a line along which the entity lies | all of the carrier, nothing of the place | goes, its relation passes to the new end |
 | more: on two curves, two dimensions, fixed, mirrored, the middle of another entity; the origin or a point of the model | the carrier runs through this point | stays on the carrier with its relations |
 | an end of another entity | that entity needs it | stays with its relations, on the carrier only if they say something of it |
+| the middle of an arc at which a tangency of the arc is formulated that has no form without a common point: with a conic that starts there, with a curve of the model it lies on | where the two touch | stays on the carrier, and the tangency with it, on every turn of a Surface Sketch and in every instance of a pattern |
 
 The first case with a relation is the common one: a line that was snapped to another while it was drawn has one `PointOnCurve` at its end, and after the trim nothing is left of either. An end that stays only because another entity ends there is let go: there the user cuts the corner open. A spline takes no point on it, so nothing holds a trimmed spline through a cut-off point, as today. The same goes for the middle of an arc and the points of a spline that no piece has.
 
