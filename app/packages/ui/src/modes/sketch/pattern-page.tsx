@@ -89,21 +89,28 @@ function StepSize({ step, kept, unit, change }: StepSizeProps) {
   );
 }
 
+/** What of a direction or of a circular layout says how many instances there are. */
+type Counted = Pick<DirectionDraft, 'count' | 'countExpression'>;
+
 /** Properties of the number of instances. */
 interface CountProps {
-  readonly count: number;
-  readonly change: (count: number) => void;
+  readonly counted: Counted;
+  readonly change: (counted: Partial<Counted>) => void;
 }
 
-/** The number of instances along a direction or about the axis, what is repeated included. */
-function Count({ count, change }: CountProps) {
+/**
+ * The number of instances along a direction or about the axis, what is repeated included, or an expression of variables
+ * it follows.
+ */
+function Count({ counted: { count, countExpression }, change }: CountProps) {
   return (
     <WholeNumberField
       label="pattern.count"
       value={count}
       min={MIN_INSTANCES}
       max={MAX_PATTERN_INSTANCES}
-      change={change}
+      change={(value) => change({ count: value })}
+      driver={{ expression: countExpression, change: (text) => change({ countExpression: text }) }}
     />
   );
 }
@@ -148,7 +155,7 @@ function DirectionRows({
         change={(spacing) => set((now) => withSpacing(now, spacing, now.count))}
       />
       <StepSize step={direction} kept={keptByDirection(direction)} unit="length" change={(step) => set(() => step)} />
-      <Count count={direction.count} change={(count) => set(() => ({ count }))} />
+      <Count counted={direction} change={(counted) => set(() => counted)} />
     </>
   );
 }
@@ -200,7 +207,7 @@ function CircularSection({ draft, change, layout }: PartProps & { readonly layou
           change={(step) => set((now) => ({ ...now, turn: now.turn && { ...now.turn, ...step } }))}
         />
       )}
-      <Count count={layout.count} change={(count) => set((now) => ({ ...now, count }))} />
+      <Count counted={layout} change={(counted) => set((now) => ({ ...now, ...counted }))} />
     </Section>
   );
 }

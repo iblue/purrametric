@@ -281,6 +281,7 @@ fn repeated(fullness: f64) -> (Sketch, EntityId) {
         .edit(&[SketchEdit::AddPattern {
             seeds,
             layout: row(20.0, 4),
+            expressions: Default::default(),
             skipped: Vec::new(),
         }])
         .expect("repeated");
@@ -361,6 +362,7 @@ fn a_cut_conic_takes_a_pattern_of_its_leg_along_with_the_points_only_that_one_ha
         .edit(&[SketchEdit::AddPattern {
             seeds: vec![named(&leg.name)],
             layout: row(20.0, 3),
+            expressions: Default::default(),
             skipped: Vec::new(),
         }])
         .expect("repeated");
@@ -465,6 +467,7 @@ fn with_row(s: &Sketch, seeds: &[EntityId], distance: f64, count: u32) -> Sketch
     let pattern = SketchEdit::AddPattern {
         seeds,
         layout: row(distance, count),
+        expressions: Default::default(),
         skipped: Vec::new(),
     };
     s.edit(&[pattern]).expect("repeated").0
@@ -483,6 +486,7 @@ fn changed_row(s: &Sketch, seeds: &[EntityId], count: u32, skipped: &[(u32, u32)
             },
             second: None,
         },
+        expressions: Default::default(),
         skipped: skipped.to_vec(),
     }
 }

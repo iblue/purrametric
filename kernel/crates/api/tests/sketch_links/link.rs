@@ -226,6 +226,7 @@ pub fn repeat_along(seeds: Vec<R>, along: Option<R>, distance: f64) -> SketchOp 
             },
             second: None,
         },
+        expressions: Default::default(),
         skipped: Vec::new(),
     }
 }
@@ -239,6 +240,7 @@ fn repeat_about(seed: R, center: R) -> SketchOp {
             count: INSTANCES,
             turn: None,
         },
+        expressions: Default::default(),
         skipped: Vec::new(),
     }
 }

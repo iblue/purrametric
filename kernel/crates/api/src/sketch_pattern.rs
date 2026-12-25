@@ -1,19 +1,22 @@
 //! The patterns of a sketch between the protocol and the kernel: the layout an operation gives, and what the view
 //! shows.
 
+use pm_expression::{Expression, VariableValues};
 use pm_protocol::feature::{InstanceIndex, InstanceMarkerView};
 use pm_protocol::sketch::SketchRef as WireRef;
 use pm_protocol::sketch_pattern::{
-    InstanceOfView, SketchAngularStepSpec, SketchDirectionSpec, SketchDirectionView, SketchLinearStepSpec,
-    SketchPatternLayoutView, SketchPatternSpec, SketchPatternView, SketchSpacing, SketchStepView, SketchTurnSpec,
+    InstanceOfView, SketchAngularStepSpec, SketchCountExpressions, SketchDirectionSpec, SketchDirectionView,
+    SketchLinearStepSpec, SketchPatternLayoutView, SketchPatternSpec, SketchPatternView, SketchSpacing, SketchStepView,
+    SketchTurnSpec,
 };
 use pm_sketch::{
-    AngularStep, EntityId, InstanceOf, LinearDirection, LinearStep, PatternAngle, PatternAxis, PatternDirection,
-    PatternId, PatternLayout, PatternSpec, Sketch, SketchRef, Spacing, StepSpec,
+    AngularStep, CountExpressions, EntityId, InstanceOf, LinearDirection, LinearStep, PatternAngle, PatternAxis,
+    PatternDirection, PatternId, PatternLayout, PatternSpec, Sketch, SketchRef, Spacing, StepSpec,
 };
 
 use crate::errors::Refusal;
 use crate::names::NameTable;
+use crate::variables::count_expression;
 
 /// What a pattern of an operation refers to: the lines its directions run along, and its centre or the line it lies
 /// about. Its seeds are entities of the sketch.
@@ -112,6 +115,49 @@ pub(crate) fn pattern_of(
     })
 }
 
+/// The numbers of instances `layout` gets from the expressions of an operation, under `values`, and what they follow
+/// afterwards: an expression that names a variable, none where it names none and only its value counts.
+///
+/// # Parameters
+/// - `layout`: the layout of the operation; a number with an expression takes its value.
+/// - `texts`: the expressions as typed.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for an expression of a number the layout does not have; those of [`count_expression`].
+///
+/// # Cost
+/// A parse and an evaluation per expression.
+pub(crate) fn counts_of(
+    layout: &mut PatternSpec<SketchRef, SketchRef>,
+    texts: &SketchCountExpressions,
+    values: &VariableValues,
+) -> Result<CountExpressions, Refusal> {
+    let (first, second) = match layout {
+        PatternSpec::Linear { first, second } => (&mut first.count, second.as_mut().map(|d| &mut d.count)),
+        PatternSpec::Circular { count, .. } => (count, None),
+    };
+    let follow = |count: &mut u32, text: &Option<String>| {
+        let Some(text) = text else {
+            return Ok::<_, Refusal>(None);
+        };
+        let (expression, value) = count_expression(text, values)?;
+        *count = value;
+        Ok(expression)
+    };
+    Ok(CountExpressions {
+        first: follow(first, &texts.first)?,
+        second: match second {
+            Some(second) => follow(second, &texts.second)?,
+            None if texts.second.is_some() => {
+                return Err(Refusal::BadRequest(
+                    "an expression for the number along a second direction the pattern does not have".to_string(),
+                ));
+            }
+            None => None,
+        },
+    })
+}
+
 /// The indices of skipped instances as the kernel takes them.
 ///
 /// # Errors
@@ -174,6 +220,7 @@ pub(crate) fn pattern_views(sketch: &Sketch, names: &mut NameTable) -> Vec<Sketc
 
 /// The wire form of one pattern.
 fn pattern_view(sketch: &Sketch, id: PatternId, names: &mut NameTable) -> SketchPatternView {
+    let text_of = |expression: &Option<Expression>| expression.as_ref().map(|e| e.text().to_string());
     let pattern = sketch.pattern(id);
     let mut step = |entity: EntityId, spacing: Spacing| SketchStepView {
         entity: names.id(&sketch.entity(entity).name),
@@ -215,6 +262,10 @@ fn pattern_view(sketch: &Sketch, id: PatternId, names: &mut NameTable) -> Sketch
             .map(|&seed| names.id(&sketch.entity(seed).name))
             .collect(),
         layout,
+        expressions: SketchCountExpressions {
+            first: text_of(&pattern.expressions.first),
+            second: text_of(&pattern.expressions.second),
+        },
         skipped: pattern.skipped.iter().map(|steps| index_view(steps.index())).collect(),
         // The seed comes first and is none to pick.
         instances: sketch

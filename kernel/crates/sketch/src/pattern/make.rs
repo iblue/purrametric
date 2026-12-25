@@ -18,7 +18,9 @@ use crate::error::SketchError;
 use crate::id::{EntityId, PatternId, SketchPointId};
 use crate::sketch::{Sketch, SketchSpace};
 
-use super::{AngularDirection, LinearDirection, PatternAxis, PatternLayout, SketchPattern, Spacing, Steps};
+use super::{
+    AngularDirection, CountExpressions, LinearDirection, PatternAxis, PatternLayout, SketchPattern, Spacing, Steps,
+};
 
 /// The step of one direction of a pattern, as an edit gives it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,6 +139,14 @@ impl<P, E> PatternSpec<P, E> {
     }
 }
 
+/// Asserts that only a number `layout` has follows an expression.
+fn assert_follows<P, E>(layout: &PatternLayout<P, E>, expressions: &CountExpressions) {
+    assert!(
+        expressions.second.is_none() || layout.has_second(),
+        "a pattern without a second direction has no number along it that follows an expression"
+    );
+}
+
 impl Sketch {
     /// Makes a pattern of `seeds` with new steps and the instances it has (see [`crate::pattern`]).
     ///
@@ -145,7 +155,8 @@ impl Sketch {
     /// centre, and of every arc the middle and the end), its direction and its dimension.
     ///
     /// # Preconditions
-    /// There is at least one seed; every step is new; the indices of `skipped` count from 1.
+    /// There is at least one seed; every step is new; the indices of `skipped` count from 1; only a number of `spec`
+    /// follows an expression.
     ///
     /// # Errors
     /// Those of [`Sketch::checked_seeds`], [`Sketch::checked_numbers`], [`Sketch::check_axis`],
@@ -157,6 +168,7 @@ impl Sketch {
         &mut self,
         seeds: &[EntityId],
         spec: &PatternSpec<SketchPointId, EntityId>,
+        expressions: &CountExpressions,
         skipped: &[(u32, u32)],
     ) -> Result<Vec<Name>, SketchError> {
         let seeds = self.checked_seeds(seeds, None)?;
@@ -168,10 +180,12 @@ impl Sketch {
         let name = self.new_entity_name(token);
         let mut created = vec![name.clone()];
         let layout = self.laid_out(&seeds, spec, None, &mut created)?;
+        assert_follows(&layout, expressions);
         self.insert_pattern(SketchPattern {
             name,
             seeds,
             layout,
+            expressions: expressions.clone(),
             skipped,
             taken: Default::default(),
         });
@@ -179,15 +193,16 @@ impl Sketch {
         Ok(created)
     }
 
-    /// Changes a pattern: its seeds, its numbers, what its steps span and what is skipped. Its kept steps keep what
-    /// drives them, a new one is drawn with its dimension, and one the pattern no longer has goes. An instance brought
-    /// back is whole again: what was taken over in it before it was skipped is made again.
+    /// Changes a pattern: its seeds, its numbers and what they follow, what its steps span and what is skipped. Its
+    /// kept steps keep what drives them, a new one is drawn with its dimension, and one the pattern no longer has goes.
+    /// An instance brought back is whole again: what was taken over in it before it was skipped is made again.
     ///
     /// # Returns
     /// The names of what new steps create, as [`Sketch::add_pattern`] gives them, without the pattern.
     ///
     /// # Preconditions
-    /// The pattern exists; there is at least one seed; the indices of `skipped` count from 1.
+    /// The pattern exists; there is at least one seed; the indices of `skipped` count from 1; only a number of `spec`
+    /// follows an expression.
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] with the pattern for the other kind of layout, or for a kept step it does not
@@ -200,6 +215,7 @@ impl Sketch {
         id: PatternId,
         seeds: &[EntityId],
         spec: &PatternSpec<SketchPointId, EntityId>,
+        expressions: &CountExpressions,
         skipped: &[(u32, u32)],
     ) -> Result<Vec<Name>, SketchError> {
         let seeds = self.checked_seeds(seeds, Some(id))?;
@@ -207,9 +223,11 @@ impl Sketch {
         let old = self.pattern(id).clone();
         let mut created = Vec::new();
         let layout = self.laid_out(&seeds, spec, Some(&old), &mut created)?;
+        assert_follows(&layout, expressions);
         let pattern = self.patterns_arena_mut().get_mut(id);
         pattern.seeds = seeds;
         pattern.layout = layout;
+        pattern.expressions = expressions.clone();
         pattern.taken.retain(|(_, steps)| !skipped.contains(steps));
         pattern.skipped = skipped;
         for &step in old.layout.steps() {

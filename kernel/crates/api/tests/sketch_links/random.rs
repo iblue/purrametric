@@ -28,11 +28,12 @@ use pm_protocol::sketch::{
     ConstraintSpec as C, DerivationKindSpec, ShapeSpec, SketchChamferSpec, SketchOp, SketchRef as R, SplitPlaceSpec,
 };
 use pm_protocol::sketch_pattern::{
-    SketchAngularStepSpec, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternSpec, SketchSpacing, SketchTurnSpec,
+    SketchAngularStepSpec, SketchCountExpressions, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternSpec,
+    SketchSpacing, SketchTurnSpec,
 };
 use pm_sketch::{
-    Constraint, DerivationKind, Entity, EntityGeometry, EntityId, GeometricConstraint, Sketch, SketchContent,
-    SketchError, SketchPoint, SketchPointId,
+    Constraint, DerivationKind, Entity, EntityGeometry, EntityId, GeometricConstraint, PatternAxis, PatternId,
+    PatternLayout, Sketch, SketchContent, SketchError, SketchPoint, SketchPointId, Spacing,
 };
 use pm_topology::FaceId;
 
@@ -60,6 +61,9 @@ const PAPER_ON_FACES: f64 = 20.0;
 
 /// How many steps of the grid the paper has.
 const GRID: f64 = 10.0;
+
+/// How many instances of a pattern the variable `n` gives where `v` is 1: from 2 to 6 for the values `v` takes.
+const INSTANCES_PER_FACTOR: f64 = 4.0;
 
 /// The number of the numbers of a block that are its sizes: its width, its depth and its height. The last one turns a
 /// plane.
@@ -140,16 +144,21 @@ struct Play {
     sketch: Name,
     /// The numbers of the scene that are sizes of the part.
     sizes: Vec<f64>,
-    /// The value of the variable `v` of the part, which dimensions follow by expressions.
+    /// The value of the variable `v` of the part, which dimensions follow by expressions. The numbers of instances of
+    /// patterns follow `n`, which follows from it ([`table`]).
     factor: f64,
 }
 
-/// The table of the variable `v` alone.
+/// The table of the variable `v` and of `n`, a whole number that grows with it.
 fn table(factor: f64) -> VariableTable {
-    VariableTable::new(vec![Variable {
-        name: "v".to_string(),
-        expression: factor.to_string(),
-    }])
+    let row = |name: &str, expression: String| Variable {
+        name: name.to_string(),
+        expression,
+    };
+    VariableTable::new(vec![
+        row("v", factor.to_string()),
+        row("n", (factor * INSTANCES_PER_FACTOR).floor().to_string()),
+    ])
 }
 
 impl Play {
@@ -170,7 +179,7 @@ impl Play {
         };
         let factor = 1.0;
         let named = model.bench.part.set_variables(table(factor), &[]);
-        named.expect("a table of one number");
+        named.expect("a table of two numbers");
         Play {
             model,
             sketch,
@@ -250,7 +259,7 @@ impl Play {
         match self.bench().part.set_variables(table(factor), &[]) {
             Ok(()) => {}
             Err(VariableRefusal::Feature { .. }) => return None,
-            Err(e) => panic!("a table of one number is refused: {e:?}"),
+            Err(e) => panic!("a table of two numbers is refused: {e:?}"),
         }
         self.factor = factor;
         Some(self.bench().update())
@@ -723,6 +732,57 @@ impl Hand {
         Some(SketchOp::AddPattern {
             seeds: entities,
             layout,
+            expressions: self.expressions(),
+            skipped: Vec::new(),
+        })
+    }
+
+    /// What the number of instances of a pattern follows: the variable `n` or nothing.
+    fn expressions(&mut self) -> SketchCountExpressions {
+        SketchCountExpressions {
+            first: self.once_in(2).then(|| "=n".to_string()),
+            second: None,
+        }
+    }
+
+    /// Another number of instances for one of the patterns, or the variable it follows.
+    fn recount(&mut self, play: &mut Play, s: &Sketch) -> Option<SketchOp> {
+        let all: Vec<PatternId> = s.patterns().map(|(id, _)| id).collect();
+        let pattern = s.pattern(self.of(&all)?);
+        let spacing_of = |spacing| match spacing {
+            Spacing::Step => SketchSpacing::Step,
+            Spacing::Whole => SketchSpacing::Whole,
+        };
+        let count = 1 + self.below(5) as u32;
+        let mut n = |name: &Name| play.bench().n(name);
+        let layout = match pattern.layout {
+            PatternLayout::Linear { first, second: None } => SketchPatternSpec::Linear {
+                first: SketchDirectionSpec {
+                    step: SketchLinearStepSpec::Kept,
+                    spacing: spacing_of(first.spacing),
+                    count,
+                },
+                second: None,
+            },
+            PatternLayout::Circular {
+                axis: PatternAxis::Center(center),
+                turn,
+                ..
+            } => SketchPatternSpec::Circular {
+                center: n(&s.point(center).name),
+                count,
+                turn: turn.map(|turn| SketchTurnSpec {
+                    step: SketchAngularStepSpec::Kept,
+                    spacing: spacing_of(turn.spacing),
+                }),
+            },
+            other => panic!("no pattern of a sequence has the layout {other:?}"),
+        };
+        Some(SketchOp::SetPattern {
+            pattern: n(&pattern.name),
+            seeds: pattern.seeds.iter().map(|&seed| n(&s.entity(seed).name)).collect(),
+            layout,
+            expressions: self.expressions(),
             skipped: Vec::new(),
         })
     }
@@ -795,6 +855,7 @@ impl Hand {
                 let line = play.bench().n(&line);
                 SketchOp::Mirror { entities, line }
             }
+            20 if self.once_in(3) => self.recount(play, s)?,
             20 => self.pattern(play, s, input)?,
             21 => self.cut(play, s)?,
             _ => self.remove(play, s)?,
@@ -837,7 +898,10 @@ impl Hand {
     /// Changes the model before the sketch; none where nothing can be done.
     fn change(&mut self, play: &mut Play) -> Option<Done> {
         let sketch = play.model.bench.at(&play.sketch);
-        let is_driven = |s: &Sketch| s.constraints().any(|(_, c)| c.expression.is_some());
+        let is_driven = |s: &Sketch| {
+            s.constraints().any(|(_, c)| c.expression.is_some())
+                || s.patterns().any(|(_, p)| p.expressions.iter().next().is_some())
+        };
         if play.solved().is_some_and(is_driven) && self.once_in(3) {
             let (factor, now) = (play.factor, self.random.between(0.6, 1.6));
             return Some(Done {

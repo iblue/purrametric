@@ -398,6 +398,7 @@ fn repeated(seed: SketchRef, center: SketchRef) -> SketchEdit {
             count: 3,
             turn: None,
         },
+        expressions: Default::default(),
         skipped: Vec::new(),
     }
 }

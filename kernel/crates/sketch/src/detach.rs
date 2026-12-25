@@ -331,6 +331,7 @@ impl SketchContent {
                     name: name(&p.name),
                     seeds: p.seeds.iter().map(name).collect(),
                     layout: p.layout.map(name, name),
+                    expressions: p.expressions.clone(),
                     skipped: p.skipped.clone(),
                     taken: p.taken.iter().map(|(seed, steps)| (name(seed), *steps)).collect(),
                 })

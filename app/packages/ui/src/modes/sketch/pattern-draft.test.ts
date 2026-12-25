@@ -85,6 +85,7 @@ describe('a new pattern', () => {
           first: { step: { type: 'new', along: null, reverse: false, distance: 10 }, spacing: 'step', count: 2 },
           second: null,
         },
+        expressions: { first: null, second: null },
         skipped: [],
       },
     ]);
@@ -97,6 +98,7 @@ describe('a new pattern', () => {
         type: 'addPattern',
         seeds: [named(CIRCLE)],
         layout: { type: 'circular', center: named(ORIGIN), count: 4, turn: null },
+        expressions: { first: null, second: null },
         skipped: [],
       },
     ]);
@@ -185,7 +187,12 @@ describe('a pattern that exists', () => {
     expect(draft).toMatchObject({ pattern: PATTERN.name, seeds: [CIRCLE], changed: false });
     expect(firstOf(draft)).toMatchObject({ size: 15, spacing: 'step', count: 3 });
     const kept = { step: { type: 'kept' }, spacing: 'step', count: 3 };
-    const change = { type: 'setPattern', pattern: named(PATTERN.name), seeds: [named(CIRCLE)] };
+    const change = {
+      type: 'setPattern',
+      pattern: named(PATTERN.name),
+      seeds: [named(CIRCLE)],
+      expressions: { first: null, second: null },
+    };
     expect(patternOps(draft)).toEqual([
       { ...change, layout: { type: 'linear', first: kept, second: null }, skipped: [{ first: 3, second: 1 }] },
     ]);
@@ -244,6 +251,31 @@ describe('a pattern that exists', () => {
   });
 });
 
+describe('the number of instances of a pattern', () => {
+  const [ROWS, COLUMNS] = ['=rows', '=columns'];
+
+  it('keeps the expression it follows, along each direction', () => {
+    const view: Revived<SketchPatternView> = { ...PATTERN.view, expressions: { first: ROWS, second: null } };
+    const draft = existingPattern(view, PATTERN_LOOKUP);
+    expect(firstOf(draft)).toMatchObject({ count: 3, countExpression: ROWS });
+    expect(patternOps(withDirection(draft, 'first', { spacing: 'whole' }))).toMatchObject([
+      { expressions: { first: ROWS, second: null } },
+    ]);
+    const both = withDirection(withSecond(draft, true), 'second', { countExpression: COLUMNS });
+    expect(patternOps(both)).toMatchObject([{ expressions: { first: ROWS, second: COLUMNS } }]);
+    // The expression along the second direction goes with it.
+    expect(patternOps(withSecond(both, false))).toMatchObject([{ expressions: { first: ROWS, second: null } }]);
+  });
+
+  it('keeps the expression it follows about a centre', () => {
+    const layout = { type: 'circular', center: ORIGIN, count: 3, turn: null } as const;
+    const view: Revived<SketchPatternView> = { ...PATTERN.view, layout, expressions: { first: ROWS, second: null } };
+    const draft = existingPattern(view, PATTERN_LOOKUP);
+    expect(draft.layout).toMatchObject({ count: 3, countExpression: ROWS });
+    expect(patternOps(draft)).toMatchObject([{ expressions: { first: ROWS, second: null } }]);
+  });
+});
+
 describe('a circular pattern of a 3D sketch', () => {
   it('turns about a line, which has to be picked', () => {
     const draft = newPattern('circular', [CIRCLE], SPACE_LOOKUP);
@@ -260,6 +292,7 @@ describe('a circular pattern of a 3D sketch', () => {
         type: 'addPattern',
         seeds: [named(CIRCLE)],
         layout: { type: 'circularAboutLine', axis: named(MODEL.line), count: 4, turn: null },
+        expressions: { first: null, second: null },
         skipped: [],
       },
     ]);

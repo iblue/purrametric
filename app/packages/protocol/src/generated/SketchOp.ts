@@ -7,6 +7,7 @@ import type { InstanceIndex } from "./InstanceIndex";
 import type { NameId } from "./NameId";
 import type { ShapeSpec } from "./ShapeSpec";
 import type { SketchChamferSpec } from "./SketchChamferSpec";
+import type { SketchCountExpressions } from "./SketchCountExpressions";
 import type { SketchPatternSpec } from "./SketchPatternSpec";
 import type { SketchRef } from "./SketchRef";
 import type { SplitPlaceSpec } from "./SplitPlaceSpec";
@@ -126,6 +127,10 @@ seeds: Array<SketchRef>,
  */
 layout: SketchPatternSpec, 
 /**
+ * The expressions of its numbers of instances; missing for none.
+ */
+expressions: SketchCountExpressions, 
+/**
  * The instances not to make.
  */
 skipped: Array<InstanceIndex>, } | { "type": "setPattern", 
@@ -141,6 +146,10 @@ seeds: Array<SketchRef>,
  * Where the instances lie from now on, with the steps it keeps and new ones.
  */
 layout: SketchPatternSpec, 
+/**
+ * The expressions of its numbers of instances from now on; missing for none, also where it followed one.
+ */
+expressions: SketchCountExpressions, 
 /**
  * The instances not to make from now on.
  */

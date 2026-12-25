@@ -251,6 +251,7 @@ mod tests {
         let edit = SketchEdit::AddPattern {
             seeds: vec![named(&s.entity(seed).name)],
             layout: PatternSpec::Linear { first, second: None },
+            expressions: Default::default(),
             skipped: Vec::new(),
         };
         let (s, made) = s.edit(&[edit]).expect("repeated");

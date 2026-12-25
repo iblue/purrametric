@@ -26,7 +26,7 @@ use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, PatternId, SketchPointId};
-use crate::pattern::PatternSpec;
+use crate::pattern::{CountExpressions, PatternSpec};
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::solve::{Diagnosis, solve};
@@ -280,6 +280,9 @@ pub enum SketchEdit {
         seeds: Vec<SketchRef>,
         /// Where the instances lie; every step is new.
         layout: PatternSpec<SketchRef, SketchRef>,
+        /// The expressions that the numbers of the layout follow, whose values they hold; none of a second number the
+        /// layout does not have.
+        expressions: CountExpressions,
         /// The instances not to make, by their index from 1.
         skipped: Vec<(u32, u32)>,
     },
@@ -292,6 +295,9 @@ pub enum SketchEdit {
         seeds: Vec<SketchRef>,
         /// The layout from now on, with the steps it keeps and new ones.
         layout: PatternSpec<SketchRef, SketchRef>,
+        /// The expressions that the numbers of the layout follow from now on, as for `AddPattern`: a number without one
+        /// stops following any.
+        expressions: CountExpressions,
         /// The instances not to make from now on, by their index from 1.
         skipped: Vec<(u32, u32)>,
     },
@@ -400,8 +406,8 @@ impl Sketch {
     ///
     /// # Preconditions
     /// Every [`SketchRef::Created`] refers to an earlier edit of the batch and to an object it created; positions
-    /// are finite; the new kind of a derivation has the token of its
-    /// old one.
+    /// are finite; the new kind of a derivation has the token of its old one; an expression is given only for a number
+    /// of instances the pattern has.
     ///
     /// # Errors
     /// The first error of an edit (see the single methods), or of the solve: [`SketchError::Overconstrained`] with
@@ -1137,21 +1143,27 @@ impl Sketch {
                 let [a, b] = [resolved[0], resolved[1]];
                 self.bridge([a, b])
             }
-            SketchEdit::AddPattern { seeds, layout, skipped } => {
+            SketchEdit::AddPattern {
+                seeds,
+                layout,
+                expressions,
+                skipped,
+            } => {
                 let seeds = self.resolve_sources(seeds, created)?;
                 let layout = self.resolve_pattern(layout, created)?;
-                self.add_pattern(&seeds, &layout, skipped)
+                self.add_pattern(&seeds, &layout, expressions, skipped)
             }
             SketchEdit::SetPattern {
                 pattern,
                 seeds,
                 layout,
+                expressions,
                 skipped,
             } => {
                 let id = self.pattern_id(&self.reference(pattern, created)?)?;
                 let seeds = self.resolve_sources(seeds, created)?;
                 let layout = self.resolve_pattern(layout, created)?;
-                self.set_pattern(id, &seeds, &layout, skipped)
+                self.set_pattern(id, &seeds, &layout, expressions, skipped)
             }
             SketchEdit::RemovePattern { pattern } => {
                 let id = self.pattern_id(&self.reference(pattern, created)?)?;

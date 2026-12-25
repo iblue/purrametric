@@ -15,6 +15,7 @@ use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{DRAG_WEIGHT, LINEAR_RESOLUTION, SplitMix64, Transform, Vec3, cos, sin, sqrt};
 
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+use crate::count_tests::{other_counts, recounted};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::dissolve_tests::assert_stays;
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
@@ -187,6 +188,8 @@ enum Act {
     Edit(Vec<SketchEdit>),
     /// Something is pulled by `by`, seen along `sight`, and let go.
     Drag { held: Held, by: Vec3, sight: Vec3 },
+    /// The variables that the numbers of instances of the pattern follow give it other numbers.
+    Recount(Name, (u32, u32)),
     /// The model comes to lie another way.
     Lie(Lie),
 }
@@ -218,6 +221,7 @@ impl Act {
                 }
                 now.edit(&[]).map(|(after, _)| after)
             }
+            Act::Recount(pattern, counts) => recounted(s, pattern, *counts),
             Act::Lie(lie) => {
                 let edges = s.live_derivations().map(|(_, d)| {
                     let source = d.sources[0].name();
@@ -670,6 +674,7 @@ impl Hand {
             pattern: named(&pattern.name),
             seeds: pattern.seeds.iter().map(|&seed| named(&s.entity(seed).name)).collect(),
             layout,
+            expressions: Default::default(),
             skipped,
         })
     }
@@ -701,6 +706,7 @@ impl Hand {
         Some(SketchEdit::AddPattern {
             seeds: seeds.iter().map(named).collect(),
             layout,
+            expressions: Default::default(),
             skipped: Vec::new(),
         })
     }
@@ -719,6 +725,12 @@ impl Hand {
     fn any(&mut self, s: &Sketch) -> Option<Act> {
         let edit = match self.below(26) {
             22 | 23 => self.repeat(s)?,
+            24 if self.once_in(3) => {
+                let all: Vec<Name> = s.patterns().map(|(_, p)| p.name.clone()).collect();
+                let pattern = self.of(&all)?;
+                let counts = other_counts(s, &pattern, [self.below(6), self.below(3)].map(|n| n as u32));
+                return Some(Act::Recount(pattern, counts));
+            }
             24 => self.lay_out_again(s)?,
             25 => {
                 let all: Vec<Name> = s.patterns().map(|(_, p)| p.name.clone()).collect();
@@ -1136,15 +1148,17 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
         );
     }
     // What the curve or a point of it is held by, there or in an instance, e.g. its length, does not let it go on
-    // alone.
+    // alone. An instance that was cut is an entity of the user, and its ends still repeat those of the curve.
+    let ends: Vec<SketchPointId> = before.entity(was).geometry.points();
+    let ends: Vec<SketchPointId> = ends.into_iter().map(|p| before.root_of(p)).collect();
     let is_held = extended.is_some()
-        && shown.iter().any(|&one| {
-            let points = before.entity(one).geometry.points();
-            !before.constraints_on_entity(one).is_empty()
-                || points
-                    .iter()
-                    .any(|&p| !before.constraints_on_point(p).is_empty() || before.entities_on_point(p).len() > 1)
-        });
+        && (shown.iter().any(|&one| !before.constraints_on_entity(one).is_empty())
+            || before.points().any(|(p, _)| {
+                let on_it = before.entities_on_point(p);
+                let is_bound = |&e: &EntityId| !before.constraints_on_entity(e).is_empty();
+                ends.contains(&before.root_of(p))
+                    && (!before.constraints_on_point(p).is_empty() || on_it.len() > 1 || on_it.iter().any(is_bound))
+            }));
     if is_held {
         return;
     }

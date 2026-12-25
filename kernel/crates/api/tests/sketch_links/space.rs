@@ -108,6 +108,7 @@ fn repeated_about(
                 count: INSTANCES,
                 turn,
             },
+            expressions: Default::default(),
             skipped: Vec::new(),
         },
     ];

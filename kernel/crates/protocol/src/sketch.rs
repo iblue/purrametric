@@ -23,7 +23,7 @@ use crate::envelope::{F32Buffer, U32Buffer};
 use crate::feature::InstanceIndex;
 use crate::measure::ContinuityLevel;
 use crate::name::NameId;
-use crate::sketch_pattern::{InstanceOfView, SketchPatternSpec, SketchPatternView};
+use crate::sketch_pattern::{InstanceOfView, SketchCountExpressions, SketchPatternSpec, SketchPatternView};
 
 /// An operation on the open sketch, one per structural editing method of the kernel's sketch. Dragging is not an
 /// operation: it has its own requests, because it runs many times per second and only its end enters the history.
@@ -154,6 +154,9 @@ pub enum SketchOp {
         seeds: Vec<SketchRef>,
         /// Where the instances lie; every step is new.
         layout: SketchPatternSpec,
+        /// The expressions of its numbers of instances; missing for none.
+        #[serde(default)]
+        expressions: SketchCountExpressions,
         /// The instances not to make.
         skipped: Vec<InstanceIndex>,
     },
@@ -166,6 +169,9 @@ pub enum SketchOp {
         seeds: Vec<SketchRef>,
         /// Where the instances lie from now on, with the steps it keeps and new ones.
         layout: SketchPatternSpec,
+        /// The expressions of its numbers of instances from now on; missing for none, also where it followed one.
+        #[serde(default)]
+        expressions: SketchCountExpressions,
         /// The instances not to make from now on.
         skipped: Vec<InstanceIndex>,
     },

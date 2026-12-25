@@ -35,6 +35,7 @@ const PATTERN: SketchPatternView = {
     first: { step: { entity: 75, dimension: 76, spacing: 'step' }, count: 3 },
     second: null,
   },
+  expressions: { first: null, second: null },
   skipped: [{ first: 3, second: 1 }],
   instances: [
     { index: { first: 2, second: 1 }, position: [130, 40, 0] },
@@ -57,6 +58,11 @@ function repeated(sketch: SketchView): SketchView {
     constraints: [DIMENSION],
     patterns: [PATTERN],
   };
+}
+
+/** The sketch with the line and its pattern, whose number of instances follows a variable. */
+function driven(sketch: SketchView): SketchView {
+  return { ...repeated(sketch), patterns: [{ ...PATTERN, expressions: { first: 'rows', second: null } }] };
 }
 
 /**
@@ -111,6 +117,29 @@ async function newPage(kernel = previewing()) {
   return { ...shell, previews };
 }
 
+/** What the test kernel evaluates: the variable of 5 rows, and a number that needs none. */
+const VALUES: Readonly<Record<string, { readonly value: number; readonly namesVariable: boolean }>> = {
+  '=rows': { value: 5, namesVariable: true },
+  '=2 * 3': { value: 6, namesVariable: false },
+};
+
+/** The test kernel `inner` that also evaluates the expressions of `VALUES`. */
+function evaluating(inner: (request: Request) => ScriptedAnswer) {
+  return (request: Request): ScriptedAnswer => {
+    const found = request.body.type === 'evaluate' ? VALUES[request.body.text] : undefined;
+    return found === undefined
+      ? inner(request)
+      : {
+          kind: 'ok',
+          body: {
+            type: 'evaluated',
+            result: { type: 'value', value: found.value, quantity: 'plain' },
+            namesVariable: found.namesVariable,
+          },
+        };
+  };
+}
+
 /** Whether a batch asks for a row of 900. */
 function tooMany(ops: readonly SketchOp[]): boolean {
   return ops.some((op) => op.type === 'addPattern' && op.layout.type === 'linear' && op.layout.first.count === 900);
@@ -154,6 +183,35 @@ describe('the page of a new pattern', () => {
     await waitFor(() => expect(screen.queryByText(refusal)).toBeNull());
     expect(ok(container).disabled).toBe(false);
     expect(transport.requestsOf('editSketch')).toEqual([]);
+  });
+
+  it('has as many instances as an expression of variables says, until a number is typed', async () => {
+    const { container, previews } = await newPage(evaluating(previewing()));
+    const count = field('pattern.count');
+    fireEvent.focus(count);
+    fireEvent.change(count, { target: { value: '=rows' } });
+    // The kernel evaluates the text again with every preview, whatever number goes with it.
+    await waitFor(() => expect(previews().at(-1)).toMatchObject({ expressions: { first: '=rows', second: null } }));
+    await waitFor(() => expect(previews().at(-1)).toMatchObject({ layout: { first: { count: 5 } } }));
+    fireEvent.blur(count);
+    await waitFor(() => expect(count).toHaveProperty('value', '5'));
+    expect(container.querySelector('.pm-driven')?.getAttribute('title')).toBe(
+      translate('en', 'field.driven', { expression: '=rows' }),
+    );
+    fireEvent.focus(count);
+    expect(count).toHaveProperty('value', '=rows');
+    fireEvent.change(count, { target: { value: '4' } });
+    await waitFor(() =>
+      expect(previews().at(-1)).toMatchObject({ layout: { first: { count: 4 } }, expressions: { first: null } }),
+    );
+  });
+
+  it('keeps only the value of an expression that names no variable', async () => {
+    const { previews } = await newPage(evaluating(previewing()));
+    fireEvent.change(field('pattern.count'), { target: { value: '=2 * 3' } });
+    await waitFor(() =>
+      expect(previews().at(-1)).toMatchObject({ layout: { first: { count: 6 } }, expressions: { first: null } }),
+    );
   });
 
   it('skips the instance whose marker is clicked in the view, and brings it back', async () => {
@@ -245,6 +303,22 @@ describe('the page of a pattern that exists', () => {
       { type: 'setPattern', pattern: named(80), layout: { first: { step: { type: 'kept' } } } },
       { type: 'setValue', constraint: named(76), value: 25 },
     ]);
+  });
+
+  it('shows the expression its number follows, and keeps it with another change', async () => {
+    const { app, container, transport } = await openSketchShell(withSketch(driven));
+    await act(async () => app.actions.select([70]));
+    fireEvent.click(await screen.findByRole('button', { name: t('sketch.editPattern') }));
+    await screen.findByText(t('pattern.seedSection'));
+    const count = field('pattern.count');
+    expect(count).toHaveProperty('value', '3');
+    fireEvent.focus(count);
+    expect(count).toHaveProperty('value', '=rows');
+    fireEvent.blur(count);
+    fireEvent.change(field('sketch.pattern.distance'), { target: { value: '25' } });
+    fireEvent.click(ok(container));
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    expect(transport.requestsOf('editSketch')[0]?.ops[0]).toMatchObject({ expressions: { first: 'rows' } });
   });
 
   it('changes nothing by OK alone', async () => {

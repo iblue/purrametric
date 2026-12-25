@@ -118,6 +118,19 @@ pub enum SketchPatternSpec {
     },
 }
 
+/// The expressions of variables of the part that the numbers of instances of a pattern follow. In an operation the
+/// kernel evaluates them, and each number is the value of its expression, not the one the layout gives; one that names
+/// no variable leaves only its value. The kernel reports those the numbers follow afterwards.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SketchCountExpressions {
+    /// That of the number along the first direction, or about the point or the line; none if it follows none.
+    pub first: Option<String>,
+    /// That of the number along the second direction; none if it follows none or there is no second direction.
+    pub second: Option<String>,
+}
+
 /// What a point or an entity of an instance repeats: it follows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -198,6 +211,8 @@ pub struct SketchPatternView {
     pub seeds: Vec<NameId>,
     /// Where its instances lie.
     pub layout: SketchPatternLayoutView,
+    /// The expressions the numbers of instances of the layout follow.
+    pub expressions: SketchCountExpressions,
     /// The instances it leaves out; one beyond its number acts again when the number grows.
     pub skipped: Vec<InstanceIndex>,
     /// Every instance within its number but the seed, skipped ones included, for the user to pick as one to skip or to

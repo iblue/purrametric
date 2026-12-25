@@ -340,6 +340,7 @@ impl Hand {
                     count: 2 + self.below(3) as u32,
                     turn: None,
                 },
+                expressions: Default::default(),
                 skipped: Vec::new(),
             },
             27 => {

@@ -3,16 +3,19 @@
 //! the user made later lie between them in the order the solver works in.
 //!
 //! Added without a new version of the format: a file without patterns reads as before, and an older kernel refuses one
-//! with them as an unknown field. So it does a pattern about a line, as an unknown kind of layout.
+//! with them as an unknown field. So it does a pattern about a line, as an unknown kind of layout, and one whose number
+//! of instances follows an expression, as an unknown field.
 
+use pm_expression::Expression;
 use pm_naming::Name;
 use pm_protocol::sketch_pattern::SketchSpacing;
 use pm_sketch::{
-    AngularDirection, ContentInstance, ContentPattern, LinearDirection, PatternAxis, PatternLayout, Steps,
+    AngularDirection, ContentInstance, ContentPattern, CountExpressions, LinearDirection, PatternAxis, PatternLayout,
+    Steps,
 };
 use serde::{Deserialize, Serialize};
 
-use super::NameIndex;
+use super::{NameIndex, expression};
 use crate::errors::Refusal;
 use crate::sketch_pattern::{spacing_of, spacing_view};
 
@@ -36,12 +39,35 @@ pub(super) struct PatternFile {
     /// The entities it repeats.
     seeds: Vec<NameIndex>,
     layout: LayoutFile,
+    /// The expressions the numbers of instances follow; missing where they follow none. The instances are those of the
+    /// last edit then, which need not be those of the numbers.
+    #[serde(default, skip_serializing_if = "CountExpressionsFile::is_empty")]
+    expressions: CountExpressionsFile,
     /// The indices of the instances that are not made.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<[u32; 2]>,
     /// The entities of instances the user took over, by their seeds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     taken: Vec<TakenFile>,
+}
+
+/// The expressions of variables of the part that the numbers of instances of a pattern follow, as their texts.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CountExpressionsFile {
+    /// That of the number along the first direction or about the axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first: Option<String>,
+    /// That of the number along the second direction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    second: Option<String>,
+}
+
+impl CountExpressionsFile {
+    /// Whether neither number follows an expression.
+    fn is_empty(&self) -> bool {
+        self.first.is_none() && self.second.is_none()
+    }
 }
 
 /// An entity of an instance that the pattern does not make, as one of the user stands in its place.
@@ -149,6 +175,7 @@ impl PatternFile {
     /// The file form of a pattern, with `name` the number of a name in the table of names.
     pub(super) fn of(pattern: &ContentPattern, mut name: impl FnMut(&Name) -> NameIndex) -> PatternFile {
         let own = name(&pattern.name);
+        let text_of = |expression: &Option<Expression>| expression.as_ref().map(|e| e.text().to_string());
         let seeds = pattern.seeds.iter().map(&mut name).collect();
         let mut direction = |d: &LinearDirection<Name>| DirectionFile {
             step: name(&d.step),
@@ -186,6 +213,10 @@ impl PatternFile {
             name: own,
             seeds,
             layout,
+            expressions: CountExpressionsFile {
+                first: text_of(&pattern.expressions.first),
+                second: text_of(&pattern.expressions.second),
+            },
             skipped: pattern.skipped.iter().map(|&steps| index_of(steps)).collect(),
             taken: pattern
                 .taken
@@ -202,7 +233,7 @@ impl PatternFile {
     /// and its numbers in their limits, the sketch checks when it is built.
     ///
     /// # Errors
-    /// Those of [`steps_of`] and of `name`.
+    /// Those of [`steps_of`], of [`expression`] and of `name`.
     pub(super) fn content(
         &self,
         own: Name,
@@ -239,6 +270,10 @@ impl PatternFile {
                     count: *count,
                     turn: turn.as_ref().map(angle).transpose()?,
                 },
+            },
+            expressions: CountExpressions {
+                first: self.expressions.first.as_deref().map(expression).transpose()?,
+                second: self.expressions.second.as_deref().map(expression).transpose()?,
             },
             skipped: self.skipped.iter().map(|&at| steps_of(at)).collect::<Result<_, _>>()?,
             taken: self

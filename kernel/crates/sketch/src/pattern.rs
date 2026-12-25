@@ -32,10 +32,15 @@
 //! instance is therefore known by its original and its steps from it ([`InstanceOf`]), which may lead one beyond the
 //! number. The end of a step that spans one instance is the image of its start, and no other point is made there.
 //!
+//! **A number of instances may follow an expression** of the variables of the part, as a dimension may
+//! (`pattern/count.rs`). Other values of the variables change the number alone; the instances are brought up to date
+//! with it when the sketch is solved next.
+//!
 //! **Edits** go through the pattern (`pattern/rule.rs`): an edit of a seed reaches every instance, one that changes the
 //! extent of an instance makes an entity of the user in its place, and deleting an entity of an instance skips the
 //! instance. After every batch the instances are brought up to date (`pattern/settle.rs`).
 
+mod count;
 mod dissolve;
 mod make;
 mod motion;
@@ -59,6 +64,7 @@ use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, PatternId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
 
+pub use count::CountExpressions;
 pub use make::{AngularStep, LinearStep, PatternAngle, PatternDirection, PatternSpec, StepSpec};
 use motion::StepShift;
 pub(crate) use motion::{Axis, InstanceMotion, TurnAxis};
@@ -265,6 +271,51 @@ impl<P, E> PatternLayout<P, E> {
         }
     }
 
+    /// The same layout with other numbers of instances.
+    ///
+    /// # Preconditions
+    /// The second number is 1 without a second direction.
+    fn with_counts(self, (first_count, second_count): (u32, u32)) -> PatternLayout<P, E> {
+        match self {
+            PatternLayout::Linear {
+                first,
+                second: Some(second),
+            } => PatternLayout::Linear {
+                first: LinearDirection {
+                    count: first_count,
+                    ..first
+                },
+                second: Some(LinearDirection {
+                    count: second_count,
+                    ..second
+                }),
+            },
+            PatternLayout::Linear { first, second: None } => {
+                assert!(second_count == FIRST_INDEX, "one direction has one number");
+                PatternLayout::Linear {
+                    first: LinearDirection {
+                        count: first_count,
+                        ..first
+                    },
+                    second: None,
+                }
+            }
+            PatternLayout::Circular { axis, turn, .. } => {
+                assert!(second_count == FIRST_INDEX, "a circular pattern has one number");
+                PatternLayout::Circular {
+                    axis,
+                    count: first_count,
+                    turn,
+                }
+            }
+        }
+    }
+
+    /// Whether there is a second direction, with a number of its own.
+    fn has_second(&self) -> bool {
+        matches!(self, PatternLayout::Linear { second: Some(_), .. })
+    }
+
     /// The steps, in the order of the directions.
     pub fn steps(&self) -> impl Iterator<Item = &E> {
         let (first, second) = match self {
@@ -340,11 +391,12 @@ impl<P, E> PatternLayout<P, E> {
 /// later pattern, and lie on none of its instances' points that follow from themselves; the axis is a point in a planar
 /// sketch and a line in a spatial one; the steps are lines, or an arc about the axis, its centre the point that the
 /// axis is or a point held on the line; every number is at least 1 and there are at most [`MAX_PATTERN_INSTANCES`]
-/// instances; the seed is not skipped. Established by the edits that make and change a pattern and by the settling
-/// after every batch.
+/// instances; the seed is not skipped; only a number there is follows an expression. Established by the edits that make
+/// and change a pattern and by the settling after every batch. A number that follows an expression holds its value
+/// under the variables of the part, which the part establishes.
 ///
 /// # Cost
-/// 104 bytes; on the heap 4 per seed, and in trees 8 per skipped instance and 12 per entity taken over.
+/// 120 bytes; on the heap 4 per seed, and in trees 8 per skipped instance and 12 per entity taken over.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchPattern {
     /// Sketch 1 / LinearPattern 1, given when the pattern is made.
@@ -353,6 +405,8 @@ pub struct SketchPattern {
     pub seeds: Vec<EntityId>,
     /// Where the instances lie.
     pub layout: PatternLayout<SketchPointId, EntityId>,
+    /// The expressions that the numbers of instances of the layout follow.
+    pub expressions: CountExpressions,
     /// The instances that are not made. One beyond the number stays here and acts again when the number grows.
     pub skipped: BTreeSet<Steps>,
     /// The entities of instances that an edit made entities of the user, by their seeds: the pattern makes none there.

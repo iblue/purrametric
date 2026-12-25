@@ -1,5 +1,6 @@
 //! The drivers of the numbers of a feature: the expressions of variables of the part whose values the numbers hold,
-//! and how a feature takes the values of its drivers and of the expressions of its sketch dimensions.
+//! and how a feature takes the values of its drivers and of the expressions its sketch has for its dimensions and for
+//! the numbers of instances of its patterns.
 //!
 //! Applying values sets numbers and nothing else: it computes no geometry, solves no sketch and reads no state, so it
 //! does the same to every feature, computed or not, suppressed or behind the rollback marker.
@@ -10,13 +11,13 @@ use std::sync::Arc;
 use pm_expression::{Expression, ExpressionError, Number, NumberKind, VariableError, VariableValues};
 use pm_naming::Name;
 use pm_numerics::compare_exact;
-use pm_sketch::{Sketch, SketchError, ValueRange};
+use pm_sketch::{CountExpressions, Sketch, SketchError, SketchPattern, ValueRange};
 
 use crate::feature::Feature;
 use crate::parameter::FeatureParameter;
 
-/// Why a feature cannot take the values of its drivers or of the expressions of its dimensions under a table of
-/// variables: the value is no value of its number.
+/// Why a feature cannot take the values of its drivers or of the expressions of its sketch under a table of variables:
+/// the value is no value of its number.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DriverRefusal {
     /// A driver names a number the feature does not have as it is.
@@ -46,6 +47,24 @@ pub enum DriverRefusal {
         dimension: Name,
         /// The range it leaves.
         range: ValueRange,
+    },
+    /// The expression of a number of instances of a pattern of the sketch has no value that is a number of instances,
+    /// e.g. as it is not whole.
+    Count {
+        /// The pattern.
+        pattern: Name,
+        /// Why, with places in the text of the expression.
+        error: ExpressionError,
+    },
+    /// The values of the expressions of the numbers of instances of a pattern of the sketch give none or too many
+    /// instances.
+    InstanceCount {
+        /// The pattern.
+        pattern: Name,
+        /// How many instances they give in all.
+        count: u64,
+        /// The most a pattern has.
+        limit: u32,
     },
 }
 
@@ -128,11 +147,11 @@ impl Feature {
         self.header_mut().set_drivers(drivers);
     }
 
-    /// The names of the variables the drivers of the feature and the expressions of the dimensions of its sketch name,
-    /// sorted and unique.
+    /// The names of the variables the drivers of the feature and the expressions of its sketch name, those of its
+    /// dimensions and of the numbers of its patterns, sorted and unique.
     ///
     /// # Cost
-    /// O(drivers + constraints of its sketch), one allocation per name.
+    /// O(drivers + constraints and patterns of its sketch), one allocation per name.
     ///
     /// # Examples
     /// ```
@@ -158,10 +177,11 @@ impl Feature {
             .map(String::as_str)
             .collect();
         if let Some(sketch) = self.edited_sketch() {
+            let of_dimensions = sketch.constraints().filter_map(|(_, c)| c.expression.as_ref());
+            let of_counts = sketch.patterns().flat_map(|(_, p)| p.expressions.iter());
             names.extend(
-                sketch
-                    .constraints()
-                    .filter_map(|(_, c)| c.expression.as_ref())
+                of_dimensions
+                    .chain(of_counts)
                     .flat_map(|e| e.names())
                     .map(String::as_str),
             );
@@ -171,12 +191,13 @@ impl Feature {
         names
     }
 
-    /// The feature with the values of its drivers and of the expressions of the dimensions of its sketch under
-    /// `values`, where any differs from the number it drives: each driven number is set to the value of its expression
-    /// as its kind accepts it ([`NumberKind::accept`]), each driven dimension of the sketch it edits to the value of
-    /// its expression ([`pm_sketch::Sketch::with_values`], which solves nothing). Nothing else changes, and nothing is
-    /// computed. A number differs if it is not the same number exactly, since the stored one came from the same
-    /// deterministic evaluation of the same expression under the table it was set with.
+    /// The feature with the values of its drivers and of the expressions of its sketch under `values`, where any
+    /// differs from the number it drives: each driven number is set to the value of its expression as its kind accepts
+    /// it ([`NumberKind::accept`]), each driven dimension of the sketch it edits to the value of its expression
+    /// ([`Sketch::with_values`], which solves nothing), and each driven number of instances of a pattern of it
+    /// ([`Sketch::with_counts`], which makes no instance). Nothing else changes, and nothing is computed. A number
+    /// differs if it is not the same number exactly, since the stored one came from the same deterministic evaluation
+    /// of the same expression under the table it was set with.
     ///
     /// # Parameters
     /// - `values`: the values of the variables of the part.
@@ -185,14 +206,15 @@ impl Feature {
     /// The feature with the new values; none if every driven number holds the value of its expression already.
     ///
     /// # Errors
-    /// [`DriverRefusal::Missing`] for a driver of a number the feature does not have; [`DriverRefusal::Number`] and
-    /// [`DriverRefusal::Dimension`] for an expression without a value of its number
+    /// [`DriverRefusal::Missing`] for a driver of a number the feature does not have; [`DriverRefusal::Number`],
+    /// [`DriverRefusal::Dimension`] and [`DriverRefusal::Count`] for an expression without a value of its number
     /// ([`pm_expression::Expression::evaluate`], [`NumberKind::accept`]); [`DriverRefusal::OutOfRange`] for a value
-    /// outside the range of its dimension.
+    /// outside the range of its dimension; [`DriverRefusal::InstanceCount`] for a pattern with no or too many
+    /// instances.
     ///
     /// # Cost
-    /// One evaluation per driver and per driven dimension, a clone of the feature where a number changes and of the
-    /// sketch per changed dimension (O(1) each).
+    /// One evaluation per driver, per driven dimension and per driven number of instances, a clone of the feature where
+    /// a number changes and of the sketch per changed dimension and pattern (O(1) each).
     ///
     /// # Examples
     /// ```
@@ -240,7 +262,7 @@ impl Feature {
         });
         if let Some(stored) = self.edited_sketch() {
             let mut sketch = stored.clone();
-            let mut moved = false;
+            let mut is_new = false;
             for (_, constraint) in stored.constraints() {
                 let (Some(expression), Some(kind), Some(current)) = (
                     &constraint.expression,
@@ -268,10 +290,17 @@ impl Feature {
                         },
                         other => unreachable!("the name of a dimension of the sketch: {other:?}"),
                     })?;
-                    moved = true;
+                    is_new = true;
                 }
             }
-            if moved {
+            for (_, pattern) in stored.patterns() {
+                let counts = counts_under(pattern, values)?;
+                if counts != pattern.layout.counts() {
+                    sketch = with_counts(&sketch, &pattern.name, counts)?;
+                    is_new = true;
+                }
+            }
+            if is_new {
                 let mut with = feature.unwrap_or_else(|| self.clone());
                 with.set_edited_sketch(Arc::new(sketch));
                 feature = Some(with);
@@ -282,8 +311,8 @@ impl Feature {
 }
 
 impl Feature {
-    /// The feature with the variables renamed at once in its drivers and in the expressions of the dimensions of its
-    /// sketch ([`Expression::renamed`]); none if it names none of them. No value changes.
+    /// The feature with the variables renamed at once in its drivers and in the expressions of its sketch
+    /// ([`Expression::renamed`]); none if it names none of them. No value changes.
     ///
     /// # Preconditions
     /// Every new name is a variable name and not reserved.
@@ -309,24 +338,72 @@ impl Feature {
     }
 }
 
-/// `sketch` with the variables renamed at once in the expressions of its dimensions; none if they name none of them.
-/// No value changes.
+/// `sketch` with the variables renamed at once in the expressions of its dimensions and of the numbers of its patterns;
+/// none if they name none of them. No value changes.
 ///
 /// # Cost
-/// O(constraints); a parse per expression, where one changes.
+/// O(constraints + patterns); a parse per expression, where one changes.
 pub(crate) fn renamed_in(sketch: &Sketch, renames: &[(&str, &str)]) -> Option<Sketch> {
     let is_renamed = |e: &Expression| e.names().iter().any(|n| renames.iter().any(|(old, _)| old == n));
-    let expressions: Vec<(Name, Option<Expression>)> = sketch
+    let of_dimensions: Vec<(Name, Option<Expression>)> = sketch
         .constraints()
         .filter_map(|(_, c)| {
             let expression = c.expression.as_ref().filter(|e| is_renamed(e))?;
             Some((c.name.clone(), Some(expression.renamed(renames))))
         })
         .collect();
-    (!expressions.is_empty()).then(|| {
+    let of_counts: Vec<(Name, CountExpressions)> = sketch
+        .patterns()
+        .filter(|(_, p)| p.expressions.iter().any(is_renamed))
+        .map(|(_, p)| (p.name.clone(), p.expressions.map(|e| e.renamed(renames))))
+        .collect();
+    (!of_dimensions.is_empty() || !of_counts.is_empty()).then(|| {
         sketch
-            .with_expressions(&expressions)
-            .expect("the driven dimensions of a sketch take expressions")
+            .with_expressions(&of_dimensions)
+            .and_then(|sketch| sketch.with_count_expressions(&of_counts))
+            .expect("the driven dimensions and patterns of a sketch take expressions")
+    })
+}
+
+/// The numbers of instances of `pattern` under `values`: those of its expressions, and as they are where they follow
+/// none.
+///
+/// # Errors
+/// [`DriverRefusal::Count`] for an expression without a value that is a count.
+fn counts_under(pattern: &SketchPattern, values: &VariableValues) -> Result<(u32, u32), DriverRefusal> {
+    let (first, second) = pattern.layout.counts();
+    let count = |expression: &Option<Expression>, current: u32| {
+        let Some(expression) = expression else {
+            return Ok(current);
+        };
+        match accepted(expression, NumberKind::Count, values) {
+            Ok(Number::Count(count)) => Ok(count),
+            Ok(Number::Real(_)) => unreachable!("a count is accepted as a count"),
+            Err(error) => Err(DriverRefusal::Count {
+                pattern: pattern.name.clone(),
+                error,
+            }),
+        }
+    };
+    let CountExpressions {
+        first: of_first,
+        second: of_second,
+    } = &pattern.expressions;
+    Ok((count(of_first, first)?, count(of_second, second)?))
+}
+
+/// `sketch` with these numbers of instances of its pattern named `pattern`.
+///
+/// # Errors
+/// [`DriverRefusal::InstanceCount`] for none or too many.
+fn with_counts(sketch: &Sketch, pattern: &Name, counts: (u32, u32)) -> Result<Sketch, DriverRefusal> {
+    sketch.with_counts(&[(pattern.clone(), counts)]).map_err(|e| match e {
+        SketchError::InstanceCount { count, limit } => DriverRefusal::InstanceCount {
+            pattern: pattern.clone(),
+            count,
+            limit,
+        },
+        other => unreachable!("the name of a pattern of the sketch: {other:?}"),
     })
 }
 

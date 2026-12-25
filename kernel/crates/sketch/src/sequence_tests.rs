@@ -19,6 +19,7 @@ use pm_numerics::{
 use crate::chamfer::ChamferSize;
 use crate::conic_tests::{Implicit, placed};
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+use crate::count_tests::{other_counts, recounted};
 use crate::dissolve_tests::assert_stays;
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{CircleEntity, EntityGeometry, LineEntity};
@@ -78,6 +79,8 @@ pub(crate) enum Act {
     Drag(Name, Vec3),
     /// The variable that expressions of dimensions name becomes so many times what it was.
     Vary(f64),
+    /// The variables that the numbers of instances of the pattern follow give it other numbers.
+    Recount(Name, (u32, u32)),
 }
 
 /// A batch of edits.
@@ -104,6 +107,7 @@ impl Act {
                 let solved = s.with_values(&values)?.solve()?;
                 solved.edit(&[]).map(|(after, _)| after)
             }
+            Act::Recount(pattern, counts) => recounted(s, pattern, *counts),
         }
     }
 }
@@ -412,6 +416,7 @@ impl Hand {
         Some(SketchEdit::AddPattern {
             seeds,
             layout,
+            expressions: Default::default(),
             skipped: if self.once_in(3) { vec![(2, 1)] } else { Vec::new() },
         })
     }
@@ -432,6 +437,7 @@ impl Hand {
                 first: self.direction(true),
                 second: two.then(|| self.direction(true)),
             },
+            expressions: Default::default(),
             skipped: if self.once_in(3) { vec![(3, 1)] } else { Vec::new() },
         })
     }
@@ -549,6 +555,12 @@ impl Hand {
                 SketchEdit::DissolvePattern {
                     pattern: named(&self.of(&all)?),
                 }
+            }
+            12 if self.once_in(3) => {
+                let all: Vec<Name> = s.patterns().map(|(_, p)| p.name.clone()).collect();
+                let pattern = self.of(&all)?;
+                let counts = other_counts(s, &pattern, [self.below(6), self.below(3)].map(|n| n as u32));
+                return Some(Act::Recount(pattern, counts));
             }
             12 => self.change_pattern(s)?,
             13 => self.cut(s)?,

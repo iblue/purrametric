@@ -1214,6 +1214,7 @@ fn a_leg_that_turns_takes_its_instances_along() {
             count: 3,
             turn: None,
         },
+        expressions: Default::default(),
         skipped: Vec::new(),
     };
     let show = SketchEdit::ShowHandle {

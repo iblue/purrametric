@@ -533,6 +533,7 @@ fn a_conic_from_an_instance_of_a_pattern_stays_as_full_where_the_seed_is_carried
             },
             second: None,
         },
+        expressions: Default::default(),
         skipped: Vec::new(),
     });
     let (sketch, _) = sketch.edit(&edits).expect("solves");
@@ -588,6 +589,7 @@ fn the_step_of_a_pattern_keeps_its_direction_where_the_face_before_its_end_becom
             },
             second: None,
         },
+        expressions: Default::default(),
         skipped: Vec::new(),
     });
     let (sketch, names) = sketch.edit(&edits).expect("solves");

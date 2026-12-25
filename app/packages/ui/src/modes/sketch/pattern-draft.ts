@@ -5,6 +5,7 @@ import type {
   InstanceIndex,
   NameId,
   Revived,
+  SketchCountExpressions,
   SketchDirectionSpec,
   SketchPatternSpec,
   SketchPatternView,
@@ -68,6 +69,8 @@ export interface DirectionDraft extends StepDraft {
   /** The step there is, which stays while no line is picked; none in a new direction. */
   readonly kept: KeptStep | null;
   readonly count: number;
+  /** The expression of variables the number of instances follows, as typed; none if it follows none. */
+  readonly countExpression: string | null;
 }
 
 /** The step of a circular pattern that is no full turn. */
@@ -98,6 +101,8 @@ export type PatternLayoutDraft =
       readonly kind: 'circular';
       readonly axis: AxisDraft;
       readonly count: number;
+      /** The expression of variables the number of instances follows, as typed; none if it follows none. */
+      readonly countExpression: string | null;
       /** The step; none where the pattern divides the full turn. */
       readonly turn: TurnDraft | null;
     };
@@ -183,6 +188,7 @@ const NEW_DIRECTION: DirectionDraft = {
   size: DEFAULT_LINEAR_SPACING,
   spacing: 'step',
   count: DEFAULT_LINEAR_COUNT,
+  countExpression: null,
 };
 
 /**
@@ -206,7 +212,7 @@ export function newPattern(kind: PatternKind, seeds: readonly NameId[], lookup: 
   const layout: PatternLayoutDraft =
     kind === 'linear'
       ? { kind, first: NEW_DIRECTION, second: null }
-      : { kind, axis: newAxis(lookup), count: DEFAULT_CIRCULAR_COUNT, turn: null };
+      : { kind, axis: newAxis(lookup), count: DEFAULT_CIRCULAR_COUNT, countExpression: null, turn: null };
   return { pattern: null, seeds, layout, skipped: [], changed: false };
 }
 
@@ -232,26 +238,34 @@ function keptStep({ dimension, spacing }: StepView, lookup: SketchLookup, size: 
  * `lookup` is that of the sketch that holds the pattern.
  */
 export function existingPattern(view: Revived<SketchPatternView>, lookup: SketchLookup): PatternDraft {
-  const { layout } = view;
-  const direction = ({ step, count }: { readonly step: StepView; readonly count: number }): DirectionDraft => {
+  const { layout, expressions } = view;
+  const direction = (
+    { step, count }: { readonly step: StepView; readonly count: number },
+    countExpression: string | null,
+  ): DirectionDraft => {
     const { dimension, ...held } = keptStep(step, lookup, DEFAULT_LINEAR_SPACING);
-    return { ...held, along: null, kept: { dimension }, count };
+    return { ...held, along: null, kept: { dimension }, count, countExpression };
   };
   const circular = (
     axis: AxisDraft,
     about: NameId,
     { count, turn }: { readonly count: number; readonly turn: StepView | null },
   ): PatternLayoutDraft => {
+    const around = { kind: 'circular', axis, count, countExpression: expressions.first } as const;
     if (turn === null) {
-      return { kind: 'circular', axis, count, turn };
+      return { ...around, turn };
     }
     const { dimension, ...held } = keptStep(turn, lookup, DEFAULT_OPENING);
-    return { kind: 'circular', axis, count, turn: { ...held, kept: { dimension, about } } };
+    return { ...around, turn: { ...held, kept: { dimension, about } } };
   };
   const read = (): PatternLayoutDraft => {
     switch (layout.type) {
       case 'linear':
-        return { kind: 'linear', first: direction(layout.first), second: layout.second && direction(layout.second) };
+        return {
+          kind: 'linear',
+          first: direction(layout.first, expressions.first),
+          second: layout.second && direction(layout.second, expressions.second),
+        };
       case 'circular':
         return circular({ kind: 'center', center: centerAt(layout.center), proposed: false }, layout.center, layout);
       case 'circularAboutLine':
@@ -366,6 +380,13 @@ function layoutSpec(layout: PatternLayoutDraft): Revived<SketchPatternSpec> | nu
   return axis.line && { type: 'circularAboutLine', axis: turned(named(axis.line.name), axis.line.turn), ...spread };
 }
 
+/** The expressions the numbers of instances of a layout follow, as an operation takes them. */
+function countExpressions(layout: PatternLayoutDraft): SketchCountExpressions {
+  return layout.kind === 'linear'
+    ? { first: layout.first.countExpression, second: layout.second?.countExpression ?? null }
+    : { first: layout.countExpression, second: null };
+}
+
 /**
  * The operations that make the pattern as the page holds it, one step of the history: a new one, or the one there is
  * changed, with the numbers of the dimensions of its steps. None while it lacks something: an entity, a centre or a
@@ -382,6 +403,7 @@ export function patternOps(draft: PatternDraft): readonly Op[] | null {
   const what = {
     seeds: draft.seeds.map((name) => named(name)),
     layout,
+    expressions: countExpressions(draft.layout),
     skipped: draft.skipped.map(({ first, second }) => ({ first, second })),
   };
   return draft.pattern === null

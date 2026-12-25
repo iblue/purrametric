@@ -5,9 +5,11 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_protocol::feature::InstanceIndex;
 use pm_protocol::sketch::SketchChamferSpec;
 use pm_protocol::sketch_pattern::{
-    SketchAngularStepSpec, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternLayoutView, SketchPatternSpec,
-    SketchPatternView, SketchSpacing, SketchTurnSpec,
+    SketchAngularStepSpec, SketchCountExpressions, SketchDirectionSpec, SketchLinearStepSpec, SketchPatternLayoutView,
+    SketchPatternSpec, SketchPatternView, SketchSpacing, SketchTurnSpec,
 };
+
+use pm_protocol::variables::VariableView;
 
 use super::*;
 
@@ -49,6 +51,7 @@ fn repeat(seeds: &[NameId], layout: SketchPatternSpec) -> SketchOp {
     SketchOp::AddPattern {
         seeds: seeds.iter().map(|&name| by_name(name)).collect(),
         layout,
+        expressions: Default::default(),
         skipped: Vec::new(),
     }
 }
@@ -60,6 +63,7 @@ fn change(view: &SketchView, layout: SketchPatternSpec, skipped: &[InstanceIndex
         pattern: by_name(pattern.name),
         seeds: pattern.seeds.iter().map(|&name| by_name(name)).collect(),
         layout,
+        expressions: Default::default(),
         skipped: skipped.to_vec(),
     }
 }
@@ -706,6 +710,7 @@ fn what_cannot_be_repeated_is_refused_with_its_code() {
     let skip = |skipped| SketchOp::AddPattern {
         seeds: vec![by_name(seed)],
         layout: row(3),
+        expressions: Default::default(),
         skipped: vec![skipped],
     };
     assert_eq!(code(refused(skip(index(1, 1)))).0, "Sketch.SkipSeed");
@@ -748,7 +753,251 @@ fn what_cannot_be_repeated_is_refused_with_its_code() {
         pattern: by_name(made.patterns[0].name),
         seeds: vec![by_name(second)],
         layout: kept(3),
+        expressions: Default::default(),
         skipped: Vec::new(),
     };
     assert_eq!(refused(itself).0, "Sketch.PatternOfItself");
+}
+
+/// The request that gives the part the table of the one variable `name = expression`, renamed as `renames` say.
+fn variable(name: &str, expression: &str, renames: &[[&str; 2]]) -> RequestBody {
+    RequestBody::Edit {
+        edit: FeatureEdit::SetVariables {
+            variables: vec![VariableView {
+                name: name.to_string(),
+                expression: expression.to_string(),
+            }],
+            renames: renames.iter().map(|pair| pair.map(str::to_string)).collect(),
+        },
+        quality: None,
+    }
+}
+
+/// The number of instances of the only pattern of the view, a row, and the expression it follows.
+fn count_of(view: &SketchView) -> (u32, Option<&str>) {
+    let pattern = &view.patterns[0];
+    let SketchPatternLayoutView::Linear { first, .. } = pattern.layout else {
+        panic!("a row, got {:?}", pattern.layout);
+    };
+    (first.count, pattern.expressions.first.as_deref())
+}
+
+/// A sketch on Top of a part with the variable `n = 4`: a line repeated `n` times along a row, and a dimension to the
+/// start of the fourth. Returns the feature, the line and the sketch.
+fn driven_row(ui: &mut Ui) -> (NameId, NameId, SketchView) {
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    part(ui.send(variable("n", "4", &[])));
+    let (sketched, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let feature = sketched.features[0].name;
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops: slanted_line() }));
+    let seed = drawn.created[2][0];
+    let made = apply(ui, follow(repeat(&[seed], row_of(1)), Some("=n"), None));
+    let fourth = instance(&made, seed, 4).expect("the fourth");
+    let start = start_name(&made, fourth);
+    let made = apply(
+        ui,
+        SketchOp::AddConstraint {
+            constraint: ConstraintSpec::PointPointDistance {
+                a: by_name(opened.origin),
+                b: by_name(start),
+                value: start_of(&made, fourth).dist(Vec3::ZERO),
+            },
+        },
+    );
+    (feature, seed, made)
+}
+
+/// A row of so many instances, 8 mm from one to the next.
+fn row_of(count: u32) -> SketchPatternSpec {
+    SketchPatternSpec::Linear {
+        first: direction(None, 8.0, count),
+        second: None,
+    }
+}
+
+/// The operation with these expressions for the numbers of the pattern.
+fn follow(op: SketchOp, first: Option<&str>, second: Option<&str>) -> SketchOp {
+    let given = SketchCountExpressions {
+        first: first.map(str::to_string),
+        second: second.map(str::to_string),
+    };
+    match op {
+        SketchOp::AddPattern {
+            seeds, layout, skipped, ..
+        } => SketchOp::AddPattern {
+            seeds,
+            layout,
+            expressions: given,
+            skipped,
+        },
+        SketchOp::SetPattern {
+            pattern,
+            seeds,
+            layout,
+            skipped,
+            ..
+        } => SketchOp::SetPattern {
+            pattern,
+            seeds,
+            layout,
+            expressions: given,
+            skipped,
+        },
+        other => panic!("an operation of a pattern, got {other:?}"),
+    }
+}
+
+/// The name of the start of a line.
+fn start_name(view: &SketchView, line: NameId) -> NameId {
+    let entity = view.entities.iter().find(|e| e.name == line).expect("the line");
+    match entity.geometry {
+        EntitySpec::Line { start, .. } => start,
+        ref other => panic!("a line, got {other:?}"),
+    }
+}
+
+/// The sketch of `feature` opened and left again without a change.
+fn looked_at(ui: &mut Ui, feature: NameId) -> SketchView {
+    let (view, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    ui.send(RequestBody::CancelSketch);
+    view
+}
+
+#[test]
+fn the_number_of_instances_follows_the_table_and_what_stands_on_one_comes_back_with_it() {
+    let mut ui = Ui::new();
+    let (feature, seed, made) = driven_row(&mut ui);
+    // The number of the operation is that of its expression, whatever the layout says.
+    assert_eq!(count_of(&made), (4, Some("n")));
+    let constraints = made.constraints.len();
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    for (value, count, dimensioned) in [("6", 6, true), ("2", 2, false), ("5 - 1", 4, true)] {
+        let (changed, _) = part(ui.send(variable("n", value, &[])));
+        assert_eq!(changed.features[0].status, FeatureStatus::Ok);
+        let view = looked_at(&mut ui, feature);
+        assert_eq!(count_of(&view), (count, Some("n")), "n = {value}");
+        let last = instance(&view, seed, count).expect("the last instance");
+        let expected = start_of(&view, seed) + Vec3::new(8.0 * f64::from(count - 1), 0.0, 0.0);
+        assert!(start_of(&view, last).coincides(expected, LINEAR_RESOLUTION));
+        assert_eq!(instance(&view, seed, count + 1), None);
+        assert_eq!(view.constraints.len() == constraints, dimensioned, "n = {value}");
+    }
+    // A renamed variable is renamed in the expression, and the number stays.
+    part(ui.send(variable("teeth", "4", &[["n", "teeth"]])));
+    assert_eq!(count_of(&looked_at(&mut ui, feature)), (4, Some("teeth")));
+}
+
+#[test]
+fn a_part_file_keeps_the_expression_of_a_number_and_what_stands_beyond_it() {
+    let mut ui = Ui::new();
+    let (feature, _, made) = driven_row(&mut ui);
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    part(ui.send(variable("n", "2", &[])));
+    let saved = |ui: &mut Ui| match ui.send(RequestBody::SavePart) {
+        ReplyBody::PartFile { content } => content,
+        other => panic!("a file, got {other:?}"),
+    };
+    let content = saved(&mut ui);
+    let mut opened = Ui::new();
+    opened.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (read, _) = part(opened.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert_eq!(read.features[0].status, FeatureStatus::Ok);
+    let text = ui.text(feature).to_string();
+    let feature = read.features[0].name;
+    assert_eq!(opened.text(feature), text);
+    assert_eq!(count_of(&looked_at(&mut opened, feature)), (2, Some("n")));
+    assert_eq!(saved(&mut opened), content);
+    // The dimension on the fourth is in the file, for when there is a fourth again.
+    part(opened.send(variable("n", "4", &[])));
+    let view = looked_at(&mut opened, feature);
+    assert_eq!(count_of(&view), (4, Some("n")));
+    assert_eq!(view.constraints.len(), made.constraints.len());
+    // A pattern whose number follows nothing is written as before.
+    let mut plain = Ui::new();
+    let (_, seed, made) = driven_row(&mut plain);
+    let typed = apply(&mut plain, change(&made, kept(3), &[]));
+    assert_eq!(count_of(&typed), (3, None));
+    assert!(instance(&typed, seed, 4).is_none());
+    part(plain.send(RequestBody::FinishSketch { quality: None }));
+    let json: serde_json::Value = serde_json::from_str(&saved(&mut plain)).expect("JSON");
+    let pattern = json["features"][0]
+        .as_object()
+        .and_then(|feature| {
+            feature
+                .values()
+                .find_map(|value| value.get("patterns").or_else(|| value.get("sketch")?.get("patterns")))
+        })
+        .map(|patterns| patterns[0].clone())
+        .expect("the pattern of the file");
+    assert!(pattern.get("expressions").is_none(), "{pattern}");
+}
+
+#[test]
+fn an_expression_that_gives_no_number_of_instances_is_refused_with_the_reason() {
+    let mut ui = Ui::new();
+    let (feature, seed, made) = driven_row(&mut ui);
+    let pattern = made.patterns[0].name;
+    // In the open sketch, with the expression as typed.
+    let mut refused = |op: SketchOp| ui.refused(RequestBody::EditSketch { ops: vec![op] });
+    let mut code = |text: &str| match refused(follow(change(&made, kept(4), &[]), Some(text), None)) {
+        RequestError::Expression { number: None, error } => (error.code, error.numbers),
+        RequestError::Sketch { error } => (error.code, error.numbers),
+        other => panic!("an error of the expression or of the sketch, got {other:?}"),
+    };
+    assert_eq!(code("=n/8"), ("Expression.NotACount".to_string(), vec![0.5]));
+    assert_eq!(code("=n-5").0, "Expression.NotACount");
+    assert_eq!(code("=n-4"), ("Sketch.InstanceCount".to_string(), vec![0.0, 1000.0]));
+    assert_eq!(
+        code("=n*500"),
+        ("Sketch.InstanceCount".to_string(), vec![2000.0, 1000.0])
+    );
+    assert_eq!(code("=k").0, "Expression.UnknownName");
+    let second = refused(follow(change(&made, kept(4), &[]), None, Some("=n")));
+    assert!(matches!(second, RequestError::BadRequest { .. }), "{second:?}");
+    // One that names no variable gives its value and is gone.
+    let typed = apply(&mut ui, follow(change(&made, kept(4), &[]), Some("=2*3"), None));
+    assert_eq!(count_of(&typed), (6, None));
+    assert!(instance(&typed, seed, 6).is_some());
+    sketch(ui.send(RequestBody::UndoSketch));
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+
+    // In the table, with the sketch and the pattern, and the part as it was.
+    let mut refused = |body: RequestBody| match ui.refused(body) {
+        RequestError::Refused { error } => (error.code, error.numbers, error.objects),
+        other => panic!("the table is refused, got {other:?}"),
+    };
+    let at = vec![feature, pattern];
+    assert_eq!(
+        refused(variable("n", "2.5", &[])),
+        ("Expression.NotACount".to_string(), vec![2.5], at.clone())
+    );
+    assert_eq!(
+        refused(variable("n", "0", &[])),
+        ("Sketch.InstanceCount".to_string(), vec![0.0, 1000.0], at.clone())
+    );
+    assert_eq!(
+        refused(variable("n", "1001", &[])),
+        ("Sketch.InstanceCount".to_string(), vec![1001.0, 1000.0], at)
+    );
+    let (in_use, _, users) = refused(variable("k", "4", &[]));
+    assert_eq!((in_use.as_str(), users), ("Variable.InUse", vec![feature]));
+    assert_eq!(count_of(&looked_at(&mut ui, feature)), (4, Some("n")));
 }

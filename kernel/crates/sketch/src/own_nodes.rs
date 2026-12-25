@@ -292,6 +292,7 @@ mod tests {
         let edits = [SketchEdit::AddPattern {
             seeds: vec![named(&spline)],
             layout,
+            expressions: Default::default(),
             skipped: Vec::new(),
         }];
         let (s, _) = s.edit(&edits).expect("a row");

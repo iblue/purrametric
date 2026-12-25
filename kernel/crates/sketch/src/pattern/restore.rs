@@ -28,11 +28,11 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a name the content lacks; [`SketchError::WrongEntityKind`] with a pattern without
-    /// seeds, one whose step is no line or, about an axis, no arc about it, one about an entity that is no line, and
-    /// with an object that repeats another in its own place or more than [`MOST_STEPS`] away;
-    /// [`SketchError::PlanarOnly`] with a pattern about a point in a spatial sketch, [`SketchError::SpatialOnly`] with
-    /// one about a line in a planar one; [`SketchError::NotRepeatable`] with a fixed curve among the seeds; those of
-    /// [`Steps::check`].
+    /// seeds, one whose step is no line or, about an axis, no arc about it, one about an entity that is no line, one
+    /// without a second direction whose number along it follows an expression, and with an object that repeats another
+    /// in its own place or more than [`MOST_STEPS`] away; [`SketchError::PlanarOnly`] with a pattern about a point in a
+    /// spatial sketch, [`SketchError::SpatialOnly`] with one about a line in a planar one;
+    /// [`SketchError::NotRepeatable`] with a fixed curve among the seeds; those of [`Steps::check`].
     pub(crate) fn restore_patterns(
         &mut self,
         patterns: Vec<ContentPattern>,
@@ -65,6 +65,9 @@ impl Sketch {
                 }
                 (Some(PatternAxis::Center(_)), SketchSpace::Planar) | (None, _) => {}
             }
+            if pattern.expressions.second.is_some() && !layout.has_second() {
+                return wrong();
+            }
             let skipped: BTreeSet<Steps> = pattern.skipped.iter().copied().collect();
             Steps::check(layout.counts(), &skipped)?;
             let mut seeds = Vec::with_capacity(pattern.seeds.len());
@@ -81,6 +84,7 @@ impl Sketch {
                 name: pattern.name,
                 seeds,
                 layout,
+                expressions: pattern.expressions,
                 skipped,
                 taken,
             });

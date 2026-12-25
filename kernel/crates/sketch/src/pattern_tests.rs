@@ -83,6 +83,7 @@ pub(crate) fn add(s: &Sketch, seeds: &[EntityId], layout: PatternSpec<SketchRef,
     SketchEdit::AddPattern {
         seeds: refs(s, seeds),
         layout,
+        expressions: Default::default(),
         skipped: Vec::new(),
     }
 }
@@ -116,6 +117,7 @@ pub(crate) fn change(s: &Sketch, layout: PatternSpec<SketchRef, SketchRef>, skip
         pattern: named(&pattern.name),
         seeds: refs(s, &pattern.seeds),
         layout,
+        expressions: Default::default(),
         skipped: skipped.to_vec(),
     }
 }
@@ -1521,6 +1523,7 @@ fn the_corner_of_a_seed_at_a_point_of_an_instance_follows_what_it_repeats_when_i
             pattern: named(&pattern.name),
             seeds: refs(&joined, &[along]),
             layout: kept_row(4),
+            expressions: Default::default(),
             skipped: vec![(2, 1)],
         },
     );
@@ -2290,6 +2293,7 @@ fn a_pattern_of_instances_follows_both() {
         pattern: named(&twice.pattern(first).name),
         seeds: refs(&twice, &[seed]),
         layout: kept_row(2),
+        expressions: Default::default(),
         skipped: Vec::new(),
     };
     let smaller = edited(&twice, smaller);
@@ -2302,6 +2306,7 @@ fn a_pattern_of_instances_follows_both() {
         pattern: named(&twice.pattern(first).name),
         seeds: refs(&twice, &[copy]),
         layout: kept_row(2),
+        expressions: Default::default(),
         skipped: Vec::new(),
     };
     let name = twice.entity(copy).name.clone();
@@ -2406,6 +2411,7 @@ fn what_cannot_be_repeated_is_refused_with_its_reason() {
     let skip_seed = SketchEdit::AddPattern {
         seeds: refs(&s, &[seed]),
         layout: row(10.0, 3),
+        expressions: Default::default(),
         skipped: vec![(1, 1)],
     };
     assert_eq!(s.edit(&[skip_seed]).err(), Some(SketchError::SkipSeed));

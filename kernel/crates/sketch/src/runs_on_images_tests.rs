@@ -197,6 +197,7 @@ impl Drawing {
             .edit(SketchEdit::AddPattern {
                 seeds: sources,
                 layout,
+                expressions: Default::default(),
                 skipped: Vec::new(),
             })
             .remove(0);
@@ -399,6 +400,7 @@ fn wave(relation: Relation, from_edge: bool, along_edge: bool) -> Drawing {
     let made = d.edit(SketchEdit::AddPattern {
         seeds: vec![named(&wave)],
         layout: row(along, 40.0),
+        expressions: Default::default(),
         skipped: Vec::new(),
     });
     // The end of the wave is where its start lies in the next instance: the end of the step.
@@ -487,6 +489,7 @@ fn what_hangs_on_an_instance_goes_along_with_the_row() {
     let made = d.edit(SketchEdit::AddPattern {
         seeds: vec![named(&seed)],
         layout: row(Some(named(&edge)), APART),
+        expressions: Default::default(),
         skipped: Vec::new(),
     });
     let third = Sketch::instance_name(&made[0], &seed, THIRD);

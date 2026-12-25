@@ -462,6 +462,66 @@ test('a pattern goes about the centre of a circular edge of a body', async ({ pa
   expect((await snapshot(page)).notices).toEqual([]);
 });
 
+/** The places of a row of `count` along x, 10 apart, from (−40, −20). */
+function row(count: number): readonly Position[] {
+  return Array.from({ length: count }, (_, i): Position => [-40 + 10 * i, -20]);
+}
+
+test('the number of instances follows a variable, until a number is typed', async ({ page, kernel }, testInfo) => {
+  await openSketch(page, appUrl(kernel));
+  // The variables are those of the part, which is edited with no sketch open.
+  const exit = async () => {
+    await page.getByRole('button', { name: 'Exit sketch' }).first().click();
+    await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
+  };
+  const holes = (count: number) =>
+    page.evaluate(
+      async (expression) => window.purrametric?.actions.setVariables([{ name: 'holes', expression }], []),
+      String(count),
+    );
+  const reopen = async () => {
+    await page.getByRole('treeitem', { name: 'Sketch 1', exact: true }).dblclick();
+    await expect.poll(async () => (await snapshot(page)).mode).toBe('sketch');
+    return measureView(page);
+  };
+  await exit();
+  await holes(3);
+  const toPage = await reopen();
+  await addCircle(page, [-40, -20], 6);
+  await patternOf(page, toPage, [-34, -20], 'linearPattern');
+  const count = field(page, 'Instances');
+  await count.fill('=holes / 2');
+  await expect(page.locator('.pm-error')).toContainText('A number of instances is whole');
+  await expect(page.locator('.pm-ok')).toBeDisabled();
+  await count.fill('=holes + 1');
+  await expectCircles(page, row(4));
+  await field(page, 'Distance').click();
+  await expect(count).toHaveValue('4');
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('driven.png') });
+  await ok(page);
+  await exit();
+  await holes(5);
+  const again = await reopen();
+  await expectCircles(page, row(6));
+
+  // The page shows the expression where the user edits it; a plain number takes its place.
+  await choose(page, 'tool.select');
+  const { x, y } = again([-30 + 6, -20]);
+  await page.mouse.dblclick(x, y);
+  await expect(page.getByText(PAGE)).toBeVisible();
+  await count.click();
+  await expect(count).toHaveValue('=holes + 1');
+  await count.fill('2');
+  await expectCircles(page, row(2));
+  await ok(page);
+  await exit();
+  await holes(8);
+  await reopen();
+  await expectCircles(page, row(2));
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
 test('a refused pattern says why on its page, and Enter in the view makes one that is whole', async ({
   page,
   kernel,

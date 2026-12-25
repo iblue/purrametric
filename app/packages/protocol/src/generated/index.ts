@@ -254,6 +254,7 @@ export * from './SideView';
 export * from './SketchAngularStepSpec';
 export * from './SketchChamferSpec';
 export * from './SketchConstraintView';
+export * from './SketchCountExpressions';
 export * from './SketchCurveView';
 export * from './SketchDerivationView';
 export * from './SketchDirectionSpec';
