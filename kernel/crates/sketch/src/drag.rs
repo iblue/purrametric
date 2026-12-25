@@ -16,8 +16,9 @@
 //! something would be lost there, it goes as far as nothing is, rather than away from the pointer as the user sees it.
 //!
 //! **Where a drag stops.** Where the target has no solution, the drag goes as far along the way as there is one. So it
-//! does before a curve is lost for good ([`Sketch::lost_curve`]): a line without a length is parallel and tangent to
-//! every other curve, and an arc in space whose points lie on a straight line has its centre in every plane.
+//! does before a curve is lost ([`Sketch::lost_curve`]): a line without a length is parallel and tangent to every other
+//! curve, an arc in space whose points lie on a straight line has its centre in every plane, and a spline that turns back
+//! in a point is not drawn. A pointer that goes on past such a place takes the spline past it.
 
 use pm_naming::Name;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, compare_with_tolerance, sqrt};
@@ -192,7 +193,7 @@ impl Sketch {
     /// That of [`solve`].
     fn step(&self, pulls: &[DragPull]) -> Result<Sketch, SketchError> {
         let solved = solve(self, self.into(), pulls, Diagnosis::Worst)?.sketch;
-        if let Some(curve) = solved.lost_curve(self) {
+        if let Some(curve) = solved.lost_curve(|id| self.entity_curve(id).is_ok()) {
             return Err(SketchError::Degenerate(curve.clone()));
         }
         // The root of the sum of squares, which the closest solution makes the least, as a length.
@@ -206,19 +207,23 @@ impl Sketch {
         }
     }
 
-    /// The first curve that gives none any more ([`Sketch::entity_curve`]) though it did in `before`, so that
-    /// conditions hold on it whatever it does, and nothing brings it back: a line whose ends lie on each other while a
-    /// constraint relates it to another curve, e.g. a tangency, as it has no direction; and in space an arc whose
-    /// points lie on one straight line, as they tell no plane, in which its centre would have to lie. Any other line
-    /// goes through nothing, and an arc in the plane comes out on its other side.
+    /// The first curve that gives none ([`Sketch::entity_curve`]) though it had one, and is not to be left so:
     ///
-    /// # Preconditions
-    /// Both have the same points, entities and constraints.
+    /// - A line whose ends lie on each other while a constraint relates it to another curve, e.g. a tangency: it has no
+    ///   direction, so the condition holds whatever it does, and nothing brings it back. Any other line goes through
+    ///   nothing.
+    /// - In space an arc whose points lie on one straight line: they tell no plane, in which its centre would have to
+    ///   lie. An arc in the plane comes out on its other side.
+    /// - A spline that turns back in a point, or whose points lie on each other: it is not drawn, bounds nothing, and
+    ///   has no direction there that a relation could hold.
+    ///
+    /// # Parameters
+    /// - `had_curve`: whether an entity of this sketch gave a curve before; asked only of one that gives none.
     ///
     /// # Cost
-    /// O(entities + constraints).
-    pub(crate) fn lost_curve(&self, before: &Sketch) -> Option<&Name> {
-        let is_lost = |id| self.entity_curve(id).is_err() && before.entity_curve(id).is_ok();
+    /// O(entities + constraints), and per spline its curve.
+    pub(crate) fn lost_curve(&self, had_curve: impl Fn(EntityId) -> bool) -> Option<&Name> {
+        let is_lost = |id| self.entity_curve(id).is_err() && had_curve(id);
         let directs_another = |id| {
             let mut on = self.constraints_on_entity(id).into_iter();
             on.any(|c| self.constraint(c).constraint.entities().len() > 1)
@@ -226,6 +231,7 @@ impl Sketch {
         let is_dead = |id, geometry: &EntityGeometry<SketchPointId>| match geometry {
             EntityGeometry::Arc(_) => self.space() == SketchSpace::Spatial && is_lost(id),
             EntityGeometry::Line(_) => is_lost(id) && directs_another(id),
+            EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_) => is_lost(id),
             _ => false,
         };
         let dead = self.entities().find(|(id, entity)| is_dead(*id, &entity.geometry));

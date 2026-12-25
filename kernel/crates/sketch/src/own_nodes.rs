@@ -202,11 +202,15 @@ mod tests {
     }
 
     #[test]
-    fn a_point_dragged_onto_its_neighbour_and_on_leaves_a_spline() {
+    fn a_point_dragged_onto_its_neighbour_stops_beside_it_and_goes_on_past_it() {
         let (s, spline, point) = wave_with_a_point_more(NATURAL);
         let neighbour = Vec3::new(-15.0, 25.0, 0.0);
+        let way = position(&s, &point).dist(neighbour);
         let on_it = s.drag(&point, neighbour).expect("the pointer may go there");
-        assert!(position(&on_it, &point).dist(neighbour) < LINEAR_RESOLUTION);
+        // With both at one place it would be no curve.
+        let beside = position(&on_it, &point).dist(neighbour);
+        assert!(beside > LINEAR_RESOLUTION && beside < way / 32.0, "{beside} of {way}");
+        assert!(on_it.entity_curve(entity_id(&on_it, &spline)).is_ok());
         let EntityGeometry::InterpolatingSpline(through) = &on_it.entity(entity_id(&on_it, &spline)).geometry else {
             panic!("a spline through points");
         };

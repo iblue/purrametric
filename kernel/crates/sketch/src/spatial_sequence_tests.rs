@@ -933,11 +933,7 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
                 .iter()
                 .any(|&p| !before.constraints_on_point(p).is_empty() || before.entities_on_point(p).len() > 1)
     });
-    let is_spline = matches!(
-        before.entity(was).geometry,
-        EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_)
-    );
-    if is_held || is_spline {
+    if is_held {
         return;
     }
     for (_, p) in before.points().filter(|(_, p)| Some(&p.name) != extended) {
