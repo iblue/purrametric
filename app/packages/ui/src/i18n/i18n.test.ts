@@ -925,8 +925,8 @@ describe('errorMessage', () => {
     expect(messageText(requestErrorMessage('en', { type: 'unsupported', code: 'Evaluate.View' }, nameOf))).toBe(
       DICTIONARIES.en['requestError.unsupported'].replace('{code}', 'Evaluate.View'),
     );
-    expect(messageText(requestErrorMessage('de', { type: 'wrongState', code: 'SketchOpen' }, nameOf))).toBe(
-      DICTIONARIES.de['requestError.wrongState'].replace('{code}', 'SketchOpen'),
+    expect(messageText(requestErrorMessage('de', { type: 'wrongState', code: 'ViewHeld' }, nameOf))).toBe(
+      DICTIONARIES.de['requestError.wrongState'].replace('{code}', 'ViewHeld'),
     );
     expect(messageText(requestErrorMessage('de', { type: 'sessionLost' }, nameOf))).toBe(
       DICTIONARIES.de['requestError.sessionLost'],
@@ -964,6 +964,10 @@ describe('errorMessage', () => {
     expect(messageText(requestErrorMessage('de', { type: 'wrongState', code: 'SketchPlaced' }, nameOf))).toBe(
       DICTIONARIES.de['wrongState.SketchPlaced'],
     );
+    // The states a user can meet are told without the name of their code.
+    for (const code of ['InputComputed', 'SketchOpen', 'SketchClosed', 'SurfaceSketchOpen', 'CanUndo', 'CanRedo']) {
+      expect(messageText(requestErrorMessage('en', { type: 'wrongState', code }, nameOf))).not.toContain(code);
+    }
   });
 
   it('writes a handshake of another protocol version with both versions', () => {

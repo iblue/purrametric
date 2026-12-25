@@ -230,6 +230,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.offsetEntities': 'Elemente versetzen',
   'command.silhouetteEntities': 'Silhouette übernehmen',
   'command.deleteSelection': 'Löschen',
+  'command.selectAllEntities': 'Alles wählen',
+  'tip.selectAllEntities': 'Jedes Element der Skizze wählen.',
   'command.editFeature': 'Feature bearbeiten',
   'command.editSketch': 'Skizze bearbeiten',
   'command.copySketch': 'Skizze kopieren',
@@ -1776,6 +1778,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'requestError.wrongState': 'Gerade nicht möglich ({code}).',
   'requestError.sessionLost': 'Der Kernel kennt die Session nicht mehr.',
   'requestError.stopped': 'Die Anfrage wurde abgebrochen.',
+  'wrongState.InputComputed': 'Ein früheres Feature hat einen Fehler. Es zuerst reparieren; der Feature-Baum zeigt es.',
+  'wrongState.SketchOpen': 'Keine Skizze ist geöffnet.',
+  'wrongState.SketchClosed': 'Eine Skizze ist geöffnet. Sie zuerst beenden.',
+  'wrongState.SketchCanUndo': 'Es gibt keinen Schritt der Skizze, zu dem zurückgegangen werden kann.',
+  'wrongState.SketchCanRedo': 'Es gibt keinen Schritt der Skizze, zu dem vorgegangen werden kann.',
+  'wrongState.SurfaceSketchOpen': 'Keine Flächenskizze ist geöffnet.',
+  'wrongState.CanUndo': 'Es gibt keinen Schritt, zu dem zurückgegangen werden kann.',
+  'wrongState.CanRedo': 'Es gibt keinen Schritt, zu dem vorgegangen werden kann.',
   'wrongState.SketchPlaced':
     'Die Skizze lässt sich nicht öffnen, weil ihre Fläche oder Ebene nicht zu finden oder nicht eben ist. Mit „Feature bearbeiten“ eine neue Lage wählen.',
 
@@ -3867,7 +3877,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.editAssemblyObject':
     'Die Seite des gewählten Musters, der Spiegelung, der Verknüpfung oder der Explosionsansicht öffnen.',
   'tip.applyAssemblyPage': 'Die Seite anwenden und schließen.',
-  'tip.closeAssemblyPage': 'Die Seite schließen, ohne sie anzuwenden.',
+  'tip.closeAssemblyPage': 'Die Seite schließen und zurücknehmen, was auf ihr geändert wurde.',
   'asm.menu.fix': 'Fixieren',
   'tip.fixComponent': 'Die Komponente bleibt, wo sie ist.',
   'asm.menu.float': 'Lösen',

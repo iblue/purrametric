@@ -28,7 +28,7 @@ import {
 import { shallow } from 'zustand/vanilla/shallow';
 
 import { runShortcut } from '../commands/current-context';
-import { currentCommandContext, ENTER_KEY, SEPARATOR, SPACE_KEY } from '../commands/command';
+import { ctrl, currentCommandContext, ENTER_KEY, matches, SEPARATOR, SPACE_KEY } from '../commands/command';
 import {
   CURVE_MENU,
   DISPLAY_STYLE_COMMANDS,
@@ -477,6 +477,9 @@ function useWheel(viewport: HTMLElement | null, overlay: HTMLCanvasElement | nul
   }, [viewport, overlay, controllers]);
 }
 
+/** What the browser takes to select all text of the page, which the frame has none of: it does nothing by itself. */
+const SELECT_ALL = ctrl('a');
+
 /** Passes keys to the controller first, then to the shortcuts of the commands. */
 function useKeyboard(controllers: Controllers) {
   const { app, ui, environment, debugger: debug, partTests, bugReporter } = useUiContext();
@@ -499,7 +502,11 @@ function useKeyboard(controllers: Controllers) {
       }
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
       const handled = plain && (activeController(controllers)?.keyDown({ key: event.key }) ?? false);
-      if (handled || runShortcut(event, currentCommandContext(app, ui, environment, debug, partTests, bugReporter))) {
+      if (
+        handled ||
+        runShortcut(event, currentCommandContext(app, ui, environment, debug, partTests, bugReporter)) ||
+        matches(SELECT_ALL, event)
+      ) {
         event.preventDefault();
       }
     };

@@ -100,7 +100,7 @@ describe('the page Interference Detection', () => {
   it('shows its check pending, then the answer, and drops a pair chosen before', async () => {
     const { app, transport } = await startedAssembly();
     const page: InterferencePage = { ...newInterferencePage([]), chosen: brackets() };
-    app.actions.setAssemblyPage(page);
+    app.actions.openAssemblyPage(page);
     const done = calculateInterference(app, page);
     const pending = app.store.getState().mode;
     expect(pending.kind === 'assembly' && pending.page).toMatchObject({ check: { pending: true }, chosen: null });
@@ -116,7 +116,7 @@ describe('the page Interference Detection', () => {
   it('leaves a page that closed while its check was awaited closed', async () => {
     const { app } = await startedAssembly();
     const page = newInterferencePage([]);
-    app.actions.setAssemblyPage(page);
+    app.actions.openAssemblyPage(page);
     const done = calculateInterference(app, page);
     app.actions.closeAssemblyPage();
     await done;

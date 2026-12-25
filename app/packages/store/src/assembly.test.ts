@@ -455,6 +455,36 @@ describe('an assembly in the store', () => {
     expect(transport.requestsOf('assembly').map((body) => body.request.type)).toContain('newAssembly');
   });
 
+  it('takes back on Cancel what was changed for a page and on it, and keeps it when the page closes otherwise', async () => {
+    const { app, transport } = await started();
+    await app.actions.newAssembly('Frame');
+    const undone = () => transport.requestsOf('undo').length;
+    const move: Revived<AssemblyRequest> = {
+      type: 'moveComponent',
+      component: 5,
+      motion: { type: 'translate', shift: [1, 0, 0] },
+      quality: null,
+    };
+    // Two steps on the page, the second not answered yet, and a question that changes nothing.
+    app.actions.openAssemblyPage({ kind: 'move', component: 5 });
+    await app.actions.assemblyRequest(move);
+    await app.actions.bom('partsOnly');
+    const last = app.actions.assemblyRequest(move);
+    await app.actions.cancelAssemblyPage();
+    expect(await last).toBe(true);
+    expect([app.store.getState().mode.kind, undone()]).toEqual(['model', 2]);
+    // One made for the page before it opened, none on it; choosing something on the page counts nothing.
+    app.actions.openAssemblyPage({ kind: 'move', component: null }, 1);
+    app.actions.setAssemblyPage({ kind: 'move', component: 5 });
+    await app.actions.cancelAssemblyPage();
+    expect(undone()).toBe(3);
+    app.actions.openAssemblyPage({ kind: 'move', component: 5 });
+    await app.actions.assemblyRequest(move);
+    app.actions.closeAssemblyPage();
+    await app.actions.cancelAssemblyPage();
+    expect(undone()).toBe(3);
+  });
+
   it('shows the poses of a drag until the next change, those of a preview only while the page of a mate is open', async () => {
     const { app } = await started();
     await app.actions.newAssembly('Frame');
@@ -483,7 +513,7 @@ describe('an assembly in the store', () => {
     const preview: Revived<AssemblyRequest> = { type: 'previewMate', mate: null, spec };
     expect(await app.actions.placeRequest(preview, 'previewMate')).toBe(true);
     expect(app.store.getState().assembly?.placed).toBeNull();
-    app.actions.setAssemblyPage({ kind: 'mate', target: null, draft: spec, offered: null });
+    app.actions.openAssemblyPage({ kind: 'mate', target: null, draft: spec, offered: null });
     await app.actions.placeRequest(preview, 'previewMate');
     expect(app.store.getState().assembly?.placed).toEqual({ occurrences: MOVED, mates: [] });
     app.actions.closeAssemblyPage();

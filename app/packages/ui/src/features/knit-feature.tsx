@@ -2,8 +2,8 @@
 // where the result is closed; with the gap control, also where the boundaries lie apart within a tolerance of its own.
 // The bodies are picked by one of their faces. Which edges lie on each other, which bodies are turned and whether the
 // result is closed the kernel decides.
-import type { FeatureParameter, NameId, Revived } from '@purrametric/protocol';
-import { type AppState, bodyOfFace, inputView } from '@purrametric/store';
+import type { FeatureParameter, Revived } from '@purrametric/protocol';
+import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { CheckField, ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox } from './fields';
@@ -14,6 +14,7 @@ import {
   nameListField,
   ON_SURFACES_TAB,
   openPage,
+  selectedBodies,
   type SpecOf,
 } from './feature-module';
 import { pickedSheet } from './trim-surface-feature';
@@ -63,19 +64,13 @@ function complete(spec: KnitSpec): boolean {
 }
 
 /**
- * The parameters of a new knit feature: the surface bodies of the selected faces, each once, in the order selected,
- * knit into a solid.
+ * The parameters of a new knit feature: the selected surface bodies (see `selectedBodies`), knit into a solid.
  *
  * # Preconditions
  * None.
  */
 export function newKnit(state: AppState): KnitSpec {
-  const view = inputView(state);
-  const sheets = new Set(view.bodies.filter((body) => !body.solid).map((body) => body.name));
-  const bodies = state.selection
-    .map((name) => bodyOfFace(view, name))
-    .filter((body): body is NameId => body !== null && sheets.has(body));
-  return { type: 'knit', bodies: [...new Set(bodies)], result: DEFAULT_KNIT_RESULT, tolerance: null };
+  return { type: 'knit', bodies: selectedBodies(state, false), result: DEFAULT_KNIT_RESULT, tolerance: null };
 }
 
 function KnitPage({ spec, failure, change }: FeaturePageProps<'knit'>) {

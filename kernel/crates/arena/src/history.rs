@@ -13,7 +13,7 @@ pub const HISTORY_DEPTH: usize = 100;
 /// The states of a value being edited and which one is current.
 ///
 /// Invariant: `states` is not empty and `current` < `states.len()` ≤ `depth` + 1 states; `revision` grows with every
-/// change of the current state. Established by [`History::new`] and [`History::with_depth`] and kept by every method.
+/// change of the current state; `opened` tells whether `states` still begins with the state that was opened. Established by [`History::new`] and [`History::with_depth`] and kept by every method.
 ///
 /// # Cost
 /// 40 bytes inline, one `T` per state (shared parts counted once).
@@ -23,6 +23,7 @@ pub struct History<T> {
     current: usize,
     revision: u32,
     depth: usize,
+    opened: bool,
 }
 
 impl<T> History<T> {
@@ -55,6 +56,7 @@ impl<T> History<T> {
             current: 0,
             revision: 0,
             depth,
+            opened: true,
         }
     }
 
@@ -92,6 +94,7 @@ impl<T> History<T> {
         if self.current > self.depth {
             self.states.remove(0);
             self.current -= 1;
+            self.opened = false;
         }
         self.revision += 1;
     }
@@ -136,6 +139,27 @@ impl<T> History<T> {
         self.revision
     }
 
+    /// True if the current state is the one that was opened: nothing was entered, or all of it was undone. Closing what
+    /// is edited then changes nothing.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_arena::History;
+    ///
+    /// let mut history = History::new("opened");
+    /// assert!(history.is_as_opened());
+    /// history.push("moved");
+    /// assert!(!history.is_as_opened());
+    /// history.undo();
+    /// assert!(history.is_as_opened());
+    /// ```
+    pub fn is_as_opened(&self) -> bool {
+        self.opened && self.current == 0
+    }
+
     /// True if there is a state to go back to; the application enables its undo command by it.
     pub fn has_previous(&self) -> bool {
         self.current > 0
@@ -148,6 +172,7 @@ impl<T> History<T> {
 
     /// Keeps only the current state, e.g. when the edit is closed.
     pub fn compact(&mut self) {
+        self.opened = self.is_as_opened();
         let current = self.states.swap_remove(self.current);
         self.states = vec![current];
         self.current = 0;
@@ -178,6 +203,32 @@ mod tests {
         let at_start = h.revision();
         assert!(h.undo().is_none());
         assert_eq!(h.revision(), at_start);
+    }
+
+    #[test]
+    fn only_the_opened_state_is_as_opened() {
+        let mut h = History::with_depth(0, 2);
+        assert!(h.is_as_opened());
+        h.push(1);
+        h.push(2);
+        assert!(!h.is_as_opened());
+        h.undo();
+        h.undo();
+        assert!(h.is_as_opened());
+        // What was opened stays so when only it is kept, and another state does not become it.
+        let mut opened = h.clone();
+        opened.compact();
+        assert!(opened.is_as_opened());
+        h.redo();
+        h.compact();
+        assert!(!h.is_as_opened() && !h.has_previous());
+        // The oldest state that is kept is not the opened one once that is gone.
+        let mut h = History::with_depth(0, 2);
+        for i in 1..=3 {
+            h.push(i);
+        }
+        while h.undo().is_some() {}
+        assert!(!h.is_as_opened());
     }
 
     #[test]

@@ -11,6 +11,7 @@ import type { UiEnvironment } from '../commands/command';
 import { UiProvider, useAppState, useTranslate, useUi, useUiContext, type ViewerFactory } from '../context';
 import { answerPicks } from '../features/pages';
 import { draftPicks } from '../features/picks';
+import { startSketches } from '../modes/sketch/sketch-start';
 import { currentView, keepView, recallView, restoreView } from '../view-memory';
 import {
   createUiStore,
@@ -164,6 +165,7 @@ export function Shell({
   useEffect(() => keepEvaluateSettings(ui, preferences), [ui, preferences]);
   useEffect(() => keepRecentCommands(ui, preferences), [ui, preferences]);
   useEffect(() => keepStlSettings(ui, preferences), [ui, preferences]);
+  useEffect(() => startSketches(app, ui), [app, ui]);
   useEffect(() => {
     void app.actions.start().then(() => restoreView(app, ui, recalled));
   }, [app, ui, recalled]);

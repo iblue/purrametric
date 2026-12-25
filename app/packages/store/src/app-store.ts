@@ -7,6 +7,7 @@ import {
   type AutosaveStorage,
   type BusyState,
   changedPart,
+  changesDocument,
   type ClientEvent,
   documentKind,
   type EarlierFiles,
@@ -550,6 +551,11 @@ export interface AppActions {
   removeStored(name: string): Promise<boolean>;
   /** Applies a change of the feature list. Resolves whether the kernel applied it. */
   edit(edit: Revived<FeatureEdit>): Promise<boolean>;
+  /**
+   * Applies changes of the feature list in order as one step of the history. Resolves whether the kernel applied them:
+   * all or none. Sends nothing and resolves false for no change.
+   */
+  editAll(edits: readonly Revived<FeatureEdit>[]): Promise<boolean>;
   undo(): Promise<void>;
   redo(): Promise<void>;
   /**
@@ -665,17 +671,27 @@ export interface AppActions {
   /** Closes the page without applying the draft. */
   cancelFeature(): Promise<void>;
   /**
-   * Opens a page of the assembly, or puts another state of the open one in its place.
+   * Opens a page of the assembly. `steps` counts the steps of the history made for the page before it opens (e.g. the
+   * exploded view whose steps it adds), by default none; every change made while it is open adds one.
    *
    * # Preconditions
    * The session holds an assembly that is not edited in context, and the mode is the model or a page of the assembly.
    */
+  openAssemblyPage(page: AssemblyPage, steps?: number): void;
+  /**
+   * Puts another state of the open page of the assembly in its place.
+   *
+   * # Preconditions
+   * A page of the assembly is open.
+   */
   setAssemblyPage(page: AssemblyPage): void;
   /**
    * Closes the open page of the assembly, if one is open: the mode returns to the model, and the assembly shows its own
-   * poses again in place of a preview's.
+   * poses again in place of a preview's. What was changed on it stays.
    */
   closeAssemblyPage(): void;
+  /** Closes the open page of the assembly, if one is open, and takes the steps back that were made for it and on it. */
+  cancelAssemblyPage(): Promise<void>;
   /** Opens the sketch of a sketch feature for editing. */
   openSketch(feature: NameId): Promise<boolean>;
   /** Applies a batch of operations to the open sketch, as one step of its history. */
@@ -1301,6 +1317,9 @@ export function createApp(dependencies: AppDependencies): App {
     };
   };
 
+  /** The answer to the last change of the assembly, which a Cancel waits for so that it counts it. */
+  let lastAssemblyChange: Promise<boolean> = Promise.resolve(true);
+
   /**
    * Sends a request and applies the views of its reply, whatever the caller does with it: the kernel's next view is
    * a change against this one. Reports an unanswered request to the user, a refused one unless `reportRefusal` is
@@ -1909,8 +1928,16 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     async assemblyRequest(request) {
-      const outcome = await send({ type: 'assembly', request: withQuality(request, shown) });
-      return outcome.kind === 'ok';
+      const body = { type: 'assembly', request: withQuality(request, shown) } as const;
+      const changed = send(body).then((outcome) => {
+        const { mode } = store.getState();
+        if (outcome.kind === 'ok' && mode.kind === 'assembly' && changesDocument(body, outcome.body)) {
+          store.setState({ mode: { ...mode, steps: mode.steps + 1 } });
+        }
+        return outcome.kind === 'ok';
+      });
+      lastAssemblyChange = changed;
+      return changed;
     },
 
     async placeRequest(request, purpose) {
@@ -2088,6 +2115,14 @@ export function createApp(dependencies: AppDependencies): App {
 
     edit(edit) {
       return sendPartChange({ type: 'edit', edit, quality: shown });
+    },
+
+    async editAll(edits) {
+      const [first, ...others] = edits;
+      if (first === undefined) {
+        return false;
+      }
+      return actions.edit(others.length === 0 ? first : { type: 'several', edits: [first, ...others] });
     },
 
     async undo() {
@@ -2281,12 +2316,20 @@ export function createApp(dependencies: AppDependencies): App {
       return committing.applied;
     },
 
-    setAssemblyPage(page) {
+    openAssemblyPage(page, steps = 0) {
       const { assembly, mode } = store.getState();
       if (assembly === null || assembly.view.editing !== null || (mode.kind !== 'model' && mode.kind !== 'assembly')) {
         throw new Error('a page of the assembly opens on an assembly that is the model, from the model or a page');
       }
-      store.setState({ mode: { kind: 'assembly', page } });
+      store.setState({ mode: { kind: 'assembly', page, steps } });
+    },
+
+    setAssemblyPage(page) {
+      const { mode } = store.getState();
+      if (mode.kind !== 'assembly') {
+        throw new Error('only an open page of the assembly takes another state');
+      }
+      store.setState({ mode: { ...mode, page } });
     },
 
     closeAssemblyPage() {
@@ -2294,6 +2337,16 @@ export function createApp(dependencies: AppDependencies): App {
       if (mode.kind === 'assembly') {
         store.setState({ mode: MODEL_MODE, assembly: assembly === null ? null : withPlaced(assembly, null) });
       }
+    },
+
+    async cancelAssemblyPage() {
+      // A change the kernel has not answered yet (a component just let go) belongs to the page as well.
+      await lastAssemblyChange;
+      const { mode } = store.getState();
+      const steps = mode.kind === 'assembly' ? mode.steps : 0;
+      actions.closeAssemblyPage();
+      // The kernel answers in the order asked, so nothing the user does next comes in between.
+      await Promise.all(Array.from({ length: steps }, () => actions.undo()));
     },
 
     async cancelFeature() {

@@ -8,6 +8,7 @@ import {
   type Command,
   command,
   type CommandContext,
+  ctrl,
   DELETE_KEY,
   entriesTaken,
   key,
@@ -31,12 +32,12 @@ function texts(name: string): { readonly label: MessageKey; readonly tip: Messag
   return { label: messageKey(`subd.cmd.${name}`), tip: messageKey(`subd.tip.${name}`) };
 }
 
-/** The shortcut of the tools that have one: the key that deletes. */
-const TOOL_SHORTCUTS: Readonly<Record<string, ReturnType<typeof key>>> = { delete: key(DELETE_KEY) };
+/** The shortcuts of the tools and queries that have one. */
+const SHORTCUTS: Readonly<Record<string, ReturnType<typeof key>>> = { delete: key(DELETE_KEY), selectAll: ctrl('a') };
 
 /** The command that chooses a tool, outside the mode (if it creates) or inside it. */
 function toolCommand(tool: (typeof SUBD_TOOLS)[number]): Command {
-  const shortcut = TOOL_SHORTCUTS[tool.id];
+  const shortcut = SHORTCUTS[tool.id];
   return command({
     id: `subd.${tool.id}`,
     icon: tool.icon,
@@ -54,6 +55,7 @@ const QUERY_CLASSES: readonly Command[] = QUERY_COMMANDS.map((query) =>
     id: `subd.${query.id}`,
     icon: iconOf(query.id),
     ...texts(query.id),
+    ...(SHORTCUTS[query.id] !== undefined && { shortcut: SHORTCUTS[query.id] }),
     enabled(context) {
       const open = openCage(context);
       return open !== null && canAsk(query, { selection: [...open.selection.values()], kinds: open.kinds });

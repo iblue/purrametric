@@ -1,7 +1,7 @@
 // The boolean feature: bodies united, subtracted or intersected. Unite and intersect treat all bodies alike; subtract
 // removes the tools from every target and can keep the tools as bodies. Bodies are picked by one of their faces.
 import type { BooleanOperation, NameId, Revived } from '@purrametric/protocol';
-import { inputView, type AppState, bodyOfFace } from '@purrametric/store';
+import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { CheckField, IconChoiceField, type IconChoiceOption, Section, SelectionBox } from './fields';
@@ -14,6 +14,7 @@ import {
   ON_BOTH_TABS,
   openPage,
   pickedBody,
+  selectedBodies,
   type SelectionField,
   type SpecOf,
 } from './feature-module';
@@ -98,7 +99,7 @@ export function complete(spec: BooleanSpec): boolean {
 }
 
 /**
- * The parameters of a new boolean of the bodies of the selected faces: a union where new features build solids
+ * The parameters of a new boolean of the selected bodies (see `selectedBodies`): a union where new features build solids
  * (`kind`); where they build sheets a subtraction of the others from the first (see `operationOf`), since the kernel
  * unites no sheet, and cuts a solid with a sheet or a sheet with a solid.
  *
@@ -106,9 +107,7 @@ export function complete(spec: BooleanSpec): boolean {
  * None.
  */
 export function newBoolean(state: AppState, kind: ResultKind): BooleanSpec {
-  const view = inputView(state);
-  const bodies = state.selection.map((name) => bodyOfFace(view, name)).filter((body): body is NameId => body !== null);
-  const lists = { first: [...new Set(bodies)], tools: [] };
+  const lists = { first: selectedBodies(state), tools: [] };
   return { type: 'boolean', operation: operationOf(kind === 'solid' ? 'unite' : 'subtract', lists, false) };
 }
 

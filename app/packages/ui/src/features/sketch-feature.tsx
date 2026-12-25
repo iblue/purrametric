@@ -52,13 +52,12 @@ function SketchPage({ spec, change }: FeaturePageProps<'sketch'>) {
 }
 
 /**
- * Opens the sketch of a feature in the sketcher, with the select tool.
+ * Opens the sketch of a feature in the sketcher.
  *
  * # Preconditions
  * The sketcher edits the sketch of `feature` (see `editsSketch`); no page or sketch is open.
  */
-export function openSketcher(app: App, ui: StoreApi<UiState>, feature: NameId): void {
-  ui.setState({ sketchTool: 'select', unwrapped: null });
+export function openSketcher(app: App, _ui: StoreApi<UiState>, feature: NameId): void {
   void app.actions.openSketch(feature);
 }
 

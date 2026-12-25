@@ -277,6 +277,23 @@ describe('Shell', () => {
     await waitFor(() => expect(viewer.constructionPlanesShown).toBe(true));
   });
 
+  it('opens every sketch selecting and drawing real geometry, whatever the one before was left with', async () => {
+    const { app } = renderShell();
+    const settings = () => [
+      barCommand(t('tool.circle')).getAttribute('aria-pressed'),
+      barCommand(t('command.construction')).getAttribute('aria-pressed'),
+    ];
+    fireEvent.doubleClick(await row(feature('Sketch', 1)));
+    await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+    fireEvent.click(barCommand(t('tool.circle')));
+    fireEvent.click(barCommand(t('command.construction')));
+    expect(settings()).toEqual(['true', 'true']);
+    await act(() => app.actions.finishSketch());
+    await act(() => app.actions.openSketch(10));
+    await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+    expect(settings()).toEqual(['false', 'false']);
+  });
+
   it('starts a sketch on a base plane double-clicked in the tree', async () => {
     const { app } = renderShell();
     await row(feature('Sketch', 1));
@@ -298,6 +315,29 @@ describe('Shell', () => {
         { type: 'edit', edit: { type: 'suppress', feature: 11, suppressed: true }, quality: null },
       ]),
     );
+  });
+
+  it('acts with the menu of one of several selected features on all of them, in one step', async () => {
+    const { app, transport } = renderShell();
+    const [sketch, extrude] = [await row(feature('Sketch', 1)), await row(feature('Extrude', 1))];
+    fireEvent.click(sketch);
+    fireEvent.click(extrude, { ctrlKey: true });
+    expect(app.store.getState().selection).toEqual([10, 11]);
+    fireEvent.contextMenu(extrude);
+    expect(app.store.getState().selection).toEqual([10, 11]);
+    // Edit takes one feature.
+    expect(screen.getByRole('menuitem', { name: t('command.editFeature') }).getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(screen.getByRole('menuitem', { name: t('command.deleteFeature') }));
+    const removals = [10, 11].map((name) => ({ type: 'remove', feature: name }));
+    await waitFor(() =>
+      expect(transport.requestsOf('edit')).toEqual([
+        { type: 'edit', edit: { type: 'several', edits: removals }, quality: null },
+      ]),
+    );
+    // The menu of another row acts on that row.
+    app.actions.select([11]);
+    fireEvent.contextMenu(await row(feature('Sketch', 1)));
+    expect(app.store.getState().selection).toEqual([10]);
   });
 
   it('starts a 3D sketch from the menu of the panel of sketches on the Features tab', async () => {

@@ -562,6 +562,21 @@ fn finish_builds_the_bodies_as_one_step_of_the_part_and_a_reopened_cage_is_the_o
 }
 
 #[test]
+fn a_cage_finished_as_it_was_opened_leaves_the_history_of_the_part() {
+    let mut cage = Cage3::open();
+    cage.edit(vec![box_op([1, 1, 1])]);
+    finish(&mut cage.ui);
+    part(cage.ui.send(RequestBody::Undo { quality: None }));
+    part(cage.ui.send(RequestBody::Redo { quality: None }));
+    cage.open_again();
+    let closed = cage.ui.send(RequestBody::FinishSubd { quality: None });
+    assert!(matches!(closed, ReplyBody::SubdClosed { part: None, .. }));
+    // The step undone is the one that made the box.
+    let (_, views) = part(cage.ui.send(RequestBody::Undo { quality: None }));
+    assert!(views[0].bodies.is_empty());
+}
+
+#[test]
 fn cancel_drops_the_edits_and_a_draft_is_removed_with_its_cage() {
     // A feature with a cage: cancel keeps it as it was and answers without a part.
     let mut cage = Cage3::open();

@@ -556,6 +556,17 @@ button {
   background: var(--hover-soft);
   box-shadow: inset 3px 0 var(--hover);
 }
+.tree:focus {
+  outline: none;
+}
+.tree-row:focus-visible,
+.rollback:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.rollback:focus-visible {
+  outline-offset: 1px;
+}
 .tree-root {
   font-weight: 600;
 }

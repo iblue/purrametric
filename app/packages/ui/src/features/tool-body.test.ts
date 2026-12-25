@@ -1,11 +1,12 @@
 // Tests of what the features that build from a profile share about what they build: solids of regions, a wall of the
 // contours, or sheets; what the profile of each kind takes, what a change of kind keeps, the sides of a wall and its
 // numbers.
+import type { AppState } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { newExtrude } from './extrude-feature';
 import { DEFAULT_THICKNESS } from './thicken-feature';
-import { PLANAR_CURVE, PLANAR_REGION, stateWithSketches } from './testing';
+import { PLANAR_CURVE, PLANAR_REGION, PLANAR_SKETCH, stateWithSketches } from './testing';
 import {
   DEFAULT_WALL,
   newResult,
@@ -48,6 +49,28 @@ describe('what a feature builds from its profile', () => {
     expect(selectedProfile(state, 'thin', [], { curves: ['edge'] })).toEqual([PLANAR_REGION, PLANAR_CURVE]);
     expect(selectedProfile(state, 'surface', [], { curves: ['edge'] })).toEqual([PLANAR_REGION]);
     expect(selectedProfile(state, 'thin', [PLANAR_CURVE])).toEqual([PLANAR_REGION]);
+  });
+
+  it('takes a selected sketch by its profile as a whole, or by its curves if it encloses no region', () => {
+    const [sketch] = state.views.Main.sketches;
+    if (sketch === undefined) {
+      throw new Error('the state shows the planar sketch');
+    }
+    const whole = { name: PLANAR_REGION + 100, inSketchProfile: true };
+    const [region] = sketch.regions;
+    const regions = region === undefined ? [] : [region, { ...region, ...whole }];
+    const withRegions = (shown: typeof regions): AppState => ({
+      ...state,
+      views: { ...state.views, Main: { ...state.views.Main, sketches: [{ ...sketch, regions: shown }] } },
+      selection: [PLANAR_SKETCH],
+    });
+    expect(selectedProfile(withRegions(regions), 'solid')).toEqual([whole.name]);
+    expect(selectedProfile({ ...withRegions(regions), selection: [whole.name, PLANAR_SKETCH] }, 'solid')).toEqual([
+      whole.name,
+    ]);
+    expect(selectedProfile(withRegions([]), 'solid')).toEqual([]);
+    expect(selectedProfile(withRegions([]), 'thin')).toEqual([PLANAR_CURVE]);
+    expect(selectedProfile(withRegions([]), 'surface', [PLANAR_CURVE])).toEqual([]);
   });
 
   it('keeps the operation and what the new kind takes of the profile when the kind changes', () => {

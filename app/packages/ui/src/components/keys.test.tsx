@@ -6,7 +6,7 @@ import { userEvent } from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { type MessageKey, translate } from '../i18n/i18n';
-import { barCommand, renderShell } from './shell.fixture';
+import { answer, barCommand, renderShell } from './shell.fixture';
 
 afterEach(cleanup);
 
@@ -121,5 +121,37 @@ describe('a modal dialog', () => {
     }
     expect(transport.requestsOf('edit')).toEqual([]);
     expect(transport.requestsOf('undo')).toEqual([]);
+  });
+});
+
+describe('Ctrl+A', () => {
+  it('selects every entity of the open sketch, and no text of the page', async () => {
+    const point = { construction: false, defined: true, polylines: [], derivation: null, copy: null, instance: null };
+    const entities = [
+      { ...point, name: 30, geometry: { type: 'point' as const, point: 20 } },
+      { ...point, name: 31, geometry: { type: 'point' as const, point: 21 } },
+      // The copy of the first on the next turn of the flat follows its original.
+      { ...point, name: 32, geometry: { type: 'point' as const, point: 22 }, copy: { of: 30, turn: 1 } },
+    ];
+    const { app } = renderShell({
+      answer: (request) => {
+        const answered = answer(request);
+        return request.body.type === 'openSketch' && answered.kind === 'ok' && answered.body.type === 'sketch'
+          ? { ...answered, body: { ...answered.body, sketch: { ...answered.body.sketch, entities } } }
+          : answered;
+      },
+    });
+    fireEvent.doubleClick(await screen.findByText(`${t('token.Sketch')} 1`));
+    await waitFor(() => expect(app.store.getState().sketch).not.toBeNull());
+    // Not cancelled is false: the browser would select all text.
+    expect(fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true })).toBe(false);
+    expect(app.store.getState().selection).toEqual([30, 31]);
+  });
+
+  it('does nothing where nothing can be selected as a whole', async () => {
+    const { app } = renderShell();
+    await screen.findByText(`${t('token.Extrude')} 1`);
+    expect(fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true })).toBe(false);
+    expect(app.store.getState().selection).toEqual([]);
   });
 });

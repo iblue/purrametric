@@ -40,6 +40,7 @@ use pm_trace::{Counter, Span, Trace, TraceItem};
 mod assembly;
 mod evaluate;
 mod extrude_curves;
+mod held_references;
 mod import_codes;
 mod shared_stretches;
 mod sketch_conic;
@@ -804,6 +805,46 @@ fn a_removed_feature_leaves_the_part_and_its_body_the_view_and_undo_brings_both_
 }
 
 #[test]
+fn several_changes_are_one_step_and_refused_as_a_whole() {
+    let mut ui = Ui::new();
+    let (_, extrude, _) = block(&mut ui, 10.0);
+    let (before, _) = part(ui.send(RequestBody::EndPreview));
+    let sketch = before.features[0].name;
+    let several = |edits: Vec<FeatureEdit>| RequestBody::Edit {
+        edit: FeatureEdit::Several { edits },
+        quality: None,
+    };
+    let suppress = |feature: NameId| FeatureEdit::Suppress {
+        feature,
+        suppressed: true,
+    };
+    // The sketch cannot move behind the extrusion: the extrusion is not suppressed either.
+    let refused = ui.refused(several(vec![
+        suppress(extrude),
+        FeatureEdit::Move { feature: sketch, to: 1 },
+    ]));
+    assert!(
+        matches!(refused, RequestError::Refused { ref error } if error.code == "Reorder.DependsOn"),
+        "{refused:?}"
+    );
+    assert!(matches!(
+        ui.refused(several(Vec::new())),
+        RequestError::BadRequest { .. }
+    ));
+    let (same, _) = part(ui.send(RequestBody::EndPreview));
+    assert_eq!(same, before);
+    // The sketch goes before the extrusion that needs it: the part is only regenerated without both.
+    let (left, views) = part(ui.send(several(vec![
+        FeatureEdit::Remove { feature: sketch },
+        FeatureEdit::Remove { feature: extrude },
+    ])));
+    assert!(left.features.is_empty() && views[0].bodies.is_empty());
+    let (back, views) = part(ui.send(RequestBody::Undo { quality: None }));
+    assert_eq!(back.features, before.features);
+    assert_eq!(views[0].bodies.len(), 1);
+}
+
+#[test]
 fn an_unchanged_view_sends_no_mesh_again() {
     let mut ui = Ui::new();
     let (_, extrude, _) = block(&mut ui, 10.0);
@@ -893,6 +934,11 @@ fn a_hidden_sketch_leaves_the_views_stays_extruded_and_is_saved() {
         feature: sketch_feature,
         quality: None,
     }));
+    ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [30.0, 0.0, 0.0],
+        }],
+    });
     let (finished, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     assert!(finished.features[0].hidden, "an edited sketch stays hidden");
     assert!(views[0].sketches.is_empty());
@@ -2703,13 +2749,10 @@ fn assert_middles_of_sides(middles: &[[f64; 3]]) {
 #[test]
 fn edges_and_curves_of_sketches_carry_their_middle() {
     let mut ui = Ui::new();
-    let (region, drawn) = rectangle_on_top(&mut ui);
-    // Opened and finished again, for the views of the finished sketch.
-    ui.send(RequestBody::OpenSketch {
-        feature: drawn.feature,
-        quality: None,
-    });
-    let (_, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let (region, _) = rectangle_on_top(&mut ui);
+    // Undone and redone, for the views of the finished sketch.
+    part(ui.send(RequestBody::Undo { quality: None }));
+    let (_, views) = part(ui.send(RequestBody::Redo { quality: None }));
     let curves = &views[0].sketches[0].curves;
     assert_eq!(curves.len(), 4);
     let middles: Vec<[f64; 3]> = curves.iter().map(|c| c.middle.expect("a line has a curve")).collect();
