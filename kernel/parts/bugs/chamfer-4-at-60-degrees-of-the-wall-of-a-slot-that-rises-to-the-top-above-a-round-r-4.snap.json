@@ -1,0 +1,124 @@
+{
+  "test": "bugs/chamfer-4-at-60-degrees-of-the-wall-of-a-slot-that-rises-to-the-top-above-a-round-r-4",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 5,
+    "name": "Chamfer 1",
+    "error": "Operation.Blend.TooBig"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 11,
+      "edges": 27,
+      "vertices": 18,
+      "genus": 0,
+      "volume": 105875.63862094369,
+      "area": 17733.699558174925,
+      "centroid": [
+        12.539085452186479,
+        -1.3577211716356172,
+        -15.761725635655944
+      ],
+      "min": [
+        -41.149391542265384,
+        -20.0,
+        -30.0
+      ],
+      "max": [
+        60.0,
+        20.0,
+        3.8313051408846164
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 2 / Line 3))›",
+        "Extrude 2 · Side(Sketch 2 / Line 1)",
+        "Extrude 2 · Side(Sketch 2 / Line 3)",
+        "Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 396,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 50,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 47,
+        "Classifications": 107,
+        "CurveEvaluations": 2340,
+        "CurveSurfaceIntersections": 89,
+        "FaceIntersections": 14,
+        "LeafCopies": 19,
+        "Projections": 1029,
+        "SurfaceEvaluations": 745,
+        "SurfaceIntersections": 14
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 30,
+        "CurveEvaluations": 3079,
+        "CurveSurfaceIntersections": 97,
+        "FaceIntersections": 10,
+        "IsolationParts": 240,
+        "LeafCopies": 27,
+        "Projections": 1117,
+        "RootSteps": 1653,
+        "SurfaceEvaluations": 768,
+        "SurfaceIntersections": 12
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "BlendSections": 444,
+        "Classifications": 115,
+        "CurveEvaluations": 6025,
+        "CurveSurfaceIntersections": 55,
+        "FaceIntersections": 6,
+        "Fits": 5,
+        "IsolationParts": 1348,
+        "LeafCopies": 52,
+        "MatrixRounds": 277,
+        "NewtonSolves": 918,
+        "NewtonSteps": 920,
+        "NotConverged": 13,
+        "Projections": 1259,
+        "RootSteps": 3621,
+        "SurfaceEvaluations": 10498,
+        "SurfaceIntersections": 30
+      }
+    }
+  ]
+}

@@ -1,0 +1,158 @@
+{
+  "test": "bugs/chamfer-3-by-1-2-of-the-ridge-between-two-crossing-bores-up-to-a-hole-r-13-3",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 8,
+    "name": "Chamfer 1",
+    "error": "Operation.Blend.CannotExtend"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 1,
+      "volume": 20252.786325900972,
+      "area": 6892.631825758377,
+      "centroid": [
+        -4.3523388974213854e-16,
+        12.530859081352782,
+        1.3358182999898228e-16
+      ],
+      "min": [
+        -20.0,
+        -4.0,
+        -16.0
+      ],
+      "max": [
+        20.0,
+        27.41942847021252,
+        16.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 2))›",
+        "Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 4))›",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · Side(Sketch 4 / Circle 1)",
+        "Revolve 1 · Side(Sketch 2 / Line 3) ‹Revolve 2: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 3))›",
+        "Revolve 2 · Side(Sketch 3 / Line 3) ‹Revolve 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 3))›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 396,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 52,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CandidatePairs": 2,
+        "Classifications": 9,
+        "CurveEvaluations": 578,
+        "CurveSurfaceIntersections": 24,
+        "FaceIntersections": 2,
+        "IsolationParts": 48,
+        "LeafCopies": 8,
+        "Projections": 93,
+        "RootSteps": 52,
+        "SurfaceEvaluations": 200,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 48,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 5,
+        "Classifications": 61,
+        "CurveEvaluations": 8257,
+        "CurveSurfaceIntersections": 46,
+        "FaceIntersections": 3,
+        "IsolationParts": 250,
+        "LeafCopies": 17,
+        "NewtonSolves": 32,
+        "NewtonSteps": 102,
+        "Projections": 2317,
+        "RootSteps": 6345,
+        "SurfaceEvaluations": 3237,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 21,
+        "Classifications": 34,
+        "CurveEvaluations": 4398,
+        "CurveSurfaceIntersections": 68,
+        "FaceIntersections": 7,
+        "IsolationParts": 781,
+        "LeafCopies": 37,
+        "MarchingSteps": 128,
+        "NewtonSolves": 309,
+        "NewtonSteps": 170,
+        "Projections": 742,
+        "RootSteps": 1437,
+        "SubdivisionPairs": 292,
+        "SurfaceEvaluations": 6951,
+        "SurfaceIntersections": 7
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "BlendSections": 267,
+        "Classifications": 24,
+        "CurveEvaluations": 3130,
+        "Fits": 6,
+        "IsolationParts": 166,
+        "MarchingSteps": 25,
+        "MatrixRounds": 146,
+        "NewtonSolves": 862,
+        "NewtonSteps": 900,
+        "Projections": 398,
+        "RootSteps": 701,
+        "SurfaceEvaluations": 4175,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

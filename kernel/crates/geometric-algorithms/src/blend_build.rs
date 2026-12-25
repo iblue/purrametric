@@ -755,13 +755,17 @@ fn grown_section<T>(
 /// [`GeometricAlgorithmsBlendSurface::section_at`] finds it, which says where there is none.
 ///
 /// # Errors
-/// [`BlendSurfaceError::NoSection`] if there is none at u.
+/// [`BlendSurfaceError::NoSection`] if there is none at u; unresolved where the course of the cross sections is not
+/// defined at u, which says nothing about their size.
 ///
 /// # Cost
 /// That of [`GeometricAlgorithmsBlendSurface::section_at`].
 fn solution_at(surface: &BlendSurface, build: &Build<'_>, u: f64) -> Result<SectionSolution, BlendSurfaceError> {
-    if build.course().domain(u, u).range.is_none() {
-        return Err(BlendSurfaceError::NoSection(SectionStop::limit(u)));
+    let course = build.course().domain(u, u);
+    if course.range.is_none() {
+        let ended = course.start.or(course.end);
+        let why = SectionRejection::Domain(ended.expect("an empty domain names why it ends"));
+        return Err(BlendSurfaceError::NoSection(SectionStop::unresolved(u, why)));
     }
     let (lo, hi) = surface.data_range();
     let at = if surface.is_closed() {

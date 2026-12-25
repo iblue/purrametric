@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The ridge between two bores r = 7 that cross at 30°, ended by a hole r = 12 around the crossing. The ridge opens towards the crossing, and closer to it than 13.33 the chord between the points 3 and 1.2 from the Edge leaves the Body over the wall of a bore: there is no chamfer of these lengths."
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 1
+volume = 21919.84229495769
+area = 7062.407491742112
+centroid = [0.0000000000000001148952344785014, 11.984400246511294, 0.00000000000000013295821772177478]

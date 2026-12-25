@@ -2817,7 +2817,8 @@ fn meridian_round() -> (BlendSurface, Curve) {
 fn there_is_no_cross_section_where_the_edge_is_not_defined() {
     // The edge of the round, the meridian, ends at the pole of the sphere a quarter circle from the equator; the
     // exact cross section holds the point of the edge, so beyond the pole there is none, and the edge is not
-    // asked there. Within its range the same question finds the cross section.
+    // asked there. That says nothing about the size of the round: no limit, but the end of the edge. Within its range
+    // the same question finds the cross section.
     let (b, edge) = meridian_round();
     let end = edge
         .domain(f64::NEG_INFINITY, f64::INFINITY)
@@ -2826,9 +2827,10 @@ fn there_is_no_cross_section_where_the_edge_is_not_defined() {
         .hi();
     assert!(b.section_at(0.5).is_ok());
     for u in [end + 0.25, end + 100.0] {
+        let ended = SectionStop::unresolved(u, SectionRejection::Domain(DomainLimit::Pole));
         assert_eq!(
             b.section_at(u).err(),
-            Some(BlendSurfaceError::NoSection(SectionStop::limit(u))),
+            Some(BlendSurfaceError::NoSection(ended)),
             "at {u}"
         );
     }

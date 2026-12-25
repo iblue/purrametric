@@ -2369,7 +2369,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Verrundung oder Fase entlang {o0} läuft über die Kante {o1}, die sich nicht erhalten lässt. Einen anderen Überlauf oder ein kleineres Maß wählen.',
   'error.Operation.Blend.TakesAnotherEdge':
     'Die Verrundung oder Fase entlang {o0} passt nicht neben die Kante {o1}, die zwischen denselben Flächen liegt, aber nicht ausgewählt ist, und würde sie mit wegnehmen. Ein kleineres Maß wählen oder diese Kante mit auswählen.',
-  'error.Operation.Blend.CannotExtend': 'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß wählen.',
+  'error.Operation.Blend.CannotExtend':
+    'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß kann helfen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
   'error.Operation.Blend.WallBeyondEnd':
     'Bei {o0} muss die Verrundung oder Fase an {o1} enden, lässt sich dort aber nicht anschließen.',

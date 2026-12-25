@@ -2,15 +2,16 @@ description = "Bug report 2026-11-01-234524: the crossed revolved circular segme
 
 # Not checked by hand: the body is the one before Fillet 23, the values are the kernel's. What counts is that the
 # fillet fails with an error of its own instead of aborting. It builds up to r = 23 (the volume grows smoothly, by
-# 5133 at r = 22 and 5573 at r = 23 over the body before); from r = 24 on (Overflow at 24, TooBig at 25)
+# 5133 at r = 22 and 5573 at r = 23 over the body before); from r = 24 on (Overflow at 24, CannotExtend at 25)
 # the contact curve on the boss leaves it over the rim of its end face 1.3 beyond the end of the chain, and the one on
 # the dome rolls along the ridge as a cliff edge there.
-# With regular curve-support frames, tracing no longer stops at a singular frame and diagnoses the oversized
-# radius instead. The body before the failing feature and its complete geometry hash remain unchanged.
+# With regular curve-support frames, tracing no longer stops at a singular frame and goes on until the continuation
+# of the edge comes back to the edge. The body before the failing feature and its complete geometry hash remain
+# unchanged.
 
 [fails]
 feature = "Fillet 23"
-error = "Operation.Blend.TooBig"
+error = "Operation.Blend.CannotExtend"
 
 [[bodies]]
 name = "Revolve 1 · Body()"

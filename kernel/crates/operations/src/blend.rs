@@ -914,14 +914,19 @@ fn blend_rounds(
                 met_opposite_round: met.opposite_round.get(),
             }
         };
+        // The rebuild takes the older rounds out of the input and defines the blend there anew.
+        type Naming<'n> = &'n mut dyn FnMut(&World, BlendCell) -> Option<Name>;
+        let rebuild = |world: &mut World, rounds: &[FaceId], mut name: Naming<'_>| {
+            *world = input.clone();
+            let given = (&defined, chains.as_slice());
+            re_blend(world, body, specs, &options, rounds, &input, given, &mut name, met)
+        };
         if options.older_rounds == OlderRounds::Rebuild {
             let rounds = reblend::older_rounds(world, &chains);
-            // The rebuild takes the older rounds out of the input and defines the blend there anew.
-            *world = input.clone();
             let rebuilt = if rounds.is_empty() {
                 None
             } else {
-                re_blend(world, body, specs, &options, &rounds, &input, &mut name, met)
+                rebuild(world, &rounds, &mut name)
             };
             // The failure without a rebuild, which may come from an older round where there is one.
             return rebuilt.ok_or_else(|| {
@@ -962,9 +967,7 @@ fn blend_rounds(
         };
         let rounds = rounds_to_rebuild(&defined, &chains, &error);
         if options.older_rounds == OlderRounds::RebuildOnFailure && !rounds.is_empty() {
-            *world = input.clone();
-            let rebuilt = re_blend(world, body, specs, &options, &rounds, &input, &mut name, met);
-            if let Some(result) = rebuilt {
+            if let Some(result) = rebuild(world, &rounds, &mut name) {
                 return Ok(result);
             }
             *world = input.clone();
@@ -1205,15 +1208,22 @@ fn arranged<N: FnMut(&World, BlendCell) -> Option<Name>>(
 /// ([`reblend::unblend`]), the blend on the sharp edges under them, then each of those rounds built again on the result
 /// as one more round of this operation, with the name of its old face (a face of the band of a run that of the old face
 /// at its place, [`reblend::name_parts`]). It ends in an end face only where it did before. See the module [`reblend`].
-/// None if they cannot be taken out or a round fails: the older rounds do not explain the failure of the plain blend
-/// then, which the caller keeps.
+///
+/// # Parameters
+/// - `given`: the input with its edges split where the blend runs out inside them, and the chains of the blend there.
+///
+/// # Returns
+/// None if the older rounds cannot be taken out or a round fails: they do not explain the failure of the plain blend
+/// then, which the caller keeps. None also where an older round built again makes a chamfer measured from its edge
+/// longer than it was asked for ([`chord::keep_to_their_chords`]).
 ///
 /// # Preconditions
 /// `world` is `input`, and `rounds` are the older rounds of [`reblend::older_rounds`] for the chains of the blend
 /// there, not empty.
 ///
 /// # Cost
-/// The cost of the plain blend and of one blend per cross section among those rounds.
+/// The cost of the plain blend and of one blend per cross section among those rounds, and that of
+/// [`chord::keep_to_their_chords`].
 #[allow(
     clippy::too_many_arguments,
     reason = "the inputs of the blend, and what its passes met"
@@ -1225,6 +1235,7 @@ fn re_blend(
     options: &BlendOptions,
     rounds: &[FaceId],
     input: &World,
+    given: (&World, &[Chain]),
     name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
     met: &Met,
 ) -> Option<BlendResult> {
@@ -1296,6 +1307,9 @@ fn re_blend(
         },
     };
     let result = arranged(world, body, &alive, options, (&new, &after), &bare, &mut named, met).ok()?;
+    if !chord::keep_to_their_chords((world, &result.faces), given, (&bare, &new), options.call) {
+        return None;
+    }
     reblend::name_parts(world, input, &result.faces, &unblended.spines);
     merge_passed_vertices(world, body, input);
     Some(result)
