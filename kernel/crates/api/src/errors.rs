@@ -2134,6 +2134,22 @@ impl Coded for AssemblyError {
             AssemblyError::InContextItself => {
                 data.segment("InContext").segment("Itself");
             }
+            AssemblyError::InContextMixed => {
+                data.segment("InContext").segment("Mixed");
+            }
+            AssemblyError::InContextTaken { path, error } => {
+                data.segment("InContext").segment("Taken").objects([path.last()]);
+                error.describe(data);
+            }
+            AssemblyError::InContextElsewhere { path } => {
+                data.segment("InContext").segment("Elsewhere").objects([path.last()]);
+            }
+            AssemblyError::Sketch(error) => {
+                error.describe(data);
+            }
+            AssemblyError::NotComputed { feature } => {
+                data.segment("InContext").segment("NotComputed").objects([feature]);
+            }
             AssemblyError::InterferenceUndecided(undecided) => {
                 undecided.describe(data);
             }

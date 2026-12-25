@@ -225,3 +225,18 @@ fn some_derivations_followed_again_leave_what_they_shared_with_those_that_stay_h
         Some(SketchError::Lost(vec![names[0][FIRST_YIELDED + 2].clone()]))
     );
 }
+
+#[test]
+fn a_derivation_is_in_place_while_what_it_yields_lies_where_the_sketch_has_it() {
+    let (sketch, _) = on_the_corner();
+    let [first, second] = ids(&sketch)[..] else {
+        panic!("two derivations")
+    };
+    let [one, other] = corner(Vec3::ZERO);
+    assert!(sketch.is_in_place(first, &one) && sketch.is_in_place(second, &other));
+    assert!(!sketch.is_in_place(first, &other), "other objects");
+    assert!(!sketch.is_in_place(first, &corner(Vec3::Y)[0]), "elsewhere");
+    let mut more = one.clone();
+    more.point(key(3), Vec3::ZERO);
+    assert!(!sketch.is_in_place(first, &more) && !sketch.is_in_place(first, &Derived::default()));
+}

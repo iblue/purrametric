@@ -845,16 +845,29 @@ impl Name {
         }
     }
 
-    /// Visits every name in this name once, this one included, through bodies, links and evidence (not split groups); an
-    /// object of another component is not looked into and not visited.
+    /// Visits every name in this name once, this one included, through bodies, links and evidence (not split groups);
+    /// an object of another component is not looked into and not visited.
     fn walk(&self, mut visit: impl FnMut(&Name)) {
+        self.walk_objects(|name| {
+            if !name.is_component_object() {
+                visit(name);
+            }
+        });
+    }
+
+    /// Visits every name in this name once, as [`Name::walk`], and the objects of other components as well, which are
+    /// not looked into.
+    pub(crate) fn walk_objects(&self, mut visit: impl FnMut(&Name)) {
         let mut seen = BTreeSet::new();
         let mut stack = vec![self.clone()];
         while let Some(name) = stack.pop() {
-            if name.is_component_object() || !seen.insert(name.address()) {
+            if !seen.insert(name.address()) {
                 continue;
             }
             visit(&name);
+            if name.is_component_object() {
+                continue;
+            }
             match &name.0.body {
                 NameBody::Numbered { owner, .. } => stack.extend(owner.iter().cloned()),
                 NameBody::Created { creator, sources, .. } => {

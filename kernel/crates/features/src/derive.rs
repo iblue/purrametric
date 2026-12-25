@@ -1121,6 +1121,38 @@ impl State {
         }
     }
 
+    /// What a derivation yields from the objects `hits` of this state for a sketch that knows them by other names than
+    /// this state does, e.g. a sketch of another part of an assembly, as [`State::derived_for`] for a sketch on no
+    /// Faces: the caller says by the names of this state what the sketch uses.
+    ///
+    /// # Parameters
+    /// - `kind`, `hits`, `space`: as for [`State::derived`].
+    /// - `frame`: the frame of the sketch in the coordinates of this state.
+    /// - `in_use`: what the sketch uses of the derivation ([`Sketch::sources_in_use`]), by the names in this state and
+    ///   sorted; empty for a derivation the sketch has not yet.
+    ///
+    /// # Returns
+    /// The yield with its wholes, under the names of this state.
+    ///
+    /// # Preconditions
+    /// Those of [`State::derived`].
+    ///
+    /// # Errors
+    /// Those of [`State::derived`]; a whole that has no image is left out.
+    ///
+    /// # Cost
+    /// That of [`State::derived_for`].
+    pub fn derived_using(
+        &self,
+        kind: DerivationKind,
+        hits: &[Located],
+        frame: &Frame,
+        space: SketchSpace,
+        in_use: &[SourceInUse],
+    ) -> Result<Derived, FeatureError> {
+        self.derived_into(kind, hits, frame, space, Target::on(None, &[]), in_use)
+    }
+
     /// What a derivation yields laid into `target` ([`State::derived`]), with the wholes of the objects `in_use`, by
     /// the names the sketch knows them by and sorted ([`State::derived_for`]).
     fn derived_into(

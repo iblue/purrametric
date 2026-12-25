@@ -1255,8 +1255,8 @@ impl Sketch {
     /// The derivation a reference names that follows its sources.
     ///
     /// # Errors
-    /// Those of the reference; [`SketchError::Origin`] for the boundary of a Surface Sketch, [`SketchError::Held`] for a
-    /// held derivation.
+    /// Those of the reference; [`SketchError::Origin`] for the boundary of a Surface Sketch, [`SketchError::Held`] for
+    /// a held derivation.
     fn followed_derivation(&self, derivation: &SketchRef, created: &[Vec<Name>]) -> Result<DerivationId, SketchError> {
         let id = self.derivation_id(&self.reference(derivation, created)?)?;
         if self.boundary() == Some(id) {

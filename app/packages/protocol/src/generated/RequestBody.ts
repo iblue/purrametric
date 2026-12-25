@@ -226,7 +226,16 @@ stage: number, } | { "type": "snapPoints",
  * Where a line being drawn starts, in the sketch's coordinates, if one is: it adds the tangent points and the
  * feet from there.
  */
-anchor: [number, number, number] | null, } | { "type": "inspect", 
+anchor: [number, number, number] | null, 
+/**
+ * The components of the assembly around the part, each by its path from the root, whose edges the pointer
+ * snaps to as well; none outside an edit in context.
+ */
+around: Array<Array<NameId>>, } | { "type": "sketchSurroundings", 
+/**
+ * The component: an occurrence of a part, by its path from the root.
+ */
+path: Array<NameId>, } | { "type": "inspect", 
 /**
  * The object.
  */

@@ -60,6 +60,47 @@ impl Name {
         (!path.is_empty()).then(|| (path, object.clone()))
     }
 
+    /// The components from the root of the assembly down to the one of whose objects this name is made, e.g. the name
+    /// of what a sketch took from an edge of another component; none for a name that is made of no such object. Of
+    /// several components one of them.
+    ///
+    /// # Cost
+    /// O(nodes of the name).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let edge = Name::numbered(None, Token::Import, 4);
+    /// let path = [Name::numbered(None, Token::Component, 2)];
+    /// let convert = Name::numbered(Some(Name::numbered(None, Token::Sketch, 1)), Token::Convert, 1);
+    /// let line = Name::created(convert.clone(), Token::Projected, vec![edge.of_component(&path)]);
+    /// assert_eq!(line.component_within(), Some(path.to_vec()));
+    /// assert_eq!(line.seen_from_component(&path), Name::created(convert, Token::Projected, vec![edge.clone()]));
+    /// assert_eq!(edge.component_within(), None);
+    /// ```
+    pub fn component_within(&self) -> Option<Vec<Name>> {
+        let mut found = None;
+        self.walk_objects(|object| {
+            if found.is_none() {
+                found = object.component_object().map(|(path, _)| path);
+            }
+        });
+        found
+    }
+
+    /// This name with every object of the component at the end of `path` in it named as the part there names it: what
+    /// relates to a name of that part. Objects of other components stay as they are.
+    ///
+    /// # Cost
+    /// O(nodes of the name), one node per rebuilt node.
+    pub fn seen_from_component(&self, path: &[Name]) -> Name {
+        self.substituted(&mut |name| {
+            let (of, object) = name.component_object()?;
+            (of == path).then_some(object)
+        })
+    }
+
     /// Whether this is the name of an object of another component ([`Name::component_object`]).
     ///
     /// # Cost

@@ -697,7 +697,7 @@ impl TakenName {
 }
 
 /// Whether an object with this name is named after what the key names, in the same role, whichever derivation took it.
-fn is_named_after(name: &Name, key: &DerivedKey) -> bool {
+pub(crate) fn is_named_after(name: &Name, key: &DerivedKey) -> bool {
     TakenName::of(name).is_some_and(|had| key.is_of(had.role, &had.sources))
 }
 
@@ -774,7 +774,7 @@ fn point_place(at: Vec2) -> Place {
 ///
 /// # Preconditions
 /// The geometry is of a kind a derivation yields: no conic, no spline and no text.
-fn place<P>(geometry: &EntityGeometry<P>, at: impl Fn(&P) -> Vec3) -> Place {
+pub(crate) fn place<P>(geometry: &EntityGeometry<P>, at: impl Fn(&P) -> Vec3) -> Place {
     Place(match geometry {
         EntityGeometry::Point(p) => [at(&p.point); 3],
         EntityGeometry::Line(l) => [at(&l.start), (at(&l.start) + at(&l.end)) * 0.5, at(&l.end)],
@@ -1513,8 +1513,8 @@ impl Sketch {
         free_name(&stem, self.name(), key.rank, |name| self.object(name).is_err())
     }
 
-    /// The name after the derivation `id` of another object at the place of the one of a derivation named `name`: in the
-    /// role, from the sources and with the rank that one has, or the next rank that is free.
+    /// The name after the derivation `id` of another object at the place of the one of a derivation named `name`: in
+    /// the role, from the sources and with the rank that one has, or the next rank that is free.
     ///
     /// # Preconditions
     /// A derivation gave the name.

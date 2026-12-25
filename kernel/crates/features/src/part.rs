@@ -17,7 +17,7 @@ use crate::error::{BugFile, BugReport, BugSink, FeatureError, FeatureFailure, Fe
 use crate::feature::Feature;
 use crate::reference::{FeaturesReference, Resolution};
 use crate::regeneration::{Regenerated, Regeneration};
-use crate::state::State;
+use crate::state::{PlacedSketch, State};
 
 /// The features `feature(0)` … `feature(count − 1)` that change with the values of their drivers and dimensions under
 /// `values` ([`Feature::driven`]), each with its index, in their order.
@@ -408,6 +408,32 @@ impl Part {
         } else {
             self.state_after(at - 1)
         }
+    }
+
+    /// The sketch `features[at]` edits ([`Feature::edited_sketch`]) as it lies on its input now, with the Faces laid
+    /// flat that place it, if it lies on Faces: solved, with its derivations up to date, as the last regeneration left
+    /// it; where that did not compute the feature, as it is stored and where the feature places it
+    /// ([`Feature::edited_sketch_placed`]).
+    ///
+    /// # Returns
+    /// None if the feature before is not computed.
+    ///
+    /// # Errors
+    /// Those of [`Feature::edited_sketch_placed`].
+    ///
+    /// # Preconditions
+    /// The feature edits a sketch.
+    ///
+    /// # Cost
+    /// A clone of the sketch, and that of [`Feature::edited_sketch_placed`] where it was not computed.
+    pub fn edited_sketch_in_place(&self, at: usize) -> Option<Result<PlacedSketch, FeatureError>> {
+        let input = self.state_before(at)?;
+        let feature = &self.features[at];
+        let solved = self.state_after(at).and_then(|state| state.sketch(feature.name()));
+        Some(match solved {
+            Some(entry) => Ok((entry.sketch.clone(), entry.faces_shared())),
+            None => feature.edited_sketch_placed(input),
+        })
     }
 
     /// The first feature before the rollback marker that is not computed; empty if all are.

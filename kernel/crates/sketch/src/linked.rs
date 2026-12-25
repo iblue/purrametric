@@ -8,18 +8,21 @@
 //!   knows the sources keeps them beside it: [`Sketch::held_where`] takes them out, [`Sketch::following`] gives them
 //!   back.
 //!
-//! **An object belongs to live derivations or to held ones, never to both**, as it would have to follow and to stay. The
-//! two meet where one of two derivations that share an object ([`crate::taken`]) is held alone: the object goes on
+//! **An object belongs to live derivations or to held ones, never to both**, as it would have to follow and to stay.
+//! The two meet where one of two derivations that share an object ([`crate::taken`]) is held alone: the object goes on
 //! with the live ones, with everything the user hung on it, and the held ones get one of their own at its place.
 
 use std::collections::BTreeMap;
 
 use pm_naming::{Name, Reference, Relation};
+use pm_numerics::LINEAR_RESOLUTION;
 
-use crate::derivation::{Derivation, Derived};
+use crate::derivation::{Derivation, Derived, DerivedKey};
 use crate::error::SketchError;
 use crate::id::{DerivationId, SketchPointId};
 use crate::sketch::Sketch;
+use crate::taken::{is_named_after, place};
+use crate::tracking::Place;
 
 /// A derivation by its name with the sources it follows: what [`Sketch::held_where`] takes out of a sketch and
 /// [`Sketch::following`] gives back.
@@ -106,6 +109,46 @@ impl Sketch {
     ) -> Result<Sketch, SketchError> {
         let yields: Vec<(DerivationId, &Derived)> = yields.iter().map(|(id, derived)| (*id, derived)).collect();
         self.brought_up_to_date(self, &yields, relate)
+    }
+
+    /// Whether what the derivation `id` has in this sketch is what it yields now, everything of it at its place. A
+    /// derivation that is brought up to date only when asked for may lag behind its sources; what an operation takes
+    /// of them then is not what the sketch has.
+    ///
+    /// # Parameters
+    /// - `derived`: what the derivation yields now, under the names the sketch knows the sources by.
+    ///
+    /// # Preconditions
+    /// The derivation exists in this sketch.
+    ///
+    /// # Cost
+    /// O(points + entities) of the sketch and O(yielded objects · objects of the derivation).
+    pub fn is_in_place(&self, id: DerivationId, derived: &Derived) -> bool {
+        let points: Vec<(&Name, Place)> = self
+            .derived_points(id)
+            .into_iter()
+            .map(|p| (&self.point(p).name, Place([self.point(p).position; 3])))
+            .collect();
+        let entities: Vec<(&Name, Place)> = self
+            .derived_entities(id)
+            .into_iter()
+            .map(|e| (&self.entity(e).name, self.entity(e)))
+            .map(|(name, e)| (name, place(&e.geometry, |&p| self.point(p).position)))
+            .collect();
+        let has = |had: &[(&Name, Place)], key: &DerivedKey, now: Place| {
+            had.iter()
+                .any(|(name, there)| is_named_after(name, key) && there.coincides(&now, LINEAR_RESOLUTION))
+        };
+        points.len() == derived.points.len()
+            && entities.len() == derived.entities.len()
+            && derived
+                .points
+                .iter()
+                .all(|p| has(&points, &p.key, Place([p.position; 3])))
+            && derived
+                .entities
+                .iter()
+                .all(|e| has(&entities, &e.key, place(&e.geometry, |&p| derived.points[p].position)))
     }
 
     /// Holds a derivation for good (see the module).

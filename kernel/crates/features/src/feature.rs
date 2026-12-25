@@ -46,9 +46,8 @@ use crate::rib::RibFeature;
 use crate::seed::Seed;
 use crate::sketch_feature::{SketchFeature, SketchPlacement};
 use crate::split_line::SplitLineFeature;
-use crate::state::State;
+use crate::state::{PlacedSketch, State};
 use crate::subd::SubdFeature;
-use crate::surface_placement::SurfacePlacement;
 use crate::sweep_feature::SweepFeature;
 use crate::thicken::ThickenFeature;
 use crate::tool::{ProfileResult, ToolOperation};
@@ -437,7 +436,7 @@ impl Feature {
     ///
     /// # Cost
     /// That of placing the sketch and a clone of it with its points carried to where it lies.
-    pub fn edited_sketch_placed(&self, input: &State) -> Result<(Sketch, Option<Arc<SurfacePlacement>>), FeatureError> {
+    pub fn edited_sketch_placed(&self, input: &State) -> Result<PlacedSketch, FeatureError> {
         match self {
             Feature::Sketch(f) => {
                 let (frame, faces) = f.placed_on(input)?;

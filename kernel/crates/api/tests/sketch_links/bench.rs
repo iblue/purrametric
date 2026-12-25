@@ -224,6 +224,7 @@ impl Bench {
         SketchScope {
             sketch: current,
             input,
+            around: None,
             faces,
             fonts: &NoFonts,
             values: self.part.variable_values(),
