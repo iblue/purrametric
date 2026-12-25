@@ -63,7 +63,7 @@ const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
 /// How far a mirror may move a point, in mm. It holds a point on its line that lies there within the linear resolution.
 /// Where a curve touches the line at that point, the place along the line is open by the root of what is missing:
 /// √(2 · 1e-5 · 45) for a radius as large as the sketches, 3e-2.
-const STAYS_AT_A_TOUCH: f64 = 3e-2;
+pub(crate) const STAYS_AT_A_TOUCH: f64 = 3e-2;
 
 /// The steps of a drag, each solved from the one before it as while the pointer moves.
 const DRAG_STEPS: u32 = 5;

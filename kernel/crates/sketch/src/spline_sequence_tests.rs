@@ -18,7 +18,7 @@ use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{CircleEntity, ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::id::{EntityId, SketchPointId};
 use crate::pattern::PatternSpec;
-use crate::sequence_tests::{Act, Doing, SketchEdits, chosen};
+use crate::sequence_tests::{Act, Doing, STAYS_AT_A_TOUCH, SketchEdits, chosen};
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{created, empty, ground, named, sketch_name};
@@ -517,11 +517,17 @@ fn assert_left_alone(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     let Act::Edit(edits) = act else { return };
     let [edit] = &edits[..] else { return };
     if let SketchEdit::Bridge { .. } | SketchEdit::Mirror { .. } | SketchEdit::AddPattern { .. } = edit {
+        // A mirror holds what lies on its line there: the leg of a curve that touches the line in its end.
+        let stays = if matches!(edit, SketchEdit::Mirror { .. }) {
+            STAYS_AT_A_TOUCH
+        } else {
+            OFF
+        };
         for (_, p) in before.points() {
             let now = after.point_id(&p.name).expect("what is added takes no point away");
             let moved = after.point(now).position.dist(p.position);
             assert!(
-                moved <= OFF || moved <= OFF + loose(before, case),
+                moved <= stays || moved <= stays + loose(before, case),
                 "{case}: {} moves by {moved}",
                 p.name.to_text()
             );
