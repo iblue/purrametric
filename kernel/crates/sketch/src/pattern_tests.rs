@@ -1829,6 +1829,31 @@ fn a_seed_whose_instances_are_repeated_again_is_extended_along_itself() {
 }
 
 #[test]
+fn a_seed_is_extended_in_the_edit_that_removes_another_one() {
+    let mut s = empty();
+    let (seed, ends) = slanted(&mut s);
+    let near = cutter(&mut s, 8.5);
+    let others = [point(&mut s, 1.0, 10.0), point(&mut s, 6.0, 12.0)];
+    let other = line(&mut s, others[0], others[1]);
+    let (after, _) = repeated(&s, &[seed, other], row(20.0, 2));
+    let name = |e: EntityId| named(&after.entity(e).name);
+    let (both, _) = after
+        .edit(&[
+            SketchEdit::Extend {
+                entity: name(seed),
+                end: named(&after.point(ends[1]).name),
+                target: name(near),
+            },
+            SketchEdit::RemoveEntity { entity: name(other) },
+        ])
+        .expect("both hold");
+    assert_eq!(instances(&both).len(), 1);
+    let second = instance(&both, seed, (2, 1)).expect("the second");
+    let end = both.entity(second).geometry.line().end;
+    assert!(at(&both, end).coincides(at(&both, ends[1]) + Vec2::new(20.0, 0.0), SOLVED));
+}
+
+#[test]
 fn what_is_dimensioned_at_the_middle_of_an_arc_stays_when_the_arc_is_extended() {
     // The quarter from (10, 0) to (0, 10) about the origin goes on to the wall x = −5; its middle, in the sketch or in
     // an instance, is 3 below a point.

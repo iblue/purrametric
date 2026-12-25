@@ -94,6 +94,10 @@ impl Sketch {
     /// # Parameters
     /// - `before`: the sketch before the change, from which the sense of a step is taken ([`Sketch::signs_since`]).
     ///
+    /// # Preconditions
+    /// The patterns and the copies are settled ([`Sketch::settle_patterns`], [`Sketch::settle_copies`]): what an image
+    /// repeats exists.
+    ///
     /// # Cost
     /// O(points), with a motion for each image that goes; nothing where nothing moved.
     pub(crate) fn carry_images_of(&mut self, moved: &BTreeSet<SketchPointId>, before: &Sketch) {

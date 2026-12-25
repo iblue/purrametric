@@ -450,12 +450,12 @@ impl Sketch {
         work.release_relations();
         let moved = work.moved_since(self);
         work.lay_out_steps(self);
-        work.carry_images_of(&moved, self);
         if work.settle_patterns()? {
             // A relation on an instance that went, or that stands on other points now, may have lost its contact.
             work.release_relations();
         }
         work.settle_copies()?;
+        work.carry_images_of(&moved, self);
         Ok((work, created))
     }
 
