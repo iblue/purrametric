@@ -103,14 +103,25 @@ In the last two the constraints hold on both sides of nothing, and the closest s
 
 A solution that takes what is pulled farther from its target than it was is not the closest one, as the sketch before the step is a solution as well: it was found beyond a place the constraints pass once in a while, e.g. two lines at a rounded corner that come to lie parallel, with the sharp corner at infinity. It counts as none.
 
-**In space the pointer is a line of sight.** The user sees where the pointer is, not how far away. The application chooses a place on the line of sight (on the work plane, on an axis), and what is pulled goes there if it can. Where the constraints keep it off that place, it goes to the line instead, wherever the user sees it under the pointer:
+**In space the pointer is a line of sight.** The user sees where the pointer is, not how far away. The application chooses a place on the line of sight (on the work plane, on an axis), and what is pulled goes there if everything else goes along with it. Everywhere else the line of sight comes first, and the depth of the place second:
 
-| What is pulled | Where the place chosen has a solution | Where it has none |
-|---|---|---|
-| a point | to the place | as near to the line of sight as the constraints let it, and along the line as little as they let it |
-| a line, a spline, an arc whose radius the constraints hold (a rounded corner) | every point of it by the way of the pointer from where it was grabbed | each of its points to its own line of sight |
-| an arc whose radius can change | its centre stays, and the radius goes out to where the line of sight meets the plane of the arc; not to the place itself, whose distance from the centre says nothing where it lies off that plane | – |
-| to a line of sight on which something would be lost (a tangent line would turn back over the other) | – | towards the line as far as nothing is lost, if the place chosen would take it away from the pointer |
+| Solution closest to the sketch with what is pulled at the place chosen | What is taken |
+|---|---|
+| there is one, nothing goes more than three times as far in it as what is pulled, and nothing is lost | that one: what is held together in a plane stays in it as it is dragged along it |
+| there is one, but something goes farther, or something is lost | the pull to the line of sight: the depth is a guess, and nobody sees why the sketch would have to come to lie so differently for it |
+| there is none, as the constraints keep it off the place | the pull to the line of sight |
+
+The pull to the line of sight weighs a point across the line as any drag does (10⁴), along it with 10, and what is not pulled with 1. So the point comes to lie under the pointer to about a thousandth of how far it is off in depth, and what follows holds it back in depth alone, for a few steps of the pointer. This is one goal, whether the constraints let the point get to the place or not. Two goals after each other, the place and then the line alone, jump: where a point is seen as near to the pointer by both, rounding decides between them, and the depth that one of them gives up comes back with the other.
+
+What is pulled depends on what the user grabbed:
+
+| What is grabbed | What is pulled |
+|---|---|
+| a point | the point to the pointer |
+| a line, a spline, an arc whose radius the constraints hold (a rounded corner) | every point of it by the way of the pointer from where it was grabbed, each to its own line of sight |
+| an arc whose radius can change | its centre stays, and the radius goes out to where the line of sight meets the plane of the arc; not to the place itself, whose distance from the centre says nothing where it lies off that plane |
+
+A drag has no memory: every step seeks the solution closest to the one before it, not to the sketch as it was when the drag began. Closest to the beginning, an arc whose middle is pulled around its centre would hold on to where its ends were until they collapse, instead of turning along. The price is that a sketch may go on moving, by less and less, while the pointer moves out of its reach, where that takes the point a little nearer.
 
 **11. An edit that can only take an entity to nothing is refused.** The rows hold for an entity of no size as well (2), so constraints that contradict each other for every line there is are fulfilled by a line of no length: horizontal and vertical at once, or a chamfer as long as its line. After such an edit the sketch is solved, but its regions and the features on it fail, at a place that says nothing about the cause. So where an entity of the user has a size in the sketch before the edit, or a new one as the edit makes it, and none in the solution that is taken, the edit is refused. A line whose end is merged into a point that lies on its other end had one, with its own end. The refusal names the constraints that hold the size at nothing: those the size depends on beside the start (5), where the constraints before the edit come first. It names the entity instead where one constraint does so alone, e.g. a length of 0, which contradicts no other; where a tool made one of them in this edit, e.g. the distance of a chamfer, as the user cannot see what a refused edit made; and where none are found.
 

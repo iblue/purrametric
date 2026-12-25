@@ -10,12 +10,18 @@
 //! much across the line and as any other point along it, so its three coordinates are replaced by those in a frame with
 //! the line as an axis ([`Sights`]): the solutions stay the same, and which of them is the closest changes.
 
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Matrix, Vec3, Vector, compare_with_tolerance};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, DRAG_WEIGHT, Matrix, Vec3, Vector, compare_with_tolerance};
 
 /// The cosine between the line of sight and the normal of a plane up to which the plane is seen edge-on: 0.12, about 7°
 /// between the plane and the line of sight. A place on it then runs by more than eight millimetres where the pointer
 /// moves by one.
 const EDGE_ON: f64 = 0.12;
+
+/// Weight along its line of sight of a point that is pulled to a place on it; across the line it is [`DRAG_WEIGHT`],
+/// and 1 for whatever is not pulled. A thousandth of the weight across: a point that the constraints keep off the place
+/// is seen beside the pointer by about that share of how far it is off in depth, a twentieth of a millimetre for fifty.
+/// And ten times that of what follows, so that the depth is given up neither for that nor for the pointer.
+pub(crate) const DEPTH_WEIGHT: f64 = 10.0;
 
 /// Where a pointer is, in the coordinates of a sketch.
 ///
@@ -95,6 +101,9 @@ pub(crate) struct Sights {
 }
 
 impl Sights {
+    /// The weights of the three unknowns of a point: across the line and along it.
+    pub(crate) const WEIGHTS: [f64; 3] = [DRAG_WEIGHT, DRAG_WEIGHT, DEPTH_WEIGHT];
+
     /// Adds the point with the first column `column`, pulled to a line along the unit direction `along`.
     ///
     /// # Preconditions
@@ -108,15 +117,15 @@ impl Sights {
         self.points.push((column, [across, along.cross(across), along]));
     }
 
-    /// Where the line through `through` lies across itself, for the point with the first column `column`: the first two
-    /// of its unknowns of the solve on the line.
+    /// The unknowns of the solve of the point with the first column `column` at the place `place`: the first two are
+    /// those across its line, the third that along it.
     ///
     /// # Preconditions
     /// The point was added ([`Sights::add`]).
-    pub(crate) fn across(&self, column: usize, through: Vec3) -> [f64; 2] {
+    pub(crate) fn of(&self, column: usize, place: Vec3) -> [f64; 3] {
         let point = self.points.iter().find(|&&(c, _)| c == column);
-        let &(_, [u, v, _]) = point.expect("the point is pulled to a line");
-        [through.dot(u), through.dot(v)]
+        let &(_, axes) = point.expect("the point is pulled to a line");
+        axes.map(|axis| place.dot(axis))
     }
 
     /// True if no point is pulled to a line: the unknowns of the solve are those of the system.
@@ -187,8 +196,8 @@ mod tests {
         assert!(!sights.is_empty());
         let (_, [u, v, w]) = sights.points[0];
         assert_eq!(
-            sights.across(2, u * 3.0 + v * 4.0 + along * 9.0).map(f64::round),
-            [3.0, 4.0]
+            sights.of(2, u * 3.0 + v * 4.0 + along * 9.0).map(f64::round),
+            [3.0, 4.0, 9.0]
         );
         for (a, b, is) in [(u, u, 1.0), (v, v, 1.0), (u, v, 0.0), (u, w, 0.0), (v, w, 0.0)] {
             assert!((a.dot(b) - is).abs() < 1e-12);

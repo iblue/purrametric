@@ -368,7 +368,8 @@ fn what_the_constraints_keep_off_the_place_of_the_pointer_goes_to_its_line_of_si
     // Seen from the corner, the place (−5, 5, 10) at the height of the end is seen at (0, 0, 15).
     let pointer = seen(Vec3::new(-5.0, 5.0, 10.0));
     let by_end = s.drag(top, pointer).expect("solves");
-    assert!(position(&by_end, top).coincides(Vec3::new(0.0, 0.0, 15.0), 1e-3));
+    // It is off the place by 8.7 in depth, of which it is seen beside the pointer by about a thousandth.
+    assert!(position(&by_end, top).coincides(Vec3::new(0.0, 0.0, 15.0), 2e-2));
     // Without a line of sight the end is as near to the place as it can be, and stays.
     let by_place = s.drag(top, pointer.at()).expect("solves");
     assert!(position(&by_place, top).coincides(Vec3::new(0.0, 0.0, 10.0), 1e-3));
@@ -383,6 +384,86 @@ fn what_the_constraints_keep_off_the_place_of_the_pointer_goes_to_its_line_of_si
         "the start is fixed"
     );
     assert!(position(&by_line, top).z > 14.0);
+}
+
+#[test]
+fn a_line_that_cannot_get_to_the_pointer_does_not_jump_in_depth() {
+    // A line in the plane x = 0 to the fixed origin, and one parallel to it from there, nearly four times as long, that
+    // turns with it. Seen along y, the plane stands edge-on, and the pointer takes the line off it as a whole. The line
+    // is seen as near to the pointer wherever it goes in depth.
+    let near = Vec3::new(0.0, 12.08, -5.4);
+    let mut edits = line_edits(0, near, Vec3::ZERO);
+    edits.extend(line_edits(3, Vec3::ZERO, -near * 3.8));
+    edits.push(condition(G::Fix { point: created(1, 0) }));
+    edits.push(condition(G::Fix { point: created(3, 0) }));
+    edits.push(condition(G::LineOnPlane {
+        line: created(2, 0),
+        plane: SketchRef::Name(Sketch::frame_plane_name(&sketch_name(), crate::FramePlane::Yz)),
+    }));
+    edits.push(condition(G::Parallel {
+        line_a: created(2, 0),
+        line_b: created(5, 0),
+    }));
+    let (s, c) = build(&edits);
+    let grab = near * 0.125;
+    let way = Vec3::new(4.0, -19.9, 12.9);
+    let (steps, mut now) = (40, s.clone());
+    for step in 1..=steps {
+        let to = Pointer::seen_along(grab + way * (f64::from(step) / f64::from(steps)), Vec3::Y);
+        let pulls = s
+            .entity_pulls(&c[2][0], grab, to.expect("a direction"))
+            .expect("a line");
+        let next = now.drag_pulls(&pulls).expect("solves");
+        for (name, most) in [(&c[0][0], 2.0), (&c[4][0], 12.0)] {
+            let jump = position(&next, name).dist(position(&now, name));
+            assert!(
+                jump < most,
+                "step {step}: {jump} for a step of the pointer of {}",
+                way.length() / f64::from(steps)
+            );
+        }
+        now = next;
+    }
+    // In depth it went along with the pointer.
+    let end = position(&now, &c[0][0]);
+    assert!(
+        end.coincides(Vec3::new(0.0, near.y + way.y, near.z + way.z), 2.0),
+        "{end:?}"
+    );
+}
+
+#[test]
+fn what_is_held_together_stays_in_its_plane_when_it_is_dragged_along_it() {
+    // A chain of twelve points across the plane z = 0, each held to the two before it by its distances from them.
+    let place = |k: usize| Vec3::new(10.0 * (k / 2) as f64, 12.0 * (k % 2) as f64, 0.0);
+    let count = 12;
+    let mut edits: Vec<SketchEdit> = (0..count)
+        .map(|k| SketchEdit::AddPoint { position: place(k) })
+        .collect();
+    for k in 1..count {
+        for before in k.saturating_sub(2)..k {
+            edits.push(dimension(V::PointPointDistance {
+                a: created(before, 0),
+                b: created(k, 0),
+                value: place(before).dist(place(k)),
+            }));
+        }
+    }
+    let (s, c) = build(&edits);
+    let way = Vec3::new(30.0, -20.0, 0.0);
+    let (steps, mut now) = (20, s.clone());
+    for step in 1..=steps {
+        let shift = way * (f64::from(step) / f64::from(steps));
+        now = now.drag(&c[0][0], seen(place(0) + shift)).expect("nothing holds it");
+    }
+    assert!(position(&now, &c[0][0]).coincides(place(0) + way, 1e-2));
+    for (k, names) in c.iter().take(count).enumerate() {
+        let is = position(&now, &names[0]);
+        assert!(
+            is.z.abs() < 1e-3,
+            "point {k} is at {is:?}, off the plane it was dragged along"
+        );
+    }
 }
 
 #[test]

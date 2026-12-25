@@ -12,21 +12,23 @@
 //! end, and it is taken.
 //!
 //! In a sketch in space the pointer is a line of sight, and its place on it a choice of the application
-//! ([`crate::Pointer`]). Where the constraints keep what is pulled off that place, it goes to the line of sight. If
-//! something would be lost there, it goes as far as nothing is, rather than away from the pointer as the user sees it.
+//! ([`crate::Pointer`]). What is pulled goes to the line of sight first and foremost, and on it to that place. So it is
+//! one and the same solution that is sought where the constraints let it get there and where they keep it off, and
+//! nothing jumps as a drag comes from the one to the other.
 //!
 //! **Where a drag stops.** Where the target has no solution, the drag goes as far along the way as there is one. So it
 //! does before a curve is lost for good ([`Sketch::lost_curve`]): a line without a length is parallel and tangent to
 //! every other curve, and an arc in space whose points lie on a straight line has its centre in every plane.
 
 use pm_naming::Name;
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, compare_with_tolerance, sqrt};
+use pm_numerics::{Comparison, DRAG_WEIGHT, LINEAR_RESOLUTION, compare_with_tolerance, largest_exact, sqrt};
 
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::vanished;
 use crate::id::{EntityId, SketchPointId};
 use crate::runs_on::Among;
+use crate::sight::DEPTH_WEIGHT;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::solve::{Diagnosis, DragPull, solve};
 
@@ -41,13 +43,18 @@ const FINEST_PARTS: u32 = 64;
 const FIRST_PART: u32 = 4;
 
 /// How far off its target a pulled point may lie, as a share of its way there, to have reached it: a hundredth. What
-/// follows a pulled point holds it back by [`pm_numerics::DRAG_WEIGHT`]⁻¹, 10⁻⁴, of the way of each unknown that does,
-/// so the share leaves room for a hundred of them; a point that the constraints keep off by less is seen where the
-/// pointer is.
+/// follows a pulled point holds it back by [`DRAG_WEIGHT`]⁻¹ of its way for each unknown that does, so the share leaves
+/// room for a hundred of them.
 const REACHED_SHARE: f64 = 0.01;
 
+/// How many times as far as the points that are pulled anything else may go for them to be put on places that the
+/// application chose on their lines of sight: three times. What is held together with a point goes about as far as it,
+/// and what turns with it somewhat farther. A solution for which the sketch has to come to lie quite otherwise answers
+/// a depth that nobody sees.
+const GOES_ALONG: f64 = 3.0;
+
 impl DragPull {
-    /// The pull of a point to its line of sight instead of its target; any other pull as it is.
+    /// The pull of a point to its line of sight and there to its target; any other pull as it is.
     fn by_sight(&self) -> DragPull {
         match *self {
             DragPull::Point {
@@ -66,47 +73,35 @@ impl DragPull {
 
 impl Sketch {
     /// The sketch with what `pulls` pull at its target, or as near to it as the constraints let it
-    /// ([`Sketch::dragged_to_places`]). Where that leaves a point off a target that has a line of sight, each such
-    /// point is pulled to its line instead; that is taken if it brings them nearer to their lines and loses no more.
-    /// Where it is not, and the targets take the points farther from their lines than they are here, they go towards
-    /// the lines as far as nothing is lost.
+    /// ([`Sketch::dragged_to_places`]).
+    ///
+    /// Points whose targets have a line of sight are put on them where that is what the user sees as moving them:
+    /// the closest solution has them there ([`REACHED_SHARE`]), nothing goes much farther than they do
+    /// ([`GOES_ALONG`]), and nothing is lost. What is held together in a plane stays in it then as it is dragged along
+    /// it. Everywhere else they go to their lines of sight, and along these towards the targets as far as what follows
+    /// lets them.
     ///
     /// # Errors
-    /// Those of [`Sketch::dragged_to_places`] for the targets.
+    /// Those of [`Sketch::dragged_to_places`].
     ///
     /// # Cost
-    /// That of [`Sketch::dragged_to_places`], twice where a target is not reached, and that of [`Sketch::along`] more
-    /// where the points would go away from their lines.
+    /// That of [`Sketch::dragged_to_places`]; with a line of sight that of [`Sketch::step`] and [`Sketch::losses`] for
+    /// the targets, and the former more where they are not taken.
     pub(crate) fn dragged(&self, pulls: &[DragPull]) -> Result<Sketch, SketchError> {
-        let placed = self.dragged_to_places(pulls)?;
-        if pulls.iter().all(|pull| self.has_reached(&placed, pull)) {
+        let by_sight: Vec<DragPull> = pulls.iter().map(DragPull::by_sight).collect();
+        if by_sight != pulls
+            && let Ok(placed) = self.step(pulls)
+            && pulls.iter().all(|pull| self.has_reached(&placed, pull))
+            && self.goes_along(&placed, pulls)
+            && placed.losses(self) == 0
+        {
             return Ok(placed);
         }
-        let lines: Vec<DragPull> = pulls.iter().map(DragPull::by_sight).collect();
-        let of_points = || lines.iter().filter(|pull| matches!(pull, DragPull::Line { .. }));
-        let off_the_lines = |sketch: &Sketch| -> f64 { of_points().map(|pull| sketch.off_the_target(pull)).sum() };
-        let is_nearer = |a: &Sketch, b: &Sketch| match compare_with_tolerance(
-            off_the_lines(a),
-            off_the_lines(b),
-            LINEAR_RESOLUTION,
-        ) {
-            Comparison::Less => true,
-            Comparison::Within | Comparison::Greater => false,
-        };
-        if let Ok(seen) = self.dragged_to_places(&lines)
-            && is_nearer(&seen, &placed)
-            && seen.losses(self) <= placed.losses(self)
-        {
-            return Ok(seen);
-        }
-        Ok(match is_nearer(self, &placed) {
-            true => self.along(&lines, |_| false).0,
-            false => placed,
-        })
+        self.dragged_to_places(&by_sight)
     }
 
-    /// Whether `dragged`, the solution of a drag of this sketch, has what `pull` pulls where it is wanted
-    /// ([`REACHED_SHARE`]), or `pull` knows no line of sight to follow instead.
+    /// Whether `dragged`, the solution of a drag of this sketch, has a point that `pull` pulls to a place on its line
+    /// of sight there ([`REACHED_SHARE`]). Any other pull has none to reach.
     fn has_reached(&self, dragged: &Sketch, pull: &DragPull) -> bool {
         let DragPull::Point {
             point,
@@ -124,7 +119,28 @@ impl Sketch {
         }
     }
 
-    /// How far what a pull pulls is off its target: a point off a place or a line, a radius off a length.
+    /// Whether no point goes farther from this sketch to `dragged` than [`GOES_ALONG`] times as far as the farthest of
+    /// those that `pulls` pull.
+    ///
+    /// # Cost
+    /// O(points).
+    fn goes_along(&self, dragged: &Sketch, pulls: &[DragPull]) -> bool {
+        let way = |point: SketchPointId| dragged.point(point).position.dist(self.point(point).position);
+        let pulled = pulls.iter().filter_map(|pull| match pull {
+            DragPull::Point { point, .. } | DragPull::Line { point, .. } => Some(way(*point)),
+            DragPull::Radius { .. } => None,
+        });
+        let farthest = largest_exact(pulled, 0.0, "the longest of the ways of the points that are pulled");
+        self.points().all(|(point, _)| {
+            match compare_with_tolerance(way(point), GOES_ALONG * farthest, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
+        })
+    }
+
+    /// How far what a pull pulls is off its target, as the solve weighs it: a point off a place, or off a line and,
+    /// with the lower weight of the depth ([`DEPTH_WEIGHT`]), off the place on it; a radius off a length.
     fn off_the_target(&self, pull: &DragPull) -> f64 {
         match *pull {
             DragPull::Point { point, target, .. } => {
@@ -135,8 +151,10 @@ impl Sketch {
                 self.point(point).position.dist(target)
             }
             DragPull::Line { point, through, along } => {
-                let at = self.point(point).position;
-                at.dist(at.nearest_on_line(through, along))
+                let off = self.point(point).position - through;
+                let depth = off.dot(along);
+                let across = off - along * depth;
+                sqrt(across.dot(across) + DEPTH_WEIGHT / DRAG_WEIGHT * depth * depth)
             }
             DragPull::Radius { circle, target } => (self.radius_of(circle) - target).abs(),
         }
@@ -278,10 +296,9 @@ impl Sketch {
             }
             DragPull::Line { point, through, along } => {
                 let from = self.point(point).position;
-                let there = from.nearest_on_line(through, along);
                 DragPull::Line {
                     point,
-                    through: from + (there - from) * share,
+                    through: from + (through - from) * share,
                     along,
                 }
             }

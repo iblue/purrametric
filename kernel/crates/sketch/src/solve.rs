@@ -91,12 +91,14 @@ pub enum DragPull {
         /// sketch, and where the target alone is meant.
         sight: Option<Vec3>,
     },
-    /// A point of a sketch in space to a line: as near to it as the constraints let it, and along it as little as they
-    /// let it.
+    /// A point of a sketch in space to a line of sight and to a place on it: as near to the line as the constraints let
+    /// it, and there as near to the place, which weighs much less ([`DEPTH_WEIGHT`]).
+    ///
+    /// [`DEPTH_WEIGHT`]: crate::sight::DEPTH_WEIGHT
     Line {
         /// The point.
         point: SketchPointId,
-        /// A place on the line.
+        /// The place on the line.
         through: Vec3,
         /// The unit direction of the line.
         along: Vec3,
@@ -386,10 +388,10 @@ fn solve_with_signs(
                 }
                 DragPull::Line { point, through, .. } => {
                     let c = system.point_column(point);
-                    let across = sights.across(c, through);
-                    for (k, place) in across.into_iter().enumerate() {
+                    let wanted = sights.of(c, through).into_iter().zip(Sights::WEIGHTS);
+                    for (k, (place, weight)) in wanted.enumerate() {
                         anchor[c + k] = place;
-                        weights[c + k] = DRAG_WEIGHT;
+                        weights[c + k] = weight;
                     }
                 }
                 DragPull::Radius { circle, target } => {
@@ -725,12 +727,12 @@ impl Sketch {
 
     /// Pulls the point towards the pointer `to` and solves, without analysis: the point is anchored where the pointer
     /// is with a high weight, the rest at where it is, and the solution is the one closest to these anchors; where that
-    /// loses something, e.g. turns a rounded corner over, the one of a pointer that went there slowly, and where the
-    /// constraints keep the point off the place of a pointer in space, the one nearest to its line of sight
-    /// ([`Sketch::dragged`]). The shoulder of a conic goes along the way from the middle of its chord to its apex
-    /// ([`Sketch::shoulder_pull`]). For dragging with the mouse, called many times per second; the result is for
-    /// display, and the end of a drag enters the history as one step (see [`Sketch::edit`] with no edits, which solves
-    /// and analyses).
+    /// loses something, e.g. turns a rounded corner over, the one of a pointer that went there slowly. Where the
+    /// constraints keep the point off the place of a pointer in space, it comes to lie on the line of sight, as near to
+    /// that place as they let it there ([`Sketch::dragged`]). The shoulder of a conic goes along the way from the
+    /// middle of its chord to its apex ([`Sketch::shoulder_pull`]). For dragging with the mouse, called many times per
+    /// second; the result is for display, and the end of a drag enters the history as one step (see [`Sketch::edit`]
+    /// with no edits, which solves and analyses).
     ///
     /// # Parameters
     /// - `to`: the pointer, or a place for one without a line of sight; in a planar sketch its z is discarded.
@@ -742,7 +744,8 @@ impl Sketch {
     ///
     /// # Cost
     /// As [`Sketch::solve`], without a decomposition for the analysis; where something is lost, a solve per part of the
-    /// way of the pointer more, 16 as a rule; where the point goes to the line of sight, all of it once more.
+    /// way of the pointer more, 16 as a rule; in a sketch in space, where what follows holds the point back or the
+    /// constraints keep it off its place, one solve more.
     pub fn drag(&self, point: &Name, to: impl Into<Pointer>) -> Result<Sketch, SketchError> {
         let p = self.point_id(point)?;
         let to = to.into();

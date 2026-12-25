@@ -1,9 +1,9 @@
 //! Random sequences of what a user does to a 3D sketch: drawing lines, arcs and splines, relating them to each other,
 //! to the axes and the planes of the frame and to edges of the model, dimensioning, splitting, trimming, extending,
-//! repeating in patterns, dragging points and whole curves along any line of sight, and changing the model under the sketch. After every act
-//! the sketch is measured from the places of its points alone, without the equations the solver uses. A sequence
-//! depends on its number only, so that one that fails is found again. Every build runs the first ones, and
-//! [`many_spatial_sequences_are_told`] any others.
+//! repeating in patterns, dragging points and whole curves along any line of sight, and changing the model under the
+//! sketch. After every act the sketch is measured from the places of its points alone, without the equations the solver
+//! uses. A sequence depends on its number only, so that one that fails is found again. Every build runs the first ones,
+//! and [`many_spatial_sequences_are_told`] any others.
 
 use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use pm_geometric_algorithms::GeometricAlgorithmsCurve;
 use pm_geometry::{Circle, CubicEnds, Curve, CurveEval, Frame, NurbsCurve};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec3, cos, sin};
+use pm_numerics::{DRAG_WEIGHT, LINEAR_RESOLUTION, SplitMix64, Vec3, cos, sin, sqrt};
 
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
@@ -26,7 +26,7 @@ use crate::id::{EntityId, SketchPointId};
 use crate::pattern::{LinearStep, PatternDirection, PatternLayout, PatternSpec, Spacing, StepSpec};
 use crate::sequence_tests::{Doing, chosen};
 use crate::shape::Shape;
-use crate::sight::Pointer;
+use crate::sight::{DEPTH_WEIGHT, Pointer};
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{Nowhere, created, ground, named, sketch_name};
 
@@ -955,15 +955,16 @@ fn assert_sound(s: &Sketch, case: &str) {
     assert_eq!(read.content(), content, "{case}: the file");
 }
 
-/// Checks a step of a drag from `before` to `after`: the user sees the point it holds no farther from the pointer,
-/// which is at `to` and looks along `sight`, than it was.
+/// Checks a step of a drag from `before` to `after`: the point it holds is no farther from the pointer, which is at
+/// `to` and looks along `sight`, than it was, as the user sees it and, by its lower weight, in depth.
 fn assert_follows(before: &Sketch, after: &Sketch, held: &Name, to: Vec3, sight: Vec3) {
     let beside = |s: &Sketch| {
-        let at = place(s, s.point_id(held).expect("a point of the sketch"));
-        (at - to).cross(sight).length()
+        let off = place(s, s.point_id(held).expect("a point of the sketch")) - to;
+        let (across, depth) = (off.cross(sight).length(), off.dot(sight));
+        sqrt(across * across + DEPTH_WEIGHT / DRAG_WEIGHT * depth * depth)
     };
     let (was, is) = (beside(before), beside(after));
-    assert!(is <= was + OFF, "{held:?} is seen {is} from the pointer, {was} before");
+    assert!(is <= was + OFF, "{held:?} is {is} from the pointer, {was} before");
 }
 
 /// At how many places along a curve a cut is checked.
@@ -988,7 +989,8 @@ fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
         _ => None,
     };
     let was = before.entity_id(name).expect("what is cut was there");
-    // What the curve or a point of it is held by, there or in an instance, e.g. its length, does not let it go on alone.
+    // What the curve or a point of it is held by, there or in an instance, e.g. its length, does not let it go on
+    // alone.
     let mut shown = vec![was];
     let mut next = 0;
     while let Some(&one) = shown.get(next) {
