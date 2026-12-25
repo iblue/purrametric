@@ -80,8 +80,9 @@
 //!   lemon torus, a sphere or a cone between two joints of its chain (an arc more tightly curved than the blend is
 //!   wide): the band ends at its apex on the axis and the blends beside it meet each other beyond it
 //!   (`trace::trimmed_folds`). Where those blends do not meet, fold themselves or change their support on the side of
-//!   the fold, and where the band of any other arc between two joints folds, [`BlendUnsupported::Fold`]; a fold at the
-//!   end of a chain or around a ring edge, where no blend takes over, is [`BlendError::NoSection`].
+//!   the fold, where the arc ends the chain, and where any other band folds, [`BlendUnsupported::Fold`]. Only where the
+//!   blend goes forward nowhere on its chain, as around a circle smaller than it is wide, a fold is
+//!   [`BlendError::NoSection`].
 //! - **Creases across a chain:** where an edge goes on almost along itself at a vertex and both of its faces end there
 //!   in a slight crease (a twisted sweep at a jump of the curvature of its path), the contact curves of both sides
 //!   cross the edges of the crease at different places. At a valley the blends and the faces cut each other in curves
@@ -500,12 +501,13 @@ pub enum BlendUnsupported {
     /// Something lies in the strip the blend removes from the face: a hole, a boss, an edge of another feature, or
     /// the strip of another blend, which meets or overlaps this one and would consume the face.
     Strip(FaceId),
-    /// The band of the blend along the edge, an arc of the chain more tightly curved than the blend is wide, folds in a
-    /// way the sheet does not trim: the blend of the arc is not turned about an axis it crosses once; the blends beside
-    /// it in its chain are one blend or fold themselves, touch another support on the side of the fold, or their contact
-    /// curves on that support do not cross; the contact point beyond the axis lies there by no more than the minimum
-    /// size; or the contact curve of the trimmed band changes its support. Where none of this holds, the band is trimmed
-    /// at its apex and the blends beside it meet each other.
+    /// The band of the blend along the edge, more tightly curved somewhere than the blend is wide, folds in a way the
+    /// sheet does not trim, while the blend goes forward at other places of its chain: the blend of the edge is not
+    /// turned about an axis it crosses once; the edge ends its chain; the blends beside it in its chain are one blend or
+    /// fold themselves, touch another support on the side of the fold, or their contact curves on that support do not
+    /// cross; the contact point beyond the axis lies there by no more than the minimum size; or the contact curve of the
+    /// trimmed band changes its support. Where none of this holds, the band is trimmed at its apex and the blends beside
+    /// it meet each other.
     Fold(EdgeId),
     /// The edge goes on at the vertex almost along itself, but no face goes on with it: both of its faces end at the
     /// vertex in edges across the chain with a slight crease, as where a twisted sweep passes a jump of the curvature

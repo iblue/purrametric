@@ -2301,7 +2301,7 @@ export const en = {
   'error.Operation.Blend.Unsupported.Strip':
     'Something lies on {o0} where the round or chamfer would remove it, such as a hole or another edge; such a blend cannot be built yet.',
   'error.Operation.Blend.Unsupported.Fold':
-    'The round or chamfer along {o0} is larger than the curvature of the arc it follows, and the blends beside it cannot take over there; such a blend cannot be built yet. Choose a smaller size.',
+    'The round or chamfer along {o0} is larger than the radius of the bend it follows, and the blends beside it cannot take over there; such a blend cannot be built yet. Choose a smaller size, or a larger radius of the bend.',
   'error.Operation.Blend.Unsupported.Crease':
     'The round or chamfer cannot pass the crease across the chain at {o0}, where a twisted sweep passes a jump in the curvature of its path.',
   'error.Operation.Boolean.OpenOperand': '{o0} is not closed.',

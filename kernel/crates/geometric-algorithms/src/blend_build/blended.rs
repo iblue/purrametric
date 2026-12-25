@@ -154,6 +154,17 @@ pub trait GeometricAlgorithmsBlended {
     /// A blend surface: an exact cross section and the first derivatives of its fit per knot. Folded: O(1).
     fn band_folds(&self, from: f64, to: f64) -> Option<f64>;
 
+    /// Whether the band folds everywhere from `from` to `to` ([`Self::band_folds`]), so that no place there has a cross
+    /// section that goes forward: a blend surface as [`BlendSurface::band_folds_throughout`] says; one about an axis
+    /// where it folds at all.
+    ///
+    /// # Preconditions
+    /// `from` < `to`.
+    ///
+    /// # Cost
+    /// That of [`BlendSurface::band_folds_throughout`]. Folded: O(1).
+    fn band_folds_throughout(&self, from: f64, to: f64) -> bool;
+
     /// Returns the rolling centre and both contact points in world coordinates
     /// at one station, ordered left then right. All three share one cross section.
     ///
@@ -464,6 +475,13 @@ impl GeometricAlgorithmsBlended for Blended {
         // The inverse of a fitted curvature strip has already been
         // certified over the complete net including its extensions.
         self.symmetry.and_then(|_| self.folded_band_folds(from))
+    }
+
+    fn band_folds_throughout(&self, from: f64, to: f64) -> bool {
+        match &self.surface {
+            Surface::Blend(b) => b.band_folds_throughout(from, to),
+            _ => self.band_folds(from, to).is_some(),
+        }
     }
 
     fn ball_and_contacts(&self, u: f64) -> Result<(Vec3, [Vec3; 2]), BlendSurfaceError> {

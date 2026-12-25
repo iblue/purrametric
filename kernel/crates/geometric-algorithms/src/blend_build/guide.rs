@@ -69,7 +69,7 @@ use pm_numerics::{
 use pm_trace::{Counter, Module, Tagged, Trace};
 
 use super::system::{BLEND_MARCH_HALVINGS, BLEND_MARCH_STEPS, FIRST_SCALE, Offsets, Stopped};
-use super::{Build, GeometricAlgorithmsBlendSurface};
+use super::{BallAlong, Build, GeometricAlgorithmsBlendSurface, Room};
 use crate::GeometricAlgorithmsCurve;
 use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
 
@@ -216,9 +216,9 @@ enum SpineEnd<'a> {
 
 /// A station of the walk of the balls by the travel of a contact ([`Build::beyond_centre`]).
 ///
-/// Invariant: `points` are the contact points on the left and the right support of the ball at the unknowns `x`,
-/// `travel` their motions per unit of the motion of `x` along the walk; `side` is the support whose contact the walk
-/// follows from here ([`Build::contact_station`]), `along` the unit direction of the travel of that contact and `rate`
+/// Invariant: `points` are the contact points on the left and the right support of the ball at the unknowns `x` and
+/// `centre` is its centre, `travel` and `drift` their motions per unit of the motion of `x` along the walk; `side` is
+/// the support whose contact the walk follows from here ([`Build::contact_station`]), `along` the unit direction of the travel of that contact and `rate`
 /// the derivative of `x` by its arc length; `places` are the places of the Edge beside both contacts, counted on by
 /// whole periods along a walk around a closed run; `stretch` and `beyond` are the least stretch of the offsets of both
 /// supports at the ball and the side of their centres of curvature on which it lies ([`Build::outgrowth`]), all for the
@@ -229,8 +229,12 @@ struct ContactStation {
     x: [f64; 4],
     /// The contact points on the left and the right support.
     points: [Vec3; 2],
+    /// The centre of the ball.
+    centre: Vec3,
     /// The motions of the contact points per unit of the motion of `x` along the walk.
     travel: [Vec3; 2],
+    /// The motion of the centre per unit of the motion of `x` along the walk.
+    drift: Vec3,
     /// The support whose contact the walk follows from here.
     side: usize,
     /// The unit direction of the travel of that contact.
@@ -255,6 +259,35 @@ impl ContactStation {
     /// along its direction.
     fn way_to(&self, to: &ContactStation) -> f64 {
         (to.points[self.side] - self.point()).dot(self.along)
+    }
+
+    /// Whether the balls of all places between this station and `to`, a step of the walk ahead, lie beyond a centre of
+    /// curvature as those of both stations do: the stretch at both lies farther below 0 than it changes between them.
+    fn stays_beyond_to(&self, to: &ContactStation) -> bool {
+        let change = (to.stretch - self.stretch).abs();
+        [self, to].iter().all(|station| {
+            station.beyond == Comparison::Less
+                && compare_exact(
+                    station.stretch + change,
+                    0.0,
+                    "a stretch raised by what it changes over a step; at 0 a place between may lie at the centre",
+                ) == Ordering::Less
+        })
+    }
+
+    /// Whether the balls of all places between this station and `to`, a step of the walk ahead, cross something, where
+    /// those of both stations cross it by `depths`: both together are deeper than the way of the centre between them.
+    /// Along that way the depth changes by no more than the centre moves, so that every place on it lies within reach
+    /// of one of the two. The way is the travel of the contact followed here times the speeds of the centre at both
+    /// stations together, twice what a speed that changes evenly between them gives.
+    ///
+    /// # Preconditions
+    /// The contact followed here moves at `to` as well.
+    fn crosses_up_to(&self, to: &ContactStation, depths: [f64; 2]) -> bool {
+        let speed = |station: &ContactStation| station.drift.length() / station.travel[self.side].length();
+        let way = to.points[self.side].dist(self.point()) * (speed(self) + speed(to));
+        // In the middle of the way half of the difference is left.
+        compare_with_tolerance(depths[0] + depths[1], way, 2.0 * LINEAR_RESOLUTION) == Comparison::Greater
     }
 }
 
@@ -512,19 +545,20 @@ impl Build<'_> {
 
     /// A place of the Edge at which the supports alone prove that the blend has no cross section: where the ball of the
     /// constant radius r that touches both lies beyond a centre of curvature of one of them, and so crosses that
-    /// support. It does not ask how far a construction of the band gets.
+    /// support; and whether the ball fits somewhere along the run, `clearance` being how far what it must not cross
+    /// lies from a centre. It does not ask how far a construction of the band gets.
     ///
     /// The balls are followed by the travel of a contact point, at each station that of the support whose offset the
     /// ball shrinks most, which stays regular where the centre stands still at a centre of curvature of that support,
     /// and both supports are asked at each station ([`Self::beyond_centre`]). The walk starts at the first ball whose
     /// contact on the left support lies across the run, or where there is none, on the right support
-    /// ([`Self::contact_seed`]), and goes ahead along the Edge; on an open run, where it finds nothing ahead, it also
-    /// goes back from the seed.
+    /// ([`Self::contact_seed`]), and goes ahead along the Edge; on an open run, where no ball ahead fits or none
+    /// crosses a support, it also goes back from the seed.
     ///
     /// # Returns
     /// The place of the Edge beside the contact on the crossed support of the first such ball on the run that the walk
-    /// meets, in the range of the run ([`Self::beyond_centre`]); empty where it finds none, which proves nothing, and
-    /// where no ball has its contact on either support across the run.
+    /// meets, in the range of the run, and whether the ball fits somewhere on the run ([`Self::beyond_centre`]).
+    /// Neither is told where no ball has its contact on either support across the run.
     ///
     /// # Preconditions
     /// [`can_follow_centres`] holds and the definition starts at the seeds of the Edge ([`BlendStart::Edge`]).
@@ -534,30 +568,48 @@ impl Build<'_> {
     /// no ball of the full radius exists along the run, the search for a seed on both supports is the whole cost: at
     /// each place tried about three Newton solves, one of them refused, and at most about 5 K + 3, so at most about
     /// 2 (5 K + 3) [`BLEND_MARCH_STEPS`] along a run of as many steps of a march ([`BLEND_MARCH_HALVINGS`]).
-    pub(super) fn proved_limit(&self) -> Option<f64> {
+    pub(super) fn ball_along(&self, clearance: impl Fn(Vec3) -> f64) -> BallAlong {
         let def = self.definition;
         let (lo, hi) = (def.t0(), def.t1());
-        let r = def.section().constant_ball_radius()?;
-        let length = def.edge().length(lo, hi).ok()?;
-        let (side, place, x, across) = [0, 1].into_iter().find_map(|side| {
-            self.contact_seed(side, r)
-                .map(|(place, x, across)| (side, place, x, across))
-        })?;
+        let seed = def.section().constant_ball_radius().and_then(|r| {
+            let length = def.edge().length(lo, hi).ok()?;
+            let (side, seed) = [0, 1]
+                .into_iter()
+                .find_map(|side| Some((side, self.contact_seed(side, r)?)))?;
+            Some((r, length, side, seed))
+        });
+        let Some((r, length, side, (place, x, across))) = seed else {
+            return BallAlong {
+                crosses_at: None,
+                room: Room::Untold,
+            };
+        };
         // The held contact lies in the normal plane of the Edge at the seed, which is the foot of the contact there.
         let mut near = [None; 2];
         near[side] = Some(place);
         let from_seed = |along: Vec3| {
             self.contact_station(x, side, along, near, r)
-                .and_then(|first| self.beyond_centre(first, length, r))
+                .map_or((None, Room::Untold), |first| {
+                    self.beyond_centre(first, length, r, &clearance)
+                })
         };
+        let (crosses_at, room) = from_seed(across);
+        if def.is_closed() {
+            // The walk counts on past the seam; the place itself lies in the range.
+            return BallAlong {
+                crosses_at: crosses_at.map(|at| representative_from(at, lo, hi - lo)),
+                room,
+            };
+        }
+        if crosses_at.is_some() && room == Room::Somewhere {
+            return BallAlong { crosses_at, room };
+        }
         // Behind the seed of an open run lies a part of it that the walk ahead does not cover.
-        let crossed = from_seed(across).or_else(|| if def.is_closed() { None } else { from_seed(-across) })?;
-        // On a closed run the walk counts on past the seam; the place itself lies in the range.
-        Some(if def.is_closed() {
-            representative_from(crossed, lo, hi - lo)
-        } else {
-            crossed
-        })
+        let (behind, room_behind) = from_seed(-across);
+        BallAlong {
+            crosses_at: crosses_at.or(behind),
+            room: room.with(room_behind),
+        }
     }
 
     /// The first ball of radius `r` along the run whose contact point on the support `side` lies across it, in the
@@ -729,7 +781,10 @@ impl Build<'_> {
     }
 
     /// The walk of the balls of radius `r` from the station `first` on, the seed, along the run of the length `length`,
-    /// up to the first station at which the ball lies beyond a centre of curvature of either support.
+    /// up to the first station at which the ball lies beyond a centre of curvature of either support, and as long as no
+    /// ball on the run fits, on from there around the whole run. `clearance` is how far the nearest point of what the
+    /// ball must not cross lies from a centre, no less than it is, and any length from the radius on where it lies no
+    /// nearer than the contacts.
     ///
     /// At each station the walk follows the travel of the contact on the support whose offset the ball shrinks most
     /// ([`Self::contact_station`]). That contact stays regular where the ball reaches a centre of curvature of its
@@ -767,16 +822,38 @@ impl Build<'_> {
     /// place may leave the run and come back: the walk ends where it first leaves, and a ball beyond a centre beside
     /// the rest of the run stays unproved.
     ///
+    /// That no ball fits is asked of every place of the run, not of the stations alone. Between two neighbouring
+    /// stations no ball fits
+    /// - where both lie beyond a centre, the stretch farther below 0 at both than it changes between them
+    ///   ([`ContactStation::stays_beyond_to`]), or
+    /// - where their balls cross deeper together than the way of the centre between them is long
+    ///   ([`ContactStation::crosses_up_to`]). The ball of a station crosses as deep as the radius exceeds the clearance
+    ///   about its centre, and from one place to another that depth changes by no more than the centre moves.
+    ///
+    /// Where neither tells it, the walk goes closer, down to the shortest step, below which it is not told. Both take
+    /// the stretch, and with it the speed of the centre, to change over a step of less than a tenth of the radius by no
+    /// more than it differs at its ends: a support whose curvature goes back and forth within one step would hide a
+    /// place at which the ball fits.
+    ///
     /// # Returns
-    /// The place of the contact of the first station beyond a centre on the run; empty where the walk covers the run
-    /// without one, where no step follows, and where its attempts run out before: [`BLEND_MARCH_STEPS`] for every
+    /// The place of the contact of the first station beyond a centre on the run, none where it meets no such station;
+    /// and whether the ball fits somewhere on the run, `Untold` where the walk has not covered it and met no place where
+    /// it fits. The walk ends before it has covered the run where it has found both a place beyond a centre and one
+    /// where the ball fits, where no step follows, and where its attempts run out: [`BLEND_MARCH_STEPS`] for every
     /// [`BLEND_MARCH_STEPS`] steps of the longest length that `length` takes, so that a walk whose steps have to be
     /// much shorter over much of the run ends before it covers it.
     ///
     /// # Cost
     /// Those attempts, each a Newton solve of the system with the curvatures of both supports and a foot on the Edge
-    /// ([`Self::contact_step`]); per least value of the stretch those of narrowing, and those of the bisection.
-    fn beyond_centre(&self, first: ContactStation, length: f64, r: f64) -> Option<f64> {
+    /// ([`Self::contact_step`]); per least value of the stretch those of narrowing, and those of the bisection;
+    /// `clearance` at the stations that do not lie well beyond a centre, up to the first ball that fits.
+    fn beyond_centre(
+        &self,
+        first: ContactStation,
+        length: f64,
+        r: f64,
+        clearance: &impl Fn(Vec3) -> f64,
+    ) -> (Option<f64>, Room) {
         let def = self.definition;
         let (lo, hi) = (def.t0(), def.t1());
         // The ends of an open run, each with its point and the unit tangent of the Edge there, the normal of the plane
@@ -813,11 +890,28 @@ impl Build<'_> {
                     LINEAR_RESOLUTION,
                 ) != Comparison::Greater
         };
-        if first.beyond == Comparison::Less
-            && let Some(place) = proved(&first)
-        {
-            return Some(place);
-        }
+        // How deep the ball of a station crosses something, what it touches lying at the radius, and whether it fits
+        // there with that depth.
+        let depth = |station: &ContactStation| r - clearance(station.centre);
+        let fits = |station: &ContactStation, depth: f64| {
+            on_run(station)
+                && station.beyond != Comparison::Less
+                && classify(depth, LINEAR_RESOLUTION) != Comparison::Greater
+        };
+        // The place of the first station beyond a centre; whether the ball fits somewhere on the part of the run walked
+        // so far; and the depth at the station `at` below, where it was asked. With a place where the ball fits, or
+        // may fit, the walk has found what it seeks.
+        let (mut crossing, mut room, mut deep) = if first.beyond == Comparison::Less {
+            (proved(&first), Room::Nowhere, None)
+        } else {
+            let deep = depth(&first);
+            let room = if fits(&first, deep) {
+                Room::Somewhere
+            } else {
+                Room::Nowhere
+            };
+            (None, room, Some(deep))
+        };
         let longest = MARCH_TARGET_ANGLE * r;
         let shortest = longest / f64::from(1u32 << BLEND_MARCH_HALVINGS);
         // As many attempts as a march has for every as many steps of the longest length as the run takes.
@@ -826,19 +920,38 @@ impl Build<'_> {
         let resolution = stretch_resolution(r);
         // The station before `at` where the stretch did not rise from it to `at`, and whether the walk was on the run.
         let (mut fell, mut at, mut h, mut entered) = (None, first, longest, on_run(&first));
-        for _ in 0..attempts {
-            if compare_exact(
+        let too_short = |h: f64| {
+            compare_exact(
                 h,
                 shortest,
                 "a step halved from the longest against the longest halved as often as allowed",
             ) == Ordering::Less
-            {
-                return None;
+        };
+        let mut covered = false;
+        for _ in 0..attempts {
+            if covered || (room != Room::Nowhere && crossing.is_some()) || too_short(h) {
+                break;
             }
             let Some(next) = self.contact_step(&at, h, r) else {
                 h /= 2.0;
                 continue;
             };
+            let inside = on_run(&next);
+            let mut deep_next = None;
+            if room != Room::Somewhere && (inside || on_run(&at)) && !at.stays_beyond_to(&next) {
+                let depths = [*deep.get_or_insert_with(|| depth(&at)), depth(&next)];
+                if fits(&next, depths[1]) {
+                    room = Room::Somewhere;
+                } else if room == Room::Nowhere && !at.crosses_up_to(&next, depths) {
+                    // Closer stations may tell what these two do not.
+                    if !too_short(h / 2.0) {
+                        h /= 2.0;
+                        continue;
+                    }
+                    room = Room::Untold;
+                }
+                deep_next = Some(depths[1]);
+            }
             h = smaller_exact(
                 2.0 * h,
                 longest,
@@ -850,33 +963,31 @@ impl Build<'_> {
                     Comparison::Less => None,
                     Comparison::Within | Comparison::Greater => Some(self.first_beyond(&at, next, r)),
                 };
-                if let Some(place) = beyond.iter().chain([&next]).find_map(proved) {
-                    return Some(place);
-                }
+                crossing = crossing.or_else(|| beyond.iter().chain([&next]).find_map(proved));
                 fell = None;
             } else {
                 // Falling, or level at the resolution, where no least value can be told apart.
                 let rose = compare_with_tolerance(next.stretch, at.stretch, resolution) == Comparison::Greater;
                 if rose
                     && let Some(before) = fell.take()
-                    && let Some(place) = self
-                        .least_between([before, at, next], shortest, r)
-                        .and_then(|beyond| proved(&beyond))
+                    && crossing.is_none()
                 {
-                    return Some(place);
+                    crossing = self
+                        .least_between([before, at, next], shortest, r)
+                        .and_then(|beyond| proved(&beyond));
                 }
                 if !rose {
                     fell = Some(at);
                 }
             }
-            let inside = on_run(&next);
-            if (entered && !inside) || closes(&at, &next) {
-                return None;
-            }
+            covered = (entered && !inside) || closes(&at, &next);
             entered |= inside;
-            at = next;
+            (at, deep) = (next, deep_next);
         }
-        None
+        if room == Room::Nowhere && !covered {
+            room = Room::Untold;
+        }
+        (crossing, room)
     }
 
     /// The first station beyond a centre of curvature of either support that narrowing the least stretch between the
@@ -993,7 +1104,9 @@ impl Build<'_> {
         Some(ContactStation {
             x,
             points: [o.a.point, o.b.point],
+            centre: (o.centres[0] + o.centres[1]) * 0.5,
             travel,
+            drift: o.columns[0] * dx[0] + o.columns[1] * dx[1],
             side,
             along,
             rate: dx.map(|d| d / length),
@@ -1471,12 +1584,13 @@ impl Build<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::GeometricAlgorithmsSurface;
     use pm_geometry::test_support::blend_fixtures::{circular, inclined_cylinder, seeds};
     use pm_geometry::{
-        BlendBuild, BlendSection, Circle, Ellipse, Frame, Law, NormalSide, Plane, Sample, Sphere, Surface, SweepMotion,
+        BlendBuild, BlendSection, Circle, Ellipse, Frame, Law, NormalSide, Plane, Sphere, Surface, SweepMotion,
         SweepSurface, Twist, centripetal_nodes,
     };
-    use pm_numerics::{FIT_ACCURACY, acos, asin, cbrt, part_bounds, sin_cos, sqrt};
+    use pm_numerics::{Box2, FIT_ACCURACY, acos, asin, cbrt, part_bounds, sin_cos, sqrt};
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4, FRAC_PI_6, PI, TAU};
 
     /// Walk half a revolution each way from an exact centre. The plane through
@@ -1696,7 +1810,7 @@ mod tests {
     }
 
     /// The place where the supports of the round of radius `r` along the rim of the rod `parts` over `range` of its
-    /// angle prove that it has no cross section ([`BlendSurface::proved_limit`]).
+    /// angle prove that it has no cross section ([`BlendSurface::ball_along`]).
     fn proved_over(parts: &(Surface, Surface, Curve), r: f64, range: (f64, f64)) -> Option<f64> {
         proved_in_order(parts, r, range, WALL_FIRST)
     }
@@ -1704,25 +1818,33 @@ mod tests {
     /// As [`proved_over`], with the wall and the plane as the supports in the order `order` of their indices in
     /// [`rim_round`].
     fn proved_in_order(parts: &(Surface, Surface, Curve), r: f64, range: (f64, f64), order: [usize; 2]) -> Option<f64> {
-        proved_from(parts, r, range, order, rim_seeds(range.0))
+        ball_from(parts, r, range, order, rim_seeds(range.0)).crosses_at
     }
 
-    /// As [`proved_in_order`], from the parameters `seeds` of the start of `range` on the wall and the end.
-    fn proved_from(
+    /// What is told of the ball of the round of radius `r` along the rim of the rod `parts` over `range` of its angle,
+    /// with the supports in the order `order` as for [`proved_in_order`] and from the parameters `seeds` of the start of
+    /// `range` on the wall and the end.
+    fn ball_from(
         parts: &(Surface, Surface, Curve),
         r: f64,
         range: (f64, f64),
         order: [usize; 2],
         seeds: [Vec2; 2],
-    ) -> Option<f64> {
-        let (supports, section) = rim_round(parts, r);
-        BlendSurface::proved_limit(
+    ) -> BallAlong {
+        let (supports, _) = rim_round(parts, r);
+        BlendSurface::ball_along(
             order.map(|i| supports[i].clone()),
-            section,
+            r,
             parts.2.clone(),
             range,
             order.map(|i| seeds[i]),
+            |centre| clearance_of_the_wall(parts, centre),
         )
+    }
+
+    /// How far the nearest point of the whole wall of the swept `parts` lies from `centre`.
+    fn clearance_of_the_wall((wall, _, _): &(Surface, Surface, Curve), centre: Vec3) -> f64 {
+        wall.project(centre, Box2::new(Vec2::ZERO, Vec2::new(TAU, 1.0))).1
     }
 
     /// The orders of the supports of a round of a rim: the wall as the left one, and the plane as the left one.
@@ -1838,6 +1960,48 @@ mod tests {
         }
     }
 
+    /// A rim along which no ball fits is told from one along which it fits at some places. The section of an oblique rod
+    /// is an ellipse with the half axes R and b = R · cos α, whose least radius of curvature is R · cos² α. Up to b a
+    /// larger ball still fits in the middle of the flat sides, away from the tips, and above b it crosses the opposite
+    /// side from everywhere, also where its contacts lie short of every centre of curvature. Just below b it fits only
+    /// along a stretch in the middle of each side, much shorter than a step of the walk: from the place at the angle t
+    /// of the ellipse the axis lies b · √(1 − sin² α cos² t) away along the normal, which is the largest ball that fits
+    /// there. Beside that stretch the ball crosses the wall by less than the walk can tell, so it may stay untold that
+    /// the ball fits there; that it fits nowhere is never said. Neither the order of the supports nor the start of the
+    /// rim matters.
+    #[test]
+    fn a_ball_that_fits_a_wall_nowhere_is_told_from_one_that_fits_at_some_places() {
+        const STARTS: usize = 5;
+        // Half the length of the stretch over R, a tenth of a step of the walk.
+        const STRETCH: f64 = 0.01;
+        for (path, least) in oblique_rods() {
+            let parts = rod(path, None);
+            // b² = R · R cos² α, and sin² α = 1 − b² / R².
+            let narrow = sqrt(ROD * least);
+            let on_a_stretch = narrow * sqrt(1.0 - (1.0 - least / ROD) * STRETCH * STRETCH);
+            for start in (0..STARTS).map(|k| TAU * k as f64 / STARTS as f64) {
+                let whole = (start, start + TAU);
+                for order in [WALL_FIRST, PLANE_FIRST] {
+                    for (r, crosses, room) in [
+                        (least - 0.5, false, &[Room::Somewhere][..]),
+                        (least + 0.01, true, &[Room::Somewhere]),
+                        ((least + narrow) / 2.0, true, &[Room::Somewhere]),
+                        (on_a_stretch, true, &[Room::Somewhere, Room::Untold]),
+                        (narrow + 0.01, true, &[Room::Nowhere]),
+                        (ROD * ROD / narrow + 0.01, true, &[Room::Nowhere]),
+                        (2.0 * ROD, true, &[Room::Nowhere]),
+                    ] {
+                        let ball = ball_from(&parts, r, whole, order, rim_seeds(start));
+                        assert!(
+                            ball.crosses_at.is_some() == crosses && room.contains(&ball.room),
+                            "{path:?}, {order:?}, r = {r} from {start}: {ball:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// The radius of the domes of the tests, in mm: a sphere through the rim of a rod, its centre on the axis of the rim.
     const DOME: f64 = 9.0;
 
@@ -1888,7 +2052,9 @@ mod tests {
         let r = ROD / (1.0 + 1.0 / 400.0) + 1e-3;
         let proved = |parts: &(Surface, Surface, Curve), start: f64, order: [usize; 2]| {
             let whole = (start, start + TAU);
-            proved_from(parts, r, whole, order, dome_seeds(parts, start)).is_some()
+            ball_from(parts, r, whole, order, dome_seeds(parts, start))
+                .crosses_at
+                .is_some()
         };
         let turned = domed(false);
         for k in 0..STARTS {
@@ -1969,10 +2135,11 @@ mod tests {
             for (r, k) in radii.iter().flat_map(|&r| (0..STARTS).map(move |k| (r, k))) {
                 let start = TAU * k as f64 / STARTS as f64;
                 for order in [WALL_FIRST, PLANE_FIRST] {
-                    assert!(
-                        proved_in_order(&parts, r, (start, start + TAU), order).is_some(),
-                        "{path:?}, {order:?}, r = {r} from {start}"
-                    );
+                    let ball = ball_from(&parts, r, (start, start + TAU), order, rim_seeds(start));
+                    assert!(ball.crosses_at.is_some(), "{path:?}, {order:?}, r = {r} from {start}");
+                    // Where the balls form an arc within the domain of the wall, not a ring, the walk ends before it is
+                    // around.
+                    assert_ne!(ball.room, Room::Somewhere, "{path:?}, {order:?}, r = {r} from {start}");
                 }
             }
         }
@@ -1992,16 +2159,17 @@ mod tests {
     const LONG: f64 = 40.0;
     const SHORT: f64 = 2.0;
 
-    /// The place where the supports of the round of radius `r` along the rim of the elliptic wall over `range` of its
-    /// angle prove that it has no cross section.
-    fn proved_on_ellipse(parts: &(Surface, Surface, Curve), r: f64, range: (f64, f64)) -> Option<f64> {
-        let (supports, section) = rim_round(parts, r);
+    /// What is told of the ball of the round of radius `r` along the rim of the elliptic wall over `range` of its angle.
+    fn ball_on_ellipse(parts: &(Surface, Surface, Curve), r: f64, range: (f64, f64)) -> BallAlong {
+        let (supports, _) = rim_round(parts, r);
         let (sin, cos) = sin_cos(range.0);
         let seeds = [
             Vec2::new(range.0.rem_euclid(TAU), 1.0),
             Vec2::new(LONG * cos, SHORT * sin),
         ];
-        BlendSurface::proved_limit(supports, section, parts.2.clone(), range, seeds)
+        BlendSurface::ball_along(supports, r, parts.2.clone(), range, seeds, |centre| {
+            clearance_of_the_wall(parts, centre)
+        })
     }
 
     /// On the rim of an elliptic wall the walk goes once around from any start, also where the tips lie hundreds of
@@ -2015,7 +2183,7 @@ mod tests {
         let parts = elliptic_rim();
         for start in [FRAC_PI_2, 2.0, 3.5, 5.0] {
             assert!(
-                proved_on_ellipse(&parts, 0.3, (start, start + TAU)).is_some(),
+                ball_on_ellipse(&parts, 0.3, (start, start + TAU)).crosses_at.is_some(),
                 "from {start}"
             );
         }
@@ -2024,28 +2192,19 @@ mod tests {
         let reach = root * root;
         let w = asin(sqrt((reach - SHORT * SHORT) / (LONG * LONG - SHORT * SHORT)));
         for (start, expected) in [(FRAC_PI_2, PI - w), (2.0, PI - w), (3.5, TAU - w), (5.0, TAU - w)] {
-            let place = proved_on_ellipse(&parts, r, (start, start + TAU)).expect("a limit of the wall");
+            let ball = ball_on_ellipse(&parts, r, (start, start + TAU));
+            assert_eq!(
+                ball.room,
+                Room::Somewhere,
+                "from {start}: the ball fits along the flat sides"
+            );
+            let place = ball.crosses_at.expect("a limit of the wall");
             // The bisection ends within the linear resolution of travel, which is at least b per unit of the angle.
             assert!(
                 (place - expected).abs() <= 2.0 * LINEAR_RESOLUTION / SHORT,
                 "from {start}: {place} against {expected}"
             );
         }
-    }
-
-    /// Only a constant ball is walked: the same rim with a radius that grows from just below the limit to far above it
-    /// proves nothing, while the constant ball at the larger radius is proved too large.
-    #[test]
-    fn a_ball_of_varying_radius_is_not_proved_too_large() {
-        let parts = rod([(0.0, 0.0), (5.0, 20.0), (10.0, 40.0)], None);
-        let (supports, _) = rim_round(&parts, ROD);
-        let sample = |at, value| Sample { at, value };
-        let growing = Arc::new(BlendSection::circular(Law::Linear(sample(0.0, 7.0), sample(1.0, ROD))));
-        assert_eq!(
-            BlendSurface::proved_limit(supports, growing, parts.2.clone(), (0.0, TAU), rim_seeds(0.0)),
-            None
-        );
-        assert!(proved_over(&parts, ROD, (0.0, TAU)).is_some());
     }
 
     /// With its own radius the ball of a rod whose path leaves the profile at a right angle touches the wall along a

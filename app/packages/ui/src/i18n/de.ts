@@ -2407,7 +2407,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.Unsupported.Strip':
     'Auf {o0} liegt etwas, das die Verrundung oder Fase entfernen würde, etwa ein Loch oder eine andere Kante; das lässt sich noch nicht bauen.',
   'error.Operation.Blend.Unsupported.Fold':
-    'Die Verrundung oder Fase entlang {o0} ist größer als die Krümmung des Bogens, dem sie folgt, und die Blends daneben können dort nicht übernehmen; das lässt sich noch nicht bauen. Ein kleineres Maß wählen.',
+    'Die Verrundung oder Fase entlang {o0} ist größer als der Radius des Bogens, dem sie folgt, und die Verrundungen oder Fasen daneben können dort nicht übernehmen; das lässt sich noch nicht bauen. Ein kleineres Maß wählen oder den Radius des Bogens vergrößern.',
   'error.Operation.Blend.Unsupported.Crease':
     'Die Verrundung oder Fase kann den Knick quer zur Kette bei {o0} nicht überqueren, wo ein verdrehter Sweep über einen Sprung der Krümmung seines Pfads läuft.',
   'error.Operation.Boolean.OpenOperand': '{o0} ist nicht geschlossen.',

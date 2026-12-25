@@ -11,7 +11,7 @@ use pm_geometry::*;
 use pm_numerics::*;
 use pm_trace::{Counter, CounterSet, Trace, TraceLevel, monotonic_clock};
 
-use super::{BLEND_MARCH_HALVINGS, Build, SupportPoint, nearest_solution};
+use super::{BLEND_MARCH_HALVINGS, Build, Room, SupportPoint, nearest_solution};
 use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
 use crate::prelude::*;
 use pm_geometry::test_support::blend_fixtures::{
@@ -3335,7 +3335,7 @@ pub(super) fn tangent_sections(
 
 /// A rolling band between two cylinders with skew axes. Changing the ball radius leaves
 /// the spine fixed and moves the contacts along the cylinders.
-fn eccentric_tubes(radius: f64) -> BlendSurface {
+pub(super) fn eccentric_tubes(radius: f64) -> BlendSurface {
     // The spine has x² + y² = 6² and (y − 1.95)² + z² = 8². It comes closest to the
     // equator of the second cylinder at y = −6, z = √(8² − 7.95²). There the radius of
     // curvature is 6z/8, below one, and symmetry pairs stations on opposite sides of x = 0.
@@ -3383,6 +3383,47 @@ fn the_nearest_fold_of_a_band_is_sought_from_either_end() {
     assert!(folds.len() > 1, "the band folds over a stretch: {folds:?}");
     assert_eq!(b.band_folds(0.0, TAU), folds.first().copied());
     assert_eq!(b.band_folds(TAU, 0.0), folds.last().copied());
+}
+
+#[test]
+fn a_band_folds_throughout_only_where_no_cross_section_goes_forward() {
+    let b = eccentric_tubes(1.0);
+    let knots = b.knots(0.0, TAU);
+    let folded: Vec<usize> = (0..knots.len())
+        .filter(|&i| b.band_folds(knots[i], knots[i]).is_some())
+        .collect();
+    let [first, last] = [folded[0], folded[folded.len() - 1]];
+    assert!(
+        0 < first && first < last && last + 1 < knots.len(),
+        "one stretch: {folded:?}"
+    );
+    assert!(b.band_folds_throughout(knots[first], knots[last]));
+    for (from, to) in [(first - 1, last), (first, last + 1), (0, knots.len() - 1)] {
+        assert!(
+            !b.band_folds_throughout(knots[from], knots[to]),
+            "from knot {from} to {to}"
+        );
+    }
+    assert!(!eccentric_tubes(0.5).band_folds_throughout(0.0, TAU));
+}
+
+#[test]
+fn two_runs_have_room_where_one_has_and_none_only_where_both_are_told() {
+    use Room::{Nowhere, Somewhere, Untold};
+    for (one, other, both) in [
+        (Somewhere, Somewhere, Somewhere),
+        (Somewhere, Nowhere, Somewhere),
+        (Somewhere, Untold, Somewhere),
+        (Nowhere, Nowhere, Nowhere),
+        (Nowhere, Untold, Untold),
+        (Untold, Untold, Untold),
+    ] {
+        assert_eq!(
+            (one.with(other), other.with(one)),
+            (both, both),
+            "{one:?} with {other:?}"
+        );
+    }
 }
 
 #[test]

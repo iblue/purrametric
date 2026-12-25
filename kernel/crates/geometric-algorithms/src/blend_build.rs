@@ -38,7 +38,7 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BlendBuild, BlendCourse, BlendData, BlendDefinition, BlendSection, BlendStart, BlendSupport, BlendSurface,
-    BlendSurfaceError, ContactPoint, Continuation, CrossSection, Curve, DomainLimit, PCurve, SectionRejection,
+    BlendSurfaceError, ContactPoint, Continuation, CrossSection, Curve, DomainLimit, Law, PCurve, SectionRejection,
     SectionSolution, SupportSide,
 };
 use pm_numerics::{
@@ -263,14 +263,62 @@ pub(crate) fn defined(
     built(BlendBuild::new(on_spine, continuation)?, None)
 }
 
+/// What the supports of a round and what lies beside them tell of its ball along a run of an Edge
+/// ([`GeometricAlgorithmsBlendSurface::ball_along`]).
+///
+/// Invariant: `crosses_at` lies in the range of the run. The walk along the balls establishes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BallAlong {
+    /// The place of the Edge beside the contact on the crossed support of the first ball that the walk meets beyond a
+    /// centre of curvature of a support: it crosses that support, and the round has no cross section there. None where
+    /// the walk meets no such ball, which proves nothing.
+    pub crosses_at: Option<f64>,
+    /// Whether the ball fits somewhere on the run.
+    pub room: Room,
+}
+
+/// Whether a ball that touches both supports of a round fits somewhere along a run of an Edge, so that it crosses
+/// nothing of what it must not cross.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Room {
+    /// It fits at a place of the run.
+    Somewhere,
+    /// It crosses something at every place of the run, also between those that were asked.
+    Nowhere,
+    /// Neither is known.
+    Untold,
+}
+
+impl Room {
+    /// The answer for two runs together.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::Room;
+    ///
+    /// assert_eq!(Room::Nowhere.with(Room::Nowhere), Room::Nowhere);
+    /// // One place where it fits is enough, and only both runs together tell that there is none.
+    /// assert_eq!(Room::Untold.with(Room::Somewhere), Room::Somewhere);
+    /// assert_eq!(Room::Nowhere.with(Room::Untold), Room::Untold);
+    /// ```
+    pub fn with(self, other: Room) -> Room {
+        match (self, other) {
+            (Room::Somewhere, _) | (_, Room::Somewhere) => Room::Somewhere,
+            (Room::Untold, _) | (_, Room::Untold) => Room::Untold,
+            (Room::Nowhere, Room::Nowhere) => Room::Nowhere,
+        }
+    }
+}
+
 /// The extension of the geometric algorithms on [`BlendSurface`]: its build from a definition, the extension of its
 /// data to a window, and the questions to it that need an exact cross section. The geometry evaluates the surface on
 /// its data; what solves a cross section is here.
 pub trait GeometricAlgorithmsBlendSurface {
-    /// A place of `edge` in `range` at which the supports `left` and `right` alone prove that a blend with the cross
-    /// section `section` has none: where the ball that touches both lies beyond a centre of curvature of one of them
+    /// A place of `edge` in `range` at which the supports `left` and `right` alone prove that a round of the radius
+    /// `radius` has no cross section: where the ball that touches both lies beyond a centre of curvature of one of them
     /// and so crosses that support. How far a construction of the band gets is not asked, and where a Face on a
-    /// support ends neither.
+    /// support ends neither. And whether the ball fits somewhere along `range`: `clearance` gives for the centre of a
+    /// ball how far the nearest point of what it must not cross lies from it.
     ///
     /// The balls are followed by the travel of a contact point, at each station that of the support whose offset the
     /// ball shrinks most, which stays regular where the centre and the other contact stand still at a centre of
@@ -293,19 +341,28 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// within what the least value rises over a step, a thousandth on a rod; it bisects back to the first contact
     /// beyond one. A ball that only reaches a centre of curvature within the linear resolution is not beyond it.
     ///
+    /// As long as no ball fits, the walk goes on around the whole run, with neighbouring stations so close that they
+    /// tell for every place between them too. Either both lie beyond a centre, the stretch at both farther below 0 than
+    /// it changes between them; or their balls cross deeper together than the way of the centre between them is long:
+    /// a ball crosses as deep as the radius exceeds the clearance about its centre, and that depth changes from place to
+    /// place by no more than the centre moves. What stays unproved is that the curvature of a support does not go back
+    /// and forth within one step, less than a tenth of the radius: that would hide a place at which the ball fits.
+    ///
     /// # Returns
     /// The place of `edge` beside the contact on the crossed support of the first such ball on the run that the walk
-    /// meets, in `range`; empty where nothing is proved: the walk finds no ball beyond a centre of curvature, no ball
-    /// along the run has its contact on either support across it, or the blend is not one of a constant ball between
-    /// two Surfaces. The contacts of a ball many times the radius of a rod lie far along its wall, across the rim from
-    /// a window of its normal planes only, which narrows as the ball grows. The places tried miss it where it is
-    /// narrower than their step, and the search misses it where its continuation from the largest ball of the place
-    /// before keeps a ball across the window without reaching the full radius, since the ball is then not grown from
-    /// `edge` there.
+    /// meets, in `range`, and whether the ball fits somewhere on the run. Neither is told where no ball along the run
+    /// has its contact on either support across it, and where a support is a curve. The contacts of a ball many times
+    /// the radius of a rod lie far along its wall, across the rim from a window of its normal planes only, which
+    /// narrows as the ball grows. The places tried miss it where it is narrower than their step, and the search misses
+    /// it where its continuation from the largest ball of the place before keeps a ball across the window without
+    /// reaching the full radius, since the ball is then not grown from `edge` there. Within the domain of the wall
+    /// such balls form an arc instead of a ring as well: the walk ends where a contact comes to the end of the domain,
+    /// and whether the ball fits stays untold.
     ///
     /// # Preconditions
-    /// `range` has increasing ends in the domain of `edge`, and `seeds` are the parameters of `edge` at the start of
-    /// `range` on the supports.
+    /// `radius` is above 0, `range` has increasing ends in the domain of `edge`, and `seeds` are the parameters of `edge`
+    /// at the start of `range` on the supports. `clearance` gives no less than the distance to the nearest point, and any length from the
+    /// radius on where that lies no nearer than the contacts.
     ///
     /// # Cost
     /// The length of `edge` over `range`. The seed, on each support in turn until one has it: per place tried a Newton
@@ -317,44 +374,49 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// of both supports is the whole cost, at most about 2 (5 K + 3) `BLEND_MARCH_STEPS` solves. Then at most two
     /// walks, each of at most `BLEND_MARCH_STEPS` Newton solves of the section system for every `BLEND_MARCH_STEPS`
     /// steps of a tenth of the radius that the length asks, with the curvatures of both supports and two feet on `edge`
-    /// at each, and those of narrowing per least value of the stretch. A walk whose steps have to be much shorter than
-    /// a tenth of the radius over much of the run ends before it covers it.
+    /// at each, those of narrowing per least value of the stretch, and `clearance` at those that do not lie well beyond
+    /// a centre, up to the first ball that fits. A walk whose steps have to be much shorter than a tenth of the radius
+    /// over much of the run ends before it covers it.
     ///
     /// # Examples
     /// ```
-    /// use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
-    /// use pm_geometry::{BlendSection, BlendSupport, BlendSurface, Circle, Curve, Cylinder, Frame, Law};
-    /// use pm_geometry::{NormalSide, Plane, Surface};
+    /// use pm_geometric_algorithms::{GeometricAlgorithmsBlendSurface, Room};
+    /// use pm_geometry::{BlendSupport, BlendSurface, Circle, Curve, Cylinder, Frame, NormalSide, Plane, Surface};
     /// use pm_numerics::{Vec2, Vec3};
     /// use std::f64::consts::TAU;
-    /// use std::sync::Arc;
     ///
     /// // The inside of the rim of a Cylinder of radius 2 under its top: a ball of 3 crosses the mantle everywhere,
     /// // already at the start; a ball of 1.9 rolls around it.
     /// let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
     /// let top = Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("perpendicular axes");
-    /// let proved = |r: f64| {
-    ///     BlendSurface::proved_limit(
+    /// let along = |r: f64| {
+    ///     BlendSurface::ball_along(
     ///         [
     ///             BlendSupport::Surface(Surface::Cylinder(Cylinder::new(axis, 2.0)), NormalSide::Negative),
     ///             BlendSupport::Surface(Surface::Plane(Plane::new(top)), NormalSide::Negative),
     ///         ],
-    ///         Arc::new(BlendSection::circular(Law::Constant(r))),
+    ///         r,
     ///         Curve::Circle(Circle::new(top, 2.0)),
     ///         (0.0, TAU),
     ///         [Vec2::new(0.0, 3.0), Vec2::new(2.0, 0.0)],
+    ///         // The mantle lies 2 from the axis.
+    ///         |centre| 2.0 - Vec2::new(centre.x, centre.y).length(),
     ///     )
     /// };
-    /// assert!(proved(3.0).is_some_and(|place| place.abs() < 1e-9));
-    /// assert_eq!(proved(1.9), None);
+    /// // Beyond the axis the ball touches the mantle from the far side and crosses it all around the rim.
+    /// let large = along(3.0);
+    /// assert!(large.crosses_at.is_some_and(|at| at.abs() < 1e-9) && large.room == Room::Nowhere);
+    /// let small = along(1.9);
+    /// assert_eq!((small.crosses_at, small.room), (None, Room::Somewhere));
     /// ```
-    fn proved_limit(
+    fn ball_along(
         supports: [BlendSupport; 2],
-        section: Arc<BlendSection>,
+        radius: f64,
         edge: Curve,
         range: (f64, f64),
         seeds: [Vec2; 2],
-    ) -> Option<f64>;
+        clearance: impl Fn(Vec3) -> f64,
+    ) -> BallAlong;
 
     /// Rolls between two known terminal sections on open supports. The
     /// two pairs of contact parameters are in support order, at the start
@@ -670,6 +732,17 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// Per knot an exact cross section and the first derivatives of the fit.
     fn band_folds(&self, from: f64, to: f64) -> Option<f64>;
 
+    /// Whether the band folds everywhere from `from` to `to` ([`BlendSurface::band_folds_throughout_with`]), with the
+    /// exact cross sections of [`Self::section_at`].
+    ///
+    /// # Preconditions
+    /// `from` < `to`.
+    ///
+    /// # Cost
+    /// Per knot, and some tens of times per knot at which the band goes forward most, an exact cross section and the
+    /// first derivatives of the fit.
+    fn band_folds_throughout(&self, from: f64, to: f64) -> bool;
+
     /// Find a single ridge inside a closed band of balls of constant radius.
     /// The two PCurves bound the region covered by other balls. Returns none
     /// for a regular band, a ridge reaching the contacts or an unresolved fold.
@@ -837,20 +910,25 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         Build::of(&build).between_contacts(end)
     }
 
-    fn proved_limit(
+    fn ball_along(
         [left, right]: [BlendSupport; 2],
-        section: Arc<BlendSection>,
+        radius: f64,
         edge: Curve,
         range: (f64, f64),
         seeds: [Vec2; 2],
-    ) -> Option<f64> {
-        let start = BlendStart::Edge(seeds);
-        let definition = frames::framed(BlendDefinition::new(left, right, section, edge, range, start).ok()?);
-        if !guide::can_follow_centres(&definition) {
-            return None;
+        clearance: impl Fn(Vec3) -> f64,
+    ) -> BallAlong {
+        let section = Arc::new(BlendSection::circular(Law::Constant(radius)));
+        let build = BlendDefinition::new(left, right, section, edge, range, BlendStart::Edge(seeds))
+            .map(frames::framed)
+            .and_then(|definition| BlendBuild::new(definition, None));
+        match build {
+            Ok(build) if guide::can_follow_centres(build.definition()) => Build::of(&build).ball_along(clearance),
+            Ok(_) | Err(_) => BallAlong {
+                crosses_at: None,
+                room: Room::Untold,
+            },
         }
-        let build = BlendBuild::new(definition, None).ok()?;
-        Build::of(&build).proved_limit()
     }
 
     fn new(
@@ -994,6 +1072,10 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
 
     fn band_folds(&self, from: f64, to: f64) -> Option<f64> {
         self.band_folds_with(from, to, |u| self.section_at(u))
+    }
+
+    fn band_folds_throughout(&self, from: f64, to: f64) -> bool {
+        self.band_folds_throughout_with(from, to, |u| self.section_at(u))
     }
 
     fn contact_pcurves(&self, side: SupportSide, u0: f64, u1: f64) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {

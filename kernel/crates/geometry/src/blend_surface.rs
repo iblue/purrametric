@@ -98,7 +98,7 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, InnerProductSpace, Jet, Jet3,
+    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, Extremum, FIT_ACCURACY, InnerProductSpace, Jet, Jet3,
     LINEAR_RESOLUTION, Newton, Placement, Range, SolveError, SymmetricEigen2, Transform, UpperBound, Vec2, Vec3,
     VectorSpace, atan2, bernstein_value_and_slope, clamp_exact, classify, compare_exact, compare_parameters,
     compare_with_tolerance, equal_exact, is_sliver, larger_exact, largest_exact, same_parameter, smaller_exact, sqrt,
@@ -184,6 +184,12 @@ const CONTACT_PIECE_HALVINGS: usize = 8;
 /// needs a little of the surface beyond; a chord has no other end, and every bound of a span needs one. Depends on
 /// nothing else: the unit of v is the half width of the band.
 pub const CHORD_PLACE_REACH: f64 = 4.0;
+
+/// The width to which the place is narrowed at which a band goes forward most
+/// ([`BlendSurface::band_folds_throughout_with`]), as a share of the spans about a knot: a ten-thousandth. The motion is
+/// level there, so that its greatest value is found to about the square of that share of what it changes over them, below
+/// what the accuracy of the fit leaves of it.
+const MOST_FORWARD_WIDTH: f64 = 1e-4;
 
 /// The cross section of a blend at u in the frame of its profile ([`SectionProfile`]): the circle and the contact
 /// points on it, or the chord or the conic through them.
@@ -2361,36 +2367,72 @@ impl BlendSurface {
         Some((rate.centre.dot(a), rate.x.dot(a), rate.y.dot(a)))
     }
 
-    /// The first knot of the fit from `from` towards `to`, in either direction along u, at which the band between the
-    /// contact points does not move forward everywhere: a point of the cross section between them whose derivative by u
-    /// has no positive component along the direction a in which the cross section moves, the normal of its plane. There
-    /// the band folds over itself (a swallowtail): for a constant radius r that component is |M′| · (1 − r · κ · cos
-    /// θ), κ the curvature of the path M of the centre and θ the angle between the radius vector to the point and the
-    /// principal normal of M, so it vanishes where the path of the centre is curved more tightly than the radius
-    /// reaches towards its centre of curvature. At the contact points it is the check that a contact curve runs
-    /// backwards; between them a full round of a curved wall folds at its shoulder while both contact curves still run
-    /// forward. Empty where the band moves forward at every knot or a knot has no cross section (where the fit ends,
-    /// which the domain reports).
+    /// The least motion along the edge of the points of the cross section `section` at u between its contact points, per
+    /// u: the least component of their derivatives by u along the direction a in which the cross section moves, the
+    /// normal of its plane. Where it is not above 0 ([`Self::runs_forward`]) the band folds over itself (a
+    /// swallowtail): for a constant radius r that component is |M′| · (1 − r · κ · cos θ), κ the curvature of the path M
+    /// of the centre and θ the angle between the radius vector to the point and the principal normal of M, so it
+    /// vanishes where the path of the centre is curved more tightly than the radius reaches towards its centre of
+    /// curvature. At the contact points it is the check that a contact curve runs backwards; between them a full round
+    /// of a curved wall folds at its shoulder while both contact curves still run forward. None where the section spans
+    /// no plane.
     ///
     /// Along u the component is A + B · cos v + C · sin v with A = M′ · a, B = X′ · a, C = Y′ · a, the derivatives of
-    /// the fit at the knot, over the arc of v between the exact contact points: its least value in closed form
-    /// ([`Wave::range`]). A band that moves forward by a small margin is regular but badly conditioned: |S_u| is
-    /// small, and the parameters of a point on it move fast along u. A round of r = 18 over the rounds of a cut
-    /// spindle folds at a knot where 1 − r · κ · cos θ = −0.022, and beside it, where the factor was about 0.05, the
-    /// corrector of an intersection on the band no longer converged; the check fails only the fold, a band that moves
-    /// forward everywhere passes.
+    /// the fit at u, over the arc of v between the exact contact points: its least value in closed form
+    /// ([`Wave::range`]).
     ///
-    /// A surface whose supports become tangent at both ends ([`BlendRunOuts::touches`]) is checked at its contact
+    /// A surface whose supports become tangent at both ends ([`BlendRunOuts::touches`]) is asked at its contact
     /// points only: its band closes at both run-outs in the limit of its cross section, so that no blend beside it
     /// takes over and nothing cuts it between its contact curves, and it goes through a fold of its shoulder as the
     /// rolled surface. An end where a contact curve meets the edge ([`RunOutEnd::Meets`]) has a cross section solved as
     /// anywhere else, no limit, and counts as any other end.
     ///
-    /// A surface whose supports become tangent at one end only is checked across its band as any other. Where the
+    /// A surface whose supports become tangent at one end only is asked across its band as any other. Where the
     /// chain goes on at its other end into a blend beside it, which cuts the band between its contact curves, a fold of
     /// the shoulder there stays in the face: a round of r = 1.5 that runs on from a round of r = 1 into its run-out
     /// along an arc whose centre path bends more tightly than the radius at the joint (1 − r · κ · cos θ = −0.2 at the
-    /// shoulder) folded its face there, an invalid body, where checked at its contact points only.
+    /// shoulder) folded its face there, an invalid body, where asked at its contact points only.
+    ///
+    /// # Preconditions
+    /// u lies in [`Self::data_range`], and `section` is the exact cross section of this surface there.
+    ///
+    /// # Cost
+    /// The first derivatives of the fit at u.
+    fn band_motion(&self, u: f64, section: &CrossSection) -> Option<f64> {
+        let profile = self.profile();
+        let motion = self.section_motion(u, section.x, section.y)?;
+        let (vl, vr) = (section.contacts[0].v, section.contacts[1].v);
+        Some(
+            if matches!(self.definition.start, BlendStart::RunOuts(r) if r.touches().iter().all(Option::is_some)) {
+                smaller_exact(
+                    profile.least_motion(motion, vl, vl),
+                    profile.least_motion(motion, vr, vr),
+                    "the motion at both contact points, the smaller of which decides; a tie changes nothing",
+                )
+            } else {
+                profile.least_motion(motion, vl, vr)
+            },
+        )
+    }
+
+    /// Whether a band whose least motion is `motion` ([`Self::band_motion`]) goes forward. u runs along the spine as a
+    /// length, so the motion per u is a ratio of lengths, the sine of an angle: below the angular resolution the band
+    /// stands still, which folds as well.
+    fn runs_forward(motion: f64) -> bool {
+        match classify(motion, ANGULAR_RESOLUTION) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        }
+    }
+
+    /// The first knot of the fit from `from` towards `to`, in either direction along u, at which the band between the
+    /// contact points does not move forward everywhere ([`Self::band_motion`]): there it folds. Empty where the band
+    /// moves forward at every knot or a knot has no cross section (where the fit ends, which the domain reports).
+    ///
+    /// A band that moves forward by a small margin is regular but badly conditioned: |S_u| is small, and the parameters
+    /// of a point on it move fast along u. A round of r = 18 over the rounds of a cut spindle folds at a knot where
+    /// 1 − r · κ · cos θ = −0.022, and beside it, where the factor was about 0.05, the corrector of an intersection on
+    /// the band no longer converged; the check fails only the fold, a band that moves forward everywhere passes.
     ///
     /// The exact cross section comes from `section`; this function solves none itself. A knot where `section` gives
     /// an error has no cross section to fold: it is passed over, and where every knot fails, nothing is said to fold.
@@ -2415,31 +2457,69 @@ impl BlendSurface {
             }
         };
         on_the_way.into_iter().find(|&u| {
-            let Ok(c) = section(u) else {
-                return false;
-            };
-            let profile = self.profile();
-            let Some(motion) = self.section_motion(u,c.x,c.y) else {
-                return false;
-            };
-            let (vl, vr) = (c.contacts[0].v, c.contacts[1].v);
-            let forward =
-                if matches!(self.definition.start, BlendStart::RunOuts(r) if r.touches().iter().all(Option::is_some)) {
-                    smaller_exact(
-                        profile.least_motion(motion, vl, vl),
-                        profile.least_motion(motion, vr, vr),
-                        "the motion at both contact points, the smaller of which decides; a tie changes nothing",
-                    )
-                } else {
-                    profile.least_motion(motion, vl, vr)
-                };
-            // The band folds where it does not move forward. u runs along the spine as a length, so the motion per u
-            // is a ratio of lengths, the sine of an angle: below the angular resolution the band stands still, which
-            // folds as well.
-            match classify(forward, ANGULAR_RESOLUTION) {
-                Comparison::Greater => false,
-                Comparison::Less | Comparison::Within => true,
+            section(u)
+                .ok()
+                .and_then(|c| self.band_motion(u, &c))
+                .is_some_and(|motion| !Self::runs_forward(motion))
+        })
+    }
+
+    /// Whether the band folds everywhere from `from` to `to`: no cross section there goes forward all the way between
+    /// its contact points ([`Self::band_motion`]). It is asked at the knots of the fit and, for the places between
+    /// them, where the band goes forward most: in the two spans about every knot at which it goes no less forward than
+    /// at the knots beside it, narrowed to [`MOST_FORWARD_WIDTH`] of them ([`Extremum::maximize`]). Over a span the fit
+    /// is one polynomial. That the band goes forward somewhere inside a span and less at both its ends than at the
+    /// knots beside them is not seen.
+    ///
+    /// The exact cross section comes from `section`. Where it gives an error, nothing is said of that place, and so not
+    /// that the band folds everywhere.
+    ///
+    /// # Preconditions
+    /// `from` < `to`; `section` as for [`Self::band_folds_with`].
+    ///
+    /// # Cost
+    /// Per knot, and some tens of times per knot of the most motion, an exact cross section from `section` and the first
+    /// derivatives of the fit.
+    pub fn band_folds_throughout_with(
+        &self,
+        from: f64,
+        to: f64,
+        section: impl Fn(f64) -> Result<CrossSection, BlendSurfaceError>,
+    ) -> bool {
+        let motion_at = |u: f64| section(u).ok().and_then(|c| self.band_motion(u, &c));
+        let knots = self.knots(from, to);
+        let Some(motions) = knots.iter().map(|&u| motion_at(u)).collect::<Option<Vec<f64>>>() else {
+            return false;
+        };
+        if motions.iter().any(|&motion| Self::runs_forward(motion)) {
+            return false;
+        }
+        let no_less = |k: usize, beside: usize| {
+            compare_exact(
+                motions[k],
+                motions[beside],
+                "the motions at two knots beside each other; where both are the same, the spans about both are asked",
+            ) != Ordering::Less
+        };
+        let last = knots.len() - 1;
+        (0..=last).all(|k| {
+            let (before, after) = (k.saturating_sub(1), (k + 1).min(last));
+            if !no_less(k, before) || !no_less(k, after) {
+                return true;
             }
+            let mut told = true;
+            let (_, most) = Extremum::maximize(
+                |u| {
+                    motion_at(u).unwrap_or_else(|| {
+                        told = false;
+                        f64::NEG_INFINITY
+                    })
+                },
+                knots[before],
+                knots[after],
+                (knots[after] - knots[before]) * MOST_FORWARD_WIDTH,
+            );
+            told && !Self::runs_forward(most)
         })
     }
 

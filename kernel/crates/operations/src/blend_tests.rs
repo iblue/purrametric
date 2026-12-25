@@ -6698,30 +6698,98 @@ fn a_fold_at_an_arc_that_is_no_circle_is_no_proof_that_the_blend_is_too_large() 
     }
 }
 
+/// What a blend of an edge is refused with, or that it is built.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Refusal {
+    None,
+    Fold,
+    Limit,
+}
+
+/// What the blend of `edge` with `section` alone is refused with, in a copy of `world`.
+fn refusal_of(world: &World, body: BodyId, edge: EdgeId, section: BlendSection) -> Refusal {
+    let mut world = world.clone();
+    let name = format!("{section:?}");
+    match blend_sections(
+        &mut world,
+        body,
+        &[(vec![edge], Arc::new(section))],
+        BlendOptions::default(),
+    ) {
+        Ok(_) => Refusal::None,
+        Err(BlendError::Unsupported(BlendUnsupported::Fold(folded))) if folded == edge => Refusal::Fold,
+        Err(BlendError::NoSection(limited, stop)) if limited == edge && stop.rejection.is_none() => Refusal::Limit,
+        Err(other) => panic!("{name}: {other:?}"),
+    }
+}
+
+/// The chamfer of `on_top` on the left of an edge, 1 on its right.
+fn chamfer_on_top(on_top: f64) -> BlendSection {
+    BlendSection::EdgeChord(EdgeChord::Lengths([on_top, 1.0]))
+}
+
 #[test]
-fn a_fold_where_nothing_goes_on_beyond_the_arc_is_a_limit_of_the_size() {
-    // The arc of the segment of an ellipse ends at sharp corners. It is curved with the radius 12²/20 = 7.2 at the
-    // middle: the point 7.5 inwards of the edge runs backwards there, and no blend beside the arc closes the band.
+fn a_fold_is_a_limit_of_the_size_only_where_the_blend_goes_forward_nowhere() {
+    // The rim of an elliptic rod is curved with radii between 10²/12 = 8.33 at its tips and 12²/10 = 14.4 along its
+    // flat sides. A chamfer runs backwards where the point it reaches on the top is farther than the radius: between
+    // the two it still goes forward along the flat sides, beyond 14.4 nowhere. A ball between 8.33 and 10 rolls along
+    // the flat sides only, and one larger than 10 crosses the opposite side from everywhere.
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let outline = [ProfileLoop {
+        segments: vec![ProfileSegment {
+            curve: Curve::Ellipse(Ellipse::new(frame, 12.0, 10.0)),
+            t0: 0.0,
+            t1: 2.0 * PI,
+            direction: Direction::Along,
+            name: Name::numbered(None, Token::Circle, 1),
+        }],
+        corners: vec![],
+    }];
+    let rod = extruded(&mut world, 1, 0.0, &outline, 20.0);
+    name_all(&mut world);
+    let rim = world
+        .body(rod)
+        .edges()
+        .find(|e| e.is_ring() && e.middle().z > 10.0)
+        .expect("the upper rim")
+        .id();
+    let ball = |r: f64| BlendSection::circular(Law::Constant(r));
+    for (section, refused) in [
+        (chamfer_on_top(7.0), Refusal::None),
+        (chamfer_on_top(9.0), Refusal::Fold),
+        // Forward only so close to the middles of the flat sides that no knot of the band need lie there.
+        (chamfer_on_top(14.39), Refusal::Fold),
+        (chamfer_on_top(14.41), Refusal::Limit),
+        (chamfer_on_top(20.0), Refusal::Limit),
+        (ball(7.0), Refusal::None),
+        (ball(9.0), Refusal::Fold),
+        (ball(9.99), Refusal::Fold),
+        (ball(10.01), Refusal::Limit),
+        (ball(20.0), Refusal::Limit),
+        // So far beyond the rod that its contacts lie beside the rim from a part of it only.
+        (ball(150.0), Refusal::Limit),
+    ] {
+        let name = format!("{section:?}");
+        assert_eq!(refusal_of(&world, rod, rim, section), refused, "{name}");
+    }
+}
+
+#[test]
+fn a_fold_inside_an_arc_that_ends_at_sharp_corners_is_no_limit_of_the_size() {
+    // The arc of the segment of an ellipse is its whole chain. It is curved with the radius 12²/20 = 7.2 at the middle
+    // and less towards its ends: the point 7.5 inwards of the edge runs backwards around the middle and forward again
+    // before both ends. The arc runs against the clock seen from above, the top on its left.
     let mut world = World::new();
     let body = ellipse_segment(&mut world, 10.0);
     let rim = world
         .body(body)
         .edges()
         .find(|e| matches!(e.curve(), Curve::Ellipse(_)) && e.middle().z > 5.0)
-        .map(|e| e.id())
-        .expect("the upper rim of the arc");
-    for (on_top, fits) in [(6.5, true), (7.5, false)] {
-        // The arc runs against the clock seen from above, the top on its left.
-        let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([on_top, 1.0])));
-        let mut world = world.clone();
-        match blend_sections(&mut world, body, &[(vec![rim], section)], BlendOptions::default()) {
-            Err(BlendError::NoSection(edge, stop)) => {
-                assert!(!fits && stop.rejection.is_none() && edge == rim, "{on_top}: {stop:?}");
-            }
-            Ok(_) => assert!(fits, "{on_top} fits nowhere at the middle of the arc"),
-            Err(other) => assert!(fits, "{on_top}: {other:?}"),
-        }
-    }
+        .expect("the upper rim of the arc")
+        .id();
+    assert_eq!(refusal_of(&world, body, rim, chamfer_on_top(6.5)), Refusal::None);
+    assert_eq!(refusal_of(&world, body, rim, chamfer_on_top(7.5)), Refusal::Fold);
 }
 
 /// A prism 10 high whose top rim runs from (0, 0) to (10, 0) and goes on from there at the angle `phi`, 10 long: the

@@ -4,6 +4,7 @@
 //! [`BlendSurface::contact_pcurves_with`]), and the closed forms of a folded blend against the general way.
 
 use pm_geometry::SectionStop;
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::test_support::blend_fixtures::box_parts;
@@ -101,12 +102,16 @@ fn the_closures_of_the_build_are_asked_where_the_evaluation_needs_an_exact_cross
         });
         assert_eq!(*asked.borrow(), knots[..up_to].to_vec());
     }
-    // Where the build has no cross section, nothing is said to fold.
+    // Where the build has no cross section, nothing is said to fold, and nothing to fold throughout.
     let b = box_round();
-    assert_eq!(
-        b.band_folds_with(0.0, 10.0, |u| Err(BlendSurfaceError::NoSection(SectionStop::limit(u)))),
-        None
-    );
+    let none = |u: f64| Err(BlendSurfaceError::NoSection(SectionStop::limit(u)));
+    assert_eq!(b.band_folds_with(0.0, 10.0, none), None);
+    let folding = super::tests::eccentric_tubes(1.0);
+    let folds = |u: &f64| folding.band_folds(*u, *u).is_some();
+    let stretch: Vec<f64> = folding.knots(0.0, TAU).into_iter().filter(folds).collect();
+    let (from, to) = (stretch[0], stretch[stretch.len() - 1]);
+    assert!(folding.band_folds_throughout_with(from, to, |u| folding.section_at(u)));
+    assert!(!folding.band_folds_throughout_with(from, to, none));
     // The contact curves the fit carries ask for no exact contact point; where its chunks carry the contact points
     // less accurately than the curves need, every place of the fits is asked once, and the curves are those through
     // the exact points.

@@ -1,6 +1,6 @@
 # Blends around an arc that bends more tightly than they are wide
 
-**Status:** built for circular arcs between two blends, for rounds and for chamfers of all measures, and for a ring that folds inside. An arc of any other Curve between two blends is refused ([Open](#open)).
+**Status:** built for circular arcs between two blends, for rounds and for chamfers of all measures, and for a ring that folds inside. Any other fold is refused ([Open](#open)), as too big only where that is proven ([When a blend is too big](#when-a-blend-is-too-big)).
 
 ## Goal
 
@@ -31,8 +31,30 @@ The other way to read the size was to end the chain at the joint before the arc,
 | The same, and the contact Curves of the blends beside the arc do not cross, as at the half circle of a slot narrower than twice the size | Refused, `Blend.Unsupported.Fold`. |
 | The same, and a blend beside the arc folds itself, or touches another Face on the side of the fold | Refused, `Blend.Unsupported.Fold`. |
 | An arc of any other Curve between two blends of the chain | Refused, `Blend.Unsupported.Fold`: the shape exists, its trim is not built ([Open](#open)). |
-| The chain ends at the arc, or it is a rim that closes on itself as a circle | Refused, `Blend.TooBig`: no other place of the chain takes away what the band would need beyond the axis. The rim of a rod of radius 5 has no chamfer of 6 on its top. |
-| A closed Curve on which only a part bends more tightly than the blend is wide, as the rim of a slanted hole | The band meets itself in a sharp Edge between two points inside it ([A ridge inside a closed band](fillet-centres.md#a-ridge-inside-a-closed-band)). |
+| An arc of any Curve at an end of the chain, with a blend on its other side | Refused, `Blend.Unsupported.Fold`: that blend goes on into the Face that ends the arc. Not built ([Open](#open)). |
+| A closed Curve on which only a part bends more tightly than the blend is wide, as the rim of a slanted hole, and both contact Curves run forward everywhere | The band meets itself in a sharp Edge between two points inside it ([A ridge inside a closed band](fillet-centres.md#a-ridge-inside-a-closed-band)). |
+| A Curve alone in its chain on which the blend goes forward in one part and not in the other, and it is not the case before | Refused, `Blend.Unsupported.Fold` ([Open](#open)). |
+| A Curve alone in its chain on which the blend goes forward nowhere | Refused, `Blend.TooBig`. The rim of a rod of radius 5 has no chamfer of 6 on its top. |
+
+## When a blend is too big
+
+`Blend.TooBig` says that the shape asked for does not exist, at the size asked for. A fold says so only where the blend goes forward at no place of its chain: then no part of a band is left that could bound anything. Where it goes forward somewhere, the cross sections there take away what the folded ones leave open, and the refusal is `Blend.Unsupported.Fold`, which says nothing of the size.
+
+At a place of an Edge alone, that a contact point lies beyond a centre of curvature proves nothing: it is where a fold begins. The ellipse shows both limits. On a rod whose section is an ellipse with the half axes 12 and 10 the least radius of curvature is 10² / 12 = 8.33, at the tips, and the largest 12² / 10 = 14.4, in the middle of the flat sides.
+
+| Size on the top | Chamfer | Round |
+|---|---|---|
+| 7 | builds | builds |
+| 9 | a fold: the band runs back at the tips and goes forward along the flat sides | a fold: the ball crosses the wall at the tips and fits along the flat sides |
+| 11 | a fold | too big: a ball above the shorter half axis fits nowhere inside the ellipse, since it crosses the opposite side |
+| 15 | too big: the band runs back everywhere | too big |
+
+Both are asked of every place of the chain, not of some of them:
+
+- **A ball fits nowhere.** The walk along the balls ([the proof](fillet-centres.md)) goes around the whole chain, as long as it finds no ball that fits. At a station the ball crosses a Face as deep as the radius exceeds the distance of the Face from its centre. That depth changes from place to place by no more than the centre moves, so two neighbouring stations tell for every place between them where both depths together exceed the way of the centre between them; else the walk goes closer. Where the ball lies well beyond a centre of curvature at both stations, it does so between them as well. Where the walk does not come around the chain, as for a ball many times larger than a rod, a smaller ball is asked instead: where that one fits nowhere, the larger one does not either.
+- **A chamfer goes forward nowhere.** The motion of its cross section is asked at the knots of its fit and, between them, where it is greatest.
+
+A chain of more than one Edge is never refused as too big for a chamfer that folds, also where all of them fold, as on a circle divided into two arcs: that is the weaker claim, not a false one.
 
 ## The cone of a chamfer
 
@@ -52,5 +74,6 @@ It goes on without a step at a = ρ, and it does not know of apices or sharp Edg
 
 ## Open
 
-1. **Arcs that are no circles.** Along an ellipse or a spline the band folds as well, but not in one point: it meets itself in a sharp Edge that begins inside the band and runs over the joints. Where the chain goes on at both ends, such an arc is refused with `Blend.Unsupported.Fold`, not with `Blend.TooBig`: nothing is proven of the size.
-2. **An arc no larger than the resolution beyond the blend.** Where the apex and the crossing are closer than the shortest Edge, one Vertex could stand for both.
+1. **Arcs that are no circles.** Along an ellipse or a spline the band folds as well, but not in one point: it meets itself in a sharp Edge that begins inside the band and runs over the joints.
+2. **An arc at an end of the chain.** By the principle the blend before the arc goes on beyond the crossing with the band of the arc, into the Face that ends it. As at a fold inside the chain, nothing jumps at the size of the arc.
+3. **An arc no larger than the resolution beyond the blend.** Where the apex and the crossing are closer than the shortest Edge, one Vertex could stand for both.
