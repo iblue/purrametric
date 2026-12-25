@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 3,
     "name": "Fillet 4",
-    "error": "Operation.Blend.TooBig"
+    "error": "Operation.Blend.Unsupported.Fold"
   },
   "bodies": [
     {
@@ -50,13 +50,13 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 44
+        "CurveEvaluations": 60
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 436,
+        "CurveEvaluations": 460,
         "CurveSurfaceIntersections": 24,
         "Projections": 24,
         "SurfaceEvaluations": 264
@@ -66,13 +66,13 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 88,
-        "CurveEvaluations": 6192,
+        "CurveEvaluations": 6876,
         "CurveSurfaceIntersections": 120,
         "FaceIntersections": 8,
         "IsolationParts": 1456,
         "LeafCopies": 37,
-        "Projections": 2126,
-        "RootSteps": 9222,
+        "Projections": 2196,
+        "RootSteps": 9340,
         "SurfaceEvaluations": 2324,
         "SurfaceIntersections": 16
       }
@@ -80,19 +80,20 @@
     {
       "feature": "Fillet 4",
       "counters": {
-        "BlendSections": 700,
-        "Classifications": 28,
-        "CurveEvaluations": 3807,
+        "BlendSections": 802,
+        "Classifications": 44,
+        "CurveEvaluations": 4727,
         "CurveSurfaceIntersections": 32,
         "Fits": 4,
         "LeafCopies": 19,
         "MatrixRounds": 816,
-        "NewtonSolves": 1340,
-        "NewtonSteps": 1140,
-        "Projections": 113,
+        "NewtonSolves": 1595,
+        "NewtonSteps": 1477,
+        "NotConverged": 5,
+        "Projections": 242,
         "QuadratureIntervals": 2,
-        "RootSteps": 78,
-        "SurfaceEvaluations": 8546,
+        "RootSteps": 144,
+        "SurfaceEvaluations": 10292,
         "SurfaceIntersections": 4
       }
     }

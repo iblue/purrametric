@@ -1,9 +1,9 @@
-# The Body is the one before the Fillet. That no ball fits is checked on the Faces of the paw, see the description.
-description = "The Fillet of 2.5 mm at the foot of the leaning cylinder on the SubD paw (the same Body as the round of 1.5 mm, bugs/round-r1-5-of-the-foot-of-a-leaning-cylinder-whose-end-face-leaves-a-subd-paw), from bug report 2026-12-22-fillet-ankle-on-subd. No round of that radius exists: in front of the cylinder the paw dips to a groove between two toes, in the plane of symmetry y = 0. The ball of 2.5 mm that touches the cylinder there rests on both flanks of the groove, at y = -0.47 and y = 0.47 mm, 2 µm above its bottom (points of the Faces of the paw on grids of 300 × 300 against the ball), so the contact of the round jumps from one flank to the other. A ball of 2.43 mm still touches the bottom, one of 2.45 mm does not; the Fillet builds up to 2.4 mm. The bands of the two Edges that meet in the plane of symmetry have the same ball there and two contacts on the paw: TooBig on the Edge in front."
+# The Body is the one before the Fillet. That the ball rests on both flanks is checked on the Faces of the paw, see the description.
+description = "The Fillet of 2.5 mm at the foot of the leaning cylinder on the SubD paw (the same Body as the round of 1.5 mm, bugs/round-r1-5-of-the-foot-of-a-leaning-cylinder-whose-end-face-leaves-a-subd-paw), from bug report 2026-12-22-fillet-ankle-on-subd. In front of the cylinder the paw dips to a groove between two toes, in the plane of symmetry y = 0, more tightly curved than the ball. The ball of 2.5 mm that touches the cylinder there rests on both flanks of the groove, at y = -0.47 and y = 0.47 mm, 2 µm above its bottom (points of the Faces of the paw on grids of 300 × 300 against the ball), so the contact of the round jumps from one flank to the other, and the round folds between them. A ball of 2.43 mm still touches the bottom, one of 2.45 mm does not; the Fillet builds up to 2.4 mm. The bands of the two Edges that meet in the plane of symmetry have the same ball there and two contacts on the paw: a fold on the Edge in front, which is not built. It is no limit of the size, since the round goes forward on both sides of the groove."
 
 [fails]
 feature = "Fillet 1"
-error = "Operation.Blend.TooBig"
+error = "Operation.Blend.Unsupported.Fold"
 
 [[bodies]]
 name = "Subd 1 · Body(Subd 1 / CageFace 1)"
