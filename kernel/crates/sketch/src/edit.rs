@@ -389,9 +389,10 @@ impl Sketch {
     /// the contradicting constraints, [`SketchError::Against`] with those of this sketch that a constraint contradicts
     /// which a tool of the batch made ([`Sketch::told`]), [`SketchError::NotConverged`]. Underdetermined is no error.
     /// Where an entity that has a size has none with the edits, [`SketchError::Overconstrained`] with the constraints
-    /// that hold it at nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]). Where a curve
-    /// of a Surface Sketch comes to lie over itself, [`SketchError::OverlapsItself`] ([`Sketch::winding`]). A piece the
-    /// batch cut off an entity of this sketch is not there after a refusal: the error names the entity.
+    /// that hold it at nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]), and so where a
+    /// spline that has a curve has none with them, e.g. as it would run back on itself ([`Sketch::uncurving`]). Where a
+    /// curve of a Surface Sketch comes to lie over itself, [`SketchError::OverlapsItself`] ([`Sketch::winding`]). A
+    /// piece the batch cut off an entity of this sketch is not there after a refusal: the error names the entity.
     ///
     /// # Cost
     /// The edits (each O(1) to O(entities + constraints)), one solve and one QR decomposition of the Jacobian,
@@ -426,6 +427,9 @@ impl Sketch {
             return Err(refusal);
         }
         if let Some(refusal) = self.winding(&solved.sketch) {
+            return Err(refusal);
+        }
+        if let Some(refusal) = self.uncurving(&solved.sketch, edits, &created) {
             return Err(refusal);
         }
         Ok((solved.analyzed(), created))

@@ -387,3 +387,56 @@ fn a_handle_that_something_else_is_built_on_stays_and_the_piece_gets_one_of_its_
     assert_ne!(own, handle);
 }
 
+#[test]
+fn an_edit_that_would_take_a_spline_its_curve_is_refused_with_the_spline() {
+    let mut s = empty();
+    let points: Vec<SketchPointId> = [(0.0, 0.0), (40.0, 9.0), (20.0, 0.0)]
+        .map(|(x, y)| point(&mut s, x, y))
+        .to_vec();
+    let bent = points[1];
+    let spline = entity(
+        &mut s,
+        EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points,
+            degree: 2,
+            closed: false,
+            knots: None,
+        }),
+    );
+    let [from, to] = [(-10.0, 0.0), (-30.0, 0.0)].map(|(x, y)| point(&mut s, x, y));
+    let axis = line(&mut s, from, to);
+    for p in [from, to] {
+        crate::test_support::fix(&mut s, p);
+    }
+    for &p in &s.entity(spline).geometry.points()[..] {
+        if p != bent {
+            crate::test_support::fix(&mut s, p);
+        }
+    }
+    // The point between its ends comes on their line beyond one of them: the spline would run back on itself.
+    let on_the_line = condition(G::PointOnCurve {
+        point: named(&s.point(bent).name),
+        curve: name(&s, axis),
+    });
+    let refused = SketchError::Degenerate(s.entity(spline).name.clone());
+    assert_eq!(s.edit(&[on_the_line]).err(), Some(refused));
+}
+
+#[test]
+fn a_bridge_that_would_run_back_on_itself_is_refused() {
+    // Both ends look away from each other along one line.
+    let mut s = empty();
+    let ends = [(0.0, 10.0), (-10.0, -20.0)].map(|(from, to)| {
+        let (start, end) = (point(&mut s, from, 0.0), point(&mut s, to, 0.0));
+        let straight = entity(&mut s, EntityGeometry::Line(LineEntity { start, end }));
+        (straight, end)
+    });
+    let ends = ends.map(|(straight, end)| BridgeEnd {
+        curve: name(&s, straight),
+        contact: BridgeContact::End(named(&s.point(end).name)),
+        continuity: Continuity::G2,
+        tension: 1.0,
+    });
+    let refused = s.edit(&[SketchEdit::Bridge { ends }]).err();
+    assert!(matches!(refused, Some(SketchError::Degenerate(_))), "{refused:?}");
+}

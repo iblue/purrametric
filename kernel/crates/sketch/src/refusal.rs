@@ -5,6 +5,7 @@
 use pm_naming::Name;
 
 use crate::edit::SketchEdit;
+use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::{Collapse, collapse, contradicted};
 use crate::id::{ConstraintId, EntityId};
@@ -68,6 +69,49 @@ impl Sketch {
             let before = self.entity_id(&self.uncut(entity.name.clone())).ok();
             let was = before.is_some_and(|id| over_itself(self, id).is_some());
             (!was).then_some(SketchError::OverlapsItself(curve))
+        })
+    }
+
+    /// Why an edit of this sketch is refused although `solved`, the sketch with it, is a solution: a spline that had a
+    /// curve has none there, or a bridge of the edit has none, as nothing says that it is regular
+    /// ([`Sketch::entity_curve`]). It turns back in a point, e.g. where its ends are asked to run along one line against
+    /// each other. A spline that is drawn so, or that a drag has left so, is there for its points to be moved; and
+    /// without an edit, as when a drag is let go, there is nothing to refuse.
+    ///
+    /// # Parameters
+    /// - `created`: per edit the names of what it created.
+    ///
+    /// # Returns
+    /// [`SketchError::Degenerate`] with the first such spline, the one of this sketch if it is a piece of one.
+    ///
+    /// # Cost
+    /// The curves of the splines in both sketches.
+    pub(crate) fn uncurving(
+        &self,
+        solved: &Sketch,
+        edits: &[SketchEdit],
+        created: &[Vec<Name>],
+    ) -> Option<SketchError> {
+        let has_curve = |sketch: &Sketch, id: EntityId| sketch.entity_curve(id).is_ok();
+        let is_bridge = |name: &Name| {
+            let made = edits.iter().zip(created);
+            made.into_iter()
+                .any(|(edit, names)| matches!(edit, SketchEdit::Bridge { .. }) && names.first() == Some(name))
+        };
+        let splines = solved.own_entities().filter(|(_, e)| {
+            !edits.is_empty()
+                && matches!(
+                    e.geometry,
+                    EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_)
+                )
+        });
+        splines.into_iter().find_map(|(id, entity)| {
+            if has_curve(solved, id) {
+                return None;
+            }
+            let before = self.uncut(entity.name.clone());
+            let had = self.entity_id(&before).is_ok_and(|id| has_curve(self, id));
+            (had || is_bridge(&entity.name)).then_some(SketchError::Degenerate(before))
         })
     }
 
