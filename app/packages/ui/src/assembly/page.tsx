@@ -38,6 +38,7 @@ import { useEffect, useState } from 'react';
 import { DOCUMENT_TEXTS, nameOfFile, OPENED_FILE_EXTENSIONS } from '../commands/part-document';
 import { InterferenceList, regionMarks } from '../components/evaluate/InterferenceList';
 import { commandAction, PageHeader } from '../components/PageHeader';
+import { PageKeys } from '../components/PageKeys';
 import { useCommandContext } from '../components/use-commands';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { ArmRows, SecondArmRows } from '../features/circular-pattern-feature';
@@ -125,16 +126,13 @@ function OpenPage({ page, confirmation }: { readonly page: AssemblyPage; readonl
   const t = useTranslate();
   const context = useCommandContext();
   const head = pageHead(page, t);
+  const ok = commandAction(context, confirmation.ok);
+  const cancel = commandAction(context, confirmation.cancel);
   return (
-    <>
-      <PageHeader
-        icon={head.icon}
-        title={head.title}
-        ok={commandAction(context, confirmation.ok)}
-        cancel={commandAction(context, confirmation.cancel)}
-      />
+    <PageKeys enter={() => ok.enabled && ok.run()} escape={cancel.run}>
+      <PageHeader icon={head.icon} title={head.title} ok={ok} cancel={cancel} />
       <PageBody page={page} />
-    </>
+    </PageKeys>
   );
 }
 

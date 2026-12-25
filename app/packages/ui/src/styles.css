@@ -620,9 +620,9 @@ button {
 .pm {
   background: var(--panel);
 }
-/* What hears the keys of the fields of a page: its parts lie in the page as if it was not there. */
-.pm-keyed {
-  display: contents;
+/* What hears the keys of a page: it has the focus while no control of the page has it, which nothing needs to show. */
+.pm-keyed:focus {
+  outline: none;
 }
 .pm-top {
   display: flex;
@@ -2868,6 +2868,9 @@ p.evaluate-legend {
   border: 1px solid var(--line);
   background: var(--panel);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+}
+.dialog:focus {
+  outline: none;
 }
 .dialog-title {
   display: flex;

@@ -313,8 +313,9 @@ export interface UiState {
    */
   readonly pageConfirmation: PageConfirmation | null;
   /**
-   * The number fields of the open page that show an entry they do not take, each by an id of its own: OK waits until
-   * there is none, since the draft still holds the number from before the entry. A field enters itself while it is so.
+   * The number fields on the page (or in the open dialog) that show an entry they do not take, each by an id of its
+   * own: what applies the page waits until there is none (see `entriesTaken`), since the page still holds the number
+   * from before the entry. A field enters itself while it is so.
    */
   readonly untakenEntries: ReadonlySet<string>;
   /** The sketch Copy put on the clipboard of the application, or none; Paste makes a copy of it. */

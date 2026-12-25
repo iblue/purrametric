@@ -218,8 +218,8 @@ interface NumberEntry {
  * value of the expression within every preview and edit. A number that follows an expression shows its value with the
  * mark Σ, and `=` with the expression while it is edited. The place of an error is marked under the text
  * (`ErrorPlaceMark`); the caret and the selection stay the user's, so that an answer arriving while the user types
- * never turns the next keystroke into a replacement. While a field of the open page shows an entry it does not take, the
- * page cannot be applied (see `UiState.untakenEntries`).
+ * never turns the next keystroke into a replacement. While a field shows an entry it does not take, what it belongs to
+ * cannot be applied (see `UiState.untakenEntries`).
  */
 function useNumberEntry(options: NumberEntryOptions): NumberEntry {
   const { app, ui } = useUiContext();
@@ -290,9 +290,8 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
     : evaluation.status === 'value' && options.evaluated(evaluation.value) === null;
   const invalid = untaken || error !== null;
   const id = useId();
-  const waits = useAppState((state) => state.mode.kind === 'editFeature') && invalid;
   useEffect(() => {
-    if (!waits) {
+    if (!invalid) {
       return;
     }
     ui.setState(({ untakenEntries }) => ({ untakenEntries: new Set(untakenEntries).add(id) }));
@@ -300,7 +299,7 @@ function useNumberEntry(options: NumberEntryOptions): NumberEntry {
       ui.setState(({ untakenEntries }) => ({
         untakenEntries: new Set([...untakenEntries].filter((other) => other !== id)),
       }));
-  }, [ui, waits, id]);
+  }, [ui, invalid, id]);
   // Out of the field an expression shows its value; one with an error has none and stays as it was typed, or, where it
   // was not typed here, is shown as for editing.
   const left = focused ? null : expression;

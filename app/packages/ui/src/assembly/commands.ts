@@ -24,7 +24,17 @@ import {
 
 import type { StoreApi } from 'zustand/vanilla';
 
-import { type Command, command, type CommandContext, DELETE_KEY, key, SEPARATOR } from '../commands/command';
+import {
+  type Command,
+  command,
+  type CommandContext,
+  DELETE_KEY,
+  ENTER_KEY,
+  entriesTaken,
+  ESCAPE_KEY,
+  key,
+  SEPARATOR,
+} from '../commands/command';
 import { type CommandPanel, panel } from '../commands/panel';
 import { firstFreeName } from '../free-name';
 import type { UiState } from '../ui-store';
@@ -667,7 +677,9 @@ export const ASSEMBLY_COMMANDS: readonly Command[] = [
     icon: 'ok',
     label: 'common.ok',
     tip: 'tip.applyAssemblyPage',
-    enabled: ({ state }) => state.mode.kind === 'assembly' && pageComplete(state.mode.page),
+    shortcut: key(ENTER_KEY),
+    enabled: ({ state, uiState }) =>
+      state.mode.kind === 'assembly' && pageComplete(state.mode.page) && entriesTaken(uiState),
     run: (context) => void applyPage(context),
   }),
   command({
@@ -675,6 +687,7 @@ export const ASSEMBLY_COMMANDS: readonly Command[] = [
     icon: 'cancel',
     label: 'common.cancel',
     tip: 'tip.closeAssemblyPage',
+    shortcut: key(ESCAPE_KEY),
     enabled: onAssemblyPage,
     run: ({ app, ui }) => closeAssemblyPage(app, ui),
   }),

@@ -60,6 +60,7 @@ import { ConnectionBanner } from './ConnectionBanner';
 import { DebugHoverCard } from './DebugHoverCard';
 import { useShownDebugValues } from './debug-values';
 import { DimensionEditor } from './DimensionEditor';
+import { modalOpen } from './ModalDialog';
 import { RequestLog } from './RequestLog';
 import { StrainLegend } from './StrainLegend';
 import { Toasts } from './Toasts';
@@ -481,15 +482,15 @@ function useKeyboard(controllers: Controllers) {
   const { app, ui, environment, debugger: debug, partTests, bugReporter } = useUiContext();
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      // A dimension being typed and an open dialog about the part take the keys themselves.
-      const { dimension, partDialog } = ui.getState();
-      if (event.defaultPrevented || event.isComposing || typing(event.target) || dimension || partDialog) {
+      // A dimension being typed and an open modal dialog take the keys themselves.
+      const { dimension } = ui.getState();
+      if (event.defaultPrevented || event.isComposing || typing(event.target) || dimension || modalOpen()) {
         return;
       }
       // Space and Enter belong to a focused control, which they press; held down, Space must not show and hide the
-      // view selector in turn.
+      // view selector in turn, nor Enter apply the page it has just opened.
       if (
-        (event.key === SPACE_KEY && event.repeat) ||
+        ((event.key === SPACE_KEY || event.key === ENTER_KEY) && event.repeat) ||
         ((event.key === SPACE_KEY || event.key === ENTER_KEY) &&
           event.target instanceof Element &&
           event.target.closest('button, a[href], summary, [role="button"], dialog, [role="dialog"]') !== null)

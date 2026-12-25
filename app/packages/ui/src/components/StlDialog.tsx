@@ -4,6 +4,7 @@
 import type { NameId } from '@purrametric/protocol';
 import { useState } from 'react';
 
+import { entriesTaken } from '../commands/command';
 import { namedSolids } from '../commands/part-document';
 import {
   exportStlFiles,
@@ -15,7 +16,7 @@ import {
 import { useTranslate, useUi } from '../context';
 import { MeasureField } from '../features/fields';
 import type { MessageKey } from '../i18n/i18n';
-import { Icon } from '../icons';
+import { ModalDialog } from './ModalDialog';
 import { useCommandContext } from './use-commands';
 
 /** The label of each accuracy. */
@@ -78,100 +79,94 @@ export function StlDialog() {
   const change = (changed: Partial<StlSettings>) => ui.setState({ stlSettings: { ...settings, ...changed } });
   const close = () => ui.setState({ partDialog: null });
   const part = state.document.name;
+  const ready = chosen.length > 0 && !working && entriesTaken(context.uiState);
   // One file per solid needs two solids; with fewer they go into one file whatever was chosen last.
   const files: StlFiles = chosen.length > 1 ? settings.files : 'one';
   return (
-    <div className="dialog-backdrop">
-      <form
-        className="dialog part-dialog stl-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="stl-title"
-        onSubmit={(event) => {
-          event.preventDefault();
-          // The command names an unnamed part before it opens the dialog, so the part has a name here.
-          if (part === null || chosen.length === 0 || working) {
-            return;
-          }
-          setWorking(true);
-          void exportStlFiles(context, part, chosen, { ...settings, files }).then((done) =>
-            done ? close() : setWorking(false),
-          );
-        }}
-      >
-        <h2 id="stl-title" className="dialog-title">
-          <Icon name="exportStl" />
-          {t('stl.title')}
-        </h2>
-        <fieldset className="dialog-group">
-          <legend className="dialog-legend">{t('stl.bodies')}</legend>
-          {solids.map((solid) => (
-            <label key={solid.body} className="pm-check">
-              <input
-                type="checkbox"
-                checked={!off.has(solid.body)}
-                onChange={(event) => {
-                  const next = new Set(off);
-                  if (event.target.checked) {
-                    next.delete(solid.body);
-                  } else {
-                    next.add(solid.body);
-                  }
-                  setOff(next);
-                }}
-              />
-              {solid.name}
-            </label>
-          ))}
-        </fieldset>
-        <ChoiceGroup
-          legend="stl.files"
-          choices={['one', 'perBody']}
-          labels={FILES_LABELS}
-          value={files}
-          change={(value) => change({ files: value })}
-          enabled={(value) => value === 'one' || chosen.length > 1}
-        />
-        <ChoiceGroup
-          legend="stl.accuracy"
-          choices={STL_ACCURACY_CHOICES}
-          labels={ACCURACY_LABELS}
-          value={settings.accuracy}
-          change={(value) => change({ accuracy: value })}
-        />
-        {settings.accuracy === 'custom' && (
-          <div className="dialog-group">
-            <MeasureField
-              label="stl.deviation"
-              unit="length"
-              value={settings.deviation}
-              change={(value) => change({ deviation: value })}
+    <ModalDialog
+      className="part-dialog stl-dialog"
+      icon="exportStl"
+      title={t('stl.title')}
+      close={close}
+      submit={() => {
+        // The command names an unnamed part before it opens the dialog, so the part has a name here.
+        if (part === null || !ready) {
+          return;
+        }
+        setWorking(true);
+        void exportStlFiles(context, part, chosen, { ...settings, files }).then((done) =>
+          done ? close() : setWorking(false),
+        );
+      }}
+    >
+      <fieldset className="dialog-group">
+        <legend className="dialog-legend">{t('stl.bodies')}</legend>
+        {solids.map((solid) => (
+          <label key={solid.body} className="pm-check">
+            <input
+              type="checkbox"
+              checked={!off.has(solid.body)}
+              onChange={(event) => {
+                const next = new Set(off);
+                if (event.target.checked) {
+                  next.delete(solid.body);
+                } else {
+                  next.add(solid.body);
+                }
+                setOff(next);
+              }}
             />
-            <MeasureField
-              label="stl.angle"
-              unit="angle"
-              range="acute"
-              value={settings.angle}
-              change={(value) => change({ angle: value })}
-            />
-          </div>
-        )}
-        <ChoiceGroup
-          legend="stl.format"
-          choices={['binary', 'ascii']}
-          labels={{ binary: 'stl.binary', ascii: 'stl.ascii' }}
-          value={settings.format}
-          change={(value) => change({ format: value })}
-        />
-        <div className="dialog-buttons">
-          <button type="submit" className="dialog-button primary" disabled={chosen.length === 0 || working}>
-            {t('command.exportStl')}
-          </button>
-          <button type="button" className="dialog-button" onClick={close}>
-            {t('common.cancel')}
-          </button>
+            {solid.name}
+          </label>
+        ))}
+      </fieldset>
+      <ChoiceGroup
+        legend="stl.files"
+        choices={['one', 'perBody']}
+        labels={FILES_LABELS}
+        value={files}
+        change={(value) => change({ files: value })}
+        enabled={(value) => value === 'one' || chosen.length > 1}
+      />
+      <ChoiceGroup
+        legend="stl.accuracy"
+        choices={STL_ACCURACY_CHOICES}
+        labels={ACCURACY_LABELS}
+        value={settings.accuracy}
+        change={(value) => change({ accuracy: value })}
+      />
+      {settings.accuracy === 'custom' && (
+        <div className="dialog-group">
+          <MeasureField
+            label="stl.deviation"
+            unit="length"
+            value={settings.deviation}
+            change={(value) => change({ deviation: value })}
+          />
+          <MeasureField
+            label="stl.angle"
+            unit="angle"
+            range="acute"
+            value={settings.angle}
+            change={(value) => change({ angle: value })}
+          />
         </div>
-      </form>
-    </div>
+      )}
+      <ChoiceGroup
+        legend="stl.format"
+        choices={['binary', 'ascii']}
+        labels={{ binary: 'stl.binary', ascii: 'stl.ascii' }}
+        value={settings.format}
+        change={(value) => change({ format: value })}
+      />
+      <div className="dialog-buttons">
+        <button type="submit" className="dialog-button primary" disabled={!ready}>
+          {t('command.exportStl')}
+        </button>
+        <button type="button" className="dialog-button" onClick={close}>
+          {t('common.cancel')}
+        </button>
+      </div>
+    </ModalDialog>
   );
 }

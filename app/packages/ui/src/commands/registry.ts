@@ -58,6 +58,9 @@ import {
   type CommandContext,
   ctrl,
   DELETE_KEY,
+  ENTER_KEY,
+  entriesTaken,
+  ESCAPE_KEY,
   hasSolid,
   inModel,
   key,
@@ -643,11 +646,12 @@ const PAGE_COMMANDS: readonly Command[] = [
     icon: 'ok',
     label: 'common.ok',
     tip: 'tip.commitFeature',
+    shortcut: key(ENTER_KEY),
     enabled: ({ state, uiState }) =>
       state.mode.kind === 'editFeature' &&
       draftComplete(state.mode.draft) &&
       pageConfirmed(uiState) &&
-      uiState.untakenEntries.size === 0,
+      entriesTaken(uiState),
     run: ({ app }) => void app.actions.commitFeature(),
   }),
   command({
@@ -655,6 +659,7 @@ const PAGE_COMMANDS: readonly Command[] = [
     icon: 'cancel',
     label: 'common.cancel',
     tip: 'tip.cancelFeature',
+    shortcut: key(ESCAPE_KEY),
     enabled: ({ state }) => state.mode.kind === 'editFeature',
     run: ({ app }) => void app.actions.cancelFeature(),
   }),

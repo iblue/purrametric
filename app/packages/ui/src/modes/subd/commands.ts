@@ -4,7 +4,15 @@
 import type { SubdExport } from '@purrametric/protocol';
 import { isReady, type SubdState } from '@purrametric/store';
 
-import { type Command, command, type CommandContext, DELETE_KEY, key, offerFile } from '../../commands/command';
+import {
+  type Command,
+  command,
+  type CommandContext,
+  DELETE_KEY,
+  entriesTaken,
+  key,
+  offerFile,
+} from '../../commands/command';
 import { type CommandPanel, panel } from '../../commands/panel';
 import type { MessageKey } from '../../i18n/i18n';
 import type { IconName } from '../../icons';
@@ -161,7 +169,7 @@ const TOOL_STATE_COMMANDS: readonly Command[] = [
     ...texts('apply'),
     enabled(context) {
       const open = openCage(context);
-      return open?.tool != null && toolEnabled(context.state, toolById(open.tool.id));
+      return open?.tool != null && toolEnabled(context.state, toolById(open.tool.id)) && entriesTaken(context.uiState);
     },
     run: ({ app }) => void applyTool(app),
   }),

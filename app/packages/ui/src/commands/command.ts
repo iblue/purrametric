@@ -302,6 +302,14 @@ export function hasBody(state: AppState): boolean {
   return state.views.Main.bodies.length > 0;
 }
 
+/**
+ * Whether every number field of the open page shows an entry it takes: while one does not, the page still holds the
+ * number from before the entry, and what applies the page waits.
+ */
+export function entriesTaken(uiState: UiState): boolean {
+  return uiState.untakenEntries.size === 0;
+}
+
 /** Whether the applied part has a solid body, as the kernel says of its bodies. */
 export function hasSolid(state: AppState): boolean {
   return state.views.Main.bodies.some((body) => body.solid);
@@ -339,7 +347,7 @@ export interface KeyPress {
  */
 export function matches(shortcut: Shortcut, press: KeyPress): boolean {
   return (
-    press.key.toLowerCase() === shortcut.key &&
+    press.key.toLowerCase() === shortcut.key.toLowerCase() &&
     (press.ctrlKey || press.metaKey) === shortcut.ctrl &&
     press.shiftKey === shortcut.shift &&
     !press.altKey
@@ -355,24 +363,30 @@ export const SPACE_KEY = ' ';
 /** The enter key, as a key event names it. */
 export const ENTER_KEY = 'Enter';
 
+/** The escape key, as a key event names it. */
+export const ESCAPE_KEY = 'Escape';
+
+/** The keys that have a name instead of a character: how `aria-keyshortcuts` names each, and the key of its text. */
+const NAMED_KEYS: ReadonlyMap<string, { readonly aria: string; readonly text: MessageKey }> = new Map([
+  [DELETE_KEY, { aria: 'Delete', text: 'key.delete' }],
+  [SPACE_KEY, { aria: 'Space', text: 'key.space' }],
+  [ENTER_KEY, { aria: 'Enter', text: 'key.enter' }],
+  [ESCAPE_KEY, { aria: 'Escape', text: 'key.escape' }],
+]);
+
 /**
  * A shortcut as the `aria-keyshortcuts` attribute names it, e.g. `Control+Shift+Z`: the modifiers, then the key; the
  * key with Ctrl is given as Control, as the attribute has no name for a key that stands for Cmd on a Mac as well.
  */
 export function ariaKeyShortcuts(shortcut: Shortcut): string {
-  const name =
-    shortcut.key === DELETE_KEY ? 'Delete' : shortcut.key === SPACE_KEY ? 'Space' : shortcut.key.toUpperCase();
+  const name = NAMED_KEYS.get(shortcut.key)?.aria ?? shortcut.key.toUpperCase();
   return [...(shortcut.ctrl ? ['Control'] : []), ...(shortcut.shift ? ['Shift'] : []), name].join('+');
 }
 
 /** The text of a shortcut in the language of `t`, e.g. `Ctrl+Z`: each modifier combined with the rest. */
 export function shortcutText(shortcut: Shortcut, t: Translate): string {
-  const name =
-    shortcut.key === DELETE_KEY
-      ? t('key.delete')
-      : shortcut.key === SPACE_KEY
-        ? t('key.space')
-        : shortcut.key.toUpperCase();
+  const named = NAMED_KEYS.get(shortcut.key);
+  const name = named === undefined ? shortcut.key.toUpperCase() : t(named.text);
   const shifted = shortcut.shift ? t('key.combination', { modifier: t('key.shift'), key: name }) : name;
   return shortcut.ctrl ? t('key.combination', { modifier: t('key.ctrl'), key: shifted }) : shifted;
 }

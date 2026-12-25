@@ -544,6 +544,8 @@ export const en = {
   'key.ctrl': 'Ctrl',
   'key.shift': 'Shift',
   'key.delete': 'Del',
+  'key.enter': 'Enter',
+  'key.escape': 'Esc',
   'key.combination': '{modifier}+{key}',
 
   'confirm.newPart': 'Start a new part? The current part is replaced.',

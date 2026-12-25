@@ -564,6 +564,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'key.ctrl': 'Strg',
   'key.shift': 'Umschalt',
   'key.delete': 'Entf',
+  'key.enter': 'Eingabe',
+  'key.escape': 'Esc',
   'key.combination': '{modifier}+{key}',
 
   'confirm.newPart': 'Ein neues Bauteil beginnen? Das aktuelle Bauteil wird ersetzt.',
