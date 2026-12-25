@@ -3,13 +3,14 @@
 
 use std::f64::consts::PI;
 
-use pm_geometry::{CubicEnds, CurveEval};
+use pm_geometric_algorithms::GeometricAlgorithmsCurve;
+use pm_geometry::{CubicEnds, CurveEval, Frame};
 use pm_naming::Name;
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, cos, sin};
 
 use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
-use crate::entity::{CircleEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
+use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::shape::Shape;
 use crate::sight::Pointer;
@@ -460,14 +461,6 @@ fn what_lies_in_a_plane_is_refused_in_a_spatial_sketch() {
         construction: false,
     };
     assert_eq!(s.edit(&[shape]).err(), Some(SketchError::PlanarOnly(None)));
-    let split = SketchEdit::Split {
-        entity: SketchRef::Name(c[2][0].clone()),
-        at: SplitPlace::Nearest(Vec3::new(2.5, 2.5, 5.0)),
-    };
-    assert_eq!(
-        s.edit(&[split]).err(),
-        Some(SketchError::PlanarOnly(Some(c[2][0].clone())))
-    );
     assert_eq!(s.regions().map(|r| r.len()), Ok(0));
 }
 
@@ -997,4 +990,253 @@ fn a_distance_from_a_line_is_measured_in_space_and_changes_nothing_when_it_is_ad
     let along = Vec3::new(3.0, 1.0, 4.0).normalized().expect("a direction");
     assert_eq!(candidates.len(), 1);
     assert!((candidates[0].measured.value - aside.cross(along).length()).abs() < SOLVED);
+}
+
+/// Whether `p` lies on the arc `name`: at its radius from the centre and in its plane.
+fn is_on_arc(s: &Sketch, name: &Name, p: Vec3) -> bool {
+    let curve = s.entity_curve(entity_id(s, name)).expect("an arc").expect("a curve");
+    curve.curve.project(p, curve.t0, curve.t1).1 <= SOLVED
+}
+
+/// The edits of points at these positions.
+fn points(at: &[Vec3]) -> Vec<SketchEdit> {
+    at.iter().map(|&position| SketchEdit::AddPoint { position }).collect()
+}
+
+/// The edit that adds `shape`.
+fn shaped(shape: Shape<SketchRef>) -> SketchEdit {
+    SketchEdit::AddShape {
+        shape,
+        construction: false,
+    }
+}
+
+/// The centre, the start, the middle and the end of an arc.
+fn arc_of(s: &Sketch, name: &Name) -> [Vec3; 4] {
+    let EntityGeometry::Arc(a) = &s.entity(entity_id(s, name)).geometry else {
+        panic!("{} is an arc", name.to_text());
+    };
+    [a.center, a.start, a.mid, a.end].map(|p| s.point(p).position)
+}
+
+#[test]
+fn an_arc_in_space_runs_through_three_places() {
+    // On the circle about (1, 2, 3) of radius 5 in the plane across (1, 1, 1), from 0.3 to 4 rad.
+    let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 1.0, 1.0), Vec3::X).expect("a frame");
+    let on = |t: f64| frame.global(Vec3::new(5.0 * cos(t), 5.0 * sin(t), 0.0));
+    let mut edits = points(&[on(0.3), on(4.0)]);
+    edits.push(shaped(Shape::ArcThrough {
+        start: created(0, 0),
+        end: created(1, 0),
+        through: on(1.0),
+    }));
+    let (s, c) = build(&edits);
+    let [center, start, mid, end] = arc_of(&s, &c[2][0]);
+    assert!(center.coincides(frame.origin(), SOLVED), "{center:?}");
+    assert!(start.coincides(on(0.3), SOLVED) && end.coincides(on(4.0), SOLVED));
+    assert!(mid.coincides(on(2.15), SOLVED), "{mid:?}");
+    let straight = Shape::ArcThrough {
+        start: named(&c[0][0]),
+        end: named(&c[1][0]),
+        through: on(0.3) * 2.0 - on(4.0),
+    };
+    assert_eq!(s.edit(&[shaped(straight)]).err(), Some(SketchError::NoShape));
+}
+
+#[test]
+fn an_arc_in_space_leaves_its_start_along_its_tangent() {
+    let (from, to, tangent) = (
+        Vec3::new(1.0, 2.0, 3.0),
+        Vec3::new(4.0, 8.0, 5.0),
+        Vec3::new(0.0, 0.0, 2.0),
+    );
+    let mut edits = points(&[from, to]);
+    let on = |tangent| {
+        shaped(Shape::TangentArc {
+            start: created(0, 0),
+            end: created(1, 0),
+            tangent,
+        })
+    };
+    edits.push(on(tangent));
+    let (s, c) = build(&edits);
+    let [center, start, mid, end] = arc_of(&s, &c[2][0]);
+    assert!(start.coincides(from, SOLVED) && end.coincides(to, SOLVED));
+    assert!((start - center).dot(tangent).abs() <= SOLVED);
+    // In the plane of the tangent and the chord, and off to the side of the tangent.
+    let normal = tangent.cross(to - from).normalized().expect("a plane");
+    assert!((center - from).dot(normal).abs() <= SOLVED && (mid - from).dot(normal).abs() <= SOLVED);
+    assert!((mid - from).dot(tangent) > 0.0);
+    edits[2] = on(to - from);
+    assert_eq!(spatial().edit(&edits).err(), Some(SketchError::NoShape));
+}
+
+#[test]
+fn an_arc_around_a_centre_in_space_lies_in_the_plane_nearest_to_the_one_it_is_drawn_in() {
+    let around = |start: Vec3, counterclockwise: bool, normal: Vec3| {
+        let mut edits = points(&[Vec3::new(10.0, 0.0, 0.0), start]);
+        edits.push(shaped(Shape::CenterArc {
+            center: created(0, 0),
+            start: created(1, 0),
+            towards: Vec3::new(10.0, 7.0, 0.0),
+            end: None,
+            counterclockwise,
+            normal,
+        }));
+        spatial().edit(&edits)
+    };
+    // Its start lies above the plane z = 0, so the plane turns about the axis y.
+    let start = Vec3::new(14.0, 0.0, 3.0);
+    for (counterclockwise, side) in [(true, 1.0), (false, -1.0)] {
+        let (s, c) = around(start, counterclockwise, Vec3::Z).expect("an arc");
+        let [center, _, mid, end] = arc_of(&s, &c[2][0]);
+        assert!(end.coincides(Vec3::new(10.0, 5.0, 0.0), SOLVED), "{end:?}");
+        assert!(
+            (mid - center).dot(end - center) * side > 0.0,
+            "the short way counterclockwise"
+        );
+        // From below it is the other way around.
+        let (below, c) = around(start, !counterclockwise, -Vec3::Z).expect("an arc");
+        assert!(arc_of(&below, &c[2][0])[2].coincides(mid, SOLVED));
+    }
+    let upright = around(Vec3::new(10.0, 0.0, 6.0), true, Vec3::Z);
+    assert_eq!(
+        upright.err(),
+        Some(SketchError::NoShape),
+        "its start lies across the plane"
+    );
+}
+
+/// An arc about (0, 0, 10) of radius 20 in a plane turned about the x axis by 0.6, over three quarters of the circle
+/// from the x axis (edit 4), and the frame of its plane.
+fn tilted_arc() -> (Vec<SketchEdit>, Frame) {
+    let normal = Vec3::new(0.0, -sin(0.6), cos(0.6));
+    let frame = Frame::new(Vec3::new(0.0, 0.0, 10.0), normal, Vec3::X).expect("a frame");
+    let on = |t: f64| on_tilted(&frame, t);
+    let mut edits = points(&[frame.origin(), on(0.0), on(0.75 * PI), on(1.5 * PI)]);
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(0, 0),
+            start: created(1, 0),
+            mid: created(2, 0),
+            end: created(3, 0),
+        }),
+        construction: false,
+    });
+    (edits, frame)
+}
+
+/// The place at the angle `t` on the circle of [`tilted_arc`].
+fn on_tilted(frame: &Frame, t: f64) -> Vec3 {
+    frame.global(Vec3::new(20.0 * cos(t), 20.0 * sin(t), 0.0))
+}
+
+/// The edits of a line across the arc of [`tilted_arc`] at the angle `t`, along z.
+fn across_tilted(first: usize, frame: &Frame, t: f64) -> Vec<SketchEdit> {
+    let at = on_tilted(frame, t);
+    line_edits(first, at - Vec3::Z * 5.0, at + Vec3::Z * 8.0)
+}
+
+/// Pulls the point `name` far aside in small steps and returns the sketch.
+fn pulled_aside(s: &Sketch, name: &Name) -> Sketch {
+    let from = position(s, name);
+    (1..=20).fold(s.clone(), |s, k| {
+        let to = from + Vec3::new(1.0, 0.7, -1.3) * f64::from(k);
+        s.drag(name, Pointer::from(to)).expect("it is free")
+    })
+}
+
+#[test]
+fn a_line_and_an_arc_are_split_in_space_and_stay_on_their_carrier() {
+    let (mut edits, frame) = tilted_arc();
+    edits.extend(line_edits(5, Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 3.0, 7.0)));
+    edits.push(SketchEdit::Split {
+        entity: created(4, 0),
+        at: SplitPlace::Nearest(on_tilted(&frame, 1.0)),
+    });
+    edits.push(SketchEdit::Split {
+        entity: created(7, 0),
+        at: SplitPlace::Nearest(Vec3::new(2.5, 2.5, 5.0)),
+    });
+    let (s, c) = build(&edits);
+    let cut = position(&s, &c[8][2]);
+    assert!(cut.coincides(on_tilted(&frame, 1.0), SOLVED), "{cut:?}");
+    assert!(position(&s, &c[9][2]).coincides(Vec3::new(2.5, 2.5, 5.0), SOLVED));
+    let dragged = pulled_aside(&pulled_aside(&s, &c[3][0]), &c[6][0]);
+    let [a, b] = [0, 1].map(|piece| arc_of(&dragged, &c[8][piece]));
+    let normal = |[_, start, mid, end]: [Vec3; 4]| (mid - start).cross(end - start).normalized().expect("an arc");
+    assert!(normal(a).cross(normal(b)).length() <= SOLVED, "one plane");
+    assert!(a[0].coincides(b[0], SOLVED) && (a[1].dist(a[0]) - b[1].dist(b[0])).abs() <= SOLVED);
+    let [first, second] = [0, 1].map(|piece| direction(&dragged, &c[9][piece]).normalized().expect("a line"));
+    assert!(first.cross(second).length() <= SOLVED, "one straight line");
+}
+
+#[test]
+fn an_arc_is_trimmed_in_space_between_what_meets_it_and_its_pieces_stay_on_one_circle() {
+    let (mut edits, frame) = tilted_arc();
+    edits.extend(across_tilted(5, &frame, 1.0));
+    edits.extend(across_tilted(8, &frame, 3.0));
+    // One that is seen to cross it from above, but passes it 2 mm beside.
+    let beside = on_tilted(&frame, 2.0) + Vec3::Z * 2.0;
+    edits.extend(line_edits(11, beside, beside + Vec3::Z * 5.0));
+    edits.push(SketchEdit::Trim {
+        entity: created(4, 0),
+        pick: on_tilted(&frame, 2.0),
+    });
+    let (s, c) = build(&edits);
+    let arcs = s
+        .entities()
+        .filter(|(_, e)| matches!(e.geometry, EntityGeometry::Arc(_)))
+        .count();
+    assert_eq!(arcs, 2);
+    let [first, second] = [0, 1].map(|piece| arc_of(&s, &c[14][piece]));
+    assert!(first[1].coincides(on_tilted(&frame, 0.0), SOLVED) && first[3].coincides(on_tilted(&frame, 1.0), SOLVED));
+    assert!(second[1].coincides(on_tilted(&frame, 3.0), SOLVED));
+    assert!(second[3].coincides(on_tilted(&frame, 1.5 * PI), SOLVED));
+    let dragged = pulled_aside(&s, &c[3][0]);
+    let [center, start, mid, end] = arc_of(&dragged, &c[14][1]);
+    let of = arc_of(&dragged, &c[14][0]);
+    let normal = (of[2] - of[1]).cross(of[3] - of[1]).normalized().expect("an arc");
+    for p in [start, mid, end] {
+        assert!((p - center).dot(normal).abs() <= SOLVED, "in the plane of the first");
+        assert!((p.dist(center) - of[1].dist(of[0])).abs() <= SOLVED, "of its radius");
+    }
+    let nothing = SketchEdit::Trim {
+        entity: named(&c[13][0]),
+        pick: beside,
+    };
+    assert!(matches!(s.edit(&[nothing]), Err(SketchError::NoIntersection(_))));
+}
+
+#[test]
+fn a_line_and_an_arc_are_extended_in_space_to_what_they_meet_there() {
+    let (mut edits, frame) = tilted_arc();
+    edits.extend(across_tilted(5, &frame, 5.2));
+    edits.push(SketchEdit::Extend {
+        entity: created(4, 0),
+        end: created(3, 0),
+        target: created(7, 0),
+    });
+    // A line towards the first one, and one that misses it by 1 mm.
+    let (to, along) = (on_tilted(&frame, 5.2) + Vec3::Z * 3.0, Vec3::new(1.0, 2.0, 0.5));
+    edits.extend(line_edits(9, to - along * 6.0, to - along * 2.0));
+    edits.push(SketchEdit::Extend {
+        entity: created(11, 0),
+        end: created(10, 0),
+        target: created(7, 0),
+    });
+    let (s, c) = build(&edits);
+    let [_, start, mid, end] = arc_of(&s, &c[4][0]);
+    assert!(start.coincides(on_tilted(&frame, 0.0), SOLVED) && end.coincides(on_tilted(&frame, 5.2), SOLVED));
+    assert!(mid.coincides(on_tilted(&frame, 2.6), SOLVED));
+    assert!(is_on_arc(&s, &c[4][0], end));
+    assert!(position(&s, &c[10][0]).coincides(to, SOLVED));
+    let beside = Vec3::new(0.0, 0.0, 9.0);
+    let mut misses = line_edits(0, to + beside - along * 6.0, to + beside - along * 2.0);
+    misses.push(SketchEdit::Extend {
+        entity: created(2, 0),
+        end: created(1, 0),
+        target: named(&c[7][0]),
+    });
+    assert!(matches!(s.edit(&misses), Err(SketchError::NoIntersection(_))));
 }

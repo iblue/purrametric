@@ -1439,12 +1439,14 @@ fn shape_of<R, Q, T, X>(
             towards,
             end,
             counterclockwise,
+            normal,
         } => Shape::CenterArc {
             center: r(center)?,
             start: r(start)?,
             towards: Vec3::from(*towards),
             end: end.as_ref().map(&mut r).transpose()?,
             counterclockwise: *counterclockwise,
+            normal: Vec3::from(*normal),
         },
         ShapeSpec::Slot { first, second, width } => Shape::Slot {
             first: r(first)?,

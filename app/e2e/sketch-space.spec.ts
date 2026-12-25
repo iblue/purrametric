@@ -263,3 +263,148 @@ for (const { what, shape, place } of LINKED) {
     expect((await snapshot(page)).notices).toEqual([]);
   });
 }
+
+/** The entities of the open sketch of the kind `type`, by name in the order they were made. */
+async function entitiesOf(page: Page, type: 'line' | 'arc'): Promise<readonly number[]> {
+  return page.evaluate((kind) => {
+    const entities = window.purrametric?.store.getState().sketch?.entities ?? [];
+    return entities.filter(({ geometry }) => geometry.type === kind).map(({ name }) => name);
+  }, type);
+}
+
+/** The arc of an arc of the open sketch, in radians: twice the angle from its start to its middle about its centre. */
+async function sweepOf(page: Page, arc: number): Promise<number> {
+  return page.evaluate((name) => {
+    const sketch = window.purrametric?.store.getState().sketch;
+    const geometry = sketch?.entities.find((entity) => entity.name === name)?.geometry;
+    if (geometry?.type !== 'arc') {
+      throw new Error('it is an arc');
+    }
+    const at = (point: number) => sketch?.points.find((candidate) => candidate.name === point)?.position ?? [0, 0, 0];
+    const [cx, cy, cz] = at(geometry.center);
+    const [a, b] = [geometry.start, geometry.mid].map((point) => {
+      const [x, y, z] = at(point);
+      return [x - cx, y - cy, z - cz] as const;
+    });
+    if (!a || !b) {
+      throw new Error('an arc has a start and a middle');
+    }
+    const cosine = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (Math.hypot(...a) * Math.hypot(...b));
+    return 2 * Math.acos(Math.min(1, Math.max(-1, cosine)));
+  }, arc);
+}
+
+test('arcs of a 3D sketch are drawn through three places, around a centre and on from a line', async ({
+  page,
+  kernel,
+}) => {
+  await openSketchOnBlock(page, appUrl(kernel), 'in space');
+  await turnView(page, 70, -60);
+  await choose(page, 'tool.threePointArc');
+  // What is clicked is seen where the pointer is, whatever plane it lies on.
+  const clicks: readonly WorldPoint[] = [
+    [-30, -60, 0],
+    [30, -60, 0],
+    [5, -60, 25],
+  ];
+  for (const place of clicks) {
+    // oxlint-disable-next-line no-await-in-loop
+    await clickWorld(page, place);
+  }
+  const [through] = await entitiesOf(page, 'arc');
+  if (through === undefined) {
+    throw new Error('the arc was drawn');
+  }
+  for (const place of clicks) {
+    // oxlint-disable-next-line no-await-in-loop
+    expect(await wayToCurve(page, through, await worldToPage(page, place))).toBeLessThan(UNDER_POINTER_PX);
+  }
+
+  // Around a centre on the plane x = 60, which Tab chooses: along y first, then up along z, a quarter.
+  await choose(page, 'tool.arc');
+  await page.keyboard.press('Tab');
+  await clickWorld(page, [60, 0, 10]);
+  const middle = await worldToPage(page, [60, 0, 10]);
+  await page.keyboard.down('Control');
+  await clickWorld(page, [60, 20, 10]);
+  await clickWorld(page, [60, 0, 30]);
+  await page.keyboard.up('Control');
+  const around = (await entitiesOf(page, 'arc')).at(-1);
+  if (around === undefined || around === through) {
+    throw new Error('the second arc was drawn');
+  }
+  expect(Math.abs((await sweepOf(page, around)) - Math.PI / 2)).toBeLessThan(0.05);
+  expect(await wayToCurve(page, around, middle), 'its centre is off it').toBeGreaterThan(10 * UNDER_POINTER_PX);
+
+  // On from the end of a line, along the line.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await draw(page, [
+    pointAt([-60, 0, 0]),
+    pointAt([-60, 20, 20]),
+    { type: 'addEntity', geometry: { type: 'line', start: created(0), end: created(1) }, construction: false },
+  ]);
+  await choose(page, 'tool.tangentArc');
+  await clickWorld(page, [-60, 20, 20]);
+  await clickWorld(page, [-60, 50, 0]);
+  expect(await entitiesOf(page, 'arc')).toHaveLength(3);
+  const tangents = await page.evaluate(
+    () =>
+      window.purrametric?.store.getState().sketch?.constraints.filter(({ constraint }) => constraint.type === 'tangent')
+        .length,
+  );
+  expect(tangents).toBe(1);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('curves of a 3D sketch are trimmed, split and extended at what meets them in space', async ({ page, kernel }) => {
+  await openSketchOnBlock(page, appUrl(kernel), 'in space');
+  await turnView(page, 70, -60);
+  const line = (start: number): Ops[number] => ({
+    type: 'addEntity',
+    geometry: { type: 'line', start: created(start), end: created(start + 1) },
+    construction: false,
+  });
+  // Half a circle about (0, −60, 0) of radius 30 in the plane y = −60; a line that meets it at 90 degrees; one that
+  // ends 10 mm before the first.
+  await draw(page, [
+    pointAt([0, -60, 0]),
+    pointAt([30, -60, 0]),
+    pointAt([0, -60, 30]),
+    pointAt([-30, -60, 0]),
+    {
+      type: 'addEntity',
+      geometry: { type: 'arc', center: created(0), start: created(1), mid: created(2), end: created(3) },
+      construction: false,
+    },
+    pointAt([0, -80, 30]),
+    pointAt([0, -30, 30]),
+    line(5),
+    pointAt([-40, -40, 30]),
+    pointAt([-10, -40, 30]),
+    line(8),
+  ]);
+  await choose(page, 'tool.trim');
+  await clickWorld(page, [-30 * Math.SQRT1_2, -60, 30 * Math.SQRT1_2]);
+  const [arc, ...others] = await entitiesOf(page, 'arc');
+  if (arc === undefined) {
+    throw new Error('a piece of the arc is left');
+  }
+  expect(others).toEqual([]);
+  expect(Math.abs((await sweepOf(page, arc)) - Math.PI / 2)).toBeLessThan(SOLVED);
+
+  await choose(page, 'tool.split');
+  await clickWorld(page, [30 * Math.SQRT1_2, -60, 30 * Math.SQRT1_2]);
+  expect(await entitiesOf(page, 'arc')).toHaveLength(2);
+
+  await choose(page, 'tool.extend');
+  await clickWorld(page, [-15, -40, 30]);
+  await clickWorld(page, [0, -45, 30]);
+  const ends = await page.evaluate(() => {
+    const points = window.purrametric?.store.getState().sketch?.points ?? [];
+    return points.map(({ position: [x, y, z] }) => [x, y, z] as const);
+  });
+  const met = ends.some(([x, y, z]) => Math.hypot(x, y + 40, z - 30) < SOLVED);
+  expect(met, 'the line ends on the one it was extended to').toBe(true);
+  expect((await snapshot(page)).notices).toEqual([]);
+});

@@ -43,7 +43,10 @@ import {
   TEST_LOOKUP,
   TEST_SKETCH,
   TOOL_CONTEXT,
+  SPATIAL_SKETCH,
+  TEST_OUTSIDE,
 } from './sketch.fixture';
+import { type WorkPlane, workPlaneAt } from './space';
 import type { SketchHit, Snap, SnapTarget } from './snap';
 import {
   DEFAULT_BRIDGE_END,
@@ -500,7 +503,14 @@ describe('ELLIPSE_TOOL', () => {
 
 /** The operation of an arc on two new points 0 and 1. */
 function centerArc(fields: object) {
-  return shapeOn({ type: 'centerArc', center: created(0), start: created(1), end: null, ...fields });
+  return shapeOn({
+    type: 'centerArc',
+    center: created(0),
+    start: created(1),
+    end: null,
+    normal: [0, 0, 1],
+    ...fields,
+  });
 }
 
 describe('ARC_TOOL', () => {
@@ -2013,6 +2023,52 @@ const arcFrom = (start: Snap, end: Snap = free(20, 20)) => {
   return { shape: ops.find((op) => op.type === 'addShape'), constraints: constraintsOf(ops) };
 };
 
+/** The context in a 3D sketch on the work plane `plane`. */
+const inSpace = (plane: WorkPlane): ToolContext => ({
+  ...TOOL_CONTEXT,
+  plane: workPlaneAt(plane, [0, 0, 0]),
+  lookup: lookupSketch(SPATIAL_SKETCH, TEST_OUTSIDE),
+});
+
+/** A free position in space. */
+const freeInSpace = (position: SketchPosition): Snap => ({ ...free(0, 0), position });
+
+describe('the arcs of a 3D sketch', () => {
+  it('sweeps an arc on the work plane, and anew from its start on another one', () => {
+    const tool = instantiate(ARC_TOOL);
+    const [center, start] = [freeInSpace([5, 0, 0]), freeInSpace([5, 10, 0])];
+    tool.handle(event('down', center), inSpace('yz'));
+    expect(tool.held()).toEqual([5, 0, 0]);
+    tool.handle(event('down', start), inSpace('yz'));
+    // Beyond a half turn, from y through z.
+    for (const position of [
+      [5, 0, 10],
+      [5, -10, 1],
+    ] as const) {
+      tool.handle(event('move', freeInSpace(position)), inSpace('yz'));
+    }
+    const arc = tool.draft(freeInSpace([5, -1, -10]), inSpace('yz'))?.at(-1);
+    expect(arc).toMatchObject({ shape: { counterclockwise: true, normal: [1, 0, 0], towards: [5, -1, -10] } });
+    const other = tool.draft(freeInSpace([15, 0, 0]), inSpace('xy'))?.at(-1);
+    expect(other).toMatchObject({ shape: { counterclockwise: false, normal: [0, 0, 1] } });
+  });
+
+  it('goes on from the end of a line along it, and from no other place', () => {
+    const end = snapped(10, 0, { kind: 'point', point: 2, turn: 0 });
+    const { instance } = run(TANGENT_ARC_TOOL, []);
+    instance.handle(event('down', end), inSpace('zx'));
+    expect(instance.held()).toEqual(end.position);
+    const ops = instance.draft(freeInSpace([20, 3, 8]), inSpace('zx')) ?? [];
+    expect(ops.find((op) => op.type === 'addShape')).toMatchObject({
+      shape: { type: 'tangentArc', start: named(2), tangent: [1, 0, 0] },
+    });
+    expect(constraintsOf(ops).at(-1)).toMatchObject({ type: 'tangent', curveB: named(LINE_1) });
+    const middle = instantiate(TANGENT_ARC_TOOL);
+    middle.handle(event('down', snapped(5, 0, { kind: 'curve', curve: LINE_1, turn: 0 })), inSpace('zx'));
+    expect(middle.draft(freeInSpace([20, 3, 8]), inSpace('zx'))).toBeNull();
+  });
+});
+
 describe('TANGENT_ARC_TOOL', () => {
   it('starts nothing on a click in the open', () => {
     const { instance, effects } = run(TANGENT_ARC_TOOL, [event('down', free(5, 5)), event('down', free(9, 9))]);
@@ -2031,7 +2087,7 @@ describe('TANGENT_ARC_TOOL', () => {
   it('leaves the middle of a line either way, as the pointer chooses, staying on the line', () => {
     const middle = snapped(5, 0, { kind: 'curve', curve: LINE_1, turn: 0 });
     expect(arcFrom(middle).shape).toMatchObject({ shape: { tangent: [1, 0, 0] } });
-    expect(arcFrom(middle, free(-5, 5)).shape).toMatchObject({ shape: { tangent: [-1, -0, 0] } });
+    expect(arcFrom(middle, free(-5, 5)).shape).toMatchObject({ shape: { tangent: [-1, -0, -0] } });
     const { constraints } = arcFrom(middle);
     expect(constraints[0]).toMatchObject({ type: 'pointOnCurve', curve: named(LINE_1) });
     expect(constraints.at(-1)).toMatchObject({ type: 'tangent', curveB: named(LINE_1) });

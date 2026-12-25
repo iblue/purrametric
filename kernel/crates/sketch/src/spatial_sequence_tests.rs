@@ -1,9 +1,9 @@
 //! Random sequences of what a user does to a 3D sketch: drawing lines, arcs and splines, relating them to each other,
-//! to the axes and the planes of the frame and to edges of the model, dimensioning, cutting, dragging points and whole
-//! curves along any line of sight, and changing the model under the sketch. After every act the sketch is measured from
-//! the places of its points alone, without the equations the solver uses. A sequence depends on its number only, so
-//! that one that fails is found again. Every build runs the first ones, and [`many_spatial_sequences_are_told`] any
-//! others.
+//! to the axes and the planes of the frame and to edges of the model, dimensioning, splitting, trimming, extending,
+//! dragging points and whole curves along any line of sight, and changing the model under the sketch. After every act
+//! the sketch is measured from the places of its points alone, without the equations the solver uses. A sequence
+//! depends on its number only, so that one that fails is found again. Every build runs the first ones, and
+//! [`many_spatial_sequences_are_told`] any others.
 
 use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
@@ -23,6 +23,7 @@ use crate::entity::{
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sequence_tests::{Doing, chosen};
+use crate::shape::Shape;
 use crate::sight::Pointer;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::test_support::{Nowhere, created, ground, named, sketch_name};
@@ -42,6 +43,10 @@ const ROOM: f64 = 100.0;
 /// How far a place may be off, in mm: five linear resolutions, because a solve ends within one per equation and a place
 /// measured here depends on a few.
 const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
+
+/// How far a point on two curves that touch may slide along them, in mm: √(2 · resolution · radius) for the largest
+/// radius a sequence comes to, about ten times the room.
+const TOUCH: f64 = 0.05;
 
 /// The steps of a drag, each solved from the one before it as while the pointer moves.
 const DRAG_STEPS: u32 = 5;
@@ -398,6 +403,90 @@ impl Hand {
         edits
     }
 
+    /// An arc by one of the tools: through three places, around a centre, or on from the end of a line or an arc.
+    fn draw_arc(&mut self, s: &Sketch) -> Option<Vec<SketchEdit>> {
+        let mut edits = Vec::new();
+        let shape = match self.below(3) {
+            0 => Shape::ArcThrough {
+                start: self.end(s, &mut edits),
+                end: self.end(s, &mut edits),
+                through: self.place(),
+            },
+            1 => Shape::CenterArc {
+                center: self.end(s, &mut edits),
+                start: self.end(s, &mut edits),
+                towards: self.place(),
+                end: None,
+                counterclockwise: self.once_in(2),
+                normal: self.direction(),
+            },
+            _ => {
+                let (curve, end) = self.end_of_curve(s)?;
+                let on = Shape::TangentArc {
+                    start: named(&s.point(end).name),
+                    end: self.end(s, &mut edits),
+                    tangent: -leaving(s, curve, end)?,
+                };
+                edits.push(SketchEdit::AddShape {
+                    shape: on,
+                    construction: false,
+                });
+                let (curve_a, curve_b) = (created(edits.len() - 1, 0), named(&s.entity(curve).name));
+                edits.push(SketchEdit::AddConstraint {
+                    constraint: Constraint::Geometric(G::Tangent { curve_a, curve_b }),
+                });
+                return Some(edits);
+            }
+        };
+        edits.push(SketchEdit::AddShape {
+            shape,
+            construction: false,
+        });
+        Some(edits)
+    }
+
+    /// A line or an arc of the sketch and one of its ends.
+    fn end_of_curve(&mut self, s: &Sketch) -> Option<(EntityId, SketchPointId)> {
+        let is_extended = |g: &Geometry| matches!(g, EntityGeometry::Line(_) | EntityGeometry::Arc(_));
+        let curve = s
+            .entity_id(&self.entity(s, is_extended)?)
+            .expect("an entity of the sketch");
+        let (start, end) = s.entity(curve).geometry.ends().expect("a line or an arc has ends");
+        Some((curve, if self.once_in(2) { start } else { end }))
+    }
+
+    /// A line through `place`, which lies inside it.
+    fn line_through(&mut self, place: Vec3) -> Vec<SketchEdit> {
+        let along = self.direction();
+        let ends = [-0.1, 0.15].map(|share| SketchEdit::AddPoint {
+            position: place + along * (share * ROOM),
+        });
+        let line = EntityGeometry::Line(LineEntity {
+            start: created(0, 0),
+            end: created(1, 0),
+        });
+        ends.into_iter().chain([drawn(line)]).collect()
+    }
+
+    /// A line across the way on which a line or an arc goes on beyond one of its ends, and that extended to it.
+    fn extend(&mut self, s: &Sketch) -> Option<Vec<SketchEdit>> {
+        let (entity, end) = self.end_of_curve(s)?;
+        let curve = s.entity_curve(entity).ok()??;
+        let beyond = self.random.between(0.05, 0.5) * (curve.t1 - curve.t0);
+        let t = if curve.end == Some(end) {
+            curve.t1 + beyond
+        } else {
+            curve.t0 - beyond
+        };
+        let mut edits = self.line_through(curve.curve.eval(t));
+        edits.push(SketchEdit::Extend {
+            entity: named(&s.entity(entity).name),
+            end: named(&s.point(end).name),
+            target: created(2, 0),
+        });
+        Some(edits)
+    }
+
     /// A relation between lines, points, curves and planes, or a dimension of what is picked.
     fn relate(&mut self, s: &Sketch) -> Option<SketchEdit> {
         let a_line = |hand: &mut Hand| hand.entity(s, is_line).map(|name| named(&name));
@@ -520,8 +609,15 @@ impl Hand {
 
     /// Any of these; none if the sketch has not what it needs.
     fn any(&mut self, s: &Sketch) -> Option<Act> {
-        let edit = match self.below(18) {
+        let edit = match self.below(22) {
             0 => return Some(Act::Edit(self.draw(s))),
+            18 => return self.draw_arc(s).map(Act::Edit),
+            19 => return self.extend(s).map(Act::Edit),
+            // So that there is something to trim at.
+            20 | 21 => {
+                let (_, at) = self.on_curve(s)?;
+                return Some(Act::Edit(self.line_through(at)));
+            }
             1..6 => self.relate(s)?,
             6 => self.value(s)?,
             7 => self.round_corner(s)?,
@@ -735,7 +831,7 @@ fn is_collapsed(s: &Sketch) -> bool {
     let small = |a: SketchPointId, b: SketchPointId| place(s, a).dist(place(s, b)) < 100.0 * LINEAR_RESOLUTION;
     s.entities().any(|(id, e)| match &e.geometry {
         EntityGeometry::Line(l) => small(l.start, l.end),
-        EntityGeometry::Arc(a) => small(a.start, a.mid) || small(a.mid, a.end) || small(a.start, a.center),
+        EntityGeometry::Arc(a) => small(a.start, a.center) || is_straight(s, &[a.start, a.mid, a.end]),
         // Two points in a row in one place, or all of them on one straight line, along which the curve turns back.
         EntityGeometry::InterpolatingSpline(spline) => {
             let is_closed = matches!(spline.ends, CubicEnds::Closed);
@@ -805,6 +901,99 @@ fn assert_follows(before: &Sketch, after: &Sketch, held: &Name, to: Vec3, sight:
     assert!(is <= was + OFF, "{held:?} is seen {is} from the pointer, {was} before");
 }
 
+/// At how many places along a curve a cut is checked.
+const PLACES: u32 = 12;
+
+/// Checks a cut from `before` to `after`: no point the sketch keeps moves, and what is left of the curve lies where it
+/// did, all of it after a split. After an extension that is what was there, on what is there now, unless something
+/// else is on the end.
+fn assert_cut(before: &Sketch, after: &Sketch, edit: &SketchEdit, case: &str) {
+    let (SketchEdit::Split { entity, .. } | SketchEdit::Trim { entity, .. } | SketchEdit::Extend { entity, .. }) = edit
+    else {
+        return;
+    };
+    let SketchRef::Name(name) = entity else {
+        panic!("{case}: what is cut was there")
+    };
+    let extended = match edit {
+        SketchEdit::Extend {
+            end: SketchRef::Name(end),
+            ..
+        } => Some(end),
+        _ => None,
+    };
+    let was = before.entity_id(name).expect("what is cut was there");
+    // What the end or the curve is held by, e.g. its length, does not let it go on alone.
+    let is_held = extended.is_some_and(|end| {
+        let end = before.point_id(end).expect("the end was there");
+        let others = [before.constraints_on_entity(was), before.constraints_on_point(end)].concat();
+        let points = before.entity(was).geometry.points();
+        !others.is_empty()
+            || points
+                .iter()
+                .any(|&p| !before.constraints_on_point(p).is_empty() || before.entities_on_point(p).len() > 1)
+    });
+    let is_spline = matches!(
+        before.entity(was).geometry,
+        EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_)
+    );
+    if is_held || is_spline {
+        return;
+    }
+    for (_, p) in before.points().filter(|(_, p)| Some(&p.name) != extended) {
+        let Ok(id) = after.point_id(&p.name) else { continue };
+        let moved = place(after, id).dist(p.position);
+        // The middle of an arc goes to the middle of what it is after.
+        let is_middle = extended.is_some()
+            && after
+                .entities()
+                .any(|(_, e)| matches!(&e.geometry, EntityGeometry::Arc(a) if a.mid == id));
+        // Where a line touches an arc, a point on both slides along them by the root of the resolution.
+        let is_on_two = before
+            .constraints_on_point(before.point_id(&p.name).expect("it was there"))
+            .len()
+            > 1;
+        let most = if is_on_two { TOUCH } else { OFF };
+        assert!(moved <= most || is_middle, "{case}: {:?} moved by {moved}", p.name);
+    }
+    let places = |s: &Sketch, id: EntityId| -> Vec<Vec3> {
+        let curve = s.entity_curve(id).expect("a curve").expect("a curve");
+        let share = |k: u32| f64::from(k) / f64::from(PLACES);
+        (0..=PLACES)
+            .map(|k| curve.curve.eval(curve.t0 + (curve.t1 - curve.t0) * share(k)))
+            .collect()
+    };
+    let distance = |s: &Sketch, ids: &[EntityId], p: Vec3| {
+        let one = |&id: &EntityId| {
+            let curve = s.entity_curve(id).expect("a curve").expect("a curve");
+            curve.curve.project(p, curve.t0, curve.t1).1
+        };
+        ids.iter().map(one).fold(f64::INFINITY, f64::min)
+    };
+    let now: Vec<EntityId> = match extended {
+        Some(_) => vec![after.entity_id(name).expect("what is extended stays")],
+        None => {
+            let is_piece = |e: &Name| before.entity_id(e).is_err();
+            let curves = after.entities().filter(|(_, e)| is_piece(&e.name));
+            // The legs a piece of a spline gets are no pieces.
+            let same = |g: &Geometry| std::mem::discriminant(g) == std::mem::discriminant(&before.entity(was).geometry);
+            curves.filter(|(_, e)| same(&e.geometry)).map(|(id, _)| id).collect()
+        }
+    };
+    let beside = |from: &Sketch, ids: &[EntityId], onto: &Sketch, on: &[EntityId]| {
+        let all = ids.iter().flat_map(|&id| places(from, id));
+        all.map(|p| distance(onto, on, p)).fold(0.0, f64::max)
+    };
+    if extended.is_none() {
+        let off = beside(after, &now, before, &[was]);
+        assert!(off <= OFF, "{case}: a piece lies {off} beside the curve");
+    }
+    if !matches!(edit, SketchEdit::Trim { .. }) {
+        let off = beside(before, &[was], after, &now);
+        assert!(off <= OFF, "{case}: the curve lies {off} beside what is left");
+    }
+}
+
 /// Plays the sequence `sequence` and checks every sketch it comes to. Returns how many of its acts were done and how
 /// many refused.
 fn play(sequence: u64) -> (u32, u32) {
@@ -845,6 +1034,11 @@ fn play(sequence: u64) -> (u32, u32) {
             break;
         }
         assert_sound(&after, &case);
+        if let Act::Edit(edits) = &act
+            && let Some(edit) = edits.last()
+        {
+            assert_cut(&s, &after, edit, &case);
+        }
         s = after;
     }
     (done, refused)

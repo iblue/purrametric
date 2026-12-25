@@ -233,7 +233,7 @@ picks: Array<DimensionPick>, } | { "type": "unwrapStage",
 stage: number, } | { "type": "snapPoints", 
 /**
  * Where a line being drawn starts, in the sketch's coordinates, if one is: it adds the tangent points and the
- * feet from there.
+ * feet from there. Without effect in a 3D sketch.
  */
 anchor: [number, number, number] | null, } | { "type": "inspect", 
 /**

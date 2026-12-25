@@ -306,7 +306,7 @@ export const NO_MODEL: ModelPick = () => null;
 
 /**
  * What a position can snap to: everything, nothing (in a 3D sketch it still follows the axes), only existing points, or
- * what lies on a circle.
+ * what lies on a circle (in a 3D sketch as for nothing: seldom does anything meet a circle in space).
  */
 export type SnapScope =
   | { readonly kind: 'everything' }
@@ -970,7 +970,7 @@ export function snapInSpace(
     const position = toSketch(at);
     return position && plain(position, { kind: 'free' });
   }
-  const takesObjects = options.scope.kind !== 'nothing';
+  const takesObjects = options.scope.kind === 'everything' || options.scope.kind === 'points';
   const index = takesObjects ? targetsOf(drawn, options.excluded) : EMPTY_INDEX;
   const picked = takesObjects ? model(at) : null;
   if (options.scope.kind === 'points') {

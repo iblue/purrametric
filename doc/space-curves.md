@@ -65,6 +65,23 @@ Written naively in three components, the planar equations would not survive: a c
 
 The planar rows stay exactly today's, with no change of results. The spatial sketch has no ellipses, circles, polygons, rectangles, slots or texts, so their equations exist only at d = 2.
 
+**Arcs are drawn in the plane their clicks give.** Every shape is constructed in a plane; in the planar sketch it is that of the sketch. In the spatial one:
+
+| Tool | The plane of the arc |
+|---|---|
+| through three places | the one through them |
+| on from the end of a curve, along its tangent | the one through the tangent and the end of the arc |
+| around a centre | through the centre and the start, turned from the work plane as little as that takes; from there the direction around the centre is told. A start straight across the work plane gives none and is refused (`NoShape`) |
+
+A rectangle, a slot, a polygon and a full circle are not drawn in space: the first three are measured along the axes of a planar sketch, and the circle has no entity (principle 7).
+
+**A cut in space is where curves meet, not where they are seen to cross.** Split, Trim and Extend are those of the planar sketch ([sketch-spline.md](sketch-spline.md)) with the intersections in space: two curves meet where they come within the linear resolution of each other. What becomes of the relations and the points cut off is counted in equations and so holds in both. Only the pieces of an arc need more to stay on one circle, as its plane is that of its points:
+
+| Pieces of an arc | In the plane | In space |
+|---|---|---|
+| meet at the cut | share the centre and the end | `Tangent` as well, which keeps them in one plane |
+| apart, the piece between trimmed away | share the centre, `EqualRadius` | the start and the middle of the second on the first (`PointOnCurve`), which keeps the radius and the plane; seen from the centre they are never opposite each other, as start and end can be |
+
 The two stages of the derivatives (`quantity.rs`: quantities per entity, residuals per constraint) carry this: the quantities become vectors of d components, a planar point has no z gradient. The solver (`GaussNewton` in `pm-numerics`), the weights for dragging, the analysis of redundancy (QR) and the error enum stay one.
 
 **Cost:** the rework of `quantity.rs`, `system.rs` and `constraint.rs` (about 2000 lines) to vectors of three components with the planar case as z = 0; `GRAD_CAPACITY` goes from 4 to 6 (a quantity of an arc depends on two points of three coordinates each), 104 instead of 72 bytes per quantity, still on the stack. The planar sketch must give bit-identical solutions before and after (test against the parts of the library).

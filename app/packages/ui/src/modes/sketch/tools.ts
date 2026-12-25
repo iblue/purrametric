@@ -23,6 +23,7 @@ import {
   type SnapScope,
   WHOLE_SCOPE,
 } from './snap';
+import type { PlaneAxes } from './space';
 
 /** The tools of the sketcher. */
 export type SketchToolId =
@@ -221,6 +222,11 @@ export interface ToolContext {
   readonly activeField: string | null;
   /** The selected objects. */
   readonly selection: readonly NameId[];
+  /**
+   * The directions x and y of the plane free positions go on now, in the sketch's coordinates: those of a planar
+   * sketch, in a 3D sketch those of the work plane.
+   */
+  readonly plane: PlaneAxes;
   readonly lookup: SketchLookup;
   /** What the lookup does not hold of the curves outside the sketch. */
   readonly outside: OutsideCurves;

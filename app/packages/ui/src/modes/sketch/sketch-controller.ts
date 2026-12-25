@@ -58,6 +58,7 @@ import {
 import {
   axisNear,
   axisVector,
+  FLAT,
   nextWorkPlane,
   inPlane,
   planeFrame,
@@ -604,6 +605,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     editedPattern: settings.editedPattern,
     pattern: ui.getState().sketchPattern,
     activeField: ui.getState().activeField,
+    plane: open.space === 'spatial' ? workPlaneAt(workPlaneOf(open), [0, 0, 0]) : FLAT,
     lookup: lookupOf(open),
     outside: outsideCurves(lookupOf(open), open),
     sameClick: (a, b) => {
