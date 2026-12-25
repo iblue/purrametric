@@ -1163,6 +1163,15 @@ export class ViewerDouble implements Viewer {
       painter(this.#overlay);
     }
   }
+  readonly #restoredListeners = new Set<() => void>();
+  onContextRestored(listener: () => void): () => void {
+    this.#restoredListeners.add(listener);
+    return () => this.#restoredListeners.delete(listener);
+  }
+  /** Gives the graphics context back, as a browser does after it took it away. */
+  restoreContext(): void {
+    this.#restoredListeners.forEach((listener) => listener());
+  }
   dispose(): void {
     this.calls.push('dispose');
   }

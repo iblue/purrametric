@@ -259,6 +259,8 @@ class ViewerImpl implements Viewer {
   private drawRequested = false;
   /** Whether something the view shows changed since the overlay was painted, so that the next frame paints it. */
   private paintRequested = false;
+  /** Whether the browser took the graphics context away: nothing is drawn from then on. */
+  private contextLost = false;
 
   /**
    * Creates the viewer on its canvases.
@@ -279,7 +281,20 @@ class ViewerImpl implements Viewer {
     this.overlay = overlay;
     this.renderer = new Renderer(this.gl, settings.rendering);
     this.planeBuffers = new PlaneBuffers(this.gl);
+    canvases.model.addEventListener('webglcontextlost', this.onContextLost);
     this.resize();
+  }
+
+  /** Stops the drawing, and asks the browser to give the context back, which it does only on request. */
+  private readonly onContextLost = (event: Event): void => {
+    event.preventDefault();
+    this.contextLost = true;
+  };
+
+  onContextRestored(listener: () => void): () => void {
+    const { model } = this.canvases;
+    model.addEventListener('webglcontextrestored', listener);
+    return () => model.removeEventListener('webglcontextrestored', listener);
   }
 
   setModelViews(views: ModelViews): void {
@@ -822,6 +837,7 @@ class ViewerImpl implements Viewer {
       cancelAnimationFrame(this.frameRequest);
       this.frameRequest = null;
     }
+    this.canvases.model.removeEventListener('webglcontextlost', this.onContextLost);
     this.navigation?.dispose();
     this.navigation = null;
     this.selector = null;
@@ -1051,9 +1067,13 @@ class ViewerImpl implements Viewer {
    * if something it shows changed or the model was drawn, and asks for the next frame while a draw, a transition or
    * anything else waits. A draw of the model waits while the GPU has not finished the frames it was given (see
    * `Renderer.acceptsFrame`) unless `urgent`: the changes that come meanwhile share the draw that follows. The overlay
-   * does not wait: what the UI hits is painted there and must not wait for a GPU that is behind.
+   * does not wait: what the UI hits is painted there and must not wait for a GPU that is behind. Without its graphics
+   * context the view does nothing.
    */
   private advanceFrame(urgent = false): void {
+    if (this.contextLost) {
+      return;
+    }
     this.tellPixelSize();
     if (this.renderer.advance()) {
       this.drawRequested = true;

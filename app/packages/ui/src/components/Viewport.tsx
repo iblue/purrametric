@@ -14,7 +14,14 @@ import {
   shownAnswer,
   visibleViews,
 } from '@purrametric/store';
-import { type EmphasisSet, type PickKind, type ScreenPoint, staysClick, type Viewer } from '@purrametric/viewer/api';
+import {
+  type CameraState,
+  type EmphasisSet,
+  type PickKind,
+  type ScreenPoint,
+  staysClick,
+  type Viewer,
+} from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -99,9 +106,14 @@ function pointerInput(event: ReactPointerEvent | ReactMouseEvent): PointerInput 
   };
 }
 
-/** Creates the viewer with the model views of the moment; the UI's state holds it while it lives. */
+/**
+ * Creates the viewer with the model views of the moment; the UI's state holds it while it lives. When the browser took
+ * the graphics context away and gives it back, another viewer takes its place, which looks from where the first did.
+ */
 function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement | null): Viewer | null {
   const { app, ui, createViewer, environment } = useUiContext();
+  /** Where the viewer looked from whose graphics context came back, for the one after it. */
+  const [lostCamera, setLostCamera] = useState<CameraState | null>(null);
   useEffect(() => {
     if (!createViewer || !model || !overlay) {
       return;
@@ -124,8 +136,9 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     observer.observe(model);
     // The layout stays the same on a screen with another scale, the pixels it covers do not.
     const stopPixelRatio = environment.onPixelRatioChange(() => created.resize());
+    const stopRestoring = created.onContextRestored(() => setLostCamera(created.camera()));
     // After a reload the view starts where it was (see `useDocumentView`); otherwise isometric.
-    const restored = ui.getState().restoring?.camera ?? null;
+    const restored = lostCamera ?? ui.getState().restoring?.camera ?? null;
     if (restored === null) {
       created.showStandardView('isometric');
     } else {
@@ -135,11 +148,12 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     return () => {
       stopPixelSize();
       stopPixelRatio();
+      stopRestoring();
       observer.disconnect();
       ui.setState({ viewer: null });
       created.dispose();
     };
-  }, [app, ui, createViewer, environment, model, overlay]);
+  }, [app, ui, createViewer, environment, model, overlay, lostCamera]);
   return useUi((state) => state.viewer);
 }
 

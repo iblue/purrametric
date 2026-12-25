@@ -1211,6 +1211,23 @@ describe('The part as a document', () => {
     expect(within(reopened).getByText('Gear').closest('li')?.textContent).not.toContain(t('library.current'));
   });
 
+  it('creates the view again when the graphics context comes back, with the model and the camera it had', async () => {
+    const viewer = new ViewerDouble();
+    renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    await waitFor(() => expect(viewer.views.at(-1)?.Main.bodies.length).toBeGreaterThan(0));
+    const views = viewer.views.at(-1);
+    viewer.cameraState = { orientation: [0, 0, 0, 1], target: [5, 5, 5], height: 9 };
+    viewer.views.length = 0;
+    viewer.calls.length = 0;
+    act(() => viewer.restoreContext());
+    expect(viewer.calls).toContain('dispose');
+    expect(viewer.calls).toContain('enableNavigation');
+    expect(viewer.calls).not.toContain('showStandardView isometric');
+    expect(viewer.cameraState).toEqual({ orientation: [0, 0, 0, 1], target: [5, 5, 5], height: 9 });
+    expect(viewer.views.at(-1)).toEqual(views);
+  });
+
   it('shows an opened and a new part as a whole, and leaves the view where it is while the part changes', async () => {
     const viewer = new ViewerDouble();
     const { app } = renderShell({ viewer });

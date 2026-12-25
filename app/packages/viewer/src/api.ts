@@ -1167,6 +1167,13 @@ export interface Viewer {
    * drawn again only when what it shows changes, which the methods that change it note themselves.
    */
   requestPaint(): void;
+  /**
+   * Calls `listener` when the browser gives the canvas its graphics context back after it took it away (e.g. after a
+   * reset of the graphics processor), until the returned function is called. Everything the viewer held on the GPU is
+   * gone then: from the loss on it draws nothing, and whoever shows it disposes of it and creates another one on the
+   * same canvases.
+   */
+  onContextRestored(listener: () => void): () => void;
   /** Releases the GPU resources and event listeners. */
   dispose(): void;
 }
