@@ -10,8 +10,8 @@
 //! [`CONTACT_PROBE_FACTOR`] tolerances apart: on the same side they touch, on opposite sides they cross. Points between
 //! which the curves stay within the tolerance are joined into one touch, the shallow cut that the closed forms report
 //! as one tangential point. So is a meeting in a common plane that the second curve crosses there and back within the
-//! tolerance, as a line across both legs of a needle ([`Turns`]). The closed forms are optimizations that give the same within the tolerance and are tested
-//! against the general way.
+//! tolerance, as a line across both legs of a needle ([`Turns`]). The closed forms are optimizations that give the same
+//! within the tolerance and are tested against the general way.
 //!
 //! The start values of a curve are taken only where it may come within the tolerance of the other: a cover by the
 //! Lipschitz constant of the distance, the bound of the speed of the curve, proves the rest farther away and leaves

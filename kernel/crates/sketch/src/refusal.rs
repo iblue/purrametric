@@ -47,9 +47,9 @@ impl Sketch {
         })
     }
 
-    /// Why an edit of this Surface Sketch is refused although `solved`, the sketch with it, is a solution: a curve comes
-    /// to lie over itself, longer than the way around the Faces ([`Sketch::curve_over_itself`]), so that the sketch has
-    /// no regions with it. Construction geometry bounds no region and is not asked.
+    /// Why an edit of this Surface Sketch is refused although `solved`, the sketch with it, is a solution: a curve
+    /// comes to lie over itself, longer than the way around the Faces ([`Sketch::curve_over_itself`]), so that the
+    /// sketch has no regions with it. Construction geometry bounds no region and is not asked.
     ///
     /// # Returns
     /// [`SketchError::OverlapsItself`] with the first such curve; none where every one lay over itself in this sketch

@@ -1132,9 +1132,10 @@ impl Sketch {
         changed
     }
 
-    /// Of several points of one source that go on in one, lets the first by its rank go on in it and the others with it,
-    /// now that they have their names: the one the curves run to, as the next update finds it ([`Sketch::plan_wholes`]).
-    /// An end that goes on in another vertex ([`Sketch::ends_go_on`]) may come to a point of that one so.
+    /// Of several points of one source that go on in one, lets the first by its rank go on in it and the others with
+    /// it, now that they have their names: the one the curves run to, as the next update finds it
+    /// ([`Sketch::plan_wholes`]). An end that goes on in another vertex ([`Sketch::ends_go_on`]) may come to a point of
+    /// that one so.
     ///
     /// # Cost
     /// O(points that go on with another).

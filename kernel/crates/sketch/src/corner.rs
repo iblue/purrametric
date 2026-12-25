@@ -7,8 +7,8 @@
 //! or reversing join and two segments that lie in no common plane form none. Construction geometry on the point is no
 //! branch where two other entities are there: the diagonals of a rectangle about its centre end at its corners and stay
 //! at the sharp ones. A curve of the model is one there as well, e.g. the boundary of the Faces of a Surface Sketch at
-//! its corners, and is what the refusal names. The step of a pattern that starts there is no segment, and a segment of an instance becomes one
-//! of the user first ([`Sketch::own_entity`]).
+//! its corners, and is what the refusal names. The step of a pattern that starts there is no segment, and a segment of
+//! an instance becomes one of the user first ([`Sketch::own_entity`]).
 //!
 //! **Cutting back.** Each segment ends at its new place, which lies strictly inside it. The sharp corner stays as a
 //! point on both supporting curves, with everything the user hung on it. A shortened Arc keeps its centre. Its middle
@@ -326,8 +326,8 @@ impl Sketch {
         Ok(())
     }
 
-    /// The two segments that end at the point, ascending by ID, none of a derivation or on another turn. Any further use
-    /// but that of construction geometry ([`Sketch::segments_among`]) excludes a corner.
+    /// The two segments that end at the point, ascending by ID, none of a derivation or on another turn. Any further
+    /// use but that of construction geometry ([`Sketch::segments_among`]) excludes a corner.
     ///
     /// # Errors
     /// Those of [`Sketch::corner_at`] for what is on the point.

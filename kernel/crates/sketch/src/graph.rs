@@ -283,15 +283,16 @@ impl Sketch {
     }
 
     /// The curve of an entity of a Surface Sketch, or the first stroke of a text, that lies on a copy of itself on
-    /// another turn, so that the arrangement refuses it with [`SketchError::OverlapsItself`]: its name. None in a sketch
-    /// that does not go around, and for an entity without a valid curve or one whose intersection with its copy fails,
-    /// of which the arrangement says that.
+    /// another turn, so that the arrangement refuses it with [`SketchError::OverlapsItself`]: its name. None in a
+    /// sketch that does not go around, and for an entity without a valid curve or one whose intersection with its copy
+    /// fails, of which the arrangement says that.
     ///
     /// # Preconditions
     /// The entity exists in this sketch.
     ///
     /// # Cost
-    /// O(1) per curve that no copy of itself can reach, else that of [`copy_hits`] for it alone; the curves are allocated.
+    /// O(1) per curve that no copy of itself can reach, else that of [`copy_hits`] for it alone; the curves are
+    /// allocated.
     pub(crate) fn curve_over_itself(&self, entity: EntityId) -> Option<Name> {
         let turns = self.turns();
         turns.motion()?;

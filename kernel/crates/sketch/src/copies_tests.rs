@@ -917,8 +917,8 @@ fn pieces_of(sketch: &Sketch, name: &Name) -> usize {
         .count()
 }
 
-/// The edits of a line along the circumference of the mantle from (0, 0), as long as `length`: its points are made by the
-/// edits 0 and 1, it by edit 2.
+/// The edits of a line along the circumference of the mantle from (0, 0), as long as `length`: its points are made by
+/// the edits 0 and 1, it by edit 2.
 fn along(length: f64, construction: bool) -> Vec<SketchEdit> {
     vec![
         SketchEdit::AddPoint { position: Vec3::ZERO },
