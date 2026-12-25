@@ -9,7 +9,7 @@ use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec2, Vec3, asin, cos, sin};
 
 use crate::curve::{EntityCurve, NamedCurve};
 use crate::edit::SketchEdit;
-use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
+use crate::entity::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity};
 use crate::error::SketchError;
 use crate::graph::{Arrangement, ArrangementEdge, OtherCurve};
 use crate::id::SketchObject;
@@ -975,6 +975,99 @@ fn a_closed_spline_and_its_image_bound_regions_where_both_turn_sharply_on_the_ax
         .collect();
     assert!(areas.iter().all(|&area| area > 0.0), "{areas:?}");
     assert_eq!((regions.len(), crossings), (3, 2), "{areas:?}");
+}
+
+/// The polygon through `corners`, closed, of lines between shared points.
+fn polygon(s: &mut Sketch, corners: &[(f64, f64)]) {
+    let points: Vec<_> = corners.iter().map(|&(x, y)| point(s, x, y)).collect();
+    for (k, &corner) in points.iter().enumerate() {
+        line(s, corner, points[(k + 1) % points.len()]);
+    }
+}
+
+/// A spline of degree 2 from (0, 2) down and back up to (0, 71) whose apex lies `aside` of the line between them, which
+/// turns at the height −78/7: its name.
+fn fold(s: &mut Sketch, aside: f64) -> Name {
+    let points = [(0.0, 2.0), (aside, -44.0), (0.0, 71.0)]
+        .map(|(x, y)| point(s, x, y))
+        .to_vec();
+    let spline = entity(
+        s,
+        EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points,
+            degree: 2,
+            closed: false,
+            knots: None,
+        }),
+    );
+    s.entity_curves(spline).expect("a curve")[0].name.clone()
+}
+
+#[test]
+fn a_spline_that_runs_back_along_itself_within_the_resolution_is_refused_by_its_name() {
+    // It lies in a rectangle whose top it ends on, with a line across it or to its start, or across its bottom.
+    for aside in [4e-11, 1e-6, 2e-5] {
+        for (bottom, side) in [(-30.0, Some(-10.0)), (-30.0, Some(2.0)), (-10.0, None)] {
+            let mut s = empty();
+            let name = fold(&mut s, aside);
+            polygon(&mut s, &[(-20.0, bottom), (20.0, bottom), (20.0, 71.0), (-20.0, 71.0)]);
+            if let Some(height) = side {
+                let [from, to] = [-20.0, 20.0].map(|x| point(&mut s, x, height));
+                line(&mut s, from, to);
+            }
+            let regions = s.regions().map(|r| r.len());
+            assert_eq!(
+                regions,
+                Err(SketchError::OverlapsItself(name)),
+                "{aside} {bottom} {side:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_sides_of_a_sharp_turn_bound_the_regions_beside_them_however_close_they_lie() {
+    // The sides of the turn lie 1.7 · aside · |t − 2/7| apart, for the smaller one within the linear resolution of each
+    // other up to 0.4 mm from it. A point lies in one region at most, and in none beside the sketch.
+    let mut random = SplitMix64::new(1);
+    for aside in [1e-4, 1e-3] {
+        let mut s = empty();
+        fold(&mut s, aside);
+        polygon(&mut s, &[(-20.0, -30.0), (20.0, -30.0), (20.0, 71.0), (-20.0, 71.0)]);
+        let [from, to] = [-20.0, 20.0].map(|x| point(&mut s, x, -10.0));
+        line(&mut s, from, to);
+        let regions = s.regions().expect("regions");
+        let mut sizes: Vec<f64> = regions
+            .iter()
+            .map(|r| r.loops[0].signed_area().expect("in closed form"))
+            .collect();
+        sizes.sort_by(f64::total_cmp);
+        let expected = [0.0, 800.0, 1620.0, 1620.0];
+        assert_eq!(sizes.len(), expected.len(), "{aside}: {sizes:?}");
+        assert!(
+            sizes
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 40.0 * aside && *a > 0.0),
+            "{sizes:?}"
+        );
+        for _ in 0..2000 {
+            let p = Vec3::new(random.between(-1.0, 1.0) * 1e-4, random.between(-11.5, 3.0), 0.0);
+            let holding = regions.iter().filter(|r| r.contains_point(p) == Some(true)).count();
+            assert!(holding <= 1, "{aside}: {p:?}");
+        }
+        for region in &regions {
+            for p in region.interior_points().take(20) {
+                let holding = regions.iter().filter(|r| r.contains_point(p) == Some(true)).count();
+                assert_eq!(holding, 1, "{aside}: {p:?}");
+            }
+        }
+        assert!(
+            regions
+                .iter()
+                .all(|r| r.contains_point(Vec3::new(-0.6, -200.0, 0.0)) == Some(false))
+        );
+    }
 }
 
 #[test]

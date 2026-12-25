@@ -793,11 +793,12 @@ fn intersect_in(
 
 /// The points where the curve `arranged` crosses or touches itself, (t, s, position) with t < s
 /// ([`GeometricAlgorithmsCurve::self_crossings`] in the plane of the sketch or in space): none for a line, a circle or
-/// an ellipse. The sections where a curve lies on itself are left out: the curve of an entity is regular and spans at
-/// most a period, so it has none.
+/// an ellipse.
 ///
 /// # Errors
-/// [`SketchError::IntersectionFailed`] with the name of the curve if the intersection of two of its pieces fails.
+/// [`SketchError::OverlapsItself`] with the name of the curve where it lies on itself along a section, as a spline does
+/// that turns and runs back along itself within the linear resolution: an edge there would be a piece of the same curve
+/// twice. [`SketchError::IntersectionFailed`] with its name if the intersection of two of its pieces fails.
 ///
 /// # Cost
 /// That of [`GeometricAlgorithmsCurve::self_crossings`].
@@ -815,6 +816,9 @@ fn self_hits(arranged: &NamedCurve, space: SketchSpace) -> Result<Vec<(f64, f64,
             a: arranged.name.clone(),
             b: arranged.name.clone(),
         })?;
+    if !x.overlaps.is_empty() {
+        return Err(SketchError::OverlapsItself(arranged.name.clone()));
+    }
     Ok(x.points.iter().map(|p| (p.t, p.s, p.position)).collect())
 }
 

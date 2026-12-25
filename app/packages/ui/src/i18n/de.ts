@@ -2695,7 +2695,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.StepOfPattern': '{o0} legt die Teilung eines Musters fest und lässt sich nicht abschneiden.',
   'error.Sketch.NotOnFaces': '{o0} liegt nicht auf den Flächen der Skizze. Nur übernehmen, was auf ihnen liegt.',
   'error.Sketch.OverlapsItself':
-    '{o0} liegt auf den Flächen über sich selbst: Es läuft um sie herum und auf seinem eigenen Anfang weiter. Das Element kürzer als einen Umlauf machen.',
+    '{o0} liegt über sich selbst: Es läuft auf seinem eigenen Weg zurück oder um die Flächen herum und auf seinem eigenen Anfang weiter. Das Element so ändern, dass kein Teil auf einem anderen liegt.',
   'error.Sketch.NoOtherTurn':
     '{o0} hat keinen anderen Umlauf: Nur eine Skizze auf Flächen, die ringsum laufen, wiederholt sich. Das Element auf seinem eigenen Umlauf verwenden.',
   'error.Sketch.NotCubic':

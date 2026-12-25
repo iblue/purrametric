@@ -2564,7 +2564,7 @@ export const en = {
   'error.Sketch.StepOfPattern': '{o0} sets the spacing of a pattern and cannot be cut.',
   'error.Sketch.NotOnFaces': '{o0} does not lie on the faces of the sketch. Convert only what lies on them.',
   'error.Sketch.OverlapsItself':
-    '{o0} lies over itself on the faces: it runs around them and on along its own start. Make it shorter than once around.',
+    '{o0} lies over itself: it runs back along its own way, or around the faces and on along its own start. Change it so that no part of it lies on another.',
   'error.Sketch.NoOtherTurn':
     '{o0} has no other turn: only a sketch on faces that go around repeats. Use it on the turn where it is.',
   'error.Sketch.NotCubic':
