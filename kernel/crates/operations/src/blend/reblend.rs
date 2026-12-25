@@ -9,6 +9,10 @@
 //! rim round, and the rim round goes on around it as a torus of major radius 12.7 − 6.35 and tube 6.35, in place of the
 //! mitre it had at the old corner.
 //!
+//! A chamfer measured from its edge has its contact points at given distances from it. The older round built again may
+//! cut its face off before a contact point, but where it takes the whole support beside the chamfer, the face goes on
+//! beyond that point until it meets the round. Such a result is none (`chord::keep_to_their_chords`).
+//!
 //! The phases of the blend do the work of both rounds; this module only adds the step before them. A blend stays a
 //! sheet sewn into the body: the older round is one more round of the same operation, after the new one.
 //!

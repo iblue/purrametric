@@ -320,6 +320,26 @@ impl BlendEdge {
         }
     }
 
+    /// Whether the edge of the record lies between two faces of the names `faces`, on whichever sides.
+    ///
+    /// # Cost
+    /// Up to four comparisons of names.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    /// use pm_topology::{BlendCall, BlendEdge};
+    ///
+    /// let [top, side, bottom] = [1, 2, 3].map(|n| Name::numbered(None, Token::Side, n));
+    /// let edge = BlendEdge::new(top.clone(), side.clone(), BlendCall::UNKNOWN);
+    /// assert!(edge.is_between([&top, &side]) && edge.is_between([&side, &top]));
+    /// assert!(!edge.is_between([&top, &bottom]) && !edge.is_between([&top, &top]));
+    /// ```
+    pub fn is_between(&self, [a, b]: [&Name; 2]) -> bool {
+        let [left, right] = &self.faces;
+        (left == a && right == b) || (left == b && right == a)
+    }
+
     /// The same record with its sides exchanged: what a reversal of the orientation of the blend face makes of it, as
     /// it exchanges left and right ([`BlendSide::other`]).
     ///

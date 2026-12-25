@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A block with a bore r = 7 is cut by its own copy turned by 30° about x. The short Edge along which the bore leaves the slanted top of the copy gets a chamfer of 3 by 1.2. The chord between its contact points runs in the Body all along the Edge and leaves it only beyond its end, before anything ends the chamfer: it cannot go on there, which says nothing about its size."
+
+[fails]
+feature = "Chamfer 2"
+error = "Operation.Blend.CannotExtend"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 22
+edges = 60
+vertices = 38
+genus = 2
+volume = 205383.27353162592
+area = 25848.533188777208
+centroid = [0.000000000013831168627394141, -5.834552539067537, 21.774846516782596]
