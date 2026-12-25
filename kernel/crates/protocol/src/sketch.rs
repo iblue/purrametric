@@ -97,7 +97,8 @@ pub enum SketchOp {
         pick: [f64; 3],
     },
     /// Extend a line or an arc at one end up to `target`. Creates the constraint that keeps the end on the target, if the
-    /// target takes one.
+    /// target takes one; then, for an arc whose middle is held or used by something else, a new middle and, if the old
+    /// one stays, the constraint that holds it on the circle.
     Extend {
         /// The entity.
         entity: SketchRef,

@@ -66,7 +66,7 @@ pub enum SplitPlace<P> {
     /// At a point that lies on the entity.
     At(P),
     /// At a new point: the point of the entity nearest to a position in the coordinates of the sketch, e.g. where the
-    /// user picked; its z is discarded.
+    /// user picked; in a planar sketch its z is discarded.
     Nearest(Vec3),
 }
 
@@ -104,7 +104,9 @@ impl<P> SplitPlace<P> {
 /// `AddDerivation` the derivation, then its entities and its points in the order of what it yields; `Split` and `Trim`
 /// the pieces in the order along the entity, then the new points, then the new constraints (of a split at the nearest
 /// point the first new point is the one between the [`SPLIT_PIECES`] pieces); `AddShape` its entities, then its new
-/// points, then its constraints; `Extend` the constraint that keeps the new end on the target, if the target takes one;
+/// points, then its constraints; `Extend` the constraint that keeps the new end on the target, if the target takes one,
+/// then for an arc whose middle something else holds its new middle and the constraint of the old one on the circle, if
+/// it stays;
 /// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); `Chamfer`
 /// the line, its two ends and its constraints (see [`SketchEdit::Chamfer`]); `Mirror` the
 /// images, each followed by its legs, then their new points, then the constraints; `AddPattern` the pattern and its
@@ -446,7 +448,9 @@ impl Sketch {
             created.push(names);
         }
         work.release_relations();
+        let moved = work.moved_since(self);
         work.lay_out_steps(self);
+        work.carry_images_of(&moved, self);
         if work.settle_patterns()? {
             // A relation on an instance that went, or that stands on other points now, may have lost its contact.
             work.release_relations();
@@ -900,24 +904,20 @@ impl Sketch {
             .collect()
     }
 
-    /// The seeds of a pattern, in a planar sketch.
-    ///
-    /// # Errors
-    /// [`SketchError::PlanarOnly`] in a spatial sketch; those of [`Sketch::resolve_sources`].
-    fn resolve_seeds(&mut self, seeds: &[SketchRef], created: &[Vec<Name>]) -> Result<Vec<EntityId>, SketchError> {
-        self.refuse_spatial(None)?;
-        self.resolve_sources(seeds, created)
-    }
-
     /// The layout of a pattern on the objects its references denote.
     ///
     /// # Errors
-    /// Those of [`Sketch::resolve_point`] and [`Sketch::resolve_entity`].
+    /// [`SketchError::PlanarOnly`] for a pattern about a point in a spatial sketch; those of [`Sketch::resolve_point`]
+    /// and [`Sketch::resolve_entity`].
     fn resolve_pattern(
         &mut self,
         layout: &PatternSpec<SketchRef, SketchRef>,
         created: &[Vec<Name>],
     ) -> Result<PatternSpec<SketchPointId, EntityId>, SketchError> {
+        match layout {
+            PatternSpec::Linear { .. } => {}
+            PatternSpec::Circular { .. } => self.refuse_spatial(None)?,
+        }
         // Every reference is resolved first, since on another turn its copy is made.
         let (mut points, mut entities) = (Vec::new(), Vec::new());
         layout.try_map(
@@ -1118,7 +1118,7 @@ impl Sketch {
                 self.bridge([a, b])
             }
             SketchEdit::AddPattern { seeds, layout, skipped } => {
-                let seeds = self.resolve_seeds(seeds, created)?;
+                let seeds = self.resolve_sources(seeds, created)?;
                 let layout = self.resolve_pattern(layout, created)?;
                 self.add_pattern(&seeds, &layout, skipped)
             }
@@ -1129,7 +1129,7 @@ impl Sketch {
                 skipped,
             } => {
                 let id = self.pattern_id(&self.reference(pattern, created)?)?;
-                let seeds = self.resolve_seeds(seeds, created)?;
+                let seeds = self.resolve_sources(seeds, created)?;
                 let layout = self.resolve_pattern(layout, created)?;
                 self.set_pattern(id, &seeds, &layout, skipped)
             }
@@ -1338,8 +1338,8 @@ impl Sketch {
         }
     }
 
-    /// Refuses an operation that exists only in the plane (a mirror, a pattern, a derivation other than Convert, which
-    /// projects into the plane) in a spatial sketch.
+    /// Refuses an operation that exists only in the plane (a mirror, a pattern about a point, a derivation other than
+    /// Convert, which projects into the plane) in a spatial sketch.
     ///
     /// # Errors
     /// [`SketchError::PlanarOnly`] with the name of `entity`, if given, in a spatial sketch.
@@ -1668,7 +1668,8 @@ impl Sketch {
     ///
     /// - a tangency, a curvature continuity or a G3 with a spline by control points, and a curvature continuity or a
     ///   G3 of two lines or two arcs: where the two meet ([`Sketch::meet`]);
-    /// - a tangency of a fixed curve or of a conic with another curve: their common point ([`Sketch::common_point`]).
+    /// - a tangency of a fixed curve or of a conic with another curve: their common point ([`Sketch::common_point`]);
+    /// - a tangency of an arc in a spatial sketch, where one anywhere on it is not formulated: an end the two share.
     ///
     /// Every other constraint needs none and has it. A contact is an end the curves share or a point a constraint
     /// holds on a curve, so a relation can lose it when that constraint or the point goes.
@@ -1694,7 +1695,12 @@ impl Sketch {
                 } else if at_point(curve_a) || at_point(curve_b) {
                     self.common_point(curve_a, curve_b).is_some()
                 } else {
-                    true
+                    let geometry = [curve_a, curve_b].map(|e| &self.entity(e).geometry);
+                    let any_arc = geometry.iter().any(|g| matches!(g, EntityGeometry::Arc(_)));
+                    match self.space() {
+                        SketchSpace::Spatial if any_arc => geometry[0].shared_end(geometry[1]).is_some(),
+                        SketchSpace::Spatial | SketchSpace::Planar => true,
+                    }
                 }
             }
             Constraint::Geometric(G::CurvatureContinuous { curve_a, curve_b } | G::G3 { curve_a, curve_b }) => {
@@ -1868,12 +1874,7 @@ impl Sketch {
                     }
                     curve(curve_a)?;
                     curve(curve_b)?;
-                    // In space an arc is tangent only at an end it shares: tangency anywhere is that of the plane.
-                    let arc_in_space = self.space() == SketchSpace::Spatial
-                        && [curve_a, curve_b]
-                            .iter()
-                            .any(|&e| matches!(kind(e), EntityGeometry::Arc(_)));
-                    if arc_in_space && kind(curve_a).shared_end(kind(curve_b)).is_none() {
+                    if !self.has_contact(constraint) {
                         return Err(SketchError::PlanarOnly(Some(self.entity(curve_b).name.clone())));
                     }
                     Ok(())
