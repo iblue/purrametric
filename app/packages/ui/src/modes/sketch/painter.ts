@@ -356,6 +356,8 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     faded(context, paint.shadows, () => drawTurnLabels(context, surface, paint.labels, project));
   }
   const heldAt = placesHeld(paint.sketch, points, curves);
+  // A label is found before a point: on a point it would keep the pointer from taking hold of that.
+  const pointBoxes = points.map(({ screen }) => pointBox(screen));
   const labels: ScreenLabel[] = [];
   const moved = paint.preview.movedLabel;
   // What a preview adds shows its dimensions, which say what the numbers of the tool measure, and nothing to click on.
@@ -408,9 +410,9 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
         : SKETCH_COLORS.label;
     for (const place of heldAt(constraint.constraint)) {
       const at = { x: place.x + LABEL_OFFSET, y: place.y - LABEL_OFFSET };
-      // Labels near one spot (e.g. of several constraints on one entity) line up instead of covering each other or a
-      // dimension.
-      const placed = labels.map((label) => label.box);
+      // Labels near one spot (e.g. of several constraints on one entity) line up instead of covering each other, a
+      // dimension or a point.
+      const placed = [...labels.map((label) => label.box), ...pointBoxes];
       if (isDimension(constraint.constraint)) {
         // The kernel measures no dimension of this kind: its value stands once, at the first place.
         const text = paint.labels.dimension(constraint.constraint, false);
@@ -692,10 +694,17 @@ function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchVi
   }
 }
 
+/** The square a point is drawn as. */
+function pointBox({ x, y }: ScreenPoint): ScreenBox {
+  const half = POINT_SIZE / 2;
+  return { left: x - half, top: y - half, right: x + half, bottom: y + half };
+}
+
 /** Draws a point as a small square. */
 function drawPoint(context: CanvasRenderingContext2D, at: ScreenPoint, color: string): void {
+  const { left, top } = pointBox(at);
   context.fillStyle = color;
-  context.fillRect(at.x - POINT_SIZE / 2, at.y - POINT_SIZE / 2, POINT_SIZE, POINT_SIZE);
+  context.fillRect(left, top, POINT_SIZE, POINT_SIZE);
 }
 
 function stroke(

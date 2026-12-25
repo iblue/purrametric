@@ -291,6 +291,16 @@ describe('the labels of constraints', () => {
     ]);
   });
 
+  it('make way for a point, which the pointer could not take hold of under them', () => {
+    // At this scale the badge beside the middle of the line 4 would stand on the point 2.
+    const scale = LABEL_OFFSET / 5;
+    const constraints = [{ name: 80, constraint: { type: 'horizontalLine', line: 4 } as const, dimension: null }];
+    const [label] = labelsOf({ ...TEST_SKETCH, constraints }, scale);
+    expect(label?.box.top).toBeLessThan(0);
+    expect(label?.box.bottom).toBeGreaterThan(0);
+    expect(label?.box.left).toBeGreaterThan(10 * scale + POINT_SIZE / 2);
+  });
+
   it('stand in the middle of the curves a relation names, or at the end they share where they meet there', () => {
     expect(placesOf({ type: 'horizontalLine', line: 4 })).toEqual([[5, 5]]);
     expect(placesOf({ type: 'parallel', lineA: LINE_1, lineB: 4 })).toEqual([
