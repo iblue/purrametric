@@ -135,8 +135,9 @@ pub enum GeometricConstraint<P, E> {
         /// The second curve.
         curve_b: E,
     },
-    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: two lines, two arcs,
-    /// or a spline by control points with a line, an arc, a conic, a fixed curve or another one.
+    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: any two of arcs,
+    /// conics, fixed curves and splines by control points but two fixed curves, and a line with another line or with a
+    /// spline by control points, as nothing else can be straight at its end.
     CurvatureContinuous {
         /// The first curve.
         curve_a: E,

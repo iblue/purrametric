@@ -224,13 +224,14 @@ function continuesAtEnd(geometry: ViewGeometry): boolean {
  * The relation of smoothness of a level at a point two curves of the sketch have in common, in the order of the
  * selection, or none if the selection is not two such curves or the pair does not take the level (see `constraintOps`):
  *
- * - with a spline by control points, at an end the two share: tangency, G2 and G3 with any curve that continues there
- *   (see `continuesAtEnd`);
+ * - with a spline by control points, at an end the two share: tangency with any curve that continues there (see
+ *   `continuesAtEnd`);
  * - tangency of a fixed curve with a line or an arc, at a point the sketch puts on both (see `commonPoint`): an end
  *   they share, or e.g. the end of the line held on the fixed curve, where the kernel takes the tangent of the curve;
  *   and of a conic with these, a circle or another conic, where an end of it lies on the other curve;
- * - G2 and G3 of two lines or of two arcs at an end they share. A line and an arc can never be curvature continuous,
- *   so G2 and G3 relate them only through a spline.
+ * - G2 and G3 of two curves that continue at an end they share, of which one can be bent as the other is there: not of
+ *   two fixed curves, and of a line only with another line or a spline by control points, as an arc and a conic are
+ *   never straight.
  *
  * # Cost
  * O(points of the curves + constraints).
@@ -250,12 +251,14 @@ function smoothAtEnd(kind: Smoothness, selection: readonly NameId[], lookup: Ske
   // A circle has no end to continue at, but the end of a conic may lie on it.
   const touching = withConic && pair.every((curve) => continuesAtEnd(curve) || curve.type === 'circle');
   const atSharedEnd = sharedEnd(a, b) !== null;
+  const straight = pair.every((curve) => curve.type === 'line' || curve.type === 'controlPointSpline');
+  const bendable = fixed < pair.length && (straight || pair.every((curve) => curve.type !== 'line'));
   const takes =
     kind === 'tangent'
       ? (continuing || touching) &&
         fixed < pair.length &&
         (withSpline ? atSharedEnd : (fixed > 0 || withConic) && commonPoint(curveA, curveB, lookup) !== null)
-      : atSharedEnd && ((a.type === b.type && (a.type === 'line' || a.type === 'arc')) || (continuing && withSpline));
+      : atSharedEnd && continuing && bendable;
   return takes ? [{ type: kind, curveA: named(curveA), curveB: named(curveB) }] : [];
 }
 

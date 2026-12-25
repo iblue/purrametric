@@ -334,11 +334,25 @@ describe('the relations of a conic', () => {
     expect(relations('tangent', [CONIC.conic, LINE_1], held)).toEqual([]);
   });
 
-  it('continues a spline by control points in its curvature, and no other curve', () => {
+  it('continues what bends and ends where it ends in its curvature: a spline by control points, an arc, a conic', () => {
+    /** An arc from the end of the conic, and a second conic from there. */
+    const arc = entity(630, { type: 'arc', center: BESIDE.far, start: CONIC.end, mid: BESIDE.high, end: BESIDE.past });
+    const next = entity(631, {
+      type: 'conic',
+      start: CONIC.end,
+      end: BESIDE.far,
+      apex: BESIDE.past,
+      shoulder: BESIDE.high,
+    });
+    const lookup = lookupSketch({ ...CONIC_SKETCH, entities: [...CONIC_SKETCH.entities, arc, next] });
     for (const kind of ['curvatureContinuous', 'g3'] as const) {
-      expect(relations(kind, [CONIC.conic, BESIDE.spline])).toHaveLength(1);
+      for (const curve of [BESIDE.spline, arc.name, next.name]) {
+        expect(relations(kind, [CONIC.conic, curve], lookup)).toHaveLength(1);
+        expect(relations(kind, [curve, CONIC.conic], lookup)).toHaveLength(1);
+      }
+      // A line is straight and a conic never; a circle has no end; the other conic starts at the shoulder.
       for (const curve of [LINE_1, 6, BESIDE.through, BESIDE.other]) {
-        expect(relations(kind, [CONIC.conic, curve])).toEqual([]);
+        expect(relations(kind, [CONIC.conic, curve], lookup)).toEqual([]);
       }
     }
   });

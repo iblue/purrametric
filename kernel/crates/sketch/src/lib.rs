@@ -55,6 +55,7 @@ mod arc_anew;
 mod before;
 mod bridge;
 mod chamfer;
+mod conic_joint;
 mod conics_put_back;
 mod constraint;
 mod content;

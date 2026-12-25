@@ -398,7 +398,8 @@ impl Sketch {
     /// # Errors
     /// The first error of an edit (see the single methods), or of the solve: [`SketchError::Overconstrained`] with
     /// the contradicting constraints, [`SketchError::Against`] with those of this sketch that a constraint contradicts
-    /// which a tool of the batch made ([`Sketch::told`]), [`SketchError::NotConverged`]. Underdetermined is no error.
+    /// which a tool of the batch made ([`Sketch::told`]), [`SketchError::NotConverged`], also with a new continuity that
+    /// holds in a cusp alone ([`Sketch::new_cusp`]). Underdetermined is no error.
     /// Where an entity that has a size has none with the edits, [`SketchError::Overconstrained`] with the constraints
     /// that hold it at nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]), and so where a
     /// curve is lost with them, e.g. a spline that would run back on itself. Where a curve of a Surface Sketch comes to
@@ -436,6 +437,9 @@ impl Sketch {
             .map_err(|refusal| self.told(refusal, &work, edits, &created))?;
         if let Some(refusal) = self.collapsing(&work, &solved, edits, &created) {
             return Err(refusal);
+        }
+        if let Some(cusp) = solved.sketch.new_cusp(self) {
+            return Err(SketchError::NotConverged(Some(cusp.clone())));
         }
         if let Some(refusal) = self.winding(&solved.sketch) {
             return Err(refusal);
@@ -548,9 +552,9 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if an entity has not the
-    /// kind the constraint needs (e.g. a circle for `Parallel`; for `CurvatureContinuous` and `G3` two lines or two
-    /// arcs with a common end point; for `Tangent` with a fixed curve a line or an arc with a point on it: an end they
-    /// share, or a point a constraint holds on one of them);
+    /// kind the constraint needs (e.g. a circle for `Parallel`; for `CurvatureContinuous` and `G3` see
+    /// [`GeometricConstraint::CurvatureContinuous`]; for `Tangent` with a fixed curve a line or an arc with a point on
+    /// it: an end they share, or a point a constraint holds on one of them);
     /// [`SketchError::NotOnEntity`] for a `Tangent` or a `Perpendicular` with a spline through points none of whose
     /// ends lies on the other curve; [`SketchError::OutOfRange`] for a value outside the range of the dimension
     /// (see [`Constraint::check_value`]); those of the solve, e.g. [`SketchError::Overconstrained`].
@@ -1719,8 +1723,8 @@ impl Sketch {
 
     /// Whether a relation that the solver formulates at a point of both its curves has that point, its contact:
     ///
-    /// - a tangency, a curvature continuity or a G3 with a spline by control points, and a curvature continuity or a
-    ///   G3 of two lines or two arcs: where the two meet ([`Sketch::meet`]);
+    /// - a curvature continuity, a G3, and a tangency with a spline by control points: where the two meet
+    ///   ([`Sketch::meet`]);
     /// - a tangency of a fixed curve or of a conic with another curve: their common point ([`Sketch::common_point`]);
     /// - a tangency of an arc in a spatial sketch, where one anywhere on it is not formulated: an end the two share.
     ///
@@ -1831,10 +1835,10 @@ impl Sketch {
             EntityGeometry::Arc(_) => Ok(()),
             _ => wrong(e),
         };
-        // The curves that take part in continuity at an end with a spline by control points, whose derivatives there
-        // the solver has: lines, arcs, conics, fixed curves and splines by control points. A spline through points is
-        // none: its derivatives at an end follow from all its points.
-        let with_spline = |e: EntityId| {
+        // The curves that take part in continuity where they meet, as the solver has their derivatives there: lines,
+        // arcs, conics, fixed curves and splines by control points. A spline through points is none: its derivatives
+        // at an end follow from all its points.
+        let continues = |e: EntityId| {
             matches!(
                 kind(e),
                 EntityGeometry::Line(_)
@@ -1849,27 +1853,25 @@ impl Sketch {
             EntityGeometry::Conic(_) => Ok(()),
             _ => wrong(e),
         };
-        // G2 and G3 exist where two lines, two arcs, or a spline by control points and any curve of `with_spline` meet
-        // ([`Sketch::meet`]): a line and an arc can never be curvature continuous, and a circle has no end point.
-        let meet = |a: EntityId, b: EntityId| self.meet(a, b);
+        // G2 and G3 exist where two curves of `continues` meet ([`Sketch::meet`]) of which one can be bent as the other
+        // is there. A line is straight, so it takes another line, or a spline by control points, which can be straight
+        // at its end: an arc and a conic never are. Two fixed curves are as they are. A circle has no end.
         let continuous = |a: EntityId, b: EntityId| {
             let through = |e: &EntityId| matches!(kind(*e), EntityGeometry::InterpolatingSpline(_));
             if let Some(e) = [a, b].into_iter().find(through) {
                 return Err(SketchError::OnlyTangent(self.entity(e).name.clone()));
             }
-            let pair = match (kind(a), kind(b)) {
-                (EntityGeometry::Line(_), EntityGeometry::Line(_))
-                | (EntityGeometry::Arc(_), EntityGeometry::Arc(_)) => true,
-                _ if spline(a) || spline(b) => {
-                    if !with_spline(a) {
-                        return wrong(a);
-                    }
-                    with_spline(b)
-                }
-                (EntityGeometry::Line(_) | EntityGeometry::Arc(_), _) => false,
-                _ => return wrong(a),
-            };
-            if pair && meet(a, b) { Ok(()) } else { wrong(b) }
+            if let Some(e) = [a, b].into_iter().find(|&e| !continues(e)) {
+                return wrong(e);
+            }
+            let is_fixed = |e: EntityId| matches!(kind(e), EntityGeometry::FixedCurve(_));
+            let can_be_straight = |e: EntityId| line(e).is_ok() || spline(e);
+            match (kind(a), kind(b)) {
+                (EntityGeometry::Line(_), _) if !can_be_straight(b) => wrong(b),
+                (_, EntityGeometry::Line(_)) if !can_be_straight(a) => wrong(a),
+                _ if (is_fixed(a) && is_fixed(b)) || !self.meet(a, b) => wrong(b),
+                _ => Ok(()),
+            }
         };
         // A plane, which only a spatial sketch has.
         let plane = |e: EntityId| match kind(e) {
@@ -1922,7 +1924,7 @@ impl Sketch {
                             (kind(f), kind(other)),
                             (EntityGeometry::Conic(_), EntityGeometry::Circle(_))
                         );
-                        if !(with_spline(other) || of_conic) || both_fixed {
+                        if !(continues(other) || of_conic) || both_fixed {
                             return wrong(other);
                         }
                         if !self.has_contact(constraint) {

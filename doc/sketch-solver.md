@@ -57,7 +57,8 @@ So where a curve leaves another one, at an end on it, to another side than befor
 3. **From the solution, turned back there** (`Sketch::turned_back`): everything lies as the best solution so far has it, and at the points where a curve changed its side one of the two is turned back (see below).
 4. **What gave way:** at the points where a curve changed its side the one that turned less, or the other one if nothing of it can move.
 5. **The other one:** as 4, with the curve that turned more.
-6. **From the solution, with the conics it turned over put back** (`Sketch::conics_put_back`), in four ways (see below).
+6. **With the conics bent that are to run on in a curvature** (`Sketch::conics_run_on`), where nothing is found, a conic is turned over or something vanishes (see below).
+7. **From the solution, with the conics it turned over put back** (`Sketch::conics_put_back`), in four ways (see below).
 
 **A joint that runs past a short leg.** Where a dimension makes two curves larger that run on in one another, their joint moves, and the closest solution leaves the points next to it about where they were. If the joint moves farther than the first leg of a spline, its handle or a short line is long, it runs past the other end of that, and the curve comes back on itself in a cusp. This is no rare case: a sketch drawn roughly and then dimensioned twice as large had one at every tangency of a spline that was tried. The starts that carry something along from the stored state (1, 2, 4, 5) do not help, as from there the joint has to go the same way again. In the solution the lengths hold already, so there only what flipped is turned back:
 
@@ -79,6 +80,18 @@ The legs of a spline are as long against the chord between its ends as they were
 | the apex | to its mirror image at the chord | the ends, and the lengths the legs have in the solution |
 
 "Where it lay" is its place in the triangle before the change, turned and scaled onto the side that stays. The shoulders go into their triangles (9), also those of the conics that share the corner. A corner that is held stays, and its conic with it.
+
+**A conic that is to run on in a curvature.** The curvature at the end of a conic, and its change even more, are far from linear in the length of the leg there and in the fullness: a solve that starts with another curvature may run past the conic it looks for, or straighten two conics onto their legs until there is no curvature left that differs. But the conic is known in closed form: where the tangent, the curvature and, for a G3, its change are given, the end keeps its distance from the tangent, and one number is open ([sketch-chamfer-conic.md](sketch-chamfer-conic.md), principle 6). So at every G2 and G3 of the sketch at which a conic ends, the solve starts with it bent so. Of the ways that move no point that is held the one is taken in which the corners move least:
+
+| The joint | What gives way | What stays |
+|---|---|---|
+| G3 of two conics, nothing holds the fullness of either | both fullnesses, at the curvature at which the changes agree | every corner, but for the turn of the legs onto one tangent halfway between them |
+| a conic whose fullness is held | the length of its leg; for a G3 its other end as well, along the tangent | the fullness |
+| any other conic | the fullness, for a G3 with its other end, with the length of its leg, or with both by as much | the leg, or the end |
+
+Where the end of the conic lies on the other side of the tangent than the one to which the other curve bends, there is no such conic, and this start gives none. The solve still finds a solution where the tangent can turn so far that both bend to one side, as with flat curves; otherwise the change is refused.
+
+**A new continuity that holds in a cusp alone is refused** (`Sketch::new_cusp`): the curvatures agree as well where one curve turns back over the other.
 
 **From what is turned along (1, 2, 4 and 5) it goes on** until nothing is left that hangs on it. Every point is moved once:
 
@@ -198,7 +211,7 @@ This is asked of an edit alone, because only an edit can be refused. What the us
 | a constraint a tool made in this edit, e.g. the one that keeps an extended line on its target, or the step of a changed pattern | the constraints of the sketch it depends on, asked as in 5 and 11 (`Against`) |
 | the same, but no constraint of the sketch is found | the constraint of the tool, as in the first case |
 
-**Starting again (7, 8 and 9).** One list and one rule for all. What a solution turned over is counted: every curve on another side, every cut corner that is not on its side or whose cut is gone, and every conic on the other side of its chord. If there is none and the solution is the closest one, not one that was followed, it is taken. Otherwise the starts of 7 are tried in their order, those that put a conic back last, and after them the two of 8, until one gives such a solution. If none does, the first of the best is taken: the one with the fewest curves and corners turned over, of these with the fewest conics, as the apex has to change its side where the leg that a tangency holds turns past the chord, and of these one that did not have to be followed, as the way deforms what it carries. The corners come last, as what hangs on a curve turns along with the corners in it, so a drawing on an edge that turned stays as it was drawn; a corner still turned over after that is cut anew in the best solution so far. As long as nothing was found, a start in which the constraints contradict each other (5) is left out; the starts of 8 begin at a solution, which shows that they do not. A drag tries the starts of 8 alone.
+**Starting again (7, 8 and 9).** One list and one rule for all. What a solution turned over is counted: every curve on another side, every cut corner that is not on its side or whose cut is gone, and every conic on the other side of its chord, and before all of these every entity that has vanished in it, as an edit with such a solution is refused. If there is none and the solution is the closest one, not one that was followed, it is taken. Otherwise the starts of 7 are tried in their order, those that bend a conic and put one back last, and after them the two of 8, until one gives such a solution. If none does, the first of the best is taken: the one in which the fewest entities vanish, of these the one with the fewest curves and corners turned over, of these with the fewest conics, as the apex has to change its side where the leg that a tangency holds turns past the chord, and of these one that did not have to be followed, as the way deforms what it carries. The corners come last, as what hangs on a curve turns along with the corners in it, so a drawing on an edge that turned stays as it was drawn; a corner still turned over after that is cut anew in the best solution so far. As long as nothing was found, a start in which the constraints contradict each other (5) is left out; the starts of 8 begin at a solution, which shows that they do not. A drag tries the starts of 8 alone.
 
 ## Cases
 

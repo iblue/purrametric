@@ -881,8 +881,9 @@ pub enum ConstraintSpec<R> {
         /// The second curve.
         curve_b: R,
     },
-    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: two lines, two
-    /// arcs, or a spline by control points with a line, an arc, a conic, a curve of the model or another one.
+    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: any two of arcs,
+    /// conics, curves of the model and splines by control points but two curves of the model, and a line with another
+    /// line or with a spline by control points, as nothing else can be straight at its end.
     CurvatureContinuous {
         /// The first curve.
         curve_a: R,

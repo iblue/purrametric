@@ -2045,14 +2045,17 @@ impl Builder<'_> {
         }
     }
 
-    /// Continuity of `order` (1 for tangency, 2 or 3) at the common point. With a spline by control points every order
-    /// from 1 on by the rows of [`Equation::EndContinuity`] from the jets there ([`Builder::jets_at`]), scaled by the
-    /// length of the shorter curve ([`Builder::scale_of`], at least the linear resolution). Otherwise two lines
-    /// continue straight, two arcs share their centre, in space also their plane (the tangent of the one in the plane
-    /// of the other); for them G3 is G2, because their curvature is constant.
+    /// Continuity of `order` (1 for tangency, 2 or 3) at the common point. Two lines continue straight, two arcs share
+    /// their centre, in space also their plane (the tangent of the one in the plane of the other); for them G3 is G2,
+    /// because their curvature is constant. Every other pair takes every order from 1 on by the rows of
+    /// [`Equation::EndContinuity`] from the jets there ([`Builder::jets_at`]), scaled by the length of the shorter curve
+    /// ([`Builder::scale_of`], at least the linear resolution).
     fn continuous(&mut self, owner: ConstraintId, a: EntityId, b: EntityId, order: usize) {
-        let spline = |e: EntityId| matches!(self.geometry(e), EntityGeometry::ControlPointSpline(_));
-        if spline(a) || spline(b) {
+        let is_alike = matches!(
+            (self.geometry(a), self.geometry(b)),
+            (EntityGeometry::Line(_), EntityGeometry::Line(_)) | (EntityGeometry::Arc(_), EntityGeometry::Arc(_))
+        );
+        if !is_alike {
             let (ja, jb) = self.jets_at(a, b);
             let across = self.across_direction(ja.derivatives(self.starts())[0]);
             self.jets.extend([ja, jb]);

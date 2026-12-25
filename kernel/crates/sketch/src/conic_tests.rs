@@ -2,14 +2,18 @@
 //! tangent to, its pieces, and what refuses it. The conic a test measures against is written here, from the corners of
 //! its triangle and its fullness alone ([`Implicit`]).
 
-use pm_geometry::{Continuity, CubicEnds, Curve, CurveEval};
+use std::sync::Arc;
+
+use pm_geometry::{Continuity, CubicEnds, Curve, CurveEval, Ellipse, Frame};
 use pm_naming::Name;
 use pm_numerics::{CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, LINEAR_RESOLUTION, Vec2, Vec3, atan2, sin_cos, sqrt};
 
 use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V, ValueRange};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
-use crate::entity::{ConicEntity, ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
+use crate::entity::{
+    ConicEntity, ControlPointSplineEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity,
+};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::shape::Shape;
@@ -144,6 +148,49 @@ pub(crate) fn by_name(s: &Sketch, c: Constraint<SketchPointId, EntityId>) -> Ske
 /// The curve of an entity.
 pub(crate) fn curve_of(s: &Sketch, e: EntityId) -> Curve {
     s.entity_curve(e).expect("valid").expect("a curve").curve
+}
+
+/// The curvature of a curve with these first three derivatives, positive to the left, and its change along the length.
+pub(crate) fn bend_of([d1, d2, d3]: [Vec2; 3]) -> [f64; 2] {
+    let speed = d1.length();
+    let cubed = speed * speed * speed;
+    let curvature = d1.cross(d2) / cubed;
+    let change = (d1.cross(d3) / speed - 3.0 * curvature * d1.dot(d2)) / cubed;
+    [curvature, change]
+}
+
+/// The curvature of a curve at its end `at` and its change along the length, seen from there into the curve, positive to
+/// the left; none of a curve that does not end there.
+fn bend(s: &Sketch, e: EntityId, at: SketchPointId) -> Option<[f64; 2]> {
+    let curve = s.entity_curve(e).ok()??;
+    let (t, into) = match (curve.start == Some(at), curve.end == Some(at)) {
+        (true, _) => (curve.t0, 1.0),
+        (false, true) => (curve.t1, -1.0),
+        (false, false) => return None,
+    };
+    let derivatives = curve.curve.derivatives(t, 3);
+    let [curvature, change] = bend_of([1, 2, 3].map(|k| derivatives.at(k).xy()));
+    // Against the parameter the curve bends to the other side, and changes alike.
+    Some([curvature * into, change])
+}
+
+/// How far two curves that meet at an end of both part from each other over the chord of the shorter one by what their
+/// curvatures are apart there, and with `changes` by what the changes of those are, in mm. None where they do not.
+pub(crate) fn apart_in_curvature(s: &Sketch, [a, b]: [EntityId; 2], changes: bool) -> Option<f64> {
+    let at = s.common_point(a, b)?;
+    let chord = |e: EntityId| {
+        let ends = s.entity(e).geometry.ends();
+        ends.map(|(start, end)| s.point(start).position.dist(s.point(end).position))
+    };
+    let length = chord(a)?.min(chord(b)?);
+    let ([curvature_a, change_a], [curvature_b, change_b]) = (bend(s, a, at)?, bend(s, b, at)?);
+    let by_curvature = (curvature_a + curvature_b).abs() * length * length / 2.0;
+    let by_change = (change_a - change_b).abs() * length * length * length / 6.0;
+    Some(if changes {
+        by_curvature.max(by_change)
+    } else {
+        by_curvature
+    })
 }
 
 /// The triangles the curve is tried on: slanted, very flat, very pointed, tiny, large, and far from the origin.
@@ -1418,12 +1465,13 @@ fn what_a_conic_does_not_take_names_the_right_object() {
             }),
             id,
         ),
+        // A circle has no end to go on from.
         (
             geometric(G::G3 {
                 curve_a: id,
                 curve_b: round,
             }),
-            id,
+            round,
         ),
         (
             geometric(G::Tangent {
@@ -1760,4 +1808,189 @@ fn a_conic_whose_end_is_merged_past_its_apex_stays_on_its_side() {
         after.entity_curve(again(&s, around, &after)).is_ok(),
         "the arc is still one"
     );
+}
+
+/// How far a place of a solved sketch may be off, in mm: five linear resolutions, because a solve ends within one per
+/// equation and a place measured here depends on a few.
+const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
+
+/// A continuity in the curvature of the two curves, or with `changes` in the change of that as well.
+pub(crate) fn continues(s: &Sketch, curve_a: EntityId, curve_b: EntityId, changes: bool) -> SketchEdit {
+    by_name(
+        s,
+        geometric(match changes {
+            true => G::G3 { curve_a, curve_b },
+            false => G::CurvatureContinuous { curve_a, curve_b },
+        }),
+    )
+}
+
+/// How far a point moved from `before` to `after`.
+fn way(before: &Sketch, after: &Sketch, p: SketchPointId) -> f64 {
+    before.point(p).position.dist(after.point(p).position)
+}
+
+/// A conic from the origin along +x, bending to the left, `rho` full, and an arc of the radius 20 that comes from the
+/// left and ends there along +x.
+fn beside_an_arc(rho: f64) -> (Sketch, EntityId, EntityId) {
+    let mut s = empty();
+    let id = conic(&mut s, Vec2::ZERO, Vec2::new(24.0, 14.0), Vec2::new(15.0, 0.0), rho);
+    let joint = points(&s, id).start;
+    let [center, middle, from] = [(0.0, 20.0), (-12.0, 4.0), (-19.2, 14.4)].map(|(x, y)| point(&mut s, x, y));
+    let round = arc(&mut s, center, from, middle, joint);
+    (solved(&s), id, round)
+}
+
+#[test]
+fn a_conic_takes_the_curvature_of_an_arc_by_its_fullness_alone() {
+    for rho in [0.1, 0.5, 0.9] {
+        for order in [[0, 1], [1, 0]] {
+            let (before, id, round) = beside_an_arc(rho);
+            let pair = order.map(|k| [id, round][k]);
+            let edit = continues(&before, pair[0], pair[1], false);
+            let (after, _) = before.edit(&[edit]).expect("they bend to one side");
+            assert!(
+                apart_in_curvature(&after, pair, false).expect("they meet") < OFF,
+                "{rho}"
+            );
+            let c = points(&after, id);
+            let moved = after.points().filter(|&(p, _)| p != c.shoulder);
+            for (p, _) in moved {
+                assert!(way(&before, &after, p) < OFF, "{rho}: {p:?} moved");
+            }
+            // ω² = y / (2 κ a²) with y = 14, κ = 1 / 20 and a = 15.
+            let weight = sqrt(14.0 * 20.0 / 2.0) / 15.0;
+            assert!((fullness(&after, id) - weight / (1.0 + weight)).abs() < 1e-5, "{rho}");
+        }
+    }
+}
+
+#[test]
+fn a_conic_whose_fullness_is_held_takes_the_curvature_of_an_arc_by_its_triangle() {
+    let (s, id, round) = beside_an_arc(0.5);
+    let held = by_name(&s, Constraint::Value(V::Rho { conic: id, value: 0.5 }));
+    let before = s.edit(&[held]).expect("it is as full").0;
+    for changes in [false, true] {
+        let edit = continues(&before, id, round, changes);
+        let (after, _) = before.edit(&[edit]).expect("its triangle gives way");
+        assert!(
+            apart_in_curvature(&after, [id, round], changes).expect("they meet") < OFF,
+            "{changes}"
+        );
+        assert!((fullness(&after, id) - 0.5).abs() < 1e-6, "{changes}");
+    }
+}
+
+#[test]
+fn a_conic_goes_on_from_a_fixed_curve_in_its_curvature_and_in_the_change_of_it() {
+    // A quarter of an ellipse of the semi-axes 30 and 12 about (0, 12), which ends in the origin along +x.
+    let frame = Frame::new(Vec3::new(0.0, 12.0, 0.0), Vec3::Z, Vec3::X).expect("a frame");
+    let ellipse = Curve::Ellipse(Ellipse::new(frame, 30.0, 12.0));
+    for (share, changes) in [(1.0, false), (1.0, true), (0.8, false), (0.8, true)] {
+        let mut s = empty();
+        let (t0, t1) = (std::f64::consts::PI, std::f64::consts::PI * (1.0 + 0.5 * share));
+        let [from, joint] = [t0, t1].map(|t| ellipse.eval(t).xy()).map(|p| point(&mut s, p.x, p.y));
+        fix(&mut s, from);
+        fix(&mut s, joint);
+        let taken = entity(
+            &mut s,
+            EntityGeometry::FixedCurve(FixedCurveEntity {
+                curve: Arc::new(ellipse.clone()),
+                t0,
+                t1,
+                ends: Some([from, joint]),
+                on_faces: None,
+            }),
+        );
+        let at = s.point(joint).position.xy();
+        let id = conic(&mut s, at, at + Vec2::new(24.0, 14.0), at + Vec2::new(15.0, 0.0), 0.4);
+        let c = points(&s, id);
+        let before = s
+            .edit(&[SketchEdit::MergePoints {
+                keep: named(&s.point(joint).name),
+                remove: named(&s.point(c.start).name),
+            }])
+            .expect("they lie on each other")
+            .0;
+        let (after, _) = before
+            .edit(&[continues(&before, taken, id, changes)])
+            .expect("the conic goes on");
+        let off = apart_in_curvature(&after, [taken, id], changes).expect("they meet");
+        assert!(off < OFF, "{share}, {changes}: {off}");
+    }
+}
+
+#[test]
+fn two_conics_meet_in_the_change_of_their_curvature_with_their_corners_about_where_they_are() {
+    // The legs at the joint turn by 16°. The closest solution of the equations takes the curvature from both conics,
+    // until they run along their legs; there the change of it is none, and no conic is left.
+    let mut s = empty();
+    let one = conic(
+        &mut s,
+        Vec2::ZERO,
+        Vec2::new(16.79, 12.79),
+        Vec2::new(26.04, 7.3),
+        0.686,
+    );
+    let joint = points(&s, one).start;
+    let (far, corner) = (Vec2::new(-46.15, 11.98), Vec2::new(-13.01, 0.0));
+    let shoulder = far * 0.5 + (corner - far * 0.5) * 0.778;
+    let [from, apex, shoulder] = [far, corner, shoulder].map(|p| point(&mut s, p.x, p.y));
+    let other = entity(
+        &mut s,
+        EntityGeometry::Conic(ConicEntity {
+            start: from,
+            end: joint,
+            apex,
+            shoulder,
+        }),
+    );
+    let before = solved(&s);
+    let (after, _) = before
+        .edit(&[continues(&before, one, other, true)])
+        .expect("the conics go on into each other");
+    assert!(apart_in_curvature(&after, [one, other], true).expect("they meet") < OFF);
+    for id in [one, other] {
+        let c = points(&after, id);
+        for p in [c.start, c.end, c.apex] {
+            let moved = way(&before, &after, p);
+            assert!(moved < 8.0, "{id:?}: a corner moved by {moved}");
+        }
+    }
+}
+
+#[test]
+fn a_conic_that_bends_to_the_other_side_than_an_arc_takes_no_curvature_from_it() {
+    let (s, id, round) = beside_an_arc(0.5);
+    // The arc below the tangent instead of above it.
+    let geometry = s.entity(round).geometry.points();
+    let mut before = s.clone();
+    for p in geometry {
+        let at = s.point(p).position;
+        before.set_position(p, Vec3::new(at.x, -at.y, 0.0));
+    }
+    let before = solved(&before);
+    let refused = before.edit(&[continues(&before, id, round, false)]);
+    assert!(
+        matches!(&refused, Err(SketchError::Degenerate(name)) if *name == before.entity(id).name),
+        "{:?}",
+        refused.map(drop)
+    );
+}
+
+#[test]
+fn a_continuity_of_the_curvature_that_holds_in_a_cusp_alone_is_refused() {
+    // Two arcs of one circle that leave a point to the same side: the one lies on the other.
+    let mut s = empty();
+    let [center, joint] = [(0.0, 0.0), (10.0, 0.0)].map(|(x, y)| point(&mut s, x, y));
+    let [short, long] = [0.4, 0.9].map(|half| {
+        let [middle, end] = [half, 2.0 * half].map(|a| {
+            let (sin, cos) = sin_cos(a);
+            point(&mut s, 10.0 * cos, 10.0 * sin)
+        });
+        arc(&mut s, center, joint, middle, end)
+    });
+    let s = solved(&s);
+    let names = |refused: SketchError| matches!(refused, SketchError::NotConverged(Some(_)));
+    assert!(s.edit(&[continues(&s, short, long, false)]).is_err_and(names));
 }

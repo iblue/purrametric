@@ -644,6 +644,14 @@ impl Course {
     const ALL: [Course; 3] = [Course::Held, Course::HeldBeside, Course::GivingWay];
 }
 
+/// What [`followed`] finds.
+pub(crate) struct Followed {
+    /// The solution to take; none where the direct one stays, or none is found either.
+    pub(crate) solution: Option<GaussNewtonResult>,
+    /// How many entities vanish in the one that is taken, by the sizes they lose; 0 where there is none.
+    pub(crate) vanished: usize,
+}
+
 /// The solution followed from the start of a solve, where the direct one is none, or takes an entity of the user to
 /// nothing (see the module). Of the direct solution and those found the one in which the fewest entities vanish, the
 /// first of equal ones.
@@ -655,9 +663,6 @@ impl Course {
 /// - `shoulders`: the shoulders of its conics that go with their triangles.
 /// - `direct`: the solution of the direct solve, if it found one.
 /// - `bounds`: the target and the accepted residual of a solve ([`GaussNewton::follow`]).
-///
-/// # Returns
-/// None where the direct solution stays, or none is found either.
 ///
 /// # Cost
 /// O(entities) where the direct solve found a solution in which enough is left of every size. Else a decomposition to
@@ -673,20 +678,24 @@ pub(crate) fn followed(
     shoulders: &Shoulders,
     direct: Option<&Vector>,
     bounds: (f64, f64),
-) -> Option<GaussNewtonResult> {
+) -> Followed {
     let sizes = own_sizes(sketch, system);
     let beginnings = beginnings(sketch, was, system, &sizes);
     // What had which size, told where the first way starts, with the shoulders in their triangles.
     let sized = shoulders.carried(&beginnings.first().expect("a way starts somewhere").start);
     let vanishing = |x: &Vector| vanishing(system, &sizes, &sized, x);
     let mut least = direct.map(vanishing);
+    let none = |vanished: usize| Followed {
+        solution: None,
+        vanished,
+    };
     if least.as_ref().is_some_and(Vec::is_empty) {
-        return None;
+        return none(0);
     }
     // Asked where the direct solve started: there the conditions of the model hold, against which one of the user is
     // told.
     if direct.is_none() && contradicts_itself(sketch, system, &system.start()) {
-        return None;
+        return none(0);
     }
     let shapes = |of: &[EntityId]| -> Vec<Size> {
         let shape = |&entity| Size::shape(&sketch.entity(entity).geometry, entity, system);
@@ -733,7 +742,10 @@ pub(crate) fn followed(
             };
             let left = vanishing(&found.x);
             if left.is_empty() {
-                return Some(found);
+                return Followed {
+                    solution: Some(found),
+                    vanished: 0,
+                };
             }
             vanishes.extend(&left);
             if least.as_ref().is_none_or(|least| left.len() < least.len()) {
@@ -741,7 +753,10 @@ pub(crate) fn followed(
             }
         }
     }
-    best
+    Followed {
+        solution: best,
+        vanished: least.map_or(0, |vanishes| vanishes.len()),
+    }
 }
 
 /// Whether the conditions of a system contradict each other as far as its start tells ([`is_contradiction`]): then no
@@ -1559,7 +1574,7 @@ mod tests {
         let evaluate = |x: &Vector| system.evaluate(x);
         let direct = GaussNewton::solve(evaluate, start.clone(), &start, &ones, 1e-8, 1e-7).ok();
         let direct = direct.map(|solution| solution.x);
-        let found = followed(s, s, &system, &ones, &shoulders, direct.as_ref(), (1e-8, 1e-7));
+        let found = followed(s, s, &system, &ones, &shoulders, direct.as_ref(), (1e-8, 1e-7)).solution;
         (direct, found.map(|solution| solution.x))
     }
 

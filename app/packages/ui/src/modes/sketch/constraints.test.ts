@@ -122,10 +122,11 @@ const CONTINUING_PAIRS: readonly (readonly [NameId, NameId])[] = [
   [SMOOTH.arc, SMOOTH.splineB],
   [SMOOTH.splineA, SMOOTH.fixedA],
   [SMOOTH.splineA, SMOOTH.splineB],
+  [8, SMOOTH.fixedA],
 ];
 
 describe('constraintOps of G2 and G3', () => {
-  it('relates two lines, two arcs, or a spline by control points with a curve that continues it, as selected', () => {
+  it('relates two curves of which one can be bent as the other is at the end they share, as selected', () => {
     for (const kind of CONTINUITY) {
       for (const [a, b] of CONTINUING_PAIRS) {
         expect(smooth(kind, [a, b])).toEqual([{ type: kind, curveA: ref(a), curveB: ref(b) }]);
@@ -137,7 +138,7 @@ describe('constraintOps of G2 and G3', () => {
   it('relates no other pair', () => {
     for (const kind of CONTINUITY) {
       for (const selection of [
-        // A line and an arc are never curvature continuous; a fixed curve takes it only from a spline.
+        // An arc is never straight as a line is, and a fixed curve can be bent no more than a line.
         [SMOOTH.line, 8],
         [SMOOTH.line, SMOOTH.fixedA],
         [SMOOTH.fixedA, SMOOTH.fixedB],

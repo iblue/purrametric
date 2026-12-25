@@ -59,6 +59,8 @@ pub(crate) struct Solved {
     /// Whether it was followed from the start, as the closest solution was none or took an entity to nothing
     /// ([`followed`]).
     is_followed: bool,
+    /// How many entities of the user have no size left in it all the same, by the sizes they lose. Not asked in a drag.
+    vanished: usize,
 }
 
 impl Solved {
@@ -223,6 +225,12 @@ fn least_turned_over(
     let (mut best_start, mut had_gone_along) = (sketch.pulled(drag), false);
     for again in Again::ALL {
         let start = match (again, &best) {
+            (Again::ConicsRunOn, Ok((solved, turned_over)))
+                if turned_over.conics.is_empty() && solved.vanished == 0 =>
+            {
+                None
+            }
+            (Again::ConicsRunOn, _) => sketch.conics_run_on(before),
             // A conic alone hangs on no curve it could be turned with.
             (Again::Turned(turning), _) if hinges.is_empty() && (conics.is_empty() || turning != Turning::Along) => {
                 None
@@ -283,14 +291,15 @@ impl TurnedOver {
         self.moved.iter().filter(|hinge| hinge.has_flipped).count()
     }
 
-    /// The rank of a solution of which nothing is turned over, and which is the closest to its start.
-    const NOTHING: (usize, usize, bool) = (0, 0, false);
+    /// The rank of a solution of which nothing is turned over or gone, and which is the closest to its start.
+    const NOTHING: (usize, usize, usize, bool) = (0, 0, 0, false);
 
-    /// What `solved` turned over as a rank, a lower one first: the hinges and the corners, then the conics, as one has
-    /// to lie on the other side of its chord where the leg that a hinge holds turned past that; then whether it had to
-    /// be followed, which deforms something on the way.
-    fn rank(&self, solved: &Solved) -> (usize, usize, bool) {
-        (self.flips() + self.corners.len(), self.conics.len(), solved.is_followed)
+    /// What `solved` turned over as a rank, a lower one first: what vanishes in it, which no edit takes; the hinges and
+    /// the corners; then the conics, as one has to lie on the other side of its chord where the leg that a hinge holds
+    /// turned past that; then whether it had to be followed, which deforms something on the way.
+    fn rank(&self, solved: &Solved) -> (usize, usize, usize, bool) {
+        let turned = self.flips() + self.corners.len();
+        (solved.vanished, turned, self.conics.len(), solved.is_followed)
     }
 }
 
@@ -302,6 +311,10 @@ enum Again {
     /// From the best solution so far with what flipped there turned back ([`Sketch::turned_back`]): the lengths the
     /// change asks for hold there already, so that nothing short is overrun by what grows.
     TurnedBack,
+    /// From the stored state with the conics that are to run on from another curve with its curvature bent as they
+    /// then are ([`Sketch::conics_run_on`]), where nothing was found, a conic turned over or something vanished: the
+    /// solve ran past them, or straightened them until they had no curvature that differs.
+    ConicsRunOn,
     /// From the best solution so far with the conics it turned over put back on their side
     /// ([`Sketch::conics_put_back`]).
     ConicsBack(PutBack),
@@ -315,7 +328,7 @@ enum Again {
 impl Again {
     /// Every one, in the order they are tried. The corners come last: what hangs on a curve turns along with the
     /// corners in it, and a corner still turned over after that is cut anew where the turned solution has it.
-    const ALL: [Again; 7 + PutBack::ALL.len()] = {
+    const ALL: [Again; 8 + PutBack::ALL.len()] = {
         let [on_the_model, along, gave_way, turned_more] = Turning::ALL;
         let [apex, end, start, mirrored] = PutBack::ALL;
         [
@@ -324,6 +337,7 @@ impl Again {
             Again::TurnedBack,
             Again::Turned(gave_way),
             Again::Turned(turned_more),
+            Again::ConicsRunOn,
             Again::ConicsBack(apex),
             Again::ConicsBack(end),
             Again::ConicsBack(start),
@@ -494,6 +508,7 @@ fn solve_at_scale(
                 system,
                 jacobian,
                 is_followed: false,
+                vanished: 0,
             });
         }
         shoulders.weigh(&system, &anchor, &mut weights);
@@ -577,18 +592,25 @@ fn solve_at_scale(
                 }
             });
         }
-        let mut is_followed = false;
+        let (mut is_followed, mut vanished) = (false, 0);
         if drag.is_empty() {
             let direct = result.as_ref().ok().map(|solution| &solution.x);
             let bounds = (target, CONSTRAINT_RESOLUTION);
-            if let Some(followed) = followed(sketch, was, &system, &weights, &shoulders, direct, bounds) {
-                result = Ok(followed);
+            let found = followed(sketch, was, &system, &weights, &shoulders, direct, bounds);
+            vanished = found.vanished;
+            if let Some(solution) = found.solution {
+                result = Ok(solution);
                 is_followed = true;
             }
         }
         match result {
             Ok(solution) => {
-                solved(sketch, before, system, solution, &pulled).map(|solved| Solved { is_followed, ..solved })
+                let solved = solved(sketch, before, system, solution, &pulled)?;
+                Ok(Solved {
+                    is_followed,
+                    vanished,
+                    ..solved
+                })
             }
             Err(_) => {
                 let (_, residuals, jacobian) = best.expect("the solver evaluates the start before it can fail");
@@ -649,6 +671,7 @@ fn solved(
             system,
             jacobian: solution.jacobian,
             is_followed: false,
+            vanished: 0,
         });
     };
     let system = System::after(&out, (&out).into(), pulled);
@@ -659,6 +682,7 @@ fn solved(
             system,
             jacobian,
             is_followed: false,
+            vanished: 0,
         }),
         false => Err(SketchError::Degenerate(sketch.entity(circle).name.clone())),
     }

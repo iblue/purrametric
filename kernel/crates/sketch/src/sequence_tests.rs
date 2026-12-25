@@ -18,7 +18,7 @@ use pm_numerics::{
 };
 
 use crate::chamfer::ChamferSize;
-use crate::conic_tests::{Implicit, placed};
+use crate::conic_tests::{Implicit, apart_in_curvature, placed};
 use crate::conics_put_back::PutBack;
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
@@ -275,7 +275,7 @@ impl Hand {
                 b: self.point(s),
                 line: self.entity(s, is_line)?,
             },
-            7 | 8 => self.tangent(s)?,
+            7 | 8 => self.smooth(s)?,
             _ => {
                 let picks: Vec<Name> = s
                     .entities()
@@ -292,8 +292,8 @@ impl Hand {
         Some(SketchEdit::AddConstraint { constraint })
     }
 
-    /// A conic held tangent to what ends where it ends.
-    fn tangent(&mut self, s: &Sketch) -> Option<G<SketchRef, SketchRef>> {
+    /// A conic that runs on smoothly into what ends where it ends: tangent, in its curvature or in the change of that.
+    fn smooth(&mut self, s: &Sketch) -> Option<G<SketchRef, SketchRef>> {
         let ends = |e: EntityId| s.entity(e).geometry.ends().map(|(a, b)| [a, b]);
         let conics = s
             .entities()
@@ -307,9 +307,11 @@ impl Hand {
             })
             .collect();
         let (conic, other) = self.of(&pairs)?;
-        Some(G::Tangent {
-            curve_a: named(&s.entity(conic).name),
-            curve_b: named(&s.entity(other).name),
+        let (curve_a, curve_b) = (named(&s.entity(conic).name), named(&s.entity(other).name));
+        Some(match self.below(4) {
+            0 => G::CurvatureContinuous { curve_a, curve_b },
+            1 => G::G3 { curve_a, curve_b },
+            _ => G::Tangent { curve_a, curve_b },
         })
     }
 
@@ -656,6 +658,10 @@ fn off(s: &Sketch, constraint: &Constraint<SketchPointId, EntityId>) -> Option<f
             let (a, b) = (leaving(s, curve_a, at)?, leaving(s, curve_b, at)?);
             a.cross(b).abs() * legs(curve_a).min(legs(curve_b)).min(1.0)
         }
+        Constraint::Geometric(G::CurvatureContinuous { curve_a, curve_b }) => {
+            apart_in_curvature(s, [curve_a, curve_b], false)?
+        }
+        Constraint::Geometric(G::G3 { curve_a, curve_b }) => apart_in_curvature(s, [curve_a, curve_b], true)?,
         Constraint::Value(V::PointPointDistance { a, b, value }) => (apart(p(a), p(b)) - value).abs(),
         Constraint::Value(V::PointLineDistance { point, line: l, value }) => {
             (from_line(p(point), line(s, l)?) - value).abs()
