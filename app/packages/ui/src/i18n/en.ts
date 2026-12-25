@@ -1456,14 +1456,12 @@ export const en = {
   'hint.tool.arc': 'Click the centre, the start and the end. The pointer’s motion sets the direction.',
   'hint.tool.tangentArc': 'Click the end of a line or an arc, or anywhere on a curve, then the end of the arc.',
   'hint.tool.conic':
-    'Click the start and the end, then the apex, where the tangents at both ends meet, then a point that sets how full ' +
-    'the curve is: rho goes from 0 at the straight line to 1 at the apex.',
+    'Click the start and the end, then the apex, where the tangents at both ends meet, then a point that sets how full the curve is (rho, from 0 to 1).',
   'hint.tool.spline':
     'Click the points the curve runs through; a double click, Enter or Esc ends it, a click on the first point ' +
     'closes it.',
   'hint.tool.controlPointSpline':
-    'Click the control points; a double click, Enter or Esc ends the spline, a click on the first point closes it. ' +
-    'The degree is set below; while there are few points it is their number less one.',
+    'Click the control points; a double click, Enter or Esc ends the spline, a click on the first closes it. The degree is set below; it stays below the number of points.',
   'hint.tool.text': 'Click where the text begins, then type. The point above the start turns and scales the text.',
   'hint.tool.threePointArc': 'Click the start and the end, then a point the arc runs through.',
   'hint.tool.point': 'Click to place a point.',
@@ -1480,7 +1478,7 @@ export const en = {
     'Click a corner where two lines meet. The first distance lies on the line nearer to the pointer. The original corner stays as a point on both lines.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
   'hint.tool.bridge':
-    'Click where the bridge leaves a curve, at its end or along it, then where it meets another curve. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
+    'Click where the bridge leaves a curve, at its end or along it, then where it meets another. Continuity and tension are set below; the tension stays as a dimension.',
   'hint.tool.mirror':
     'Select entities, press Enter, then click a line of the sketch or of the model. Images and originals follow each other.',
   'hint.tool.linearPattern':

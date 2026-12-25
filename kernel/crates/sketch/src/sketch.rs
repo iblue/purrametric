@@ -1,14 +1,14 @@
 //! The sketch: its data, the index of its names, reading access, and the low-level changes the editing methods are
 //! built from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_arena::{Arena, PersistentMap};
 use pm_expression::Expression;
-use pm_geometry::Frame;
+use pm_geometry::{CurveEval, Frame};
 use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
 use crate::analysis::SketchAnalysis;
 use crate::constraint::{Constraint, GeometricConstraint, SketchConstraint};
@@ -483,20 +483,28 @@ impl Sketch {
         self.points_on(entity).any(|p| p == point)
     }
 
-    /// The common point of two curves: the first point on `a` that is on `b` as well by the structure of the sketch
-    /// ([`Sketch::points_on`]): a point both are built on, or one a constraint holds on a curve. The ends of `a` come
-    /// first, so a shared end point is the common point even if a constraint puts another point on both. Of a conic
-    /// only an end counts, as only there its points give its tangent. Of a spline by control points only where the two
-    /// meet ([`Sketch::meeting_point`]): the solver takes both by their derivatives there, and another end of the
-    /// spline that lies on the other curve does not tell its parameter. The point at which the solver formulates the
-    /// tangency and the continuity of the two curves.
+    /// The common point of two curves, at which the solver formulates their tangency and their continuity:
+    ///
+    /// 1. the first point on `a` that is on `b` as well by the structure of the sketch ([`Sketch::points_on`]): a point
+    ///    both are built on, or one a constraint holds on a curve. The ends of `a` come first, so a shared end point is
+    ///    the common point even if a constraint puts another point on both. Of a conic only an end counts, as only
+    ///    there its points give its tangent. Of a spline by control points only where the two meet
+    ///    ([`Sketch::meeting_point`]): the solver takes both by their derivatives there, and another end of the spline
+    ///    that lies on the other curve does not tell its parameter;
+    /// 2. where the structure has none, of two lines, arcs or circles the first point on `a`, else on `b`, that no solve
+    ///    moves and that lies on the other curve, which none moves either ([`Sketch::is_on_unmoved`]): the model puts it
+    ///    there. Which of several does not matter: two such curves that are tangent and meet in two points are the same
+    ///    line or circle.
+    ///
+    /// The second rule reads places and holds as long as the model leaves the point there, so nothing may rest on it that
+    /// is lost without it: the tangency of these kinds has a formulation without a common point.
     ///
     /// # Parameters
     /// - `a`: the first curve, whose points are tried in their order.
     /// - `b`: the second curve.
     ///
     /// # Returns
-    /// The point, or none if the sketch puts no point on both.
+    /// The point, or none if neither the structure nor the model puts one on both.
     ///
     /// # Cost
     /// O((p + h) · (q + constraints)) for the p points `a` is built on, the h points constraints hold on it and the q
@@ -510,8 +518,49 @@ impl Sketch {
             conic @ EntityGeometry::Conic(_) => conic.ends_at(&p),
             _ => true,
         };
-        self.points_on(a)
-            .find(|&p| is_told(p, a) && is_told(p, b) && self.is_on_curve(p, b))
+        let by_structure = self
+            .points_on(a)
+            .find(|&p| is_told(p, a) && is_told(p, b) && self.is_on_curve(p, b));
+        let by_the_model = |a, b| self.points_on(a).find(|&p| self.is_on_unmoved(p, a, b));
+        by_structure
+            .or_else(|| by_the_model(a, b))
+            .or_else(|| by_the_model(b, a))
+    }
+
+    /// Whether `point` is a point of both curves as [`Sketch::common_point`] takes one, of two lines, arcs or circles.
+    ///
+    /// # Cost
+    /// O(points of the curves + constraints), without allocation.
+    pub(crate) fn is_on_both(&self, point: SketchPointId, [a, b]: [EntityId; 2]) -> bool {
+        match (self.is_on_curve(point, a), self.is_on_curve(point, b)) {
+            (true, true) => true,
+            (true, false) => self.is_on_unmoved(point, a, b),
+            (false, true) => self.is_on_unmoved(point, b, a),
+            (false, false) => false,
+        }
+    }
+
+    /// Whether `point`, a point on `curve`, is one no solve moves and lies on `other`, which none moves either
+    /// ([`Sketch::is_unmoved`]), within the linear resolution, as the sketch lies now. On `other` is also what lies on
+    /// it beyond its ends, on the straight line or the circle of it: the tangency of an arc holds on all of its circle.
+    /// Of lines, arcs and circles only; false for a curve of another kind, a fixed curve on a circle included.
+    ///
+    /// # Cost
+    /// O(1).
+    fn is_on_unmoved(&self, point: SketchPointId, curve: EntityId, other: EntityId) -> bool {
+        let is_line_or_round = |e: EntityId| {
+            matches!(
+                self.entity(e).geometry,
+                EntityGeometry::Line(_) | EntityGeometry::Arc(_) | EntityGeometry::Circle(_)
+            )
+        };
+        if ![curve, other].into_iter().all(is_line_or_round) || !self.is_fixed(point) || !self.is_unmoved(other) {
+            return false;
+        }
+        let place = self.point(point).position;
+        let other = self.entity_curve(other).ok().flatten();
+        let foot = other.and_then(|other| Some(other.curve.eval(other.foot_on_carrier(place)?)));
+        foot.is_some_and(|foot| place.coincides(foot, LINEAR_RESOLUTION))
     }
 
     /// True if the name denotes an entity of this sketch that is construction geometry, which bounds no region; false
@@ -623,6 +672,31 @@ impl Sketch {
         let point = self.point(id);
         let original = point.copy.map_or(id, |copy| copy.of);
         original == self.origin || self.point(original).is_taken()
+    }
+
+    /// True if no solve moves the entity: one of a derivation, a copy of one on another turn of a Surface Sketch, or a
+    /// line between two points that none moves ([`Sketch::is_fixed`]).
+    pub(crate) fn is_unmoved(&self, id: EntityId) -> bool {
+        let entity = self.entity(id);
+        let original = entity.copy.map_or(id, |copy| copy.of);
+        let is_between_fixed = match &entity.geometry {
+            EntityGeometry::Line(line) => self.is_fixed(line.start) && self.is_fixed(line.end),
+            _ => false,
+        };
+        is_between_fixed || self.entity(original).is_taken()
+    }
+
+    /// The points that a constraint fixes where they are. No solve moves them either as long as it is there
+    /// ([`Sketch::is_fixed`] tells the points of which that holds always).
+    ///
+    /// # Cost
+    /// O(constraints).
+    pub(crate) fn points_fixed_by_constraints(&self) -> BTreeSet<SketchPointId> {
+        let fixed = self.constraints().filter_map(|(_, held)| match held.constraint {
+            Constraint::Geometric(GeometricConstraint::Fix { point }) => Some(point),
+            _ => None,
+        });
+        fixed.collect()
     }
 
     /// Why a point cannot be deleted or moved by an edit, as an error: [`SketchError::Origin`] for the origin,
