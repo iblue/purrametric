@@ -199,7 +199,7 @@ impl Sketch {
         self.refuse_lost_copies()?;
         let mut settled = self.clone();
         settled.settle_patterns()?;
-        let system = System::new(&settled, &settled);
+        let system = System::new(&settled);
         let mut holds: Vec<Hold> = relations
             .into_iter()
             .map(|relation| Hold {

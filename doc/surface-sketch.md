@@ -160,6 +160,7 @@ So a curve drawn across a smooth Edge continues on the next Face, tangent on the
 | planar Faces among them | as every other developable Face; a set of planar Faces alone is a valid Surface Sketch, although the UI offers Surface Sketch only on Faces that are not planar |
 | a Face of the set lost upstream | `FeatureError::Reference` |
 | a Face of the set split upstream | all of its pieces belong to the set: they are joined along the split, which lies on one Surface and is smooth |
+| a Face of the set that a cut upstream parts in two that no longer touch | the sketch goes on, on the part that keeps the name of the Face; the other is a new Face to the naming. An Edge in pieces on both goes on in those on the part the sketch has; what lies on the other part alone is refused with its name (`NotOnFaces`) |
 
 ### 4. Holes and bands: where the sketch goes around
 
@@ -211,11 +212,29 @@ A T of cylinders is joined by Faces of double curvature, which section 2 refuses
 
 The **ends** of the main turn are straight in the flat: the two lines across R half its length on either side of the origin, or the two rays from the centre half the angle of R on either side of the origin. They run through the Faces wherever these lie. Where the Surface of a Face closes (its seam), or where a ring of Faces meets itself, plays no part: moving a seam or a join upstream changes the turn of no point, and the turn a place keeps (section 6) means the same before and after. The mapping is the same on every turn.
 
+**R runs the way around that sets out from the origin towards +x**, along S_u (towards +y where it sets out across x). About a point, that is the sense of the angle by which the way turns, followed along the way. The motion alone does not tell it: a turn of a cone that leans by more than 30° from its axis is wider than half a revolution of the flat, and its motion is the same as that of the shorter way round. So turn 1 stays on the same side when a cone becomes flatter.
+
 **Turns about a point overlap.** Copies turned about c overlap one another after a full revolution, so a point on the far side of c would lie on two turns. The flat therefore reaches half a revolution to each side of the origin: its **cut** is the ray from c opposite the origin, and beyond the cut a point lies on no turn (section 9). The main turn spans less than a revolution (a wider one lies over itself, below), so it lies within the reach. A curve that winds farther around c than that, such as a spiral around the apex of a cone, has no place in a plane; a helix on a cone is the Helix feature.
+
+**The cut belongs to the flat from both of its sides.** What comes to it from the left ends at one place of the Faces, what comes from the right at another, since the turns go no whole number of times into a revolution. So two entities that meet in a point on the cut meet on the Faces where they come to it from the same side and not where they come from both, and an entity that crosses the cut is split there. An entity that runs along it lies on one side, the one the turn of its middle tells, with both of its ends on that side.
 
 **The place of a point is the one that reaches it.** A point p of the plane lies on the Faces where a point q of the main turn, carried by R^k onto p, lies on a Face, and its turn is k. Where R turns by more than half a revolution, R^k carries points of the main turn onto p for more than one k; of these, p has the place whose copy lies within the reach, and none where no copy does. So a point within the reach has at most one place.
 
 An entity is split where it crosses an end of the main turn or the cut inside its range; an end of the entity that lies on them is no crossing. An Edge is laid onto the turn on which its middle lies, the same for the boundary of the Faces (section 9) and for an Edge converted into the sketch (section 10), so that both lie on each other.
+
+**What the sketch has already stays on the turn nearest to where the sketch has it.** When the model moves the middle of an Edge across an end of the main turn, the Edge would jump by a whole turn, and what hangs on it would stay behind or be torn along: a slot opposite the origin does so at the smallest change. So a source of which the sketch has something goes onto the copy whose turn coordinate is nearest to that of what the sketch has, as a place is carried (section 6). This holds for the boundary, for Convert and for an offset alike, and for a second derivation of an Edge the sketch has already.
+
+| The source | Its turn |
+|---|---|
+| the derivation yielded one thing from it before | the turn nearest to that thing; an offset by more than half a turn stays where it is |
+| new for this derivation, but the sketch has its image | the turn nearest to the image |
+| a piece of an Edge that was whole before, or the same Edge under a new name | the turn nearest to the Edge as it was |
+| one of several Edges that were one before, all under the name of that one or a new one | the turn nearest to the Edge as it was for the one the sketch goes on in: the one called as before, else the nearest; the others the main turn, by their middle |
+| the sketch knows nothing of it | the main turn, by its middle |
+| the sketch has several things of it, or it gives several (an Edge that bounds the flat on both its sides, an image split at the cut) | the main turn, by its middle |
+| the nearest copy lies beyond the reach | the main turn, by its middle |
+
+The turn follows from the stored sketch and the model alone. A sketch is not replaced by its regeneration, so the stored one is that of the last edit, in the session and in the file alike: a file that is opened and rebuilt gives the sketch of the session that wrote it. Only the names of what the sketch has taken follow the model with every regeneration ([sketch-outside.md](sketch-outside.md)), and no turn may depend on whether they already did: therefore of several Edges that were one only the one that keeps the object, and with it the name, has its turn from it.
 
 **Terms.** A **turn** is a copy of the Faces under R^k; a **revolution** is the angle 2π about c; the main turn has two **ends**; the **cut** is the ray beyond the reach of turns about a point; an entity is **split** where it meets another, its copy, an Edge, an end or the cut.
 
@@ -294,9 +313,9 @@ On developable Faces the metric of the sketch is the flat's own everywhere, so t
 
 ### 6. The sketch remembers where its points lie on the Faces
 
-**Rule: after every solve, the sketch keeps the place of every point on its Faces: the Face, the parameters on its Surface, and the turn. When the Faces change (a radius, a refitted Surface, a Face added or removed), every place is carried to the new Faces and flattened by the new Φ onto the new main turn. Of that point and its copies one turn on and one back, the one nearest to where the point lay on the old main turn is taken, and the kept turn is counted from it. The result is the start value of the solve. Then the constraints decide; what they leave free stays where it was on the Faces.**
+**Rule: after every solve, the sketch keeps the place of every point on its Faces: the Face, the parameters on its Surface, and the turn. When the Faces change (a radius, a refitted Surface, a Face added or removed), every place is carried to the new Faces and flattened by the new Φ onto the new main turn. Of that point and its copies on the other turns, the one whose turn coordinate (section 4) is nearest to that of the point in the old flat is taken. The result is the start value of the solve. Then the constraints decide; what they leave free stays where it was on the Faces.**
 
-In formulas: with p the point's last position in the flat and k its turn, q = R_old^−k(p) is where it lay on the old main turn. The new place gives the point q′ on the new main turn; of q′, R_new(q′) and R_new^−1(q′), the one nearest q is taken, and R_new^k of it is the start value. The main turn lies at the origin before and after the change, so q and its new counterpart are close even where R changed much.
+In formulas: with p the point's last position in the flat, c = coordinate_old(p) says how many turns it lay from the origin. The new place gives the point q′ on the new main turn; the start value is R_new^k(q′) with the whole number k nearest c − coordinate_new(q′). The distance is counted in turns and not in lengths: on a cylinder that becomes much narrower, the copy nearest in mm would be one a turn or more away. The rule needs R_old and the last positions, nothing else, so a file that keeps these (section 14) opens to the same sketch as the session that wrote it.
 
 - A free point stays at its angle on a cylinder whose radius changes. A ring closed across one turn stays closed, because R changes with the Faces. A curve keeps the number of turns it runs around, also when a seam moves upstream, a Face is added to the ring or the origin moves.
 - A dimensioned length keeps its length on the Faces, because a dimension holds the length on them (section 5).
@@ -306,7 +325,22 @@ In formulas: with p the point's last position in the flat and k its turn, q = R_
 
 **The contract it relies on:** a Surface that an upstream change regenerates keeps the origin and the direction of its parameters where the geometry keeps them. The Surfaces of an extrusion state it: the cylinder and the cone of an extruded circle take the frame of the circle, and the plane of an extruded line lies at the middle of its Edge. A refitted NURBS Surface keeps the share of its knots. A Surface is never reversed: a Face that turns over keeps its Surface and changes its facing, so its parameters stay. So a wider extruded circle keeps the angle, the height and the turn of every point, a wider round keeps the share across it and the place along it, and the wall of a pocket keeps its angle and height when the pocket widens. A place at a pole is the pole, and stays the pole. A place on a Face that was split upstream lies on the piece that contains its parameters. A place that lies beyond the new Faces is still a start value; if its point stays beyond the Faces after the solve, its entities have no image there (section 9).
 
-**The origin is a place like every other**, carried by the same rule, and the flat is laid out from it again.
+**What the sketch has taken from the model is carried as well**, although its derivation puts it where the model has it now: the points of the boundary, of converted Edges and of offsets keep their places as the points of the user do. An Arc goes with the three points on it, a curve its points do not define with its ends. So all of the sketch lies in one flat at every moment, also where a derivation fails: such a sketch can be opened, edited, stored and opened again, and still knows on which side of an Edge a point lies.
+
+**What another point leads is not carried by itself.** The step of a pattern goes with its start and keeps its direction and its length, and the shoulder of a conic goes with the ends and the apex, so that the conic stays as full. Carried by itself, the shoulder would change the fullness wherever the flat does not change alike in all of the triangle: on a cone that became wider, or where one end lies on another wall than the rest.
+
+**The sides are those of the last solve.** The solve that follows takes from the sketch as it was solved, in the flat of the Faces as they were, on which side of a line a point lies, in which sense an arc runs and whether a curve runs on from another one; and from the sketch as it was carried where a fixed point stays and what moved. Carrying alone does not keep the sides: every place is carried by its own Face, and on a wall that becomes much shorter the end it had comes to lie beyond a point that stood behind it.
+
+**The origin is a place like every other**, carried by the same rule, and the flat is laid out from it again. It need not lie on a Face: a wall may become shorter than the height of the origin, or a hole be cut where it is. The Face it was on is laid out about it all the same, so the origin and all points stay where they were in space.
+
+| The origin comes to lie | The flat |
+|---|---|
+| on a Face of its reference | is laid out from its place there |
+| in a hole of its Face, or beyond its boundary, where the Surface goes on (a plane, a cylinder, a cone short of its apex, an extrusion) | is laid out from its place on the Surface: the development in closed form goes on there |
+| beyond a Face whose development is computed, or which is strained | is laid out as if the map went on beyond the nearest place of the box of the Face by its derivatives there |
+| on several pieces of a split Face | from the first piece that holds it, or else from the first whose Surface goes on to it |
+| at the apex of a cone or beyond it | the origin is lost (`Lost` for its reference): the flat has no direction there |
+| where the Surface has no data (beyond the rim of a round, the knots of a NURBS Surface) | the origin is lost likewise |
 
 This carries the sketch when Faces change before it. A feature after the sketch (Split Line, Extrude) does not lay the sketch out again on the Faces as they are when it regenerates: it takes the images the sketch drew with its own flat (section 12, Faces changed since the sketch).
 
@@ -358,17 +392,18 @@ The sketch holds the boundary of its Faces (their Edges that are not joins, hole
 |---|---|
 | inside the Faces, on any turn | the whole curve, as a chain across the Edges it crosses and the poles it runs through |
 | crossing the boundary of the Faces or the cut | the pieces inside, split there |
+| along the cut | the whole curve, on one of its sides (section 4) |
 | outside the Faces, over a hole, between the two sides of a sharp Edge, or beyond the cut | none |
 
 What takes an image as a whole (a path, a guide, Convert) refuses an entity that leaves the Faces, with `LeavesFaces` naming the entity. What takes pieces (the regions, Split Line, Extrude) takes the pieces inside.
 
 ### 10. Convert in a Surface Sketch
 
-**A Surface Sketch converts what lies on its Faces: a Curve on one of their Surfaces is flattened through its PCurve**, by the same map that lays the boundary, on the turn on which its middle lies (section 4). That covers an Edge inside the Faces, or a Curve of another Surface Sketch or of a Projected Curve on the same Faces. Its image is the source itself (section 8). A source that does not lie on the Faces is refused (`NotOnFaces`): putting it onto them is a projection, which is the Projected Curve (later). An Edge of the boundary is in the sketch already (section 9): a Convert of it takes that very curve with its Points instead of laying a second one on it, because a sketch takes every object once ([sketch-outside.md](sketch-outside.md), Linked to the model).
+**A Surface Sketch converts what lies on its Faces: a Curve on one of their Surfaces is flattened through its PCurve**, by the same map that lays the boundary, on the turn on which its middle lies, or nearest to where the sketch has it (section 4). That covers an Edge inside the Faces, or a Curve of another Surface Sketch or of a Projected Curve on the same Faces. Its image is the source itself (section 8). A source that does not lie on the Faces is refused (`NotOnFaces`): putting it onto them is a projection, which is the Projected Curve (later). An Edge of the boundary is in the sketch already (section 9): a Convert of it takes that very curve with its Points instead of laying a second one on it, because a sketch takes every object once ([sketch-outside.md](sketch-outside.md), Linked to the model).
 
 Offset works in the flat. On developable Faces it gives the offset along the Faces. On a strained chart the distance is the planar distance in that chart. Intersection and Silhouette require a plane (`PlanarOnly`).
 
-The offset follows chains of lines, arcs and fixed Curves. A closed fixed Curve with no endpoints forms its own chain. The signed area integral over the actual Curves determines the outside of a closed chain, even when its endpoints alone enclose no area. An open chain follows its first piece. Reversing a piece for travel exchanges its endpoint assignments where its own parameter runs backwards.
+The offset follows chains of lines, arcs and fixed Curves. A closed fixed Curve with no endpoints forms its own chain, and its offset closes as smoothly. So does a fixed Curve that ends at the Point it starts at, but with a corner at that Point, treated as in the table. The signed area integral over the actual Curves determines the outside of a closed chain, even when its endpoints alone enclose no area. An open chain follows its first piece. Reversing a piece for travel exchanges its endpoint assignments where its own parameter runs backwards.
 
 | At a corner | Result |
 |---|---|
@@ -500,7 +535,8 @@ For every point, the kernel sends its place on the Faces and its place in the fl
   - The image of an entity, of a point and of a region, computed **in one place**: the placement of the sketch. Today about 20 files ask the frame of a sketch themselves; they will ask the placement instead.
   - The regions by imprint, Split Line, and the Extrude of a Surface Sketch.
 - **Protocol and file:**
-  - The placement `faces`, and the places of the points (in the file, so that a reopened sketch follows its Faces as before).
+  - The placement `faces`, and the places of the points (in the file, so that a reopened sketch follows its Faces as before; also those of the points a derivation yields, which files from before lack and an older kernel refuses).
+  - In the file, how the flat goes around: `turns`, a translation `beside` or a rotation `about` with its angle unrolled, which may be more than half a revolution. Files from before have `turnMotion` in its place, the motion alone with the angle of the shorter way round. They counted the turns of a wide cone the other way, so where a turn is wider than half a revolution their turns change their sign when the sketch is laid on its Faces.
   - The view of a Surface Sketch adds the flat coordinates of the Faces' mesh on the main turn, R, the images with both places of every point, and the largest strain.
   - The errors that refuse a set of Faces, with the Faces, paths and points they name.
   - The protocol gets a new version.

@@ -174,7 +174,7 @@ fn goes(scene: &Scene, linked: &mut Linked, kind: &Kind, object: &Name) -> Resul
 }
 
 /// Of how many deletions one is tried every time.
-const SHARE: usize = 7;
+const SHARE: usize = 11;
 
 /// How many steps of the scene follow a deletion: those in which the block keeps its planes.
 const STEPS: usize = 3;

@@ -15,6 +15,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveEval;
 use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec3, classify, compare_with_tolerance, equal_exact};
 
+use crate::before::Before;
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::curve::EntityCurve;
 use crate::id::{EntityId, SketchPointId};
@@ -48,8 +49,9 @@ struct Leaving {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Hinge {
     joint: Joint,
-    /// The side before; never `Within`.
+    /// The side before, as the sketch was solved; never `Within`.
     side: Comparison,
+    /// How they left it where the sketch lay before; as it was solved where one has no direction there.
     was: [Leaving; 2],
     /// In the sense of `was` ([`Leaving::in_the_sense_of`]). None where a curve has no direction there any more, as one
     /// that vanished.
@@ -200,13 +202,19 @@ impl Sketch {
     }
 
     /// Whether the entity is in `before` as it is here, with its points at the same places.
-    fn is_where_it_was(&self, entity: EntityId, before: &Sketch) -> bool {
+    pub(crate) fn is_where_it_was(&self, entity: EntityId, before: &Sketch) -> bool {
         let geometry = &self.entity(entity).geometry;
         before.try_entity(entity).is_some_and(|was| was.geometry == *geometry)
             && geometry
                 .points()
                 .iter()
                 .all(|&point| self.point_is_where_it_was(point, before))
+    }
+
+    /// Whether the joint, which this sketch and `before` have, lies in `before` as it does here.
+    fn has_joint_where(&self, joint: Joint, before: &Sketch) -> bool {
+        joint.curves.iter().all(|&curve| self.is_where_it_was(curve, before))
+            && self.point_is_where_it_was(joint.point, before)
     }
 
     /// Whether the point is in `before` at the same place as here.
@@ -230,26 +238,33 @@ impl Sketch {
     ///
     /// # Cost
     /// O(constraints), and per relation of the kinds of the module on curves `among` asks for their point
-    /// ([`Sketch::common_point`]) and their directions there, both here and in `before`.
-    pub(crate) fn hinges(&self, before: &Sketch, among: Among) -> Vec<Hinge> {
+    /// ([`Sketch::common_point`]) and their directions there, here and in `before` as it was solved, and as it is laid
+    /// where that differs.
+    pub(crate) fn hinges(&self, before: Before<'_>, among: Among) -> Vec<Hinge> {
         let hinge = |constraint: &Constraint<SketchPointId, EntityId>| {
             let (curves, _) = self.held_in_direction(constraint)?;
-            if among == Among::Moved && curves.iter().all(|&curve| self.is_where_it_was(curve, before)) {
+            if among == Among::Moved && curves.iter().all(|&curve| self.is_where_it_was(curve, before.laid)) {
                 return None;
             }
             let joint = self.joint(constraint)?;
-            let was = before.leavings(self.joint_before(joint, before)?)?;
-            if was.iter().all(|leaving| leaving.end.is_none()) {
+            let joint_before = self.joint_before(joint, before.solved)?;
+            let solved = before.solved.leavings(joint_before)?;
+            if solved.iter().all(|leaving| leaving.end.is_none()) {
                 return None;
             }
+            // On the same Faces and in a plane the joint is laid as it was solved.
+            let was = match before.laid.has_joint_where(joint_before, before.solved) {
+                true => solved,
+                false => before.laid.leavings(joint_before).unwrap_or(solved),
+            };
             let now = self.leavings(joint);
             let now = now.map(|now| [0, 1].map(|k| now[k].in_the_sense_of(&was[k])));
             let side_of = |leavings: [Leaving; 2]| joint.side(leavings.map(|leaving| leaving.along));
-            let was_side = side_of(was);
+            let was_side = side_of(solved);
             let had_side = match was_side {
                 Comparison::Less => true,
                 Comparison::Within => false,
-                Comparison::Greater => joint.across || !was.iter().all(|leaving| leaving.end.is_some()),
+                Comparison::Greater => joint.across || !solved.iter().all(|leaving| leaving.end.is_some()),
             };
             had_side.then_some(Hinge {
                 joint,
@@ -269,7 +284,7 @@ impl Sketch {
             })
         };
         let held_before = self.constraints().filter(|(id, held)| {
-            let was = before.try_constraint(*id);
+            let was = before.solved.try_constraint(*id);
             was.is_some_and(|was| was.constraint == held.constraint)
         });
         held_before.filter_map(|(_, held)| hinge(&held.constraint)).collect()

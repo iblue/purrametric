@@ -8,7 +8,7 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 
 use super::meridian::flats;
 use super::region::PatchRegion;
-use super::tests::{back, lane, patch, segment};
+use super::tests::{around, back, patch, segment};
 use super::{FlatJoin, FlatOrigin, FlatPatch, Flattening, FlatteningError, Turns};
 
 /// The tube radius of the torus of these tests.
@@ -180,8 +180,8 @@ fn a_ring_of_a_torus_goes_around_its_axis_and_a_tube_around_its_tube() {
         surface: torus(),
         against: false,
         loops: vec![
-            vec![lane(Vec2::ZERO, Vec2::X, TAU, false, None)],
-            vec![lane(Vec2::new(0.0, FRAC_PI_2), Vec2::X, TAU, true, None)],
+            vec![around(Vec2::ZERO, Vec2::X, false)],
+            vec![around(Vec2::new(0.0, FRAC_PI_2), Vec2::X, true)],
         ],
         winds: Some(0),
     };
@@ -207,8 +207,8 @@ fn a_ring_of_a_torus_goes_around_its_axis_and_a_tube_around_its_tube() {
         surface: torus(),
         against: false,
         loops: vec![
-            vec![lane(Vec2::new(1.0, 0.0), Vec2::Y, TAU, false, None)],
-            vec![lane(Vec2::ZERO, Vec2::Y, TAU, true, None)],
+            vec![around(Vec2::new(1.0, 0.0), Vec2::Y, false)],
+            vec![around(Vec2::ZERO, Vec2::Y, true)],
         ],
         winds: Some(1),
     };
@@ -317,8 +317,8 @@ fn a_ring_of_a_torus_takes_the_sector_of_least_strain_over_its_whole_turn() {
         surface: torus(),
         against: false,
         loops: vec![
-            vec![lane(Vec2::ZERO, Vec2::X, TAU, false, None)],
-            vec![lane(Vec2::new(0.0, FRAC_PI_2), Vec2::X, TAU, true, None)],
+            vec![around(Vec2::ZERO, Vec2::X, false)],
+            vec![around(Vec2::new(0.0, FRAC_PI_2), Vec2::X, true)],
         ],
         winds: Some(0),
     };

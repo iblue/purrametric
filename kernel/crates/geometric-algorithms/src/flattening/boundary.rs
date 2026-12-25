@@ -40,10 +40,10 @@ impl FlatImage {
     /// parameters of the curve put it: the exact image where the development has one
     /// ([`pm_geometry::Development::image`]) and the mirror and the placement keep its kind
     /// ([`PCurve::affine_image`]), otherwise the cubic B-spline fitted to Φ along the curve. Where the curve `closes`
-    /// on the surface (a lane alone in its loop) and its image ends where it starts (within [`CUT_TOLERANCE`], as two
-    /// cuts of a curve are one: a ring around a pole of the surface, which the flat goes around by a whole turn), the
-    /// image is a closed curve, fitted periodic over the range: its pieces may run past the end of the range around
-    /// through its start, as those of a closed curve of a sketch do.
+    /// on the surface (a lane whose edge has no vertex) and its image ends where it starts (within [`CUT_TOLERANCE`],
+    /// as two cuts of a curve are one: a ring around a pole of the surface, which the flat goes around by a whole
+    /// turn), the image is a closed curve, fitted periodic over the range: its pieces may run past the end of the range
+    /// around through its start, as those of a closed curve of a sketch do.
     ///
     /// # Errors
     /// [`FlatteningError::NotComputed`] naming the patch where the fit fails.
@@ -142,7 +142,15 @@ impl Flattening {
     /// at its parameter `at`, as the lanes are laid at their middles ([`Flattening::lanes`]): the copy whose point at
     /// `at` lies on the main turn ([`Flattening::turn_at`]), wherever the parameters of the curve put it; exact where
     /// the development and the placement keep the kind of the curve, otherwise fitted within
-    /// [`pm_numerics::FIT_ACCURACY`].
+    /// [`pm_numerics::FIT_ACCURACY`]. The image of a curve that `closes` is a closed curve where it ends in the plane
+    /// where it starts, as the image of a lane whose edge has no vertex: it repeats with the range.
+    ///
+    /// # Parameters
+    /// - `f`: the patch.
+    /// - `pcurve`: the curve in the parameter plane of the patch.
+    /// - `range`: its range.
+    /// - `at`: the parameter at which the image lies on the main turn.
+    /// - `closes`: true if the curve closes smoothly on the surface over the range, as an Edge without Vertices does.
     ///
     /// # Errors
     /// [`FlatteningError::NotComputed`] naming the patch where the fit fails.
@@ -160,9 +168,10 @@ impl Flattening {
         pcurve: &PCurve,
         range: (f64, f64),
         at: f64,
+        closes: bool,
     ) -> Result<FlatImage, FlatteningError> {
         let map = &self.maps[f];
-        let image = FlatImage::of(map, f, pcurve, range, false)?;
+        let image = FlatImage::of(map, f, pcurve, range, closes)?;
         match self.turn_at(f, pcurve.eval(at)) {
             0 => Ok(image),
             turn => image
@@ -238,13 +247,7 @@ impl FlatCurve {
     ) -> Result<FlatCurve, FlatteningError> {
         let (f, l, i) = lane;
         let source = &patches[f].loops[l][i];
-        let image = FlatImage::of(
-            &maps[f],
-            f,
-            &source.pcurve,
-            source.range,
-            patches[f].loops[l].len() == 1,
-        )?;
+        let image = FlatImage::of(&maps[f], f, &source.pcurve, source.range, source.ring)?;
         Ok(FlatCurve {
             lane,
             range: source.range,

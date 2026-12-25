@@ -6,8 +6,12 @@
 //! before yields its loops as closed chains. A closed fixed Curve is a chain on its own.
 //!
 //! **Side.** A positive distance moves a closed chain outward, away from the area it encloses (to the right of a chain
-//! that runs counterclockwise), and an open chain to the left of its direction (that of its first entity); a negative
-//! distance the other way. A circle grows by a positive distance.
+//! that runs counterclockwise). It moves an open chain away from the first of the areas (faces and regions) the chain
+//! was taken by that lies on one side of it: the outline of two faces outward, and the edge between them away from the
+//! face taken first. An area lies on the side on which most of it is seen along the chain ([`Strip`]); one seen
+//! edge-on, or on both sides of a seam, lies on neither. Where no area decides, an open chain moves to the left of its
+//! direction (that of its first entity). A negative distance moves either the other way. A circle grows by a positive
+//! distance.
 //!
 //! **Pieces and corners.** A chain is moved as a chain of curves in the plane of the sketch
 //! ([`GeometricAlgorithmsChain::offset_in`] with round joins): a line moves along its normal, an arc keeps its centre
@@ -34,13 +38,48 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{ChainOffsetError, Join, MovedFrom, MovedPiece, PlanarLoop, PlanarPiece};
 use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame, Plane};
 use pm_naming::{NO_RANK, Name, Token};
-use pm_numerics::{Box3, CONSTRAINT_TARGET, Comparison, Vec3, compare_exact};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box3, CONSTRAINT_TARGET, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact,
+    floored_tolerance, larger_tolerance, total_order_key,
+};
 
 use crate::area_sense;
 use crate::curve::{beyond_resolution, placed_curve};
 use crate::derivation::{Derived, DerivedKey};
 use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, FixedCurveEntity, LineEntity};
 use crate::error::SketchError;
+
+/// An area a derivation takes, a face or a region, where it lies along one of its curves in the plane of the sketch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AreaBeside {
+    /// Which of the areas it is, by the order in which they were taken.
+    pub area: usize,
+    /// The key of the curve in the yield, of each of its pieces up to the rank.
+    pub key: DerivedKey,
+    /// A point of the curve, in the plane of the sketch.
+    pub at: Vec3,
+    /// The direction from there into the area, across the curve and of the length 1 in space, seen along the normal of
+    /// the sketch: the more steeply the area is seen, the shorter.
+    pub into: Vec3,
+    /// How far the area reaches from the curve, in space, in mm: the lever over which `into` is known to the linear
+    /// resolution; infinite where `into` is no measurement, as in the flat of a Surface Sketch, in which every area
+    /// lies.
+    pub reach: f64,
+}
+
+/// How much of an area is seen on the left of an entity: the area of the strip of the width 1 of it along the entity,
+/// seen along the normal of the sketch, negative on the right of the entity.
+struct Strip {
+    /// The area ([`AreaBeside::area`]).
+    area: usize,
+    /// The entity in the yield.
+    entity: usize,
+    /// What is seen of the strip on the left of the entity.
+    left: f64,
+    /// How much of `left` cannot be told from nothing: what is seen of the strip where no more than the linear
+    /// resolution is seen of all of the area across the entity, and what an entity as long as that adds to `left`.
+    resolution: f64,
+}
 
 /// An entity of a chain, in the direction the chain runs.
 #[derive(Clone, Copy, Debug)]
@@ -99,9 +138,17 @@ impl Derived {
     /// side the sign chooses, their corners closed by arcs or cut back, its circles grown or shrunk. Points that no
     /// entity uses, and point entities, are left out.
     ///
+    /// # Parameters
+    /// - `distance`: how far, with the side as its sign (see the module).
+    /// - `beside`: the areas the yield was taken by along its curves, from which open chains move away; none for an
+    ///   offset by the order alone ([`crate::OffsetSides::LeftOfOrder`]).
+    ///
+    /// # Returns
+    /// The yield of the offset, every entity and point with its key (see the module).
+    ///
     /// # Preconditions
     /// `distance` is finite and not zero; the yield has the invariants of [`Derived`], its entities are not degenerate
-    /// and every key of an entity names at least one source.
+    /// and every key of an entity names at least one source; the points and directions of `beside` lie in z = 0.
     ///
     /// # Errors
     /// [`SketchError::NotOffsettable`] with the source of an entity whose offset degenerates: an arc or a circle whose
@@ -110,8 +157,29 @@ impl Derived {
     /// text also gives this error.
     ///
     /// # Cost
-    /// O(entities · points) for the chains and the keys, an intersection per inner corner, a fit per general Curve.
-    pub fn offset(&self, distance: f64) -> Result<Derived, SketchError> {
+    /// O(entities · (points + `beside`)) for the chains, the keys and the areas, an intersection per inner corner, a
+    /// fit per general Curve, and per area beside a curve a projection onto it and its length.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{AreaBeside, Derived, DerivedKey, EntityGeometry, LineEntity};
+    ///
+    /// // A line along x, an edge of a face that lies below it.
+    /// let key = |n| DerivedKey::new(Token::Projected, vec![Name::numbered(None, Token::Import, n)]);
+    /// let mut edge = Derived::default();
+    /// let (start, end) = (edge.point(key(1), Vec3::ZERO), edge.point(key(2), Vec3::X * 4.0));
+    /// edge.entity(key(3), EntityGeometry::Line(LineEntity { start, end }));
+    /// let face = AreaBeside { area: 0, key: key(3), at: Vec3::X * 2.0, into: -Vec3::Y, reach: 3.0 };
+    ///
+    /// // Away from the face; without it to the left of the line.
+    /// assert_eq!(edge.offset(1.0, &[face]).expect("offsets").points[0].position, Vec3::Y);
+    /// assert_eq!(edge.offset(1.0, &[]).expect("offsets").points[0].position, Vec3::Y);
+    /// let above = AreaBeside { area: 0, key: key(3), at: Vec3::X * 2.0, into: Vec3::Y, reach: 3.0 };
+    /// assert_eq!(edge.offset(1.0, &[above]).expect("offsets").points[0].position, -Vec3::Y);
+    /// ```
+    pub fn offset(&self, distance: f64, beside: &[AreaBeside]) -> Result<Derived, SketchError> {
         assert!(
             distance.is_finite()
                 && compare_exact(
@@ -146,16 +214,87 @@ impl Derived {
                 out.entity(e.key.clone(), EntityGeometry::Circle(CircleEntity { center, radius }));
             }
         }
-        let chains = self
-            .chains()
+        let chains = self.chains();
+        let strips = self.strips(beside, &chains)?;
+        let chains = chains
             .into_iter()
-            .map(|chain| self.moved_chain(chain, distance))
+            .map(|chain| self.moved_chain(chain, distance, &strips))
             .collect::<Result<Vec<MovedChain>, SketchError>>()?;
         let keys = self.join_keys(&chains);
         for chain in &chains {
             self.yield_chain(chain, &keys, &mut out);
         }
         Ok(out)
+    }
+
+    /// What is seen of the areas `beside` along the entities of the open chains among `chains`, sorted by the areas:
+    /// each along the entity of its curve that comes nearest to its point, as a curve can be in several pieces. An area
+    /// beside a curve that is no curve here (one seen end on) is left out.
+    ///
+    /// # Errors
+    /// [`SketchError::NotOffsettable`] with the source of a curve that has no direction there or whose length cannot
+    /// be found.
+    fn strips(&self, beside: &[AreaBeside], chains: &[Chain]) -> Result<Vec<Strip>, SketchError> {
+        let mut is_open = vec![false; self.entities.len()];
+        for piece in chains.iter().filter(|c| !c.closed).flat_map(|c| &c.pieces) {
+            is_open[piece.entity] = true;
+        }
+        let mut strips = Vec::new();
+        for a in beside {
+            let of_the_curve = self.entities.iter().enumerate();
+            let nearest = of_the_curve
+                .filter(|(_, e)| e.key.is_of(a.key.role, &a.key.sources))
+                .filter_map(|(entity, e)| {
+                    let curve = placed_curve(&e.geometry.map(|&k| self.at(k))).ok().flatten()?;
+                    let (t, distance) = curve.curve.project(a.at, curve.t0, curve.t1);
+                    Some((entity, curve, t, distance))
+                })
+                .min_by_key(|&(_, _, _, distance)| total_order_key(distance));
+            let Some((entity, curve, t, _)) = nearest.filter(|&(entity, ..)| is_open[entity]) else {
+                continue;
+            };
+            let refused = || SketchError::NotOffsettable(source_of(&self.entities[entity].key));
+            let along = curve.curve.derivative(t).normalized().ok_or_else(refused)?;
+            let length = curve.curve.length(curve.t0, curve.t1).map_err(|_| refused())?;
+            // An area no wider than the linear resolution has no side, however it is seen.
+            let steepness = larger_tolerance(LINEAR_RESOLUTION / floored_tolerance(a.reach), ANGULAR_RESOLUTION);
+            let left = along.cross(a.into).z;
+            strips.push(Strip {
+                area: a.area,
+                entity,
+                left: left * length,
+                resolution: steepness * length + left.abs() * LINEAR_RESOLUTION,
+            });
+        }
+        strips.sort_by_key(|s| s.area);
+        Ok(strips)
+    }
+
+    /// The distance by which an open chain moves to its left for a positive `distance` away from the areas (see the
+    /// module): `distance` against the side of the first area that is seen on one side of the chain, and `distance`
+    /// itself, to the left, where none is.
+    ///
+    /// An area is seen on neither side where what is seen of it on the left and what is seen on the right differ by no
+    /// more than the resolution of its strips ([`Strip::resolution`]): it is seen edge-on, or lies on both sides.
+    ///
+    /// # Preconditions
+    /// `strips` are sorted by their areas.
+    fn away(&self, chain: &Chain, distance: f64, strips: &[Strip]) -> f64 {
+        strips
+            .chunk_by(|a, b| a.area == b.area)
+            .find_map(|of_area| {
+                let along = chain.pieces.iter().flat_map(|piece| {
+                    let of_piece = of_area.iter().filter(|s| s.entity == piece.entity);
+                    of_piece.map(|s| (if piece.reversed { -s.left } else { s.left }, s.resolution))
+                });
+                let (left, resolution) = along.fold((0.0, 0.0), |sum, s| (sum.0 + s.0, sum.1 + s.1));
+                match classify(left, resolution) {
+                    Comparison::Greater => Some(-distance),
+                    Comparison::Less => Some(distance),
+                    Comparison::Within => None,
+                }
+            })
+            .unwrap_or(distance)
     }
 
     /// The key of the piece `i` of `chain`.
@@ -168,11 +307,16 @@ impl Derived {
         &self.points[self.travel(chain.pieces[k]).1].key
     }
 
-    /// The key of the arc that joins the piece `k` of `chain` to the next one: `Corner` from both, with the rank of the
-    /// piece `k`, as a piece ends at one corner of its chain.
+    /// The key of the arc that joins the piece `k` of `chain` to the next one: `Corner` from both, or from the only
+    /// piece of a chain that closes with itself, with the rank of the piece `k`, as a piece ends at one corner of its
+    /// chain.
     fn arc_key(&self, chain: &Chain, k: usize) -> DerivedKey {
-        let (ends, starts) = (self.key_of(chain, k), self.key_of(chain, (k + 1) % chain.pieces.len()));
-        let sources = ends.sources.iter().chain(&starts.sources).cloned().collect();
+        let next = (k + 1) % chain.pieces.len();
+        let ends = self.key_of(chain, k);
+        let mut sources = ends.sources.clone();
+        if next != k {
+            sources.extend(self.key_of(chain, next).sources.iter().cloned());
+        }
         DerivedKey::of_rank(Token::Corner, sources, ends.rank)
     }
 
@@ -341,11 +485,11 @@ impl Derived {
     }
 
     /// `chain` with its Curves moved by `distance` with round joins ([`GeometricAlgorithmsChain::offset_in`]), to the
-    /// side the module names.
+    /// side the module names by the areas in `strips`.
     ///
     /// # Errors
     /// [`SketchError::NotOffsettable`] as [`Derived::offset`].
-    fn moved_chain(&self, chain: Chain, distance: f64) -> Result<MovedChain, SketchError> {
+    fn moved_chain(&self, chain: Chain, distance: f64, strips: &[Strip]) -> Result<MovedChain, SketchError> {
         let n = chain.pieces.len();
         let refused = |i: usize| SketchError::NotOffsettable(source_of(self.key_of(&chain, i)));
         let pieces = chain
@@ -394,7 +538,7 @@ impl Derived {
                 Comparison::Within => return Err(refused(0)),
             }
         } else {
-            distance
+            self.away(&chain, distance, strips)
         };
         // The plane of the sketch, in whose coordinates a yield lies.
         let plane = Plane::new(Frame::WORLD);
@@ -592,9 +736,188 @@ mod tests {
 
     const SQUARE: [(f64, f64); 4] = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
 
+    /// The area `area` beside the line `line` of [`polyline`] at its middle, in the direction `into`.
+    fn beside(d: &Derived, area: usize, line: usize, into: Vec3) -> AreaBeside {
+        let G::Line(l) = &d.entities[line].geometry else {
+            panic!("a line")
+        };
+        AreaBeside {
+            area,
+            key: d.entities[line].key.clone(),
+            at: (d.at(l.start) + d.at(l.end)) * 0.5,
+            into,
+            reach: 3.0,
+        }
+    }
+
+    /// How far to the left of the first line of [`polyline`] its offset by 1 lies: 1 or −1.
+    fn to_the_left(d: &Derived, beside: &[AreaBeside]) -> f64 {
+        let offset = d.offset(1.0, beside).expect("offsets");
+        let line = |d: &Derived| match &d.entities[0].geometry {
+            G::Line(l) => [d.at(l.start), d.at(l.end)],
+            other => panic!("a line, got {other:?}"),
+        };
+        let ([a, b], [moved, _]) = (line(d), line(&offset));
+        let along = (b - a).normalized().expect("a line has a direction");
+        along.cross(moved - a).z.round()
+    }
+
+    #[test]
+    fn an_open_chain_moves_away_from_the_first_area_that_lies_on_one_side_of_it() {
+        // An L along x and then along y; its left is above and before it.
+        let chain = polyline(&[(0.0, 0.0), (4.0, 0.0), (4.0, 3.0)], false);
+        let (inside, outside) = ([Vec3::Y, -Vec3::X], [-Vec3::Y, Vec3::X]);
+        let along = |area: usize, into: [Vec3; 2]| [0, 1].map(|line| beside(&chain, area, line, into[line]));
+        // Without an area to the left, and away from the area otherwise.
+        assert_eq!(to_the_left(&chain, &[]), 1.0);
+        assert_eq!(to_the_left(&chain, &along(0, inside)), -1.0);
+        assert_eq!(to_the_left(&chain, &along(0, outside)), 1.0);
+        // Of an area on either side, the first taken decides, whatever the order they are given in.
+        let both = [along(1, outside), along(0, inside)].concat();
+        assert_eq!(to_the_left(&chain, &both), -1.0);
+        let both = [along(1, inside), along(0, outside)].concat();
+        assert_eq!(to_the_left(&chain, &both), 1.0);
+        // An area seen edge-on lies on neither side, nor does one on both sides of a seam: the next decides.
+        let edge_on = along(0, [Vec3::X, Vec3::ZERO]);
+        let seam = [along(0, inside), along(0, outside)].concat();
+        for first in [edge_on.to_vec(), seam] {
+            assert_eq!(to_the_left(&chain, &first), 1.0);
+            assert_eq!(to_the_left(&chain, &[first, along(1, inside).to_vec()].concat()), -1.0);
+        }
+        // An area beside one line of the chain decides for all of it.
+        assert_eq!(to_the_left(&chain, &[beside(&chain, 0, 1, -Vec3::X)]), -1.0);
+        // Of an area on different sides along the chain, that along the longer line decides.
+        let mixed = [beside(&chain, 0, 0, -Vec3::Y), beside(&chain, 0, 1, -Vec3::X)];
+        assert_eq!(to_the_left(&chain, &mixed), 1.0);
+    }
+
+    #[test]
+    fn the_direction_in_which_a_chain_is_drawn_does_not_turn_its_side_over_beside_an_area() {
+        for corners in [[(0.0, 0.0), (4.0, 0.0)], [(4.0, 0.0), (0.0, 0.0)]] {
+            let line = polyline(&corners, false);
+            let below = beside(&line, 0, 0, -Vec3::Y);
+            let moved = line.offset(1.0, &[below]).expect("offsets");
+            assert!(
+                moved.points.iter().all(|p| (p.position.y - 1.0).abs() < 1e-9),
+                "{moved:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_area_of_which_less_than_the_resolution_is_seen_has_no_side() {
+        let line = polyline(&[(0.0, 0.0), (4.0, 0.0)], false);
+        let of = |seen: f64, reach: f64, area: usize| AreaBeside {
+            reach,
+            ..beside(&line, area, 0, Vec3::Y * (seen / reach))
+        };
+        // As wide as it is, what is seen of it in all counts: less than the resolution to the left is no side, so the
+        // offset stays to the left, or goes away from the next area.
+        for reach in [0.01, 1.0, 40.0, 1000.0] {
+            let noise = of(LINEAR_RESOLUTION / 2.0, reach, 0);
+            assert_eq!(to_the_left(&line, std::slice::from_ref(&noise)), 1.0, "reach {reach}");
+            let next = of(-reach, reach, 1);
+            assert_eq!(to_the_left(&line, &[noise.clone(), next]), 1.0, "reach {reach}");
+            let next = of(reach, reach, 1);
+            assert_eq!(to_the_left(&line, &[noise, next]), -1.0, "reach {reach}");
+            let seen = of(LINEAR_RESOLUTION * 4.0, reach, 0);
+            assert_eq!(to_the_left(&line, &[seen]), -1.0, "reach {reach}");
+        }
+        // An area no wider than the resolution has no side at all.
+        let sliver = of(LINEAR_RESOLUTION / 2.0, LINEAR_RESOLUTION / 2.0, 0);
+        assert_eq!(to_the_left(&line, &[sliver]), 1.0);
+    }
+
+    #[test]
+    fn an_area_beside_a_closed_chain_does_not_turn_it() {
+        let square = polyline(&SQUARE, true);
+        for into in [Vec3::Y, -Vec3::Y] {
+            let offset = square.offset(1.0, &[beside(&square, 0, 0, into)]).expect("offsets");
+            assert_eq!(offset, square.offset(1.0, &[]).expect("offsets"), "outward");
+        }
+    }
+
+    #[test]
+    fn an_area_beside_a_piece_of_a_curve_counts_at_the_piece_it_is_nearest_to() {
+        // One edge in two pieces that lie apart, ranked, each a chain of its own; the area lies above the second.
+        let mut d = Derived::default();
+        let mut keys = Vec::new();
+        for (rank, x) in [(1, 0.0), (2, 10.0)] {
+            let start = d.point(key(10 * rank), Vec3::X * x);
+            let end = d.point(key(10 * rank + 1), Vec3::X * (x + 4.0));
+            keys.push(DerivedKey::ranked(Token::Projected, vec![model(100)], rank));
+            d.entity(keys[rank as usize - 1].clone(), G::Line(LineEntity { start, end }));
+        }
+        let above = AreaBeside {
+            area: 0,
+            key: keys[0].clone(),
+            at: Vec3::X * 12.0,
+            into: Vec3::Y,
+            reach: 3.0,
+        };
+        let offset = d.offset(1.0, &[above]).expect("offsets");
+        assert!(
+            near(position(&offset, &key(10)), Vec3::Y),
+            "to the left without an area"
+        );
+        assert!(
+            near(position(&offset, &key(20)), Vec3::new(10.0, -1.0, 0.0)),
+            "away from it"
+        );
+    }
+
+    #[test]
+    fn pieces_of_one_entity_keep_their_own_ends_and_corners() {
+        // Line 101 bounds two squares side by side with a gap between them, a piece of it each, and line 102 both on
+        // top, so that the corners at the lower right are between the same two entities.
+        let mut d = Derived::default();
+        let piece = |number: u32, rank: u32| DerivedKey::ranked(Token::Projected, vec![model(number)], rank);
+        let across = [103, 104];
+        for (i, x) in [(0, 0.0), (1, 10.0)] {
+            let at = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+            let corners: Vec<usize> = (0..4)
+                .map(|k| d.point(key(4 * i + k), Vec3::new(x + at[k as usize].0, at[k as usize].1, 0.0)))
+                .collect();
+            let sides = [
+                piece(101, i + 1),
+                piece(105, i + 1),
+                piece(102, i + 1),
+                key(across[i as usize]),
+            ];
+            for (k, side) in sides.into_iter().enumerate() {
+                let (start, end) = (corners[k], corners[(k + 1) % 4]);
+                d.entity(side, G::Line(LineEntity { start, end }));
+            }
+        }
+        let offset = d.offset(1.0, &[]).expect("offsets");
+        assert_eq!(
+            offset.entities.len(),
+            16,
+            "a line per side and an arc per corner of both"
+        );
+        for (i, x) in [(0, 0.0), (1, 10.0)] {
+            let side = piece(101, i + 1);
+            let [start, end] = [Token::Start, Token::End].map(|role| position(&offset, &side.in_role(role)));
+            assert!(
+                near(start, Vec3::new(x, -1.0, 0.0)) && near(end, Vec3::new(x + 4.0, -1.0, 0.0)),
+                "{i}"
+            );
+        }
+        let corner = |a: u32, b: u32, rank: u32| DerivedKey::of_rank(Token::Corner, vec![model(a), model(b)], rank);
+        let has = |key: &DerivedKey| offset.entities.iter().any(|e| e.key == *key);
+        assert!(
+            has(&corner(101, 105, 1)) && has(&corner(101, 105, 2)),
+            "two between the same sides"
+        );
+        assert!(
+            has(&corner(102, 103, NO_RANK)) && has(&corner(102, 104, NO_RANK)),
+            "one each"
+        );
+    }
+
     #[test]
     fn a_square_moved_outward_gets_arcs_at_its_corners() {
-        let offset = polyline(&SQUARE, true).offset(1.0).expect("offsets");
+        let offset = polyline(&SQUARE, true).offset(1.0, &[]).expect("offsets");
         let lines = offset
             .entities
             .iter()
@@ -663,7 +986,7 @@ mod tests {
                 end: right,
             }),
         );
-        let offset = d.offset(0.5).expect("offsets");
+        let offset = d.offset(0.5, &[]).expect("offsets");
         let joins = joins(&offset);
         let [left, right] = &joins[..] else {
             panic!("two arcs, got {joins:?}")
@@ -684,7 +1007,7 @@ mod tests {
         let between = |a, b| DerivedKey::new(Token::Corner, vec![model(a), model(b)]);
         assert_eq!([&left.0, &right.0], [&between(101, 102), &between(102, 101)]);
         // Moved inward both corners stay corners.
-        assert_eq!(d.offset(-0.5).expect("offsets").entities.len(), 2);
+        assert_eq!(d.offset(-0.5, &[]).expect("offsets").entities.len(), 2);
     }
 
     #[test]
@@ -703,7 +1026,7 @@ mod tests {
         let piece = |rank| DerivedKey::ranked(Token::Projected, vec![model(101)], rank);
         d.entities[0].key = piece(1);
         d.entities[3].key = piece(2);
-        let offset = d.offset(0.5).expect("offsets");
+        let offset = d.offset(0.5, &[]).expect("offsets");
         for (role, rank, x) in [
             (Token::Start, 1, 0.0),
             (Token::End, 1, 2.0),
@@ -728,7 +1051,7 @@ mod tests {
 
     #[test]
     fn a_square_moved_inward_is_cut_back_at_its_corners() {
-        let offset = polyline(&SQUARE, true).offset(-1.0).expect("offsets");
+        let offset = polyline(&SQUARE, true).offset(-1.0, &[]).expect("offsets");
         assert_eq!(offset.entities.len(), 4);
         assert_eq!(offset.points.len(), 4);
         // The corners keep the keys of the corners of the square.
@@ -740,7 +1063,7 @@ mod tests {
     fn the_sense_of_a_closed_chain_does_not_change_outward() {
         let mut clockwise = SQUARE;
         clockwise.reverse();
-        let offset = polyline(&clockwise, true).offset(-1.0).expect("offsets");
+        let offset = polyline(&clockwise, true).offset(-1.0, &[]).expect("offsets");
         assert!(near(position(&offset, &key(1)), Vec3::new(1.0, 3.0, 0.0)));
     }
 
@@ -767,7 +1090,7 @@ mod tests {
         // Both chains around a square run counterclockwise: to the left is inside, to the right their outer corners are
         // rounded.
         for (distance, rounded) in [(1.0, 0), (-1.0, 4)] {
-            let moved = d.offset(distance).expect("lines");
+            let moved = d.offset(distance, &[]).expect("lines");
             assert_eq!(moved.entities.len(), 7 + rounded);
             for e in &moved.entities {
                 let EntityGeometry::Line(now) = &e.geometry else {
@@ -804,7 +1127,7 @@ mod tests {
                 }
             }
         }
-        let offset = d.offset(0.5).expect("offsets");
+        let offset = d.offset(0.5, &[]).expect("offsets");
         for (role, rank, x) in [
             (Token::Start, 1, 0.0),
             (Token::End, 1, 4.0),
@@ -821,12 +1144,12 @@ mod tests {
     #[test]
     fn an_open_chain_moves_to_the_left_of_its_direction() {
         let chain = polyline(&[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0)], false);
-        let left = chain.offset(1.0).expect("offsets");
+        let left = chain.offset(1.0, &[]).expect("offsets");
         // To the left of the first side is up; the corner turns left, so the inside of it is cut back.
         assert!(near(position(&left, &key(1)), Vec3::new(0.0, 1.0, 0.0)));
         assert!(near(position(&left, &key(2)), Vec3::new(3.0, 1.0, 0.0)));
         assert!(near(position(&left, &key(3)), Vec3::new(3.0, 4.0, 0.0)));
-        let right = chain.offset(-1.0).expect("offsets");
+        let right = chain.offset(-1.0, &[]).expect("offsets");
         assert_eq!(right.entities.len(), 3, "two sides and the arc around the corner");
     }
 
@@ -835,9 +1158,9 @@ mod tests {
         let mut d = Derived::default();
         let c = d.point(key(1), Vec3::new(2.0, 3.0, 0.0));
         d.entity(key(10), G::Circle(CircleEntity { center: c, radius: 2.0 }));
-        let grown = d.offset(0.5).expect("offsets");
+        let grown = d.offset(0.5, &[]).expect("offsets");
         assert!(matches!(grown.entities[0].geometry, G::Circle(CircleEntity { radius, .. }) if radius == 2.5));
-        assert_eq!(d.offset(-2.0), Err(SketchError::NotOffsettable(model(10))));
+        assert_eq!(d.offset(-2.0, &[]), Err(SketchError::NotOffsettable(model(10))));
     }
 
     #[test]
@@ -856,7 +1179,7 @@ mod tests {
                 end,
             }),
         );
-        let offset = d.offset(0.5).expect("offsets");
+        let offset = d.offset(0.5, &[]).expect("offsets");
         assert_eq!(offset.entities.len(), 2);
         let arc = offset.entities.iter().find(|e| e.key == key(110)).expect("the arc");
         let G::Arc(a) = &arc.geometry else { panic!("an arc") };
@@ -894,8 +1217,8 @@ mod tests {
             }),
         );
         // Counterclockwise, the centre lies to the left: moving it 2 to the left passes the centre.
-        assert_eq!(d.offset(2.0), Err(SketchError::NotOffsettable(model(110))));
-        assert!(d.offset(-2.0).is_ok());
+        assert_eq!(d.offset(2.0, &[]), Err(SketchError::NotOffsettable(model(110))));
+        assert!(d.offset(-2.0, &[]).is_ok());
     }
 
     #[test]
@@ -916,7 +1239,7 @@ mod tests {
                 on_faces: None,
             }),
         );
-        let offset = d.offset(0.5).expect("the arc and the line stay tangent");
+        let offset = d.offset(0.5, &[]).expect("the arc and the line stay tangent");
         let [first, second] = &offset.entities[..] else {
             panic!("no corner arc")
         };
@@ -930,7 +1253,7 @@ mod tests {
         assert!(near(arc.curve.eval(arc.t0), offset.at(a)));
         assert!(near(arc.curve.eval(arc.t1), offset.at(b)));
         assert!(arc.on_faces.is_none());
-        assert_eq!(d.offset(2.0), Err(SketchError::NotOffsettable(model(110))));
+        assert_eq!(d.offset(2.0, &[]), Err(SketchError::NotOffsettable(model(110))));
     }
 
     #[test]
@@ -951,7 +1274,9 @@ mod tests {
                 }),
             );
             for distance in [0.5, -0.5] {
-                let offset = d.offset(distance).expect("inside the smallest radius of curvature");
+                let offset = d
+                    .offset(distance, &[])
+                    .expect("inside the smallest radius of curvature");
                 assert!(offset.points.is_empty());
                 let G::FixedCurve(f) = &offset.entities[0].geometry else {
                     panic!("a closed parallel")
@@ -965,7 +1290,62 @@ mod tests {
                 assert!((f.curve.eval(0.0).length() - 4.0 - distance).abs() < pm_numerics::LINEAR_RESOLUTION);
                 assert!((f.curve.eval(FRAC_PI_2).length() - 2.0 - distance).abs() < pm_numerics::LINEAR_RESOLUTION);
             }
-            assert_eq!(d.offset(-1.5), Err(SketchError::NotOffsettable(model(110))));
+            assert_eq!(d.offset(-1.5, &[]), Err(SketchError::NotOffsettable(model(110))));
+        }
+    }
+
+    #[test]
+    fn a_fixed_curve_that_ends_where_it_starts_is_offset_around_its_corner() {
+        use pm_geometry::NurbsCurve;
+        // A drop with its corner at the origin, opening to the right, given in either direction.
+        let points = [(0.0, 0.0), (6.0, -4.0), (6.0, 4.0), (0.0, 0.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+        let drop = Curve::Nurbs(Arc::new(NurbsCurve::bezier(points.to_vec()).expect("a cubic")));
+        for (curve, t0, t1) in [(drop.clone(), 0.0, 1.0), (drop.reversed(), -1.0, 0.0)] {
+            let mut d = Derived::default();
+            let corner = d.point(key(1), Vec3::ZERO);
+            d.entity(
+                key(110),
+                G::FixedCurve(FixedCurveEntity {
+                    curve: Arc::new(curve),
+                    t0,
+                    t1,
+                    ends: Some([corner, corner]),
+                    on_faces: None,
+                }),
+            );
+            // Outward an arc about the corner closes it.
+            let offset = d.offset(0.5, &[]).expect("a closed chain");
+            let [moved, arc] = &offset.entities[..] else {
+                panic!("the curve and an arc: {}", offset.entities.len())
+            };
+            let (G::FixedCurve(f), G::Arc(arc)) = (&moved.geometry, &arc.geometry) else {
+                panic!("a fixed curve and an arc")
+            };
+            let ends = f.ends.expect("it is open");
+            assert!(ends[0] != ends[1]);
+            let mut meets = [arc.start, arc.end];
+            meets.sort();
+            let mut ends = ends;
+            ends.sort();
+            assert_eq!(meets, ends, "the arc runs from one end of the curve to the other");
+            assert!(near(offset.at(arc.center), Vec3::ZERO));
+            assert!(near(offset.at(arc.mid), Vec3::new(-0.5, 0.0, 0.0)));
+            // Inward the curve is cut where it crosses itself: it ends where it starts again.
+            let offset = d.offset(-0.5, &[]).expect("a closed chain");
+            let [moved] = &offset.entities[..] else {
+                panic!("one curve: {}", offset.entities.len())
+            };
+            let G::FixedCurve(f) = &moved.geometry else {
+                panic!("a fixed curve")
+            };
+            let [a, b] = f.ends.expect("it is open");
+            assert_eq!(a, b);
+            assert!(
+                offset.at(a).x > 0.5 && offset.at(a).y.abs() < 1e-6,
+                "{:?}",
+                offset.at(a)
+            );
+            assert_eq!(offset.points.len(), 1);
         }
     }
 
@@ -979,6 +1359,6 @@ mod tests {
             key(10),
             G::Ellipse(crate::entity::EllipseEntity { center, major, minor }),
         );
-        assert_eq!(d.offset(1.0), Err(SketchError::NotOffsettable(model(10))));
+        assert_eq!(d.offset(1.0, &[]), Err(SketchError::NotOffsettable(model(10))));
     }
 }

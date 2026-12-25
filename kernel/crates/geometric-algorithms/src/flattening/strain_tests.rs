@@ -13,7 +13,7 @@ use super::FlatPatch;
 use super::folds::folds;
 use super::region::PatchRegion;
 use super::strain::{Bent, Holonomy, Problem, STRAIN_RULE_POINTS, Solution, StrainError, Winding, solve};
-use super::tests::{lane, patch, segment};
+use super::tests::{around, patch, segment};
 
 /// The map of least strain of `surface` over the patch `region` alone, from `start`.
 fn least_strain(surface: &Surface, start: &GridMap, region: &PatchRegion) -> Result<Strained, StrainError> {
@@ -262,6 +262,7 @@ fn a_patch_whose_boundary_cuts_the_spans_strains_least_over_itself() {
             range: (0.0, std::f64::consts::TAU),
             backwards: false,
             join: None,
+            ring: true,
         }],
     ));
     let strained = least_strain(&sphere, &start(&sphere, region), &disc).expect("solved");
@@ -307,8 +308,8 @@ pub(super) fn torus_ring() -> (Surface, PatchRegion, GridMap, Motion2) {
         surface: surface.clone(),
         against: false,
         loops: vec![
-            vec![lane(Vec2::ZERO, Vec2::X, tau, false, None)],
-            vec![lane(Vec2::new(0.0, quarter), Vec2::X, tau, true, None)],
+            vec![around(Vec2::ZERO, Vec2::X, false)],
+            vec![around(Vec2::new(0.0, quarter), Vec2::X, true)],
         ],
         winds: Some(0),
     });
