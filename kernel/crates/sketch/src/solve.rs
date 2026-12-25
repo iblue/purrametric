@@ -169,7 +169,8 @@ pub(crate) fn solve(
     Ok(solved)
 }
 
-/// The solution [`solve`] takes, before the nodes of the splines follow their points: the one that turns over the least.
+/// The solution [`solve`] takes, before the nodes of the splines follow their points: the one that turns over the
+/// least.
 ///
 /// # Errors
 /// Those of [`solve`].

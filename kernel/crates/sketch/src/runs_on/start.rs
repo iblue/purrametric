@@ -112,8 +112,8 @@ impl<'a> Start<'a> {
         start
     }
 
-    /// The start that lies as the solution `solution` of `sketch`, with nothing carried: what is carried next goes, in the
-    /// shape it had, to where that solution has what it hangs on.
+    /// The start that lies as the solution `solution` of `sketch`, with nothing carried: what is carried next goes, in
+    /// the shape it had, to where that solution has what it hangs on.
     pub(super) fn from_solution(sketch: &'a Sketch, solution: &Sketch, before: Before<'a>) -> Start<'a> {
         Start {
             laid: solution.clone(),

@@ -592,7 +592,8 @@ impl<P> InterpolatingSplineEntity<P> {
         ascending && nodes.first().zip(nodes.last()).is_some_and(|(a, b)| spans(a, b))
     }
 
-    /// The fit points in their order, one per node: of a closed spline the first one again at the end, where it returns.
+    /// The fit points in their order, one per node: of a closed spline the first one again at the end, where it
+    /// returns.
     ///
     /// # Cost
     /// O(1), and O(1) per point.

@@ -455,8 +455,8 @@ fn a_bridge_refuses_no_tension_a_point_off_the_ends_and_one_end_twice() {
     ));
 }
 
-/// Two splines through the points (−30, 0), (−20, 8), (−8, 1) and (10, 3), (22, 9), (30, −4), lifted out of the plane in a
-/// spatial sketch; the names of the points and of the splines.
+/// Two splines through the points (−30, 0), (−20, 8), (−8, 1) and (10, 3), (22, 9), (30, −4), lifted out of the plane
+/// in a spatial sketch; the names of the points and of the splines.
 fn two_splines(spatial: bool) -> (Sketch, Vec<Name>, [Name; 2]) {
     let at = [
         (-30.0, 0.0),

@@ -14,9 +14,9 @@ use crate::solve::Solved;
 impl Sketch {
     /// Why the edits `edits` of this sketch are refused although `work`, the sketch with them, has the solution
     /// `solved`: an entity of the user that has a size in this sketch, or a new one that has one in `work`, has none
-    /// there ([`collapse`]), or gives no curve any more ([`Sketch::lost_curve`]) though it, or what it was cut off, does
-    /// in this sketch or in `work`. A bridge of the edits has to give one as well, as nobody drew it. A spline that is
-    /// drawn without a curve is there for its points to be moved.
+    /// there ([`collapse`]), or gives no curve any more ([`Sketch::lost_curve`]) though it, or what it was cut off,
+    /// does in this sketch or in `work`. A bridge of the edits has to give one as well, as nobody drew it. A spline
+    /// that is drawn without a curve is there for its points to be moved.
     ///
     /// # Parameters
     /// - `created`: per edit the names of what it created.

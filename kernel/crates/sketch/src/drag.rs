@@ -17,8 +17,8 @@
 //!
 //! **Where a drag stops.** Where the target has no solution, the drag goes as far along the way as there is one. So it
 //! does before a curve is lost ([`Sketch::lost_curve`]): a line without a length is parallel and tangent to every other
-//! curve, an arc in space whose points lie on a straight line has its centre in every plane, and a spline that turns back
-//! in a point is not drawn. A pointer that goes on past such a place takes the spline past it.
+//! curve, an arc in space whose points lie on a straight line has its centre in every plane, and a spline that turns
+//! back in a point is not drawn. A pointer that goes on past such a place takes the spline past it.
 
 use pm_naming::Name;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, compare_with_tolerance, sqrt};

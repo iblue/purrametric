@@ -461,8 +461,8 @@ impl Sketch {
             .map(|(end, _)| end))
     }
 
-    /// What stands for `curve` in a relation of direction at its end point `point`: of an open spline through points its
-    /// leg there ([`Sketch::end_leg`]), any other curve itself.
+    /// What stands for `curve` in a relation of direction at its end point `point`: of an open spline through points
+    /// its leg there ([`Sketch::end_leg`]), any other curve itself.
     ///
     /// # Returns
     /// The entity, and the names of the handle and the leg where the edit made them.

@@ -1224,8 +1224,8 @@ impl Sketch {
     /// turns become those of `keep` there, its images in patterns those of `keep`.
     ///
     /// # Preconditions
-    /// Both points exist and differ and are no copies of one original; `remove` is not the origin. The caller refuses an
-    /// entity that uses both, or an image of each, where it needs two points.
+    /// Both points exist and differ and are no copies of one original; `remove` is not the origin. The caller refuses
+    /// an entity that uses both, or an image of each, where it needs two points.
     pub(crate) fn replace_point(&mut self, keep: SketchPointId, remove: SketchPointId) {
         let original = |s: &Sketch, p: SketchPointId| s.point(p).copy.map_or(p, |c| c.of);
         assert!(

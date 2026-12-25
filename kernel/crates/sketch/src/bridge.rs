@@ -4,8 +4,8 @@
 //! have there: C′ = v·T, C″ = v²·K, C‴ = v³·X₃, with T, K and X₃ the tangent, the curvature vector and its change by
 //! arc length of the curve it continues, turned to run into the spline (T and X₃ change their sign, K stays), at the
 //! speed v of the spline there, plus any vector along T from the second derivative on: how the speed changes says
-//! nothing about the shape. Through the weights of its basis at that end the k-th derivative is a sum of its first k + 1
-//! points, solved one after the other for P₁ … P_k ([`continuing_points`]).
+//! nothing about the shape. Through the weights of its basis at that end the k-th derivative is a sum of its first
+//! k + 1 points, solved one after the other for P₁ … P_k ([`continuing_points`]).
 //!
 //! The bridge is one Bézier span: an end of continuity Gk sets k + 1 control points, so the bridge has
 //! (k₀ + 1) + (k₁ + 1) control points and the degree k₀ + k₁ + 1 (G0/G0 a line, G1/G1 a cubic, G2/G2 a quintic,
@@ -20,8 +20,8 @@
 //! the length of the first leg over the chord in as many parts as its degree (`DistanceRatio`). A spline through points
 //! takes part by the leg of its end, as in every relation of direction, so with G0 and G1. A continuity added to
 //! a spline by control points starts the spline the same way, with the legs of its control polygon as long as they are
-//! ([`Sketch::start_continuity`]), so that the solve begins on the smooth continuation and not on the cusp that tangency
-//! alone cannot tell from it, and a spline that is smooth there already stays as it is.
+//! ([`Sketch::start_continuity`]), so that the solve begins on the smooth continuation and not on the cusp that
+//! tangency alone cannot tell from it, and a spline that is smooth there already stays as it is.
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Continuity, CurveEval, KnotVector};
@@ -45,8 +45,8 @@ use crate::system::sign_of;
 const SHORTENINGS: usize = 6;
 
 /// The sine and the cosine of the angle by which a control polygon that is bent at an end turns at most at each of the
-/// points that are placed ([`bent_polygon`]), 45°: the polygon of a cubic along a quarter of a circle has corners of that
-/// size, and around a right angle at one corner a spline runs as in a hook.
+/// points that are placed ([`bent_polygon`]), 45°: the polygon of a cubic along a quarter of a circle has corners of
+/// that size, and around a right angle at one corner a spline runs as in a hook.
 const CORNER: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 /// Where a bridge touches a curve.
@@ -241,8 +241,8 @@ impl Sketch {
     }
 
     /// Whether a bridge between the contacts `contacts` has to run from the second to the first, so that the constraint
-    /// of a G2 or G3 can name its contact ([`Sketch::joined_at`]) with a curve that ends at both: it can where the bridge
-    /// or that curve starts there. From the first to the second where both ways do or neither does.
+    /// of a G2 or G3 can name its contact ([`Sketch::joined_at`]) with a curve that ends at both: it can where the
+    /// bridge or that curve starts there. From the first to the second where both ways do or neither does.
     fn runs_from_its_second_contact(
         &self,
         ends: &[BridgeEnd<EntityId, SketchPointId>; 2],
@@ -302,8 +302,8 @@ impl Sketch {
     /// other curve put them with the first k legs of the control polygon as long as they are ([`bent_polygon`]):
     /// the polygon is bent into the direction asked for, as the leg of a spline through points is turned into it. So a
     /// spline that continues the other curve already stays as it is. A point a derivation or the origin holds stays, as
-    /// does the other end of the spline; nothing happens for any other constraint, or where a curve has no curve or does
-    /// not run on there.
+    /// does the other end of the spline; nothing happens for any other constraint, or where a curve has no curve or
+    /// does not run on there.
     ///
     /// A continuity of order k sets k points after the end. Where the spline has fewer than k besides its two ends, or
     /// a degree below k, those would reach its other end or be too few: its degree is raised first, the curve the
@@ -379,14 +379,15 @@ impl Sketch {
         })
     }
 
-    /// Bends the end `joint` of the spline by control points `spline` so that it runs on from the curve `partner` with a
-    /// continuity of order `order`: its first `order` points after that end go where the derivatives of the other curve
-    /// put them ([`bent_polygon`]), as many as the spline has besides its two ends. A point that is held stays.
+    /// Bends the end `joint` of the spline by control points `spline` so that it runs on from the curve `partner` with
+    /// a continuity of order `order`: its first `order` points after that end go where the derivatives of the other
+    /// curve put them ([`bent_polygon`]), as many as the spline has besides its two ends. A point that is held stays.
     ///
     /// # Parameters
     /// - `leaving`: a direction on the side to which the spline is to leave a partner that does not end at `joint`; one
     ///   that ends there is run on from.
-    /// - `legs`: the legs of the control polygon from that end on as they lie before the bend, which keeps their lengths.
+    /// - `legs`: the legs of the control polygon from that end on as they lie before the bend, which keeps their
+    ///   lengths.
     ///
     /// # Returns
     /// Those points; empty where the partner has no curve or does not run on there.
@@ -574,14 +575,14 @@ fn end_basis(knots: &KnotVector, at_start: bool) -> Vec<[f64; 4]> {
 }
 
 /// The points P₀ = `at`, P₁ … P_k of a spline's end that has the jet `jet` there, running into the spline, at the speed
-/// `speed`, through the weights of its basis there (`weights[r][j]`, derivative j of the function of the r-th point from
-/// that end): at a clamped end the j-th derivative D_j takes the first j + 1 points, so P_j = (D_j − Σ_{r<j} w_rj P_r) /
-/// w_jj. With T, K and X₃ of the jet and the speed v, D₁ = v·T, D₂ = v²·K + v′·T and D₃ = v³·X₃ + 3v·v′·K + v″·T: from
-/// the second one on the point may lie anywhere along T.
+/// `speed`, through the weights of its basis there (`weights[r][j]`, derivative j of the function of the r-th point
+/// from that end): at a clamped end the j-th derivative D_j takes the first j + 1 points, so
+/// P_j = (D_j − Σ_{r<j} w_rj P_r) / w_jj. With T, K and X₃ of the jet and the speed v, D₁ = v·T, D₂ = v²·K + v′·T and
+/// D₃ = v³·X₃ + 3v·v′·K + v″·T: from the second one on the point may lie anywhere along T.
 ///
 /// # Parameters
-/// - `ahead`: how far P_j runs ahead of P_{j−1} along T, from j and the vector from P_{j−1} to P_j for a speed that does
-///   not change.
+/// - `ahead`: how far P_j runs ahead of P_{j−1} along T, from j and the vector from P_{j−1} to P_j for a speed that
+///   does not change.
 ///
 /// # Preconditions
 /// `k` ≤ the degree of the spline (so w_jj is not 0) and ≤ 3.

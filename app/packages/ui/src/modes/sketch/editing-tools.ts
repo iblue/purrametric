@@ -148,10 +148,10 @@ function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): readonl
 /**
  * What a dragged point, as found on its turn, must not snap to: itself, the entities on it and the curves the sketch
  * holds it on, which move with it on every turn (a line that turns with the handle of a spline lies under the pointer
- * wherever it goes, and the handle would stick to it), and on its own turn the other points of the entities on it, which
- * it would collapse them onto, and the lines on the legs of a conic among them: with its shoulder on one, or an end on
- * the leg of the other, it is no conic. Their copies on other turns lie elsewhere and stay targets: a point let go on the
- * copy of the other end of its line closes a ring.
+ * wherever it goes, and the handle would stick to it), and on its own turn the other points of the entities on it,
+ * which it would collapse them onto, and the lines on the legs of a conic among them: with its shoulder on one, or an
+ * end on the leg of the other, it is no conic. Their copies on other turns lie elsewhere and stay targets: a point let
+ * go on the copy of the other end of its line closes a ring.
  */
 function hangingOn({ name: point, turn: on }: Seen, lookup: SketchLookup): Excluded {
   const moving = new Set<NameId>([point, ...(lookup.point(point)?.heldOn ?? [])]);
@@ -525,8 +525,8 @@ const NO_END: ExtendState = { picked: null, target: null };
 /**
  * The end of a curve of the sketch of a kind `takes` that is meant under the pointer (see `curveEnds`), on the turn it
  * is found on: of a curve hit its end nearer to where it is hit; at a point of the sketch that of the only such curve
- * that ends there, where a leg stands for no curve of its own (see `isLeg`) and what a preview adds is none, as the tool
- * finds the same end while it shows what a click there makes. None if no end is meant.
+ * that ends there, where a leg stands for no curve of its own (see `isLeg`) and what a preview adds is none, as the
+ * tool finds the same end while it shows what a click there makes. None if no end is meant.
  *
  * # Cost
  * O(entities) for a point, and for every line that ends there that of `isLeg`; O(1) for a curve.

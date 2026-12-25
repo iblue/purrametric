@@ -62,8 +62,8 @@ impl SketchAnalysis {
     /// The curves the constraints hold the point on, but for those that are built on it, in name order: those a
     /// constraint names with it, and of a point that can still move the lines, arcs and circles it stays on wherever it
     /// goes because they go with it, e.g. the line that is tangent to a spline at its end for the handle there. A line
-    /// counts beyond its ends, an arc as its whole circle. A relation of the point with one of them says nothing new, and
-    /// it lies under the pointer that drags the point wherever that goes.
+    /// counts beyond its ends, an arc as its whole circle. A relation of the point with one of them says nothing new,
+    /// and it lies under the pointer that drags the point wherever that goes.
     ///
     /// Not named is a curve no equation links with the point, although the point cannot leave it either, e.g. the fixed
     /// line it slides along because both are horizontal at the same height.

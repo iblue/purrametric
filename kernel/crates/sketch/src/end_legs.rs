@@ -1,4 +1,5 @@
-//! What holds the leg at an end of a spline, when the spline is cut, gets another form or becomes one of the other kind.
+//! What holds the leg at an end of a spline, when the spline is cut, gets another form or becomes one of the other
+//! kind.
 //!
 //! The leg at an open end of a spline, the construction line from the end to its handle or to the control point next to
 //! it, is the tangent there. An edit that keeps the curve of the spline keeps that tangent, but seldom the length of
@@ -9,8 +10,8 @@
 //!   holds its direction: a tangency with the curve the spline ends on, horizontal, parallel, an angle;
 //! - **what measured its length goes**, as what was said of the length of a line goes when the line is cut: it would
 //!   bend the curve back to the length the leg had;
-//! - **a tangency with a curve it met at its other point goes** where that point is replaced: the leg does not reach the
-//!   curve any more.
+//! - **a tangency with a curve it met at its other point goes** where that point is replaced: the leg does not reach
+//!   the curve any more.
 //!
 //! A relation of the spline itself at its end, a tangency or a continuity of a spline by control points, is one of the
 //! leg where the spline becomes one through points, which the solver takes by its legs alone ([`crate::end_relation`]).
@@ -33,10 +34,10 @@ enum Fate {
 }
 
 impl Sketch {
-    /// Whether nothing holds the handle `far` of the spline `spline` but its leg from `end`: it is not held, nothing but
-    /// the spline and the leg is built on it, no pattern turns about it, and no constraint names it but with `end`, which
-    /// tells the direction or the length of the leg; nor does anything but its pattern hold what repeats it. Such a
-    /// handle can move along the leg, and takes its instances along ([`Sketch::instances_behind`]).
+    /// Whether nothing holds the handle `far` of the spline `spline` but its leg from `end`: it is not held, nothing
+    /// but the spline and the leg is built on it, no pattern turns about it, and no constraint names it but with `end`,
+    /// which tells the direction or the length of the leg; nor does anything but its pattern hold what repeats it. Such
+    /// a handle can move along the leg, and takes its instances along ([`Sketch::instances_behind`]).
     ///
     /// # Cost
     /// O(i · (points + entities + constraints)) for the i points of instances that follow it.
@@ -54,19 +55,19 @@ impl Sketch {
             && self.instances_behind(far).into_iter().all(is_of_pattern_alone)
     }
 
-    /// Whether the point `point` of the spline `spline` stays without it: it is held, or an entity other than the spline
-    /// and its legs is built on it.
+    /// Whether the point `point` of the spline `spline` stays without it: it is held, or an entity other than the
+    /// spline and its legs is built on it.
     fn is_built_beside(&self, spline: EntityId, point: SketchPointId) -> bool {
         let legs = self.legs_of(spline);
         let mut on = self.entities_on_point(point).into_iter();
         self.is_held(point) || on.any(|e| e != spline && !legs.contains(&e))
     }
 
-    /// Lets the leg of the spline `spline` from its end to its handle or control point go on as the one to `to`: the line
-    /// stays, with what holds its direction, on its new point, and what measured its length goes (module doc). `to` is
-    /// another point, or the old one after it moved along the leg. A constraint that names the two points of the leg is
-    /// one of the leg, unless the old point stays where it is for another entity: it is still true of them then. Where
-    /// the leg is gone, nothing happens.
+    /// Lets the leg of the spline `spline` from its end to its handle or control point go on as the one to `to`: the
+    /// line stays, with what holds its direction, on its new point, and what measured its length goes (module doc).
+    /// `to` is another point, or the old one after it moved along the leg. A constraint that names the two points of
+    /// the leg is one of the leg, unless the old point stays where it is for another entity: it is still true of them
+    /// then. Where the leg is gone, nothing happens.
     ///
     /// # Parameters
     /// - `spline`: the spline, in its old form.
@@ -143,11 +144,11 @@ impl Sketch {
         .collect()
     }
 
-    /// Gives the relations `joints` of the spline `spline`, which became one through points, to its legs (module doc): a
-    /// tangency, a curvature continuity or a G3 with another curve becomes the tangency of the leg at the end where the
-    /// two meet. A constraint on the spline that has no such form and none on a spline through points goes, e.g. one at
-    /// a point inside it; so does a tangency that would be told at another point, where the leg and the other curve have
-    /// two points in common.
+    /// Gives the relations `joints` of the spline `spline`, which became one through points, to its legs (module doc):
+    /// a tangency, a curvature continuity or a G3 with another curve becomes the tangency of the leg at the end where
+    /// the two meet. A constraint on the spline that has no such form and none on a spline through points goes, e.g.
+    /// one at a point inside it; so does a tangency that would be told at another point, where the leg and the other
+    /// curve have two points in common.
     ///
     /// # Parameters
     /// - `joints`: the relations of the spline as one by control points ([`Sketch::smooth_joints_of`]).

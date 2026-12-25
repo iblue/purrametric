@@ -1353,7 +1353,7 @@ describe('BRIDGE_TOOL', () => {
     expect(instance.preview(null)).toEqual(NO_PREVIEW);
   });
 
-  it('takes the nearer end of a spline through points where the spline is hit beside it, as it has no place inside', () => {
+  it('takes the nearer end of a spline through points that is hit beside it, as it has no place inside', () => {
     const spline = {
       type: 'interpolatingSpline' as const,
       points: [3, 5],

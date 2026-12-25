@@ -1755,9 +1755,9 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::OutOfRange`] for a value outside the range of its dimension (see [`Constraint::check_value`]),
-    /// [`SketchError::WrongEntityKind`] with the name of an entity of the wrong kind, [`SketchError::OnlyTangent`] with a
-    /// spline through points in a G2 or G3, [`SketchError::Degenerate`] with a fixed curve that a `Midpoint` names and
-    /// whose length does not converge, so that it has no middle.
+    /// [`SketchError::WrongEntityKind`] with the name of an entity of the wrong kind, [`SketchError::OnlyTangent`] with
+    /// a spline through points in a G2 or G3, [`SketchError::Degenerate`] with a fixed curve that a `Midpoint` names
+    /// and whose length does not converge, so that it has no middle.
     pub(crate) fn check_constraint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
         use GeometricConstraint as G;
         constraint.check_value()?;

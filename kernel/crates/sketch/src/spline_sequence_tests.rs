@@ -1,10 +1,10 @@
 //! Random sequences of edits on splines of both kinds, open and closed, between lines, arcs, circles and conics, in the
 //! plane and in space: drawing, relating their ends, showing handles, inserting and deleting points, raising,
-//! converting, splitting, trimming, extending, bridging, mirroring, repeating, merging points, changing values, deleting
-//! relations and curves, and dragging. The sketch is measured on the curves themselves: that a spline runs through its
-//! points and leaves its ends along its legs, that an edit which keeps the curve keeps it, that a tangent is one, and
-//! that nothing moves that no relation asks to move. The equations of the solver are not used. A sequence depends on its
-//! number only, so that one that fails is found again.
+//! converting, splitting, trimming, extending, bridging, mirroring, repeating, merging points, changing values,
+//! deleting relations and curves, and dragging. The sketch is measured on the curves themselves: that a spline runs
+//! through its points and leaves its ends along its legs, that an edit which keeps the curve keeps it, that a tangent
+//! is one, and that nothing moves that no relation asks to move. The equations of the solver are not used. A sequence
+//! depends on its number only, so that one that fails is found again.
 
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
 use pm_geometry::{Continuity, CubicEnds, CurveEval};
@@ -664,8 +664,8 @@ fn play(sequence: u64) -> (u32, u32) {
             }
         };
         done += 1;
-        // Where control points come to lie on a line and fold back, a spline has no curve until they are moved again; an
-        // edit that would do that to a spline is refused.
+        // Where control points come to lie on a line and fold back, a spline has no curve until they are moved again;
+        // an edit that would do that to a spline is refused.
         let may_turn_back = matches!(act, Act::Drag(..)) || draws(&act);
         let has_curves = after.entities().all(|(id, _)| after.entity_curve(id).is_ok());
         if is_collapsed(&after) || (may_turn_back && !has_curves) {

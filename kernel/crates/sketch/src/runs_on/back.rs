@@ -88,8 +88,8 @@ impl Start<'_> {
         has_turned
     }
 
-    /// How many times as long as in the stored sketch the chord between the ends of the open curve is here; 1 where they
-    /// lie on each other there.
+    /// How many times as long as in the stored sketch the chord between the ends of the open curve is here; 1 where
+    /// they lie on each other there.
     fn growth(&self, curve: EntityId) -> f64 {
         let chord = |sketch: &Sketch| {
             let (start, end) = sketch.entity(curve).geometry.ends()?;

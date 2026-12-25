@@ -114,7 +114,8 @@ mod tests {
 
     const NATURAL: CubicEnds<SketchRef> = CubicEnds::Open([None, None]);
 
-    /// A wave with a crest at its second point and one point more beside that, 4 mm before it: the spline and the point.
+    /// A wave with a crest at its second point and one point more beside that, 4 mm before it: the spline and the
+    /// point.
     fn wave_with_a_point_more(ends: CubicEnds<SketchRef>) -> (Sketch, Name, Name) {
         let (s, c) = build(&spline_edits(
             0,

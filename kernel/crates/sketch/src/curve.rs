@@ -95,8 +95,8 @@ impl EntityCurve {
         }
     }
 
-    /// Whether `point` lies on the straight line or the circle the curve is a part of, within its range or beyond it, up
-    /// to the linear resolution; false for a curve of another kind.
+    /// Whether `point` lies on the straight line or the circle the curve is a part of, within its range or beyond it,
+    /// up to the linear resolution; false for a curve of another kind.
     ///
     /// # Cost
     /// O(1).

@@ -1177,8 +1177,8 @@ fn in_space_a_leg_turns_the_shortest_way_across_a_line() {
 
 #[test]
 fn a_relation_that_goes_on_from_the_handle_does_not_turn_the_leg() {
-    // The spline with the handle of its end, and a bridge from the handle on along the leg and back to a point of a line
-    // beside the end of the spline, which so lies nearer to that end of the bridge than to the handle.
+    // The spline with the handle of its end, and a bridge from the handle on along the leg and back to a point of a
+    // line beside the end of the spline, which so lies nearer to that end of the bridge than to the handle.
     let show = SketchEdit::ShowHandle {
         entity: created(4, 0),
         end: END,

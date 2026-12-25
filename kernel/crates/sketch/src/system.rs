@@ -1577,13 +1577,13 @@ impl System {
         self.radii.iter().map(|(&id, &c)| (id, c))
     }
 
-    /// How the condition that `point` lies on `curve`, on all of the straight line or the circle it is a part of, changes
-    /// with the unknowns where `sketch` lies: per equation of it the columns it depends on with its derivatives by them,
-    /// ascending. The condition need not be one of the sketch.
+    /// How the condition that `point` lies on `curve`, on all of the straight line or the circle it is a part of,
+    /// changes with the unknowns where `sketch` lies: per equation of it the columns it depends on with its derivatives
+    /// by them, ascending. The condition need not be one of the sketch.
     ///
     /// # Preconditions
-    /// `sketch` is the sketch of the system, solved or not; `curve` is a line, an arc or a circle, and it, its points and
-    /// `point` have unknowns.
+    /// `sketch` is the sketch of the system, solved or not; `curve` is a line, an arc or a circle, and it, its points
+    /// and `point` have unknowns.
     ///
     /// # Cost
     /// O(unknowns) per equation, at most two.
