@@ -1271,7 +1271,7 @@ impl System {
         };
         let (mut signs, mut places) = (as_in(before.solved), as_in(before.laid));
         // Signs see the leg the solve starts from.
-        for (handle, position) in sketch.tangent_starts(before.solved) {
+        for (handle, position) in sketch.handle_starts(before.solved) {
             let column = points[&handle];
             for k in 0..dimension {
                 start[column + k] = position[k];

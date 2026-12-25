@@ -877,6 +877,10 @@ fn the_copy_of_a_spline_on_another_turn_relates_by_the_copy_of_the_leg_of_its_or
     let along = direction(&related, &from, far);
     let leaving = tangent_at(&related, spline, false);
     assert!(leaving.cross(along).length() < ALIGNED, "{leaving:?} along {along:?}");
+    // The leg of the original is as long as its natural one, though the relation turned its copy.
+    let natural = shown(&s, spline, &c[0][0]);
+    let (length, natural) = (leg_length(&related, leg), leg_length(&natural.0, &natural.1));
+    assert!((length - natural).abs() < SOLVED, "{length}, was {natural}");
 }
 
 #[test]
@@ -943,5 +947,228 @@ fn a_line_normal_to_the_fit_plane_turns_the_tangent_without_collapsing_its_handl
         check(&restored);
         let (again, _) = restored.edit(&[add]).expect("the same relation stays satisfied");
         check(&again);
+    }
+}
+
+/// The sketch with the handle of the spline at its end `end` shown, and the leg.
+fn shown(s: &Sketch, spline: &Name, end: &Name) -> (Sketch, Name) {
+    let show = SketchEdit::ShowHandle {
+        entity: named(spline),
+        end: named(end),
+    };
+    let (s, made) = s.edit(&[show]).expect("an open spline shows the handle");
+    let leg = made[0]
+        .iter()
+        .rfind(|&name| s.entity_id(name).is_ok())
+        .expect("a leg")
+        .clone();
+    (s, leg)
+}
+
+/// The length of the line named `leg`.
+fn leg_length(s: &Sketch, leg: &Name) -> f64 {
+    let (from, to) = line_points(s, leg);
+    position(s, &from).dist(position(s, &to))
+}
+
+/// What the start of the spline of [`with_spline`] is related to, its tangent there at the angle `angle`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Partner {
+    /// A line from the start of the spline.
+    Line,
+    /// An arc that ends on the start of the spline.
+    Arc,
+    /// A circle the start of the spline lies on.
+    Circle,
+}
+
+/// The spline of [`with_spline`] and a curve that leaves its start at the angle `angle`, or passes it so.
+/// Returns the sketch, the names of the edits' objects, and the name of the curve.
+fn beside(partner: Partner, angle: f64) -> (Sketch, Vec<Vec<Name>>, Name) {
+    let (sin, cos) = pm_numerics::sin_cos(angle);
+    let along = Vec3::new(cos, sin, 0.0);
+    let across = Vec3::new(-sin, cos, 0.0);
+    let radius = 6.0;
+    let more = match partner {
+        Partner::Line => line_from(5, START, 7.0 * cos, 7.0 * sin),
+        Partner::Circle => circle_edits(5, radius * across.x, radius * across.y, radius),
+        Partner::Arc => {
+            // A quarter from the start of the spline on, leaving it along `along`.
+            let centre = across * radius;
+            let half = sqrt(0.5);
+            let on = |to: Vec3| centre + to * radius;
+            let mut more: Vec<SketchEdit> = [centre, on(along), on((along - across) * half)]
+                .into_iter()
+                .map(|position| SketchEdit::AddPoint { position })
+                .collect();
+            more.push(SketchEdit::AddEntity {
+                geometry: EntityGeometry::Arc(ArcEntity {
+                    center: created(5, 0),
+                    start: created(6, 0),
+                    mid: created(7, 0),
+                    end: START,
+                }),
+                construction: false,
+            });
+            more
+        }
+    };
+    let (s, c) = with_spline(more);
+    let curve = c.last().expect("the curve")[0].clone();
+    (s, c, curve)
+}
+
+/// The angles at which the curves of [`beside`] are tried: all around in steps of 15°, with a degree more, so that none
+/// is parallel to the leg or across it.
+fn all_around() -> impl Iterator<Item = f64> {
+    (0..24).map(|k| f64::from(15 * k + 1).to_radians())
+}
+
+#[test]
+fn a_relation_turns_the_leg_alone_and_keeps_it_as_long_as_it_was() {
+    for partner in [Partner::Line, Partner::Arc, Partner::Circle] {
+        for angle in all_around() {
+            let (s, c, curve) = beside(partner, angle);
+            let (spline, start) = (&c[4][0], &c[0][0]);
+            let (with_handle, _) = shown(&s, spline, start);
+            let was = tangent_at(&s, spline, false);
+            let (sin, cos) = pm_numerics::sin_cos(angle);
+            let along = Vec3::new(cos, sin, 0.0);
+            for across in [false, true] {
+                // Only lines are perpendicular to each other.
+                if across && partner != Partner::Line {
+                    continue;
+                }
+                let expected = match (across, partner) {
+                    // On from the end of the other curve.
+                    (false, Partner::Line | Partner::Arc) => -along,
+                    // To the side on which the leg lay.
+                    (false, Partner::Circle) => along * along.dot(was).signum(),
+                    (true, _) => {
+                        let side = Vec3::new(-sin, cos, 0.0);
+                        side * side.dot(was).signum()
+                    }
+                };
+                for before in [&s, &with_handle] {
+                    let relate = if across { perpendicular } else { tangent };
+                    let (after, _) = before
+                        .edit(&[relate(named(spline), named(&curve))])
+                        .expect("the start takes the relation");
+                    let case = format!("{partner:?} at {}°, across: {across}", angle.to_degrees());
+                    let leaving = tangent_at(&after, spline, false);
+                    assert!(
+                        leaving.dist(expected) < ALIGNED,
+                        "{case}: {leaving:?}, not {expected:?}"
+                    );
+                    let [Some(handle), None] = handles(&after, spline) else {
+                        panic!("{case}: the handle of the start alone");
+                    };
+                    let length = position(&after, start).dist(position(&after, &handle));
+                    let natural = leg_length(&with_handle, &shown(&s, spline, start).1);
+                    assert!((length - natural).abs() < SOLVED, "{case}: {length}, was {natural}");
+                    for (_, point) in s.points() {
+                        let moved = position(&after, &point.name).dist(point.position);
+                        assert!(moved < SOLVED, "{case}: {} moved by {moved}", point.name.to_text());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_leg_along_the_line_it_becomes_perpendicular_to_turns_to_the_side_of_the_spline() {
+    let (s, c) = with_spline(Vec::new());
+    let (spline, start) = (&c[4][0], &c[0][0]);
+    let was = tangent_at(&s, spline, false);
+    let (s, line) = s
+        .edit(&line_from(0, named(start), -5.0 * was.x, -5.0 * was.y))
+        .expect("a line against the leg");
+    let (after, _) = s
+        .edit(&[perpendicular(named(spline), named(&line[1][0]))])
+        .expect("the start takes the relation");
+    let (_, second) = FIT[1];
+    let chord = Vec3::new(FIT[1].0, second, 0.0);
+    let leaving = tangent_at(&after, spline, false);
+    assert!(leaving.dot(was).abs() < ALIGNED);
+    assert!(leaving.dot(chord) > 0.0, "{leaving:?} towards {chord:?}");
+    let natural = shown(&s, spline, start);
+    let [Some(handle), None] = handles(&after, spline) else {
+        panic!("the handle of the start alone");
+    };
+    let length = position(&after, start).dist(position(&after, &handle));
+    assert!((length - leg_length(&natural.0, &natural.1)).abs() < SOLVED);
+}
+
+#[test]
+fn a_leg_that_an_older_relation_holds_does_not_start_anew() {
+    // The leg is horizontal, so the line turns, about the start of the spline, and the leg stays.
+    let (s, c, line) = beside(Partner::Line, 0.3);
+    let (spline, start) = (&c[4][0], &c[0][0]);
+    let (s, leg) = shown(&s, spline, start);
+    let (s, _) = s
+        .edit(&[condition(G::HorizontalLine { line: named(&leg) })])
+        .expect("the leg turns");
+    let (after, _) = s
+        .edit(&[perpendicular(named(spline), named(&line))])
+        .expect("the line turns");
+    let along = direction(&after, start, &line_points(&after, &line).1);
+    assert!(along.dot(Vec3::X).abs() < ALIGNED, "{along:?} is upright");
+    assert!(tangent_at(&after, spline, false).cross(Vec3::X).length() < ALIGNED);
+    assert!((leg_length(&after, &leg) - leg_length(&s, &leg)).abs() < SOLVED);
+}
+
+#[test]
+fn in_space_a_leg_turns_the_shortest_way_across_a_line() {
+    let place = [(0.0, 0.0, 0.0), (4.0, 3.0, 2.0), (9.0, 1.0, 5.0)];
+    let mut edits: Vec<SketchEdit> = place
+        .iter()
+        .map(|&(x, y, z)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, z),
+        })
+        .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: (0..place.len()).map(|k| created(k, 0)).collect(),
+            ends: NATURAL,
+            nodes: None,
+        }),
+        construction: false,
+    });
+    let (s, c) = Sketch::new_spatial(sketch_name(), ground())
+        .edit(&edits)
+        .expect("a spline in space");
+    let (spline, start) = (&c[3][0], &c[0][0]);
+    let was = tangent_at(&s, spline, false);
+    for to in [
+        Vec3::X,
+        Vec3::Y,
+        Vec3::Z,
+        Vec3::new(-0.6, 0.0, 0.8),
+        (was + Vec3::Z * 0.05).normalized().expect("long"),
+    ] {
+        let line = [
+            SketchEdit::AddPoint { position: to * 9.0 },
+            SketchEdit::AddEntity {
+                geometry: EntityGeometry::Line(LineEntity {
+                    start: named(start),
+                    end: created(0, 0),
+                }),
+                construction: false,
+            },
+        ];
+        let (s, made) = s.edit(&line).expect("a line from the start");
+        let (after, _) = s
+            .edit(&[perpendicular(named(spline), named(&made[1][0]))])
+            .expect("the start takes the relation");
+        let expected = was.perpendicular_to(to).normalized().expect("not along the line");
+        let leaving = tangent_at(&after, spline, false);
+        assert!(
+            leaving.dist(expected) < ALIGNED,
+            "across {to:?}: {leaving:?}, not {expected:?}"
+        );
+        for (_, point) in s.points() {
+            assert!(position(&after, &point.name).dist(point.position) < SOLVED);
+        }
     }
 }

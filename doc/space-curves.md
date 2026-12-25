@@ -282,7 +282,15 @@ The present `CurvatureContinuous` and `G3` of two lines (parallel) and of two ar
 2. shows the handle of the end where it has none, so that the spline keeps its shape;
 3. adds the relation with the leg in place of the spline.
 
-At a joint with a line the parallelism equations also vanish for a leg of zero length. To start the solve, a newly exposed handle tangent to the line points away from its far end and keeps the length given by the derivative. An existing handle retains its position unless its leg is within linear resolution, in which case the same start uses the length of the natural end with that handle removed. For two new legs the handle with the earlier name keeps its direction. For several incident lines the far point with the earliest name among the usable directions supplies the start. The choice applies to the starting coordinates and the independent rows of the cross product. All constraints still participate in the solve.
+**The start: a relation turns the leg and leaves it as long as it is** (`Sketch::handle_starts`). The length of the leg is how far the spline follows its tangent, and nothing in the relation asks for another one. The solution closest to the leg as it lies is its foot on the direction asked for, though: a leg to be turned by 85° would keep a tenth of its length, take the other curve along to meet it, and leave the spline nearly without a tangent. A leg of zero length has no direction at all, and the rows of the relation vanish there. So the solve starts from the leg turned into the direction, and where nothing else holds the two curves it has nothing left to move. This goes for a handle the edit shows, for one that was shown before and that no older constraint holds (on it or on a line on it), and for a collapsed leg, which takes the length of the natural end. The direction:
+
+| Relation | The end of the spline on the other curve | Direction of the leg |
+|---|---|---|
+| `Tangent` | at an end of it | on from the end, so that the spline continues the curve |
+| `Tangent` | inside it | along its tangent there, to the side on which the leg lies |
+| `Perpendicular` | anywhere | the part of the leg across the line; where the leg lies along the line, that of the first chord of the spline; where that does too, any direction across |
+
+Of two legs that both start anew against each other the one whose handle has the earlier name stays. Of several relations of one leg the curve with the earliest name gives the direction. The choice applies to the start and to the independent rows of the cross product; every constraint takes part in the solve from there.
 
 What a line can do, the spline can do at its end, and nothing else: the pairs, the rows and the errors are those of the relation with a line. The solver, the file and the protocol have nothing new.
 
@@ -304,7 +312,7 @@ What a line can do, the spline can do at its end, and nothing else: the pairs, t
 | both ends lie on it | the relation at each, the start first |
 | no end lies on it | `NotOnEntity` with the end nearest to it and the curve |
 | closed | `WrongEntityKind`: it has no ends |
-| the end has a handle | its leg is taken as it is |
+| the end has a handle | its leg is taken, and turned if no other constraint holds it |
 | the copy of a spline on another turn of a Surface Sketch | by the copy of the leg of its original on that turn; the handle is shown on the original |
 
 - **What it leaves in the sketch:** per end the relation on the leg, and where the edit made them the `PointOnCurve` of the end, the handle and the leg. They are objects like any other: the magnitude of the tangent stays free (the handle moves along its direction) until a dimension of the leg holds it, deleting the handle takes the leg and the relation with it, and the end is natural again.
