@@ -11,7 +11,8 @@ use crate::constraint::ValueRange;
 /// The error of splines (`InvalidSpline`) comes with the splines by control points.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchError {
-    /// Redundant constraints whose residual does not vanish: they contradict the others. Sorted by name.
+    /// Redundant constraints whose residual does not vanish: they contradict the others. Sorted by name. From `edit`
+    /// those of the sketch they contradict follow, sorted by name as well.
     Overconstrained(Vec<Name>),
     /// `edit`: what a tool made, e.g. the constraint that keeps an extended line on its target, contradicts these
     /// constraints of the sketch before the edit. Sorted by name.

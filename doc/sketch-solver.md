@@ -217,7 +217,7 @@ This is asked of an edit alone, because only an edit can be refused. What the us
 
 | What contradicts the rest | What the refusal names |
 |---|---|
-| a constraint of the sketch, or one the edit adds as such | that constraint (`Overconstrained`); the UI calls one that is not there "the new constraint" |
+| a constraint of the sketch, or one the edit adds as such | that constraint and those of the sketch it contradicts, asked as in 5 and 11 (`Overconstrained`); the UI calls one that is not there "the new constraint" |
 | a constraint a tool made in this edit, e.g. the one that keeps an extended line on its target, or the step of a changed pattern | the constraints of the sketch it depends on, asked as in 5 and 11 (`Against`) |
 | the same, but no constraint of the sketch is found | the constraint of the tool, as in the first case |
 

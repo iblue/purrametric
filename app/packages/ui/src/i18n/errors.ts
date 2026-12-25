@@ -33,13 +33,29 @@ import {
 /** What a message calls an object: its short label, from the session's name table. */
 export type NameTextOf = (name: NameId) => string;
 
+/**
+ * The most objects a message lists one by one, so that it stays a sentence or two: a longer list gives its last place
+ * to the number of the others.
+ */
+const MOST_LISTED = 6;
+
+/** Objects as a list of the language; of many the first ones and how many more there are. */
+function objectList(locale: Locale, objects: Message): Message {
+  if (objects.length <= MOST_LISTED) {
+    return listMessage(locale, objects);
+  }
+  const named = objects.slice(0, MOST_LISTED - 1);
+  const more = translate(locale, 'error.moreObjects', { count: objects.length - named.length });
+  return listMessage(locale, [...named, { kind: 'text', text: more }]);
+}
+
 /** The parameters an error's data fill. */
 function errorValues(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): MessageValues {
   const objects = error.objects.map((name): MessagePart => ({ kind: 'object', name, text: nameOf(name) }));
   const values: Record<string, string | number | Message> = {
     code: error.code,
-    objects: listMessage(locale, objects),
-    rest: listMessage(locale, objects.slice(1)),
+    objects: objectList(locale, objects),
+    rest: objectList(locale, objects.slice(1)),
   };
   objects.forEach((object, i) => {
     values[`o${i}`] = [object];

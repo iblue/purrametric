@@ -391,9 +391,12 @@ fn a_conic_has_seven_degrees_of_freedom_and_its_fullness_takes_one() {
     assert!(all.analysis().determined.contains(&all.entity(id).name));
     assert!((all.fullness(id).expect("a conic") - fullness(&all, id)).abs() < 1e-12);
     // Held twice it contradicts itself.
+    let (_, first) = all.constraints().last().expect("the first of the two");
     let twice = by_name(&all, Constraint::Value(V::Rho { conic: id, value: 0.5 }));
     match all.edit(&[twice]) {
-        Err(SketchError::Overconstrained(names)) => assert_eq!(names.len(), 1, "the newer one"),
+        Err(SketchError::Overconstrained(names)) => {
+            assert!(names.len() == 2 && names.contains(&first.name), "{names:?}");
+        }
         other => panic!("{other:?}"),
     }
 }

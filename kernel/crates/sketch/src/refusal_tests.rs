@@ -265,7 +265,7 @@ fn a_refused_extension_names_the_length_it_contradicts() {
 }
 
 #[test]
-fn a_refused_relation_is_named_itself() {
+fn a_refused_relation_is_named_with_what_is_in_its_way() {
     let (s, c) = line_short_of_another();
     // The end of the line put on the other one, as the extension does, but asked for as such.
     let on = condition(Relation::PointOnCurve {
@@ -276,6 +276,32 @@ fn a_refused_relation_is_named_itself() {
     let Err(SketchError::Overconstrained(names)) = refused else {
         panic!("{refused:?}");
     };
-    assert_eq!(names.len(), 1, "{names:?}");
-    assert!(s.object(&names[0]).is_err(), "the relation of the edit: {names:?}");
+    let (held, new): (Vec<Name>, Vec<Name>) = names.into_iter().partition(|name| s.object(name).is_ok());
+    assert_eq!(new.len(), 1, "the relation of the edit: {new:?}");
+    // The start, the direction and the length of the line, and both ends of the other one.
+    assert_eq!(held, [6, 7, 8, 9, 10].map(|edit| c[edit][0].clone()));
+}
+
+#[test]
+fn a_relation_that_is_free_of_the_rest_is_not_named_with_what_is_in_the_way() {
+    let mut edits = dimensioned_rectangle();
+    edits.extend(line_edits(edits.len(), 40.0, 0.0, 50.0, 3.0));
+    let line = created(edits.len() - 1, 0);
+    edits.push(condition(Relation::HorizontalLine { line }));
+    let (s, c) = build(&edits);
+    let beside = c.last().expect("the relation of the line beside")[0].clone();
+    let height = dimension(Value::VerticalDistance {
+        a: named(&c[1][0]),
+        b: named(&c[2][0]),
+        value: 9.0,
+    });
+    let refused = s.edit(&[height]);
+    let Err(SketchError::Overconstrained(names)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(!names.contains(&beside), "{names:?}");
+    // The height of the other side, which both horizontal sides carry over.
+    for edit in [8, 10, 14] {
+        assert!(names.contains(&c[edit][0]), "edit {edit}: {names:?}");
+    }
 }
