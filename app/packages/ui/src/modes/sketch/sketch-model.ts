@@ -14,6 +14,7 @@ import type {
   TurnView,
 } from '@purrametric/protocol';
 import type { Op, Ref, SketchPosition, ViewObject } from '@purrametric/store';
+import { frameToWorld, type Vec3 } from '@purrametric/viewer/api';
 
 import { offTurn, onTurn, turnsShown } from './flat';
 
@@ -823,4 +824,25 @@ export function hasRelation(relation: OpConstraint, lookup: SketchLookup): boole
       names.every((name) => name !== null && constrained.includes(name))
     );
   });
+}
+
+/**
+ * The points of what the sketch draws in its frame, in world coordinates: its points and those along its curves. The
+ * origin counts only as a point of a curve, as every sketch has it, also one drawn far from it.
+ *
+ * # Cost
+ * O(n) for the n points and points along the curves.
+ */
+export function drawnPoints(sketch: Revived<SketchView>): readonly Vec3[] {
+  const points = sketch.points.filter((point) => point.name !== sketch.origin).map((point): Vec3 => point.position);
+  const curves = sketch.entities.flatMap((entity) =>
+    entity.polylines.flatMap((polyline) =>
+      Array.from({ length: polyline.length / 3 }, (_, i): Vec3 => [
+        polyline[3 * i] ?? 0,
+        polyline[3 * i + 1] ?? 0,
+        polyline[3 * i + 2] ?? 0,
+      ]),
+    ),
+  );
+  return [...points, ...curves].map((point) => frameToWorld(sketch.frame, point));
 }

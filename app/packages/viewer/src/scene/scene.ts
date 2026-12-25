@@ -588,11 +588,14 @@ export class Scene {
     return builder.build();
   }
 
-  /** The points a fit shows: the corners of the model's box, or without a model the corners of the planes. */
-  fitPoints(): readonly Vec3[] {
+  /**
+   * The points a fit shows: the corners of the model's box and the points `drawnOver` of what is drawn over the view,
+   * or without either the corners of the planes.
+   */
+  fitPoints(drawnOver: readonly Vec3[] = []): readonly Vec3[] {
     const model = this.modelBounds();
-    if (model !== null) {
-      return boundsCorners(model);
+    if (model !== null || drawnOver.length > 0) {
+      return [...(model === null ? [] : boundsCorners(model)), ...drawnOver];
     }
     return this.planeShapes().flatMap((shape) => planeCorners(shape));
   }

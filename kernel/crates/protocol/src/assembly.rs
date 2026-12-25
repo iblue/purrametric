@@ -46,7 +46,8 @@ pub enum AssemblyRequest {
         /// The quality of the meshes; none for the kernel's default.
         quality: Option<MeshQualityView>,
     },
-    /// Write the session's assembly in the kernel's file format. The reply is [`crate::part::ReplyBody::AssemblyFile`].
+    /// Write the session's assembly in the kernel's file format, the part edited in context as
+    /// [`crate::part::RequestBody::SavePart`] writes a part. The reply is [`crate::part::ReplyBody::AssemblyFile`].
     SaveAssembly,
     /// Add a component to the root assembly, placed (not fixed) with its origin at a point.
     InsertComponent {

@@ -11,7 +11,7 @@ import type { PickHit, PickKind } from '@purrametric/viewer/api';
 
 import { componentDrag } from '../assembly/drag';
 import { placedComponent } from '../assembly/shown';
-import { pickableOnPage, pickIntoDraft } from '../features/pages';
+import { fitsActiveField, pickableOnPage, pickIntoDraft } from '../features/pages';
 import { controlPointsController } from './control-points';
 import { freeformNetsController } from './freeform-nets';
 import { combinedHandles } from './handles';
@@ -48,12 +48,17 @@ function pickedName(app: App, hit: PickHit | null): NameId | null {
   return hit?.kind === 'placement' ? placedComponent(app.store.getState().assembly, hit.placement) : hitName(hit);
 }
 
-/** Hovering, shared by both controllers. */
-function hoverController({ app, ui, viewer }: ControllerDependencies, pickable: () => readonly PickKind[]) {
+/** Hovering, shared by the controllers: of what is under the pointer and `fits`, by default everything. */
+function hoverController(
+  { app, ui, viewer }: ControllerDependencies,
+  pickable: () => readonly PickKind[],
+  fits: (hit: PickHit) => boolean = () => true,
+) {
   return {
     pickable,
     pointerMove(input: PointerInput) {
-      const hit = viewer.pick(input.screen);
+      const under = viewer.pick(input.screen);
+      const hit = under !== null && fits(under) ? under : null;
       app.actions.setHover(pickedName(app, hit));
       const plane = hit?.kind === 'basePlane' ? hit.plane : null;
       if (ui.getState().hoverPlane !== plane) {
@@ -133,7 +138,7 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
  * a marker of the page changes the draft as the marker says, e.g. skips an instance of a pattern (see
  * `markersController`); a press on a handle of the manipulator of a motion drags it (see `manipulatorController`), after
  * the knobs, which are smaller and lie in front of it; elsewhere a click puts the object under the pointer into the
- * active selection field, or takes it out. While a handle has the pointer, the hovered object is the one it stands for,
+ * active selection field, or takes it out; an object the field does not take is not hovered. While a handle has the pointer, the hovered object is the one it stands for,
  * if any.
  *
  * # Preconditions
@@ -141,7 +146,12 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
  */
 export function featureController(dependencies: ControllerDependencies): ModeController {
   const { app, ui, viewer } = dependencies;
-  const hover = hoverController(dependencies, () => pickableOnPage(app, ui));
+  // A debug value or a placement is no object a field takes; the page lets the viewer pick no placement.
+  const hover = hoverController(
+    dependencies,
+    () => pickableOnPage(app, ui),
+    (hit) => hit.kind === 'debug' || hit.kind === 'placement' || fitsActiveField(app, ui, hit),
+  );
   const marks = combinedHandles([
     marksController(dependencies),
     connectorsController(dependencies),

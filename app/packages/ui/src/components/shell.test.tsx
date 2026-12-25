@@ -371,6 +371,28 @@ describe('Shell', () => {
       `${window.innerWidth - size.width - MENU_MARGIN}px`,
       `${window.innerHeight - size.height - MENU_MARGIN}px`,
     ]);
+    // A window made smaller takes the open menu along.
+    const { innerWidth } = window;
+    window.innerWidth = 600;
+    fireEvent(window, new Event('resize'));
+    expect(menuPlace()?.style.left).toBe(`${600 - size.width - MENU_MARGIN}px`);
+    window.innerWidth = innerWidth;
+    measured.mockRestore();
+  });
+
+  it('keeps the menu of a panel under its button when the window changes its size', async () => {
+    let left = 500;
+    const measured = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => {
+      return new DOMRect(left, 10, 80, 20);
+    });
+    const { container } = renderShell();
+    await row(feature('Extrude', 1));
+    const button = container.querySelector('[aria-haspopup="menu"]');
+    fireEvent.click(button ?? document.body);
+    expect(menuPlace()?.style.left).toBe('500px');
+    left = 300;
+    fireEvent(window, new Event('resize'));
+    expect(menuPlace()?.style.left).toBe('300px');
     measured.mockRestore();
   });
 
@@ -1187,6 +1209,20 @@ describe('The part as a document', () => {
     const reopened = await screen.findByRole('list', { name: t('library.list') });
     expect(within(reopened).getByText('Bracket').closest('li')?.textContent).toContain(t('library.current'));
     expect(within(reopened).getByText('Gear').closest('li')?.textContent).not.toContain(t('library.current'));
+  });
+
+  it('shows an opened and a new part as a whole, and leaves the view where it is while the part changes', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    const shown = () => viewer.calls.filter((call) => call === 'showStandardView isometric').length;
+    const before = shown();
+    await act(async () => app.actions.undo());
+    expect(shown()).toBe(before);
+    await act(async () => app.actions.openPart('bracket', 'Bracket'));
+    await waitFor(() => expect(shown()).toBe(before + 1));
+    await act(async () => app.actions.newPart());
+    await waitFor(() => expect(shown()).toBe(before + 2));
   });
 
   it('opens a file from the library, named after the file, and says so when the file cannot be read', async () => {

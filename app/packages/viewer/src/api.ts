@@ -1071,8 +1071,12 @@ export interface Viewer {
    * O(v + e + f) for the elements.
    */
   pickCageBox(rectangle: ScreenRectangle, kinds: readonly CagePickKind[]): CageBoxHits;
-  /** Adds a painter for the overlay; returns the function that removes it. */
-  addOverlay(painter: OverlayPainter): () => void;
+  /**
+   * Adds a painter for the overlay; returns the function that removes it. `reach` gives the points up to which it draws
+   * something of the document, in world coordinates (e.g. an open sketch): whatever fits the camera to the model
+   * (`fit`, `lookAt`, a standard view) asks for them and shows them with it. Without it, only the model counts.
+   */
+  addOverlay(painter: OverlayPainter, reach?: () => readonly Vec3[]): () => void;
   /** Turns the camera to look along a standard direction and fits the model. */
   showStandardView(view: StandardView): void;
   /**
@@ -1102,7 +1106,7 @@ export interface Viewer {
    * number that is not finite, an orientation of length 0) is ignored.
    */
   turnTo(camera: CameraState): void;
-  /** Fits the camera to the visible model. */
+  /** Fits the camera to the visible model and what is drawn over it (see `addOverlay`). */
   fit(): void;
   /**
    * Where the camera looks from, at the end of a running transition. While the view selector is shown and the camera

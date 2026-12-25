@@ -2,18 +2,18 @@
 // supersedes one still waiting, cancelling, the request log, the handshake, and the recovery of the part after the
 // kernel's session died.
 //
-// Recovery: after every request that changed the document the session holds, a part or an assembly, the client asks
-// the kernel for it in its file format (`savePart`, or `saveAssembly` for an assembly) and keeps the content, in memory
-// and in an `AutosaveStorage`, together with the application's label of the document (e.g. the name the user gave
-// it), so that a label read back is always that of its content. A document the user opens or starts is kept from its
-// reply on, before its first autosave. A new session opens the kept document, by the format of its content: the
-// first one when the application starts, and every later one. In this module "the part" is the document the session
-// holds, whichever kind it is. When the session dies (a panic of the kernel, a
-// cancelled request that ended it, or a kernel that no longer knows the session), the client starts a new session,
-// opens the kept part in it and tells its listener first that the old session is gone: names (`NameId`s) and views of
-// the old session are invalid, and the new session sends them again. A kept part that does not open (e.g. written by
-// another version of the kernel) gives way to an empty part, but stays kept until the part changes, so that a
-// developer can still take it from the storage.
+// Recovery: after every request that changed the document the session holds, a part or an assembly, or the sketch or
+// the cage open in it, the client asks the kernel for it in its file format (`savePart`, or `saveAssembly` for an
+// assembly) and keeps the content, in memory and in an `AutosaveStorage`, together with the application's label of the
+// document (e.g. the name the user gave it), so that a label read back is always that of its content. A document the
+// user opens or starts is kept from its reply on, before its first autosave. A new session opens the kept document, by
+// the format of its content: the first one when the application starts, and every later one. In this module "the part"
+// is the document the session holds, whichever kind it is. When the session dies (a panic of the kernel, a cancelled
+// request that ended it, or a kernel that no longer knows the session), the client starts a new session, opens the kept
+// part in it and tells its listener first that the old session is gone: names (`NameId`s) and views of the old session
+// are invalid, and the new session sends them again. A kept part that does not open (e.g. written by another version of
+// the kernel) gives way to an empty part, but stays kept until the part changes, so that a developer can still take it
+// from the storage.
 import {
   type AssemblyRequest,
   type BasePlaneView,
@@ -238,6 +238,23 @@ export function changedPart(request: RequestBody['type'], reply: Revived<ReplyBo
   return reply.type === 'part' || reply.type === 'sketchClosed' || reply.type === 'subdClosed' ? reply.part : null;
 }
 
+/**
+ * The requests that change the open sketch or the open cage, or drop its changes. The kernel writes the part with the
+ * open sketch or cage as it is, so that each of them changes what is saved, although the applied part stays as it is.
+ */
+const OPEN_CHANGES: ReadonlySet<RequestBody['type']> = new Set([
+  'editSketch',
+  'undoSketch',
+  'redoSketch',
+  'endDrag',
+  'cancelSketch',
+  'editSubd',
+  'undoSubd',
+  'redoSubd',
+  'removeSubdMatch',
+  'cancelSubd',
+]);
+
 /** The requests of an assembly that change its document; the others write it, count it or change what is shown. */
 const ASSEMBLY_CHANGES: ReadonlySet<AssemblyRequest['type']> = new Set([
   'newAssembly',
@@ -268,14 +285,14 @@ const ASSEMBLY_CHANGES: ReadonlySet<AssemblyRequest['type']> = new Set([
 
 /**
  * Whether a successful reply changed the document the session holds, which the client then autosaves: a request
- * that changed the part (`changedPart`), an assembly request that changes the assembly, or an undo or redo answered
- * by the assembly.
+ * that changed the part (`changedPart`) or its open sketch or cage, an assembly request that changes the assembly, or
+ * an undo or redo answered by the assembly.
  *
  * # Preconditions
  * `reply` answers `request`.
  */
 export function changesDocument(request: Revived<RequestBody>, reply: Revived<ReplyBody>): boolean {
-  if (changedPart(request.type, reply) !== null) {
+  if (changedPart(request.type, reply) !== null || OPEN_CHANGES.has(request.type)) {
     return true;
   }
   if (request.type === 'assembly') {

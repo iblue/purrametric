@@ -554,4 +554,21 @@ describe('an assembly in the viewer', () => {
     const hit = at === null ? null : viewer.pick(at);
     expect(hit?.kind).toBe('placement');
   });
+
+  it('fits the camera to what a painter of the overlay reaches, as long as it is there', () => {
+    const { viewer } = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full' });
+    const remove = viewer.addOverlay(
+      () => {},
+      () => [
+        [1000, 0, 0],
+        [3000, 0, 0],
+      ],
+    );
+    viewer.showStandardView('top');
+    expect(viewer.camera().target[0]).toBeCloseTo(2000);
+    expect(viewer.camera().height).toBeGreaterThan(1000);
+    remove();
+    viewer.fit();
+    expect(viewer.camera().target[0]).toBeCloseTo(0);
+  });
 });

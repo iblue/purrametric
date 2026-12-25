@@ -60,7 +60,8 @@ pub enum RequestBody {
         /// The quality of the meshes of the views the reply changes; none for the kernel's default.
         quality: Option<MeshQualityView>,
     },
-    /// Write the session's part in the kernel's file format.
+    /// Write the session's part in the kernel's file format, with the open sketch or the open cage as it is now in
+    /// place of that of its feature; a drag in progress and a preview are left out.
     SavePart,
     /// Write solids of the part in the state the main view shows as a STEP file (AP214, in millimetres), for other
     /// systems. Changes nothing. The reply is [`ReplyBody::StepFile`].

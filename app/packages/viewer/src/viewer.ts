@@ -243,7 +243,8 @@ class ViewerImpl implements Viewer {
   private viewport: Viewport = { width: 1, height: 1 };
   private pixelRatio = 1;
   private pickable: ReadonlySet<PickKind> = new Set(ALL_PICK_KINDS);
-  private readonly painters = new Set<OverlayPainter>();
+  /** The painters of the overlay, each with the points up to which it draws something of the document. */
+  private readonly painters = new Map<OverlayPainter, () => readonly Vec3[]>();
   private readonly pixelListeners = new Set<(pixel: number) => void>();
   /** The size of a pixel the listeners were told last; none before the first frame. */
   private toldPixel: number | null = null;
@@ -636,12 +637,12 @@ class ViewerImpl implements Viewer {
     }
   }
 
-  addOverlay(painter: OverlayPainter): () => void {
+  addOverlay(painter: OverlayPainter, reach: () => readonly Vec3[] = () => []): () => void {
     // A painter added twice is drawn twice: wrap it, so that each registration has its own identity.
     const registration: OverlayPainter = (overlay) => {
       painter(overlay);
     };
-    this.painters.add(registration);
+    this.painters.set(registration, reach);
     this.requestPaint();
     return () => {
       this.painters.delete(registration);
@@ -650,7 +651,7 @@ class ViewerImpl implements Viewer {
   }
 
   showStandardView(view: StandardView): void {
-    this.animateTo(fitPose(standardOrientation(view), this.scene.fitPoints(), this.viewport));
+    this.animateTo(fitPose(standardOrientation(view), this.fitPoints(), this.viewport));
   }
 
   showViewSelector(pointed: (view: StandardView | null) => void): ViewSelector {
@@ -688,11 +689,16 @@ class ViewerImpl implements Viewer {
   }
 
   lookAt(frame: Revived<FrameView>): void {
-    this.animateTo(fitPose(frameOrientation(frame), this.scene.fitPoints(), this.viewport));
+    this.animateTo(fitPose(frameOrientation(frame), this.fitPoints(), this.viewport));
+  }
+
+  /** The points a fit shows now: those of the scene and those the painters of the overlay reach. */
+  private fitPoints(): readonly Vec3[] {
+    return this.scene.fitPoints([...this.painters.values()].flatMap((reach) => reach()));
   }
 
   fit(): void {
-    this.animateTo(fitPose(this.currentPose().orientation, this.scene.fitPoints(), this.viewport));
+    this.animateTo(fitPose(this.currentPose().orientation, this.fitPoints(), this.viewport));
   }
 
   camera(): CameraState {
@@ -883,7 +889,7 @@ class ViewerImpl implements Viewer {
 
   /** The cube of the view selector around what a fit shows now. */
   private selectorCube(): SelectorCube {
-    return new SelectorCube(this.scene.fitPoints());
+    return new SelectorCube(this.fitPoints());
   }
 
   /** The faces of the view selector on the screen for a pose, farthest first. */
@@ -1179,7 +1185,7 @@ class ViewerImpl implements Viewer {
         errorMarkers: this.errorMarkers,
         selector: selector === null ? null : { faces: selectorFaces, highlighted: selector.highlighted },
       },
-      this.painters,
+      this.painters.keys(),
     );
     // Told last, with the overlay painted: what the UI does about it may ask the viewer for anything.
     if (selector !== null && selector.highlighted !== pointedBefore) {

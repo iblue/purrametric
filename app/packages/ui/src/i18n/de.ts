@@ -2141,7 +2141,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'andere Seite legen?',
   'error.Parameter.RibWithin': 'Die Kurven {objects} liegen in den Körpern: Neben ihnen ist kein Raum zu füllen.',
   'error.Parameter.NothingRemoved':
-    'Nichts wurde entfernt: Kein Werkzeug trifft einen Körper. Bei einem Schnitt die Richtung umkehren?',
+    'Nichts wurde entfernt: Kein Werkzeug trifft einen Körper. Lage der Werkzeuge und Richtung eines Schnitts prüfen.',
   'error.Parameter.NoOverlap': '{objects} haben kein gemeinsames Volumen.',
   'error.Parameter.TooFewBodies': 'Zu wenige Körper ({n0}).',
   'error.Parameter.BodyInBothRoles': '{o0} ist zugleich Ziel und Werkzeug.',

@@ -1280,6 +1280,23 @@ describe('createApp', () => {
     expect(app.store.getState().partNumber).toBe(first + 1);
   });
 
+  it('counts a document when it takes the place of the one held, and not when its session is replaced', async () => {
+    const { app, transport, kernel } = await started();
+    const first = app.store.getState().documentNumber;
+    transport.setScript((request) =>
+      request.body.type === 'undo' ? { kind: 'transport', failure: 'sessionLost' } : kernel.answer(request),
+    );
+    await app.actions.undo();
+    await settle();
+    expect(app.store.getState().notices.map(({ message }) => message.kind)).toContain('sessionLost');
+    expect(app.store.getState().part).not.toBeNull();
+    expect(app.store.getState().documentNumber).toBe(first);
+    await app.actions.newPart();
+    expect(app.store.getState().documentNumber).toBe(first + 1);
+    await app.actions.openPart('bracket', 'Bracket');
+    expect(app.store.getState().documentNumber).toBe(first + 2);
+  });
+
   it('asks where the Faces of the open Surface Sketch lie at a stage, quietly, and has none where it is refused', async () => {
     const { app, transport } = await started();
     const before = app.store.getState().notices.length;

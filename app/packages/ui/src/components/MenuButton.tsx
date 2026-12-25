@@ -7,6 +7,7 @@ import { commandById } from '../commands/registry';
 import { CommandMenu, type MenuLayout } from './CommandMenu';
 import { MENU_MARGIN, placedWithin } from './menu-place';
 import { useCommandContext } from './use-commands';
+import { useWindowResize } from './use-window-resize';
 
 /** Properties of a button that opens a menu. */
 export interface MenuButtonProps {
@@ -73,12 +74,19 @@ function OpenMenu({ label, sections, layout, onChosen, anchor, onClose }: OpenMe
 }
 
 /**
- * A button that opens a menu of commands under it. It renders again when its properties change, not on other changes
+ * A button that opens a menu of commands under it, where the button stands while the menu is open: a window that
+ * changes its size takes both along. It renders again when its properties change, not on other changes
  * of the state while its menu is closed.
  */
 export function MenuButton({ className, label, buttonLabel, sections, layout, onChosen }: MenuButtonProps) {
   const button = useRef<HTMLButtonElement>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const placeUnderButton = () => setAnchor(button.current?.getBoundingClientRect() ?? null);
+  useWindowResize(() => {
+    if (anchor !== null) {
+      placeUnderButton();
+    }
+  });
   return (
     <>
       <button
@@ -88,7 +96,7 @@ export function MenuButton({ className, label, buttonLabel, sections, layout, on
         aria-expanded={anchor !== null}
         aria-label={buttonLabel ?? label}
         data-commands={sections.flat().join(' ')}
-        onClick={() => setAnchor(button.current?.getBoundingClientRect() ?? null)}
+        onClick={placeUnderButton}
       >
         <span className="menu-name">{label}</span>
         <span className="menu-arrow" aria-hidden="true" />

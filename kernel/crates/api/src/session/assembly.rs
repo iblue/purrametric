@@ -108,6 +108,18 @@ impl AssemblyState {
         &self.history.current().document
     }
 
+    /// The current document with `part` in the definition `definition`, not regenerated.
+    ///
+    /// # Preconditions
+    /// `definition` is a part of the document.
+    fn with_part(&self, definition: DefinitionId, part: Part) -> AssemblyDocument {
+        let mut document = self.document().clone();
+        document
+            .set_part(definition, part)
+            .expect("the definition is a part of the document");
+        document
+    }
+
     /// The part edited in context, if one is.
     pub(super) fn editing(&self) -> Option<&InContext> {
         self.editing.as_ref()
@@ -136,17 +148,14 @@ impl AssemblyState {
     /// # Preconditions
     /// A part is edited in context.
     pub(super) fn push_edited(&mut self, step: Step) {
-        let editing = self.editing.as_mut().expect("a part is edited in context");
-        let mut document = self.history.current().document.clone();
-        document
-            .set_part(editing.definition, step.part.clone())
-            .expect("the definition edited in context is a part of the document");
+        let definition = self.editing.as_ref().expect("a part is edited in context").definition;
+        let mut document = self.with_part(definition, step.part.clone());
         document.regenerate();
         self.history.push(AssemblyStep {
             document,
-            edited: Some((editing.definition, step)),
+            edited: Some((definition, step)),
         });
-        editing.made += 1;
+        self.editing.as_mut().expect("a part is edited in context").made += 1;
     }
 
     /// Pushes a regenerated document made outside an edit in context; a drag that was not ended is dropped.
@@ -271,9 +280,14 @@ impl SessionState {
                 let reply = self.assembly_body(quality, writer);
                 Ok(self.reported(reply, report.as_ref(), false))
             }
-            AssemblyRequest::SaveAssembly => Ok(ReplyBody::AssemblyFile {
-                content: write_assembly(self.assembly()?.document()),
-            }),
+            AssemblyRequest::SaveAssembly => {
+                let assembly = self.assembly()?;
+                let content = match assembly.editing() {
+                    Some(editing) => write_assembly(&assembly.with_part(editing.definition, self.drawn_part())),
+                    None => write_assembly(assembly.document()),
+                };
+                Ok(ReplyBody::AssemblyFile { content })
+            }
             AssemblyRequest::InsertComponent { source, at, quality } => {
                 let (incoming, report) = self.incoming(source, config)?;
                 let reply = self.change(*quality, writer, |document, _| {

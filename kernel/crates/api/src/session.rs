@@ -460,7 +460,7 @@ impl SessionState {
                 Ok(self.part_changed(quality, writer))
             }
             RequestBody::SavePart => Ok(ReplyBody::PartFile {
-                content: write_part(&self.step().part),
+                content: write_part(&self.drawn_part()),
             }),
             RequestBody::ExportStep {
                 file_name,
@@ -1085,6 +1085,20 @@ impl SessionState {
             Document::Assembly(assembly) => assembly
                 .edited_step()
                 .expect("a request of a part acts on a part: the dispatch refuses it in an assembly outside an edit"),
+        }
+    }
+
+    /// The part as the user has it before them: the applied part, with the open sketch or the open cage as its history
+    /// has it now in place of that of its feature. Not regenerated; a drag in progress and a preview are left out.
+    ///
+    /// # Preconditions
+    /// A part is open ([`SessionState::part_open`]).
+    fn drawn_part(&self) -> Part {
+        let part = self.step().part;
+        match (&self.sketch, &self.subd) {
+            (Some(open), _) => with_open_sketch(&part, open),
+            (None, Some(open)) => subd::with_open_cage(&part, open),
+            (None, None) => part,
         }
     }
 

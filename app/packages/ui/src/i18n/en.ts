@@ -2053,7 +2053,8 @@ export const en = {
   'error.Parameter.RibOpen':
     'Beside the curves {objects}, the bodies close nothing off on the side of the material. Put the material on the other side?',
   'error.Parameter.RibWithin': 'The curves {objects} lie inside the bodies: there is no space beside them to fill.',
-  'error.Parameter.NothingRemoved': 'Nothing was removed: no tool meets a body. For a cut, reverse the direction?',
+  'error.Parameter.NothingRemoved':
+    'Nothing was removed: no tool meets a body. Check where the tools lie, and the direction of a cut.',
   'error.Parameter.NoOverlap': '{objects} have no volume in common.',
   'error.Parameter.TooFewBodies': 'Too few bodies ({n0}).',
   'error.Parameter.BodyInBothRoles': '{o0} is both target and tool.',

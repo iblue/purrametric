@@ -1430,7 +1430,19 @@ describe('newSketch', () => {
     expect(newSketch(stateWithFaces([1])).placement).toEqual({ type: 'on', reference: 1 });
     expect(newSketch(stateWithFaces([PLANE])).placement).toEqual({ type: 'on', reference: PLANE });
     expect(newSketch(stateWithFaces([1, 2])).placement).toEqual(DEFAULT_PLANE_CHOICE);
+    // A round face, on which no sketch lies.
+    expect(newSketch(stateWithFaces([2])).placement).toEqual(DEFAULT_PLANE_CHOICE);
     expect(newSketch(stateWithFaces([]), { kind: 'edge', name: 7 }).placement).toEqual(DEFAULT_PLANE_CHOICE);
+  });
+
+  it('takes a planar face for its plane, and no round one', () => {
+    const state = stateWithFaces([]);
+    const spec = newSketch(state);
+    const placement = FEATURES.sketch.fields(spec)[0];
+    expect(placement?.pick(spec, { kind: 'face', name: 1 }, state)).toMatchObject({
+      placement: { type: 'on', reference: 1 },
+    });
+    expect(placement?.pick(spec, { kind: 'face', name: 2 }, state)).toBeNull();
   });
 
   it('can be placed on base planes, the faces the kernel reports as planar and the planes of the view', () => {

@@ -500,6 +500,33 @@ fn a_sketch_finished_as_it_was_opened_leaves_the_history_of_the_part() {
 }
 
 #[test]
+fn a_part_saved_while_its_sketch_is_open_holds_the_sketch_as_it_is() {
+    let saved = |ui: &mut Ui| match ui.send(RequestBody::SavePart) {
+        ReplyBody::PartFile { content } => content,
+        other => panic!("not a part file: {other:?}"),
+    };
+    let mut ui = Ui::new();
+    let (opened, _) = sketch_beside_a_block(&mut ui);
+    let before = saved(&mut ui);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [3.0, 4.0, 0.0],
+        }],
+    }));
+    assert_eq!(drawn.points.len(), opened.points.len() + 1);
+    let content = saved(&mut ui);
+    let mut again = Ui::new();
+    let (read, _) = part(again.send(RequestBody::OpenPart { content, quality: None }));
+    let feature = read.features.last().expect("the sketch").name;
+    let (reopened, _) = sketch(again.send(RequestBody::OpenSketch { feature, quality: None }));
+    assert_eq!(reopened.points.len(), drawn.points.len());
+    assert!(!reopened.can_undo, "the history of the sketch is not saved");
+    // The applied part is as it was: what was drawn goes with the sketch.
+    ui.send(RequestBody::CancelSketch);
+    assert_eq!(saved(&mut ui), before);
+}
+
+#[test]
 fn undo_and_redo_show_every_state_as_it_was_and_a_finished_sketch_opens_as_it_was_left() {
     let made: usize = (0..SEQUENCES).map(play).sum();
     // Many acts make a step, so that there is a history to go back in.

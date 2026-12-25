@@ -866,6 +866,15 @@ describe('errorMessage', () => {
     expect(objects).toEqual([object(4), object(5), object(3)]);
   });
 
+  it('tells objects of one label apart by numbers, each a piece of its own', () => {
+    const error = { code: 'Parameter.NoOverlap', objects: [3, 4, 5, 6], numbers: [], position: null };
+    const message = errorMessage('en', error, (name) => (name === 5 ? 'Top face of Box 1' : 'Blend face of Fillet 1'));
+    expect(messageText(message)).toBe(
+      'Blend face of Fillet 1 (1), (2), (3), and Top face of Box 1 have no volume in common.',
+    );
+    expect(message.flatMap((part) => (part.kind === 'object' ? [part.name] : []))).toEqual([3, 4, 6, 5]);
+  });
+
   it('keeps the objects of the error inside the text of an internal error', () => {
     const error = { code: 'Operation.Blend.Unclosed', objects: [7], numbers: [], position: null };
     const message = requestErrorMessage('en', { type: 'internal', error }, nameOf);

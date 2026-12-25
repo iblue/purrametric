@@ -142,6 +142,17 @@ describe('measure', () => {
   });
 });
 
+describe('a third object to measure', () => {
+  it('drops the oldest from the selection as well, so that two are measured and shown', async () => {
+    const { app } = await openTool('Measure', { answer: threeSolidsAnswer });
+    await act(async () => app.actions.select([13, 15]));
+    await act(async () => app.actions.toggleSelected(SECOND_SOLID.face));
+    expect(app.store.getState().selection).toEqual([15, SECOND_SOLID.face]);
+    await act(async () => app.actions.toggleSelected(15));
+    expect(app.store.getState().selection).toEqual([SECOND_SOLID.face]);
+  });
+});
+
 describe('interference detection', () => {
   it('checks the solids on Calculate, lists the pairs by how they meet and shows the region of a chosen pair', async () => {
     const { app, viewer, transport } = await openTool('Interference detection', { answer: threeSolidsAnswer });

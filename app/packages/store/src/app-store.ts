@@ -220,6 +220,13 @@ export interface AppState {
    */
   readonly partNumber: number;
   /**
+   * The number of the document the session holds: it counts up whenever a document takes the place of what was held (a
+   * new or an opened one, the kept one when the application starts, an empty one instead of a kept one that did not
+   * open), and stays while the session that holds it is replaced. A flow that awaited tells by it whether the document
+   * it worked on is still held.
+   */
+  readonly documentNumber: number;
+  /**
    * The assembly the session holds, none while it holds a part. While a part of it is edited in context, `part` and
    * the views are that part's, in the frame of the occurrence it is edited from, the frame the assembly's poses are in.
    */
@@ -916,6 +923,7 @@ const INITIAL_STATE: AppState = {
   unopened: null,
   document: UNNAMED,
   partNumber: 0,
+  documentNumber: 0,
   assembly: null,
   fonts: [],
 };
@@ -1015,13 +1023,17 @@ export function createApp(dependencies: AppDependencies): App {
   let lastStart: Promise<void> | null = null;
   /** Whether the last start still runs. */
   let starts = false;
-  /**
-   * Counts the replacements of the part (new, opened, empty instead of a kept part that did not open), so that a flow
-   * of the library that awaited does not give its document to a part that replaced the one it worked on.
-   */
-  let replacements = 0;
   /** Counts the part as another one in `AppState.partNumber`. */
   const nextPart = () => store.setState({ partNumber: store.getState().partNumber + 1 });
+  /** Takes `document` as the document the session holds now, in place of the one before; every Body of it is shown. */
+  const takeDocument = (document: PartDocument) => {
+    nextPart();
+    store.setState(({ documentNumber }) => ({
+      document,
+      documentNumber: documentNumber + 1,
+      hiddenBodies: new Set(),
+    }));
+  };
   /** The flows of the library that change the document, one after the other, each on the document the last left. */
   let libraryTurn: Promise<unknown> = Promise.resolve();
 
@@ -1171,17 +1183,18 @@ export function createApp(dependencies: AppDependencies): App {
         } else {
           store.setState({ assembly: null });
         }
-        // The kept part opened again is the part it was; an empty part instead of a kept one that did not open is not.
-        if (event.unopened !== null) {
-          replacements += 1;
-          nextPart();
+        const held = heldAtLoss;
+        heldAtLoss = null;
+        // The kept part opened again after a loss is the part it was; an empty part instead of one that did not open is
+        // not, nor is the first one of the application.
+        const document = labelledDocument(event.label);
+        if (event.unopened !== null || held === null) {
+          takeDocument(document);
         }
-        store.setState({ unopened: event.unopened, document: labelledDocument(event.label) });
+        store.setState({ unopened: event.unopened, document });
         if (event.unopened !== null) {
           notify('error', { kind: 'autosaveUnopened' });
         }
-        const held = heldAtLoss;
-        heldAtLoss = null;
         if (held !== null) {
           void actions.restore(held);
         }
@@ -1454,9 +1467,7 @@ export function createApp(dependencies: AppDependencies): App {
         : { type: 'openPart', content, quality };
     if (await sendPartChange(body, { label: documentLabel(document) })) {
       shown = quality;
-      replacements += 1;
-      nextPart();
-      store.setState({ document, hiddenBodies: new Set() });
+      takeDocument(document);
       toModel();
       notify('info', { kind: 'opened' });
     }
@@ -1911,9 +1922,7 @@ export function createApp(dependencies: AppDependencies): App {
       const quality = viewQuality();
       if (await sendPartChange({ type: 'newPart', quality }, { label: documentLabel(UNNAMED) })) {
         shown = quality;
-        replacements += 1;
-        nextPart();
-        store.setState({ document: UNNAMED, hiddenBodies: new Set() });
+        takeDocument(UNNAMED);
         toModel();
       }
     },
@@ -1923,9 +1932,7 @@ export function createApp(dependencies: AppDependencies): App {
       const body: Revived<RequestBody> = { type: 'assembly', request: { type: 'newAssembly', label, quality } };
       if (await sendPartChange(body, { label: documentLabel(UNNAMED) })) {
         shown = quality;
-        replacements += 1;
-        nextPart();
-        store.setState({ document: UNNAMED, hiddenBodies: new Set() });
+        takeDocument(UNNAMED);
         toModel();
       }
     },
@@ -2039,9 +2046,8 @@ export function createApp(dependencies: AppDependencies): App {
     storePart(name, replace) {
       assertPartName(name);
       return inTurn(async (): Promise<StoreResult> => {
-        const { document } = store.getState();
+        const { document, documentNumber } = store.getState();
         const own = document.stored && document.name === name;
-        const replaced = replacements;
         const content = await actions.saveDocument();
         if (content === null) {
           return 'failed';
@@ -2054,7 +2060,7 @@ export function createApp(dependencies: AppDependencies): App {
             notify('error', { kind: 'libraryFailed', operation: 'write' });
             return result;
           case 'stored':
-            if (replacements === replaced) {
+            if (store.getState().documentNumber === documentNumber) {
               setDocument({ name, stored: true });
             }
             notify('info', { kind: 'stored', name });
@@ -2066,7 +2072,7 @@ export function createApp(dependencies: AppDependencies): App {
     rename(name, replace) {
       assertPartName(name);
       return inTurn(async () => {
-        const { document } = store.getState();
+        const { document, documentNumber } = store.getState();
         if (document.name === name) {
           return 'renamed';
         }
@@ -2074,7 +2080,6 @@ export function createApp(dependencies: AppDependencies): App {
           setDocument({ name, stored: false });
           return 'renamed';
         }
-        const replaced = replacements;
         const result = await dependencies.library.rename(document.name, name, replace);
         switch (result) {
           case 'taken':
@@ -2085,7 +2090,7 @@ export function createApp(dependencies: AppDependencies): App {
           case 'renamed':
           case 'missing':
             // A part whose entry is gone (e.g. removed in another tab) is no longer stored.
-            if (replacements === replaced) {
+            if (store.getState().documentNumber === documentNumber) {
               setDocument({ name, stored: result === 'renamed' });
             }
             return 'renamed';

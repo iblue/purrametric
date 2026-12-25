@@ -124,13 +124,12 @@ function useViewer(model: HTMLCanvasElement | null, overlay: HTMLCanvasElement |
     observer.observe(model);
     // The layout stays the same on a screen with another scale, the pixels it covers do not.
     const stopPixelRatio = environment.onPixelRatioChange(() => created.resize());
-    // After a reload the view starts where it was; otherwise isometric.
+    // After a reload the view starts where it was (see `useDocumentView`); otherwise isometric.
     const restored = ui.getState().restoring?.camera ?? null;
     if (restored === null) {
       created.showStandardView('isometric');
     } else {
       created.setCamera(restored);
-      forgetCamera(ui);
     }
     ui.setState({ viewer: created });
     return () => {
@@ -370,6 +369,30 @@ function useAssemblyDrawing(viewer: Viewer | null) {
 }
 
 /**
+ * Shows each document that takes the place of the one held (a new, an opened or, when the application starts, the kept
+ * one) isometrically and as a whole; after a reload the kept one stays where the camera saw it before.
+ *
+ * # Preconditions
+ * Called after what gives the viewer the document (`useViewerState`, `useAssemblyDrawing`), so that it is fitted to it.
+ */
+function useDocumentView(viewer: Viewer | null) {
+  const { app, ui } = useUiContext();
+  const number = useAppState((state) => state.documentNumber);
+  const seen = useRef(0);
+  useEffect(() => {
+    if (viewer === null || seen.current === number) {
+      return;
+    }
+    seen.current = number;
+    const restored = (ui.getState().restoring?.camera ?? null) !== null;
+    forgetCamera(ui);
+    if (!restored || app.store.getState().unopened !== null) {
+      viewer.showStandardView('isometric');
+    }
+  }, [viewer, number, app, ui]);
+}
+
+/**
  * Keeps the debug values in the view (the variables the debugger draws and the inspected object), and hides the model
  * while the Debug tab asks so.
  */
@@ -409,7 +432,10 @@ function useController(viewer: Viewer | null): RefObject<ModeController | null> 
         ? bugReportController(dependencies, bugReporter)
         : MODES[modeKind].createController(dependencies);
     controller.current = created;
-    const removeOverlay = viewer.addOverlay((overlay) => created.paint(overlay));
+    const removeOverlay = viewer.addOverlay(
+      (overlay) => created.paint(overlay),
+      () => created.reach?.() ?? [],
+    );
     // On the Debug tab the drawn debug values are pickable too, so that hovering one tells what it is.
     const kinds = (): readonly PickKind[] =>
       ui.getState().commandTab === 'debug' ? [...created.pickable(), 'debug'] : created.pickable();
@@ -813,6 +839,7 @@ export function Viewport() {
   const controllers = useMemo(() => ({ mode: controller, selector }), [controller, selector]);
   useViewerState(viewer);
   useAssemblyDrawing(viewer);
+  useDocumentView(viewer);
   useEvaluateDisplay(viewer);
   useDebugDrawing(viewer);
   useKeyboard(controllers);

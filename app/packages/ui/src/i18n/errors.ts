@@ -31,19 +31,38 @@ import {
   translateMessage,
 } from './i18n';
 
+/** A piece of a message that names an object of the model. */
+type ObjectPart = Extract<MessagePart, { readonly kind: 'object' }>;
+
 /** What a message calls an object: its short label, from the session's name table. */
 export type NameTextOf = (name: NameId) => string;
+
+/**
+ * The objects of a list, told apart where several have the same text: those come together, the first with its number
+ * behind the text and the others by their numbers alone, e.g. `Blend face of Fillet 1 (1), (2) and (3)`.
+ */
+function toldApart(objects: readonly ObjectPart[]): readonly ObjectPart[] {
+  const alike = new Map<string, ObjectPart[]>();
+  for (const object of objects) {
+    alike.set(object.text, [...(alike.get(object.text) ?? []), object]);
+  }
+  return [...alike.values()].flatMap((same) =>
+    same.length === 1
+      ? same
+      : same.map((object, i) => ({ ...object, text: i === 0 ? `${object.text} (1)` : `(${i + 1})` })),
+  );
+}
 
 /**
  * The parameters an error's data fill: `{o0}`, `{o1}`, … and `{objects}`, `{rest}` its objects, `{n0}`, `{n1}`, … its
  * numbers, and `{a0}`, `{a1}`, … the same numbers as angles, in degrees where the kernel gives radians.
  */
 function errorValues(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): MessageValues {
-  const objects = error.objects.map((name): MessagePart => ({ kind: 'object', name, text: nameOf(name) }));
+  const objects = error.objects.map((name): ObjectPart => ({ kind: 'object', name, text: nameOf(name) }));
   const values: Record<string, string | number | Message> = {
     code: error.code,
-    objects: listMessage(locale, objects),
-    rest: listMessage(locale, objects.slice(1)),
+    objects: listMessage(locale, toldApart(objects)),
+    rest: listMessage(locale, toldApart(objects.slice(1))),
   };
   objects.forEach((object, i) => {
     values[`o${i}`] = [object];
