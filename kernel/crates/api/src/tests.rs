@@ -2619,6 +2619,7 @@ fn a_dragged_handle_is_told_to_be_held_on_the_line_that_turns_with_it() {
     let (dragged, _) = sketch(ui.send(RequestBody::DragSketch {
         point: handle,
         target: [-10.0, -50.0, 0.0],
+        sight: None,
     }));
     assert_eq!(held_on(&dragged), [line]);
 }
