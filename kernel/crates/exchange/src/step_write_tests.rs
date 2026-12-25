@@ -442,6 +442,25 @@ fn a_sphere_a_torus_and_a_cone_with_their_poles_are_written_exactly() {
 }
 
 #[test]
+fn rational_curves_and_ellipses_revolved_are_written_as_b_spline_surfaces() {
+    for (what, profile) in rational_profiles() {
+        for angle in [TAU, 2.0] {
+            let (world, solid) = revolved(std::slice::from_ref(&profile), angle);
+            let (written, _, _) = round_trip(&world, &[solid]);
+            assert!(written.text.contains("B_SPLINE_SURFACE"), "{what}, {angle}");
+            assert_eq!(
+                written.text.contains("RATIONAL_B_SPLINE_SURFACE"),
+                world
+                    .body(solid)
+                    .faces()
+                    .any(|f| matches!(f.surface(), Surface::Nurbs(s) if s.is_rational())),
+                "{what}, {angle}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_apple_and_a_lemon_are_degenerate_tori_with_their_sheet() {
     // A circle through the axis, its centre at x = ±0.5 · r: the outer sheet beyond the axis is an apple, the arc on
     // the near side a lemon. Half discs of the circle on one side of the axis.

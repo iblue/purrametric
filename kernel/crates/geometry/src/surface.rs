@@ -347,11 +347,13 @@ impl Surface {
     }
 
     /// True if the whole surface bounds a region of space without any edge: a sphere, a torus of any kind (a spindle
-    /// closes at its poles), a surface periodic in both directions. Only on such a surface a face without loops is
-    /// bounded.
+    /// closes at its poles), a surface periodic in both directions, and one that is periodic in one direction and ends
+    /// in a pole at both ends of the other, e.g. a curve from an axis to the axis turned around it. Only on such a
+    /// surface a face without loops is bounded.
     ///
     /// # Cost
-    /// O(1).
+    /// O(1), and the poles of the surface ([`SurfaceEval::poles`]) where it is neither a sphere nor a torus nor
+    /// periodic in both directions.
     ///
     /// # Examples
     /// ```
@@ -362,7 +364,15 @@ impl Surface {
     /// assert!(!Surface::Cylinder(Cylinder::new(Frame::WORLD, 2.0)).closes_by_itself());
     /// ```
     pub fn closes_by_itself(&self) -> bool {
-        matches!(self, Surface::Sphere(_) | Surface::Torus(_)) || self.is_doubly_periodic()
+        /// The poles that close a direction: one at each end.
+        const ENDS: usize = 2;
+
+        let (pu, pv) = self.periods();
+        let between_poles = |axis: ParameterAxis| self.poles().iter().filter(|pole| pole.axis == axis).count() == ENDS;
+        matches!(self, Surface::Sphere(_) | Surface::Torus(_))
+            || self.is_doubly_periodic()
+            || (pu.is_some() && between_poles(ParameterAxis::U))
+            || (pv.is_some() && between_poles(ParameterAxis::V))
     }
 
     /// True if a pole of the surface ([`SurfaceEval::poles`]) contracts its parameter lines along `axis` to a point (the
@@ -4218,16 +4228,26 @@ mod tests {
     }
 
     #[test]
-    fn spheres_and_tori_of_every_kind_close_by_themselves() {
+    fn spheres_tori_of_every_kind_and_what_ends_in_two_poles_close_by_themselves() {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         assert!(Surface::Sphere(Sphere::new(frame, 2.0)).closes_by_itself());
         // A ring, a horn and a spindle torus.
         for major in [20.0, 2.0, 1.0] {
             assert!(Surface::Torus(Torus::new(frame, major, 2.0)).closes_by_itself());
         }
+        // An arch over the axis turned around it ends in a pole on either side, one that ends beside it in one alone,
+        // and a half turn of the first has two rims.
+        let turned = |end: Vec3, angle: f64| {
+            let arch = crate::NurbsCurve::conic(Vec3::ZERO, Vec3::new(5.0, 0.0, 1.0), end, 1.0).expect("regular");
+            let turned = crate::NurbsSurface::revolution(&arch, &frame, angle, LINEAR_RESOLUTION, LINEAR_RESOLUTION);
+            Surface::Nurbs(Arc::new(turned.expect("regular")))
+        };
+        assert!(turned(Vec3::new(0.0, 0.0, 4.0), TAU).closes_by_itself());
         for open in [
             Surface::Plane(Plane::new(frame)),
             Surface::Cylinder(Cylinder::new(frame, 2.0)),
+            turned(Vec3::new(1.0, 0.0, 4.0), TAU),
+            turned(Vec3::new(0.0, 0.0, 4.0), PI),
         ] {
             assert!(!open.closes_by_itself());
         }
