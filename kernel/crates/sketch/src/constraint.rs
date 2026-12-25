@@ -620,6 +620,74 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
         entities
     }
 
+    /// The entities whose direction the constraint takes where they are lines, in the order of its fields: it relates
+    /// something else to the straight line on which they lie, which a line without a length does not have. A constraint
+    /// of the length of a line, of its middle or of its own direction in the sketch is none of these.
+    ///
+    /// # Returns
+    /// The entities, of any kind the constraint takes there: a tangency names its two curves, lines or not.
+    ///
+    /// # Cost
+    /// Two allocations at most.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+    ///
+    /// let away: Constraint<u32, char> = Constraint::Value(V::PointLineDistance { point: 1, line: 'L', value: 2.0 });
+    /// assert_eq!(away.directions(), ['L']);
+    /// // The middle of a line without a length lies where its ends do.
+    /// let middle: Constraint<u32, char> = Constraint::Geometric(G::Midpoint { point: 1, curve: 'L' });
+    /// assert!(middle.directions().is_empty());
+    /// ```
+    pub fn directions(&self) -> Vec<E> {
+        use GeometricConstraint as G;
+        use ValueConstraint as V;
+        match self {
+            Constraint::Geometric(
+                G::Parallel { .. }
+                | G::Perpendicular { .. }
+                | G::Collinear { .. }
+                | G::Tangent { .. }
+                | G::CurvatureContinuous { .. }
+                | G::G3 { .. }
+                | G::Symmetric { .. }
+                | G::PointOnCurve { .. },
+            )
+            | Constraint::Value(V::PointLineDistance { .. } | V::LineLineDistance { .. } | V::Angle { .. }) => {
+                self.entities()
+            }
+            Constraint::Geometric(
+                G::HorizontalLine { .. }
+                | G::HorizontalPoints { .. }
+                | G::VerticalLine { .. }
+                | G::VerticalPoints { .. }
+                | G::DepthLine { .. }
+                | G::DepthPoints { .. }
+                | G::PointOnPlane { .. }
+                | G::LineOnPlane { .. }
+                | G::Concentric { .. }
+                | G::EqualLength { .. }
+                | G::EqualDistance { .. }
+                | G::EqualRadius { .. }
+                | G::Midpoint { .. }
+                | G::Fix { .. },
+            )
+            | Constraint::Value(
+                V::PointPointDistance { .. }
+                | V::HorizontalDistance { .. }
+                | V::VerticalDistance { .. }
+                | V::DepthDistance { .. }
+                | V::Radius { .. }
+                | V::Diameter { .. }
+                | V::ArcAngle { .. }
+                | V::Rho { .. }
+                | V::DistanceRatio { .. }
+                | V::CurveFraction { .. },
+            ) => Vec::new(),
+        }
+    }
+
     /// The point the constraint holds on the curve of an entity, with the entity: of `PointOnCurve`, of `Midpoint` (the
     /// middle of a curve lies on it) and of `CurveFraction`; none of any other constraint. Two curves have such a point
     /// in common where they meet by a constraint and not by a point both are built on.

@@ -2629,6 +2629,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.Unknown': 'Ein Objekt der Skizze gibt es nicht (ein Fehler der Anwendung).',
   'error.Sketch.WrongEntityKind': '{o0} hat dafür die falsche Art.',
   'error.Sketch.Degenerate': '{o0} würde entarten.',
+  'error.Sketch.NoDirection':
+    '{o0} hat keine Länge: Beide Enden liegen an derselben Stelle. Von ihr aus lässt sich nichts messen und nichts an ihr ausrichten.',
   'error.Sketch.PolygonSides': 'Ein Vieleck hat {n1} bis {n2} Seiten (gewünscht: {n0}).',
   'error.Sketch.NoShape': 'Diese Klicks legen keine Form fest.',
   'error.Sketch.OutOfRange.NonNegative': 'Ein Abstand darf nicht negativ sein.',

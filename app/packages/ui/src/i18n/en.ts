@@ -2498,6 +2498,8 @@ export const en = {
   'error.Sketch.Unknown': 'An object of the sketch does not exist (an error of the application).',
   'error.Sketch.WrongEntityKind': '{o0} is of the wrong kind for this.',
   'error.Sketch.Degenerate': '{o0} would degenerate.',
+  'error.Sketch.NoDirection':
+    '{o0} has no length: both of its ends lie at the same place. Nothing can be measured from it or aligned with it.',
   'error.Sketch.PolygonSides': 'A polygon has {n1} to {n2} sides ({n0} asked for).',
   'error.Sketch.NoShape': 'These clicks determine no shape.',
   'error.Sketch.OutOfRange.NonNegative': 'A distance must not be negative.',

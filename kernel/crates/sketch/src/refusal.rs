@@ -3,8 +3,10 @@
 //! chamfer or the point that keeps an extended line on its target, is not there after the refusal.
 
 use pm_naming::Name;
+use pm_numerics::LINEAR_RESOLUTION;
 
 use crate::edit::SketchEdit;
+use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::{Collapse, collapse, contradicted};
 use crate::id::{ConstraintId, EntityId};
@@ -59,6 +61,34 @@ impl Sketch {
             true => SketchError::Overconstrained(names),
             false => SketchError::Degenerate(work.entity(entity).name.clone()),
         })
+    }
+
+    /// Why an edit of this sketch is refused that leads to `with`: a constraint it adds takes the direction of a line
+    /// whose ends lie at one place there. A solve measures from whatever direction is left of the line in the last
+    /// digits, and the next change of the model gives it another one; where nothing is left, it finds no solution and
+    /// the constraint seems to contradict itself.
+    ///
+    /// # Parameters
+    /// - `with`: the solution, or the sketch with the edit in it where that has none.
+    ///
+    /// # Returns
+    /// [`SketchError::NoDirection`] with the first such line, in the order of the constraints; none where every line has
+    /// a length. A constraint that is in this sketch already is not asked: its line may have lost its length to a change
+    /// of the model, which can be changed back.
+    ///
+    /// # Cost
+    /// O(c · log c) for c constraints, and up to three allocations per constraint the edit adds.
+    pub(crate) fn undirected(&self, with: &Sketch) -> Option<SketchError> {
+        let has_no_length = |entity: &EntityId| match &with.entity(*entity).geometry {
+            EntityGeometry::Line(line) => {
+                let [start, end] = [line.start, line.end].map(|p| with.point(p).position);
+                start.coincides(end, LINEAR_RESOLUTION)
+            }
+            _ => false,
+        };
+        let added = with.constraints().filter(|(_, c)| self.object(&c.name).is_err());
+        let line = added.flat_map(|(_, c)| c.constraint.directions()).find(has_no_length)?;
+        Some(SketchError::NoDirection(with.entity(line).name.clone()))
     }
 
     /// Why an edit of this Surface Sketch is refused although `solved`, the sketch with it, is a solution: a curve

@@ -1423,6 +1423,9 @@ impl Coded for SketchError {
             SketchError::Degenerate(name) => {
                 data.segment("Degenerate").objects([name]);
             }
+            SketchError::NoDirection(name) => {
+                data.segment("NoDirection").objects([name]);
+            }
             SketchError::OutOfRange(range) => {
                 data.segment("OutOfRange").segment(match range {
                     ValueRange::NonNegative => "NonNegative",

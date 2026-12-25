@@ -52,6 +52,61 @@ fn a_length_of_nothing_is_refused_with_the_line() {
     assert!(s.edit(&[set(0.01)]).is_ok(), "a short line is one");
 }
 
+/// A line whose two points lie at one place and a line beside it; the lines are made by the edits 2 and 5.
+fn line_without_length() -> (Sketch, Vec<Vec<Name>>) {
+    let mut edits = line_edits(0, 3.0, 2.0, 3.0, 2.0);
+    edits.extend(line_edits(3, 10.0, 0.0, 14.0, 6.0));
+    build(&edits)
+}
+
+#[test]
+fn nothing_is_measured_from_a_line_without_a_length() {
+    let (s, c) = line_without_length();
+    let (flat, other, point) = (named(&c[2][0]), named(&c[5][0]), named(&c[3][0]));
+    let refused = [
+        dimension(Value::PointLineDistance {
+            point: point.clone(),
+            line: flat.clone(),
+            value: 5.0,
+        }),
+        dimension(Value::Angle {
+            line_a: other.clone(),
+            line_b: flat.clone(),
+            value: 0.5,
+            supplementary: false,
+        }),
+        condition(Relation::Parallel {
+            line_a: other,
+            line_b: flat.clone(),
+        }),
+        condition(Relation::PointOnCurve {
+            point: point.clone(),
+            curve: flat.clone(),
+        }),
+    ];
+    for edit in refused {
+        let refusal = s.edit(std::slice::from_ref(&edit)).err();
+        assert_eq!(refusal, Some(SketchError::NoDirection(c[2][0].clone())), "{edit:?}");
+    }
+    let middle = condition(Relation::Midpoint { point, curve: flat });
+    assert!(s.edit(&[middle]).is_ok(), "its middle lies where its ends do");
+}
+
+#[test]
+fn a_line_that_gets_a_length_with_the_edits_is_measured_from() {
+    let (s, c) = line_without_length();
+    let away = dimension(Value::PointLineDistance {
+        point: named(&c[3][0]),
+        line: named(&c[2][0]),
+        value: 5.0,
+    });
+    let longer = SketchEdit::MergePoints {
+        keep: named(&c[4][0]),
+        remove: named(&c[1][0]),
+    };
+    assert!(s.edit(&[longer, away]).is_ok());
+}
+
 #[test]
 fn a_merge_that_leaves_nothing_of_a_rectangle_is_refused_with_what_holds_it() {
     let (s, c) = build(&rectangle(0.0, 0.0, 10.0, 5.0));

@@ -285,6 +285,15 @@ pub fn off(s: &Sketch, relation: &Constraint<SketchPointId, EntityId>) -> Option
     })
 }
 
+/// Whether a constraint of the sketch takes its direction from a line of nearly no length, which a change of the model
+/// can leave: what hangs on that direction is only as sure as the ends of the line against its length.
+pub fn hangs_on_a_short_line(s: &Sketch) -> bool {
+    // A micrometre: an end that is off by the target of the solver, 1e-6 mm, turns a line this long by a thousandth.
+    let is_short = |[a, b]: [Vec3; 2]| a.dist(b) < 1e-3;
+    let mut taken = s.constraints().flat_map(|(_, c)| c.constraint.directions());
+    taken.any(|entity| line(s, entity).is_some_and(is_short))
+}
+
 /// Whether an entity of the sketch has nearly no size, which a solve can leave of a line whose ends come to lie on each
 /// other: nothing is measured from it.
 pub fn has_collapsed(s: &Sketch) -> bool {
