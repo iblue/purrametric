@@ -130,6 +130,12 @@ impl AssemblyState {
         })
     }
 
+    /// The exploded view the assembly is drawn in; none while a part is edited in context: what the part takes from the
+    /// components around it lies where they are assembled, and so they are drawn there.
+    fn exploded_shown(&self) -> Option<&Name> {
+        self.exploded.as_ref().filter(|_| self.editing.is_none())
+    }
+
     /// Makes `step` the applied part of the edit: the current document with that part in its definition, regenerated,
     /// as a new step of the history.
     ///
@@ -998,7 +1004,7 @@ impl SessionState {
             .collect();
         let occurrences = document.occurrences();
         problems.extend(occurrences.problems.iter().map(|p| error_view(p, names)));
-        let exploded = match &assembly.exploded {
+        let exploded = match assembly.exploded_shown() {
             Some(view) => match document.shown(view) {
                 Ok(exploded) => {
                     for (step, moved) in &exploded.missing {
@@ -1113,7 +1119,7 @@ impl SessionState {
                         .collect(),
                 })
                 .collect(),
-            exploded: assembly.exploded.as_ref().map(|v| names.id(v)),
+            exploded: assembly.exploded_shown().map(|v| names.id(v)),
             problems,
             editing: assembly.editing.as_ref().map(|e| InContextView {
                 path: names.ids(e.path.names()),
