@@ -1,0 +1,12 @@
+description = "A segment of a disc of radius 10 beyond the chord y = 2, 12 high, its tips cut off at x = -8.6 and x = 8.6, the upper Edge over the chord rounded by 3, hollowed by 1 through the bottom. Behind the round the cuts are gone at the top: the images of the arc and of the chord cross twice and bound what is left of the top between them."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 20
+genus = 0
+volume = 538.6318611661591
+area = 1120.9369706829798
+centroid = [-0.000000000011058628552595368, 5.401880600973053, 6.521729450044634]
