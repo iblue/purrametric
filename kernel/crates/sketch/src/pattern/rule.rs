@@ -344,14 +344,16 @@ impl Sketch {
     }
 
     /// What a point comes from through instances and copies on other turns: the point that is neither.
-    pub(crate) fn root_of(&self, mut point: SketchPointId) -> SketchPointId {
-        loop {
-            let p = self.point(point);
-            match (p.copy, p.instance) {
-                (Some(copy), _) => point = copy.of,
-                (None, Some(instance)) => point = instance.of,
-                (None, None) => return point,
-            }
-        }
+    pub(crate) fn root_of(&self, point: SketchPointId) -> SketchPointId {
+        self.origins_of(point).last().expect("the point itself is the first")
+    }
+
+    /// The point, what it repeats in an instance or on another turn, what that repeats, and so on up to the point that
+    /// repeats none ([`Sketch::root_of`]).
+    pub(crate) fn origins_of(&self, point: SketchPointId) -> impl Iterator<Item = SketchPointId> + '_ {
+        std::iter::successors(Some(point), |&p| {
+            let p = self.point(p);
+            p.copy.map(|copy| copy.of).or(p.instance.map(|instance| instance.of))
+        })
     }
 }

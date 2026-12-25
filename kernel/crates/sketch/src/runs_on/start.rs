@@ -246,7 +246,7 @@ impl<'a> Start<'a> {
             let [image, original] = [curve, of].map(|e| self.sketch.entity(e).geometry.points());
             let place = pivot.and_then(|pivot| image.iter().position(|&p| p == pivot));
             pivot = place.and_then(|i| original.get(i).copied());
-            motion = was.in_space().then(&motion).then(&now.inverse().in_space());
+            motion = was.then(&motion).then(&now.inverse());
             curve = of;
         }
         (curve, pivot, motion)

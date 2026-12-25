@@ -123,7 +123,7 @@ On the rim of a [counterbore sunk into a narrow chamfer](../kernel/parts/bugs/ch
 
 ### How the chamfer ends there
 
-One rule holds for rounds and for chamfers of all measures: a wall that reaches both contact Curves beyond the end of the chain ends the blend. Only where no wall does may it end in a flat Face, in the plane across the Edge at its Vertex. A flat end Face in front of a wall that reaches both is wrong. How such a wall is found, and the other ends, are described in [Fillets at smaller radii](fillet-radius.md#a-chain-that-ends-where-the-edges-go-on).
+One rule holds for rounds and for chamfers of all measures: a wall that reaches both contact Curves beyond the end of the chain ends the blend. Only where no wall does may it end in a flat Face, in the plane across the Edge at its Vertex. A flat end Face in front of a wall that reaches both is wrong. How such a wall is found, and the other ends, are described in [Fillets at smaller radii](fillet-radius.md#a-chain-that-ends-where-the-edges-go-on); how the kernel tells that no wall stands behind a flat end, in [End Faces of a blend](blend-end-faces.md).
 
 Which of the two it is can change with the size. A chamfer along the bottom rim of a loft that stands over the corner of a pocket ends at the slanted Face of the pocket's rim as long as its contact line on the bottom reaches that rim. The contact line of a larger one passes the rim by, and it ends in a flat Face.
 

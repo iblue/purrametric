@@ -346,6 +346,8 @@ An Edge can continue tangentially beyond the end of its chain because the select
 | As before, but the end Face cannot be built | Refuse with the reason the next Edge was refused for. |
 | No cap, and no Edge continues tangentially | Refuse, or use one of the other ends described here. |
 
+That the search finds no cap does not say that there is none. A flat end Face in front of Faces of the Body that do close the band would be wrong, so every such Face is asked once more before it stands, apart from the search. [End Faces of a blend](blend-end-faces.md) states when it may stand and how that is told.
+
 A contact that leaves its Face across the smooth Edge at the end does so on its own Curve, a rounding away from the Vertex. The crossing counts as at the end where the blended Edge covers no more from there to the Vertex than the tolerances of the Vertex and of the contact together. Taken before the end, it would leave a strip of that length on the next Face, on which no end can stand.
 
 An Edge taken up is refused e.g. where its Faces become tangent at its far end, or where it bends more tightly than the contact points are far, so that they would run backwards along it. The flat end Face can then stand free: a chamfer on the upright inner Edge of a hollow box ends where the inner rounds of the floor begin, whose crease goes on from that Edge, and its end Face faces the floor at some height above it.

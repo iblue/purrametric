@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
 use pm_naming::{Name, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Motion2, Vec2};
+use pm_numerics::{LINEAR_RESOLUTION, Motion2, Vec3};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
 use crate::curve::beyond_resolution;
@@ -32,8 +32,8 @@ pub enum StepSpec<S> {
 /// A new step along a line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LinearStep<E> {
-    /// The line it is parallel to, in the direction from its start to its end; none for horizontal in the first
-    /// direction (to the right) and vertical in the second (upwards).
+    /// The line it is parallel to, in the direction from its start to its end; none for along x in the first direction
+    /// (in the plane to the right) and along y in the second (upwards).
     pub along: Option<E>,
     /// The other way.
     pub reverse: bool,
@@ -435,18 +435,18 @@ impl Sketch {
             return Err(SketchError::OutOfRange(ValueRange::Positive));
         }
         let direction = match step.along {
-            None => [Vec2::X, Vec2::Y][k],
+            None => [Vec3::X, Vec3::Y][k],
             Some(along) => {
                 let line = self.line(along)?;
                 let (start, end) = (self.point(line.start).position, self.point(line.end).position);
                 if start.coincides(end, LINEAR_RESOLUTION) {
                     return Err(SketchError::Degenerate(self.entity(along).name.clone()));
                 }
-                (end - start).xy() * (1.0 / end.dist(start))
+                (end - start) * (1.0 / end.dist(start))
             }
         };
         let way = if step.reverse { -step.distance } else { step.distance };
-        let to = self.point(from).position + (direction * way).with_z(0.0);
+        let to = self.point(from).position + direction * way;
         let (end, end_name) = self.insert_point(to);
         let line = EntityGeometry::Line(LineEntity { start: from, end });
         let id = self.insert_step(line, vec![end_name], created)?;

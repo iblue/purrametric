@@ -653,8 +653,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.mirrorPick.sources': 'Elemente ändern',
   'sketch.pattern.entities': 'Elemente',
   'sketch.pattern.entitiesHint': 'Die Elemente anklicken, die wiederholt werden; ein zweiter Klick nimmt eines heraus.',
-  'sketch.pattern.directionHint.first': 'Waagerecht, oder eine Linie oder gerade Kante anklicken.',
-  'sketch.pattern.directionHint.second': 'Senkrecht, oder eine Linie oder gerade Kante anklicken.',
+  'sketch.pattern.directionHint.first': 'Waagerecht (X), oder eine Linie oder gerade Kante anklicken.',
+  'sketch.pattern.directionHint.second': 'Senkrecht (Y), oder eine Linie oder gerade Kante anklicken.',
   'sketch.pattern.directionHint.kept':
     'Die seiner Konstruktionslinie, oder eine andere Linie oder gerade Kante anklicken.',
   'sketch.pattern.center': 'Mittelpunkt',
@@ -689,6 +689,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.derivations': 'Übernommene Geometrie',
   'sketch.offsetDistance': 'Abstand {distance} mm',
   'sketch.editOffset': 'Abstand ändern',
+  'sketch.link.follows': 'folgt {component}',
+  'sketch.link.followsFrom': 'folgt {component}, von {place} aus gesehen',
+  'sketch.link.none': 'folgt nichts',
+  'sketch.link.break':
+    'Verknüpfung lösen: Die Geometrie bleibt, wo sie ist, und folgt nicht mehr dem, wovon sie übernommen wurde',
+  'sketch.link.elsewhere':
+    'Die Verknüpfung entstand, während das Teil als {place} bearbeitet wurde. Bearbeiten Sie das Teil von dort aus, um sie zu lösen.',
   'sketch.patterns': 'Muster',
   'sketch.editPattern': 'Muster bearbeiten',
   'sketch.removePattern': 'Muster mit seinen Instanzen löschen',
@@ -1667,6 +1674,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.planeWays': 'Ebenen aus gewählten Objekten suchen',
   'log.request.dimensionCandidates': 'Bemaßungen messen',
   'log.request.snapPoints': 'Fangpunkte',
+  'log.request.sketchSurroundings': 'Objekte einer Komponente um die Skizze',
   'log.request.unwrapStage': 'Abwicklungsstufe',
   'log.request.dragSketchEntity': 'Entity ziehen',
   'log.request.openPart': 'Bauteil öffnen',
@@ -2371,6 +2379,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.CannotExtend':
     'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß kann helfen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
+  'error.Operation.Blend.WallBeyondEnd':
+    'Bei {o0} muss die Verrundung oder Fase an {o1} enden, lässt sich dort aber nicht anschließen.',
+  'error.Operation.Blend.UntoldEnd': 'Wie die Verrundung oder Fase bei {o0} endet, konnte nicht bestimmt werden.',
   'error.Operation.Blend.CornerFailed': 'Die Ecke bei {o0} ließ sich nicht bauen.',
   'error.Operation.Blend.IntersectionFailed': 'Ein Schnitt der Verrundung oder Fase ist gescheitert.',
   'error.Operation.Blend.WrongMaterial':
@@ -2546,6 +2557,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eintrag {n0} ist gespiegelt, aber das Netz von {o0} ist zu seiner Ebene nicht symmetrisch.',
   'error.Operation.Freeform.NotConverged':
     'Das Netz von {o0} hat sich nicht so eingestellt, dass es seine Kanten hält.',
+  'error.Operation.Offset.NothingLeft':
+    'Vom Versatz bleibt nichts übrig: Der Abstand erreicht bei jeder Fläche den Krümmungsmittelpunkt. Er muss kleiner als {n0} mm sein, der Radius von {o0}, oder zur anderen Seite gehen.',
   'error.Operation.Offset.SurfaceEnds':
     'Die Fläche von {o0} lässt sich nicht so weit verschieben: Sie erreichte ihren Krümmungsmittelpunkt, oder die Fläche endet.',
   'error.Operation.Offset.Collapses': '{o0} behielte keine Länge: Die Flächen daneben werden zu weit verschoben.',
@@ -3884,7 +3897,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.openComponentPart': 'Das Bauteil der Komponente als eigenes Dokument öffnen, anstelle der Baugruppe.',
   'asm.menu.updateInContext': 'Kontextbezüge aktualisieren',
   'tip.updateInContext':
-    'Die Werte, die das Bauteil von anderen Komponenten übernommen hat, neu von deren jetziger Lage übernehmen.',
+    'Die Ebenen und die Skizzengeometrie, die das Bauteil von anderen Komponenten übernommen hat, neu von deren jetziger Lage übernehmen.',
   'asm.menu.updateFromLibrary': 'Aus Bibliothek aktualisieren',
   'tip.updateFromLibrary': 'Die Fassung des Bauteils übernehmen, die die Bibliothek jetzt enthält.',
   'asm.insert.library': 'Bibliothek',
@@ -4016,7 +4029,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Component.PoseOutside': 'Die Komponente läge außerhalb des Modellraums.',
   'error.Pattern': '{o0}: {error}',
   'error.Mirror.PlaneLost': 'Die Ebene von {o0} ist verloren: {error}',
-  'error.InContext.Lost': '{o0} hat verloren, was es aus der Baugruppe übernommen hat: {error}',
+  'error.InContext.Lost': '{o0} folgt nicht mehr dem, was es aus der Baugruppe übernommen hat: {error}',
+  'error.InContext.Mixed':
+    'Diese Objekte gehören zu verschiedenen Komponenten. Übernehmen Sie die Objekte jeder Komponente für sich.',
+  'error.InContext.Taken': '{o0} gibt das nicht her: {error}',
+  'error.InContext.Elsewhere':
+    'Die Verknüpfung entstand, während das Teil als {o0} bearbeitet wurde. Bearbeiten Sie es von dort aus, um sie zu lösen.',
+  'error.InContext.NotComputed':
+    'Ein Feature davor hat einen Fehler, oder das Teil ist auf einen Stand davor zurückgesetzt. Reparieren Sie das Teil oder setzen Sie es vor, und aktualisieren Sie erneut.',
   'error.InContext.Itself': 'Ein Teil kann im Kontext keine Referenz von sich selbst übernehmen.',
   'error.Explode.Motion':
     'Die Bewegung des Schritts ist ungültig: eine Richtung oder Achse ohne Länge oder ein Faktor nicht über 0.',

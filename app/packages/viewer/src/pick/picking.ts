@@ -1,7 +1,7 @@
 // What lies under the pointer: points, vertices, sketch curves, construction curves and edges by their distance on
 // screen, faces, regions and planes by the ray through the pointer. Thin objects come before the surfaces they lie on,
 // so that a pointer near an edge takes the edge rather than the face beside it.
-import type { MeshObjectKind, NameId } from '@purrametric/protocol';
+import type { NameId } from '@purrametric/protocol';
 
 import type { CurvePlace, FaceHit, PickHit, PickKind, Pose, ScreenPoint, Section, Vec3 } from '../api';
 import { element } from '../bug';
@@ -199,10 +199,30 @@ export function nearestPlacedOnScreen(
   return nearestCandidate(found, () => true, covers && ((front, behind) => covers(front.point, behind.point)));
 }
 
-/** The hit of an object of the kind `object` found by [`nearestPlacedOnScreen`]. */
-function placedObjectHit(found: PlacedScreenHit, object: MeshObjectKind): PickHit {
-  const { placement, name, local, pose } = found;
-  return { kind: 'placement', placement, object, name, point: frameToWorld(pose, local), local };
+/**
+ * The hit of the nearer to the pointer of a vertex or an edge of the model (`own`) and one of a placed definition, each
+ * the nearest of its side or none; of two at the same place of the screen (see `SAME_PLACE_PX`) the placed one if it
+ * lies in front by `covers`, else that of the model, as where the model touches the definition.
+ */
+function nearerObject(
+  object: 'vertex' | 'edge',
+  own: ScreenHit<{ readonly name: NameId }> | null,
+  placed: PlacedScreenHit | null,
+  covers: Covers,
+): PickHit | null {
+  const ownHit: PickHit | null = own && { kind: object, name: own.item.name, point: own.point };
+  if (placed === null) {
+    return ownHit;
+  }
+  const { placement, name, local, pose } = placed;
+  const point = frameToWorld(pose, local);
+  const placedHit: PickHit = { kind: 'placement', placement, object, name, point, local };
+  if (own === null) {
+    return placedHit;
+  }
+  const farther = placed.distance - own.distance;
+  const placedFirst = Math.abs(farther) > SAME_PLACE_PX ? farther < 0 : covers(point, own.point);
+  return placedFirst ? placedHit : ownHit;
 }
 
 /**
@@ -463,16 +483,16 @@ const WORLD_ORIGIN: PickPoint = { name: 0, point: [0, 0, 0] };
 
 /**
  * The pickable object under a screen position, in this order: a debug shape (drawn over everything), a construction
- * point, a point of a sketch, the origin of the world, a vertex, a piece of a sketch curve (or a curve without pieces,
- * as `sketchCurve`), a sketch curve, a construction curve, a piece of an edge (or an edge without pieces, as `edge`), an
- * edge, a vertex of a placed definition, an edge of one (each within its radius, vertices, edges and their pieces only
- * where no face hides the place found on them if `facesHide`; of several at the same place of the screen, e.g. the
- * corners of a block seen from above, the one in front), then the nearest of region, face, face of a placed definition
- * and plane along the ray. A region wins over a face it lies on; a plane (a base plane, or a construction plane,
- * each pickable as its kind says) wins over a face only near its border, else only where nothing else is hit. Without
- * `facesHide` (a wireframe, which draws no faces) every vertex and edge is seen and taken. What a `section` (with a
- * unit normal) cuts away is not taken, nor does it hide anything; debug shapes, the origin and the planes are not
- * cut.
+ * point, a point of a sketch, the origin of the world, a vertex of the model or of a placed definition, a piece of a
+ * sketch curve (or a curve without pieces, as `sketchCurve`), a sketch curve, a construction curve, a piece of an edge
+ * (or an edge without pieces, as `edge`), an edge of the model or of a placed definition (each within its radius,
+ * vertices, edges and their pieces only where no face hides the place found on them if `facesHide`; of several at the
+ * same place of the screen, e.g. the corners of a block seen from above, the one in front, and of those that lie
+ * together in space the one of the model), then the nearest of region, face, face of a placed definition and plane
+ * along the ray. A region wins over a face it lies on; a plane (a base plane, or a construction plane, each pickable as
+ * its kind says) wins over a face only near its border, else only where nothing else is hit. Without `facesHide` (a
+ * wireframe, which draws no faces) every vertex and edge is seen and taken. What a `section` (with a unit normal) cuts
+ * away is not taken, nor does it hide anything; debug shapes, the origin and the planes are not cut.
  *
  * # Cost
  * That of [`nearestMeshHit`] over faces, regions and debug meshes, and O(p) for p points of edges, curves and debug
@@ -544,13 +564,20 @@ export function pick(
     }
   }
 
+  const vertex =
+    geometry !== null && kinds.has('vertex')
+      ? nearestPoint(projection, at, geometry.vertices, POINT_PICK_RADIUS, visible, inFront)
+      : null;
+  const nearVertex: NearOnScreen = (unit, local, accept, covers) =>
+    nearestPoint(local, at, unit.vertices, POINT_PICK_RADIUS, accept, covers);
+  const placedVertex = kinds.has('placementVertex')
+    ? nearestPlacedOnScreen(camera, placed, nearVertex, placedVisible, inFront)
+    : null;
+  const vertexHit = nearerObject('vertex', vertex, placedVertex, inFront);
+  if (vertexHit !== null) {
+    return vertexHit;
+  }
   if (geometry !== null) {
-    if (kinds.has('vertex')) {
-      const hit = nearestPoint(projection, at, geometry.vertices, POINT_PICK_RADIUS, visible, inFront);
-      if (hit !== null) {
-        return { kind: 'vertex', name: hit.item.name, point: hit.point };
-      }
-    }
     if (kinds.has('sketchPiece')) {
       // Where pieces are taken, the piece under the pointer, or the curve without pieces, which is its own only piece;
       // drawn over the model as the curves are.
@@ -581,28 +608,19 @@ export function pick(
         return { kind: hit.item.kind, name: hit.item.name, point: hit.point };
       }
     }
-    if (kinds.has('edge')) {
-      const hit = nearestPolyline(projection, at, geometry.edges, EDGE_PICK_RADIUS, visible, inFront);
-      if (hit !== null) {
-        return { kind: 'edge', name: hit.item.name, point: hit.point };
-      }
-    }
   }
-  if (kinds.has('placementVertex')) {
-    const near: NearOnScreen = (unit, local, accept, covers) =>
-      nearestPoint(local, at, unit.vertices, POINT_PICK_RADIUS, accept, covers);
-    const hit = nearestPlacedOnScreen(camera, placed, near, placedVisible, inFront);
-    if (hit !== null) {
-      return placedObjectHit(hit, 'vertex');
-    }
-  }
-  if (kinds.has('placementEdge')) {
-    const near: NearOnScreen = (unit, local, accept, covers) =>
-      nearestPolyline(local, at, unit.edges, EDGE_PICK_RADIUS, accept, covers);
-    const hit = nearestPlacedOnScreen(camera, placed, near, placedVisible, inFront);
-    if (hit !== null) {
-      return placedObjectHit(hit, 'edge');
-    }
+  const edge =
+    geometry !== null && kinds.has('edge')
+      ? nearestPolyline(projection, at, geometry.edges, EDGE_PICK_RADIUS, visible, inFront)
+      : null;
+  const nearEdge: NearOnScreen = (unit, local, accept, covers) =>
+    nearestPolyline(local, at, unit.edges, EDGE_PICK_RADIUS, accept, covers);
+  const placedEdge = kinds.has('placementEdge')
+    ? nearestPlacedOnScreen(camera, placed, nearEdge, placedVisible, inFront)
+    : null;
+  const edgeHit = nearerObject('edge', edge, placedEdge, inFront);
+  if (edgeHit !== null) {
+    return edgeHit;
   }
 
   const face = kinds.has('face') ? faceHit : null;
@@ -716,12 +734,19 @@ function placesOnLine(
   return places.filter(({ distance }) => distance <= nearest + SAME_PLACE_PX);
 }
 
+/** What the view shows of the assembly where [`curveDepth`] looks for a curve. */
+export interface PlacedCurve {
+  /** The edge that a placement knows by the name of the curve, in world coordinates; empty where none does. */
+  readonly edge: readonly PickPolyline[];
+  readonly units: readonly PlacedUnit[];
+}
+
 /**
  * How deep along the line of sight the view shows the edge, the curve of a sketch or the construction curve `name` at
  * `place`, in millimetres, smaller nearer to the viewer; none where it does not show it there: an object that is not in
- * `geometry`, e.g. of a hidden body, an edge that faces hide there if `facesHide`, what a `section` (with a unit normal)
- * cuts away. It is what [`pick`] takes there, whatever kinds are pickable; where the curve passes the place several
- * times, the one in front.
+ * `geometry`, e.g. of a hidden body, and no edge of the assembly (`placed`), an edge that faces hide there if
+ * `facesHide`, what a `section` (with a unit normal) cuts away. It is what [`pick`] takes there, whatever kinds are
+ * pickable; where the curve passes the place several times, the one in front.
  *
  * # Cost
  * O(p) for the polylines of the geometry and their p points, and for the places found on an edge the cost of the
@@ -734,13 +759,17 @@ export function curveDepth(
   facesHide: boolean,
   name: NameId,
   place: CurvePlace,
+  placed: PlacedCurve | null = null,
 ): number | null {
-  if (geometry === null) {
-    return null;
-  }
-  const named = (shapes: readonly PickPolyline[]) => shapes.filter((shape) => shape.name === name);
-  const edges = named(geometry.edges);
-  const shapes = edges.length > 0 ? edges : [...named(geometry.curves), ...named(geometry.constructionCurves)];
+  const named = (shapes: readonly PickPolyline[] = []) => shapes.filter((shape) => shape.name === name);
+  const edges = named(geometry?.edges);
+  const around = placed?.edge ?? [];
+  const shapes =
+    edges.length > 0
+      ? edges
+      : around.length > 0
+        ? around
+        : [...named(geometry?.curves), ...named(geometry?.constructionCurves)];
   const pixel = pixelSize(camera.pose, camera.viewport);
   const places =
     place === 'anywhere'
@@ -750,8 +779,9 @@ export function curveDepth(
       : placesOnLine(shapes, place, pixel);
   const forward = scale(cameraBasis(camera.pose).back, -1);
   const tolerance = occlusionTolerance(pixel);
-  // Curves are drawn over the model, edges behind the faces in front of them.
-  const hidden = facesHide && edges.length > 0 ? occlusion(geometry, camera, section) : null;
+  // Curves are drawn over the model, edges behind the faces in front of them; the faces of the assembly hide its own.
+  const hiding = edges.length > 0 ? [] : around.length > 0 ? (placed?.units ?? []) : null;
+  const hidden = facesHide && hiding !== null ? occlusion(geometry, camera, section, hiding) : null;
   const front = nearestCandidate(
     places,
     ({ point }) => keeps(section, point, tolerance) && hidden?.(point) !== true,

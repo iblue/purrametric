@@ -5,6 +5,8 @@ import type { FrameView, Revived } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import { type ScreenPoint, vec3 } from '@purrametric/viewer/api';
 
+import type { Planar } from './planar';
+
 /** A work plane of a 3D sketch, by the axes of the sketch's frame it holds. */
 export type WorkPlane = 'xy' | 'yz' | 'zx';
 
@@ -93,6 +95,25 @@ export function worldToSketch(frame: Revived<FrameView>, w: SketchPosition): Ske
   return worldToSketchVector(frame, [w[0] - origin[0], w[1] - origin[1], w[2] - origin[2]]);
 }
 
+/** The directions x and y of the coordinates in a plane, in the sketch's coordinates: perpendicular unit vectors. */
+export interface PlaneAxes {
+  readonly x: SketchPosition;
+  readonly y: SketchPosition;
+}
+
+/** The directions of a planar sketch: its own. */
+export const FLAT: PlaneAxes = { x: axisVector(0), y: axisVector(1) };
+
+/** The way `v` as it is seen along the normal of a plane, in the coordinates of the plane. */
+export function alongPlane({ x, y }: PlaneAxes, v: SketchPosition): Planar {
+  return [vec3.dot(v, x), vec3.dot(v, y)];
+}
+
+/** The direction the plane is seen from with its y counterclockwise of its x: x × y. */
+export function normalOf({ x, y }: PlaneAxes): SketchPosition {
+  return vec3.cross(x, y);
+}
+
 /**
  * A plane of the sketch's space with coordinates of its own, in the sketch's coordinates: (u, v) is the position
  * `origin` + u · `x` + v · `y`; its normal is x × y.
@@ -100,10 +121,8 @@ export function worldToSketch(frame: Revived<FrameView>, w: SketchPosition): Ske
  * # Invariants
  * `x` and `y` are perpendicular unit vectors; whoever makes the plane establishes it ([`workPlaneAt`], [`planeAcross`]).
  */
-export interface SketchPlane {
+export interface SketchPlane extends PlaneAxes {
   readonly origin: SketchPosition;
-  readonly x: SketchPosition;
-  readonly y: SketchPosition;
 }
 
 /** The work plane `plane` through `through`: its x and y the two axes of the sketch's frame in it, in its name's order. */

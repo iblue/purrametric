@@ -56,7 +56,7 @@ use pm_geometry::{Curve, CurveEval, PlaneMetric, unroll};
 
 use crate::before::Before;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::entity::{EntityGeometry, FixedCurveEntity, RoundEntity};
+use crate::entity::{Entity, EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::lengths::Lengths;
 use crate::pattern::InstanceMotion;
@@ -294,9 +294,6 @@ impl RoundColumns {
         }
     }
 }
-
-/// The rows of a point held in the plane: its x and its y.
-const PLANAR_ROWS: usize = 2;
 
 /// The orders of a jet: the place itself and its first three derivatives, which G3 takes.
 const JET_ORDERS: usize = 4;
@@ -578,7 +575,7 @@ enum Equation {
         d: usize,
         value: f64,
     },
-    /// The coordinates of point − motion(original), in the plane: a point of an instance of a pattern at its original
+    /// The coordinates of point − motion(original): a point of an instance of a pattern at its original
     /// moved to the instance, with the points of the step as unknowns ([`InstanceMotion::moved`]).
     InInstance {
         point: usize,
@@ -841,15 +838,16 @@ impl Equation {
                 original,
                 motion,
             } => {
-                let plane = |column: usize| Vec2::new(at.x[column], at.x[column + 1]);
-                let moved = motion.moved(plane(original), plane);
-                for k in 0..PLANAR_ROWS {
-                    let mut row = rows.row(at.x[point + k] - moved.place.component(k));
+                let place = |column: usize| at.point(column).value;
+                let moved = motion.moved(place(original), place);
+                for k in 0..at.dimension {
+                    let mut row = rows.row(at.x[point + k] - moved.place[k]);
                     row.grad(1.0, &Grad::unit(point + k));
                     let by = std::iter::once((original, moved.by_original)).chain(moved.by_points());
                     for (column, derivative) in by {
-                        row.grad(-derivative[k].x, &Grad::unit(column))
-                            .grad(-derivative[k].y, &Grad::unit(column + 1));
+                        for j in 0..at.dimension {
+                            row.grad(-derivative.row(k)[j], &Grad::unit(column + j));
+                        }
                     }
                 }
             }
@@ -1294,8 +1292,13 @@ impl System {
             curves: Vec::new(),
             jets: Vec::new(),
         };
-        // A rigid motion keeps an arc an arc: an entity of an instance needs no equation of its own.
-        for (id, e) in sketch.own_entities().filter(|(_, e)| e.instance.is_none()) {
+        // A rigid motion keeps an arc an arc: an entity of an instance needs no equation of its own. Nor does an edge
+        // of the model that is held point by point; on a way that takes the model back it would contradict its points,
+        // which go straight where the arc turns. One that was cut back has an end of the sketch, which its equation
+        // keeps on it.
+        let is_held = |e: &Entity| e.is_taken() && e.geometry.points().into_iter().all(|p| sketch.is_fixed(p));
+        let has_equations = |e: &Entity| e.instance.is_none() && !is_held(e);
+        for (id, e) in sketch.own_entities().filter(|(_, e)| has_equations(e)) {
             match &e.geometry {
                 EntityGeometry::Arc(a) => {
                     builder.push(

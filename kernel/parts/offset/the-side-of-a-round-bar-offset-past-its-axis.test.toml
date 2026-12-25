@@ -1,0 +1,15 @@
+description = "The side of a round bar of radius 5 mm, 10 mm high, is offset by 6 mm behind it. From 5 mm on nothing of the offset is left: past the axis another place of the side lies nearer to the point above every place of it."
+
+# Checked by hand: the solid stays as it was, π · 25 · 10 and 2π · 5 · 10 + 2 · 25π.
+
+[fails]
+feature = "OffsetSurface 1"
+error = "Operation.Offset.NothingLeft"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+genus = 0
+volume = 785.3981633974
+area = 471.2388980385

@@ -115,7 +115,7 @@ export function convertSplineOps(selection: readonly NameId[], lookup: SketchLoo
 }
 
 /**
- * The objects of the model before the sketch among the selection that a kind of derivation takes: all of them but the
+ * The objects outside the sketch among the selection that a kind of derivation takes: all of them but the
  * construction planes for a projection, the faces and curves (no vertices and no points of sketches) for an
  * intersection, the same but the construction curves for an offset, the faces for a silhouette, the construction planes
  * and planar faces for a plane, as the kernel accepts them; none for the boundary of a Surface Sketch.
@@ -151,9 +151,11 @@ export function derivationSources(
 }
 
 /**
- * The operation that takes the objects of the model among the selection into the sketch by a derivation (e.g. a
- * projection, Convert Entities), as construction geometry if asked to; none if the selection holds no object the
- * derivation takes.
+ * The operations that take the objects outside the sketch among the selection into it by a derivation (e.g. a
+ * projection, Convert Entities), as construction geometry if asked to: one for the objects of the model before the
+ * sketch and one per component around, told apart by `componentOf` (a text of its own per component, the same one for
+ * every object of the model), as a derivation follows one part. Empty if the selection holds no object the derivation
+ * takes.
  *
  * # Cost
  * O(selection).
@@ -163,7 +165,12 @@ export function derivationOps(
   lookup: SketchLookup,
   kind: DerivationKindSpec,
   construction: boolean,
+  componentOf: (source: NameId) => string = () => '',
 ): readonly Op[] {
-  const sources = derivationSources(selection, lookup, kind.type);
-  return sources.length === 0 ? [] : [{ type: 'derive', kind, sources: [...sources], construction }];
+  const parts = new Map<string, NameId[]>();
+  for (const source of derivationSources(selection, lookup, kind.type)) {
+    const component = componentOf(source);
+    parts.set(component, [...(parts.get(component) ?? []), source]);
+  }
+  return [...parts.values()].map((sources) => ({ type: 'derive', kind, sources, construction }));
 }

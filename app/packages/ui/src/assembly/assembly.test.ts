@@ -146,6 +146,17 @@ describe('the assembly the 3D view draws', () => {
     expect(unknown.placements).toHaveLength(5);
   });
 
+  it('gives the placements of the components around the names the open sketch knows their objects by', () => {
+    const document = assemblyDocument(editedView([12]));
+    const [occurrence] = document.view.occurrences;
+    if (occurrence === undefined) {
+      throw new Error('the assembly has components');
+    }
+    const known = new Map([[BRACKET_EDGE, 800]]);
+    const shown = shownAssembly(document, { selected: [], hover: null, focus: null }, null, [{ occurrence, known }]);
+    expect(shown.placements.map((placement) => placement.known)).toEqual([known, null, null, null]);
+  });
+
   it('places an inserted component at its point, not turned', () => {
     expect(insertedPose([1, 2, 3])).toEqual({ origin: [1, 2, 3], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] });
   });

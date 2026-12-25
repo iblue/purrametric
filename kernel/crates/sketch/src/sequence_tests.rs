@@ -37,7 +37,7 @@ const SEQUENCES: u64 = 80;
 const CHOSEN: &str = "PM_SEQUENCES";
 
 /// The sequences [`CHOSEN`] names.
-fn chosen() -> Range<u64> {
+pub(crate) fn chosen() -> Range<u64> {
     let chosen = std::env::var(CHOSEN).unwrap_or_else(|_| panic!("{CHOSEN}=first..end"));
     let ends = chosen
         .split_once("..")
@@ -973,7 +973,7 @@ fn cuts_the_leg_of_a_seed(s: &Sketch, edit: &SketchEdit) -> bool {
 }
 
 /// Names what is being done where the sketch itself panics, which does not know it.
-struct Doing<'a>(&'a str);
+pub(crate) struct Doing<'a>(pub(crate) &'a str);
 
 impl Drop for Doing<'_> {
     fn drop(&mut self) {

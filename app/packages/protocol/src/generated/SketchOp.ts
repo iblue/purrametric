@@ -229,6 +229,10 @@ construction: boolean, } | { "type": "removeDerivation",
 /**
  * The derivation.
  */
+derivation: SketchRef, } | { "type": "holdDerivation", 
+/**
+ * The derivation, by its name: one the sketch has.
+ */
 derivation: SketchRef, } | { "type": "setDerivationKind", 
 /**
  * The derivation, by its name: one the sketch has.

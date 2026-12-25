@@ -630,8 +630,8 @@ export const en = {
   'sketch.mirrorPick.sources': 'Change the entities',
   'sketch.pattern.entities': 'Entities',
   'sketch.pattern.entitiesHint': 'Click the entities to repeat; a second click takes one out.',
-  'sketch.pattern.directionHint.first': 'Horizontal, or click a line or a straight edge.',
-  'sketch.pattern.directionHint.second': 'Vertical, or click a line or a straight edge.',
+  'sketch.pattern.directionHint.first': 'Horizontal (X), or click a line or a straight edge.',
+  'sketch.pattern.directionHint.second': 'Vertical (Y), or click a line or a straight edge.',
   'sketch.pattern.directionHint.kept': 'That of its construction line, or click another line or a straight edge.',
   'sketch.pattern.center': 'Centre',
   'sketch.pattern.centerHint': 'Click a point, or a circle or an arc for its centre.',
@@ -664,6 +664,12 @@ export const en = {
   'sketch.derivations': 'Derived geometry',
   'sketch.offsetDistance': 'distance {distance} mm',
   'sketch.editOffset': 'Change the distance',
+  'sketch.link.follows': 'follows {component}',
+  'sketch.link.followsFrom': 'follows {component} as seen from {place}',
+  'sketch.link.none': 'follows nothing',
+  'sketch.link.break': 'Break the link: the geometry stays where it is and no longer follows what it was taken from',
+  'sketch.link.elsewhere':
+    'The link was made while the part was edited as {place}. Edit the part from there to break the link.',
   'sketch.patterns': 'Patterns',
   'sketch.editPattern': 'Edit the pattern',
   'sketch.removePattern': 'Delete the pattern with its instances',
@@ -1613,6 +1619,7 @@ export const en = {
   'log.request.planeWays': 'Find planes of picked objects',
   'log.request.dimensionCandidates': 'Measure dimensions',
   'log.request.snapPoints': 'Snap points',
+  'log.request.sketchSurroundings': 'Objects of a component around the sketch',
   'log.request.unwrapStage': 'Unwrap stage',
   'log.request.dragSketchEntity': 'Drag entity',
   'log.request.openPart': 'Open part',
@@ -2267,6 +2274,9 @@ export const en = {
     'The round or chamfer along {o0} does not fit beside the edge {o1}, which lies between the same faces but is not selected, and would take it away too. Choose a smaller size, or select that edge as well.',
   'error.Operation.Blend.CannotExtend': 'A surface would have to grow beyond its end. A smaller size may help.',
   'error.Operation.Blend.NoCap': 'The round or chamfer cannot be closed at {o0}.',
+  'error.Operation.Blend.WallBeyondEnd':
+    'At {o0} the round or chamfer has to end at {o1}, but it cannot be joined to it there.',
+  'error.Operation.Blend.UntoldEnd': 'Could not determine how the round or chamfer ends at {o0}.',
   'error.Operation.Blend.CornerFailed': 'The corner at {o0} could not be built.',
   'error.Operation.Blend.IntersectionFailed': 'An intersection of the round or chamfer failed.',
   'error.Operation.Blend.WrongMaterial':
@@ -2423,6 +2433,8 @@ export const en = {
   'error.Operation.Freeform.NotSymmetric':
     'Entry {n0} is mirrored, but the net of {o0} is not symmetric about its plane.',
   'error.Operation.Freeform.NotConverged': 'The net of {o0} did not settle to keep its edges.',
+  'error.Operation.Offset.NothingLeft':
+    'Nothing is left of the offset: the distance reaches the centre of curvature of every face. It has to be less than {n0} mm, the radius of {o0}, or go to the other side.',
   'error.Operation.Offset.SurfaceEnds':
     'The surface of {o0} cannot be moved this far: it would reach its centre of curvature, or the surface ends.',
   'error.Operation.Offset.Collapses': '{o0} would keep no length: the faces beside it are moved too far.',
@@ -3725,7 +3737,7 @@ export const en = {
   'tip.openComponentPart': 'Open the part of the component as a document of its own, in place of the assembly.',
   'asm.menu.updateInContext': 'Update In-Context References',
   'tip.updateInContext':
-    'Take the values the part took from other components again from where those components are now.',
+    'Take the planes and the sketch geometry the part took from other components again from where those components are now.',
   'asm.menu.updateFromLibrary': 'Update from Library',
   'tip.updateFromLibrary': 'Take the version of the part the library holds now.',
   'asm.insert.library': 'Library',
@@ -3851,7 +3863,14 @@ export const en = {
   'error.Component.PoseOutside': 'The component would lie outside the model space.',
   'error.Pattern': '{o0}: {error}',
   'error.Mirror.PlaneLost': 'The plane of {o0} is lost: {error}',
-  'error.InContext.Lost': '{o0} lost what it took from the assembly: {error}',
+  'error.InContext.Lost': '{o0} no longer follows what it took from the assembly: {error}',
+  'error.InContext.Mixed':
+    'These objects belong to different components. Take the objects of each component by themselves.',
+  'error.InContext.Taken': '{o0} does not offer this: {error}',
+  'error.InContext.Elsewhere':
+    'The link was made while the part was edited as {o0}. Edit the part from there to break it.',
+  'error.InContext.NotComputed':
+    'A feature before it has an error, or the part is rolled back before it. Repair the part or roll it forward, then update again.',
   'error.InContext.Itself': 'A part cannot take a reference from itself in context.',
   'error.Explode.Motion':
     'The motion of the step is not valid: a direction of no length, an axis of no length or a factor not above 0.',

@@ -196,7 +196,8 @@ impl Search<'_> {
     /// ([`Search::line_starts`]); beyond the limits of the nodes above the open pieces, and where a root along a rim
     /// is not found its piece of the rim, are undecided regions.
     ///
-    /// # Cost Per node a cut patch (about a microsecond: de Casteljau and the cone of the normal of a bicubic patch)
+    /// # Cost
+    /// Per node a cut patch (about a microsecond: de Casteljau and the cone of the normal of a bicubic patch)
     /// and a projection onto the implicit side in closed form, for those near it a signed distance and a cone; an
     /// approximation of P (about 20 µs on a guided loft) at the root and where a node's own one decides; about
     /// log₂(size / leaf) levels in one parameter plane where the general way takes 2 · log₂ in two. Then per rim the

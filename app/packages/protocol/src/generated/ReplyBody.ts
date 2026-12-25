@@ -41,6 +41,7 @@ import type { SnapPointView } from "./SnapPointView";
 import type { SubdElement } from "./SubdElement";
 import type { SubdFindingsView } from "./SubdFindingsView";
 import type { SubdView } from "./SubdView";
+import type { SurroundingObjectView } from "./SurroundingObjectView";
 import type { TranslationView } from "./TranslationView";
 import type { U8Buffer } from "./U8Buffer";
 import type { UnwrapStageView } from "./UnwrapStageView";
@@ -268,7 +269,11 @@ stage: UnwrapStageView, } | { "type": "snapPoints",
 /**
  * The points, in the order the kernel offers them.
  */
-points: Array<SnapPointView>, } | { "type": "inspection", 
+points: Array<SnapPointView>, } | { "type": "sketchSurroundings", 
+/**
+ * The faces, the edges and the vertices of the component.
+ */
+objects: Array<SurroundingObjectView>, } | { "type": "inspection", 
 /**
  * What the kernel knows about the object.
  */

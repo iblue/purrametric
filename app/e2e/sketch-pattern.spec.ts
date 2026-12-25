@@ -26,6 +26,8 @@ import {
   BLOCK,
   clickAt,
   clickWorld,
+  enter,
+  field,
   measureView,
   openSketch,
   openSketchOnBlock,
@@ -78,17 +80,6 @@ async function expectCircles(page: Page, places: readonly Position[]): Promise<v
 
 /** The title of the section the page of a pattern begins with. */
 const PAGE = 'What to pattern';
-
-/** The field `label` of the page, the one of the second direction if `at` is 1. */
-function field(page: Page, label: string, at = 0) {
-  return page.getByRole('textbox', { name: label, exact: true }).nth(at);
-}
-
-/** Types a number into a field of the page and waits for the preview. */
-async function enter(page: Page, label: string, value: number, at = 0): Promise<void> {
-  await field(page, label, at).fill(String(value));
-  await settled(page);
-}
 
 /** Chooses an option of the list `label` of the page. */
 async function option(page: Page, label: string, chosen: string, at = 0): Promise<void> {

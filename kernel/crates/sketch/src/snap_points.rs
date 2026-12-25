@@ -29,11 +29,11 @@ use crate::error::SketchError;
 use crate::graph::intersections;
 use crate::sketch::{Sketch, SketchSpace};
 
-/// A curve to offer points of, placed in the plane of the sketch.
+/// A curve to offer points of, placed in the sketch.
 ///
-/// Invariant: the positions of `geometry` lie in the plane z = 0 of the sketch, and so do those of `points`. The sketch
-/// supplies its solved points directly; the image of an edge or of an entity of an earlier sketch is supplied by the
-/// state, as a derivation takes it.
+/// Invariant: the positions of `geometry` lie in the plane z = 0 of a planar sketch, and so do those of `points`. The
+/// sketch supplies its solved points directly; the image of an edge or of an entity of an earlier sketch is supplied by
+/// the state, as a derivation takes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SnapCurve {
     /// The entity of the sketch, or the object outside it.
@@ -44,6 +44,48 @@ pub struct SnapCurve {
     /// ([`SnapKind::Midpoint`], [`SnapKind::ArcMiddle`]) and its centre ([`SnapKind::Center`]), on the main turn. None
     /// for a curve of the sketch, whose centre and middle are points of the sketch or half the sum of two.
     pub points: Vec<SnapPoint>,
+}
+
+impl SnapCurve {
+    /// This curve outside the sketch and its points under the name `name`: for a sketch that knows the object by
+    /// another name than the state that supplies the curve.
+    ///
+    /// # Cost
+    /// O(points of the curve).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{EntityGeometry, LineEntity, SnapCurve, SnapKind, SnapPoint};
+    ///
+    /// let edge = Name::numbered(None, Token::Import, 1);
+    /// let middle = SnapKind::Midpoint { curve: edge.clone() };
+    /// let curve = SnapCurve {
+    ///     name: edge.clone(),
+    ///     geometry: EntityGeometry::Line(LineEntity { start: -Vec3::X, end: Vec3::X }),
+    ///     points: vec![SnapPoint { position: Vec3::ZERO, seen: Vec3::ZERO, kind: middle, turn: 0 }],
+    /// };
+    /// let known = edge.of_component(&[Name::numbered(None, Token::Component, 2)]);
+    /// let curve = curve.named(&known);
+    /// assert_eq!(curve.name, known);
+    /// assert_eq!(curve.points[0].kind, SnapKind::Midpoint { curve: known });
+    /// ```
+    pub fn named(mut self, name: &Name) -> SnapCurve {
+        for point in &mut self.points {
+            match &mut point.kind {
+                SnapKind::Midpoint { curve }
+                | SnapKind::ArcMiddle { curve }
+                | SnapKind::Center { curve }
+                | SnapKind::Quadrant { curve, .. }
+                | SnapKind::Tangent { curve }
+                | SnapKind::Foot { curve, .. } => curve.clone_from(name),
+                SnapKind::Intersection { .. } => panic!("the points of a curve alone are no intersections"),
+            }
+        }
+        self.name.clone_from(name);
+        self
+    }
 }
 
 /// The axis through the centre of a circle that a quadrant lies on.
@@ -108,9 +150,9 @@ pub enum SnapKind {
 
 /// A point to snap to.
 ///
-/// Invariant: `position` lies in the plane z = 0; `seen` is `position` but for the middle and the centre of a curve
-/// outside the plane, which a pointer finds where the curve is drawn: off the plane by the height of the curve above
-/// it.
+/// Invariant: in a planar sketch `position` lies in the plane z = 0; `seen` is `position` but for the middle and the
+/// centre of a curve outside that plane, which a pointer finds where the curve is drawn: off the plane by the height of
+/// the curve above it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SnapPoint {
     /// Where, in the coordinates of the sketch.

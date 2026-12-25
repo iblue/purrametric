@@ -28,6 +28,7 @@ use crate::content::{
 use crate::derivation::DerivationKind;
 use crate::entity::{EntityGeometry, FixedCurveEntity, TurnCopy};
 use crate::id::{EntityId, SketchPointId};
+use crate::linked::Followed;
 use crate::place::KeptTurns;
 use crate::sketch::{Sketch, SketchSpace};
 
@@ -94,14 +95,15 @@ impl Sketch {
         let (mut work, off) = self.off_faces();
         let ids: Vec<_> = work.live_derivations().map(|(id, _)| id).collect();
         let mut lost = Vec::with_capacity(ids.len() + off.len());
-        for id in ids {
-            let derivation = work.derivations_arena_mut().get_mut(id);
+        let (held, followed) = work.held_where(|_| true);
+        work = held;
+        for (id, Followed { derivation, sources }) in ids.into_iter().zip(followed) {
+            let kind = work.derivation(id).kind;
             lost.push(CopyLoss::Held {
-                derivation: derivation.name.clone(),
-                kind: derivation.kind,
-                sources: std::mem::take(&mut derivation.sources),
+                derivation,
+                kind,
+                sources,
             });
-            derivation.held = true;
         }
         lost.extend(off);
         (work.content(), lost)

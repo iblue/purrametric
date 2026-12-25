@@ -116,7 +116,7 @@
         "CurveSurfaceIntersections": 2,
         "LeafCopies": 3,
         "MatrixRounds": 46,
-        "Projections": 80,
+        "Projections": 76,
         "SurfaceEvaluations": 18,
         "SurfaceIntersections": 1
       }
@@ -177,15 +177,15 @@
       "counters": {
         "CurveEvaluations": 8,
         "LeafCopies": 2,
-        "MatrixRounds": 2,
-        "Projections": 4
+        "MatrixRounds": 2
       }
     },
     {
       "feature": "SpatialSketch 2",
       "counters": {
-        "CurveEvaluations": 100,
+        "CurveEvaluations": 103,
         "LeafCopies": 3,
+        "MatrixRounds": 36,
         "NewtonSolves": 6,
         "NewtonSteps": 6,
         "Projections": 3,
@@ -319,7 +319,7 @@
         "BandParts": 147,
         "CandidatePairs": 172,
         "Classifications": 89,
-        "CurveEvaluations": 64117,
+        "CurveEvaluations": 64165,
         "CurveSurfaceIntersections": 60,
         "FaceIntersections": 4,
         "Fits": 6,
@@ -330,7 +330,7 @@
         "NewtonSteps": 23582,
         "Projections": 14920,
         "RootSteps": 12858,
-        "SurfaceEvaluations": 76091,
+        "SurfaceEvaluations": 76239,
         "SurfaceIntersections": 4
       }
     }

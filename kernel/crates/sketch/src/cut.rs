@@ -7,8 +7,10 @@
 //! - **Every point a piece has stays.** The others (a trimmed end, the mid point of an arc, whose pieces get new mid
 //!   points) are deleted like those of a deleted entity, unless they are needed as told below.
 //! - **The pieces stay on the same carrier:** two pieces of a line get `Collinear`; two pieces of an arc or a circle
-//!   share the centre point, and if they share no end point they get `EqualRadius`. Two pieces of a conic have a
-//!   triangle each and stay `Tangent` where they meet.
+//!   share the centre point, and if they share no end point they get `EqualRadius`. In a spatial sketch the plane of an
+//!   arc is that of its points, so two pieces also have to stay in one: they get `Tangent` at the end they share, else
+//!   the start and the middle of the second lie on the first (`PointOnCurve`), which gives it the radius as well. Two
+//!   pieces of a conic have a triangle each and stay `Tangent` where they meet.
 //! - **Constraints on the carrier** (direction, radius, centre, distances to the straight line or circle, tangency
 //!   anywhere, a point on the curve) go to the first piece; on the same carrier they mean the same for every piece. A
 //!   piece of a conic can be so short that its points do not say any more where the conic runs at a point on it
@@ -56,9 +58,9 @@ use crate::entity::{
     EntityGeometry, InterpolatingSplineEntity, LineEntity, unit_nodes,
 };
 use crate::error::SketchError;
-use crate::graph::intersections;
+use crate::graph::{intersect_in, intersections};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
-use crate::sketch::{Sketch, in_plane};
+use crate::sketch::{Sketch, SketchSpace};
 
 /// Factor of the reach of an extension over [`MODEL_EXTENT`]: two points of the model space lie at most 2·√3 ≈ 3.5
 /// times the extent apart, so an extension over 4 times the extent meets every target in the model space.
@@ -134,7 +136,7 @@ impl Sketch {
         }
         let position = match at {
             SplitPlace::At(at) => self.point(at).position,
-            SplitPlace::Nearest(position) => in_plane(position),
+            SplitPlace::Nearest(position) => self.placed(position),
         };
         // A fit point lies at its parameter, also where the spline passes it at another one again.
         let node = match at {
@@ -204,7 +206,7 @@ impl Sketch {
             .into_iter()
             .map(|[(a, ()), (b, ())]| (a, b))
             .collect();
-        let pick = in_plane(pick);
+        let pick = self.placed(pick);
         let mut picked = 0;
         let mut nearest = f64::INFINITY;
         for (i, &(a, b)) in ranges.iter().enumerate() {
@@ -256,9 +258,10 @@ impl Sketch {
 
     /// Extends a line or an arc at `end` to its nearest intersection with `target` beyond that end and keeps the end
     /// there with `PointOnCurve` if the target takes it ([`Sketch::hold_on`]). An arc keeps its centre and grows around
-    /// it, short of closing on its other end; its mid point moves to the middle. Other entities that share the end
-    /// point move with it, and so do the images of the end about lines ([`Sketch::carry_images`]). Returns the name of
-    /// the new constraint, if there is one.
+    /// it, short of closing on its other end; its mid point moves to the middle or, where something else holds it, gives
+    /// way to a new one ([`Sketch::move_middle`]). Other entities that share the end point move with it, and so do the
+    /// images of the end about lines ([`Sketch::carry_images`]). Returns the names of the new constraint, if there is
+    /// one, and of what a new middle brings.
     ///
     /// # Preconditions
     /// The end is not held ([`Sketch::refuse_held`]).
@@ -334,9 +337,7 @@ impl Sketch {
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => unreachable!("only lines and arcs are extended"),
         };
-        let intersection = curve
-            .curve
-            .intersect_curve_in_plane(&other.curve, (lo, hi), (other.t0, other.t1), LINEAR_RESOLUTION, Vec3::Z)
+        let intersection = intersect_in(self.space(), &curve.curve, (lo, hi), &other.curve, (other.t0, other.t1))
             .map_err(|_| SketchError::IntersectionFailed {
                 a: e.name.clone(),
                 b: target_entity.name.clone(),
@@ -368,12 +369,62 @@ impl Sketch {
             return Err(SketchError::NoIntersection(e.name));
         };
         self.set_position(end, curve.curve.eval(t));
-        if let EntityGeometry::Arc(a) = &e.geometry {
+        let mut of_middle = Vec::new();
+        if matches!(e.geometry, EntityGeometry::Arc(_)) {
             let (from, to) = if at_end { (curve.t0, t) } else { (t, curve.t1) };
-            self.set_position(a.mid, curve.curve.eval((from + to) / 2.0));
+            of_middle = self.move_middle(entity, curve.curve.eval((from + to) / 2.0))?;
         }
         self.carry_images(end);
-        Ok(self.hold_on(end, target).into_iter().collect())
+        Ok(self.hold_on(end, target).into_iter().chain(of_middle).collect())
+    }
+
+    /// Gives an arc whose extent changed its middle at `position`. The point that is its middle goes there if it is
+    /// that and nothing else ([`Sketch::is_middle_alone`]) and not held. Otherwise the arc gets a new one, and the old
+    /// one stays, held on the circle, for what is said of it; one of an instance that is alone goes with it.
+    ///
+    /// # Returns
+    /// The names of the new middle, if there is one, and of the constraint that holds the old one, if it stays.
+    ///
+    /// # Preconditions
+    /// `arc` is an arc.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::check_constraint`].
+    ///
+    /// # Cost
+    /// That of [`Sketch::is_middle_alone`].
+    pub(crate) fn move_middle(&mut self, arc: EntityId, position: Vec3) -> Result<Vec<Name>, SketchError> {
+        let middle = self.entity(arc).geometry.arc().mid;
+        let is_alone = self.is_middle_alone(middle);
+        if is_alone && !self.is_held(middle) {
+            self.set_position(middle, position);
+            return Ok(Vec::new());
+        }
+        let (new, name) = self.insert_point(position);
+        self.replace_in(arc, middle, new);
+        if is_alone && self.point(middle).instance.is_some() {
+            return Ok(vec![name]);
+        }
+        let on_circle = Constraint::Geometric(GeometricConstraint::PointOnCurve {
+            point: middle,
+            curve: arc,
+        });
+        self.check_constraint(&on_circle)?;
+        Ok(vec![name, self.insert_constraint(on_circle).1])
+    }
+
+    /// True if a point is the middle of one arc and nothing else: no other entity and no constraint uses it, nor one
+    /// of the points that repeat it in an instance or on another turn, beyond the arc each of these is the middle of.
+    ///
+    /// # Preconditions
+    /// The point is the middle of an arc.
+    ///
+    /// # Cost
+    /// O(points), and O(entities + constraints) per point that repeats it.
+    pub(crate) fn is_middle_alone(&self, middle: SketchPointId) -> bool {
+        self.points()
+            .filter(|&(id, _)| self.origins_of(id).any(|origin| origin == middle))
+            .all(|(id, _)| self.entities_on_point(id).len() <= 1 && self.constraints_on_point(id).is_empty())
     }
 
     /// Keeps a point of an edit on a curve with `PointOnCurve` if the curve takes that constraint
@@ -501,7 +552,7 @@ impl Sketch {
                     let at = self.point(end.point).position;
                     let (own, place) = if end.cut {
                         // The derivative by the parameter of the piece.
-                        let d = in_plane(curve.curve.derivative(end.t)) * size;
+                        let d = self.placed(curve.curve.derivative(end.t)) * size;
                         (None, InterpolatingSplineEntity::handle_place(k, at, d))
                     } else if let Some(&h) = spline.handles()[k] {
                         let place = at + (self.point(h).position - at) * size;
@@ -806,17 +857,27 @@ impl Sketch {
             names.push(name);
         }
         if let [a, b] = ids[..] {
-            let tie = match &pieces[0] {
-                EntityGeometry::Line(_) => Some(GeometricConstraint::Collinear { line_a: a, line_b: b }),
-                EntityGeometry::Arc(_) if pieces[0].shared_end(&pieces[1]).is_none() => {
-                    Some(GeometricConstraint::EqualRadius { a, b })
+            let ties = match (&pieces[0], &pieces[1]) {
+                (EntityGeometry::Line(_), _) => vec![GeometricConstraint::Collinear { line_a: a, line_b: b }],
+                (EntityGeometry::Arc(_), EntityGeometry::Arc(second)) => {
+                    match (self.space(), pieces[0].shared_end(&pieces[1])) {
+                        (SketchSpace::Planar, Some(_)) => Vec::new(),
+                        (SketchSpace::Planar, None) => vec![GeometricConstraint::EqualRadius { a, b }],
+                        (SketchSpace::Spatial, Some(_)) => {
+                            vec![GeometricConstraint::Tangent { curve_a: a, curve_b: b }]
+                        }
+                        // Half of the arc apart seen from the centre, never opposite each other: they give its plane.
+                        (SketchSpace::Spatial, None) => [second.start, second.mid]
+                            .map(|point| GeometricConstraint::PointOnCurve { point, curve: a })
+                            .to_vec(),
+                    }
                 }
                 // Two pieces of a spline that meet at one cut, where the curve runs on through their common point,
                 // stay smooth there: by control points curvature continuous, through points tangent by their legs at
                 // the cut, as continuity of higher order does not take them. Two that meet where the curve crosses
                 // itself are not tied.
-                EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_) => {
-                    pieces[0].shared_end(&pieces[1]).and_then(|at| {
+                (EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_), _) => {
+                    let smooth = pieces[0].shared_end(&pieces[1]).and_then(|at| {
                         let mut legs = created.legs.iter().filter(|(end, _, _, _)| *end == at);
                         match (legs.next(), legs.next()) {
                             (Some(&(_, s, leg_a, _)), Some(&(_, t, leg_b, _))) if same_place(&curve, s, t) => {
@@ -832,23 +893,27 @@ impl Sketch {
                             }
                             _ => None,
                         }
-                    })
+                    });
+                    smooth.into_iter().collect()
                 }
                 // At the point both end at; a conic does not cross itself, so none is where they do not meet.
-                EntityGeometry::Conic(_) if pieces[0].shared_end(&pieces[1]).is_some() => {
-                    Some(GeometricConstraint::Tangent { curve_a: a, curve_b: b })
+                (EntityGeometry::Conic(_), _) if pieces[0].shared_end(&pieces[1]).is_some() => {
+                    vec![GeometricConstraint::Tangent { curve_a: a, curve_b: b }]
                 }
-                EntityGeometry::Arc(_)
-                | EntityGeometry::Point(_)
-                | EntityGeometry::Circle(_)
-                | EntityGeometry::Ellipse(_)
-                | EntityGeometry::EllipticalArc(_)
-                | EntityGeometry::Conic(_)
-                | EntityGeometry::Text(_)
-                | EntityGeometry::FixedCurve(_)
-                | EntityGeometry::FixedPlane(_) => None,
+                (
+                    EntityGeometry::Arc(_)
+                    | EntityGeometry::Point(_)
+                    | EntityGeometry::Circle(_)
+                    | EntityGeometry::Ellipse(_)
+                    | EntityGeometry::EllipticalArc(_)
+                    | EntityGeometry::Conic(_)
+                    | EntityGeometry::Text(_)
+                    | EntityGeometry::FixedCurve(_)
+                    | EntityGeometry::FixedPlane(_),
+                    _,
+                ) => Vec::new(),
             };
-            if let Some(tie) = tie {
+            for tie in ties {
                 let (_, name) = self.insert_constraint(Constraint::Geometric(tie));
                 created.constraints.push(name);
             }
