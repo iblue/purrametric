@@ -58,8 +58,8 @@ pub enum CarriageError {
         piece: usize,
     },
     /// The tangent of the piece turns round on so short a way that no part of it is narrow enough to carry a frame
-    /// ([`CARRIAGE_CONE_HALF_ANGLE_MAX`]): a cusp but for the linear resolution, behind which the frame could stand
-    /// either way.
+    /// ([`CARRIAGE_CONE_HALF_ANGLE_MAX`]): a cusp but for the linear resolution, or a straight line there and back.
+    /// Behind it the frame could stand either way.
     Turnaround {
         /// The piece, by its position in the chain.
         piece: usize,
@@ -144,7 +144,8 @@ impl ChainCarriage {
     ///
     /// # Errors
     /// [`CarriageError::Unsupported`] for a piece without the higher derivatives of its curve in closed form;
-    /// [`CarriageError::Turnaround`] for one in space that is a cusp but for the linear resolution.
+    /// [`CarriageError::Turnaround`] for one in space that is a cusp but for the linear resolution, and for one that
+    /// runs back on itself along a straight line.
     ///
     /// # Cost
     /// A motion per stage; a tangent cone per part tried.
@@ -509,9 +510,15 @@ impl ChainCarriage {
 }
 
 /// The parts of the range of a piece, ascending in the parameter of its curve, each narrow enough to be carried by one
-/// motion; none where the tangent cone of a part does not narrow within [`CARRIAGE_HALVINGS_MAX`] halvings.
+/// motion: the whole range of a curve in a plane, whose frame turns about the normal of the plane however far. None
+/// where the tangent cone of a part does not narrow within [`CARRIAGE_HALVINGS_MAX`] halvings, also of a curve that is
+/// straight to the linear resolution: one that folds back on itself has no plane in which its tangent turns round.
+///
+/// # Cost
+/// The plane of the curve, and a tangent cone per part tried.
 fn parts(p: &ChainPiece) -> Option<Vec<(f64, f64)>> {
-    if !matches!(p.curve.plane(LINEAR_RESOLUTION), CurvePlane::Spatial) {
+    let plane = p.curve.plane(LINEAR_RESOLUTION);
+    if let CurvePlane::In(_) = plane {
         return Some(vec![(p.t0, p.t1)]);
     }
     let mut parts = Vec::new();
@@ -533,7 +540,11 @@ fn parts(p: &ChainPiece) -> Option<Vec<(f64, f64)>> {
             open.push((lo, middle, depth + 1));
         }
     }
-    Some(parts)
+    match plane {
+        // A straight curve that does not turn round is carried by one motion.
+        CurvePlane::Straight | CurvePlane::In(_) => Some(vec![(p.t0, p.t1)]),
+        CurvePlane::Spatial => Some(parts),
+    }
 }
 
 #[cfg(test)]

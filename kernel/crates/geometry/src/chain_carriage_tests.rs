@@ -470,6 +470,24 @@ fn a_spline_whose_last_span_is_a_ten_thousandth_of_a_millimetre_long_carries_its
 }
 
 #[test]
+fn a_straight_spline_carries_its_frame_unless_it_runs_back_on_itself() {
+    let spline = |ys: &[f64], aside: f64| {
+        // As far aside as the linear resolution does not tell from a straight line.
+        let points = ys.iter().enumerate().map(|(i, &y)| Vec3::new(aside * i as f64, y, 3.0));
+        Curve::Nurbs(Arc::new(NurbsCurve::bezier(points.collect()).expect("regular")))
+    };
+    // The handles overlap, but the curve goes one way.
+    assert!(is_carried_there_and_back(
+        &spline(&[0.0, 10.0, 5.0, 15.0], 0.0),
+        1e-12,
+        "one way"
+    ));
+    // Ten out and forty back: no plane says about which axis the tangent turns round.
+    let back = spline(&[0.0, 10.0, -30.0], 1e-9);
+    assert!(!is_carried_there_and_back(&back, 1e-12, "there and back"));
+}
+
+#[test]
 fn a_spline_on_its_way_to_a_cusp_carries_its_frame_until_it_is_refused() {
     // The curve in the plane has a cusp in its middle; the nearer its height brings it to that, the shorter the turn.
     let heights = std::iter::successors(Some(100.0), |height| Some(height * 0.6));
