@@ -17,9 +17,11 @@ import {
   AXIS_FORESHORTENED,
   AXIS_PX,
   axisNear,
+  axisSeen,
   EDGE_ON,
   nextWorkPlane,
   shownWorkPlane,
+  type SpaceView,
   sketchToWorld,
   WORK_PLANES,
   inPlane,
@@ -80,21 +82,45 @@ describe('the work planes', () => {
   });
 });
 
+/** A view along `sight` that shows positions where `toScreen` says. */
+function view(toScreen: SpaceView['toScreen'], sight: SketchPosition): SpaceView {
+  return { toScreen, sight, onAxis: () => null };
+}
+
 describe('the axis the pointer follows', () => {
   const anchor: SketchPosition = [0, 0, 0];
+  const fromTheSide = view(oblique, [0.3, 0.3, -0.9]);
 
   it('is the one the pointer is near on the screen, not near the anchor', () => {
-    expect(axisNear({ x: 50, y: 3 }, anchor, oblique, [0.3, 0.3, -0.9])).toBe(0);
-    expect(axisNear({ x: -40, y: -42 }, anchor, oblique, [0.3, 0.3, -0.9])).toBe(2);
-    expect(axisNear({ x: 2 * AXIS_PX - 1, y: 0 }, anchor, oblique, [0.3, 0.3, -0.9])).toBeNull();
-    expect(axisNear({ x: 50, y: AXIS_PX + 1 }, anchor, oblique, [0.3, 0.3, -0.9])).toBeNull();
+    expect(axisNear({ x: 50, y: 3 }, anchor, fromTheSide)).toEqual({ axis: 0, off: 3 });
+    expect(axisNear({ x: -40, y: -42 }, anchor, fromTheSide)?.axis).toBe(2);
+    expect(axisNear({ x: 2 * AXIS_PX - 1, y: 0 }, anchor, fromTheSide)).toBeNull();
+    expect(axisNear({ x: 50, y: AXIS_PX + 1 }, anchor, fromTheSide)).toBeNull();
+  });
+
+  it('is one of those asked about', () => {
+    expect(axisNear({ x: 50, y: 3 }, anchor, fromTheSide, [1, 2])).toBeNull();
+    expect(axisNear({ x: 50, y: 3 }, anchor, fromTheSide, [0, 1])?.axis).toBe(0);
   });
 
   it('is never one that points at the viewer', () => {
     // From above, z points at the viewer and has no direction on the screen.
-    expect(axisNear({ x: 0, y: -50 }, anchor, fromAbove, [0, 0, -1])).toBe(1);
+    expect(axisNear({ x: 0, y: -50 }, anchor, view(fromAbove, [0, 0, -1]))?.axis).toBe(1);
     const nearlyAlongZ: SketchPosition = [AXIS_FORESHORTENED / 2, 0, -1];
-    expect(axisNear({ x: 1, y: 40 }, anchor, oblique, nearlyAlongZ)).not.toBe(2);
+    expect(axisNear({ x: 1, y: 40 }, anchor, view(oblique, nearlyAlongZ))?.axis).not.toBe(2);
+  });
+
+  it('is seen in pixels along it from the anchor and off it, or not at all', () => {
+    expect(axisSeen({ x: -30, y: 4 }, anchor, 0, fromTheSide)).toEqual({ along: -30, off: 4 });
+    expect(axisSeen({ x: 0, y: 0 }, anchor, 2, view(fromAbove, [0, 0, -1]))).toBeNull();
+    expect(
+      axisSeen(
+        { x: 0, y: 0 },
+        anchor,
+        0,
+        view(() => null, [0, 0, -1]),
+      ),
+    ).toBeNull();
   });
 });
 

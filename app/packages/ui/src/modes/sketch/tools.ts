@@ -10,6 +10,7 @@ import type { ScreenPoint } from '@purrametric/viewer/api';
 import type { ChamferOptions } from './chamfer-tool';
 import type { DimensionGeometry } from './dimension-geometry';
 import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
+import type { DragWay } from './drag-way';
 import type { OutsideCurves } from './guides';
 import type { MirrorPicks } from './mirror-tool';
 import type { PatternDraft } from './pattern-draft';
@@ -78,6 +79,11 @@ export interface ToolInput {
    */
   readonly instance?: Revived<InstanceIndex> | null;
   readonly screen: ScreenPoint;
+  /**
+   * The way the drag of what the tool holds in a 3D sketch goes (see `DragWay`), with the place of the pointer on it,
+   * whatever object it snaps to; none if not given.
+   */
+  readonly drag?: { readonly way: DragWay; readonly place: SketchPosition | null } | null;
   /** Whether the selection is extended (Ctrl, Shift or Cmd held). */
   readonly toggle: boolean;
 }
@@ -295,6 +301,8 @@ export interface SketchTool<S> {
    * of a 3D sketch and the axes the pointer follows there pass through it while there is no anchor; none if not given.
    */
   held?(state: S): SketchPosition | null;
+  /** The way the drag of what the tool holds goes from there (see `DragWay`); none if it drags nothing or not given. */
+  way?(state: S): DragWay | null;
   /**
    * The state after the user took another work plane: what the tool moves goes on from where it is now; unchanged if
    * not given.
@@ -346,6 +354,7 @@ export interface ToolInstance {
   preview(cursor: Snap | null): ToolPreview;
   anchor(): SketchPosition | null;
   held(): SketchPosition | null;
+  way(): DragWay | null;
   /** Takes over another work plane (see `SketchTool.onNewPlane`). */
   takePlane(lookup: SketchLookup): void;
   labelOf(lookup: SketchLookup): DimensionGeometry | null;
@@ -393,6 +402,7 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     preview: (cursor) => tool.preview(state, cursor),
     anchor: () => tool.anchor(state),
     held: () => tool.held?.(state) ?? null,
+    way: () => tool.way?.(state) ?? null,
     takePlane(lookup) {
       state = tool.onNewPlane?.(state, lookup) ?? state;
     },

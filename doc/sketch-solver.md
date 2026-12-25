@@ -132,6 +132,20 @@ What is pulled depends on what the user grabbed:
 | a line, a spline, an arc whose radius the constraints hold (a rounded corner) | every point of it by the way of the pointer from where it was grabbed, each to its own line of sight |
 | an arc whose radius can change | its centre stays, and the radius goes out to where the line of sight meets the plane of the arc; not to the place itself, whose distance from the centre says nothing where it lies off that plane |
 
+The place itself is chosen by the application, as the work plane, the axis across it and an edge of the model may lie under one pixel, far from each other in depth, and nobody sees that before the view turns. So a dragged object lies on the work plane through where it was grabbed or on the axis across that plane through the same place, and nothing the pointer only passes over takes it off them. The pointer tells which of the two as it sets out, 14 pixels from where it began:
+
+| The way so far | The pointer | The way from there |
+|---|---|---|
+| not told yet | within 3.5 pixels of the axis across the plane, and no axis of the plane as near | along the axis |
+| not told yet | anywhere else | on the plane, along an axis of it where the pointer is near one |
+| along the axis | within 14 pixels of it, or half as far off it as it has gone along it | along the axis |
+| along the axis | farther off | on the plane, at the height where the drag began |
+| on the plane | anywhere, also over the axis | on the plane |
+
+A drag straight on never changes its way, as the angle that leaves the axis (27°) is wider than the one that takes it (14°). A height is thus something the user lets go at: the next drag begins there. Leaving the axis goes back to the height of the beginning, and not on at the height it has come to, since a hand that sets out along the axis by chance would otherwise take the object to a height nobody asked for. Tab takes another plane, through where the object is then, and the way is told anew. With Ctrl held the pointer follows no axis, and the drag goes on the plane.
+
+A dragged point that comes over an object (a point, a curve, an edge of the model) shows it and stays on its way. It goes to the object when it is let go there, and gets its relation. In a planar sketch, where everything lies in one plane, it goes there at once.
+
 A drag has no memory: every step seeks the solution closest to the one before it, not to the sketch as it was when the drag began. Closest to the beginning, an arc whose middle is pulled around its centre would hold on to where its ends were until they collapse, instead of turning along. The price is that a sketch may go on moving, by less and less, while the pointer moves out of its reach, where that takes the point a little nearer.
 
 **11. An edit that can only take an entity to nothing is refused.** The rows hold for an entity of no size as well (2), so constraints that contradict each other for every line there is are fulfilled by a line of no length: horizontal and vertical at once, or a chamfer as long as its line. After such an edit the sketch is solved, but its regions and the features on it fail, at a place that says nothing about the cause. So where an entity of the user has a size in the sketch before the edit, or a new one as the edit makes it, and none in the solution that is taken, the edit is refused. A line whose end is merged into a point that lies on its other end had one, with its own end. The refusal names the constraints that hold the size at nothing: those the size depends on beside the start (5), where the constraints before the edit come first. It names the entity instead where one constraint does so alone, e.g. a length of 0, which contradicts no other; where a tool made one of them in this edit, e.g. the distance of a chamfer, as the user cannot see what a refused edit made; and where none are found.

@@ -28,6 +28,11 @@ const PLANE_AXES: Readonly<
   zx: { first: 2, second: 0, normal: 1 },
 };
 
+/** The axes of the work plane `plane`: the two in it, in the order of its name, and the one across it. */
+export function workPlaneAxes(plane: WorkPlane): (typeof PLANE_AXES)[WorkPlane] {
+  return PLANE_AXES[plane];
+}
+
 /**
  * The absolute cosine between the view direction and the normal of a work plane below which the plane is seen edge-on
  * and a position on it under the pointer jumps far with every pixel: 0.12 is an angle of about 7° between the plane and
@@ -171,45 +176,66 @@ export const AXIS_FORESHORTENED = 0.15;
 /** How far in pixels the pointer may be off an axis through the anchor to follow it, as for the guides of the plane. */
 export const AXIS_PX = 7;
 
+/** How a 3D sketch is seen: what tells where the pointer is against the axes of the sketch's frame. */
+export interface SpaceView {
+  /** Where a position of the sketch is seen, or none behind the viewer. */
+  readonly toScreen: (position: SketchPosition) => ScreenPoint | null;
+  /** The line of sight in the sketch's coordinates. */
+  readonly sight: SketchPosition;
+  /** The position on an axis through the anchor nearest the pointer, or none where the axis runs along the view. */
+  readonly onAxis: (at: ScreenPoint, anchor: SketchPosition, axis: AxisIndex) => SketchPosition | null;
+}
+
 /**
- * The axis of the sketch's frame through `anchor` that the pointer at `at` follows: the one it is nearest to on the
- * screen, within [`AXIS_PX`] of it and more than twice that far from the anchor along it (nearer, every axis is nearly
- * each); none if there is none, and never one that points at the viewer (`view`, the line of sight in the sketch's
- * coordinates, see [`AXIS_FORESHORTENED`]).
+ * Where the pointer at `at` is seen against the axis `axis` through `anchor`, in pixels: how far `along` it from the
+ * anchor, negative against it, and how far `off` it. None for an axis that points at the viewer (see
+ * [`AXIS_FORESHORTENED`]) or an anchor that is not seen.
  *
  * # Cost
- * Three projections.
+ * Two projections.
+ */
+export function axisSeen(
+  at: ScreenPoint,
+  anchor: SketchPosition,
+  axis: AxisIndex,
+  { toScreen, sight }: SpaceView,
+): { readonly along: number; readonly off: number } | null {
+  const unit = axisVector(axis);
+  // |axis × sight| for the unit axis.
+  if (vec3.length(vec3.cross(unit, sight)) < AXIS_FORESHORTENED) {
+    return null;
+  }
+  const [origin, end] = [toScreen(anchor), toScreen(vec3.addScaled(anchor, unit, 1))];
+  if (!origin || !end) {
+    return null;
+  }
+  const [ux, uy] = [end.x - origin.x, end.y - origin.y];
+  const length = Math.hypot(ux, uy);
+  const [wx, wy] = [at.x - origin.x, at.y - origin.y];
+  return { along: (wx * ux + wy * uy) / length, off: Math.abs(wx * uy - wy * ux) / length };
+}
+
+/**
+ * The axis among `axes` of the sketch's frame through `anchor` that the pointer at `at` follows, with how far in pixels
+ * it is off it: the one it is nearest to on the screen, within [`AXIS_PX`] of it and more than twice that far from the
+ * anchor along it (nearer, every axis is nearly each); none if there is none, and never one that points at the viewer
+ * (see [`axisSeen`]).
+ *
+ * # Cost
+ * Two projections per axis.
  */
 export function axisNear(
   at: ScreenPoint,
   anchor: SketchPosition,
-  toScreen: (position: SketchPosition) => ScreenPoint | null,
-  view: SketchPosition,
-): AxisIndex | null {
-  const origin = toScreen(anchor);
-  if (!origin) {
-    return null;
-  }
+  view: SpaceView,
+  axes: readonly AxisIndex[] = AXES,
+): { readonly axis: AxisIndex; readonly off: number } | null {
   let best: { readonly axis: AxisIndex; readonly off: number } | null = null;
-  for (const axis of AXES) {
-    // |axis × view| for the unit axis: the components of the view across it.
-    const [a, b] = AXES.filter((other) => other !== axis).map((other) => view[other]);
-    if (Math.hypot(a ?? 0, b ?? 0) < AXIS_FORESHORTENED) {
-      continue;
-    }
-    const unit = axisVector(axis);
-    const end = toScreen([anchor[0] + unit[0], anchor[1] + unit[1], anchor[2] + unit[2]]);
-    if (!end) {
-      continue;
-    }
-    const [ux, uy] = [end.x - origin.x, end.y - origin.y];
-    const length = Math.hypot(ux, uy);
-    const [wx, wy] = [at.x - origin.x, at.y - origin.y];
-    const along = (wx * ux + wy * uy) / length;
-    const off = Math.abs(wx * uy - wy * ux) / length;
-    if (Math.abs(along) > 2 * AXIS_PX && off < AXIS_PX && (!best || off < best.off)) {
-      best = { axis, off };
+  for (const axis of axes) {
+    const seen = axisSeen(at, anchor, axis, view);
+    if (seen && Math.abs(seen.along) > 2 * AXIS_PX && seen.off < AXIS_PX && (!best || seen.off < best.off)) {
+      best = { axis, off: seen.off };
     }
   }
-  return best?.axis ?? null;
+  return best;
 }

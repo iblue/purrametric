@@ -14,6 +14,7 @@ import {
   OFFSET_PAGE,
   placementOps,
 } from './dimensions';
+import type { DragWay } from './drag-way';
 import { offTurn } from './flat';
 import { patternMadeOf } from './pattern-draft';
 import { isSource } from './picks';
@@ -55,6 +56,7 @@ import {
   snapPoint,
   type ToolContext,
   type ToolEffect,
+  type ToolInput,
   type ToolStep,
 } from './tools';
 
@@ -62,15 +64,22 @@ import {
  * What the selection tool pressed: a point or an entity as found on its turn, which a drag moves (from the position it
  * was grabbed at, where it is seen), or a dimension's label, which a drag places. The work plane of a 3D sketch and the
  * axes the pointer follows pass through `through`: where the point was or the entity was grabbed, and once the user
- * took another plane, where it had come to by then.
+ * took another plane, where it had come to by then. From there the drag goes its `way`.
  */
 type Pressed =
-  | { readonly kind: 'point'; readonly point: Seen; readonly through: SketchPosition; readonly at: ScreenPoint }
+  | {
+      readonly kind: 'point';
+      readonly point: Seen;
+      readonly through: SketchPosition;
+      readonly way: DragWay;
+      readonly at: ScreenPoint;
+    }
   | {
       readonly kind: 'curve';
       readonly entity: Seen;
       readonly grab: SketchPosition;
       readonly through: SketchPosition;
+      readonly way: DragWay;
       readonly at: ScreenPoint;
     }
   | { readonly kind: 'label'; readonly constraint: NameId; readonly at: ScreenPoint };
@@ -104,7 +113,7 @@ function pressedOf(hit: SketchHit, lookup: SketchLookup, at: ScreenPoint): Press
     case 'point': {
       const point = { name: hit.name, turn: hit.turn };
       const through = lookup.point(hit.name) && !isFixed(hit.name, lookup) ? lookup.seenPosition(point) : null;
-      return through && { kind: 'point', point, through, at };
+      return through && { kind: 'point', point, through, way: 'open', at };
     }
     case 'curve':
       return lookup.entity(hit.name) && !isFixed(hit.name, lookup)
@@ -113,10 +122,25 @@ function pressedOf(hit: SketchHit, lookup: SketchLookup, at: ScreenPoint): Press
             entity: { name: hit.name, turn: hit.turn },
             grab: hit.position,
             through: hit.position,
+            way: 'open',
             at,
           }
         : null;
   }
+}
+
+/** What is pressed with its drag on the way `way`; as it is without one, and a label, which goes to the pointer. */
+function onWay(pressed: Pressed, way: DragWay | null): Pressed {
+  return way === null || pressed.kind === 'label' ? pressed : { ...pressed, way };
+}
+
+/**
+ * Where a drag takes a point with the pointer at `input`: to what it snaps to. In a 3D sketch an object under the
+ * pointer lies in front of the way of the drag or behind it, so there the point stays on its way, below the mark of the
+ * object, until it is let go (see `droppedOn`): what the pointer only passes over moves nothing in depth.
+ */
+function takenTo({ snap, position, drag }: ToolInput): SketchPosition | null {
+  return drag && snap?.target.kind !== 'free' ? drag.place : (snap?.position ?? position);
 }
 
 /** Whether the sketch still holds what is pressed. */
@@ -171,6 +195,15 @@ function hangingOn({ name: point, turn: on }: Seen, lookup: SketchLookup): Exclu
     }
   }
   return (name, turn) => moving.has(name) || (turn === on && collapsing.has(name));
+}
+
+/**
+ * The last step of the drag of a point, as found on its turn, in a 3D sketch: to the object it is let go on, which the
+ * drag left aside until then (see `takenTo`). None where it was taken along already.
+ */
+function droppedOn(point: Seen, { snap, drag }: ToolInput, lookup: SketchLookup): readonly ToolEffect[] {
+  const target = drag && snap && snap.target.kind !== 'free' ? lookup.fromTurn(point.turn, snap.position) : null;
+  return target ? [{ type: 'drag', point: point.name, target }] : [];
 }
 
 /** The effect that lets the user change the value of an existing dimension. */
@@ -247,14 +280,14 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
         };
       }
       case 'move': {
-        const { pressed } = state;
-        const { position, screen } = event.input;
-        if (!pressed || !position) {
-          return { state, effects: [] };
+        const { position, screen, drag } = event.input;
+        const pressed = state.pressed && onWay(state.pressed, drag?.way ?? null);
+        const moved = takenTo(event.input);
+        if (!pressed || !position || !moved) {
+          return { state: { ...state, pressed }, effects: [] };
         }
         // A slightly shaky click on a point still selects it instead of moving it.
         const dragging = state.dragging || !staysClick(pressed.at, screen);
-        const moved = event.input.snap?.position ?? position;
         const next = { pressed, dragging, label: null, target: dragging ? moved : null };
         switch (pressed.kind) {
           case 'label':
@@ -284,9 +317,15 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
         if (!state.dragging || !pressed) {
           return { state: RELEASED, effects: [] };
         }
-        if (pressed.kind !== 'label') {
-          const ops = pressed.kind === 'point' ? letGo(pressed.point, event.input.snap, context.lookup) : [];
-          return { state: RELEASED, effects: [{ type: 'endDrag', ops }] };
+        if (pressed.kind === 'curve') {
+          return { state: RELEASED, effects: [{ type: 'endDrag', ops: [] }] };
+        }
+        if (pressed.kind === 'point') {
+          const ops = letGo(pressed.point, event.input.snap, context.lookup);
+          return {
+            state: RELEASED,
+            effects: [...droppedOn(pressed.point, event.input, context.lookup), { type: 'endDrag', ops }],
+          };
         }
         const effect = label && moveLabel(pressed.constraint, label, context.lookup);
         return { state: RELEASED, effects: effect ? [effect] : [] };
@@ -311,14 +350,18 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
       : NO_PREVIEW,
   anchor: () => null,
   held: ({ pressed }) => (pressed?.kind === 'point' || pressed?.kind === 'curve' ? pressed.through : null),
+  way: ({ pressed }) => (pressed?.kind === 'point' || pressed?.kind === 'curve' ? pressed.way : null),
   onNewPlane(state, lookup) {
     const { pressed, target } = state;
     switch (pressed?.kind) {
       case 'point':
         // The constraints may have kept it off the pointer.
-        return { ...state, pressed: { ...pressed, through: lookup.seenPosition(pressed.point) ?? pressed.through } };
+        return {
+          ...state,
+          pressed: { ...pressed, through: lookup.seenPosition(pressed.point) ?? pressed.through, way: 'open' },
+        };
       case 'curve':
-        return { ...state, pressed: { ...pressed, through: target ?? pressed.through } };
+        return { ...state, pressed: { ...pressed, through: target ?? pressed.through, way: 'open' } };
       case 'label':
       case undefined:
         return state;

@@ -33,6 +33,7 @@ import { PRIMARY_BUTTON } from '../controller';
 import { KNOB_HIT_PX } from '../knob';
 import type { PlaneBounds } from './grid';
 import { dimensionPlane } from './dimension-geometry';
+import { axisOfWay, type DragWay, wayAt } from './drag-way';
 import { nearestTurn, onTurn, turnsShown } from './flat';
 import { directionsAt, directionsOf, directionsOn, nearestLines, type OutsideCurves, pathsOf } from './guides';
 import { sketchLabels } from './labels';
@@ -69,6 +70,7 @@ import {
   shownWorkPlane,
   sketchToWorld,
   sketchToWorldVector,
+  type SpaceView,
   type WorkPlane,
   workPlaneAt,
   worldToSketch,
@@ -401,9 +403,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     };
   };
 
-  /** What a pointer in a 3D sketch follows: the axes of its frame through the anchor. */
-  const spaceOptionsOf = (open: Revived<SketchView>): SpaceOptions => ({
-    axisAt: (at, anchor) => axisNear(at, anchor, (position) => viewer.project(position, open.frame), viewOf(open)),
+  /** How the open 3D sketch is seen (see `SpaceView`). */
+  const spaceViewOf = (open: Revived<SketchView>): SpaceView => ({
+    toScreen: (position) => viewer.project(position, open.frame),
+    sight: viewOf(open),
     onAxis: (at, anchor, axis) => {
       const world = viewer.pointOnLine(
         at,
@@ -412,8 +415,26 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       );
       return world && worldToSketch(open.frame, world);
     },
-    pixel,
   });
+
+  /** The way the drag of what the tool `of` holds in a 3D sketch goes with the pointer there (see `wayAt`), if any. */
+  const wayOf = (open: Revived<SketchView>, of: ToolInstance, pointer: PointerInput): DragWay | null => {
+    const [way, from] = [of.way(), of.held()];
+    return way !== null && from && open.space === 'spatial'
+      ? wayAt(way, from, pointer.screen, workPlaneOf(open), spaceViewOf(open), !pointer.suppressSnap)
+      : null;
+  };
+
+  /** What a pointer in a 3D sketch follows: the axes of its frame through the anchor, in a drag those of its way. */
+  const spaceOptionsOf = (open: Revived<SketchView>, way: DragWay | null): SpaceOptions => {
+    const view = spaceViewOf(open);
+    return {
+      axisAt: (at, anchor) =>
+        way === null ? (axisNear(at, anchor, view)?.axis ?? null) : axisOfWay(way, anchor, at, workPlaneOf(open), view),
+      onAxis: view.onAxis,
+      pixel,
+    };
+  };
 
   /**
    * Where the open sketch has a point of the model, given in world coordinates: its image in the plane, along the normal
@@ -654,18 +675,24 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     of: ToolInstance,
     settings: UiState = ui.getState(),
   ): ToolInput => {
+    const way = wayOf(open, of, pointer);
     const toSketch = toSketchOf(open, of);
     const model = modelPickOf(open);
     const options = snapOptions(pointer, open, of, settings);
+    const space = spaceOptionsOf(open, way);
+    const from = of.held();
+    const axis = way !== null && from && !options.suppressed ? space.axisAt(pointer.screen, from) : null;
+    const onWay = from && axis !== null ? space.onAxis(pointer.screen, from, axis) : toSketch(pointer.screen);
     return {
       snap:
         open.space === 'spatial'
-          ? snapInSpace(pointer.screen, index, toSketch, followedFrom(of), model, options, spaceOptionsOf(open))
+          ? snapInSpace(pointer.screen, index, toSketch, followedFrom(of), model, options, space)
           : snap(pointer.screen, index, toSketch, of.anchor(), model, options),
       position: toSketch(pointer.screen),
       hit: hitTest(pointer.screen, index, toSketch, model, of.prefers(context(open, settings))),
       instance: nearest(index.markers, pointer.screen, KNOB_HIT_PX)?.index ?? null,
       screen: pointer.screen,
+      drag: way === null ? null : { way, place: onWay },
       toggle: pointer.toggle,
     };
   };

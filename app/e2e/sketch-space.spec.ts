@@ -192,6 +192,51 @@ for (const { kind, ops, grab } of CURVES) {
   });
 }
 
+test('a point of a 3D sketch changes its height only where the drag sets out along z', async ({ page, kernel }) => {
+  await openSketchOnBlock(page, appUrl(kernel), 'in space');
+  await turnView(page, 70, -60);
+  // Beside the block, so that the pointer meets no edge of it.
+  const [x, y, z]: WorldPoint = [-70, -60, 5];
+  const [point] = await draw(page, [pointAt([x, y, z])]);
+  if (point === undefined) {
+    throw new Error('the point was drawn');
+  }
+  const pointerTo = async (place: WorldPoint) => movePointer(page, await worldToPage(page, place));
+
+  // On the work plane first, then across the axis z through where the drag began: seen there, but 30 mm above it.
+  await pointerTo([x, y, z]);
+  await page.mouse.down();
+  await pointerTo([x - 25, y + 10, z]);
+  await pointerTo([x, y, z + 30]);
+  expect((await positionOf(page, point))[2]).toBeCloseTo(z, DIGITS);
+  await pointerTo([x + 25, y + 10, z]);
+  expect((await positionOf(page, point))[2]).toBeCloseTo(z, DIGITS);
+  await pointerTo([x, y, z]);
+  await page.mouse.up();
+  await settled(page);
+
+  // Up along z: let go there, it keeps the height, and the next drag goes on the plane at that height.
+  const [fromX, fromY, fromZ] = await positionOf(page, point);
+  await pointerTo([fromX, fromY, fromZ]);
+  await page.mouse.down();
+  await pointerTo([fromX, fromY, fromZ + 30]);
+  await page.mouse.up();
+  await settled(page);
+  const up = await positionOf(page, point);
+  expect(up[0]).toBeCloseTo(fromX, DIGITS);
+  expect(up[1]).toBeCloseTo(fromY, DIGITS);
+  expect(Math.abs(up[2] - fromZ - 30)).toBeLessThan(1);
+  await pointerTo(up);
+  await page.mouse.down();
+  await pointerTo([fromX - 25, fromY + 10, up[2]]);
+  await page.mouse.up();
+  await settled(page);
+  const aside = await positionOf(page, point);
+  expect(Math.hypot(aside[0] - fromX + 25, aside[1] - fromY - 10)).toBeLessThan(1);
+  expect(aside[2]).toBeCloseTo(up[2], DIGITS);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
 test('a rounded corner of a 3D sketch moves as a whole and keeps its radius', async ({ page, kernel }) => {
   await openSketchOnBlock(page, appUrl(kernel), 'in space');
   await turnView(page, 70, -60);

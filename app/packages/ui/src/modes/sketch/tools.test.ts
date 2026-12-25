@@ -59,6 +59,7 @@ import {
   type ToolContext,
   type ToolEffect,
   type ToolEvent,
+  type ToolInput,
   type ToolInstance,
 } from './tools';
 
@@ -1646,6 +1647,30 @@ describe('SELECT_TOOL', () => {
     const nothing = instantiate(SELECT_TOOL);
     nothing.takePlane(TEST_LOOKUP);
     expect(nothing.held()).toBeNull();
+    expect(nothing.way()).toBeNull();
+  });
+
+  it('keeps a point of a 3D sketch on the way of its drag until it is let go on an object', () => {
+    // The point 3 of the sketch under the pointer, 40 mm behind the work plane the drag goes on.
+    const behind: Snap = { ...snapped(20, 0, { kind: 'point', point: 3, turn: 0 }), position: [20, 0, 40] };
+    const input: ToolInput = {
+      snap: behind,
+      position: [20, 0, 0],
+      hit: null,
+      screen: { x: 20, y: 0 },
+      drag: { way: 'plane', place: [20, 1, 0] },
+      toggle: false,
+    };
+    const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), { kind: 'point', name: 2, turn: 0 })]);
+    expect(instance.way()).toBe('open');
+    expect(instance.handle({ type: 'move', input }, context())).toEqual([
+      { type: 'drag', point: 2, target: [20, 1, 0] },
+    ]);
+    expect(instance.way()).toBe('plane');
+    expect(instance.handle({ type: 'up', input }, context())).toEqual([
+      { type: 'drag', point: 2, target: [20, 0, 40] },
+      { type: 'endDrag', ops: [expect.objectContaining({ type: 'mergePoints' })] },
+    ]);
   });
 
   it('selects what the sketch took from the model and the origin, which cannot move, but drags neither', () => {
