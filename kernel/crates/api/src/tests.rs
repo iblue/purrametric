@@ -12916,6 +12916,30 @@ fn the_solids_of_the_part_are_exported_as_an_stl_file_in_the_envelope() {
 }
 
 #[test]
+fn a_solid_is_exported_closed_where_the_coarse_meshes_of_two_faces_cut_across_the_same_corner() {
+    // The rounds of the lid meet over the corners of the block in arcs of ellipses, which the coarse accuracy samples at
+    // three points: the mesh of the round on either side has the triangle between them.
+    let mut ui = Ui::new();
+    let (_, views) = rounded_block(&mut ui);
+    let solid = NamedBody {
+        body: views[0].bodies[0].name,
+        name: "Rounded".to_string(),
+    };
+    let deviation = 1.0;
+    let coarse = StlDeviationView::Absolute { mm: deviation };
+    for angle in [0.3, 1.0, 3.0] {
+        let (reply, header, envelope) =
+            ui.send_raw(export_stl(vec![solid.clone()], coarse, angle, StlFormatView::Binary));
+        assert!(matches!(reply.result, ReplyResult::Ok { .. }), "{:?}", reply.result);
+        let bytes = u8s(&envelope, &header["result"]["body"]["content"]);
+        let read = pm_exchange::read_stl(bytes).expect("the file reads back");
+        assert!(read[0].mesh.unpaired_sides().is_empty(), "at the angle {angle}");
+        // Within the deviation all over the block of 20 × 10 × 10, whose box has an area of 1000.
+        assert!((read[0].mesh.volume() - 2000.0).abs() < 1000.0 * deviation);
+    }
+}
+
+#[test]
 fn a_transform_moves_or_copies_bodies_reports_its_failures_as_codes_and_survives_the_file() {
     // The block 20 × 10 × 10 with its centre at (10, 5, 5).
     let mut ui = Ui::new();
