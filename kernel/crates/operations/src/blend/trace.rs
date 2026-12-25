@@ -97,7 +97,7 @@ use super::cap::{
     PieceCap, SideWay, UnitedFaces, cap_points, side_way, walks_to_contacts,
 };
 use super::chord::{leads_out, refusal};
-use super::definition::{Chain, End, RunOut, ends_in_a_crease, smooth_for_ball};
+use super::definition::{Chain, End, RunOut, ends_in_a_crease, opens_within, smooth_for_ball};
 use super::sheet::{
     AcrossTheData, CornerOn, Proof, RimUses, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse,
     align_uses, band_region, centre_side, inside, mitre_limit, reversed, tight_band_region, widened_band_region,
@@ -1830,6 +1830,19 @@ impl TracedPiece {
             .expect("only a side whose contact point is a pole, or that ends at an apex, has no contact curve")
     }
 
+    /// The way of the contact point of the side `side` over the piece.
+    ///
+    /// # Preconditions
+    /// As for [`Self::contact`].
+    fn contact_on(&self, side: usize) -> ContactOn<'_> {
+        ContactOn {
+            support: self.supports[side],
+            curve: &self.contact(side).curve,
+            range: self.range,
+            width: self.width,
+        }
+    }
+
     /// Whether the side `side` has a contact point at u ([`Self::contact_point`]): false beyond an end of the data of
     /// its contact curve, where no section of the blend stands.
     ///
@@ -3543,6 +3556,7 @@ mod advance;
 mod end_surface;
 mod envelope;
 mod terminal;
+mod wall_ahead;
 use advance::{Advanced, CornerInputs, FlatEnd};
 use end_surface::EndSurface;
 use envelope::{Envelope, Ridge, Supports};
@@ -4979,8 +4993,10 @@ impl ChordOut {
 /// # Errors
 /// [`BlendError::NoSection`], a geometric limit on a closed chain where the supports alone prove one ([`reported`]);
 /// [`BlendError::NoCap`] where a contact curve does not leave its support within the extension beyond the end of its
-/// chain; [`BlendError::CannotExtend`] where a blend surface ends before the extension; [`BlendError::Overflow`] where
-/// the options allow no resolution of an overflow; [`BlendError::IntersectionFailed`] where a crossing fails;
+/// chain; [`BlendError::CannotExtend`] where a blend surface ends before the extension; [`BlendError::WallBeyondEnd`]
+/// and [`BlendError::UntoldEnd`] for a flat end face that would stand in front of faces that close the band, or may do so
+/// ([`Builder::check_flat_end`]); [`BlendError::Overflow`] where the options allow no resolution of an overflow;
+/// [`BlendError::IntersectionFailed`] where a crossing fails;
 /// [`BlendError::Unsupported`] for what this path does not resolve (see the module).
 ///
 /// # Cost
@@ -5031,6 +5047,8 @@ pub(super) fn trace(
                     first.unwrap_or(BlendError::Overflow(edge, crossed)),
                 ));
             }
+            // The band is built, and what its flat end stands in front of is an answer of its own.
+            Err(failure @ (BlendError::WallBeyondEnd(..) | BlendError::UntoldEnd(_))) => return Err(failure),
             // A sheet reaching farther or a notch is one more try: its failure says less than the first.
             Err(failure) => return Err(reported(world, chains, first.unwrap_or(failure))),
         }
@@ -5835,6 +5853,9 @@ fn trace_guided(
     }
     let mut end_faces = Vec::with_capacity(sections.len() + cap_sections.len() + flats.len());
     for (&(i, k), section) in &sections {
+        if section.grows == [None, None] {
+            builder.check_flat_end(&traced, (i, k), section.vertex)?;
+        }
         pieces.push(builder.end_face(&traced[i], section, joints[&(i, k)])?);
         end_faces.push(EndFace {
             piece: i,
@@ -9737,35 +9758,11 @@ fn support_beyond(
     crossing: &Crossing,
     lane_t: f64,
 ) -> Option<(FaceId, Vec2)> {
-    let face = world.face(piece.supports[side]);
     let passes = |edge: EdgeRef<'_>, t: f64| {
         smooth_for_ball(edge, t, piece.radius)
             || (chain.section.edge_chord().is_some() && chain.passes_between_supports(world, edge))
     };
-    match &crossing.lanes[..] {
-        [span] => {
-            let edge = face.lane_at(span.lane).edge();
-            if !passes(edge, lane_t) {
-                return None;
-            }
-            let beyond = edge.lanes().find(|l| l.face().id() != piece.supports[side])?;
-            Some((beyond.face().id(), beyond.pcurve().eval(lane_t)))
-        }
-        _ => {
-            // Through a vertex of the support: onto the face its continuation enters, if it passes over every edge on
-            // the way there; otherwise an overflow.
-            let through = through_vertex(world, piece, side, crossing)?;
-            let entered = through.entered?;
-            through
-                .crossed
-                .iter()
-                .all(|&e| {
-                    let edge = world.edge(e);
-                    passes(edge, edge.leaving(through.vertex).0)
-                })
-                .then_some(entered)
-        }
-    }
+    piece.contact_on(side).goes_on_to(world, crossing, lane_t, passes)
 }
 
 /// Whether the face `beyond` that the contact curve on `side` of `piece` enters across edges it passes over at
@@ -9925,7 +9922,62 @@ struct VertexCrossing {
     crossed: Vec<EdgeId>,
 }
 
-/// Where the contact on `side` crosses the support Loop at a Vertex v, the Face at v that its
+/// The way of a contact point on the Face it runs on.
+#[derive(Clone, Copy)]
+struct ContactOn<'a> {
+    support: FaceId,
+    /// Its curve in space.
+    curve: &'a Curve,
+    /// The range of the curve.
+    range: (f64, f64),
+    /// The width of the strip.
+    width: f64,
+}
+
+impl ContactOn<'_> {
+    /// The face onto which the contact goes on where its curve crosses the loop of its support at `crossing`, with the
+    /// parameters of the crossing on it: across a single edge the face beyond it (`lane_t` the parameter of the
+    /// crossing on that edge), through a vertex the face its continuation enters ([`through_vertex`]), if it `passes`
+    /// over every edge it crosses on the way there, at the parameter of the edge there. None where it crosses any other
+    /// edge or enters no face.
+    ///
+    /// # Cost
+    /// Across an edge one point of a pcurve; through a vertex that of [`through_vertex`]; and `passes` per edge.
+    fn goes_on_to(
+        self,
+        world: &World,
+        crossing: &Crossing,
+        lane_t: f64,
+        passes: impl Fn(EdgeRef<'_>, f64) -> bool,
+    ) -> Option<(FaceId, Vec2)> {
+        match &crossing.lanes[..] {
+            [span] => {
+                let edge = world.face(self.support).lane_at(span.lane).edge();
+                if !passes(edge, lane_t) {
+                    return None;
+                }
+                let beyond = edge.lanes().find(|l| l.face().id() != self.support)?;
+                Some((beyond.face().id(), beyond.pcurve().eval(lane_t)))
+            }
+            _ => {
+                // Through a vertex of the support: onto the face its continuation enters, if it passes over every edge
+                // on the way there; otherwise an overflow.
+                let through = through_vertex(world, self, crossing)?;
+                let entered = through.entered?;
+                through
+                    .crossed
+                    .iter()
+                    .all(|&e| {
+                        let edge = world.edge(e);
+                        passes(edge, edge.leaving(through.vertex).0)
+                    })
+                    .then_some(entered)
+            }
+        }
+    }
+}
+
+/// Where the `contact` crosses the support Loop at a Vertex v, the Face at v that its
 /// continuation enters, found by the face at v whose surface holds the point [`VERTEX_PROBE_SHARE`] widths beyond v on
 /// the contact curve, at most to the end of the piece. The Edges crossed are the shorter walk around v from the
 /// support across the edges at v (from one lane to its partner, and on in that face to its other lane at v) that
@@ -9934,12 +9986,11 @@ struct VertexCrossing {
 /// # Cost
 /// One point of the contact curve, per face at v a projection and a classification, and the walks around v, each
 /// O(edges at v · lanes of a loop).
-fn through_vertex(world: &World, piece: &TracedPiece, side: usize, crossing: &Crossing) -> Option<VertexCrossing> {
+fn through_vertex(world: &World, contact: ContactOn<'_>, crossing: &Crossing) -> Option<VertexCrossing> {
     if crossing.lanes.len() < 2 || !crossing.in_a_point() {
         return None;
     }
-    let support = piece.supports[side];
-    let contact = piece.contact(side);
+    let support = contact.support;
     let face = world.face(support);
     let v = crossing.lanes.iter().find_map(|span| {
         let edge = face.lane_at(span.lane).edge();
@@ -9954,15 +10005,15 @@ fn through_vertex(world: &World, piece: &TracedPiece, side: usize, crossing: &Cr
         .collect();
     let t = crossing.t0;
     // Where the curve stands still the probe stays at the point.
-    let step = parameter_step(VERTEX_PROBE_SHARE * piece.width, contact.curve.derivative(t).length()).unwrap_or(0.0);
+    let step = parameter_step(VERTEX_PROBE_SHARE * contact.width, contact.curve.derivative(t).length()).unwrap_or(0.0);
     let target = match crossing.kind {
         Transition::Entering => t - step,
         Transition::Leaving | Transition::Touching => t + step,
     };
     let probe = contact.curve.eval(clamp_exact(
         target,
-        piece.range.0,
-        piece.range.1,
+        contact.range.0,
+        contact.range.1,
         "a step along the contact Curve restricted to its span on this piece",
     ));
     let faces: Vec<FaceId> = world
@@ -15650,7 +15701,7 @@ impl<'w> Builder<'w> {
         if crossing.lanes.len() < 2 || !crossing.in_a_point() {
             return first;
         }
-        through_vertex(self.world, piece, side, crossing)
+        through_vertex(self.world, piece.contact_on(side), crossing)
             .and_then(|through| {
                 through
                     .crossed

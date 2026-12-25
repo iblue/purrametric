@@ -18,8 +18,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::{Containment3, Convexity};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::run_out_opening;
 use pm_geometry::{
@@ -32,7 +32,7 @@ use pm_numerics::{
     part_bounds, same_parameter, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
+use pm_topology::{BodyId, BodyKind, BodyRef, EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
 
 use super::chord::refusal;
 use super::course::{Placed, Run, RunPlace, places_on};
@@ -2320,6 +2320,35 @@ pub(super) fn smooth_for_ball(edge: EdgeRef<'_>, t: f64, radius: f64) -> bool {
     })
 }
 
+/// Whether the two faces of `edge` go on into each other at t but for a crease of at most `angle`, in radians: by its
+/// stored flag, or where they open there by no more.
+///
+/// # Cost
+/// That of [`smooth_for_ball`].
+pub(super) fn opens_within(edge: EdgeRef<'_>, t: f64, angle: f64) -> bool {
+    smooth_across(edge, t, |opening| {
+        compare_with_tolerance(opening, angle, ANGULAR_RESOLUTION) != Comparison::Greater
+    })
+}
+
+/// Whether a blend works at `p`: in the material of `body` where it is `convex` and takes some away, in the air where it is
+/// concave and fills it. False on the boundary, where nothing is taken away or filled, and where a sheet does not tell its
+/// sides.
+///
+/// # Cost
+/// A classification against the body, which builds an index of its faces.
+pub(super) fn works_at(body: BodyRef<'_>, p: Vec3, convex: bool) -> bool {
+    let lies = match body.kind() {
+        BodyKind::Solid => Some(body.classify(p, None)),
+        BodyKind::Sheet => body.side(p, None),
+    };
+    match lies {
+        Some(Containment3::Inside) => convex,
+        Some(Containment3::Outside) => !convex,
+        Some(Containment3::OnFace(..)) | None => false,
+    }
+}
+
 /// The largest angle at which an edge goes on and a crease lies across a chain for [`ends_in_a_crease`], in radians: 30
 /// degrees. A rectangle swept along a line and an arc tangent to it creases by up to 17 degrees at a twist of 90 degrees
 /// (measured on a part of 59 by 24 mm with a radius of 62 mm), and the balls of the blends reach over the crease from
@@ -2980,6 +3009,24 @@ mod tests {
     use crate::OperationsWorld;
     use crate::blend::{NARROW_KINK, WIDE_KINK};
     use crate::blend_tests::pentagon_loft;
+
+    #[test]
+    fn a_convex_blend_works_in_the_material_and_a_concave_one_beside_it() {
+        let mut world = World::new();
+        let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 4.0, 4.0));
+        let body = world.body(body);
+        for (p, convex, concave) in [
+            (Vec3::new(2.0, 2.0, 2.0), true, false),
+            (Vec3::new(2.0, 2.0, 5.0), false, true),
+            (Vec3::new(2.0, 2.0, 4.0), false, false),
+        ] {
+            assert_eq!(
+                [works_at(body, p, true), works_at(body, p, false)],
+                [convex, concave],
+                "{p:?}"
+            );
+        }
+    }
 
     /// Phase A of the round of radius `r` of `edge` of `body`, and the splits it made.
     fn defined(

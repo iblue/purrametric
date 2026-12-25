@@ -211,7 +211,9 @@ pub enum Propagation {
 pub const WIDE_KINK: f64 = std::f64::consts::PI / 36.0;
 
 /// The largest kink of a chain at a vertex over which every other blend goes on along the next edge, in radians: a
-/// tenth of a degree, whatever the radius; beyond it the round ends at the vertex, capped by the faces there.
+/// tenth of a degree, whatever the radius. Beyond it the round ends at the vertex, capped by the faces there that reach
+/// both of its contacts. Up to [`WIDE_KINK`] no face does: those beyond the vertex go on almost as its supports do, and a
+/// flat face in the cross section ends the round.
 pub const NARROW_KINK: f64 = std::f64::consts::PI / 1800.0;
 
 impl Propagation {
@@ -548,6 +550,13 @@ pub enum BlendError {
     /// The contact curve does not reach the rim of its support near the vertex, where the face that caps the blend
     /// would cut it.
     NoCap(VertexId),
+    /// The blend would end in a flat face at the vertex, but faces of the body close it around that end, this one among
+    /// them: both contact curves come to them, and they cut the band everywhere between. A flat face there would stand in
+    /// front of them, and no construction leads the blend as far as they are.
+    WallBeyondEnd(VertexId, FaceId),
+    /// The blend would end in a flat face at the vertex, and whether faces of the body close it around that end instead
+    /// could not be determined: a cut with the body failed, or no cross section stands at the vertex.
+    UntoldEnd(VertexId),
     /// The corner face at the vertex cannot be built: a blend there would end beyond the far end of its edge.
     CornerFailed(VertexId),
     /// The contact curve of the blend along the edge overflows the other edge, and the options allow no resolution.
@@ -634,7 +643,10 @@ impl BlendError {
         self.is_unsewn()
             || matches!(
                 self,
-                Self::NoCap(_) | Self::NoSection(_, SectionStop { rejection: Some(_), .. })
+                Self::NoCap(_)
+                    | Self::WallBeyondEnd(..)
+                    | Self::UntoldEnd(_)
+                    | Self::NoSection(_, SectionStop { rejection: Some(_), .. })
             )
     }
 
@@ -675,6 +687,8 @@ impl BlendError {
                 BlendError::Breakthrough(_)
                     | BlendError::NoSection(..)
                     | BlendError::NoCap(_)
+                    | BlendError::WallBeyondEnd(..)
+                    | BlendError::UntoldEnd(_)
                     | BlendError::CornerFailed(_)
                     | BlendError::Overflow(..)
                     | BlendError::CannotExtend(..)
@@ -706,7 +720,14 @@ fn step_failed(world: &World, step: &'static str, e: &BlendError) {
                 edges.push(*x);
                 points.extend(e.place_on_edge(world));
             }
-            BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => vertices.push(*v),
+            BlendError::ChainConflict(v)
+            | BlendError::NoCap(v)
+            | BlendError::UntoldEnd(v)
+            | BlendError::CornerFailed(v) => vertices.push(*v),
+            BlendError::WallBeyondEnd(v, f) => {
+                vertices.push(*v);
+                faces.push(*f);
+            }
             BlendError::Overflow(a, b) | BlendError::TakesAnotherEdge(a, b) => edges.extend([*a, *b]),
             BlendError::CannotExtend(what, _) => match what {
                 ExtendTarget::Edge(x) => edges.push(*x),
@@ -2218,6 +2239,8 @@ impl Lineage {
             BlendError::CannotRunOut(x, t) => BlendError::CannotRunOut(e(x), t),
             BlendError::AngleMisses(x, t) => BlendError::AngleMisses(e(x), t),
             BlendError::NoCap(x) => BlendError::NoCap(v(x)),
+            BlendError::WallBeyondEnd(x, f) => BlendError::WallBeyondEnd(v(x), f),
+            BlendError::UntoldEnd(x) => BlendError::UntoldEnd(v(x)),
             BlendError::CornerFailed(x) => BlendError::CornerFailed(v(x)),
             BlendError::Overflow(x, y) => BlendError::Overflow(e(x), e(y)),
             BlendError::TakesAnotherEdge(x, y) => BlendError::TakesAnotherEdge(e(x), e(y)),

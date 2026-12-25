@@ -1,0 +1,20 @@
+description = "Chamfer by 0.1 mm the edge between the floor of a pocket and a bore that breaks through it. At both ends of the edge an older round of 5 mm begins to rise from the floor, and between it and the bore stands its flat end face, which has no width at the end of the edge. The chamfer would run out on that face 1.2 to 1.7 mm farther on. A flat face at the end of the edge would stand in front of it, so the chamfer is refused."
+
+# Checked by hand: the ball of 0.1 mm whose contacts are those of the chamfer leaves the bore 1.223 mm beyond the end of
+# the edge and the round 1.691 mm beyond it, both across rims of the flat end face. The values of the body, which the
+# chamfer has to leave as it is, are those of the kernel.
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.WallBeyondEnd"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 35
+edges = 86
+vertices = 52
+genus = 2
+volume = 95159.85344880492
+area = 17591.414899988435
+centroid = [0.0000000000000009300955911654277, -0.0000000000000014224991394294775, 13.71257706185657]
