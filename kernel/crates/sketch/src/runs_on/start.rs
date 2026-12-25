@@ -150,12 +150,12 @@ impl<'a> Start<'a> {
     }
 
     /// How curve `k` of the hinge, which is carried, leaves its point: where the point is on it, and at the same
-    /// fraction of the curve as before where the point was none of its ends and was not carried itself. In the sense of
-    /// before.
+    /// fraction of the curve as before where the point was none of its ends and is not where it goes itself. In the
+    /// sense of before.
     fn leaving(&self, hinge: &Hinge, k: usize) -> Option<Leaving> {
         let (curve, point) = (hinge.joint.curves[k], hinge.joint.point);
         let was = &hinge.was[k];
-        if was.end.is_some() || self.carried.contains(&point) {
+        if was.end.is_some() || self.is_settled(point) {
             return Some(self.laid.leaving(curve, point)?.in_the_sense_of(was));
         }
         let on = self.laid.entity_curve(curve).ok().flatten()?;

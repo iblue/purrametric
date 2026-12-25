@@ -15,8 +15,9 @@
 //!   ([`Sketch::tells_carrier_at`]): the point goes to the first piece that does, and its constraint if none does.
 //! - **Constraints at a common point** (tangency and continuity at the point the two curves have in common, see
 //!   [`Sketch::common_point`]) go to the piece that ends at the point; if that piece was trimmed away, the condition
-//!   has nothing left to hold and goes with it. A common point inside the original that no cut falls on stays on
-//!   the carrier, and the condition goes to the first piece, as the constraint that holds the point does.
+//!   has nothing left to hold and goes with it. Where only the model puts the point on the other curve, nothing but
+//!   the carrier was held there, and the condition goes to the first piece. So it does at a common point inside the
+//!   original that no cut falls on: the point stays on the carrier with the constraint that holds it.
 //! - **A point on the curve that becomes an end of a piece** holds by construction; the constraint goes.
 //! - **A point of the original that no piece has** goes with its relations, unless something else ends on it or it
 //!   holds the carrier: the piece then keeps the freedom the original had ([`crate::cut_off`]).
@@ -993,14 +994,15 @@ impl Sketch {
                 }
                 // At the common point of the two, where the solver formulates the relation: the piece that ends there.
                 // Two curves that share both ends have it at the one that comes first in the relation. An end of the
-                // original that no piece has was trimmed away, and the relation goes with it; a point inside the
-                // original stays on the carrier, on whose first piece its constraint holds it.
+                // original that no piece has was trimmed away, and the relation goes with it, unless the other curve
+                // only lies there as the model puts it: the relation is one of the whole carrier then. A point inside
+                // the original stays on the carrier, on whose first piece its constraint holds it.
                 let Some(p) = self.common_point(*curve_a, *curve_b) else {
                     return Some(first);
                 };
                 match view.pieces.iter().find(|(_, g)| g.ends_at(&p)) {
                     Some(&(id, _)) => Some(id),
-                    None if view.geometry.ends_at(&p) => None,
+                    None if view.geometry.ends_at(&p) && self.is_on_curve(p, other) => None,
                     None => Some(first),
                 }
             }
