@@ -484,7 +484,9 @@ impl Sketch {
     /// - `values`: the dimensions by name, each with its new value.
     ///
     /// # Errors
-    /// Those of [`Sketch::with_values`] and of [`Sketch::solve`].
+    /// Those of [`Sketch::with_values`] and of [`Sketch::solve`]; [`SketchError::Overconstrained`] or
+    /// [`SketchError::NoDirection`] where a line loses its length whose direction a constraint takes
+    /// ([`Sketch::lost_direction`]).
     ///
     /// # Cost
     /// That of [`Sketch::edit`].
@@ -519,7 +521,11 @@ impl Sketch {
             })
             .collect();
         let (work, _) = self.applied(&edits)?;
-        Ok(solve(&work, self.into(), &[], Diagnosis::Conflicts)?.analyzed())
+        let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts)?;
+        match work.lost_direction(self, &solved) {
+            Some(error) => Err(error),
+            None => Ok(solved.analyzed()),
+        }
     }
 
     /// Adds a point and returns its name, e.g. Sketch 1 / Point 7. Its z is discarded.

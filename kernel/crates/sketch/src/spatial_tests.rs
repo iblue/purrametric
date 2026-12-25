@@ -1359,3 +1359,51 @@ fn a_line_and_an_arc_are_extended_in_space_to_what_they_meet_there() {
     });
     assert!(matches!(s.edit(&misses), Err(SketchError::NoIntersection(_))));
 }
+
+#[test]
+fn a_distance_from_a_line_that_no_length_of_it_meets_is_no_solution_with_a_line_of_none() {
+    // A line up from the origin, as long as it likes, and a point beside it, 20 mm away along y and from the line.
+    let mut edits = line_edits(0, Vec3::ZERO, Vec3::new(0.0, 0.0, 2.6));
+    let (foot, line, beside) = (created(0, 0), created(2, 0), created(5, 0));
+    let away = 20.0;
+    edits.extend([
+        condition(G::Fix { point: foot.clone() }),
+        condition(G::DepthLine { line: line.clone() }),
+        SketchEdit::AddPoint {
+            position: Vec3::new(0.0, away, 0.0),
+        },
+        dimension(V::HorizontalDistance {
+            a: foot.clone(),
+            b: beside.clone(),
+            value: 0.0,
+        }),
+        dimension(V::DepthDistance {
+            a: foot.clone(),
+            b: beside.clone(),
+            value: 0.0,
+        }),
+        dimension(V::VerticalDistance {
+            a: foot,
+            b: beside.clone(),
+            value: away,
+        }),
+        dimension(V::PointLineDistance {
+            point: beside,
+            line,
+            value: away,
+        }),
+    ]);
+    let (s, names) = build(&edits);
+    let (line, along_y) = (&names[2][0], &names[8][0]);
+    // From 1 mm to 41 mm, past the one value that is possible.
+    for step in 0..=160 {
+        let value = 1.0 + 0.25 * f64::from(step);
+        match s.solved_with_values(&[(along_y.clone(), value)]) {
+            Ok(solved) => {
+                assert!((value - away).abs() < 1e-6, "{value} is taken");
+                assert!(direction(&solved, line).length() > 1.0, "the line keeps a length");
+            }
+            Err(error) => assert!((value - away).abs() > 1e-6, "the possible one is refused: {error:?}"),
+        }
+    }
+}

@@ -463,8 +463,8 @@ fn with_its_own_points<'a>(
     }
 }
 
-/// The first entity of the user that has a size in `before`, or where it is new in `sketch`, and none in `solution`, a
-/// solution of `sketch`, with the constraints that let it have none. One a point of which was merged into another point
+/// The first entity of the user among those `asks` holds for that has a size in `before`, or where it is new in
+/// `sketch`, and none in `solution`, a solution of `sketch`, with the constraints that let it have none. One a point of which was merged into another point
 /// has the size it had with its own. A conic whose apex lies on the other side of its chord is there; one whose
 /// shoulder does not lie between the chord and the apex is not.
 ///
@@ -475,6 +475,7 @@ fn with_its_own_points<'a>(
 /// # Parameters
 /// - `sketch`: `before` with the change, not solved.
 /// - `system`: the system `solution` was found with.
+/// - `asks`: whether an entity is asked for its size.
 ///
 /// # Preconditions
 /// `solution` has the points, entities and constraints of `sketch`.
@@ -483,14 +484,23 @@ fn with_its_own_points<'a>(
 /// O(entities · log entities), and O(points) per entity with another point than before; where little is left of a size
 /// that of [`is_rest_of_nothing`] more; for an entity that collapses, two evaluations and that of
 /// [`Matrix::rows_giving`].
-pub(crate) fn collapse(sketch: &Sketch, before: &Sketch, solution: &Sketch, system: &System) -> Option<Collapse> {
+pub(crate) fn collapse(
+    sketch: &Sketch,
+    before: &Sketch,
+    solution: &Sketch,
+    system: &System,
+    asks: impl Fn(EntityId) -> bool,
+) -> Option<Collapse> {
     let (start, x) = (system.state_of(sketch), system.state_of(solution));
     let is_lost = |start: &Vector, size: Size| match (size, size.fate(start, &x, system.dimension())) {
         (Size::Side(_), _) | (_, Fate::Stays) => false,
         (_, Fate::Vanishes) => true,
         (_, Fate::Dwindles(rest)) => is_rest_of_nothing(system, &x, rest),
     };
-    let (entity, size, start) = own_sizes(sketch, system).into_iter().find_map(|(entity, size)| {
+    let mut sizes = own_sizes(sketch, system)
+        .into_iter()
+        .filter(|&(entity, _)| asks(entity));
+    let (entity, size, start) = sizes.find_map(|(entity, size)| {
         let start = with_its_own_points(sketch, before, system, &start, entity);
         is_lost(&start, size).then_some((entity, size, start))
     })?;

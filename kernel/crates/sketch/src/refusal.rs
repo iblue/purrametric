@@ -41,7 +41,7 @@ impl Sketch {
         edits: &[SketchEdit],
         created: &[Vec<Name>],
     ) -> Option<SketchError> {
-        let Some(Collapse { entity, held_by }) = collapse(work, self, &solved.sketch, &solved.system) else {
+        let Some(Collapse { entity, held_by }) = collapse(work, self, &solved.sketch, &solved.system, |_| true) else {
             let has_curve = |sketch: &Sketch, id: EntityId| sketch.entity_curve(id).is_ok();
             let is_bridge = |name: &Name| {
                 let mut made = edits.iter().zip(created);
@@ -79,16 +79,63 @@ impl Sketch {
     /// # Cost
     /// O(c · log c) for c constraints, and up to three allocations per constraint the edit adds.
     pub(crate) fn undirected(&self, with: &Sketch) -> Option<SketchError> {
-        let has_no_length = |entity: &EntityId| match &with.entity(*entity).geometry {
+        let line = with.lines_without_direction(|name| self.object(name).is_err()).next()?;
+        Some(SketchError::NoDirection(with.entity(line).name.clone()))
+    }
+
+    /// Why this sketch, one the model or a value changed, is not solved although `solved` is a solution of it: a line
+    /// that had a length has none there, and a constraint takes its direction. Such a constraint is not fulfilled by
+    /// it: the solve divides by the length of the line plus [`crate::LENGTH_GUARD`], and where the line is as short as
+    /// that, any distance from it comes out as the one that is asked for.
+    ///
+    /// # Parameters
+    /// - `before`: the sketch as it was solved last.
+    ///
+    /// # Returns
+    /// [`SketchError::Overconstrained`] with the constraints that hold the length at nothing together, sorted by name;
+    /// [`SketchError::NoDirection`] with the line where one does so alone or none is found. None where every line whose
+    /// direction is taken keeps a length, or had none before.
+    ///
+    /// # Preconditions
+    /// `solved` is a solution of this sketch.
+    ///
+    /// # Cost
+    /// O(c) for c constraints, with up to two allocations each; that of [`collapse`] only where a line is that short.
+    pub(crate) fn lost_direction(&self, before: &Sketch, solved: &Solved) -> Option<SketchError> {
+        let lines: Vec<EntityId> = solved.sketch.lines_without_direction(|_| true).collect();
+        if lines.is_empty() {
+            return None;
+        }
+        let asks = |entity| lines.contains(&entity);
+        let Collapse { entity, held_by } = collapse(self, before, &solved.sketch, &solved.system, asks)?;
+        let mut names: Vec<Name> = held_by.into_iter().map(|c| self.constraint(c).name.clone()).collect();
+        names.sort();
+        Some(match names.len() {
+            0 | 1 => SketchError::NoDirection(self.entity(entity).name.clone()),
+            _ => SketchError::Overconstrained(names),
+        })
+    }
+
+    /// The lines of this sketch whose ends lie at one place, within the linear resolution, and whose direction a
+    /// constraint takes ([`Constraint::directions`]), in the order of the constraints.
+    ///
+    /// # Parameters
+    /// - `asks`: whether the constraint of a name is asked.
+    ///
+    /// # Cost
+    /// O(1) per constraint, with up to two allocations.
+    ///
+    /// [`Constraint::directions`]: crate::Constraint::directions
+    fn lines_without_direction(&self, asks: impl Fn(&Name) -> bool) -> impl Iterator<Item = EntityId> {
+        let asked = self.constraints().filter(move |(_, c)| asks(&c.name));
+        let taken = asked.flat_map(|(_, c)| c.constraint.directions());
+        taken.filter(|&entity| match &self.entity(entity).geometry {
             EntityGeometry::Line(line) => {
-                let [start, end] = [line.start, line.end].map(|p| with.point(p).position);
+                let [start, end] = [line.start, line.end].map(|p| self.point(p).position);
                 start.coincides(end, LINEAR_RESOLUTION)
             }
             _ => false,
-        };
-        let added = with.constraints().filter(|(_, c)| self.object(&c.name).is_err());
-        let line = added.flat_map(|(_, c)| c.constraint.directions()).find(has_no_length)?;
-        Some(SketchError::NoDirection(with.entity(line).name.clone()))
+        })
     }
 
     /// Why an edit of this Surface Sketch is refused although `solved`, the sketch with it, is a solution: a curve
