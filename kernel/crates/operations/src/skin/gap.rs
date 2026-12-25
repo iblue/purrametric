@@ -66,7 +66,7 @@
 //! |---|---|
 //! | its surface is turned inside out everywhere by its distance (a round of a radius below the thickness) | the surface alone, before any point ([`GeometricAlgorithmsSurface::inverted_by`]) |
 //! | it is at rest, and a plane beside it moves over all of it | the old geometry alone, before any point ([`super::swept`]) |
-//! | every edge of it has moved past the corner opposite to it | where one of its edges collapses: no corner of its new loop lies on its side of all its other edges ([`keeps_no_region`]) |
+//! | every edge of it has moved past the corner opposite to it | where one of its edges collapses: no point at which two of its new edges cross, its corners among them, lies on its side of all the others ([`keeps_no_region`]) |
 //! | its loops have passed each other everywhere | once the plan is made: no point of a loop lies on the side of another it lay on before (`loop_sides` of the skin) |
 //! | a ring of it closed, the side of the ring away from it is no disc of its surface, and it has no loop left | the topology of its surface beside the ring ([`Gaps::closing`]) |
 //!
@@ -105,11 +105,12 @@ use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId
 use super::SkinError;
 use super::edge::new_direction;
 use super::lanes::{lane_end, lanes_in};
+use super::loops::SideLane;
 use super::plan::{EdgePlan, FacePlan, Image, VertexPlan};
 
-/// The most edges of a face that is judged by its corners ([`keeps_no_region`]): five. A region none of whose
-/// corners is a corner of the old loop is bounded by at least three edges of which no two were neighbours, which a
-/// loop has from six edges on; with five or fewer, the region has an old corner or is empty.
+/// The most edges of a face that is judged by its corners ([`keeps_no_region`]): five. In a polygon of up to five
+/// corners there is one from which all of it is seen, so that a region of the face has a corner on its side of every
+/// edge; with six edges or more a region may have none.
 const JUDGED_EDGES_MAX: usize = 5;
 
 /// The fewest edges of a face that is judged by its corners: three. A corner is judged against the edges it does not
@@ -1097,21 +1098,29 @@ impl<'w> Node<'w> {
     }
 }
 
-/// Whether `face` keeps no region in the plan: none of the corners of its new loop lies on its side of all its other
-/// edges. A corner is the point at which a lane ends in the plan (`vertices`, by their nodes), an edge the new curve
-/// of a lane in the sense of the lane (`edges`, with the edges of `gaps` left out), and the side of the face is the
-/// left of it seen along the normal of the face on its offset (`offset`): the face lies left of its lanes. A corner on
-/// an edge within the tolerances of both lies on no side of it.
+/// Whether `face` keeps no region in the plan: no point at which two of its new edges cross lies on its side of all the
+/// others. Every region the edges bound has such points as its corners:
+///
+/// | The point | Where it is |
+/// |---|---|
+/// | the corner of two neighbours | the point at which the first of them ends in the plan (`vertices`, by their nodes) |
+/// | the crossing of any two edges ([`SideLane::crossings`]) | e.g. of an arc and its chord, whose short neighbours have collapsed at both ends: they cross twice and bound what is left between them alone |
+///
+/// An edge is the new curve of a lane in the sense of the lane (`edges`, with the edges of `gaps` left out), as far as it
+/// is known, and the side of the face is the left of it seen along the normal of the face on its offset (`offset`): the
+/// face lies left of its lanes. A point on an edge within the tolerances of both lies on no side of it.
 ///
 /// Where every edge has moved past the corner opposite to it, the loop still closes, each of its edges running
 /// backwards, but it bounds what lies beyond the neighbours of the face (a face shrunk through a point, a band whose
 /// sides have passed each other).
 ///
 /// False where the face is not judged so: it has several loops or not [`JUDGED_EDGES_MIN`] to
-/// [`JUDGED_EDGES_MAX`] edges, or a new edge, an end of one or its curve on the offset is missing.
+/// [`JUDGED_EDGES_MAX`] edges, a new edge, an end of one or its curve on the offset is missing, or two of its new
+/// edges cannot be intersected.
 ///
 /// # Cost
-/// Per corner and other edge a projection onto the new curve of the edge and a normal of the offset.
+/// Per point and other edge a projection onto the new curve of the edge and a normal of the offset; where no corner
+/// lies on its side of the others, an intersection of two curves per pair of edges.
 pub(super) fn keeps_no_region(
     face: FaceRef<'_>,
     offset: &FacePlan,
@@ -1128,8 +1137,8 @@ pub(super) fn keeps_no_region(
     if !(JUDGED_EDGES_MIN..=JUDGED_EDGES_MAX).contains(&lanes.len()) {
         return false;
     }
-    // Per lane its new edge, its curve on the offset, and whether the lane runs along the new curve.
-    let mut sides = Vec::with_capacity(lanes.len());
+    // Per lane its new edge as far as its curve is known.
+    let mut sides: Vec<SideLane<'_>> = Vec::with_capacity(lanes.len());
     // Per lane the point it ends at, with its tolerance.
     let mut corners = Vec::with_capacity(lanes.len());
     for lane in &lanes {
@@ -1141,8 +1150,20 @@ pub(super) fn keeps_no_region(
         let Some((_, pcurve)) = plan.lanes.iter().find(|(id, _)| *id == lane.id()) else {
             return false;
         };
-        let along = new_direction(*lane, key.0, plan) == Direction::Along;
-        sides.push((*plan, pcurve, along));
+        let range = plan.span.unwrap_or_else(|| {
+            let [a, b] = plan.at;
+            match compare_parameters(a, b) {
+                Comparison::Less | Comparison::Within => (a, b),
+                Comparison::Greater => (b, a),
+            }
+        });
+        sides.push(SideLane {
+            curve: &plan.curve,
+            pcurve,
+            range,
+            along: new_direction(*lane, key.0, plan) == Direction::Along,
+            tol: plan.tol,
+        });
         let Some(vertex) = lane.end_vertex() else {
             return false;
         };
@@ -1154,33 +1175,34 @@ pub(super) fn keeps_no_region(
         };
         corners.push(found.points[point]);
     }
-    let count = lanes.len();
-    // Whether the corner at which lane i ends lies left of every lane but i and the one after it.
-    let on_its_side = |i: usize| {
-        let (point, tol) = corners[i];
-        (0..count).filter(|&j| j != i && j != (i + 1) % count).all(|j| {
-            let (plan, pcurve, along) = sides[j];
-            let (lo, hi) = plan.span.unwrap_or_else(|| {
-                let [a, b] = plan.at;
-                match compare_parameters(a, b) {
-                    Comparison::Less | Comparison::Within => (a, b),
-                    Comparison::Greater => (b, a),
-                }
-            });
-            let t = plan.curve.project(point, lo, hi).0;
-            let uv = pcurve.eval(t);
-            let normal = offset.normal(uv);
-            let ahead = plan.curve.derivatives(t, 1).at(1) * if along { 1.0 } else { -1.0 };
+    let count = sides.len();
+    // Whether a point, of the tolerance `tol`, lies left of every lane but the two it lies on.
+    let on_its_side = |point: Vec3, tol: f64, on: [usize; 2]| {
+        (0..count).filter(|j| !on.contains(j)).all(|j| {
+            let side = &sides[j];
+            let t = side.curve.project(point, side.range.0, side.range.1).0;
+            let normal = offset.normal(side.pcurve.eval(t));
+            let ahead = side.curve.derivatives(t, 1).at(1) * if side.along { 1.0 } else { -1.0 };
             let Some(left) = normal.cross(ahead).normalized() else {
                 return false;
             };
-            match classify((point - plan.curve.eval(t)).dot(left), plan.tol + tol) {
+            match classify((point - side.curve.eval(t)).dot(left), side.tol + tol) {
                 Comparison::Greater => true,
                 Comparison::Less | Comparison::Within => false,
             }
         })
     };
-    !(0..count).any(on_its_side)
+    if (0..count).any(|i| on_its_side(corners[i].0, corners[i].1, [i, (i + 1) % count])) {
+        return false;
+    }
+    (0..count).all(|i| {
+        (i + 1..count).all(|j| {
+            sides[i].crossings(&sides[j], &offset.surface).is_some_and(|points| {
+                let tol = sides[i].tol + sides[j].tol;
+                !points.into_iter().any(|point| on_its_side(point, tol, [i, j]))
+            })
+        })
+    })
 }
 
 #[cfg(test)]

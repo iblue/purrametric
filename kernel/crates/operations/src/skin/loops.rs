@@ -37,6 +37,39 @@ impl SideLane<'_> {
         surface.unrolled(start, at) - start
     }
 
+    /// The points at which the lane crosses `other` on `surface`, which holds both, over their ranges and within the sum
+    /// of the tolerances of their edges. A touch is no crossing, nor is a stretch along which the two lie on each other.
+    /// None where the intersection of their curves fails. The curves are intersected in space: on a surface that passes
+    /// through a point twice, a meeting of two lanes at two places of the surface counts as a crossing. On a plane they
+    /// are intersected as curves of that plane, which tells two crossings close to each other from a touch.
+    ///
+    /// # Preconditions
+    /// The range of each ascends.
+    ///
+    /// # Cost
+    /// An intersection of two curves.
+    pub(super) fn crossings(&self, other: &SideLane<'_>, surface: &Surface) -> Option<Vec<Vec3>> {
+        let tol = self.tol + other.tol;
+        let found = match surface {
+            Surface::Plane(plane) => {
+                let normal = plane.frame().z();
+                self.curve
+                    .intersect_curve_in_plane(other.curve, self.range, other.range, tol, normal)
+            }
+            _ => {
+                let ((t0, t1), (s0, s1)) = (self.range, other.range);
+                self.curve.intersect_curve(other.curve, t0, t1, s0, s1, tol)
+            }
+        };
+        let points = found.ok()?.points.into_iter();
+        Some(
+            points
+                .filter(|point| point.contact == Contact::Transversal)
+                .map(|point| point.position)
+                .collect(),
+        )
+    }
+
     /// The parameter at the part `part` of the lane in its direction (0 its start, 1 its end).
     fn at(&self, part: f64) -> f64 {
         let (t0, t1) = self.range;
@@ -478,7 +511,7 @@ pub(super) fn loop_sides<'w>(
         (_, false, _) => kept(LoopSides::Kept),
         // Beside the rings of a met pair the face keeps, every loop keeps its side.
         (_, true, false) | (true, true, true) => LoopSides::Cross,
-        (false, true, true) if lanes_cross(&new) => LoopSides::Cross,
+        (false, true, true) if lanes_cross(&new, &face_plan.surface) => LoopSides::Cross,
         (false, true, true) => LoopSides::Passed,
     }
 }
@@ -606,35 +639,29 @@ fn ring_pair(
     };
     let read = [bounds(0)?, bounds(1)?];
     if let ([Some(a), Some(b)], false) = (new, read[0] && read[1])
-        && lanes_cross(&[vec![*a], vec![*b]])
+        && lanes_cross(&[vec![*a], vec![*b]], &face_plan.surface)
     {
         return None;
     }
     Some((lens, read))
 }
 
-/// Whether a lane of one of the loops `loops` crosses a lane of another: their curves, intersected over their ranges
-/// within the sum of the tolerances of their edges, meet in a point at which they cross. A touch is no crossing, nor
-/// is a stretch along which the two lie on each other: there the loops lie on each other within the tolerances. The
-/// curves are intersected in space: on a surface that passes through a point twice, a meeting of two lanes at two
-/// places of the surface counts as a crossing. So does an intersection that fails: the loops are not known to have
-/// passed each other.
+/// Whether a lane of one of the loops `loops` on `surface` crosses a lane of another ([`SideLane::crossings`]). Where the
+/// lanes lie on each other, the loops do so within the tolerances. An intersection that fails counts as a crossing: the
+/// loops are not known to have passed each other.
 ///
 /// # Preconditions
 /// The range of every lane ascends.
 ///
 /// # Cost
 /// An intersection of two curves per pair of lanes of different loops, up to the first that cross.
-fn lanes_cross(loops: &[Vec<SideLane<'_>>]) -> bool {
+fn lanes_cross(loops: &[Vec<SideLane<'_>>], surface: &Surface) -> bool {
     loops.iter().enumerate().any(|(i, lanes)| {
         lanes.iter().any(|a| {
-            loops[i + 1..].iter().flatten().any(|b| {
-                let ((t0, t1), (s0, s1)) = (a.range, b.range);
-                match a.curve.intersect_curve(b.curve, t0, t1, s0, s1, a.tol + b.tol) {
-                    Ok(meeting) => meeting.points.iter().any(|p| p.contact == Contact::Transversal),
-                    Err(_) => true,
-                }
-            })
+            loops[i + 1..]
+                .iter()
+                .flatten()
+                .any(|b| a.crossings(b, surface).is_none_or(|points| !points.is_empty()))
         })
     })
 }
