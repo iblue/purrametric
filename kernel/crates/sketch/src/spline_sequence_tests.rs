@@ -1,9 +1,10 @@
 //! Random sequences of edits on splines of both kinds, open and closed, between lines, arcs, circles and conics, in the
 //! plane and in space: drawing, relating their ends, showing handles, inserting and deleting points, raising,
-//! converting, splitting, trimming, bridging and dragging. The sketch is measured on the curves themselves: that a
-//! spline runs through its points and leaves its ends along its legs, that an edit which keeps the curve keeps it, that
-//! a tangent is one, and that nothing moves that no relation asks to move. The equations of the solver are not used.
-//! A sequence depends on its number only, so that one that fails is found again.
+//! converting, splitting, trimming, extending, bridging, mirroring, repeating, merging points, changing values, deleting
+//! relations and curves, and dragging. The sketch is measured on the curves themselves: that a spline runs through its
+//! points and leaves its ends along its legs, that an edit which keeps the curve keeps it, that a tangent is one, and
+//! that nothing moves that no relation asks to move. The equations of the solver are not used. A sequence depends on its
+//! number only, so that one that fails is found again.
 
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
 use pm_geometry::{Continuity, CubicEnds, CurveEval};
@@ -16,6 +17,7 @@ use crate::curve::EntityCurve;
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{CircleEntity, ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::id::{EntityId, SketchPointId};
+use crate::pattern::PatternSpec;
 use crate::sequence_tests::{Act, Doing, SketchEdits, chosen};
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
@@ -232,7 +234,7 @@ impl Hand {
     fn any(&mut self, s: &Sketch) -> Option<Act> {
         let through = |g: &Geometry| matches!(g, EntityGeometry::InterpolatingSpline(_));
         let by_control_points = |g: &Geometry| matches!(g, EntityGeometry::ControlPointSpline(_));
-        let edit = match self.below(20) {
+        let edit = match self.below(28) {
             0 | 1 => return Some(Act::Edit(self.draw(s))),
             2..6 => self.relate(s)?,
             6 | 7 => {
@@ -290,6 +292,63 @@ impl Hand {
                 let points = s.entity(id).geometry.points();
                 SketchEdit::RemovePoint {
                     point: named(&s.point(self.of(&points)?).name),
+                }
+            }
+            20 => {
+                let all = s
+                    .constraints()
+                    .filter_map(|(_, c)| Some((&c.name, c.constraint.value()?)));
+                let (name, value) = self.of(&all.collect::<Vec<_>>())?;
+                SketchEdit::SetValue {
+                    constraint: named(name),
+                    value: value * self.random.between(0.5, 2.0),
+                }
+            }
+            21 => {
+                let all: Vec<&Name> = s.constraints().map(|(_, c)| &c.name).collect();
+                SketchEdit::RemoveConstraint {
+                    constraint: named(self.of(&all)?),
+                }
+            }
+            22 => SketchEdit::RemoveEntity {
+                entity: named(&s.entity(self.entity(s, |_| true)?).name),
+            },
+            23 => {
+                let id = self.entity(s, is_spline)?;
+                let points = s.entity(id).geometry.points();
+                SketchEdit::MergePoints {
+                    keep: named(&s.point(self.point(s)).name),
+                    remove: named(&s.point(self.of(&points)?).name),
+                }
+            }
+            24 | 25 => {
+                let sources = [self.entity(s, is_spline)?, self.entity(s, |g| g.ends().is_some())?];
+                let line = self.entity(s, |g| matches!(g, EntityGeometry::Line(_)))?;
+                let mut entities = vec![named(&s.entity(sources[0]).name)];
+                if sources[1] != sources[0] && sources[1] != line {
+                    entities.push(named(&s.entity(sources[1]).name));
+                }
+                SketchEdit::Mirror {
+                    entities,
+                    line: named(&s.entity(line).name),
+                }
+            }
+            26 => SketchEdit::AddPattern {
+                seeds: vec![named(&s.entity(self.entity(s, is_spline)?).name)],
+                layout: PatternSpec::Circular {
+                    center: named(&s.point(self.point(s)).name),
+                    count: 2 + self.below(3) as u32,
+                    turn: None,
+                },
+                skipped: Vec::new(),
+            },
+            27 => {
+                let id = self.entity(s, |g| is_spline(g) && g.ends().is_some())?;
+                let (first, last) = s.entity(id).geometry.ends().expect("an open spline");
+                SketchEdit::Extend {
+                    entity: named(&s.entity(id).name),
+                    end: named(&s.point(if self.once_in(2) { first } else { last }).name),
+                    target: named(&s.entity(self.entity(s, |_| true).filter(|&other| other != id)?).name),
                 }
             }
             _ => {
@@ -452,13 +511,14 @@ fn assert_bridged(before: &Sketch, ends: &[BridgeEnd<SketchRef, SketchRef>; 2], 
 }
 
 /// Checks what an edit leaves alone: an edit that keeps the curve of a spline leaves every curve where it was, and one
-/// that says how a spline goes on leaves every point where it was but the handles, as a bridge leaves every point.
+/// that says how a spline goes on leaves every point where it was but the handles, as a bridge, an image and a pattern
+/// leave every point.
 fn assert_left_alone(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     let Act::Edit(edits) = act else { return };
     let [edit] = &edits[..] else { return };
-    if let SketchEdit::Bridge { ends } = edit {
+    if let SketchEdit::Bridge { .. } | SketchEdit::Mirror { .. } | SketchEdit::AddPattern { .. } = edit {
         for (_, p) in before.points() {
-            let now = after.point_id(&p.name).expect("a bridge takes no point away");
+            let now = after.point_id(&p.name).expect("what is added takes no point away");
             let moved = after.point(now).position.dist(p.position);
             assert!(
                 moved <= OFF || moved <= OFF + loose(before, case),
@@ -466,7 +526,10 @@ fn assert_left_alone(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
                 p.name.to_text()
             );
         }
-        return assert_bridged(before, ends, after, case);
+        if let SketchEdit::Bridge { ends } = edit {
+            assert_bridged(before, ends, after, case);
+        }
+        return;
     }
     let named_spline = |r: &SketchRef| match r {
         SketchRef::Name(name) => Some(before.entity_id(name).expect("an entity of the sketch")),
@@ -490,7 +553,8 @@ fn assert_left_alone(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
         }
         _ => Vec::new(),
     };
-    for (id, p) in before.points() {
+    // What a pattern repeats goes where its seed and its centre go, which may be a handle.
+    for (id, p) in before.points().filter(|(_, p)| p.instance.is_none()) {
         if let Ok(now) = after.point_id(&p.name)
             && !handles.contains(&id)
         {
@@ -506,7 +570,10 @@ fn assert_left_alone(before: &Sketch, act: &Act, after: &Sketch, case: &str) {
     let is_new = |name: &Name| before.entity_id(name).is_err();
     let is_trim = matches!(edit, SketchEdit::Trim { .. });
     let mut pieces = Vec::new();
-    for (id, e) in after.entities().filter(|(_, e)| is_spline(&e.geometry)) {
+    let drawn = after
+        .entities()
+        .filter(|(_, e)| is_spline(&e.geometry) && e.instance.is_none());
+    for (id, e) in drawn {
         if is_new(&e.name) || e.name == before.entity(kept).name {
             let curve = curve_of(after, id, case).expect("a spline has a curve");
             for p in places(&curve) {
