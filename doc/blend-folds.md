@@ -34,12 +34,19 @@ The other way to read the size was to end the chain at the joint before the arc,
 | A hollow of one side about a joint of the chain, tighter than the ball, so that the bands before and behind it touch different flanks of it | Refused, `Blend.Unsupported.Fold` ([A hollow tighter than the ball](fillet-radius.md#a-hollow-tighter-than-the-ball)). |
 | An arc of any Curve at an end of the chain, with a blend on its other side | Refused, `Blend.Unsupported.Fold`: that blend goes on into the Face that ends the arc. Not built ([Open](#open)). |
 | A closed Curve on which only a part bends more tightly than the blend is wide, as the rim of a slanted hole, and both contact Curves run forward everywhere | The band meets itself in a sharp Edge between two points inside it ([A ridge inside a closed band](fillet-centres.md#a-ridge-inside-a-closed-band)). |
-| A Curve alone in its chain on which the blend goes forward in one part and not in the other, and it is not the case before | Refused, `Blend.Unsupported.Fold` ([Open](#open)). |
-| A Curve alone in its chain on which the blend goes forward nowhere | Refused, `Blend.TooBig`. The rim of a rod of radius 5 has no chamfer of 6 on its top. |
+| A closed Edge that bounds a Face alone, and the contact Curve on that Face goes forward nowhere | Refused, `Blend.TooBig`. The rim of a rod of radius 5 has no chamfer of 6 on its top. |
+| Any other Curve alone in its chain on which the blend folds | Refused, `Blend.Unsupported.Fold` ([Open](#open)). |
 
 ## When a blend is too big
 
-`Blend.TooBig` says that the shape asked for does not exist, at the size asked for. A fold says so only where the blend goes forward at no place of its chain: then no part of a band is left that could bound anything. Where it goes forward somewhere, the cross sections there take away what the folded ones leave open, and the refusal is `Blend.Unsupported.Fold`, which says nothing of the size.
+`Blend.TooBig` says that the shape asked for does not exist, at the size asked for. A fold says so only on a closed Edge or chain that bounds a Face alone, where the blend goes forward on that Face at no place. From every point of the Face the nearest one of the Edge is then no farther than the contact point there, so the cross sections take the whole Face away together, and nothing is left of the contact Curve on it. Everywhere else the refusal is `Blend.Unsupported.Fold`, which says nothing of the size:
+
+| | What closes the blend all the same |
+|---|---|
+| The blend goes forward somewhere on the chain | the cross sections there, which take away what the folded ones leave open |
+| The Edge has ends, and the chain goes on beyond one | the blend beyond it |
+| The Edge has ends, and the chain does not go on | the Faces that stand across it there: they can end the cross sections before their contact points come to the axis. A pocket whose floor is cut off by the outline of the part has, around a corner of radius 1.5, floor for 1 only; a chamfer of 3 on it ends at the outline as any other that is wider than its Face |
+| The Face has another loop | the wall that stands there. The end of a tube of radius 10 with a wall of 2 has a chamfer of 12: the wall of the bore ends it |
 
 At a place of an Edge alone, that a contact point lies beyond a centre of curvature proves nothing: it is where a fold begins. The ellipse shows both limits. On a rod whose section is an ellipse with the half axes 12 and 10 the least radius of curvature is 10² / 12 = 8.33, at the tips, and the largest 12² / 10 = 14.4, in the middle of the flat sides.
 
@@ -53,7 +60,7 @@ At a place of an Edge alone, that a contact point lies beyond a centre of curvat
 Both are asked of every place of the chain, not of some of them:
 
 - **A ball fits nowhere.** The walk along the balls ([the proof](fillet-centres.md)) goes around the whole chain, as long as it finds no ball that fits. At a station the ball crosses a Face as deep as the radius exceeds the distance of the Face from its centre. That depth changes from place to place by no more than the centre moves, so two neighbouring stations tell for every place between them where both depths together exceed the way of the centre between them; else the walk goes closer. Where the ball lies well beyond a centre of curvature at both stations, it does so between them as well. Where the walk does not come around the chain, as for a ball many times larger than a rod, a smaller ball is asked instead: where that one fits nowhere, the larger one does not either.
-- **A chamfer goes forward nowhere.** The motion of its cross section is asked at the knots of its fit and, between them, where it is greatest.
+- **A contact point goes forward nowhere.** Its motion is asked at the knots of the fit of the band and, between them, where it is greatest.
 
 A chain of more than one Edge is never refused as too big for a chamfer that folds, also where all of them fold, as on a circle divided into two arcs: that is the weaker claim, not a false one.
 
@@ -63,7 +70,7 @@ In the half plane through the axis of the arc the chord of a chamfer is a straig
 
 For a chamfer of a on the top by b down the wall, at a corner of radius ρ < a, the apex lies b · (1 − ρ / a) below the top, and the contact lines on the top cross a from both walls.
 
-A cone, a cylinder or a torus beside the arc ends at the axis itself, so a contact point beyond the apex of a conical Face does not exist, and the chamfer is refused with `Blend.TooBig`.
+A cone beside the arc ends at the axis itself, so no contact point is found beyond its apex, and the chamfer is refused: with `Blend.TooBig` where the Edge bounds the cone alone, since every point of the cone then lies closer to it, otherwise with `Blend.UnresolvedSection`.
 
 ## How it is checked
 

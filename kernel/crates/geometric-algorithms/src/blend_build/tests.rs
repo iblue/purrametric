@@ -4,7 +4,7 @@
 use pm_geometry::SectionStop;
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::*;
@@ -3385,26 +3385,67 @@ fn the_nearest_fold_of_a_band_is_sought_from_either_end() {
     assert_eq!(b.band_folds(TAU, 0.0), folds.last().copied());
 }
 
+/// The half axes of the section of the rod of [`chamfered_rod`]. Its rim is curved with the radius b² / a = 8.33 at the
+/// ends of the long axis and a² / b = 14.4 at those of the short one.
+const ROD: [f64; 2] = [12.0, 10.0];
+
+/// The chamfer around the rim of an elliptic rod whose top is the plane z = 0, 1 down its wall and `on_top` on its top.
+/// Along the rim the wall lies on the left and the top on the right.
+pub(super) fn chamfered_rod(on_top: f64) -> BlendSurface {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let rim = Curve::Ellipse(Ellipse::new(frame, ROD[0], ROD[1]));
+    let wall = Surface::Extrusion(Arc::new(ExtrusionSurface::new(rim.clone(), Vec3::Z)));
+    BlendSurface::new(
+        BlendSupport::Surface(wall, NormalSide::Negative),
+        BlendSupport::Surface(plane(Vec3::ZERO, Vec3::Z), NormalSide::Negative),
+        Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, on_top]))),
+        rim.clone(),
+        0.0,
+        TAU,
+        BlendStart::Edge([Vec2::ZERO, Vec2::new(ROD[0], 0.0)]),
+    )
+    .expect("a cross section everywhere")
+}
+
 #[test]
-fn a_band_folds_throughout_only_where_no_cross_section_goes_forward() {
-    let b = eccentric_tubes(1.0);
-    let knots = b.knots(0.0, TAU);
-    let folded: Vec<usize> = (0..knots.len())
-        .filter(|&i| b.band_folds(knots[i], knots[i]).is_some())
-        .collect();
-    let [first, last] = [folded[0], folded[folded.len() - 1]];
+fn a_contact_point_runs_back_throughout_only_where_it_goes_forward_nowhere() {
+    // The point at the distance d from the rim on the top runs back where the radius of curvature is less than d.
+    let radius = |t: f64| {
+        let (sin, cos) = sin_cos(t);
+        let tangent = Vec2::new(ROD[0] * sin, ROD[1] * cos).length();
+        tangent * tangent * tangent / (ROD[0] * ROD[1])
+    };
+    let on_top = 9.0;
+    let b = chamfered_rod(on_top);
+    let knots = b.knots(0.0, FRAC_PI_2);
+    let back = |i: usize| radius(knots[i]) < on_top;
+    let last = (0..knots.len()).take_while(|&i| back(i)).last().expect("at the tip");
     assert!(
-        0 < first && first < last && last + 1 < knots.len(),
-        "one stretch: {folded:?}"
+        0 < last && last + 1 < knots.len(),
+        "to the knot {last} of {}",
+        knots.len()
     );
-    assert!(b.band_folds_throughout(knots[first], knots[last]));
-    for (from, to) in [(first - 1, last), (first, last + 1), (0, knots.len() - 1)] {
-        assert!(
-            !b.band_folds_throughout(knots[from], knots[to]),
-            "from knot {from} to {to}"
-        );
+    let throughout = |side, to: usize| b.contact_runs_back_throughout(side, 0.0, knots[to]);
+    assert!(throughout(SupportSide::Right, last));
+    for to in [last + 1, knots.len() - 1] {
+        assert!(!throughout(SupportSide::Right, to), "up to the knot {to}");
     }
-    assert!(!eccentric_tubes(0.5).band_folds_throughout(0.0, TAU));
+    // The contact point on the wall goes around the rod below the rim, forward everywhere.
+    assert!(!throughout(SupportSide::Left, last));
+    // Beyond the largest radius of curvature the point runs back all around, just before it nowhere but at the ends of
+    // the short axis forward, between the knots as well.
+    for (on_top, all_around) in [(14.41, true), (20.0, true), (14.39, false), (7.0, false)] {
+        let b = chamfered_rod(on_top);
+        let throughout = b.contact_runs_back_throughout(SupportSide::Right, 0.0, TAU);
+        assert_eq!(throughout, all_around, "{on_top}");
+    }
+    // A band that folds inside only: both contact points go forward.
+    let b = eccentric_tubes(1.0);
+    let folded = b.band_folds(0.0, TAU).expect("around the station at the front");
+    let next = b.knots(folded, TAU)[1];
+    for side in [SupportSide::Left, SupportSide::Right] {
+        assert!(!b.contact_runs_back_throughout(side, folded, next), "{side:?}");
+    }
 }
 
 #[test]

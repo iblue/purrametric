@@ -102,16 +102,14 @@ fn the_closures_of_the_build_are_asked_where_the_evaluation_needs_an_exact_cross
         });
         assert_eq!(*asked.borrow(), knots[..up_to].to_vec());
     }
-    // Where the build has no cross section, nothing is said to fold, and nothing to fold throughout.
+    // Where the build has no cross section, nothing is said to fold, and no contact point to run back throughout.
     let b = box_round();
     let none = |u: f64| Err(BlendSurfaceError::NoSection(SectionStop::limit(u)));
     assert_eq!(b.band_folds_with(0.0, 10.0, none), None);
-    let folding = super::tests::eccentric_tubes(1.0);
-    let folds = |u: &f64| folding.band_folds(*u, *u).is_some();
-    let stretch: Vec<f64> = folding.knots(0.0, TAU).into_iter().filter(folds).collect();
-    let (from, to) = (stretch[0], stretch[stretch.len() - 1]);
-    assert!(folding.band_folds_throughout_with(from, to, |u| folding.section_at(u)));
-    assert!(!folding.band_folds_throughout_with(from, to, none));
+    let folding = super::tests::chamfered_rod(20.0);
+    let top = SupportSide::Right;
+    assert!(folding.contact_runs_back_throughout_with(top, 0.0, TAU, |u| folding.section_at(u)));
+    assert!(!folding.contact_runs_back_throughout_with(top, 0.0, TAU, none));
     // The contact curves the fit carries ask for no exact contact point; where its chunks carry the contact points
     // less accurately than the curves need, every place of the fits is asked once, and the curves are those through
     // the exact points.

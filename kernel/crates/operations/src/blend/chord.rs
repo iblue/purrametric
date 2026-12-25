@@ -752,6 +752,33 @@ mod tests {
     }
 
     #[test]
+    fn the_planes_beside_an_edge_prove_no_limit_where_the_body_goes_on_from_one_of_them() {
+        // The slope of 30° beside the edge holds no chord of 35°, neither where a round goes on from it, which catches
+        // that chord, nor behind a corner, where nothing does.
+        for (sharp, caught) in [(false, true), (true, false)] {
+            let mut world = World::new();
+            let edge = slope_beside_a_side(&mut world, 1.0, sharp);
+            let on_the_side = side_of(&world, edge, looks_up);
+            let section = Arc::new(BlendSection::EdgeChord(at_degrees(on_the_side, 0.5, 35.0)));
+            let body = world
+                .edge(edge)
+                .faces()
+                .next()
+                .expect("a side of the prism")
+                .body()
+                .id();
+            match blend_sections(&mut world, body, &[(vec![edge], section)], BlendOptions::default()) {
+                Ok(_) => assert!(caught),
+                Err(BlendError::NoSection(of, stop)) => {
+                    assert!(caught && of == edge && stop.rejection.is_some(), "{stop:?}");
+                }
+                Err(BlendError::AngleMisses(of, _)) => assert!(!caught && of == edge),
+                Err(other) => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn a_round_that_goes_on_into_a_plane_catches_no_chord_where_only_its_circle_would() {
         // From the side along x a round of radius 5 falls off by 10° to 20°, and from there a plane by 20°. A chord at 11°
         // meets the round. One at 30° would meet its circle again, 3 farther than the round ends; the body goes on along

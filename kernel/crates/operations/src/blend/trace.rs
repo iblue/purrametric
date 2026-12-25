@@ -422,8 +422,8 @@ impl Unblended {
 ///
 /// # Errors
 /// Where the band between the contact curves folds ([`Blended::band_folds`]) over the part of the edge the blend holds
-/// over, other than beyond the axis it crosses once: [`BlendUnsupported::Fold`] where the blend goes on beyond the fold
-/// ([`goes_on_beyond_a_fold`]), and [`BlendError::NoSection`] where nothing does.
+/// over, other than beyond the axis it crosses once: [`BlendError::NoSection`] where the fold leaves nothing of the
+/// contact curve on a face ([`takes_a_face_whole`]), and [`BlendUnsupported::Fold`] elsewhere.
 ///
 /// # Cost
 /// The check of the blend over that part for running backwards.
@@ -458,27 +458,55 @@ fn edge_blended(
             && let Some(ridge) = b.inner_ridge()
         {
             edge_blended.ridge = Some(Arc::new(ridge));
-        } else if goes_on_beyond_a_fold((edge, chain), &edge_blended.blended, (t0, t1)) {
-            return Err(BlendError::Unsupported(BlendUnsupported::Fold(edge)));
-        } else {
+        } else if takes_a_face_whole(world, (edge, chain), &edge_blended.blended, supports) {
             return Err(BlendError::NoSection(edge, SectionStop::limit(t)));
+        } else {
+            return Err(BlendError::Unsupported(BlendUnsupported::Fold(edge)));
         }
     }
     Ok(edge_blended)
 }
 
-/// Whether the blend of the chain goes on beyond the fold of its band `blended` over the part `range` of the edge `edge`
-/// of `chain`: the chain has another edge, or the band itself goes forward somewhere on that part
-/// ([`Blended::band_folds_throughout`]). What the cross sections there take away closes the band. Where neither holds,
-/// no place of the chain has a cross section that goes forward, and the fold is a limit of the size.
+/// Whether the fold of the blend `blended` of the edge `edge` of `chain`, which stands on `supports`, is a limit of the
+/// size: the edge is a ring, alone in its chain, it bounds one of its faces alone ([`bounded_by`]), and the contact
+/// point on that face goes forward nowhere on it ([`Blended::contact_runs_back_throughout`]). From every point of the
+/// face the nearest one of the ring is then no farther than the contact point there, so the cross sections take the
+/// whole face away together, and nothing is left of the contact curve on it.
+///
+/// Elsewhere a fold says nothing of the size. On an edge with ends a blend of the chain beyond them can close the band,
+/// or a face that stands across the edge there can end it before it folds, and on a ring another loop of the face can.
 ///
 /// # Cost
-/// That of [`Blended::band_folds_throughout`].
-fn goes_on_beyond_a_fold((edge, chain): (EdgeId, &Chain), blended: &Blended, range: (f64, f64)) -> bool {
-    let joined = [false, true]
-        .iter()
-        .any(|&at_end| chain.joined_to((edge, at_end)).is_some());
-    joined || !blended.band_folds_throughout(range.0, range.1)
+/// The lanes of both faces, and for a face that the ring bounds alone [`Blended::contact_runs_back_throughout`].
+fn takes_a_face_whole(
+    world: &World,
+    (edge, chain): (EdgeId, &Chain),
+    blended: &Blended,
+    supports: [FaceId; 2],
+) -> bool {
+    let e = world.edge(edge);
+    [SupportSide::Left, SupportSide::Right].into_iter().any(|side| {
+        encloses(world, (edge, chain), side).is_some_and(|face| face == supports[side.index()])
+            && blended.contact_runs_back_throughout(side, e.t0(), e.t1())
+    })
+}
+
+/// The face on the side `side` of the edge `edge` of `chain` where that edge is a ring that bounds it alone.
+///
+/// # Cost
+/// That of [`bounded_by`].
+fn encloses(world: &World, (edge, chain): (EdgeId, &Chain), side: SupportSide) -> Option<FaceId> {
+    let e = world.edge(edge);
+    let face = support_lanes(e, chain.convex)[side.index()].face();
+    (e.is_ring() && bounded_by(face, chain)).then(|| face.id())
+}
+
+/// Whether nothing bounds `face` but edges of `chain`.
+///
+/// # Cost
+/// O(lanes of the face · edges of the chain).
+fn bounded_by(face: FaceRef<'_>, chain: &Chain) -> bool {
+    face.lanes().all(|lane| chain.edges.contains(&lane.edge().id()))
 }
 
 /// What a failure of the surface of the blend along `edge` means for the operation.
@@ -3431,9 +3459,9 @@ fn trimmed_folds(
 }
 
 /// The failure of a piece that folds without a joint at an end ([`trimmed_folds`]) and still folds once the change of
-/// supports has rolled it along the cliff edges it overflows: the ball does not fit around the arc, which is a limit of
-/// the size where nothing of its chain goes on beyond it ([`goes_on_beyond_a_fold`]), else a fold that is not trimmed.
-/// None where every such piece lost its fold.
+/// supports has rolled it along the cliff edges it overflows: the blend does not fit around the arc, which is a limit of
+/// the size where it takes a face whole ([`takes_a_face_whole`]), else a fold that is not trimmed. None where every such
+/// piece lost its fold.
 ///
 /// # Cost
 /// O(pieces · unjoined + joints of the chain).
@@ -3441,12 +3469,12 @@ fn unfitted_fold(world: &World, chains: &[Chain], traced: &[TracedPiece], unjoin
     let piece = traced
         .iter()
         .find(|piece| piece.apex.is_some() && unjoined.contains(&piece.edge))?;
-    let (edge, range) = (piece.edge, (world.edge(piece.edge).t0(), world.edge(piece.edge).t1()));
+    let edge = piece.edge;
     Some(
-        if goes_on_beyond_a_fold((edge, &chains[piece.chain]), &piece.blended, range) {
-            BlendError::Unsupported(BlendUnsupported::Fold(edge))
+        if takes_a_face_whole(world, (edge, &chains[piece.chain]), &piece.blended, piece.supports) {
+            BlendError::NoSection(edge, SectionStop::limit(world.edge(edge).t0()))
         } else {
-            BlendError::NoSection(edge, SectionStop::limit(range.0))
+            BlendError::Unsupported(BlendUnsupported::Fold(edge))
         },
     )
 }
@@ -5079,14 +5107,17 @@ pub(super) fn trace(
 /// The failure `failure` of the round of `chains` as the operation reports it, once no construction builds the band.
 /// The band of a closed chain on which the blend runs out nowhere has no end: nothing but its own run ends it. So there
 /// the supports alone may prove that the round has no cross section at a place ([`ball_on`]). Where the ball fits
-/// nowhere along the chain ([`fits_nowhere`]), that place is the geometric limit of the round: nothing of its contact
-/// curve on one of the Faces is left. Where it fits at other places, or that is not known, the round goes on on both
-/// sides of such a place and folds there ([`BlendUnsupported::Fold`]), which says nothing of the size. Any other
-/// failure is reported as it is: on any other chain an end, a run-out or a neighbour may end the band before such a
-/// place, so there the unresolved calculation stays.
+/// nowhere along the chain ([`fits_nowhere`]) and the chain bounds a Face alone ([`bounded_by`]), that place is the
+/// geometric limit of the round: nothing of its contact curve on that Face is left. Where it fits at other places, or
+/// that is not known, or the Faces have other loops, which can end the band before it comes to its contact point, the
+/// round folds there ([`BlendUnsupported::Fold`]), which says nothing of the size. Any other failure is reported as it
+/// is: on any other chain an end, a run-out or a neighbour may end the band before such a place, so there the unresolved
+/// calculation stays.
 ///
 /// A chamfer measured from its Edge has its contact points at every place of it, on any chain. So the places at which
-/// its construction failed may prove that there is none ([`refusal`]), wherever the band ends.
+/// its construction failed may prove that there is none ([`refusal`]), wherever the band ends. Around a ring that bounds
+/// a cone alone there is none as well where the contact point would lie beyond its apex, all around: every point of the
+/// cone lies closer to the ring ([`takes_a_face_whole`]).
 ///
 /// # Cost
 /// O(edges of the chains), and for an unresolved [`BlendError::NoSection`] the refusal at the failing places and on a
@@ -5101,6 +5132,13 @@ fn reported(world: &World, chains: &[Chain], failure: BlendError) -> BlendError 
     let Some(chain) = chains.iter().find(|c| c.edges.contains(edge)) else {
         return failure;
     };
+    if let Some(SectionRejection::Supports {
+        ends_at_axis: Some(side),
+    }) = stop.rejection
+        && encloses(world, (*edge, chain), side).is_some()
+    {
+        return BlendError::NoSection(*edge, SectionStop::limit(stop.at));
+    }
     let section = chain.section_along(*edge);
     let places = failing_places(world.edge(*edge), stop);
     if let Some(refusal) = refusal(world, (*edge, chain.convex), &section, places) {
@@ -5115,7 +5153,10 @@ fn reported(world: &World, chains: &[Chain], failure: BlendError) -> BlendError 
     let (Some((at, place)), room) = ball_on(world, chain, *edge, radius) else {
         return failure;
     };
-    if fits_nowhere(room, radius, |radius| ball_on(world, chain, *edge, radius).1) {
+    let mut faces = chain.edges.iter().flat_map(|&e| world.edge(e).faces());
+    if faces.any(|face| bounded_by(face, chain))
+        && fits_nowhere(room, radius, |radius| ball_on(world, chain, *edge, radius).1)
+    {
         BlendError::NoSection(at, SectionStop::limit(place))
     } else {
         BlendError::Unsupported(BlendUnsupported::Fold(at))
@@ -5190,6 +5231,8 @@ fn failing_places(edge: EdgeRef<'_>, stop: &SectionStop) -> impl Iterator<Item =
         Some(SectionRejection::Solve { at, .. } | SectionRejection::Layout { at, .. }) => (stop.at, at),
         Some(SectionRejection::March { from, to, .. }) => (from, to),
         Some(SectionRejection::Fit { interval, .. }) => interval,
+        // The same all along the edge: the faces beside it differ from place to place.
+        Some(SectionRejection::Supports { .. }) => (edge.t1(), edge.t0()),
         Some(
             SectionRejection::Inverse { .. }
             | SectionRejection::Spring { .. }

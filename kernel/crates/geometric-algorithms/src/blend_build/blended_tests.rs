@@ -344,8 +344,10 @@ fn a_ball_wider_than_the_boss_crosses_the_axis_at_the_apex_of_its_band() {
     // the centre, and the contact on the top runs backwards beyond it.
     let lemon = with(6.0);
     assert!(lemon.band_folds(0.0, 1.0).is_some(), "the band folds");
-    assert!(lemon.band_folds_throughout(0.0, 1.0), "all around the axis");
     let apex = lemon.apex().expect("the band crosses the axis once");
+    // The contact point on the top runs back all around the axis, the one on the mantle nowhere.
+    let throughout = |side| lemon.contact_runs_back_throughout(side, 0.0, 1.0);
+    assert!(throughout(apex.side) && !throughout(apex.side.other()));
     assert_eq!(
         apex.side,
         SupportSide::Right,
@@ -796,8 +798,9 @@ fn a_band_folds_where_the_path_of_its_centre_is_curved_more_tightly_than_its_rad
         let b = channel(path, radius);
         assert!(matches!(b.surface, Surface::Blend(_)), "procedural");
         assert_eq!(b.band_folds(0.0, FRAC_PI_2).is_some(), folds, "path {path}");
-        // Every place of a circular path is like every other.
-        assert_eq!(b.band_folds_throughout(0.0, FRAC_PI_2), folds, "path {path}");
+        for side in [SupportSide::Left, SupportSide::Right] {
+            assert!(!b.contact_runs_back_throughout(side, 0.0, FRAC_PI_2), "path {path}");
+        }
     }
     // Folded blends: a cylinder never folds, a torus and a sphere whose band reaches the axis only in a pole
     // neither.
@@ -805,7 +808,11 @@ fn a_band_folds_where_the_path_of_its_centre_is_curved_more_tightly_than_its_rad
     assert!(matches!(rim.surface, Surface::Torus(_)) && matches!(sphere.surface, Surface::Sphere(_)));
     assert_eq!(rim.band_folds(0.0, 1.0), None);
     assert_eq!(sphere.band_folds(0.0, 1.0), None);
-    assert!(!rim.band_folds_throughout(0.0, 1.0) && !sphere.band_folds_throughout(0.0, 1.0));
+    let nowhere = |b: &Blended| {
+        let mut sides = [SupportSide::Left, SupportSide::Right].into_iter();
+        sides.all(|side| !b.contact_runs_back_throughout(side, 0.0, 1.0))
+    };
+    assert!(nowhere(&rim) && nowhere(&sphere));
     let top = plane(Vec3::ZERO, Vec3::Z);
     let front = plane(Vec3::ZERO, -Vec3::Y);
     let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
@@ -821,7 +828,7 @@ fn a_band_folds_where_the_path_of_its_centre_is_curved_more_tightly_than_its_rad
     )
     .expect("folds");
     assert_eq!(cylinder.band_folds(0.0, 1.0), None);
-    assert!(!cylinder.band_folds_throughout(0.0, 1.0));
+    assert!(nowhere(&cylinder));
 }
 
 #[test]

@@ -185,10 +185,10 @@ const CONTACT_PIECE_HALVINGS: usize = 8;
 /// nothing else: the unit of v is the half width of the band.
 pub const CHORD_PLACE_REACH: f64 = 4.0;
 
-/// The width to which the place is narrowed at which a band goes forward most
-/// ([`BlendSurface::band_folds_throughout_with`]), as a share of the spans about a knot: a ten-thousandth. The motion is
-/// level there, so that its greatest value is found to about the square of that share of what it changes over them, below
-/// what the accuracy of the fit leaves of it.
+/// The width to which the place is narrowed at which a contact point goes forward most
+/// ([`BlendSurface::contact_runs_back_throughout_with`]), as a share of the spans about a knot: a ten-thousandth. The
+/// motion is level there, so that its greatest value is found to about the square of that share of what it changes over
+/// them, below what the accuracy of the fit leaves of it.
 const MOST_FORWARD_WIDTH: f64 = 1e-4;
 
 /// The cross section of a blend at u in the frame of its profile ([`SectionProfile`]): the circle and the contact
@@ -1431,6 +1431,12 @@ pub enum SectionRejection {
     Interpolation(crate::NurbsError),
     /// The contact could not be represented on its support near this Point.
     Contact(Vec3),
+    /// The Surfaces of both supports, which keep their shape along the Edge, hold no chord measured from it, at no place
+    /// of the Edge. The Body may go on from them into other Faces that hold one.
+    Supports {
+        /// The support that ends at the axis of the Edge before its contact point: a cone at its apex.
+        ends_at_axis: Option<SupportSide>,
+    },
 }
 
 impl SectionStop {
@@ -2464,15 +2470,15 @@ impl BlendSurface {
         })
     }
 
-    /// Whether the band folds everywhere from `from` to `to`: no cross section there goes forward all the way between
-    /// its contact points ([`Self::band_motion`]). It is asked at the knots of the fit and, for the places between
-    /// them, where the band goes forward most: in the two spans about every knot at which it goes no less forward than
-    /// at the knots beside it, narrowed to [`MOST_FORWARD_WIDTH`] of them ([`Extremum::maximize`]). Over a span the fit
-    /// is one polynomial. That the band goes forward somewhere inside a span and less at both its ends than at the
-    /// knots beside them is not seen.
+    /// Whether the contact point with the support on `side` goes forward nowhere from `from` to `to`: the motion of the
+    /// cross section in it ([`Self::section_motion`]) is above 0 at no place ([`Self::runs_forward`]). It is asked at
+    /// the knots of the fit and, for the places between them, where the point goes forward most: in the two spans about
+    /// every knot at which it goes no less forward than at the knots beside it, narrowed to [`MOST_FORWARD_WIDTH`] of
+    /// them ([`Extremum::maximize`]). Over a span the fit is one polynomial. That the point goes forward somewhere
+    /// inside a span and less at both its ends than at the knots beside them is not seen.
     ///
     /// The exact cross section comes from `section`. Where it gives an error, nothing is said of that place, and so not
-    /// that the band folds everywhere.
+    /// that the point goes forward nowhere.
     ///
     /// # Preconditions
     /// `from` < `to`; `section` as for [`Self::band_folds_with`].
@@ -2480,13 +2486,18 @@ impl BlendSurface {
     /// # Cost
     /// Per knot, and some tens of times per knot of the most motion, an exact cross section from `section` and the first
     /// derivatives of the fit.
-    pub fn band_folds_throughout_with(
+    pub fn contact_runs_back_throughout_with(
         &self,
+        side: SupportSide,
         from: f64,
         to: f64,
         section: impl Fn(f64) -> Result<CrossSection, BlendSurfaceError>,
     ) -> bool {
-        let motion_at = |u: f64| section(u).ok().and_then(|c| self.band_motion(u, &c));
+        let motion_at = |u: f64| {
+            let c = section(u).ok()?;
+            let v = c.contacts[side.index()].v;
+            Some(self.profile().least_motion(self.section_motion(u, c.x, c.y)?, v, v))
+        };
         let knots = self.knots(from, to);
         let Some(motions) = knots.iter().map(|&u| motion_at(u)).collect::<Option<Vec<f64>>>() else {
             return false;

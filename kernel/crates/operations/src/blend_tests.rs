@@ -6762,7 +6762,7 @@ fn chamfer_on_top(on_top: f64) -> BlendSection {
 }
 
 #[test]
-fn a_fold_is_a_limit_of_the_size_only_where_the_blend_goes_forward_nowhere() {
+fn a_fold_is_a_limit_of_the_size_only_where_it_takes_a_face_whole() {
     // The rim of an elliptic rod is curved with radii between 10²/12 = 8.33 at its tips and 12²/10 = 14.4 along its
     // flat sides. A chamfer runs backwards where the point it reaches on the top is farther than the radius: between
     // the two it still goes forward along the flat sides, beyond 14.4 nowhere. A ball between 8.33 and 10 rolls along
@@ -6806,6 +6806,38 @@ fn a_fold_is_a_limit_of_the_size_only_where_the_blend_goes_forward_nowhere() {
         let name = format!("{section:?}");
         assert_eq!(refusal_of(&world, rod, rim, section), refused, "{name}");
     }
+    // The wall of a bore along the axis ends every cross section before it comes to its contact point on the top.
+    let bore = column(&mut world, 2, 0.0, 0.0, 7.0, -1.0, 22.0);
+    world.boolean(rod, &[bore], BoolOp::Subtract).expect("a bore");
+    for section in [chamfer_on_top(14.41), chamfer_on_top(20.0), ball(10.01), ball(20.0)] {
+        let name = format!("{section:?}");
+        assert_eq!(refusal_of(&world, rod, rim, section), Refusal::Fold, "{name}");
+    }
+}
+
+#[test]
+fn a_fold_on_an_arc_whose_face_ends_before_the_axis_is_no_limit_of_the_size() {
+    // A pocket of radius 1.5 at the corner of a block, its axis beside the block: of its floor 0.8 at most is left
+    // between the arc of its wall and the corner. A chamfer of 3 on the floor runs backwards there everywhere, beyond
+    // the outline of the block, which ends it.
+    let mut world = World::new();
+    let body = prism(&mut world, &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]);
+    let pocket = column(&mut world, 2, -0.5, -0.5, 1.5, 5.0, 6.0);
+    world.boolean(body, &[pocket], BoolOp::Subtract).expect("a pocket");
+    name_all(&mut world);
+    let arc = world
+        .body(body)
+        .edges()
+        .find(|e| matches!(e.curve(), Curve::Circle(_)) && (e.middle().z - 5.0).abs() < 1e-9)
+        .expect("the arc around the floor")
+        .id();
+    let mut refused = [[3.0, 1.0], [1.0, 3.0]].map(|lengths| {
+        let chamfer = BlendSection::EdgeChord(EdgeChord::Lengths(lengths));
+        refusal_of(&world, body, arc, chamfer)
+    });
+    // On one side of the arc lies the wall, up which 3 are as good as 1.
+    refused.sort_by_key(|&refusal| refusal == Refusal::Fold);
+    assert_eq!(refused, [Refusal::None, Refusal::Fold]);
 }
 
 #[test]

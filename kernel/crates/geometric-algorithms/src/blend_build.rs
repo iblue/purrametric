@@ -732,16 +732,16 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// Per knot an exact cross section and the first derivatives of the fit.
     fn band_folds(&self, from: f64, to: f64) -> Option<f64>;
 
-    /// Whether the band folds everywhere from `from` to `to` ([`BlendSurface::band_folds_throughout_with`]), with the
-    /// exact cross sections of [`Self::section_at`].
+    /// Whether the contact point with the support on `side` goes forward nowhere from `from` to `to`
+    /// ([`BlendSurface::contact_runs_back_throughout_with`]), with the exact cross sections of [`Self::section_at`].
     ///
     /// # Preconditions
     /// `from` < `to`.
     ///
     /// # Cost
-    /// Per knot, and some tens of times per knot at which the band goes forward most, an exact cross section and the
+    /// Per knot, and some tens of times per knot at which the point goes forward most, an exact cross section and the
     /// first derivatives of the fit.
-    fn band_folds_throughout(&self, from: f64, to: f64) -> bool;
+    fn contact_runs_back_throughout(&self, side: SupportSide, from: f64, to: f64) -> bool;
 
     /// Find a single ridge inside a closed band of balls of constant radius.
     /// The two PCurves bound the region covered by other balls. Returns none
@@ -1074,8 +1074,8 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         self.band_folds_with(from, to, |u| self.section_at(u))
     }
 
-    fn band_folds_throughout(&self, from: f64, to: f64) -> bool {
-        self.band_folds_throughout_with(from, to, |u| self.section_at(u))
+    fn contact_runs_back_throughout(&self, side: SupportSide, from: f64, to: f64) -> bool {
+        self.contact_runs_back_throughout_with(side, from, to, |u| self.section_at(u))
     }
 
     fn contact_pcurves(&self, side: SupportSide, u0: f64, u1: f64) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {

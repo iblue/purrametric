@@ -154,16 +154,18 @@ pub trait GeometricAlgorithmsBlended {
     /// A blend surface: an exact cross section and the first derivatives of its fit per knot. Folded: O(1).
     fn band_folds(&self, from: f64, to: f64) -> Option<f64>;
 
-    /// Whether the band folds everywhere from `from` to `to` ([`Self::band_folds`]), so that no place there has a cross
-    /// section that goes forward: a blend surface as [`BlendSurface::band_folds_throughout`] says; one about an axis
-    /// where it folds at all.
+    /// Whether the contact point with the support on `side` goes forward nowhere from `from` to `to`: a blend surface as
+    /// [`BlendSurface::contact_runs_back_throughout`] says; one about an axis where the point lies beyond the axis
+    /// ([`Blended::apex`]).
+    ///
+    /// What says that a fold leaves nothing of the contact curve on a face that this curve would have to bound alone.
     ///
     /// # Preconditions
     /// `from` < `to`.
     ///
     /// # Cost
-    /// That of [`BlendSurface::band_folds_throughout`]. Folded: O(1).
-    fn band_folds_throughout(&self, from: f64, to: f64) -> bool;
+    /// That of [`BlendSurface::contact_runs_back_throughout`]. Folded: O(1).
+    fn contact_runs_back_throughout(&self, side: SupportSide, from: f64, to: f64) -> bool;
 
     /// Returns the rolling centre and both contact points in world coordinates
     /// at one station, ordered left then right. All three share one cross section.
@@ -477,10 +479,10 @@ impl GeometricAlgorithmsBlended for Blended {
         self.symmetry.and_then(|_| self.folded_band_folds(from))
     }
 
-    fn band_folds_throughout(&self, from: f64, to: f64) -> bool {
+    fn contact_runs_back_throughout(&self, side: SupportSide, from: f64, to: f64) -> bool {
         match &self.surface {
-            Surface::Blend(b) => b.band_folds_throughout(from, to),
-            _ => self.band_folds(from, to).is_some(),
+            Surface::Blend(b) => b.contact_runs_back_throughout(side, from, to),
+            _ => self.apex().is_some_and(|apex| apex.side == side),
         }
     }
 
