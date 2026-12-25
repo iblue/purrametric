@@ -384,7 +384,9 @@ impl Turns {
     /// The turn k whose copy Rᵏ p of the point `p` lies nearest to the turn coordinate `coordinate`
     /// ([`Turns::coordinate`]), so that what lies there goes on there when the flat is laid out anew: how far around a
     /// place lies is counted in turns, since a length in the flat says it only for a turn of one width. Halfway between
-    /// two copies the one farther along R; 0 without R.
+    /// two copies, as far as the place of `p` is known (the linear resolution), the one farther along R: a middle that
+    /// comes to lie just opposite of where it was, as that of a rim cut open there, is on one turn whichever way the
+    /// rounding goes. 0 without R, and at the centre of a rotation, where all copies are one point.
     ///
     /// # Parameters
     /// - `p`: a point of the flat within the reach.
@@ -403,11 +405,22 @@ impl Turns {
     /// let lay = beside(100.0).coordinate(Vec2::new(49.0, 0.0));
     /// assert_eq!(beside(10.0).turn_nearest(Vec2::new(-4.9, 0.0), lay), 1);
     /// assert_eq!(beside(10.0).turn_nearest(Vec2::new(4.9, 0.0), lay), 0);
+    /// // Opposite of the origin, whether the rounding puts it at the start of the main turn or at its end.
+    /// assert_eq!(beside(10.0).turn_nearest(Vec2::new(-5.0 - 1e-12, 0.0), 0.0), 1);
+    /// assert_eq!(beside(10.0).turn_nearest(Vec2::new(-5.0 + 1e-12, 0.0), 0.0), 1);
     /// ```
     pub fn turn_nearest(&self, p: Vec2, coordinate: f64) -> i32 {
         match self {
-            Turns::None => 0,
-            Turns::Beside(_) | Turns::About { .. } => turn_of_coordinate(coordinate - self.coordinate(p)),
+            Turns::None => return 0,
+            Turns::About { center, .. } if p.coincides(*center, LINEAR_RESOLUTION) => return 0,
+            Turns::Beside(_) | Turns::About { .. } => {}
+        }
+        let apart = coordinate - self.coordinate(p);
+        let turn = turn_of_coordinate(apart);
+        let resolution = self.coordinate_gradient(p).length() * LINEAR_RESOLUTION;
+        match compare_with_tolerance(apart, f64::from(turn) + 0.5, resolution) {
+            Comparison::Within => turn + 1,
+            Comparison::Less | Comparison::Greater => turn,
         }
     }
 

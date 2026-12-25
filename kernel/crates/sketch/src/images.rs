@@ -159,7 +159,7 @@ mod tests {
     fn a_copy_on_another_turn_is_an_image_by_the_motion_of_the_turn() {
         let boundary = Derived::in_space(SketchSpace::Planar);
         let on = Sketch::new_on_faces(sketch_name(), Frame::WORLD, Mantle::of(1.0), &boundary).expect("no boundary");
-        // A line from a point to its copy two turns on.
+        // A line from a point to its copy two turns on, construction geometry as it lies over itself.
         let far = SketchRef::OnTurn {
             of: Box::new(created(0, 0)),
             turn: 2,
@@ -173,7 +173,7 @@ mod tests {
                     start: created(0, 0),
                     end: far,
                 }),
-                construction: false,
+                construction: true,
             },
         ];
         let (s, made) = on.edit(&edits).expect("solves");

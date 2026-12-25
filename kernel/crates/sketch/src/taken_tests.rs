@@ -903,6 +903,70 @@ fn an_end_that_goes_on_in_another_vertex_does_so_at_every_regeneration() {
     }
 }
 
+#[test]
+fn an_end_that_falls_together_with_another_one_of_its_new_vertex_is_the_one_the_curves_run_to() {
+    // Two edges, one from vertex 3 to vertex 2 and one from vertex 2 to vertex 4, the vertex 2 lying at two places of
+    // the flat. Then the first edge starts at vertex 2 as well, which lies at one place: the end the user's line starts
+    // at goes on there, and so does the one the second edge had.
+    let (first, second) = (edge(face(1), face(2)), edge(face(1), face(3)));
+    let [two, three, four, five] = [2, 3, 4, 5].map(corner);
+    let ranked = |rank| DerivedKey::of_rank(Token::Projected, vec![two.clone()], rank);
+    let edges = |ends: [(DerivedKey, Vec3); 4]| {
+        let mut derived = Derived::default();
+        let [a, b, c, d] = ends.map(|(key, at)| derived.point(key, at));
+        for (name, start, end) in [(&first, a, b), (&second, c, d)] {
+            derived.entity(projected(name.clone()), EntityGeometry::Line(LineEntity { start, end }));
+        }
+        derived
+    };
+    let apart = edges([
+        (projected(three.clone()), x(10.0)),
+        (ranked(FIRST_NUMBER + 1), x(30.0)),
+        (ranked(FIRST_NUMBER), x(0.0)),
+        (projected(four.clone()), Vec3::new(0.0, 9.0, 0.0)),
+    ]);
+    let together = edges([
+        (projected(two.clone()), x(2.0)),
+        (projected(five.clone()), x(35.0)),
+        (projected(two.clone()), x(2.0)),
+        (projected(four.clone()), Vec3::new(0.0, 9.0, 0.0)),
+    ]);
+    let (s, c) = build(&[
+        convert(EntityKind::Face, &face(1), false, apart),
+        SketchEdit::AddPoint {
+            position: Vec3::new(9.0, -9.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(0, FIRST_YIELDED + 2),
+                end: created(1, 0),
+            }),
+            construction: false,
+        },
+    ]);
+    let start = |s: &Sketch, line: &Name| {
+        s.named_geometry(s.entity_id(line).expect("the line"))
+            .line()
+            .start
+            .clone()
+    };
+    let of_user = |s: &Sketch| start(s, &c[2][0]);
+    let of_edges = |s: &Sketch| [&c[0][1], &c[0][2]].map(|edge| start(s, edge));
+    assert_eq!(of_user(&s), of_edges(&s)[0]);
+    let mut now = s
+        .with_derived(std::slice::from_ref(&together), &Nowhere)
+        .expect("solves");
+    assert!(position(&now, &of_user(&now)).coincides(x(2.0), SOLVED));
+    assert_eq!(of_edges(&now), [of_user(&now), of_user(&now)]);
+    assert_eq!(points(&now), 4, "the vertices 2, 4 and 5 and the point of the user");
+    let first = now.content();
+    let edited = now.edit(&[]).expect("solves").0;
+    now = edited
+        .with_derived(std::slice::from_ref(&together), &Nowhere)
+        .expect("solves");
+    assert_eq!(now.content(), first, "nothing has changed");
+}
+
 /// A half circle of radius 5 about the origin as a fixed curve from (5, 0) to (-5, 0), named `name`.
 fn half_circle(name: &Name) -> Derived {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");

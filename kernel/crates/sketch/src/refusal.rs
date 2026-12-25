@@ -7,7 +7,7 @@ use pm_naming::Name;
 use crate::edit::SketchEdit;
 use crate::error::SketchError;
 use crate::followed::{Collapse, collapse, contradicted};
-use crate::id::ConstraintId;
+use crate::id::{ConstraintId, EntityId};
 use crate::sketch::Sketch;
 use crate::solve::Solved;
 
@@ -44,6 +44,30 @@ impl Sketch {
         Some(match is_told {
             true => SketchError::Overconstrained(names),
             false => SketchError::Degenerate(work.entity(entity).name.clone()),
+        })
+    }
+
+    /// Why an edit of this Surface Sketch is refused although `solved`, the sketch with it, is a solution: a curve
+    /// comes to lie over itself, longer than the way around the Faces ([`Sketch::curve_over_itself`]), so that the
+    /// sketch has no regions with it. Construction geometry bounds no region and is not asked.
+    ///
+    /// # Returns
+    /// [`SketchError::OverlapsItself`] with the first such curve; none where every one lay over itself in this sketch
+    /// already, e.g. after a drag or since its Faces became smaller, or is a piece of one that did.
+    ///
+    /// # Cost
+    /// That of [`Sketch::curve_over_itself`] per entity.
+    pub(crate) fn winding(&self, solved: &Sketch) -> Option<SketchError> {
+        solved.turn_motion()?;
+        let over_itself = |sketch: &Sketch, id: EntityId| match sketch.entity(id).construction {
+            true => None,
+            false => sketch.curve_over_itself(id),
+        };
+        solved.own_entities().find_map(|(id, entity)| {
+            let curve = over_itself(solved, id)?;
+            let before = self.entity_id(&self.uncut(entity.name.clone())).ok();
+            let was = before.is_some_and(|id| over_itself(self, id).is_some());
+            (!was).then_some(SketchError::OverlapsItself(curve))
         })
     }
 

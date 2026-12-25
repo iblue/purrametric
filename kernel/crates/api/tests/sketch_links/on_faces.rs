@@ -12,13 +12,13 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, Frame};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Box2, Vec2, Vec3, asin, cos, sin, tan};
-use pm_protocol::sketch::ConstraintSpec as C;
+use pm_protocol::sketch::{ConstraintSpec as C, ShapeSpec, SketchOp};
 use pm_sketch::{SketchObject, SketchPoint};
 
 use crate::bench::{Bench, FOUND, Ground, con, created, edge, geometry, line, position, pt, rectangle, said, vertex};
 use crate::scene::{Model, Place, Scene, Source, block, round_corner, round_sketch};
 use crate::shape::{Shape, segment};
-use crate::{holds_by_the_links, holds_through_the_steps, linked, links, measure, report};
+use crate::{holds_by_the_links, holds_through_the_steps, is_played, linked, links, measure, report};
 
 /// The height of the origin of the sketches above the Top plane, in mm.
 pub const LEVEL: f64 = 4.0;
@@ -417,23 +417,89 @@ fn every_link_on_a_cone_holds_while_it_changes_its_sizes() {
 }
 
 #[test]
-fn a_circle_about_the_tip_of_a_cone_overlaps_itself() {
+fn a_circle_about_the_tip_of_a_cone_overlaps_itself_and_is_refused() {
     let scene = cone();
     let link = links(&scene.places[0]).find(|link| link.name == ABOUT_THE_TIP);
     for source in &scene.sources {
         let made = linked(&scene, &scene.places[0], source, link.expect("the link")).expect("it fits a rim");
         let error = made.err().expect("no such circle");
-        assert!(error.contains("OverlapsItself"), "{error}");
+        assert!(error.contains("refused") && error.contains("OverlapsItself"), "{error}");
     }
 }
 
-/// The link that chamfers two lines at a vertex. A corner of the wall is an end of two sides of its boundary as well,
-/// and a chamfer takes a corner of two curves only.
+#[test]
+fn a_conic_as_narrow_as_a_needle_parts_the_faces_at_whose_corner_it_ends() {
+    /// The corner of the first wall at the round, in the flat.
+    const CORNER: Vec2 = Vec2 { x: ALONG, y: -LEVEL };
+    /// The conic begins beside the corner outside of the walls and comes back to it from within, its two sides a
+    /// fraction of a millimetre apart.
+    const START: Vec2 = Vec2 {
+        x: 7.038362,
+        y: -4.038362,
+    };
+    const APEX: Vec2 = Vec2 {
+        x: 1.259612,
+        y: 0.812644,
+    };
+    const RHO: f64 = 0.7428;
+    /// How many shapes it has, and by how much the apex moves along the wall from one to the next, in mm.
+    const SHAPES: u32 = 40;
+    const STEP: f64 = 0.01;
+    let scene = three_walls();
+    let mut model = (scene.build)(scene.start);
+    let ground = (scene.places[0].lay)(&mut model, scene.start);
+    let sketch = model.bench.sketch_at(ground);
+    let is_corner = |p: &&SketchPoint| p.is_taken() && p.position.dist(CORNER.with_z(0.0)) < FOUND;
+    let mut points = model.bench.solved(&sketch).points().map(|(_, p)| p);
+    let corner = points.find(is_corner).expect("a corner of the first wall").name.clone();
+    let mut wrong = Vec::new();
+    for shape in 0..SHAPES {
+        let apex = APEX + Vec2::X * (STEP * f64::from(shape));
+        let middle = (START + CORNER) * 0.5;
+        let shoulder = middle + (apex - middle) * RHO;
+        let mut bench = model.bench.reopened();
+        bench.update().expect("the walls");
+        let conic = SketchOp::AddShape {
+            shape: ShapeSpec::Conic {
+                start: created(0),
+                end: bench.n(&corner),
+                apex: created(1),
+                shoulder: [shoulder.x, shoulder.y, 0.0],
+            },
+            construction: false,
+        };
+        bench
+            .edit(&sketch, &[pt(START), pt(apex), conic])
+            .unwrap_or_else(|e| panic!("refused: {e:?}"));
+        if let Err(failure) = bench.update() {
+            wrong.push((shape, said(&failure.error)));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {SHAPES}: {:?}", wrong.len(), wrong[0]);
+}
+
+/// The link that chamfers two lines at a vertex.
 const AT_A_CORNER: &str = "chamfered at";
 
 #[test]
 fn every_link_on_a_wall_of_a_block_holds_while_it_changes_its_sizes() {
     holds_by_the_links(&wall(), |link| link.name != AT_A_CORNER);
+}
+
+#[test]
+fn a_chamfer_at_a_corner_of_the_faces_is_refused_with_their_boundary() {
+    // Two sides of the boundary end there besides the two lines, and they follow the model.
+    let scene = wall();
+    let link = links(&scene.places[0]).find(|link| link.name == AT_A_CORNER);
+    let mut refused = 0;
+    for source in &scene.sources {
+        if let Some(made) = linked(&scene, &scene.places[0], source, link.expect("the link")) {
+            let error = made.err().expect("no such corner");
+            assert!(error.contains("Derived") && error.contains("Boundary"), "{error}");
+            refused += 1;
+        }
+    }
+    assert!(refused > 0, "a corner of the wall is among the sources");
 }
 
 #[test]
@@ -558,8 +624,17 @@ fn notched(model: &mut Model, before: usize, places: &[Vec3], [from, to]: [f64; 
     regenerated.map_err(|e| said(&e.error))
 }
 
+/// The number of features of the slotted column before those of its slot: a sketch and its Extrude.
+const BEFORE_THE_SLOT: usize = 2;
+
+/// Of how many links to an arc that is notched one is tried every time. It has no factor in common with the number of
+/// the links, so that every link meets notches cut before the slot and after it.
+const SHARE: usize = 3;
+
 /// A link to an arc of the rim on top of the slotted column beside its slot holds on the whole arc where a notch is cut
-/// into it, also into the arc that lies across the end of the turn.
+/// into it, also into the arc that lies across the end of the turn, and on the arc again when the notches are taken
+/// back. Notches cut after the slot make pieces of a piece. With those cut before it the slot makes more pieces than
+/// before, and only their neighbours tell of which one these are.
 fn holds_on_a_notched_arc<const K: usize>() {
     /// The angles of the arc on the side of the slot away from the start of the seam: it runs across the seam where the
     /// plane at the slot does, and across the end of the turn of the second origin.
@@ -579,10 +654,18 @@ fn holds_on_a_notched_arc<const K: usize>() {
         shape: |_, n| rolled::<K>(n, |n| arc(n).map(|angle| (angle, n[3]))),
         drawn: false,
     });
-    let (mut count, mut wrong) = (0, BTreeMap::new());
+    let (mut tried, mut count, mut wrong) = (0, 0, BTreeMap::new());
     let place = &scene.places[0];
-    // Where the notches are, as shares of the arc.
-    for shares in [&[0.5][..], &[0.3], &[0.8], &[0.25, 0.7]] {
+    // Where the notches are, as shares of the arc, and whether they are cut before the slot.
+    let notches = [
+        (&[0.5][..], false),
+        (&[0.3], false),
+        (&[0.8], false),
+        (&[0.25, 0.7], false),
+        (&[0.3], true),
+        (&[0.25, 0.7], true),
+    ];
+    for (shares, is_before_slot) in notches {
         for source in &scene.sources {
             let ends = match source.name {
                 "rim beside the slot" => across(&COLUMN, SLOT_SIDES[1]),
@@ -592,16 +675,33 @@ fn holds_on_a_notched_arc<const K: usize>() {
                 .map(|share| on_column(&COLUMN, ends[0] + (ends[1] - ends[0]) * share, 0.0))
                 .collect();
             for link in links(place) {
+                tried += 1;
+                if !is_played(tried, SHARE) {
+                    continue;
+                }
                 let Some(Ok(mut linked)) = linked(&scene, place, source, link) else {
                     continue;
                 };
                 count += 1;
                 let shape = (source.shape)(linked.model.bench.input(&linked.sketch), &COLUMN);
-                let before = linked.model.bench.at(&linked.sketch);
-                let found = notched(&mut linked.model, before, &places, [LEVEL + 2.0, SLOT[1]])
-                    .and_then(|()| measure(&linked.model.bench, &linked, shape));
+                let before = match is_before_slot {
+                    true => BEFORE_THE_SLOT,
+                    false => linked.model.bench.at(&linked.sketch),
+                };
+                let features = linked.model.bench.part.features().len();
+                let mut found = notched(&mut linked.model, before, &places, [LEVEL + 2.0, SLOT[1]])
+                    .and_then(|()| measure(&linked.model.bench, &linked, shape.clone()));
+                if found.is_ok() {
+                    let bench = &mut linked.model.bench;
+                    (features..bench.part.features().len()).for_each(|_| bench.part.remove(before));
+                    found = (bench.update().map_err(|e| said(&e.error)))
+                        .and_then(|()| measure(&linked.model.bench, &linked, shape))
+                        .map_err(|e| format!("taken back: {e}"));
+                }
                 if let Err(e) = found {
-                    wrong.insert(format!("{shares:?} | {} | {}", source.name, link.name), vec![e]);
+                    let when = if is_before_slot { "before the slot" } else { "after it" };
+                    let what = format!("{shares:?} {when} | {} | {}", source.name, link.name);
+                    wrong.insert(what, vec![e]);
                 }
             }
         }

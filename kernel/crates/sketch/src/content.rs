@@ -262,13 +262,11 @@ impl Sketch {
     /// place.
     ///
     /// # Errors
-    /// [`SketchError::Unknown`] for a reference to an object the content lacks, also an original that does not come
-    /// before its copy; [`SketchError::WrongEntityKind`] for a reference to an object of another class, a constraint
-    /// on entities of the wrong kind, a fixed curve or plane that belongs to no derivation, or a copy that is not one
-    /// (outside a Surface Sketch, of a copy, on turn 0, or an entity whose geometry is not that of its original on the
-    /// turn), or an object that repeats another in a pattern and belongs to a derivation or
-    /// to another turn as well; those of [`Sketch::restore_patterns`]; [`SketchError::NoOtherTurn`] for a copy in a
-    /// sketch whose Faces do not go around; [`SketchError::OutOfRange`] for a value outside the range of its dimension;
+    /// [`SketchError::Unknown`] for a reference to an object the content lacks; [`SketchError::WrongEntityKind`] for a
+    /// reference to an object of another class, a constraint on entities of the wrong kind, a fixed curve or plane that
+    /// belongs to no derivation, or an object that repeats another in a pattern and belongs to a derivation or to
+    /// another turn as well; those of [`Sketch::restore_copies`] and [`Sketch::restore_patterns`];
+    /// [`SketchError::OutOfRange`] for a value outside the range of its dimension;
     /// [`SketchError::WrongEntityKind`] with the name of a constraint that has an expression and no value;
     /// [`SketchError::Degenerate`] for an entity on one point twice or a circle with a negative radius, or a copy that
     /// cannot be brought up to date. An entity that a solve left without a size is none: the sketch had it.
@@ -327,9 +325,10 @@ impl Sketch {
             "a Surface Sketch keeps its Faces, every other sketch none"
         );
         let mut places = BTreeMap::new();
-        // What the instances repeat is known once every object is there.
+        // What the copies follow and the instances repeat is known once every object is there: it can have been made
+        // after them.
+        let (mut copied_points, mut copied_entities) = (Vec::new(), Vec::new());
         let (mut repeated_points, mut repeated_entities) = (Vec::new(), Vec::new());
-        let turn_motion = content.faces.and_then(|f| f.turns.motion());
         for point in content.points {
             assert!(
                 point.place.is_none() || (content.faces.is_some() && point.copy.is_none() && point.instance.is_none()),
@@ -349,23 +348,10 @@ impl Sketch {
                 places.extend(point.place.map(|place| (id, place)));
                 continue;
             }
-            let name = point.name.clone();
             let id = sketch.insert_named_point(point.name, point.position);
             places.extend(point.place.map(|place| (id, place)));
-            if let Some(instance) = point.instance {
-                repeated_points.push((id, instance));
-            }
-            if let Some(copy) = point.copy {
-                let of = sketch.point_id(&copy.of)?;
-                let original = sketch.point(of);
-                if copy.turn == 0 || original.copy.is_some() {
-                    return Err(SketchError::WrongEntityKind(name));
-                }
-                if turn_motion.is_none() {
-                    return Err(SketchError::NoOtherTurn(name));
-                }
-                sketch.set_point_copy(id, TurnCopy { of, turn: copy.turn });
-            }
+            repeated_points.extend(point.instance.map(|instance| (id, instance)));
+            copied_points.extend(point.copy.map(|copy| (id, copy)));
         }
         if let Some(faces) = content.faces {
             sketch.set_faces_memory(FacesMemory::Kept(Arc::new(KeptPlaces {
@@ -391,29 +377,14 @@ impl Sketch {
             if follows.into_iter().filter(|&follows| follows).count() > 1 {
                 return Err(SketchError::WrongEntityKind(name));
             }
-            if let Some(instance) = entity.instance {
-                repeated_entities.push((id, instance));
-            }
+            repeated_entities.extend(entity.instance.map(|instance| (id, instance)));
+            copied_entities.extend(entity.copy.map(|copy| (id, copy)));
             if !entity.derivations.is_empty() {
                 let derivations = sketch.derivation_ids(&entity.derivations)?;
                 sketch.set_entity_derivations(id, derivations, entity.construction);
             }
-            if let Some(copy) = entity.copy {
-                let of = sketch.entity_id(&copy.of)?;
-                if copy.turn == 0 || sketch.entity(of).copy.is_some() {
-                    return Err(SketchError::WrongEntityKind(name));
-                }
-                // The copy has the kind and the points of its original on the turn; its numbers (a radius, a moved
-                // curve) are those of the original.
-                let copied = sketch.copied_geometry(TurnCopy { of, turn: copy.turn })?;
-                let geometry = &sketch.entity(id).geometry;
-                if copied.token() != geometry.token() || copied.points() != geometry.points() {
-                    return Err(SketchError::WrongEntityKind(name));
-                }
-                sketch.set_geometry(id, copied);
-                sketch.set_entity_copy(id, TurnCopy { of, turn: copy.turn });
-            }
         }
+        sketch.restore_copies(copied_points, copied_entities)?;
         sketch.restore_patterns(content.patterns, repeated_points, repeated_entities)?;
         let mut constraints = Vec::with_capacity(content.constraints.len());
         for constraint in content.constraints {
