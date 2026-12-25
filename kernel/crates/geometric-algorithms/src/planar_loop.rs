@@ -74,10 +74,9 @@ impl PlanarPiece<'_> {
 /// A closed loop of pieces of curves in one plane, in the direction of travel.
 ///
 /// Invariant: the pieces follow each other within the tolerance of whoever creates the loop, the last one returning to
-/// the start of the first, and lie in one plane
-/// where the winding is asked (the area and its centroid take the projection of a loop that lies in none);
-/// `corners` holds the points where two pieces meet, in any order, and is empty for a loop of one piece on a closed
-/// curve. Established by the creator.
+/// the start of the first, and lie in one plane where the winding is asked (the area and its centroid take the
+/// projection of a loop that lies in none); `corners` holds the points where two pieces meet, in any order, and is
+/// empty for a loop of one piece on a closed curve. Established by the creator.
 #[derive(Clone, Copy, Debug)]
 pub struct PlanarLoop<'a> {
     /// The pieces in the direction of travel.

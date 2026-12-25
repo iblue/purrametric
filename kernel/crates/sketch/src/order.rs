@@ -442,6 +442,7 @@ mod tests {
             assert_eq!(from_the_line, expected);
         }
     }
+
     #[test]
     fn a_strongly_curved_departure_between_two_lines_does_not_join_them() {
         // The arc of r = 1 is tangent to each line within its opening of about 2.2e-3, the lines 0.004 apart are not
