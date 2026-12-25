@@ -1775,7 +1775,7 @@ fn an_instance_is_no_target_of_its_own_extension() {
 }
 
 #[test]
-fn a_spline_whose_leg_is_a_seed_is_trimmed_and_the_seed_goes_with_the_leg() {
+fn a_spline_whose_last_leg_is_a_seed_is_trimmed_and_the_seed_goes_or_stays_with_the_end_of_the_leg() {
     let mut s = empty();
     let [center, a, b, c, d, beside, from, to] = [
         (0.0, 40.0),
@@ -1821,12 +1821,27 @@ fn a_spline_whose_leg_is_a_seed_is_trimmed_and_the_seed_goes_with_the_leg() {
     ];
     let (related, _) = repeated.edit(&relations).expect("they hold");
     let curve = related.entity_curve(spline).expect("valid").expect("a curve");
-    let trimmed = related
-        .trim(&related.entity(spline).name, curve.curve.eval(0.1 * curve.t1))
-        .expect("trims");
-    assert!(!trimmed.has_entity(leg), "a leg of the whole spline");
+    let trimmed_at = |share: f64| {
+        let pick = curve.curve.eval(share * curve.t1);
+        related.trim(&related.entity(spline).name, pick).expect("trims")
+    };
+    let trimmed = trimmed_at(0.9);
+    assert!(!trimmed.has_entity(leg), "a leg of the end that is gone");
     assert_eq!(trimmed.pattern(id).seeds, [chord], "the pattern goes on without it");
     assert_eq!(instances(&trimmed).len(), 1);
+    // The end is left: its leg goes on, shorter, and so does its instance with the relation on it.
+    let trimmed = trimmed_at(0.1);
+    let short = trimmed.entity(leg).geometry.line();
+    assert!(short.start == d || short.end == d);
+    assert_eq!(trimmed.pattern(id).seeds, [chord, leg], "the pattern goes on with it");
+    assert_eq!(instances(&trimmed).len(), 2);
+    for (_, relation) in related.constraints() {
+        assert!(
+            trimmed.object(&relation.name).is_ok(),
+            "{:?} holds on",
+            relation.constraint
+        );
+    }
 }
 
 #[test]

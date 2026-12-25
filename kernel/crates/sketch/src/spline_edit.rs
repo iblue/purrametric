@@ -147,7 +147,9 @@ impl Sketch {
                     points: points[..at.len()].to_vec(),
                     nodes: Some(nodes),
                 });
+                let joints = self.smooth_joints_of(entity);
                 names.extend(self.reshape(entity, &e.geometry, new));
+                self.relate_by_legs(entity, &joints);
                 Ok(names)
             }
             _ => Err(SketchError::WrongEntityKind(e.name)),
@@ -188,18 +190,27 @@ impl Sketch {
         self.delete_legs(&gone);
     }
 
-    /// Gives the spline `entity` its new form `new` in place of `old`: the legs it lacks, then the old form retired.
-    /// Returns the names of the new legs.
+    /// Gives the spline `entity` its new form `new` in place of `old`, both of one curve: the legs at its ends go on
+    /// ([`Sketch::carry_end_legs`]), it gets those it lacks, and the old form is retired, its points with their
+    /// relations as those a cut leaves beside a curve ([`Sketch::let_go_beside`]). Returns the names of the new legs.
     fn reshape(
         &mut self,
         entity: EntityId,
         old: &EntityGeometry<SketchPointId>,
         new: EntityGeometry<SketchPointId>,
     ) -> Vec<Name> {
+        self.carry_end_legs(entity, &new);
         self.set_geometry(entity, new.clone());
         let legs = self.add_legs(entity);
+        let kept = new.points();
         self.retire_legs(old, &[new]);
-        self.remove_unused(&old.points());
+        let old = old.points();
+        for &point in old.iter().filter(|p| !kept.contains(p)) {
+            if self.has_point(point) {
+                self.let_go_beside(point);
+            }
+        }
+        self.remove_unused(&old);
         legs
     }
 

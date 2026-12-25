@@ -154,3 +154,236 @@ fn a_file_with_a_relation_of_a_spline_and_its_own_leg_opens() {
     assert_eq!(read.content(), content);
 }
 
+#[test]
+fn a_spline_converted_to_one_through_points_keeps_its_tangency_by_its_leg() {
+    let (s, spline, straight) = by_control_points();
+    for relation in smooth(name(&s, spline), name(&s, straight)) {
+        let (related, made) = s.edit(&[condition(relation)]).expect("it continues the line");
+        let relation = &made[0][0];
+        // The start of a G2 and a G3 may raise the degree of the spline: only a cubic converts.
+        let convert = SketchEdit::ConvertSpline {
+            entity: name(&s, spline),
+        };
+        let Ok((converted, _)) = related.edit(&[convert]) else {
+            continue;
+        };
+        assert_on(&related, spline, &converted, &[spline]);
+        let leg = first_leg(&converted, spline);
+        let held = converted
+            .constraints()
+            .find(|(_, c)| &c.name == relation)
+            .expect("it stays")
+            .1;
+        assert_eq!(
+            held.constraint,
+            Constraint::Geometric(G::Tangent {
+                curve_a: leg,
+                curve_b: straight
+            })
+        );
+    }
+}
+
+#[test]
+fn a_relation_at_the_end_two_curves_with_both_ends_in_common_meet_first_stays_at_that_end_when_converted() {
+    // Two splines from one point to another: a relation of the two is one at the point the solver takes, which the
+    // conversion of either keeps.
+    let (mut s, spline, _) = by_control_points();
+    let (start, end) = s.entity(spline).geometry.ends().expect("open");
+    let between = [(5.0, -20.0), (20.0, -30.0), (30.0, -30.0), (40.0, -20.0)].map(|(x, y)| point(&mut s, x, y));
+    let other = entity(
+        &mut s,
+        EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points: [vec![end], between.to_vec(), vec![start]].concat(),
+            degree: 5,
+            closed: false,
+            knots: None,
+        }),
+    );
+    s.add_legs(other);
+    let relation = G::Tangent {
+        curve_a: name(&s, other),
+        curve_b: name(&s, spline),
+    };
+    let (related, _) = s.edit(&[condition(relation)]).expect("tangent");
+    let joint = related.common_point(other, spline).expect("they meet");
+    let convert = SketchEdit::ConvertSpline {
+        entity: name(&s, spline),
+    };
+    let (converted, _) = related.edit(&[convert]).expect("converts");
+    assert_on(&related, spline, &converted, &[spline]);
+    let (_, held) = converted.constraints().next().expect("the relation stays");
+    let [_, leg] = held.constraint.smooth_joint().expect("a tangency");
+    assert_eq!(converted.common_point(other, leg), Some(joint));
+}
+
+#[test]
+fn what_a_spline_through_points_cannot_hold_goes_with_the_conversion() {
+    // A bridge touches the spline inside it, at a fraction of its range, which one through points has no row for.
+    let (mut s, spline, _) = by_control_points();
+    let [from, to] = [(20.0, 60.0), (60.0, 60.0)].map(|(x, y)| point(&mut s, x, y));
+    let above = line(&mut s, from, to);
+    let end = |curve: EntityId, contact| BridgeEnd {
+        curve: name(&s, curve),
+        contact,
+        continuity: Continuity::G1,
+        tension: 1.0,
+    };
+    let near = curve(&s, spline).curve.eval(0.5);
+    let ends = [
+        end(above, BridgeContact::End(named(&s.point(from).name))),
+        end(spline, BridgeContact::Near { near, flip: false }),
+    ];
+    let (bridged, _) = s.edit(&[SketchEdit::Bridge { ends }]).expect("a bridge");
+    let on_spline = |s: &Sketch| s.constraints_on_entity(spline).len();
+    assert_eq!(on_spline(&bridged), 2, "the contact and the tangency");
+    let convert = SketchEdit::ConvertSpline {
+        entity: name(&s, spline),
+    };
+    let (converted, _) = bridged.edit(&[convert]).expect("converts");
+    assert_on(&bridged, spline, &converted, &[spline]);
+    assert_eq!(on_spline(&converted), 0);
+}
+
+#[test]
+fn the_leg_of_an_end_goes_on_with_its_direction_when_the_point_next_to_the_end_becomes_another() {
+    let (s, spline, straight) = by_control_points();
+    let leg = first_leg(&s, spline);
+    let last = s
+        .leg(*s.entity(spline).geometry.leg_pairs().last().expect("legs"))
+        .expect("the leg");
+    let (related, made) = s
+        .edit(&[
+            condition(G::HorizontalLine { line: name(&s, leg) }),
+            condition(G::EqualLength {
+                line_a: name(&s, leg),
+                line_b: name(&s, last),
+            }),
+            condition(G::Perpendicular {
+                line_a: name(&s, last),
+                line_b: name(&s, straight),
+            }),
+        ])
+        .expect("they hold");
+    let near = curve(&related, spline).curve.eval(0.1);
+    for edit in [
+        SketchEdit::InsertSplinePoint {
+            entity: name(&s, spline),
+            near,
+        },
+        SketchEdit::RaiseSplineDegree {
+            entity: name(&s, spline),
+        },
+        SketchEdit::ConvertSpline {
+            entity: name(&s, spline),
+        },
+    ] {
+        let (after, _) = related.edit(std::slice::from_ref(&edit)).expect("the curve stays");
+        assert_on(&related, spline, &after, &[spline]);
+        assert_eq!(first_leg(&after, spline), leg, "{edit:?}: the leg is the same line");
+        assert_eq!(
+            constraints(&after),
+            [made[0][0].clone(), made[2][0].clone()],
+            "{edit:?}"
+        );
+    }
+}
+
+#[test]
+fn a_leg_that_met_a_curve_at_the_point_it_no_longer_ends_at_lets_its_relation_go() {
+    // A second spline starts at the control point next to the end of the first one, on along the leg.
+    let (mut s, spline, _) = by_control_points();
+    let next = s.entity(spline).geometry.points()[1];
+    let on = [(20.0, 0.0), (30.0, -8.0), (40.0, -20.0)].map(|(x, y)| point(&mut s, x, y));
+    let second = entity(
+        &mut s,
+        EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points: [vec![next], on.to_vec()].concat(),
+            degree: 3,
+            closed: false,
+            knots: None,
+        }),
+    );
+    s.add_legs(second);
+    let leg = first_leg(&s, spline);
+    let relation = G::Tangent {
+        curve_a: name(&s, second),
+        curve_b: name(&s, leg),
+    };
+    let (related, _) = s.edit(&[condition(relation)]).expect("tangent");
+    let raise = SketchEdit::RaiseSplineDegree {
+        entity: name(&s, spline),
+    };
+    let (raised, _) = related.edit(&[raise]).expect("the curve stays");
+    assert_on(&related, spline, &raised, &[spline]);
+    assert_on(&related, second, &raised, &[second]);
+    assert_eq!(raised.constraints().count(), 0);
+}
+
+#[test]
+fn a_cut_leaves_the_curve_of_a_spline_whose_handle_is_dimensioned() {
+    // The handle of a piece lies nearer to its end: the length of the leg goes, its direction stays.
+    let (s, spline, straight) = through_points();
+    let [end, handle] = s.entity(spline).geometry.leg_pairs()[0].map(|p| named(&s.point(p).name));
+    let leg = first_leg(&s, spline);
+    let (held, made) = s
+        .edit(&[
+            condition(G::Collinear {
+                line_a: name(&s, leg),
+                line_b: name(&s, straight),
+            }),
+            dimension(V::PointPointDistance {
+                a: end,
+                b: handle,
+                value: 8.0,
+            }),
+        ])
+        .expect("they hold");
+    let old = curve(&held, spline);
+    let place = old.curve.eval(old.t0 + 0.6 * (old.t1 - old.t0));
+    for edit in [
+        SketchEdit::Split {
+            entity: name(&s, spline),
+            at: SplitPlace::Nearest(place),
+        },
+        SketchEdit::InsertSplinePoint {
+            entity: name(&s, spline),
+            near: place,
+        },
+    ] {
+        let is_split = matches!(edit, SketchEdit::Split { .. });
+        let (after, _) = held.edit(&[edit]).expect("the curve stays");
+        assert_on(&held, spline, &after, &splines(&after));
+        let left = constraints(&after);
+        assert!(left.contains(&made[0][0]), "the direction");
+        assert_eq!(
+            left.contains(&made[1][0]),
+            !is_split,
+            "the length of the leg of a piece"
+        );
+    }
+}
+
+#[test]
+fn a_handle_that_something_else_is_built_on_stays_and_the_piece_gets_one_of_its_own() {
+    let (mut s, spline, _) = through_points();
+    let [end, handle] = s.entity(spline).geometry.leg_pairs()[0];
+    let away = point(&mut s, 8.0, -20.0);
+    let hanging = line(&mut s, handle, away);
+    let old = curve(&s, spline);
+    let split = SketchEdit::Split {
+        entity: name(&s, spline),
+        at: SplitPlace::Nearest(old.curve.eval(0.5 * (old.t0 + old.t1))),
+    };
+    let (after, _) = s.edit(&[split]).expect("splits");
+    assert_on(&s, spline, &after, &splines(&after));
+    assert_eq!(after.entity(hanging).geometry, s.entity(hanging).geometry);
+    assert!(after.point(handle).position.dist(s.point(handle).position) < SAME);
+    let piece = splines(&after)
+        .into_iter()
+        .find(|&e| after.entity(e).geometry.ends_at(&end))
+        .expect("the piece at the end");
+    let [_, own] = after.entity(piece).geometry.leg_pairs()[0];
+    assert_ne!(own, handle);
+}
+
