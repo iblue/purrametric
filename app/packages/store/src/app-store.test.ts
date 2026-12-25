@@ -16,6 +16,7 @@ import {
   type SketchDisplay,
   type SketchView,
   type SnapPointView,
+  type SurroundingObjectView,
   type TranslationStopView,
   type TranslationView,
 } from '@purrametric/protocol';
@@ -107,6 +108,8 @@ class FakeKernel {
   /** The planes the kernel makes of any picked objects. */
   planeWays: PlaneDefinition[] = [];
   /** The points to snap to. */
+  /** The names the open sketch knows the objects of every component by. */
+  readonly surroundings: SurroundingObjectView[] = [];
   readonly snapPoints: SnapPointView[] = [
     { position: [1, 2, 0], seen: [1, 2, 0], kind: { type: 'tangent', curve: 3 }, turn: 0 },
   ];
@@ -452,6 +455,8 @@ class FakeKernel {
         return this.failSnapPoints
           ? { kind: 'failed', error: { type: 'badRequest', detail: 'no snap points' } }
           : { kind: 'ok', body: { type: 'snapPoints', points: this.snapPoints } };
+      case 'sketchSurroundings':
+        return { kind: 'ok', body: { type: 'sketchSurroundings', objects: this.surroundings } };
       case 'unwrapStage':
         // A sketch in a plane, or none: the Faces of a Surface Sketch are what moves.
         return { kind: 'failed', error: { type: 'wrongState', code: 'SurfaceSketchOpen' } };

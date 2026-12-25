@@ -592,6 +592,8 @@ export function answer(request: Request): ScriptedAnswer {
     }
     case 'snapPoints':
       return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
+    case 'sketchSurroundings':
+      return { kind: 'ok', body: { type: 'sketchSurroundings', objects: [] } };
     case 'planeWays': {
       // One plane is what the new one is offset from; what other objects make only the kernel knows.
       const [pick, ...others] = body.picks;

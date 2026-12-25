@@ -1,5 +1,6 @@
-// What of the assembly the kernel could not place, show or bring up to date, above the tree of the document: that of the
-// assembly, and that of the part while one is edited in context, where an update of what the part took is asked for.
+// What of the assembly the kernel could not place, show or bring up to date, above the tree of the document: that of
+// the assembly, and that of the part while one is edited in context, where an update of what the part took is asked
+// for.
 import { ErrorBox } from '../components/PageHeader';
 import { useAppState, useNameLabel, useUi } from '../context';
 import { errorMessage } from '../i18n/errors';

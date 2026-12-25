@@ -1,6 +1,6 @@
 # Objects outside the sketch
 
-This document says what an open sketch takes from the objects before it (vertices, edges and faces of the model, curves and points of earlier sketches), how that stays when the model changes, and what the relation Pierce does for curves that pierce its plane. Which solution the sketch takes when it is solved again is in [sketch-solver.md](sketch-solver.md). The splines of the sketch are in [sketch-spline.md](sketch-spline.md), the sketch on Faces that are not planar in [surface-sketch.md](surface-sketch.md).
+This document says what an open sketch takes from the objects before it (vertices, edges and faces of the model, curves and points of earlier sketches; in an edit in context also the vertices, edges and faces of the other components, by the same rules, see [assemblies.md](assemblies.md#editing-a-part-in-context)), how that stays when the model changes, and what the relation Pierce does for curves that pierce its plane. Which solution the sketch takes when it is solved again is in [sketch-solver.md](sketch-solver.md). The splines of the sketch are in [sketch-spline.md](sketch-spline.md), the sketch on Faces that are not planar in [surface-sketch.md](surface-sketch.md).
 
 ## Images in the plane
 
@@ -47,6 +47,7 @@ If an end lies in the plane of the sketch (the plane is perpendicular to the cur
 - **A drag and what it is dropped on are one step.** The end of a drag takes the operations that letting go means (`EndDrag { ops }`), so that one undo takes both back. If the kernel refuses them, the drag stays, the point where it was let go, and the message says why there is no relation.
 - **A relation is there once.** What a drop on a target means and what a selection offers leave out a relation of the same kind on the same objects that the sketch has already, also where it names an object of the model that the sketch took in before. So a point slides along its edge any number of times with one relation, and removing it frees the point.
 - **A badge stands where its relation holds:** at every point the relation names; for one that names curves alone, at the end two of them share where it says how they meet there (tangent, perpendicular, collinear, G2, G3), else in the middle of each curve. What cannot move bears no badge beside what can. Badges make way for dimensions and for each other. Each badge selects its relation, and Delete removes it.
+- **A link can be broken.** The list of the derivations on the page of the sketch breaks the link of one (`HoldDerivation`): what it made stays where it is, with every relation on it, and follows nothing from then on. The boundary of the Faces of a Surface Sketch cannot be broken off, as the sketch lies on it.
 - **A selection offers what the kernel can take.** What an object outside becomes in the sketch decides (`outsideKind`): e.g. a point joins the centre of a circular edge, but a full circle has no middle, and a 3D sketch takes it as a fixed curve, without a centre.
 
 ### Images that fold

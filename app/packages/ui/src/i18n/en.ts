@@ -664,6 +664,12 @@ export const en = {
   'sketch.derivations': 'Derived geometry',
   'sketch.offsetDistance': 'distance {distance} mm',
   'sketch.editOffset': 'Change the distance',
+  'sketch.link.follows': 'follows {component}',
+  'sketch.link.followsFrom': 'follows {component} as seen from {place}',
+  'sketch.link.none': 'follows nothing',
+  'sketch.link.break': 'Break the link: the geometry stays where it is and no longer follows what it was taken from',
+  'sketch.link.elsewhere':
+    'The link was made while the part was edited as {place}. Edit the part from there to break the link.',
   'sketch.patterns': 'Patterns',
   'sketch.editPattern': 'Edit the pattern',
   'sketch.removePattern': 'Delete the pattern with its instances',
@@ -1613,6 +1619,7 @@ export const en = {
   'log.request.planeWays': 'Find planes of picked objects',
   'log.request.dimensionCandidates': 'Measure dimensions',
   'log.request.snapPoints': 'Snap points',
+  'log.request.sketchSurroundings': 'Objects of a component around the sketch',
   'log.request.unwrapStage': 'Unwrap stage',
   'log.request.dragSketchEntity': 'Drag entity',
   'log.request.openPart': 'Open part',
@@ -3725,7 +3732,7 @@ export const en = {
   'tip.openComponentPart': 'Open the part of the component as a document of its own, in place of the assembly.',
   'asm.menu.updateInContext': 'Update In-Context References',
   'tip.updateInContext':
-    'Take the values the part took from other components again from where those components are now.',
+    'Take the planes and the sketch geometry the part took from other components again from where those components are now.',
   'asm.menu.updateFromLibrary': 'Update from Library',
   'tip.updateFromLibrary': 'Take the version of the part the library holds now.',
   'asm.insert.library': 'Library',
@@ -3851,7 +3858,14 @@ export const en = {
   'error.Component.PoseOutside': 'The component would lie outside the model space.',
   'error.Pattern': '{o0}: {error}',
   'error.Mirror.PlaneLost': 'The plane of {o0} is lost: {error}',
-  'error.InContext.Lost': '{o0} lost what it took from the assembly: {error}',
+  'error.InContext.Lost': '{o0} no longer follows what it took from the assembly: {error}',
+  'error.InContext.Mixed':
+    'These objects belong to different components. Take the objects of each component by themselves.',
+  'error.InContext.Taken': '{o0} does not offer this: {error}',
+  'error.InContext.Elsewhere':
+    'The link was made while the part was edited as {o0}. Edit the part from there to break it.',
+  'error.InContext.NotComputed':
+    'A feature before it has an error, or the part is rolled back before it. Repair the part or roll it forward, then update again.',
   'error.InContext.Itself': 'A part cannot take a reference from itself in context.',
   'error.Explode.Motion':
     'The motion of the step is not valid: a direction of no length, an axis of no length or a factor not above 0.',
