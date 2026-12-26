@@ -1,0 +1,24 @@
+description = "A box with its four bottom Edges rounded by 2, and a band of radius 0.1 cut out around the Face of one round: the band runs along two lines and along two mitres of the rounds. Areas by integration of the points farther than 0.1 from the rim: 186.3081063 for the round, 197.6843307 for each of the two beside it."
+
+# Checked by hand: the planes are 64.5 x 65 (the top), 60.5 x 61 less 0.1 x 61 (the bottom), 65 x 18.5 less 0.1 x 65 and
+# 65 x 18.5, and twice 64.5 x 18.5; the round across from the one cut out is 199.63715, and those beside it as above.
+# From each of the two sides of 64.5 the band takes the quarter of a disc of radius 0.1 at the corner of its rim. The
+# sum is 13256.8901.
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹PipeCut 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))›"
+shells = 1
+faces = 9
+edges = 24
+vertices = 16
+genus = 0
+area = 13256.890105301827
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹PipeCut 1: Piece, Around(Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))›"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 186.3081062997302
