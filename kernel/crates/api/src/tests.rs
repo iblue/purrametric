@@ -9628,6 +9628,81 @@ fn tessellations(ui: &mut Ui, body: RequestBody) -> (serde_json::Value, Vec<u64>
     (header, evaluations)
 }
 
+/// The spec of the fillet of [`rounded_block`] with the radius `size`.
+fn with_radius(part: &PartView, size: f64) -> FeatureSpec {
+    let mut spec = part.features[2].spec.clone();
+    let FeatureSpec::Fillet { sets, .. } = &mut spec else {
+        panic!("the fillet of the block");
+    };
+    sets[0].size = size;
+    spec
+}
+
+#[test]
+fn a_confirmed_preview_gives_the_part_the_edit_alone_gives_and_tessellates_nothing_again() {
+    let saved = |ui: &mut Ui| match ui.send(RequestBody::SavePart) {
+        ReplyBody::PartFile { content } => content,
+        other => panic!("not a file: {other:?}"),
+    };
+    let edited = |ui: &mut Ui, size| {
+        let (fillet, _) = rounded_block(ui);
+        let (view, _) = part(ui.send(RequestBody::EndPreview));
+        FeatureEdit::Replace {
+            feature: fillet,
+            spec: with_radius(&view, size),
+            expressions: Vec::new(),
+        }
+    };
+    let mut alone = Ui::new();
+    let edit = edited(&mut alone, 3.0);
+    let (_, made) = tessellations(&mut alone, RequestBody::Edit { edit, quality: None });
+    assert!(
+        made.iter().sum::<u64>() > 0,
+        "the edit alone tessellates the changed faces"
+    );
+
+    let mut ui = Ui::new();
+    let edit = edited(&mut ui, 3.0);
+    let (_, views, _) = previewed(ui.send(RequestBody::Preview {
+        edit: edit.clone(),
+        quality: None,
+    }));
+    let shown = views[0].bodies.clone();
+    ui.send(RequestBody::EndPreview);
+    let (header, made) = tessellations(&mut ui, RequestBody::Edit { edit, quality: None });
+    assert_eq!(made, [0], "the meshes of the preview are taken over");
+    let main = &header["result"]["body"]["views"][0];
+    assert_eq!(main["kind"], "Main");
+    assert_eq!(
+        main["bodies"],
+        serde_json::to_value(&shown).expect("serializes"),
+        "the bodies and faces the preview showed"
+    );
+    assert_eq!(saved(&mut ui), saved(&mut alone), "the same part, with the same names");
+}
+
+#[test]
+fn a_confirmed_preview_that_failed_fails_with_the_same_error() {
+    // Half the width of the block is 5: no round of 50 fits.
+    const TOO_LARGE: f64 = 50.0;
+    let mut ui = Ui::new();
+    let (fillet, _) = rounded_block(&mut ui);
+    let (view, _) = part(ui.send(RequestBody::EndPreview));
+    let edit = FeatureEdit::Replace {
+        feature: fillet,
+        spec: with_radius(&view, TOO_LARGE),
+        expressions: Vec::new(),
+    };
+    let (shown, ..) = previewed(ui.send(RequestBody::Preview {
+        edit: edit.clone(),
+        quality: None,
+    }));
+    assert!(matches!(shown.features[2].status, FeatureStatus::Failed { .. }));
+    ui.send(RequestBody::EndPreview);
+    let (applied, _) = part(ui.send(RequestBody::Edit { edit, quality: None }));
+    assert_eq!(applied.features[2].status, shown.features[2].status);
+}
+
 #[test]
 fn opening_a_sketch_borrows_the_main_meshes_but_sends_every_face_of_the_new_base() {
     let mut ui = Ui::new();
