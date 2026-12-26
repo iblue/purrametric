@@ -828,6 +828,41 @@ fn along_a_spline_there_and_back_on_a_line_instances_are_shifted_but_not_turned(
 }
 
 #[test]
+fn an_edit_that_leaves_nothing_of_the_line_a_pattern_goes_along_is_refused() {
+    // Along a line of no length nothing goes, so a solve ends where the line is as long as it has to be to be one.
+    let relation = |relation| SketchEdit::AddConstraint {
+        constraint: Constraint::Geometric(relation),
+    };
+    let (s, [seed, path]) = drawn(SketchSpace::Planar, "line");
+    let along_it = named(&s.entity(path).name);
+    let (level, made) = s
+        .edit(&[relation(G::HorizontalLine { line: along_it.clone() })])
+        .expect("the line turns");
+    let horizontal = made[0][0].clone();
+    for spacing in [CurveSpacing::Even, CurveSpacing::Distance(3.0)] {
+        let (s, _) = repeated(&level, &[seed], PatternSpec::Along(along(&level, path, 4, spacing)));
+        // What holds an instance makes the line its place follows from a part of what is solved.
+        let image = s.entity(instance(&s, seed, (3, 1)).expect("there")).geometry.points()[0];
+        let held = SketchEdit::AddConstraint {
+            constraint: Constraint::Value(V::PointPointDistance {
+                a: named(&s.point(image).name),
+                b: named(&s.point(s.entity(path).geometry.points()[0]).name),
+                value: s
+                    .point(image)
+                    .position
+                    .dist(s.point(s.entity(path).geometry.points()[0]).position),
+            }),
+        };
+        let (s, _) = s.edit(&[held]).expect("it holds already");
+        let refused = s.edit(&[relation(G::VerticalLine { line: along_it.clone() })]).err();
+        let Some(SketchError::Overconstrained(names)) = &refused else {
+            panic!("{spacing:?}: {refused:?}");
+        };
+        assert!(names.contains(&horizontal), "{spacing:?}: {names:?}");
+    }
+}
+
+#[test]
 fn a_kind_of_pattern_does_not_become_another() {
     let (s, [seed, path]) = drawn(SketchSpace::Planar, "line");
     let layout = PatternSpec::Along(along(&s, path, 3, CurveSpacing::Even));

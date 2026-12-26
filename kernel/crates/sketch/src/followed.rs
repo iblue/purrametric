@@ -198,12 +198,12 @@ impl Size {
     /// conic comes to run along its legs by the square of what is left, while it leaves its chord in proportion.
     fn fate(self, start: &Vector, x: &Vector, dimension: usize) -> Fate {
         // What is there at the start and not in the solution, vanishes.
-        let lost = |is_there: &dyn Fn(&Vector) -> bool| match is_there(start) && !is_there(x) {
+        let lost = |was_there: bool, is_left: bool| match was_there && !is_left {
             true => Fate::Vanishes,
             false => Fate::Stays,
         };
         let (a, b) = match self {
-            Size::Radius(column) => return lost(&|x| exceeds(x[column], LINEAR_RESOLUTION)),
+            Size::Radius(column) => return lost(exceeds(start[column], LINEAR_RESOLUTION), is_left(x[column])),
             Size::Side(conic) => {
                 let [was, is] = [start, x].map(|x| conic.map(|&c| place(x, dimension, c)));
                 return if is.is_on_the_side_of(&was) {
@@ -212,17 +212,20 @@ impl Size {
                     Fate::Vanishes
                 };
             }
-            Size::Between(conic) => match lost(&|x| conic.map(|&c| place(x, dimension, c)).has_shoulder_between()) {
-                Fate::Stays => (conic.apex, conic.shoulder),
-                fate => return fate,
-            },
+            Size::Between(conic) => {
+                let [was, is] = [start, x].map(|x| conic.map(|&c| place(x, dimension, c)).has_shoulder_between());
+                match lost(was, is) {
+                    Fate::Stays => (conic.apex, conic.shoulder),
+                    fate => return fate,
+                }
+            }
             Size::Distance(a, b) => (a, b),
         };
         let (was, is) = (way(start, dimension, a, b), way(x, dimension, a, b));
         if !exceeds(was.length(), LINEAR_RESOLUTION) {
             return Fate::Stays;
         }
-        if !exceeds(is.length(), LINEAR_RESOLUTION) {
+        if !is_left(is.length()) {
             return Fate::Vanishes;
         }
         let along = is * (1.0 / is.length());
@@ -269,6 +272,16 @@ fn place(x: &Vector, dimension: usize, c: usize) -> Vec3 {
 /// coordinates per point.
 fn way(x: &Vector, dimension: usize, a: usize, b: usize) -> Vec3 {
     place(x, dimension, b) - place(x, dimension, a)
+}
+
+/// Whether a length in a solution is one: above the linear resolution by more than a solve knows it. A line or a circle
+/// that a pattern goes along has no course below that resolution, so a solve that takes its size away does not come to
+/// nothing but ends right above it.
+fn is_left(length: f64) -> bool {
+    match compare_with_tolerance(length, LINEAR_RESOLUTION, CONSTRAINT_RESOLUTION) {
+        Comparison::Less | Comparison::Within => false,
+        Comparison::Greater => true,
+    }
 }
 
 /// Whether a value is above a tolerance.
@@ -1311,6 +1324,31 @@ mod tests {
                 let by_axis = quotient(Turned::of(a, b + e * h, v), Turned::of(a, b - e * h, v));
                 assert!((turned.by_axis(e) - by_axis).length() < 1e-7 / length, "by {angle}");
             }
+        }
+    }
+
+    #[test]
+    fn what_a_solve_leaves_right_above_the_least_size_is_nothing() {
+        // Two points of a plane and a radius: at the start 43 long and 43 wide.
+        let of_sizes = |length: f64, radius: f64| Vector::from_values(vec![1.0, 2.0, 1.0 + length, 2.0, radius]);
+        let start = of_sizes(43.0, 43.0);
+        let above = |by: f64| LINEAR_RESOLUTION + by * CONSTRAINT_RESOLUTION;
+        for (left, expected) in [
+            (0.0, true),
+            (LINEAR_RESOLUTION, true),
+            (above(5e-7), true),
+            (above(0.9), true),
+            (above(1.1), false),
+        ] {
+            let x = of_sizes(left, left);
+            let vanishes = |size: Size| size.fate(&start, &x, 2) == Fate::Vanishes;
+            assert_eq!(vanishes(Size::Distance(0, 2)), expected, "{left:e} long");
+            assert_eq!(vanishes(Size::Radius(4)), expected, "{left:e} wide");
+        }
+        // What had no size has none to lose.
+        let none = of_sizes(0.0, 0.0);
+        for size in [Size::Distance(0, 2), Size::Radius(4)] {
+            assert_eq!(size.fate(&none, &none, 2), Fate::Stays);
         }
     }
 
