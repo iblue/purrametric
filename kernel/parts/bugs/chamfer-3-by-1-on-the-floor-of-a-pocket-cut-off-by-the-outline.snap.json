@@ -1,0 +1,98 @@
+{
+  "test": "bugs/chamfer-3-by-1-on-the-floor-of-a-pocket-cut-off-by-the-outline",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "Chamfer 1",
+    "error": "Operation.Blend.Unsupported.Fold"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 18,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 997.2729697990702,
+      "area": 597.5412831854192,
+      "centroid": [
+        5.012715128770703,
+        5.012715128770703,
+        -5.006836218075476
+      ],
+      "min": [
+        -3.3306690738754696e-16,
+        -2.220446049250313e-16,
+        -10.0
+      ],
+      "max": [
+        10.0,
+        10.0,
+        0.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 60
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 420,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 27,
+        "Classifications": 72,
+        "CurveEvaluations": 1010,
+        "CurveSurfaceIntersections": 49,
+        "FaceIntersections": 7,
+        "IsolationParts": 246,
+        "LeafCopies": 16,
+        "Projections": 306,
+        "RootSteps": 5,
+        "SurfaceEvaluations": 442,
+        "SurfaceIntersections": 7
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 40,
+        "CurveEvaluations": 1112,
+        "NewtonSolves": 18,
+        "Projections": 192,
+        "RootSteps": 9,
+        "SurfaceEvaluations": 309,
+        "SurfaceIntersections": 18
+      }
+    }
+  ]
+}

@@ -51,8 +51,9 @@
 //! like a cap.
 //!
 //! A band that folds beyond the axis of its folded blend between two joints (an arc of the chain more tightly curved
-//! than the radius) is trimmed at its apex, where its cross curves meet as at a pole; the blends beside it meet each
-//! other below the apex, from the crossing of their contact curves on the support of the fold ([`trimmed_folds`]).
+//! than the blend is wide on one support) is trimmed at its apex, where its cross curves meet as at a pole; the blends
+//! beside it meet each other beyond the apex, up to the crossing of their contact curves on the support of the fold
+//! ([`trimmed_folds`]).
 
 mod rim;
 
@@ -69,8 +70,8 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Convexity, Crossing, LaneSpan, Transition, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BLEND_MARCH_HALVINGS, BlendRidge, BranchEnds, Contact, CurveOverlap, CurvePoint, Hints, IntersectionBranch,
-    IntersectionError, PreparedCurve, SearchRegion, SupportSearch, SurfaceIntersection,
+    BLEND_MARCH_HALVINGS, BallAlong, BlendRidge, BranchEnds, Contact, CurveOverlap, CurvePoint, Hints,
+    IntersectionBranch, IntersectionError, PreparedCurve, Room, SearchRegion, SupportSearch, SurfaceIntersection,
 };
 use pm_geometry::{
     BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
@@ -121,6 +122,17 @@ const RUN_OUT_CURVE_SAMPLES: usize = 8;
 /// multiple of its width (the round of r = 18 on a revolved part with a long cut: 0.74 rad at the joint of two pieces,
 /// 3.45 rad over the piece).
 const BAND_PARTS: usize = 8;
+
+/// How many smaller balls [`fits_nowhere`] asks, each half as large as the one before: the last has a thousandth of the
+/// radius of the round. The contacts of a ball lie across the rim of a wall everywhere from about the radius of
+/// curvature of the wall downwards, so this reaches them where the round is up to a thousand times as large.
+const SMALLER_BALLS: usize = 10;
+
+/// Into how many parts an edge is divided to ask at the places between them, its ends included, why its blend failed
+/// all along it ([`failing_places`]): 8. The surfaces beside the edge are the same everywhere, but not where their faces
+/// end, so that a contact point may be missing on a part of the edge only. A choice between how short a part is found
+/// and nine walks over the body.
+const ASKED_PARTS: usize = 8;
 
 /// The roles of the curves of a sheet in a walkthrough.
 fn curve_role(kind: &SheetCurveKind) -> &'static str {
@@ -347,14 +359,15 @@ impl EdgeBlended {
 /// one. The side of the centre of each support follows from the convexity and the facing of its face.
 ///
 /// A band that folds is no blend of the edge, unless it folds beyond the axis of its folded blend, which it crosses
-/// once ([`Blended::apex`]): the round of an arc more tightly curved than the radius, whose band up to the axis is
-/// kept with the apex; whether it may be trimmed there decides [`trimmed_folds`], which knows the ends of the piece.
+/// once ([`Blended::apex`]): the blend of an arc more tightly curved than its contact on one support is far, whose band
+/// up to the axis is kept with the apex; whether it may be trimmed there decides [`trimmed_folds`], which knows the
+/// ends of the piece.
 ///
 /// # Errors
 /// [`Unblended::NoSection`] with [`BlendError::NoSection`] where there is no cross section on the faces of the edge, or
-/// with [`BlendUnsupported::RunOut`] where the blend runs out at an end; [`Unblended::Fails`] with
-/// [`BlendError::NoSection`] where the band between the contact curves folds ([`Blended::band_folds`]) other than beyond
-/// the axis it crosses once, and with the other failures of the surface.
+/// with [`BlendUnsupported::RunOut`] where the blend runs out at an end; [`Unblended::Fails`] where the band between the
+/// contact curves folds ([`Blended::band_folds`]) other than beyond the axis it crosses once, as [`edge_blended`] says,
+/// and with the other failures of the surface.
 ///
 /// # Cost
 /// Folded O(1); otherwise the fit of the blend surface over the edge and its check for running backwards.
@@ -414,8 +427,9 @@ impl Unblended {
 /// ([`EdgeBlended::ends_before`]), with the apex of its band where it folds beyond the axis of its folded blend.
 ///
 /// # Errors
-/// [`BlendError::NoSection`] where the band between the contact curves folds ([`Blended::band_folds`]) over the part of
-/// the edge the blend holds over, other than beyond the axis it crosses once.
+/// Where the band between the contact curves folds ([`Blended::band_folds`]) over the part of the edge the blend holds
+/// over, other than beyond the axis it crosses once: [`BlendError::NoSection`] where the fold leaves nothing of the
+/// contact curve on a face ([`takes_a_face_whole`]), and [`BlendUnsupported::Fold`] elsewhere.
 ///
 /// # Cost
 /// The check of the blend over that part for running backwards.
@@ -450,11 +464,55 @@ fn edge_blended(
             && let Some(ridge) = b.inner_ridge()
         {
             edge_blended.ridge = Some(Arc::new(ridge));
-        } else {
+        } else if takes_a_face_whole(world, (edge, chain), &edge_blended.blended, supports) {
             return Err(BlendError::NoSection(edge, SectionStop::limit(t)));
+        } else {
+            return Err(BlendError::Unsupported(BlendUnsupported::Fold(edge)));
         }
     }
     Ok(edge_blended)
+}
+
+/// Whether the fold of the blend `blended` of the edge `edge` of `chain`, which stands on `supports`, is a limit of the
+/// size: the edge is a ring, alone in its chain, it bounds one of its faces alone ([`bounded_by`]), and the contact
+/// point on that face goes forward nowhere on it ([`Blended::contact_runs_back_throughout`]). From every point of the
+/// face the nearest one of the ring is then no farther than the contact point there, so the cross sections take the
+/// whole face away together, and nothing is left of the contact curve on it.
+///
+/// Elsewhere a fold says nothing of the size. On an edge with ends a blend of the chain beyond them can close the band,
+/// or a face that stands across the edge there can end it before it folds, and on a ring another loop of the face can.
+///
+/// # Cost
+/// The lanes of both faces, and for a face that the ring bounds alone [`Blended::contact_runs_back_throughout`].
+fn takes_a_face_whole(
+    world: &World,
+    (edge, chain): (EdgeId, &Chain),
+    blended: &Blended,
+    supports: [FaceId; 2],
+) -> bool {
+    let e = world.edge(edge);
+    [SupportSide::Left, SupportSide::Right].into_iter().any(|side| {
+        encloses(world, (edge, chain), side).is_some_and(|face| face == supports[side.index()])
+            && blended.contact_runs_back_throughout(side, e.t0(), e.t1())
+    })
+}
+
+/// The face on the side `side` of the edge `edge` of `chain` where that edge is a ring that bounds it alone.
+///
+/// # Cost
+/// That of [`bounded_by`].
+fn encloses(world: &World, (edge, chain): (EdgeId, &Chain), side: SupportSide) -> Option<FaceId> {
+    let e = world.edge(edge);
+    let face = support_lanes(e, chain.convex)[side.index()].face();
+    (e.is_ring() && bounded_by(face, chain)).then(|| face.id())
+}
+
+/// Whether nothing bounds `face` but edges of `chain`.
+///
+/// # Cost
+/// O(lanes of the face · edges of the chain).
+fn bounded_by(face: FaceRef<'_>, chain: &Chain) -> bool {
+    face.lanes().all(|lane| chain.edges.contains(&lane.edge().id()))
 }
 
 /// What a failure of the surface of the blend along `edge` means for the operation.
@@ -3354,19 +3412,21 @@ pub(super) enum PieceEnd {
 }
 
 /// B1 at a fold: the blends whose bands fold beyond the axis they cross ([`EdgeBlended::apex`]), checked to be trimmed
-/// there. Such a band belongs to an arc of the chain that is more tightly curved than the radius on the side of one
-/// support: the bottom edge of a block around a vertical edge rounded with less than the radius, where the ball rolls
-/// on the bottom and the round of the vertical edge, which it cannot follow. Its centre lies beyond the axis of the
-/// arc, its contact curve on the bottom runs backwards, and the sheet of the chain crosses itself there in a
-/// swallowtail: the blends beside the arc and the part of the band of the arc beyond the axis lie in a loop that
-/// closes where the blends beside it cut each other. The part of the band of the arc from its contact curve on the
-/// round up to the axis stays, a piece of the lemon torus up to its pole, the apex, where its cross curves meet; the
-/// rest of the loop goes: the blends beside it meet each other in a sharp edge from the apex down to the crossing of
-/// their contact curves on the bottom (B6), beyond which those contact curves are free ([`Builder::segments`]), as is
-/// the part of their cross section at the joint below the apex ([`Builder::loops`]). Phase C cuts the two blends
-/// against each other and drops the parts at those free rims; the round of the vertical edge ends at the contact curve
-/// of the arc, as for a radius below its own. As the radius grows through that of the arc, the pole of the sphere at
-/// equal radii opens into the apex and the crossing, and the body changes continuously.
+/// there. Such a band belongs to an arc of the chain that is more tightly curved than the blend is wide on one support:
+/// the bottom edge of a block around a vertical edge rounded with less than the radius, where the ball rolls on the
+/// bottom and the round of the vertical edge, which it cannot follow, or where a chamfer reaches farther on the bottom
+/// than the axis of that round. The contact curve of the arc on the bottom lies beyond the axis and runs backwards, and
+/// the sheet of the chain crosses itself there in a swallowtail: the blends beside the arc and the part of the band of
+/// the arc beyond the axis lie in a loop that closes where the blends beside it cut each other. The blend is the
+/// boundary of what the cross sections at all places of the chain take away together, and that loop lies inside it. The
+/// part of the band of the arc from its contact curve on the round up to the axis stays, a piece of the lemon torus or
+/// of the cone up to its pole, the apex, where its cross curves meet; the rest of the loop goes: the blends beside it
+/// meet each other in a sharp edge from the apex to the crossing of their contact curves on the bottom (B6), beyond
+/// which those contact curves are free ([`Builder::segments`]), as is the part of their cross section at the joint
+/// beyond the apex ([`Builder::loops`]). Phase C cuts the two blends against each other and drops the parts at those
+/// free rims; the round of the vertical edge ends at the contact curve of the arc, as for a smaller blend. As the size
+/// grows through the radius of the arc, the pole of the blend at equal radii opens into the apex and the crossing, and
+/// the body changes continuously.
 ///
 /// A piece that folds without a joint at an end (its chain ends at a vertex of the edge, or the edge is a ring) has no
 /// blend beside it to take over beyond the apex. Its fold may still belong to the continuation of a support only: a
@@ -3377,8 +3437,9 @@ pub(super) enum PieceEnd {
 ///
 /// # Errors
 /// [`BlendUnsupported::Fold`] where the blends beside it are one blend, fold themselves, or touch another support on
-/// the side of the fold. That the contact curves of the blends beside it cross on the common support is checked where
-/// their segments are built.
+/// the side of the fold, and where the contact point beyond the axis lies there by no more than the minimum size: its
+/// curve runs backwards on a circle below it, so that the corners of the trim fall into one. That the contact curves of
+/// the blends beside it cross on the common support is checked where their segments are built.
 ///
 /// # Cost
 /// O(pieces).
@@ -3401,6 +3462,10 @@ fn trimmed_folds(
         if p == i || q == i || p == q || blends[p].apex.is_some() || blends[q].apex.is_some() {
             return Err(unsupported);
         }
+        match classify(apex.beyond, MIN_FEATURE_FACTOR * LINEAR_RESOLUTION) {
+            Comparison::Greater => {}
+            Comparison::Less | Comparison::Within => return Err(unsupported),
+        }
         let side = apex.side.index();
         for (k, (j, kj)) in [(p, kp), (q, kq)].into_iter().enumerate() {
             let other = if k != kj { side } else { 1 - side };
@@ -3413,16 +3478,24 @@ fn trimmed_folds(
 }
 
 /// The failure of a piece that folds without a joint at an end ([`trimmed_folds`]) and still folds once the change of
-/// supports has rolled it along the cliff edges it overflows: the ball does not fit around the arc. None where every
-/// such piece lost its fold.
+/// supports has rolled it along the cliff edges it overflows: the blend does not fit around the arc, which is a limit of
+/// the size where it takes a face whole ([`takes_a_face_whole`]), else a fold that is not trimmed. None where every such
+/// piece lost its fold.
 ///
 /// # Cost
-/// O(pieces · unjoined).
-fn unfitted_fold(world: &World, traced: &[TracedPiece], unjoined: &[EdgeId]) -> Option<BlendError> {
-    traced
+/// O(pieces · unjoined + joints of the chain).
+fn unfitted_fold(world: &World, chains: &[Chain], traced: &[TracedPiece], unjoined: &[EdgeId]) -> Option<BlendError> {
+    let piece = traced
         .iter()
-        .find(|piece| piece.apex.is_some() && unjoined.contains(&piece.edge))
-        .map(|piece| BlendError::NoSection(piece.edge, SectionStop::limit(world.edge(piece.edge).t0())))
+        .find(|piece| piece.apex.is_some() && unjoined.contains(&piece.edge))?;
+    let edge = piece.edge;
+    Some(
+        if takes_a_face_whole(world, (edge, &chains[piece.chain]), &piece.blended, piece.supports) {
+            BlendError::NoSection(edge, SectionStop::limit(world.edge(edge).t0()))
+        } else {
+            BlendError::Unsupported(BlendUnsupported::Fold(edge))
+        },
+    )
 }
 
 /// Where a piece meets a piece trimmed at its apex across a joint ([`trimmed_folds`]), seen from the first piece.
@@ -5056,59 +5129,142 @@ pub(super) fn trace(
 }
 
 /// The failure `failure` of the round of `chains` as the operation reports it, once no construction builds the band.
-/// The band of a closed chain on which the blend runs out nowhere has no end: nothing but its own run ends it. So where
-/// the supports alone prove that it has no cross section at a place of any Edge of that chain ([`proved_limit`]), that
-/// place is the geometric limit of the round, asked of the failing Edge first and then of the others in the order of
-/// the chain. Any other failure is reported as it is: on any other chain an end, a run-out or a neighbour may end the
-/// band before such a place, so there the unresolved calculation stays.
+/// The band of a closed chain on which the blend runs out nowhere has no end: nothing but its own run ends it. So there
+/// the supports alone may prove that the round has no cross section at a place ([`ball_on`]). Where the ball fits
+/// nowhere along the chain ([`fits_nowhere`]) and the chain bounds a Face alone ([`bounded_by`]), that place is the
+/// geometric limit of the round: nothing of its contact curve on that Face is left. Where it fits at other places, or
+/// that is not known, or the Faces have other loops, which can end the band before it comes to its contact point, the
+/// round folds there ([`BlendUnsupported::Fold`]), which says nothing of the size. Any other failure is reported as it
+/// is: on any other chain an end, a run-out or a neighbour may end the band before such a place, so there the unresolved
+/// calculation stays.
 ///
 /// A chamfer measured from its Edge has its contact points at every place of it, on any chain. So the places at which
-/// its construction failed may prove that there is none ([`refusal`]), wherever the band ends.
+/// its construction failed may prove that there is none ([`refusal`]), wherever the band ends, and where it folds as
+/// well: a contact point beyond the axis is one, and the cross sections of other places take away what it leaves.
+/// Around a ring that bounds a cone alone there is none as well where the contact point would lie beyond its apex, all
+/// around: every point of the cone lies closer to the ring ([`takes_a_face_whole`]).
 ///
 /// # Cost
-/// O(edges of the chains), and for an unresolved [`BlendError::NoSection`] the refusal at the failing places and on a
-/// closed chain the proofs of its Edges up to the first that proves a limit.
+/// O(edges of the chains), and for an unresolved [`BlendError::NoSection`] or a fold the refusal at the failing places,
+/// for the former on a closed chain what is asked of the ball ([`ball_on`], [`fits_nowhere`]).
 fn reported(world: &World, chains: &[Chain], failure: BlendError) -> BlendError {
-    let BlendError::NoSection(edge, stop) = &failure else {
+    let (edge, stop) = match &failure {
+        BlendError::NoSection(edge, stop) if stop.rejection.is_some() => (*edge, Some(stop)),
+        BlendError::Unsupported(BlendUnsupported::Fold(edge)) => (*edge, None),
+        _ => return failure,
+    };
+    let Some(chain) = chains.iter().find(|c| c.edges.contains(&edge)) else {
         return failure;
     };
-    if stop.rejection.is_none() {
-        return failure;
+    if let Some(SectionStop {
+        at,
+        rejection: Some(SectionRejection::Supports {
+            ends_at_axis: Some(side),
+        }),
+        ..
+    }) = stop
+        && encloses(world, (edge, chain), *side).is_some()
+    {
+        return BlendError::NoSection(edge, SectionStop::limit(*at));
     }
-    let Some(chain) = chains.iter().find(|c| c.edges.contains(edge)) else {
-        return failure;
-    };
-    let section = chain.section_along(*edge);
-    let places = failing_places(world.edge(*edge), stop);
-    if let Some(refusal) = refusal(world, (*edge, chain.convex), &section, places) {
+    let section = chain.section_along(edge);
+    let places = failing_places(world.edge(edge), stop);
+    if let Some(refusal) = refusal(world, (edge, chain.convex), &section, places) {
         return refusal;
     }
-    if !chain.closed || chain.run_outs.values().flatten().any(Option::is_some) {
+    if stop.is_none() || !chain.closed || chain.run_outs.values().flatten().any(Option::is_some) {
         return failure;
     }
+    let Some(radius) = section.constant_ball_radius() else {
+        return failure;
+    };
+    let (Some((at, place)), room) = ball_on(world, chain, edge, radius) else {
+        return failure;
+    };
+    let mut faces = chain.edges.iter().flat_map(|&e| world.edge(e).faces());
+    if faces.any(|face| bounded_by(face, chain))
+        && fits_nowhere(room, radius, |radius| ball_on(world, chain, edge, radius).1)
+    {
+        BlendError::NoSection(at, SectionStop::limit(place))
+    } else {
+        BlendError::Unsupported(BlendUnsupported::Fold(at))
+    }
+}
+
+/// Whether the ball of the radius `radius` fits nowhere on a closed chain, where the walk along it tells `room`. Where
+/// that is untold, smaller balls are asked, `ball` giving the room of the one of a radius ([`ball_on`]): a ball that
+/// fits holds the ball of every smaller radius that touches one support where it does, and rolled from there towards the
+/// Edges that one meets the other support before it comes to them, so it touches both and fits as well. So where a
+/// smaller ball fits nowhere, the larger one does not either. The contacts of a ball many times larger than a rod lie so
+/// far along its wall that the walk does not come around the rim, those of a ball a little larger than the rod lie
+/// beside it.
+///
+/// # Cost
+/// That of `ball` for the radii asked, none where `room` tells it: halved until a ball tells it, at most
+/// [`SMALLER_BALLS`] times.
+fn fits_nowhere(room: Room, radius: f64, ball: impl Fn(f64) -> Room) -> bool {
+    let (mut room, mut radius) = (room, radius);
+    for _ in 0..SMALLER_BALLS {
+        if room != Room::Untold {
+            break;
+        }
+        radius /= 2.0;
+        room = ball(radius);
+    }
+    room == Room::Nowhere
+}
+
+/// What is told of the ball of the radius `radius` along the closed chain `chain`, asked of its Edge `from` first and
+/// then of the others in their order ([`ball_along`]): the first place at which the supports alone prove that the round
+/// has no cross section, and whether the ball fits somewhere on the chain.
+///
+/// # Preconditions
+/// `from` is an Edge of `chain`, on which the blend runs out nowhere.
+///
+/// # Cost
+/// That of [`ball_along`] per Edge, up to where both a place without a cross section and one where the ball fits are
+/// known.
+fn ball_on(world: &World, chain: &Chain, from: EdgeId, radius: f64) -> (Option<(EdgeId, f64)>, Room) {
     let first = chain
         .edges
         .iter()
-        .position(|e| e == edge)
+        .position(|&e| e == from)
         .expect("the chain holds the Edge it was found by");
-    let (from, before) = (&chain.edges[first..], &chain.edges[..first]);
-    from.iter()
-        .chain(before)
-        .find_map(|&e| proved_limit(world, e, chain).map(|place| BlendError::NoSection(e, SectionStop::limit(place))))
-        .unwrap_or(failure)
+    let beside: BTreeSet<FaceId> = chain
+        .edges
+        .iter()
+        .flat_map(|&e| world.edge(e).faces())
+        .map(FaceRef::id)
+        .collect();
+    let (mut crossed, mut room) = (None, Room::Nowhere);
+    for &e in chain.edges[first..].iter().chain(&chain.edges[..first]) {
+        let ball = ball_along(world, (e, chain.convex), &beside, radius);
+        crossed = crossed.or(ball.crosses_at.map(|at| (e, at)));
+        room = room.with(ball.room);
+        if crossed.is_some() && room == Room::Somewhere {
+            break;
+        }
+    }
+    (crossed, room)
 }
 
-/// The places in the range of `edge` at which the construction that ended at `stop` failed: the one the failed
-/// calculation sought, then half the way back to the last one it had, then that one. Where the calculation names no
-/// place, only the one where the cross sections ended.
+/// The places in the range of `edge` to ask why the construction of its blend failed, in this order.
+///
+/// | It ended | The places |
+/// |---|---|
+/// | At `stop`, in a calculation that sought a place | That one, half the way back to the last one it had, then that one |
+/// | At `stop`, in one that names no place | Where the cross sections ended |
+/// | On the surfaces of the supports alone, or at a fold (without `stop`) | The ends of the edge and those between its [`ASKED_PARTS`] parts |
 ///
 /// # Cost
 /// O(1), no allocation.
-fn failing_places(edge: EdgeRef<'_>, stop: &SectionStop) -> impl Iterator<Item = f64> {
-    let (had, sought) = match stop.rejection {
-        Some(SectionRejection::Solve { at, .. } | SectionRejection::Layout { at, .. }) => (stop.at, at),
-        Some(SectionRejection::March { from, to, .. }) => (from, to),
-        Some(SectionRejection::Fit { interval, .. }) => interval,
+fn failing_places(edge: EdgeRef<'_>, stop: Option<&SectionStop>) -> impl Iterator<Item = f64> {
+    let named = stop.and_then(|stop| match stop.rejection {
+        Some(SectionRejection::Solve { at, .. } | SectionRejection::Layout { at, .. }) => Some((stop.at, at)),
+        Some(SectionRejection::March { from, to, .. }) => Some((from, to)),
+        Some(SectionRejection::Fit { interval, .. }) => Some(interval),
+        // The faces beside the edge differ from place to place, not their surfaces.
+        Some(SectionRejection::Supports { .. }) => None,
         Some(
             SectionRejection::Inverse { .. }
             | SectionRejection::Spring { .. }
@@ -5119,35 +5275,46 @@ fn failing_places(edge: EdgeRef<'_>, stop: &SectionStop) -> impl Iterator<Item =
             | SectionRejection::Interpolation(_)
             | SectionRejection::Contact(_),
         )
-        | None => (stop.at, stop.at),
-    };
+        | None => Some((stop.at, stop.at)),
+    });
     let range = Range::new(edge.t0(), edge.t1());
-    [sought, (had + sought) / 2.0, had]
+    let everywhere = named.is_none().then(|| part_bounds(edge.t0(), edge.t1(), ASKED_PARTS));
+    named
         .into_iter()
+        .flat_map(|(had, sought)| [sought, (had + sought) / 2.0, had])
         .filter(move |&t| match range.holds(t) {
             Placement::Within => true,
             Placement::Before | Placement::Beyond => false,
         })
+        .chain(everywhere.into_iter().flatten())
 }
 
-/// The place of `edge` at which the supports of its blend in `chain` alone prove that the blend has no cross section
-/// ([`BlendSurface::proved_limit`]), from the start of the Edge on.
+/// What the supports of the round of the radius `radius` along `edge`, on the convex or the concave side as `convex`
+/// says, tell of its ball ([`BlendSurface::ball_along`]): the first place at which it has no cross section, from the
+/// start of the Edge on, and whether the ball fits somewhere along the Edge, crossing none of the Faces `beside`.
 ///
 /// # Preconditions
-/// `edge` is an Edge of `chain`, on which the blend runs out at neither end.
+/// The blend runs out at neither end of `edge`, and `beside` holds the Faces of the Edge.
 ///
 /// # Cost
-/// That of [`BlendSurface::proved_limit`] over the Edge.
-fn proved_limit(world: &World, edge: EdgeId, chain: &Chain) -> Option<f64> {
+/// That of [`BlendSurface::ball_along`] over the Edge, with the distances from the centre of a ball to the Faces
+/// `beside` as its clearance.
+fn ball_along(world: &World, (edge, convex): (EdgeId, bool), beside: &BTreeSet<FaceId>, radius: f64) -> BallAlong {
     let e = world.edge(edge);
-    let [left, right] = support_lanes(e, chain.convex);
+    let [left, right] = support_lanes(e, convex);
     let range = (e.t0(), e.t1());
-    BlendSurface::proved_limit(
-        [edge_support(left, chain.convex), edge_support(right, chain.convex)],
-        chain.section_along(edge),
+    BlendSurface::ball_along(
+        [edge_support(left, convex), edge_support(right, convex)],
+        radius,
         e.curve().clone(),
         range,
         [left.pcurve().eval(range.0), right.pcurve().eval(range.0)],
+        |centre| {
+            // The Faces that the ball touches lie at the radius.
+            beside.iter().fold(radius, |nearest, &face| {
+                world.face(face).distance_below(centre, nearest).unwrap_or(nearest)
+            })
+        },
     )
 }
 
@@ -5647,7 +5814,7 @@ fn trace_guided(
         return Ok(Attempt::NotchBeside(beside));
     }
     join_walks(world, chains, &mut traced, &mut ends, &mut builder.crossings);
-    if let Some(failure) = unfitted_fold(world, &traced, &unjoined) {
+    if let Some(failure) = unfitted_fold(world, chains, &traced, &unjoined) {
         return Err(failure);
     }
     let crease_mitres = rounds_between(
@@ -17383,11 +17550,11 @@ fn support_change(
 }
 
 /// Why the pieces `piece` at its end `k` and `other` at its end `l` (0 the start, 1 the end), joined there, share no
-/// cross curve. [`BlendError::NoSection`] with the end of `piece` as the place where the ball does not fit, if the ball
-/// of one of them holds the point at which the other touches the same side of the chain: both points lie on the body,
-/// farther apart than a joint carries, so that the ball touches that side twice or cuts it. That is a hollow of the
-/// side more tightly curved than the ball, which no single band of the round follows. A chamfer measured from its edge
-/// has no ball, and nothing of that kind follows from its contact points. Otherwise
+/// cross curve. [`BlendUnsupported::Fold`] with the edge of `piece`, if the ball of one of them holds the point at which
+/// the other touches the same side of the chain: both points lie on the body, farther apart than a joint carries, so
+/// that the ball touches that side twice or cuts it. That is a hollow of the side more tightly curved than the ball,
+/// over which the round folds: it goes forward on both sides of the joint, and no single band follows the hollow. A
+/// chamfer measured from its edge has no ball, and nothing of that kind follows from its contact points. Otherwise
 /// [`BlendUnsupported::Support`]: a change of support at the joint that the sheet does not resolve.
 ///
 /// # Cost
@@ -17422,7 +17589,7 @@ fn unjoined(world: &World, (piece, k): (&TracedPiece, usize), (other, l): (&Trac
         holds(piece, u, p, q) || holds(other, t, q, p)
     });
     if touches_twice {
-        BlendError::NoSection(piece.edge, SectionStop::limit(u))
+        BlendError::Unsupported(BlendUnsupported::Fold(piece.edge))
     } else {
         unsupported
     }
@@ -17515,6 +17682,7 @@ fn contact_reach(blended: &Blended, curve: &Curve, t: f64, sign: f64, length: f6
 #[cfg(test)]
 mod tests {
     use crate::SectionCourses;
+    use std::cell::RefCell;
     use std::sync::Arc;
 
     use pm_geometry::{
@@ -17529,11 +17697,11 @@ mod tests {
 
     use super::{
         BlendError, BlendSurfaceError, BlendUnsupported, Builder, Change, Containment, Continuations, CornerOn,
-        Corners, PieceEnd, PiecePlace, PieceRim, SectionSearch, SheetCurveKind, Traced, TracedPiece, Tracing,
-        beyond_vertex, blend_of_edge, cap_reach, change_place, changes_at_one_cross_section, cliff_support,
-        closing_place, crosses_chain_square, end_beyond, end_widths, first_change, is_own_end, left_along_edge,
-        meets_the_extension, on_edge_within, parts_on_support, reported, support_change, surface_failure, trace,
-        wedge_place,
+        Corners, PieceEnd, PiecePlace, PieceRim, Room, SMALLER_BALLS, SectionSearch, SheetCurveKind, Traced,
+        TracedPiece, Tracing, beyond_vertex, blend_of_edge, cap_reach, change_place, changes_at_one_cross_section,
+        cliff_support, closing_place, crosses_chain_square, end_beyond, end_widths, first_change, fits_nowhere,
+        is_own_end, left_along_edge, meets_the_extension, on_edge_within, parts_on_support, reported, support_change,
+        surface_failure, trace, wedge_place,
     };
     use crate::blend::BlendOptions;
     use crate::blend::definition::RunOut;
@@ -18472,6 +18640,29 @@ mod tests {
         assert_eq!(reported(&world, &too_big, limit.clone()), limit);
     }
 
+    /// Where the walk of a ball leaves open whether it fits, the first smaller ball that tells it decides, each half as
+    /// large as the one before. Where the last of them does not tell it either, nothing is said.
+    #[test]
+    fn a_ball_fits_nowhere_where_a_smaller_one_does_not() {
+        use Room::{Nowhere, Somewhere, Untold};
+        for (room, smaller, nowhere, asked) in [
+            (Nowhere, vec![], true, 0),
+            (Somewhere, vec![], false, 0),
+            (Untold, vec![Untold, Nowhere], true, 2),
+            (Untold, vec![Somewhere, Nowhere], false, 1),
+            (Untold, vec![Untold; SMALLER_BALLS], false, SMALLER_BALLS),
+        ] {
+            let radii = RefCell::new(Vec::new());
+            let ball = |radius: f64| {
+                radii.borrow_mut().push(radius);
+                smaller[radii.borrow().len() - 1]
+            };
+            assert_eq!(fits_nowhere(room, 128.0, ball), nowhere, "{room:?}, {smaller:?}");
+            let halves: Vec<f64> = (1..=asked).map(|k| 128.0 / f64::from(1u32 << k)).collect();
+            assert_eq!(*radii.borrow(), halves, "{room:?}, {smaller:?}");
+        }
+    }
+
     /// A chamfer measured from its Edge has its contact points at every place of it, so an open chain, too, has the limit
     /// that a place of the failure proves: the one sought, or where that lies beyond the Edge the place half the way back
     /// from it to the last one had, or where that lies beyond it as well the last one. At an end of the Edge the flat end
@@ -18516,6 +18707,16 @@ mod tests {
             assert!(of == edge && stop.rejection.is_none(), "{stop:?}");
             assert!((stop.at - named).abs() < 1e-3, "had {had}, sought {sought}: {stop:?}");
         }
+        // A band that folds has both its contact points at every place, or there is none.
+        let folds = BlendError::Unsupported(BlendUnsupported::Fold(edge));
+        let BlendError::NoSection(of, stop) = reported(&world, &too_long, folds.clone()) else {
+            panic!("a limit of the round side");
+        };
+        assert!(
+            of == edge && stop.rejection.is_none() && (stop.at - start).abs() < 1e-3,
+            "{stop:?}"
+        );
+        assert_eq!(reported(&world, &chained(1.9), folds.clone()), folds);
         // No place on the Edge, and a length that the round side has.
         let beyond = failed(end + 1.0, end + 2.0);
         assert_eq!(reported(&world, &too_long, beyond.clone()), beyond);

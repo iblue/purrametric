@@ -1,0 +1,17 @@
+description = "A bore of radius 2.5, 5 deep, with a deeper cut beside its axis that takes a quarter of its floor. The Edge around what is left of the floor, chamfered 6 on the floor and 1 up the wall. Where the arc has its opposite side, the way across the floor comes back to the same Edge after 5, so that there is no contact point 6 from it: too big, although the band folds as that of a smaller chamfer does, which is refused as a fold."
+# The Body is that before the chamfer: 4000 less the bore and the cut.
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 20
+genus = 0
+volume = 3817.4495890082476
+area = 1745.125137120065
+centroid = [-0.05077826713192794, -0.05077826713192795, -5.091659632778618]

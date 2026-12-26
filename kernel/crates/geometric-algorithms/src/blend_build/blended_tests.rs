@@ -345,6 +345,9 @@ fn a_ball_wider_than_the_boss_crosses_the_axis_at_the_apex_of_its_band() {
     let lemon = with(6.0);
     assert!(lemon.band_folds(0.0, 1.0).is_some(), "the band folds");
     let apex = lemon.apex().expect("the band crosses the axis once");
+    // The contact point on the top runs back all around the axis, the one on the mantle nowhere.
+    let throughout = |side| lemon.contact_runs_back_throughout(side, 0.0, 1.0);
+    assert!(throughout(apex.side) && !throughout(apex.side.other()));
     assert_eq!(
         apex.side,
         SupportSide::Right,
@@ -373,14 +376,14 @@ fn a_ball_wider_than_the_boss_crosses_the_axis_at_the_apex_of_its_band() {
     assert_eq!(with(4.0).apex(), None);
     let ball = with(radius);
     assert!(ball.touch(SupportSide::Right).and_then(Touch::point).is_some() && ball.apex().is_none());
-    // Beyond the axis by less than the minimum size, the contact circle on the top runs backwards below it: no
-    // section, while just beyond it the lemon folds.
-    let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
-    assert_eq!(
-        blend(radius + 0.5 * minimum),
-        Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0)))
-    );
-    assert!(with(radius + 2.0 * minimum).apex().is_some());
+    // From the axis on, within which the ball stands on it, the lemon folds; the contact on the top lies as far beyond
+    // the axis as the centre.
+    for past in [1.1 * ON_AXIS, 10.0 * ON_AXIS, 1.0] {
+        let lemon = with(radius + past);
+        let apex = lemon.apex().expect("the band crosses the axis once");
+        assert!((apex.beyond - past).abs() < 1e-12, "{past}: {}", apex.beyond);
+        assert!(lemon.band_folds(0.0, 1.0).is_some());
+    }
 }
 
 /// The blend of radius `radius` between a cylinder of radius `mantle` up to z = 10 and a cone at 45° above it
@@ -795,6 +798,9 @@ fn a_band_folds_where_the_path_of_its_centre_is_curved_more_tightly_than_its_rad
         let b = channel(path, radius);
         assert!(matches!(b.surface, Surface::Blend(_)), "procedural");
         assert_eq!(b.band_folds(0.0, FRAC_PI_2).is_some(), folds, "path {path}");
+        for side in [SupportSide::Left, SupportSide::Right] {
+            assert!(!b.contact_runs_back_throughout(side, 0.0, FRAC_PI_2), "path {path}");
+        }
     }
     // Folded blends: a cylinder never folds, a torus and a sphere whose band reaches the axis only in a pole
     // neither.
@@ -802,6 +808,11 @@ fn a_band_folds_where_the_path_of_its_centre_is_curved_more_tightly_than_its_rad
     assert!(matches!(rim.surface, Surface::Torus(_)) && matches!(sphere.surface, Surface::Sphere(_)));
     assert_eq!(rim.band_folds(0.0, 1.0), None);
     assert_eq!(sphere.band_folds(0.0, 1.0), None);
+    let nowhere = |b: &Blended| {
+        let mut sides = [SupportSide::Left, SupportSide::Right].into_iter();
+        sides.all(|side| !b.contact_runs_back_throughout(side, 0.0, 1.0))
+    };
+    assert!(nowhere(&rim) && nowhere(&sphere));
     let top = plane(Vec3::ZERO, Vec3::Z);
     let front = plane(Vec3::ZERO, -Vec3::Y);
     let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
@@ -817,6 +828,7 @@ fn a_band_folds_where_the_path_of_its_centre_is_curved_more_tightly_than_its_rad
     )
     .expect("folds");
     assert_eq!(cylinder.band_folds(0.0, 1.0), None);
+    assert!(nowhere(&cylinder));
 }
 
 #[test]
@@ -1789,13 +1801,15 @@ fn edge_case_4_an_offset_of_the_radius_of_a_rod_ends_in_an_apex_and_more_has_no_
     };
     assert!((circle.radius() - 2.0 * ON_AXIS).abs() < 1e-11);
     check_chord(&b, [&mantle, &top], [radius - 2.0 * ON_AXIS; 2], &AROUND, 1e-10);
-    // Beyond the axis: no second nappe, no lemon.
+    // Beyond the axis the band folds from the apex of its cone on, w − radius below the top.
     for w in [radius + 1.1 * ON_AXIS, radius + 0.1, 2.0 * radius] {
-        assert_eq!(
-            fold_convex(&mantle, &top, &rim, [w, w]),
-            Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0))),
+        let b = fold_convex(&mantle, &top, &rim, [w, w]).expect("the top goes on beyond the axis");
+        let apex = b.apex().expect("the chord crosses the axis");
+        assert!(
+            apex.position.dist(Vec3::new(0.0, 0.0, 3.0 + radius - w)) < 1e-12,
             "w = {w}"
         );
+        assert!(b.band_folds(0.0, 1.0).is_some(), "w = {w}");
     }
 }
 

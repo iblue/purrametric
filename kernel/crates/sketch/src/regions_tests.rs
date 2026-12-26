@@ -1001,13 +1001,15 @@ fn fold(s: &mut Sketch, aside: f64) -> Name {
             knots: None,
         }),
     );
-    s.entity_curves(spline).expect("a curve")[0].name.clone()
+    s.entity(spline).name.clone()
 }
 
 #[test]
 fn a_spline_that_runs_back_along_itself_within_the_resolution_is_refused_by_its_name() {
-    // It lies in a rectangle whose top it ends on, with a line across it or to its start, or across its bottom.
-    for aside in [4e-11, 1e-6, 2e-5] {
+    // It lies in a rectangle whose top it ends on, with a line across it or to its start, or across its bottom. Within
+    // the resolution of the constraints it has no curve at all.
+    let no_curve: fn(Name) -> SketchError = SketchError::Degenerate;
+    for (aside, refusal) in [(4e-11, no_curve), (1e-6, no_curve), (2e-5, SketchError::OverlapsItself)] {
         for (bottom, side) in [(-30.0, Some(-10.0)), (-30.0, Some(2.0)), (-10.0, None)] {
             let mut s = empty();
             let name = fold(&mut s, aside);
@@ -1017,11 +1019,7 @@ fn a_spline_that_runs_back_along_itself_within_the_resolution_is_refused_by_its_
                 line(&mut s, from, to);
             }
             let regions = s.regions().map(|r| r.len());
-            assert_eq!(
-                regions,
-                Err(SketchError::OverlapsItself(name)),
-                "{aside} {bottom} {side:?}"
-            );
+            assert_eq!(regions, Err(refusal(name)), "{aside} {bottom} {side:?}");
         }
     }
 }

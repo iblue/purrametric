@@ -1,0 +1,14 @@
+description = "A cube of 10 with the upper front Edge rounded by 1, and the vertical Edge beside it chamfered 2 on the front and 3 on the side. The chamfer goes on over the arc of the round and along the upper Edge of the side. On the side it reaches farther than the arc is round, so the bands before and behind the arc meet in a sharp Edge there."
+# By slices: at the depth z behind the front the outline of the side is moved inwards by d = 3 (1 - z / 2), its corner
+# sharp where d is above 1. 944.2355 is left of 997.8540.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 22
+vertices = 14
+genus = 0
+volume = 944.2354960101569
+area = 560.3882211520847
+centroid = [5.2451022042619, 5.111380188009107, 4.8886198119908935]

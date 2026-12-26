@@ -98,7 +98,7 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, InnerProductSpace, Jet, Jet3,
+    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, Extremum, FIT_ACCURACY, InnerProductSpace, Jet, Jet3,
     LINEAR_RESOLUTION, Newton, Placement, Range, SolveError, SymmetricEigen2, Transform, UpperBound, Vec2, Vec3,
     VectorSpace, atan2, bernstein_value_and_slope, clamp_exact, classify, compare_exact, compare_parameters,
     compare_with_tolerance, equal_exact, is_sliver, larger_exact, largest_exact, same_parameter, smaller_exact, sqrt,
@@ -116,9 +116,10 @@ use crate::domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SurfaceSide
 use crate::eval::{CurveEval, SurfaceEval};
 use crate::fit::{FIT_SAMPLES_PER_SPAN, FitPoint};
 use crate::frame::Frame;
+use crate::knots::KnotVector;
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
-use crate::nurbs::Nurbs;
+use crate::nurbs::{Nurbs, NurbsCurve};
 use crate::pcurve::PCurve;
 use crate::periodic::{ANGLE_SPAN, angle_spans, periods_between, periods_from, periods_up_to, representative_from};
 use crate::piece_memo::PieceMemo;
@@ -184,6 +185,12 @@ const CONTACT_PIECE_HALVINGS: usize = 8;
 /// needs a little of the surface beyond; a chord has no other end, and every bound of a span needs one. Depends on
 /// nothing else: the unit of v is the half width of the band.
 pub const CHORD_PLACE_REACH: f64 = 4.0;
+
+/// The width to which the place is narrowed at which a contact point goes forward most
+/// ([`BlendSurface::contact_runs_back_throughout_with`]), as a share of the spans about a knot: a ten-thousandth. The
+/// motion is level there, so that its greatest value is found to about the square of that share of what it changes over
+/// them, below what the accuracy of the fit leaves of it.
+const MOST_FORWARD_WIDTH: f64 = 1e-4;
 
 /// The cross section of a blend at u in the frame of its profile ([`SectionProfile`]): the circle and the contact
 /// points on it, or the chord or the conic through them.
@@ -407,6 +414,60 @@ impl SectionCircle {
             return None;
         }
         Frame::new(self.centre, axis, self.x).map(|frame| Circle::new(frame, radius))
+    }
+
+    /// The chord or the conic as a B-spline with the place v as its parameter, exactly the points of
+    /// [`SectionCircle::at`]: the line between the ends of the chord, or the one rational piece of the conic
+    /// ([`SectionCircle::pieces`]), over the range of the profile ([`SectionProfile::place_range`]) and ending there
+    /// ([`DomainLimit::NoSection`]). Empty for a circle, whose place is an angle ([`SectionCircle::to_circle`]), and
+    /// where the regularity of the curve is not proven, as for a chord without a length.
+    ///
+    /// # Cost
+    /// The knots, the points and the weights are allocated; the proof of the regularity ([`NurbsCurve::new`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveEval, SectionCircle, SectionProfile};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The chord from (1, 0, 0) to (3, 0, 0), its contact points at v = ∓1.
+    /// let centre = Vec3::new(2.0, 0.0, 0.0);
+    /// let chord = SectionCircle { centre, x: Vec3::X, y: Vec3::Y, profile: SectionProfile::Chord };
+    /// let line = chord.to_spline().expect("a chord with a length");
+    /// assert!(line.eval(-1.0).dist(Vec3::X) < 1e-15);
+    /// assert!(line.eval(1.0).dist(Vec3::X * 3.0) < 1e-15);
+    /// ```
+    pub fn to_spline(&self) -> Option<NurbsCurve> {
+        let (lo, hi) = self.profile.place_range()?;
+        let (points, weights) = match self.pieces(lo, hi)[..] {
+            [conic] if self.profile.reads_y() => (conic.points.to_vec(), conic.weights.to_vec()),
+            _ => (vec![self.at(lo), self.at(hi)], Vec::new()),
+        };
+        let knots = KnotVector::clamped(points.len() - 1, &[lo, hi]).expect("the clamped knots of a single span");
+        let spline = NurbsCurve::new(Arc::new(knots), points, weights).ok()?;
+        Some(spline.bounded([DomainLimit::NoSection; 2]))
+    }
+
+    /// The cross section over [v0, v1] as rational pieces of degree two, the pieces of the profile
+    /// ([`SectionProfile`]: the quarters of a circle within a turn, the line of a chord raised to that degree, one
+    /// piece of a conic): each with its Bernstein points and its weights.
+    ///
+    /// # Preconditions
+    /// v0 ≤ v1, both finite; on a chord and a conic within the range of the profile.
+    ///
+    /// # Cost
+    /// Per quarter three sines and four cosines; one allocation.
+    pub fn pieces(&self, v0: f64, v1: f64) -> Vec<ArcPiece> {
+        let section = (self.centre, self.x, self.y);
+        self.profile
+            .pieces(v0, v1)
+            .into_iter()
+            .map(|piece| ArcPiece {
+                points: std::array::from_fn(|k| piece.numerator(section, k) * (1.0 / piece.weights[k])),
+                weights: piece.weights,
+                piece,
+            })
+            .collect()
     }
 }
 
@@ -1425,6 +1486,12 @@ pub enum SectionRejection {
     Interpolation(crate::NurbsError),
     /// The contact could not be represented on its support near this Point.
     Contact(Vec3),
+    /// The Surfaces of both supports, which keep their shape along the Edge, hold no chord measured from it, at no place
+    /// of the Edge. The Body may go on from them into other Faces that hold one.
+    Supports {
+        /// The support that ends at the axis of the Edge before its contact point: a cone at its apex.
+        ends_at_axis: Option<SupportSide>,
+    },
 }
 
 impl SectionStop {
@@ -2361,36 +2428,72 @@ impl BlendSurface {
         Some((rate.centre.dot(a), rate.x.dot(a), rate.y.dot(a)))
     }
 
-    /// The first knot of the fit from `from` towards `to`, in either direction along u, at which the band between the
-    /// contact points does not move forward everywhere: a point of the cross section between them whose derivative by u
-    /// has no positive component along the direction a in which the cross section moves, the normal of its plane. There
-    /// the band folds over itself (a swallowtail): for a constant radius r that component is |M′| · (1 − r · κ · cos
-    /// θ), κ the curvature of the path M of the centre and θ the angle between the radius vector to the point and the
-    /// principal normal of M, so it vanishes where the path of the centre is curved more tightly than the radius
-    /// reaches towards its centre of curvature. At the contact points it is the check that a contact curve runs
-    /// backwards; between them a full round of a curved wall folds at its shoulder while both contact curves still run
-    /// forward. Empty where the band moves forward at every knot or a knot has no cross section (where the fit ends,
-    /// which the domain reports).
+    /// The least motion along the edge of the points of the cross section `section` at u between its contact points, per
+    /// u: the least component of their derivatives by u along the direction a in which the cross section moves, the
+    /// normal of its plane. Where it is not above 0 ([`Self::runs_forward`]) the band folds over itself (a
+    /// swallowtail): for a constant radius r that component is |M′| · (1 − r · κ · cos θ), κ the curvature of the path M
+    /// of the centre and θ the angle between the radius vector to the point and the principal normal of M, so it
+    /// vanishes where the path of the centre is curved more tightly than the radius reaches towards its centre of
+    /// curvature. At the contact points it is the check that a contact curve runs backwards; between them a full round
+    /// of a curved wall folds at its shoulder while both contact curves still run forward. None where the section spans
+    /// no plane.
     ///
     /// Along u the component is A + B · cos v + C · sin v with A = M′ · a, B = X′ · a, C = Y′ · a, the derivatives of
-    /// the fit at the knot, over the arc of v between the exact contact points: its least value in closed form
-    /// ([`Wave::range`]). A band that moves forward by a small margin is regular but badly conditioned: |S_u| is
-    /// small, and the parameters of a point on it move fast along u. A round of r = 18 over the rounds of a cut
-    /// spindle folds at a knot where 1 − r · κ · cos θ = −0.022, and beside it, where the factor was about 0.05, the
-    /// corrector of an intersection on the band no longer converged; the check fails only the fold, a band that moves
-    /// forward everywhere passes.
+    /// the fit at u, over the arc of v between the exact contact points: its least value in closed form
+    /// ([`Wave::range`]).
     ///
-    /// A surface whose supports become tangent at both ends ([`BlendRunOuts::touches`]) is checked at its contact
+    /// A surface whose supports become tangent at both ends ([`BlendRunOuts::touches`]) is asked at its contact
     /// points only: its band closes at both run-outs in the limit of its cross section, so that no blend beside it
     /// takes over and nothing cuts it between its contact curves, and it goes through a fold of its shoulder as the
     /// rolled surface. An end where a contact curve meets the edge ([`RunOutEnd::Meets`]) has a cross section solved as
     /// anywhere else, no limit, and counts as any other end.
     ///
-    /// A surface whose supports become tangent at one end only is checked across its band as any other. Where the
+    /// A surface whose supports become tangent at one end only is asked across its band as any other. Where the
     /// chain goes on at its other end into a blend beside it, which cuts the band between its contact curves, a fold of
     /// the shoulder there stays in the face: a round of r = 1.5 that runs on from a round of r = 1 into its run-out
     /// along an arc whose centre path bends more tightly than the radius at the joint (1 − r · κ · cos θ = −0.2 at the
-    /// shoulder) folded its face there, an invalid body, where checked at its contact points only.
+    /// shoulder) folded its face there, an invalid body, where asked at its contact points only.
+    ///
+    /// # Preconditions
+    /// u lies in [`Self::data_range`], and `section` is the exact cross section of this surface there.
+    ///
+    /// # Cost
+    /// The first derivatives of the fit at u.
+    fn band_motion(&self, u: f64, section: &CrossSection) -> Option<f64> {
+        let profile = self.profile();
+        let motion = self.section_motion(u, section.x, section.y)?;
+        let (vl, vr) = (section.contacts[0].v, section.contacts[1].v);
+        Some(
+            if matches!(self.definition.start, BlendStart::RunOuts(r) if r.touches().iter().all(Option::is_some)) {
+                smaller_exact(
+                    profile.least_motion(motion, vl, vl),
+                    profile.least_motion(motion, vr, vr),
+                    "the motion at both contact points, the smaller of which decides; a tie changes nothing",
+                )
+            } else {
+                profile.least_motion(motion, vl, vr)
+            },
+        )
+    }
+
+    /// Whether a band whose least motion is `motion` ([`Self::band_motion`]) goes forward. u runs along the spine as a
+    /// length, so the motion per u is a ratio of lengths, the sine of an angle: below the angular resolution the band
+    /// stands still, which folds as well.
+    fn runs_forward(motion: f64) -> bool {
+        match classify(motion, ANGULAR_RESOLUTION) {
+            Comparison::Greater => true,
+            Comparison::Less | Comparison::Within => false,
+        }
+    }
+
+    /// The first knot of the fit from `from` towards `to`, in either direction along u, at which the band between the
+    /// contact points does not move forward everywhere ([`Self::band_motion`]): there it folds. Empty where the band
+    /// moves forward at every knot or a knot has no cross section (where the fit ends, which the domain reports).
+    ///
+    /// A band that moves forward by a small margin is regular but badly conditioned: |S_u| is small, and the parameters
+    /// of a point on it move fast along u. A round of r = 18 over the rounds of a cut spindle folds at a knot where
+    /// 1 − r · κ · cos θ = −0.022, and beside it, where the factor was about 0.05, the corrector of an intersection on
+    /// the band no longer converged; the check fails only the fold, a band that moves forward everywhere passes.
     ///
     /// The exact cross section comes from `section`; this function solves none itself. A knot where `section` gives
     /// an error has no cross section to fold: it is passed over, and where every knot fails, nothing is said to fold.
@@ -2415,31 +2518,74 @@ impl BlendSurface {
             }
         };
         on_the_way.into_iter().find(|&u| {
-            let Ok(c) = section(u) else {
-                return false;
-            };
-            let profile = self.profile();
-            let Some(motion) = self.section_motion(u,c.x,c.y) else {
-                return false;
-            };
-            let (vl, vr) = (c.contacts[0].v, c.contacts[1].v);
-            let forward =
-                if matches!(self.definition.start, BlendStart::RunOuts(r) if r.touches().iter().all(Option::is_some)) {
-                    smaller_exact(
-                        profile.least_motion(motion, vl, vl),
-                        profile.least_motion(motion, vr, vr),
-                        "the motion at both contact points, the smaller of which decides; a tie changes nothing",
-                    )
-                } else {
-                    profile.least_motion(motion, vl, vr)
-                };
-            // The band folds where it does not move forward. u runs along the spine as a length, so the motion per u
-            // is a ratio of lengths, the sine of an angle: below the angular resolution the band stands still, which
-            // folds as well.
-            match classify(forward, ANGULAR_RESOLUTION) {
-                Comparison::Greater => false,
-                Comparison::Less | Comparison::Within => true,
+            section(u)
+                .ok()
+                .and_then(|c| self.band_motion(u, &c))
+                .is_some_and(|motion| !Self::runs_forward(motion))
+        })
+    }
+
+    /// Whether the contact point with the support on `side` goes forward nowhere from `from` to `to`: the motion of the
+    /// cross section in it ([`Self::section_motion`]) is above 0 at no place ([`Self::runs_forward`]). It is asked at
+    /// the knots of the fit and, for the places between them, where the point goes forward most: in the two spans about
+    /// every knot at which it goes no less forward than at the knots beside it, narrowed to [`MOST_FORWARD_WIDTH`] of
+    /// them ([`Extremum::maximize`]). Over a span the fit is one polynomial. That the point goes forward somewhere
+    /// inside a span and less at both its ends than at the knots beside them is not seen.
+    ///
+    /// The exact cross section comes from `section`. Where it gives an error, nothing is said of that place, and so not
+    /// that the point goes forward nowhere.
+    ///
+    /// # Preconditions
+    /// `from` < `to`; `section` as for [`Self::band_folds_with`].
+    ///
+    /// # Cost
+    /// Per knot, and some tens of times per knot of the most motion, an exact cross section from `section` and the first
+    /// derivatives of the fit.
+    pub fn contact_runs_back_throughout_with(
+        &self,
+        side: SupportSide,
+        from: f64,
+        to: f64,
+        section: impl Fn(f64) -> Result<CrossSection, BlendSurfaceError>,
+    ) -> bool {
+        let motion_at = |u: f64| {
+            let c = section(u).ok()?;
+            let v = c.contacts[side.index()].v;
+            Some(self.profile().least_motion(self.section_motion(u, c.x, c.y)?, v, v))
+        };
+        let knots = self.knots(from, to);
+        let Some(motions) = knots.iter().map(|&u| motion_at(u)).collect::<Option<Vec<f64>>>() else {
+            return false;
+        };
+        if motions.iter().any(|&motion| Self::runs_forward(motion)) {
+            return false;
+        }
+        let no_less = |k: usize, beside: usize| {
+            compare_exact(
+                motions[k],
+                motions[beside],
+                "the motions at two knots beside each other; where both are the same, the spans about both are asked",
+            ) != Ordering::Less
+        };
+        let last = knots.len() - 1;
+        (0..=last).all(|k| {
+            let (before, after) = (k.saturating_sub(1), (k + 1).min(last));
+            if !no_less(k, before) || !no_less(k, after) {
+                return true;
             }
+            let mut told = true;
+            let (_, most) = Extremum::maximize(
+                |u| {
+                    motion_at(u).unwrap_or_else(|| {
+                        told = false;
+                        f64::NEG_INFINITY
+                    })
+                },
+                knots[before],
+                knots[after],
+                (knots[after] - knots[before]) * MOST_FORWARD_WIDTH,
+            );
+            told && !Self::runs_forward(most)
         })
     }
 
@@ -3368,36 +3514,21 @@ impl BlendSurface {
             .collect()
     }
 
-    /// The cross section at u = `u` over [v0, v1] as rational pieces of degree two, the pieces of the profile
-    /// ([`SectionProfile`]: the quarters of a circle within a turn, the line of a chord raised to that degree, one
-    /// piece of a conic): each with its Bernstein points in the world and its weights ([`ArcPiece`]), from the fitted
-    /// cross section at u ([`BlendSurface::circle`]), the line of constant u exactly as the surface evaluates it.
+    /// The cross section at u = `u` over [v0, v1] as rational pieces of degree two ([`SectionCircle::pieces`]) in the
+    /// world, from the fitted cross section at u ([`BlendSurface::circle`]): the line of constant u exactly as the
+    /// surface evaluates it.
     ///
     /// # Preconditions
     /// v0 < v1, both finite; u is finite.
     ///
     /// # Cost
-    /// An evaluation of the fit; per quarter three sines and four cosines; one allocation.
+    /// An evaluation of the fit and that of [`SectionCircle::pieces`].
     pub fn cross_pieces(&self, u: f64, v0: f64, v1: f64) -> Vec<ArcPiece> {
         assert!(
             u.is_finite() && v0.is_finite() && v1.is_finite(),
             "the pieces of a cross section are asked over a finite range, got [{v0}, {v1}] at {u}"
         );
-        let c = self.local_circle(u);
-        let section = (
-            self.placement.apply_point(c.centre),
-            self.placement.apply_vector(c.x),
-            self.placement.apply_vector(c.y),
-        );
-        let region = Box2::new(Vec2::new(u, v0), Vec2::new(u, v1));
-        self.pieces_within(region)
-            .into_iter()
-            .map(|piece| ArcPiece {
-                points: std::array::from_fn(|k| piece.numerator(section, k) * (1.0 / piece.weights[k])),
-                weights: piece.weights,
-                piece,
-            })
-            .collect()
+        self.circle(u).pieces(v0, v1)
     }
 
     /// The pieces of the cross section over the range of v of `region` ([`SectionProfile::pieces`]): of a circle its
@@ -4088,18 +4219,26 @@ impl SurfaceEval for BlendSurface {
         )
     }
 
-    /// Along v (the line u = `at`, the cross section) the circle of the fitted cross section
-    /// ([`SectionCircle::to_circle`]), within the accuracy of the fit, so that intersections and projections take the
-    /// closed forms of a circle; empty where it contracts to a point, and on a chord and a conic, whose curves have
-    /// another parameter than the place v. Along u (the line v = `at`) the curve of the surface along the line of its
-    /// parameter plane, exactly on the surface.
+    /// Along v (the line u = `at`, the cross section) a curve of a simpler type, so that intersections and projections
+    /// take its closed forms: on a round the circle of the fitted cross section ([`SectionCircle::to_circle`]), within
+    /// the accuracy of the fit, empty where it contracts to a point; on a chord and a conic its B-spline
+    /// ([`SectionCircle::to_spline`]), exactly on the surface. Along u (the line v = `at`), and on a chord or a conic
+    /// whose B-spline is not proven regular, the curve of the surface along the line of its parameter plane, exactly on
+    /// the surface.
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
-        match axis {
-            ParameterAxis::U => Some(Curve::Surface(Arc::new(SurfaceCurve::new(
+        let on_surface = |start: Vec2, direction: Vec2| {
+            Curve::Surface(Arc::new(SurfaceCurve::new(
                 Surface::Blend(Arc::new(self.clone())),
-                PCurve::Line2(Line2::new(Vec2::new(0.0, at), Vec2::new(1.0, 0.0))),
-            )))),
-            ParameterAxis::V => self.circle(at).to_circle().map(Curve::Circle),
+                PCurve::Line2(Line2::new(start, direction)),
+            )))
+        };
+        match axis {
+            ParameterAxis::U => Some(on_surface(Vec2::new(0.0, at), Vec2::new(1.0, 0.0))),
+            ParameterAxis::V if self.profile().is_circle() => self.circle(at).to_circle().map(Curve::Circle),
+            ParameterAxis::V => Some(self.circle(at).to_spline().map_or_else(
+                || on_surface(Vec2::new(at, 0.0), Vec2::new(0.0, 1.0)),
+                |spline| Curve::Nurbs(Arc::new(spline)),
+            )),
         }
     }
 
@@ -4628,6 +4767,77 @@ mod tests {
         assert_eq!(circle.frame().x(), Vec3::X);
         for v in [0.0, 0.5, 2.0, -1.0] {
             assert!(circle.eval(v).dist(near.at(v)) <= 3e-7, "at {v}");
+        }
+    }
+
+    #[test]
+    fn a_chord_and_a_conic_are_splines_with_their_place_as_the_parameter() {
+        let section = |profile| SectionCircle {
+            centre: Vec3::new(1.0, 2.0, 3.0),
+            x: Vec3::new(0.5, 0.0, 0.2),
+            y: Vec3::new(-0.1, 0.4, 0.3),
+            profile,
+        };
+        for (profile, degree) in [
+            (SectionProfile::Chord, 1),
+            (SectionProfile::conic(0.2), 2),
+            (SectionProfile::conic(0.5), 2),
+            (SectionProfile::conic(0.9), 2),
+        ] {
+            let c = section(profile);
+            let spline = c.to_spline().expect("a regular curve");
+            assert_eq!(spline.knots().degree(), degree);
+            let (lo, hi) = profile.place_range().expect("a range");
+            for k in 0..=16 {
+                let v = lo + (hi - lo) * k as f64 / 16.0;
+                assert!(spline.eval(v).dist(c.at(v)) < 1e-14, "{profile:?} at {v}");
+            }
+            // It ends where the profile does.
+            let domain = spline.domain(lo - 1.0, hi + 1.0);
+            assert_eq!(domain.range, Some(Range::new(lo, hi)));
+            assert_eq!([domain.start, domain.end], [Some(DomainLimit::NoSection); 2]);
+        }
+        assert_eq!(
+            section(SectionProfile::Circle).to_spline(),
+            None,
+            "its place is an angle"
+        );
+        let point = SectionCircle {
+            x: Vec3::ZERO,
+            ..section(SectionProfile::Chord)
+        };
+        assert_eq!(point.to_spline(), None, "a chord without a length");
+    }
+
+    #[test]
+    fn the_pieces_of_a_cross_section_are_its_points_at_their_places() {
+        for (profile, (v0, v1), count) in [
+            (SectionProfile::Circle, (-1.0, 2.5), 3),
+            (SectionProfile::Chord, (-1.0, 3.0), 1),
+            (SectionProfile::conic(0.4), (-1.0, 1.0), 1),
+        ] {
+            let c = SectionCircle {
+                centre: Vec3::new(1.0, 2.0, 3.0),
+                x: Vec3::X * 2.0,
+                y: Vec3::Y * 2.0,
+                profile,
+            };
+            let pieces = c.pieces(v0, v1);
+            assert_eq!(pieces.len(), count, "{profile:?}");
+            assert_eq!((pieces[0].range().0, pieces[count - 1].range().1), (v0, v1));
+            for piece in &pieces {
+                for t in [0.0, 0.3, 1.0] {
+                    let basis = [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t];
+                    let (sum, weight) = (0..3).fold((Vec3::ZERO, 0.0), |(sum, weight), k| {
+                        let w = basis[k] * piece.weights[k];
+                        (sum + piece.points[k] * w, weight + w)
+                    });
+                    assert!(
+                        (sum * (1.0 / weight)).dist(c.at(piece.place(t))) < 1e-14,
+                        "{profile:?} at {t}"
+                    );
+                }
+            }
         }
     }
 

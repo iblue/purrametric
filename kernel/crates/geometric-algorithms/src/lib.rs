@@ -99,10 +99,10 @@ mod triangulation;
 pub use align::LoopPiece;
 pub use answers::{CurveQuestion, IntersectionAnswers, SharedSurfaces};
 pub use blend_build::{
-    BLEND_MARCH_HALVINGS, BlendRidge, ContactContinuation, ContactCrossing, ContactPath, ContactWay, CurvatureBounds,
-    ExposedSection, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild, GeometricAlgorithmsBlendSurface,
-    GeometricAlgorithmsBlended, GeometricAlgorithmsCurvatureStrip, OnTheWay, SectionCurve, SectionStep, SectionWalk,
-    SoughtContact, SupportSearch, WalkDirection, WalkEnd, run_out_opening,
+    BLEND_MARCH_HALVINGS, BallAlong, BlendRidge, ContactContinuation, ContactCrossing, ContactPath, ContactWay,
+    CurvatureBounds, ExposedSection, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild,
+    GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended, GeometricAlgorithmsCurvatureStrip, OnTheWay, Room,
+    SectionCurve, SectionStep, SectionWalk, SoughtContact, SupportSearch, WalkDirection, WalkEnd, run_out_opening,
 };
 pub use chain_offset::{ChainOffsetError, Join, MovedFrom, MovedPiece};
 pub use check::{GeometricAlgorithmsSurfaceCurve, UnverifiedClearance};
@@ -2278,7 +2278,8 @@ pub trait GeometricAlgorithmsSurface {
     /// 4. **Facing of the normal:** the normal of the surface at the shoulder point against e.
     ///
     /// A chamfer follows steps 1 and 2 with one offset per support; its surface and map are those of the line through
-    /// its contact points ([`Surface::fold_chord`]). A chamfer that does not fold fails.
+    /// its contact points ([`Surface::fold_chord`]), a cone up to its apex where one of them lies beyond the axis on a
+    /// plane or a sphere ([`Blended::apex`]). A chamfer that does not fold fails.
     ///
     /// # Parameters
     /// - `left`: the support at negative place on the cross section, with the side of its normal the centre lies on.
@@ -2305,11 +2306,11 @@ pub trait GeometricAlgorithmsSurface {
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] with the place that has no cross section. Folded this is always t0: no ball of
     /// the radius touches both supports on their sides, or its centre lies beyond the axis of the edge by the radius or
-    /// more, where its tube no longer crosses the axis, or a contact point of the lemon lies beyond the axis by no more
-    /// than the minimum size, where its swallowtail is a detail below it; for a chamfer also where its centre is not
-    /// decided (supports nearly parallel) or a contact point lies beyond the axis. Otherwise it is the first t without
+    /// more, where its tube no longer crosses the axis; for a chamfer also where its centre is not decided (supports
+    /// nearly parallel) or a support ends at the axis before its contact point. Otherwise it is the first t without
     /// a cross section. [`BlendSurfaceError::TooNarrow`] for a chamfer whose contact points lie closer than the minimum
-    /// size. [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary, or that lies on a curve or runs out.
+    /// size. [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary, that lies on a curve or runs out, or
+    /// whose chord lies beyond the axis without an apex.
     ///
     /// # Cost
     /// Folded O(1): the cross sections of the supports, the meeting of two lines or circles, a few evaluations; one

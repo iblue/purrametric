@@ -3,7 +3,7 @@ description = "A round r = 12 beside an older round. The march of the ball ran w
 
 [fails]
 feature = "Fillet 4"
-error = "Operation.Blend.TooBig"
+error = "Operation.Blend.Unsupported.Fold"
 
 [[bodies]]
 name = "Extrude 1 · Body()"

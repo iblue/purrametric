@@ -1,0 +1,17 @@
+description = "A bore of radius 2.5, 5 deep, with a deeper cut beside its axis that takes a quarter of its floor. The Edge around what is left of the floor, chamfered 4 on the floor and 1 up the wall. The contact point on the floor lies beyond the axis all along the arc, and the wall of the cut ends the chamfer at both its ends: the shape exists, and its trim is not built. A fold, and not too big: from every place of the arc the floor goes on for 4."
+# The Body is that before the chamfer: 4000 less the bore and the cut.
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.Unsupported.Fold"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 20
+genus = 0
+volume = 3817.4495890082476
+area = 1745.125137120065
+centroid = [-0.05077826713192794, -0.05077826713192795, -5.091659632778618]

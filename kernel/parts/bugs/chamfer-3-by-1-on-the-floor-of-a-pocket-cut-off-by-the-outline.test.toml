@@ -1,0 +1,18 @@
+description = "A round pocket of radius 1.5, 5 deep, at the corner of a cube of 10, its axis 0.5 outside of both sides, so that its floor goes from the arc at most 0.8 to the outline. The Edge around the floor, chamfered 3 on the floor and 1 up the wall. All along the arc the contact point on the floor lies beyond the axis, but the outline ends the chamfer before that: the shape exists, and its trim is not built. A fold, and not too big."
+# The Body is that before the chamfer: 5 of the depth of 10 lack 0.545406, the piece of the circle inside the cube. The chamfer
+# would add 0.496423, its height 1 - s / 3 at the distance s from the arc over that piece.
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.Unsupported.Fold"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 997.2729697990702
+area = 597.5412831854192
+centroid = [5.012715128770703, 5.012715128770703, -5.006836218075476]

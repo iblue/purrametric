@@ -1,0 +1,13 @@
+description = "An elliptic rod with the semi-axes 12 and 10, 10 high, its rim rounded by 1 with a conic of rho 0.4, cut off level 0.5 below the top. The plane runs all around within the band of the round: it meets every one of its cross sections and neither of its contact curves."
+# 9 of the rod up to the round, and 0.5 of the ellipse moved in by what the conic leaves at each height, by slices: 3579.797188.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 3579.7971861941
+area = 1403.7543253846068
+centroid = [0.000000000000039992142035277716, 0.000000000000034286899537623394, -5.252091289219777]

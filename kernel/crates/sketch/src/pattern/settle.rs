@@ -707,7 +707,9 @@ impl Sketch {
 
     /// Whether `entity` can end on `point` without a pattern that would then follow from itself: one that repeats the
     /// entity or follows it ([`PatternLayout::guide`]), or an image of it, and that the place of the point follows from.
-    /// A pattern whose steps add up may repeat what ends on its own instances: such an image is one of the original.
+    /// A pattern whose steps add up may repeat what ends on its own instances: such an image is one of the original. That
+    /// does not go for one that also repeats an image of the entity: the end of that image is one of another pattern, of
+    /// what the pattern itself repeats.
     ///
     /// # Preconditions
     /// The entity and the point exist.
@@ -717,8 +719,10 @@ impl Sketch {
     pub(crate) fn can_end_on(&self, entity: EntityId, point: SketchPointId) -> bool {
         let of_itself = self.point(point).instance.and_then(|instance| {
             let pattern = self.patterns_arena().try_get(instance.pattern)?;
-            let adds_up = pattern.layout.adds_up() && pattern.seeds.contains(&entity);
-            adds_up.then_some(instance)
+            let is_of_entity = |seed: EntityId| self.origins_of_entity(seed).any(|origin| origin == entity);
+            let mut images = pattern.seeds.iter().filter(|&&e| self.has_entity(e) && is_of_entity(e));
+            let is_alone = images.next() == Some(&entity) && images.next().is_none();
+            (pattern.layout.adds_up() && is_alone).then_some(instance)
         });
         let follows_from = match of_itself {
             Some(instance) => {

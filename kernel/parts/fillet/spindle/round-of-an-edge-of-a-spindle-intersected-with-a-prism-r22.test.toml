@@ -1,8 +1,8 @@
-description = "Bug report 2026-10-30-005148: the spindle of two spheres on Right (radius 71.801 about the origin and 78.127 about (−105.697, 36.516), united), the circle where they meet rounded with r = 7, intersected with a profile extruded symmetric 193; one edge rounded with r = 22 (Fillet 22). When reported, the fillet was slow and built overlapping faces. Its band folds over itself (a swallowtail) from the start of the edge on: the factor 1 − r·κ·cos θ by which a point of the band moves forward with its cross section is negative over the first 1.7 of the parameter of the edge, down to −0.105, while both contact curves run forward on their supports. The round fails as too big."
+description = "Bug report 2026-10-30-005148: the spindle of two spheres on Right (radius 71.801 about the origin and 78.127 about (−105.697, 36.516), united), the circle where they meet rounded with r = 7, intersected with a profile extruded symmetric 193; one edge rounded with r = 22 (Fillet 22). When reported, the fillet was slow and built overlapping faces. Its band folds over itself (a swallowtail) from the start of the edge on: the factor 1 − r·κ·cos θ by which a point of the band moves forward with its cross section is negative over the first 1.7 of the parameter of the edge, down to −0.105, while both contact curves run forward on their supports. Along the rest of the edge the band goes forward, so the round is refused as a fold, which says nothing of its size."
 
 [fails]
 feature = "Fillet 22"
-error = "Operation.Blend.TooBig"
+error = "Operation.Blend.Unsupported.Fold"
 
 # The refusal includes the attempt to rebuild an older round around the new one, about 38 ms measured.
 [budget.time_ms]
