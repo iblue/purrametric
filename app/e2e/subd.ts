@@ -273,6 +273,24 @@ export function dragArrow(page: Page, pivot: Point, axis: 0 | 1 | 2): Promise<vo
   return dragArrowAlong(page, pivot, [axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0]);
 }
 
+/**
+ * Sets the space of the handle by its button on the page.
+ *
+ * # Preconditions
+ * Something of the open cage is selected and no tool is chosen.
+ */
+export async function chooseSpace(page: Page, space: 'Normal' | 'World' | 'View' | 'Selection'): Promise<void> {
+  const button = page.getByRole('radio', { name: space, exact: true });
+  await button.click();
+  await expect(button).toBeChecked();
+  await settled(page);
+}
+
+/** Opens a folded section of the page of the mode by its title. */
+export async function openSection(page: Page, title: string): Promise<void> {
+  await page.locator('.pm-sec.collapsed .pm-sec-head').getByText(title, { exact: true }).click();
+}
+
 /** Opens the page, waits for the kernel and starts a new part. */
 export async function startNewPart(page: Page, url: string): Promise<void> {
   await page.goto(url);
