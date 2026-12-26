@@ -22,12 +22,14 @@ import {
 } from './fixtures';
 import {
   addCircle,
+  addLine,
   addToSelection,
   BLOCK,
   clickAt,
   clickWorld,
   enter,
   field,
+  lines,
   measureView,
   openSketch,
   openSketchOnBlock,
@@ -317,11 +319,12 @@ test('a circle is spread along an arc, evenly and by a distance, turned with it 
 }, testInfo) => {
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
-  const [radius, beside] = [40, 50];
+  // The circle is wide enough for a click on it to lie beyond the reach of its centre.
+  const [radius, beside, size] = [40, 55, 10];
   await addQuarter(page, radius);
-  await addCircle(page, [beside, 0], 4);
+  await addCircle(page, [beside, 0], size);
   const before = await content(page);
-  await patternOf(page, toPage, [beside + 4, 0], 'curvePattern');
+  await patternOf(page, toPage, [beside + size, 0], 'curvePattern');
   // No curve is proposed: the box of the curve waits for the click.
   await expect(page.locator('.pm-ok')).toBeDisabled();
   await clickAt(page, toPage, around(radius, 20));
@@ -353,7 +356,7 @@ test('a circle is spread along an arc, evenly and by a distance, turned with it 
   expect(pattern).toEqual({ ...preview, previewed: 0, regions: pattern.regions });
 
   // A click on an instance opens the page as it was left.
-  const { x, y } = toPage([beside * 0.5 + 4, -beside * Math.sin(Math.PI / 3)]);
+  const { x, y } = toPage([beside * 0.5 + size, -beside * Math.sin(Math.PI / 3)]);
   await choose(page, 'tool.select');
   await page.mouse.dblclick(x, y);
   await expect(page.getByText(PAGE)).toBeVisible();
@@ -368,6 +371,46 @@ test('a circle is spread along an arc, evenly and by a distance, turned with it 
   await undo.click();
   await expect.poll(() => content(page)).toEqual(before);
   expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('the curve of a pattern is trimmed at one of its instances, and only the instances move', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  // The seed stands on the start of the line it goes along, so that every instance stands on that line.
+  const [left, right, height] = [-45, 45, 15];
+  await addLine(page, [left, 0], [right, 0]);
+  await addLine(page, [left, 0], [left, height]);
+  await patternOf(page, toPage, [left, height / 2], 'curvePattern');
+  await clickAt(page, toPage, [0, 0]);
+  await enter(page, 'Instances', 4);
+  await ok(page);
+  const drawn = async () =>
+    (await lines(page))
+      .map((line) => line.map((at) => at.map((value) => Number(value.toFixed(DIGITS)) + 0)))
+      .toSorted(([[ax = 0] = [], [bx = 0] = []], [[cx = 0] = [], [dx = 0] = []]) => ax - cx || bx - dx);
+  const upright = (x: number) => [
+    [x, 0],
+    [x, height],
+  ];
+  const along = (to: number) => [
+    [left, 0],
+    [to, 0],
+  ];
+  const whole = [upright(left), along(right), upright(-15), upright(15), upright(right)];
+  await expect.poll(drawn).toEqual(whole);
+
+  // Beyond the third instance: the line ends there, and the four instances share what is left of it.
+  await choose(page, 'tool.trim');
+  await clickAt(page, toPage, [30, 0]);
+  await expect.poll(drawn).toEqual([upright(left), along(15), upright(-25), upright(-5), upright(15)]);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('trimmed-curve.png') });
+  expect((await snapshot(page)).notices).toEqual([]);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(drawn).toEqual(whole);
 });
 
 /** Adds a point entity without the pointer, under an open page. */

@@ -35,7 +35,9 @@ use crate::runs_on::Among;
 use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::solve::{Diagnosis, solve};
-use crate::test_support::{created, empty, goes_with_a_path, motion_along, named, takes_others_with_a_path};
+use crate::test_support::{
+    assert_no_cut_of_itself, created, empty, goes_with_a_path, motion_along, named, takes_others_with_a_path,
+};
 
 /// How many sequences run: enough for every edit with every other, and few enough for a test of every build.
 const SEQUENCES: u64 = 80;
@@ -1197,6 +1199,9 @@ fn play(sequence: u64) -> Played {
             Ok(after) => after,
             Err(refusal) => {
                 assert_told(&s, &act, &refusal, &case);
+                if let Act::Edit(edits) = &act {
+                    assert_no_cut_of_itself(edits, &refusal, &case);
+                }
                 played.refused += 1;
                 continue;
             }

@@ -11,6 +11,7 @@ use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Motion2, Vec2, Vec3,
 
 use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+use crate::count_tests::recounted;
 use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{
     ArcEntity, ConicEntity, ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity,
@@ -3337,6 +3338,124 @@ fn a_conic_tangent_to_an_instance_of_an_arc_at_its_middle_stays_so_when_the_seed
             "related {is_related}: tangent"
         );
     }
+}
+
+#[test]
+fn a_seed_is_trimmed_at_an_instance_of_an_instance() {
+    // The first row repeats both lines 20 to the right, the second repeats that instance of the upper one twice, 5 to
+    // the right each. The last one starts on the lower line at (30, 15).
+    let mut s = empty();
+    let [a, b, c, d] = [(0.0, 0.0), (40.0, 20.0), (0.0, 15.0), (-4.0, 30.0)].map(|(x, y)| point(&mut s, x, y));
+    let [lower, upper] = [(a, b), (c, d)].map(|(from, to)| line(&mut s, from, to));
+    let (s, _) = repeated(&s, &[lower, upper], row(20.0, 2));
+    let first = instance(&s, upper, (2, 1)).expect("an instance");
+    let (s, _) = repeated(&s, &[first], row(5.0, 3));
+    let trim = SketchEdit::Trim {
+        entity: named(&s.entity(lower).name),
+        pick: Vec3::new(38.0, 19.0, 0.0),
+    };
+    let (after, made) = s
+        .edit(&[trim])
+        .expect("the end does not follow from the instance it lies at");
+    let piece = after.entity_id(&made[0][0]).expect("the piece");
+    let end = after.point(after.entity(piece).geometry.line().end).position;
+    assert!(end.coincides(Vec3::new(30.0, 15.0, 0.0), SOLVED), "{end:?}");
+    assert_eq!(after.patterns().count(), 2);
+    assert_eq!(instances(&after).len(), instances(&s).len());
+}
+
+#[test]
+fn the_chord_of_the_step_of_a_circular_pattern_is_not_its_angle() {
+    let mut s = empty();
+    let (center, start) = (point(&mut s, 0.0, 0.0), point(&mut s, 30.0, 0.0));
+    let seed = circle(&mut s, start, 4.0);
+    let (s, id) = repeated(&s, &[seed], about(&s, center, 3, Some(1.0)));
+    let step = *s.pattern(id).layout.steps().next().expect("a step");
+    let angle = s.step_dimension(step).expect("its angle");
+    let (from, to) = s.entity(step).geometry.ends().expect("an arc has ends");
+    let chord = dimension(V::PointPointDistance {
+        a: named(&s.point(from).name),
+        b: named(&s.point(to).name),
+        value: s.point(from).position.dist(s.point(to).position),
+    });
+    let without = SketchEdit::RemoveConstraint {
+        constraint: named(&s.constraint(angle).name),
+    };
+    let held_by_its_chord = edited(&edited(&s, without), chord);
+    assert_eq!(held_by_its_chord.step_dimension(step), None);
+    let (after, _) = held_by_its_chord.edit(&[]).expect("solved as before");
+    assert_eq!(
+        after.content(),
+        held_by_its_chord.content(),
+        "what is solved stays where it is"
+    );
+    // With an angle beside an older chord it is the angle that tells how far the step turns.
+    let opening = dimension(V::ArcAngle {
+        arc: named(&s.entity(step).name),
+        value: 1.0,
+    });
+    let held_by_both = edited(&held_by_its_chord, opening);
+    let measured = held_by_both.step_dimension(step).expect("the angle again");
+    assert_eq!(held_by_both.constraint(measured).constraint.value(), Some(1.0));
+    let (after, _) = held_by_both.edit(&[]).expect("solved as before");
+    for (point, was) in held_by_its_chord.points() {
+        let moved = after.point(point).position.dist(was.position);
+        assert!(moved <= SOLVED, "{:?} moved by {moved}", was.name);
+    }
+}
+
+#[test]
+fn a_corner_on_a_seed_is_let_go_with_the_instance_that_made_it_one() {
+    // Three seeds repeated to the right: a level line, an upright one that starts on it, and one that leans through
+    // the same point. The start of the fourth upright line is held on the level seed and on the fourth leaning one, and
+    // a line of the user starts there.
+    let mut s = empty();
+    let places = [
+        (0.0, 0.0),
+        (60.0, 0.0),
+        (5.0, 0.0),
+        (5.0, 8.0),
+        (0.0, -5.0),
+        (10.0, 5.0),
+        (35.0, -20.0),
+    ];
+    let [a, b, c, d, e, f, below] = places.map(|(x, y)| point(&mut s, x, y));
+    let [level, upright, leaning] = [(a, b), (c, d), (e, f)].map(|(from, to)| line(&mut s, from, to));
+    let (s, id) = repeated(&s, &[level, upright, leaning], row(10.0, 4));
+    let [last, across] = [upright, leaning].map(|seed| instance(&s, seed, (4, 1)).expect("an instance"));
+    let corner = named(&s.point(s.entity(last).geometry.line().start).name);
+    let on = |curve: EntityId| SketchEdit::AddConstraint {
+        constraint: Constraint::Geometric(G::PointOnCurve {
+            point: corner.clone(),
+            curve: named(&s.entity(curve).name),
+        }),
+    };
+    let from_it = SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: corner.clone(),
+            end: named(&s.point(below).name),
+        }),
+        construction: false,
+    };
+    let (s, made) = s
+        .edit(&[on(level), on(across), from_it])
+        .expect("everything lies there");
+    // The number follows a variable that changes.
+    let fewer = recounted(&s, &s.pattern(id).name, (2, 1)).expect("it solves");
+    let of_user = fewer.entity_id(&made[2][0]).expect("the line of the user stays");
+    let start = fewer.entity(of_user).geometry.line().start;
+    assert!(fewer.point(start).position.coincides(Vec3::new(35.0, 0.0, 0.0), SOLVED));
+    assert!(
+        fewer.point(start).instance.is_none(),
+        "there is no fourth instance any more"
+    );
+    let of_pattern = fewer
+        .points()
+        .filter_map(|(_, p)| p.instance)
+        .filter(|i| i.pattern == id);
+    assert!(of_pattern.map(|i| i.steps.index()).all(|index| index == (2, 1)));
+    let read = Sketch::from_content(fewer.name().clone(), *fewer.frame(), fewer.content());
+    assert_eq!(read.map(|read| read.content()), Ok(fewer.content()));
 }
 
 #[test]
