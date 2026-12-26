@@ -33,9 +33,10 @@ mod traced;
 pub use body_mesh::{BodyMesh, BodyMeshError};
 pub use check::DeepCheckError;
 pub use continuity::{
-    CONTINUITY_CORNER_FACTOR, CONTINUITY_CURVATURE_FLOOR, CONTINUITY_NEAR_SMOOTH_ANGLE, CONTINUITY_NEAR_SMOOTH_PROBES,
-    CONTINUITY_RATE_FLOOR, CONTINUITY_REFINEMENT, CONTINUITY_WARN_FACTOR, ContinuitySample, ContinuityStatus,
-    ContinuityTolerances, EdgeContinuity, EdgeKind, JointMismatch, Worst,
+    CONTINUITY_BESIDE_SHARE, CONTINUITY_CORNER_FACTOR, CONTINUITY_CURVATURE_FLOOR, CONTINUITY_NEAR_SMOOTH_ANGLE,
+    CONTINUITY_NEAR_SMOOTH_PROBES, CONTINUITY_RATE_FLOOR, CONTINUITY_REFINEMENT, CONTINUITY_WARN_FACTOR,
+    ContinuitySample, ContinuityStatus, ContinuityTolerances, EdgeContinuity, EdgeKind, JointMismatch, OpenJoint,
+    Worst,
 };
 pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
 pub use inquiry::{PairMeasure, Shape};
@@ -920,6 +921,43 @@ pub trait AnalysisWorld {
         tolerances: &ContinuityTolerances,
         segments: usize,
     ) -> Vec<Result<EdgeContinuity, SolveError>>;
+
+    /// The open edges of `bodies` that lie along an open edge of another face, each with the nearest such edge: two
+    /// sheets that meet without sharing an edge. An edge lies along another where nine probes of it, the ends among
+    /// them, are within [`CONTINUITY_BESIDE_SHARE`] of its length from the other, which may be longer: then only the
+    /// shorter one lies along the longer. In the order of the bodies and of their edges.
+    ///
+    /// # Preconditions
+    /// The bodies exist.
+    ///
+    /// # Cost
+    /// O(n log n) for n open edges to find those whose boxes come near, then nine projections onto the curve of each;
+    /// the edges in parallel. An edge of two faces costs nothing.
+    fn open_joints(&self, bodies: &[BodyId]) -> Vec<OpenJoint>;
+
+    /// The continuity between the faces of the two edges of each of `joints`, as [`AnalysisWorld::continuity`] gives it
+    /// for the faces of one edge, each sample of the edge against the nearest point of the one it lies along: G0 is the
+    /// distance between the sheets. The faces may face either way.
+    ///
+    /// # Parameters
+    /// As for [`AnalysisWorld::continuity`], with the joints in the place of the edges.
+    ///
+    /// # Preconditions
+    /// As for [`AnalysisWorld::continuity`]; both edges of a joint bound exactly one face
+    /// ([`AnalysisWorld::open_joints`] gives such).
+    ///
+    /// # Errors
+    /// As [`AnalysisWorld::continuity`].
+    ///
+    /// # Cost
+    /// That of [`AnalysisWorld::continuity`], and a projection onto a curve per sample.
+    fn continuity_beside(
+        &self,
+        joints: &[OpenJoint],
+        required: Continuity,
+        tolerances: &ContinuityTolerances,
+        segments: usize,
+    ) -> Vec<Result<EdgeContinuity, SolveError>>;
 }
 
 impl AnalysisFaceRef for FaceRef<'_> {
@@ -1131,6 +1169,20 @@ impl AnalysisWorld for World {
         segments: usize,
     ) -> Vec<Result<EdgeContinuity, SolveError>> {
         continuity::continuity(self, edges, required, tolerances, segments)
+    }
+
+    fn open_joints(&self, bodies: &[BodyId]) -> Vec<OpenJoint> {
+        continuity::open_joints(self, bodies)
+    }
+
+    fn continuity_beside(
+        &self,
+        joints: &[OpenJoint],
+        required: Continuity,
+        tolerances: &ContinuityTolerances,
+        segments: usize,
+    ) -> Vec<Result<EdgeContinuity, SolveError>> {
+        continuity::continuity_beside(self, joints, required, tolerances, segments)
     }
 }
 

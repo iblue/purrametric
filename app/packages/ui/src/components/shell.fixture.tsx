@@ -723,6 +723,7 @@ export const CONTINUITY_EDGES: readonly EdgeContinuityView[] = [
   {
     edge: 16,
     faces: [13, 15],
+    beside: null,
     kind: 'judged',
     status: 'warn',
     length: 10,
@@ -745,6 +746,7 @@ export const CONTINUITY_EDGES: readonly EdgeContinuityView[] = [
   {
     edge: 18,
     faces: [13, 15],
+    beside: 19,
     kind: 'corner',
     status: null,
     length: 5,

@@ -356,6 +356,10 @@ describe('continuity', () => {
     expect(within(table).getAllByRole('row')).toHaveLength(1 + CONTINUITY_EDGES.length);
     expect(screen.getByText('Warning: 1')).toBeDefined();
     expect(screen.getByText('Corner: 1')).toBeDefined();
+    // The second edge lies along one of another sheet.
+    expect(within(table).getByTitle('Two open edges of different sheets, checked against each other').textContent).toBe(
+      '2 ∥',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Copy the table' }));
     expect(environment.copied[0]?.split('\n')).toHaveLength(1 + CONTINUITY_EDGES.length);
   });

@@ -243,3 +243,102 @@ fn a_joint_between_two_edges_is_measured_between_their_faces_whichever_way_they_
         ));
     }
 }
+
+/// Two sheets of one square each, side 10, the first in z = 0 from x = 0 towards −x, the second from x = `gap` towards
+/// +x over the length `long` from y = 0, its normal along ±z as `up` says; the edges along the joint.
+fn two_sheets(gap: f64, long: f64, up: bool) -> (World, [EdgeId; 2]) {
+    let mut world = World::new();
+    let joint = [(0.0, -10.0, 10.0, true), (gap, 10.0, long, up)].map(|(from, wide, long, up)| {
+        let body = world.add_body(BodyKind::Sheet, name(u32::from(world.bodies().live() > 0) * 10 + 1));
+        let shell = world.add_shell(body);
+        let corners = [(0.0, 0.0), (0.0, long), (wide, long), (wide, 0.0)].map(|(x, y)| Vec3::new(from + x, y, 0.0));
+        let vertices = corners.map(|p| world.add_vertex(p, None, None));
+        let edges: Vec<EdgeId> = (0..4)
+            .map(|k| {
+                let (a, b) = (corners[k], corners[(k + 1) % 4]);
+                let line = Curve::Line(Line::new(a, (b - a) * 0.1));
+                world.add_edge(
+                    line,
+                    0.0,
+                    10.0,
+                    Some(vertices[k]),
+                    Some(vertices[(k + 1) % 4]),
+                    None,
+                    None,
+                )
+            })
+            .collect();
+        let normal = if up { Vec3::Z } else { -Vec3::Z };
+        let frame = Frame::new(Vec3::ZERO, normal, Vec3::X).expect("not parallel");
+        // The corners run clockwise about +z for a square towards +x, and the other way about −z.
+        let along = (wide < 0.0) == up;
+        let lane = |k: usize| {
+            let e = world.edge(edges[k]);
+            let (ua, ub) = (frame.local(e.point(0.0)), frame.local(e.point(10.0)));
+            let d = (ub - ua) * 0.1;
+            LaneSpec {
+                edge: edges[k],
+                direction: if along { Direction::Along } else { Direction::Against },
+                pcurve: PCurve::Line2(Line2::new(Vec2::new(ua.x, ua.y), Vec2::new(d.x, d.y))),
+            }
+        };
+        let lanes = if along {
+            (0..4).map(lane).collect()
+        } else {
+            (0..4).rev().map(lane).collect()
+        };
+        let plane = Surface::Plane(Plane::new(frame));
+        let face = name(u32::from(from > 0.0) * 10 + 2);
+        world.add_face(shell, plane, Facing::Outward, face, None, vec![LoopSpec { lanes }]);
+        edges[0]
+    });
+    (world, joint)
+}
+
+/// The bodies of a world.
+fn all_bodies(world: &World) -> Vec<pm_topology::BodyId> {
+    world.bodies().iter().map(|(id, _)| id).collect()
+}
+
+#[test]
+fn two_sheets_that_meet_are_judged_between_their_open_edges_whichever_way_they_face() {
+    for up in [true, false] {
+        // 0.02 mm apart: twice the tolerance of the gap, and far within a hundredth of the edge.
+        let (world, [one, other]) = two_sheets(0.02, 10.0, up);
+        let joints = world.open_joints(&all_bodies(&world));
+        assert_eq!(
+            joints
+                .iter()
+                .map(|j| (j.edge, j.beside, j.near_smooth))
+                .collect::<Vec<_>>(),
+            [(one, other, true), (other, one, true)]
+        );
+        for joint in joints {
+            let measured = world.continuity_beside(&[joint], Continuity::G3, &tolerances(), 4);
+            let edge = measured[0].as_ref().expect("measured");
+            assert_eq!((edge.edge, edge.beside), (joint.edge, Some(joint.beside)));
+            assert_eq!(
+                (edge.kind, edge.status),
+                (EdgeKind::Judged, Some(ContinuityStatus::Warn))
+            );
+            assert_eq!(edge.worst.expect("judged").level, Continuity::G0);
+            assert!((edge.max[0].expect("a gap") - 0.02).abs() < 1e-12);
+            assert!(edge.samples.iter().all(|s| s.angle < 1e-12), "{edge:?}");
+            assert_eq!(edge.faces.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn the_shorter_open_edge_lies_along_the_longer_and_one_farther_than_a_hundredth_of_it_along_none() {
+    let (world, [one, other]) = two_sheets(0.02, 15.0, true);
+    let joints = world.open_joints(&all_bodies(&world));
+    assert_eq!(joints.len(), 1);
+    assert_eq!((joints[0].edge, joints[0].beside), (one, other));
+    // A hundredth of 10 mm is 0.1 mm.
+    let (world, _) = two_sheets(0.11, 10.0, true);
+    assert!(world.open_joints(&all_bodies(&world)).is_empty());
+    // The edges of one face are never joined with each other, and an edge of two faces is not open.
+    let (world, ..) = hinge(0.0);
+    assert!(world.open_joints(&all_bodies(&world)).is_empty());
+}

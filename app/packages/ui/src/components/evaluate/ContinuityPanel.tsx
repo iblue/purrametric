@@ -65,6 +65,9 @@ const STATE_ORDER: readonly EdgeState[] = ['ok', 'warn', 'fail'];
 /** The levels' columns of the table: the unit each is shown in. */
 const LEVEL_UNITS: readonly ExpressionUnit[] = ['length', 'angle', 'percent', 'percent'];
 
+/** Stands behind the number of an open edge that is checked against one of another sheet: two edges side by side. */
+const BESIDE_SIGN = ' ∥';
+
 /** The state of an edge. */
 function edgeState(edge: Revived<EdgeContinuityView>): EdgeState {
   return edge.kind === 'judged' ? (edge.status ?? 'ok') : edge.kind;
@@ -319,7 +322,10 @@ function EdgeTable({ edges }: { readonly edges: readonly Revived<EdgeContinuityV
             onPointerLeave={() => app.actions.setHover(null)}
             onClick={() => app.actions.select([edge.edge])}
           >
-            <td>{n}</td>
+            <td title={edge.beside === null ? undefined : t('continuity.beside')}>
+              {n}
+              {edge.beside === null ? '' : BESIDE_SIGN}
+            </td>
             {edge.max.map((value, level) => (
               <td key={CONTINUITY_LEVELS[level]}>{levelText(locale, value, level)}</td>
             ))}

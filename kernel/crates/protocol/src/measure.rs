@@ -272,7 +272,7 @@ pub enum EdgeContinuityKind {
     Judged,
     /// Its faces meet at an angle beyond a hundred times the tolerance of G1 everywhere: not judged.
     Corner,
-    /// It bounds one face: not judged.
+    /// It bounds one face and lies along no open edge of another: not judged.
     Open,
 }
 
@@ -327,8 +327,10 @@ pub struct ContinuityWorstView {
 pub struct EdgeContinuityView {
     /// The edge.
     pub edge: NameId,
-    /// Its faces.
+    /// Its faces; of an edge checked against another one its own and that of the other.
     pub faces: Vec<NameId>,
+    /// The open edge of another sheet it lies along and is checked against; none where its own faces are checked.
+    pub beside: Option<NameId>,
     /// What it is to the check.
     pub kind: EdgeContinuityKind,
     /// Its worst judgement; none unless judged.
@@ -349,7 +351,7 @@ pub struct EdgeContinuityView {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ContinuityView {
-    /// The edges, in the order of the state.
+    /// The edges of two faces, in the order of the state, then the open ones.
     pub edges: Vec<EdgeContinuityView>,
 }
 

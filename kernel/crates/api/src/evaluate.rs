@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use pm_analysis::prelude::*;
 use pm_analysis::{
     CURVATURE_FLAT, ContinuitySample, ContinuityStatus as KernelStatus, ContinuityTolerances, CurvatureRanges,
-    EdgeContinuity, EdgeKind, Element, Tessellation,
+    EdgeContinuity, EdgeKind, Element, OpenJoint, Tessellation,
 };
 use pm_face_algorithms::prelude::*;
 use pm_features::{Located, SketchPlace, State, SurfacePlacement};
@@ -455,7 +455,24 @@ pub fn continuity_view(
             }
         }
     }
-    let results = world.continuity(&edges, kernel_level(required), &tolerances, segments as usize);
+    // An open edge along one of another sheet is checked against it. For the whole part a joint whose edges lie along
+    // each other is taken once, from the edge that comes first.
+    let mut joints: Vec<OpenJoint> = Vec::new();
+    for joint in world.open_joints(state.bodies()) {
+        let take = match &chosen {
+            Some(chosen) => chosen.contains(&joint.edge),
+            None => joint.near_smooth && !joints.iter().any(|j| (j.edge, j.beside) == (joint.beside, joint.edge)),
+        };
+        if take {
+            joints.push(joint);
+        }
+    }
+    let paired: BTreeSet<EdgeId> = joints.iter().map(|joint| joint.edge).collect();
+    edges.retain(|e| !paired.contains(e));
+    let (level, segments) = (kernel_level(required), segments as usize);
+    let mut results = world.continuity(&edges, level, &tolerances, segments);
+    results.extend(world.continuity_beside(&joints, level, &tolerances, segments));
+    edges.extend(joints.iter().map(|joint| joint.edge));
     let mut views = Vec::with_capacity(results.len());
     for (&e, result) in edges.iter().zip(results) {
         let edge = world.edge(e);
@@ -496,6 +513,10 @@ fn edge_continuity_view(
     EdgeContinuityView {
         edge: names.id(name),
         faces: measured.faces.iter().map(|&f| names.id(world.face(f).name())).collect(),
+        beside: measured.beside.map(|e| {
+            let name = world.edge(e).name();
+            names.id(name.expect("the edges of a state after a feature are named"))
+        }),
         kind: match measured.kind {
             EdgeKind::Judged => EdgeContinuityKind::Judged,
             EdgeKind::Corner => EdgeContinuityKind::Corner,

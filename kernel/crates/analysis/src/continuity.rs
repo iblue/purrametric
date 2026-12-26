@@ -16,6 +16,9 @@
 //! tolerance decides, a warning up to [`CONTINUITY_WARN_FACTOR`] times the tolerance, a failure beyond. An edge with one
 //! face is open, one whose normals part by more than [`CONTINUITY_CORNER_FACTOR`] times the angle tolerance at every
 //! sample is a corner; neither is judged.
+//!
+//! Two sheets that meet without sharing an edge are judged between their open edges ([`OpenJoint`]): each sample of the
+//! one against the nearest point of the other, so that G0 is the distance the sheets leave between them.
 
 use std::cmp::Ordering;
 
@@ -24,13 +27,16 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Continuity, CurveEval, MAX_DERIVATIVE_ORDER, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    Extremum, SolveError, Vec3, agrees_to_order_within, atan2, compare_exact, larger_exact, largest_exact, part_bounds,
+    Box3, BoxTree, Extremum, SolveError, Transform, Vec3, agrees_to_order_within, atan2, compare_exact, larger_exact,
+    largest_exact, part_bounds,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, EdgeRef, FaceId, LaneRef, World};
+use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, LaneRef, World};
 use pm_trace::Module;
 
 use pm_trace::map_slots;
+
+use crate::AnalysisEdgeRef;
 
 /// The curvature below which the relative difference of G2 is taken against this instead of the curvatures
 /// themselves, in 1/mm: a radius of a metre. Two nearly flat faces differ relatively by much in curvatures nobody sees;
@@ -57,6 +63,11 @@ pub const CONTINUITY_NEAR_SMOOTH_ANGLE: f64 = std::f64::consts::PI / 18.0;
 /// The number of probes along an edge for [`CONTINUITY_NEAR_SMOOTH_ANGLE`]: the ends and seven places between, so
 /// that an edge that turns smooth only in its middle (the run-out of a blend) is found.
 pub const CONTINUITY_NEAR_SMOOTH_PROBES: usize = 9;
+
+/// How far an open edge may be from another one that it lies along, as a share of its own length: a hundredth. A gap
+/// between two sheets that were meant to meet is far smaller, so that it is found and judged; an edge that leaves the
+/// other at an angle, or runs beside it as the far side of a strip does, is farther away than that somewhere.
+pub const CONTINUITY_BESIDE_SHARE: f64 = 0.01;
 
 /// The width of the bracket at which the refinement of a maximum between two samples stops, as a share of the range
 /// of the edge: a millionth, far below the spacing of samples that a user tells apart.
@@ -169,8 +180,10 @@ pub struct Worst {
 pub struct EdgeContinuity {
     /// The edge.
     pub edge: EdgeId,
-    /// The faces of its lanes, in their order.
+    /// The faces of its lanes, in their order; of an edge judged against another one its own and that of the other.
     pub faces: Vec<FaceId>,
+    /// The open edge it lies along and is judged against; none where its own faces are judged.
+    pub beside: Option<EdgeId>,
     /// What it is to the judgement.
     pub kind: EdgeKind,
     /// The worst judgement of its samples; none unless it is judged.
@@ -184,6 +197,22 @@ pub struct EdgeContinuity {
     pub worst: Option<Worst>,
     /// The samples, by rising parameter; none on an open edge.
     pub samples: Vec<ContinuitySample>,
+}
+
+/// An open edge and the open edge of another face it lies along: every probe of it is within
+/// [`CONTINUITY_BESIDE_SHARE`] of its length from the other, which may run on beyond it.
+///
+/// Invariant: both edges bound exactly one face, and not the same one. Established by
+/// [`crate::AnalysisWorld::open_joints`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenJoint {
+    /// The edge.
+    pub edge: EdgeId,
+    /// The edge it lies along.
+    pub beside: EdgeId,
+    /// Whether the two faces come within [`CONTINUITY_NEAR_SMOOTH_ANGLE`] of continuing each other at some probe, as
+    /// [`crate::AnalysisEdgeRef::joins_near_smoothly`] asks it of the faces of one edge.
+    pub near_smooth: bool,
 }
 
 /// |`difference`| relative to the larger magnitude of `a` and `b`, at least `floor`.
@@ -308,9 +337,13 @@ fn judge(
     (ContinuityStatus::Ok, largest.0, largest.1)
 }
 
-/// The samples of an edge with two lanes at `segments` + 1 places at equal steps of its parameter, its ends among
+/// The samples `at_parameter` gives of an edge at `segments` + 1 places at equal steps of its parameter, its ends among
 /// them, with their arc lengths from the start; not judged.
-fn sampled(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], segments: usize) -> Result<Vec<ContinuitySample>, SolveError> {
+fn sampled(
+    edge: EdgeRef<'_>,
+    at_parameter: impl Fn(f64) -> ContinuitySample,
+    segments: usize,
+) -> Result<Vec<ContinuitySample>, SolveError> {
     let (t0, t1) = (edge.t0(), edge.t1());
     let at = |k: usize| t0 + (t1 - t0) * k as f64 / segments as f64;
     let mut samples = Vec::with_capacity(segments + 1);
@@ -322,7 +355,7 @@ fn sampled(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], segments: usize) -> Resul
         }
         samples.push(ContinuitySample {
             along,
-            ..measure(edge, lanes, t)
+            ..at_parameter(t)
         });
     }
     Ok(samples)
@@ -428,7 +461,7 @@ pub(crate) fn joint_mismatch(edge: EdgeRef<'_>, segments: usize) -> Result<Optio
     let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
         return Ok(None);
     };
-    let samples = sampled(edge, [a, b], segments)?;
+    let samples = sampled(edge, |t| measure(edge, [a, b], t), segments)?;
     Ok(Some(JointMismatch::of_samples(&samples, lever_of([a, b]))))
 }
 
@@ -483,25 +516,81 @@ fn edge_continuity(
     tolerances: &ContinuityTolerances,
     segments: usize,
 ) -> Result<EdgeContinuity, SolveError> {
-    let faces: Vec<FaceId> = edge.lanes().map(|l| l.face().id()).collect();
-    let length = edge.curve().length(edge.t0(), edge.t1())?;
     let mut lanes = edge.lanes();
     let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
         return Ok(EdgeContinuity {
             edge: edge.id(),
-            faces,
+            faces: edge.lanes().map(|l| l.face().id()).collect(),
+            beside: None,
             kind: EdgeKind::Open,
             status: None,
-            length,
+            length: edge.curve().length(edge.t0(), edge.t1())?,
             max: [None; 4],
             worst: None,
             samples: Vec::new(),
         });
     };
-    let lanes = [a, b];
+    let sides = Sides {
+        edge,
+        faces: [a, b].map(|lane| lane.face().id()),
+        beside: None,
+    };
+    judged(&sides, |t| measure(edge, [a, b], t), required, tolerances, segments)
+}
+
+/// The one lane of an open edge; none for an edge of no or several faces.
+fn only_lane(edge: EdgeRef<'_>) -> Option<LaneRef<'_>> {
+    let mut lanes = edge.lanes();
+    match (lanes.next(), lanes.next()) {
+        (Some(lane), None) => Some(lane),
+        _ => None,
+    }
+}
+
+/// The lanes of the two edges of `joint`.
+///
+/// # Preconditions
+/// Both edges bound exactly one face.
+fn lanes_of(world: &World, joint: OpenJoint) -> [LaneRef<'_>; 2] {
+    [joint.edge, joint.beside]
+        .map(|e| only_lane(world.edge(e)).unwrap_or_else(|| panic!("the edge {e:?} of an open joint bounds one face")))
+}
+
+/// The continuity between the faces of two open edges: see [`crate::AnalysisWorld::continuity_beside`].
+fn beside_continuity(
+    [lane, target]: [LaneRef<'_>; 2],
+    required: Continuity,
+    tolerances: &ContinuityTolerances,
+    segments: usize,
+) -> Result<EdgeContinuity, SolveError> {
+    let sides = Sides {
+        edge: lane.edge(),
+        faces: [lane, target].map(|lane| lane.face().id()),
+        beside: Some(target.edge().id()),
+    };
+    judged(&sides, |t| against(lane, target, t), required, tolerances, segments)
+}
+
+/// What is judged along an edge: the edge, the two faces, and the edge the second one bounds where it is another.
+struct Sides<'w> {
+    edge: EdgeRef<'w>,
+    faces: [FaceId; 2],
+    beside: Option<EdgeId>,
+}
+
+/// The continuity of the two faces of `sides` along their edge, `at_parameter` giving the sample at a parameter of it.
+fn judged(
+    sides: &Sides<'_>,
+    at_parameter: impl Fn(f64) -> ContinuitySample,
+    required: Continuity,
+    tolerances: &ContinuityTolerances,
+    segments: usize,
+) -> Result<EdgeContinuity, SolveError> {
+    let (edge, faces, beside) = (sides.edge, sides.faces.to_vec(), sides.beside);
+    let length = edge.curve().length(edge.t0(), edge.t1())?;
     let (t0, t1) = (edge.t0(), edge.t1());
     let at = |k: usize| t0 + (t1 - t0) * k as f64 / segments as f64;
-    let mut samples = sampled(edge, lanes, segments)?;
+    let mut samples = sampled(edge, &at_parameter, segments)?;
     let corner = samples
         .iter()
         .all(|s| exceeds(s.angle, tolerances.angle * CONTINUITY_CORNER_FACTOR));
@@ -509,6 +598,7 @@ fn edge_continuity(
         return Ok(EdgeContinuity {
             edge: edge.id(),
             faces,
+            beside,
             kind: EdgeKind::Corner,
             status: None,
             length,
@@ -525,7 +615,7 @@ fn edge_continuity(
     let refinement = (t1 - t0) * CONTINUITY_REFINEMENT;
     // The bracket of the neighbours of sample k.
     let around = |k: usize| (at(k.saturating_sub(1)), at((k + 1).min(segments)));
-    let value_at = |level: Continuity, t: f64| measure(edge, lanes, t).value(level).unwrap_or(0.0);
+    let value_at = |level: Continuity, t: f64| at_parameter(t).value(level).unwrap_or(0.0);
     let mut max = [None; 4];
     for level in Continuity::ALL {
         // The samples where every lower level holds.
@@ -584,6 +674,7 @@ fn edge_continuity(
     Ok(EdgeContinuity {
         edge: edge.id(),
         faces,
+        beside,
         kind: EdgeKind::Judged,
         status: Some(edge_status),
         length,
@@ -601,6 +692,14 @@ pub(crate) fn continuity(
     tolerances: &ContinuityTolerances,
     segments: usize,
 ) -> Vec<Result<EdgeContinuity, SolveError>> {
+    assert_judgeable(tolerances, segments);
+    map_slots(Module::Analysis, edges, |&e| {
+        edge_continuity(world.edge(e), required, tolerances, segments)
+    })
+}
+
+/// Aborts for settings of a judgement that break its preconditions.
+fn assert_judgeable(tolerances: &ContinuityTolerances, segments: usize) {
     assert!(segments >= 1, "an edge is sampled in at least one segment");
     for level in Continuity::ALL {
         let tolerance = tolerances.of(level);
@@ -609,8 +708,87 @@ pub(crate) fn continuity(
             "a tolerance of continuity is positive and finite, got {tolerance} for {level:?}"
         );
     }
-    map_slots(Module::Analysis, edges, |&e| {
-        edge_continuity(world.edge(e), required, tolerances, segments)
+}
+
+/// The continuity across `joints` of `world`: see [`crate::AnalysisWorld::continuity_beside`].
+pub(crate) fn continuity_beside(
+    world: &World,
+    joints: &[OpenJoint],
+    required: Continuity,
+    tolerances: &ContinuityTolerances,
+    segments: usize,
+) -> Vec<Result<EdgeContinuity, SolveError>> {
+    assert_judgeable(tolerances, segments);
+    map_slots(Module::Analysis, joints, |&joint| {
+        beside_continuity(lanes_of(world, joint), required, tolerances, segments)
+    })
+}
+
+/// The open joints of `bodies`: see [`crate::AnalysisWorld::open_joints`].
+pub(crate) fn open_joints(world: &World, bodies: &[BodyId]) -> Vec<OpenJoint> {
+    let open: Vec<LaneRef<'_>> = bodies
+        .iter()
+        .flat_map(|&body| world.body(body).edges())
+        .filter_map(only_lane)
+        .collect();
+    let boxes = open
+        .iter()
+        .map(|lane| lane.edge().bounding_box(&Transform::IDENTITY))
+        .collect();
+    let tree = BoxTree::new(boxes);
+    map_slots(Module::Analysis, &open, |&lane| joint_of(lane, &open, &tree))
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// The joint of the open edge of `lane` with the nearest of `open` it lies along, `tree` holding the boxes of their
+/// edges; none where it lies along none. The nearest is the one whose largest distance over the probes is the least, of
+/// equally near ones the first made.
+fn joint_of(lane: LaneRef<'_>, open: &[LaneRef<'_>], tree: &BoxTree) -> Option<OpenJoint> {
+    let edge = lane.edge();
+    let places: Vec<f64> = part_bounds(edge.t0(), edge.t1(), CONTINUITY_NEAR_SMOOTH_PROBES - 1).collect();
+    let points: Vec<Vec3> = places.iter().map(|&t| edge.point(t)).collect();
+    let length: f64 = points.windows(2).map(|pair| pair[0].dist(pair[1])).sum();
+    let reach = length * CONTINUITY_BESIDE_SHARE;
+    let middle = points[points.len() / 2];
+    let mut nearest: Option<(LaneRef<'_>, f64)> = None;
+    for found in tree.query(&Box3::from_point(middle).expanded(reach)) {
+        let target = open[found];
+        if target.face().id() == lane.face().id() {
+            continue;
+        }
+        let beside = target.edge();
+        let distance = largest_exact(
+            points.iter().map(|&p| {
+                let (nearest, _) = beside.curve().project(p, beside.t0(), beside.t1());
+                beside.point(nearest).dist(p)
+            }),
+            0.0,
+            "distances of the probes of one edge, the largest decides",
+        );
+        if exceeds(distance, reach) {
+            continue;
+        }
+        let nearer = nearest.is_none_or(|(other, least)| {
+            compare_exact(
+                distance,
+                least,
+                "distances of candidates; a tie goes to the edge made first",
+            )
+            .then(beside.id().cmp(&other.edge().id()))
+                == Ordering::Less
+        });
+        if nearer {
+            nearest = Some((target, distance));
+        }
+    }
+    nearest.map(|(target, _)| OpenJoint {
+        edge: edge.id(),
+        beside: target.edge().id(),
+        near_smooth: places
+            .iter()
+            .any(|&t| !exceeds(against(lane, target, t).angle, CONTINUITY_NEAR_SMOOTH_ANGLE)),
     })
 }
 
