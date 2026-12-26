@@ -1328,6 +1328,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'meowNurbs.fairing.thinPlate': 'Dünne Platte',
   'meowNurbs.fairingHint':
     'meowNURBS verteilt die Krümmung gleichmäßig und hält die Stetigkeit Ordnung für Ordnung. Die dünne Platte biegt sich am wenigsten, wie die Füllung der früheren Anwendung, schließt einen Ring mit Profilen von Rand zu Rand und nimmt keine Leitkurven.',
+  'meowNurbs.net': 'Netz',
+  'meowNurbs.net.solved': 'So fein wie nötig',
+  'meowNurbs.net.chosen': 'Gewählt',
+  'meowNurbs.netHint':
+    'Ein gewähltes Netz gibt zwischen vier Seiten einen leichten Patch, der sich mit Freiform weiter formen lässt. U läuft entlang der ersten Kante. Was es an Stetigkeit verfehlt, ist eine Warnung.',
   'freeform.rebuildFace': 'Fläche neu aufbauen',
   'freeform.section': 'Freiform',
   'freeform.faces': 'Flächen',
@@ -1366,6 +1371,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.shape': 'Formen',
   'freeform.shapeHint':
     'Einen Punkt des Netzes entlang der Flächennormalen ziehen. Klick auf eine Linie wählt ihre Reihe, ein Rahmen beginnt neben dem Netz, Umschalt zieht fein.',
+  'freeform.pickedHint.one': 'Ein Kontrollpunkt gewählt. An ihm oder an einem Pfeil ziehen; Escape lässt ihn los.',
   'freeform.pickedHint':
     '{n0} Kontrollpunkte gewählt. An einem davon oder an einem Pfeil ziehen; Escape lässt sie los.',
   'freeform.along': 'Bewegen entlang',
@@ -2667,6 +2673,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Meow.Invalid': 'Die Füllung ist keine gültige Fläche.',
   'error.Operation.Meow.OffEdges':
     'Die Füllung kann ihrem Rand nicht genau genug folgen (sie läge weiter von ihren Kanten entfernt, als das Modell zulässt). Eine geringere Stetigkeit an den Kanten, wo der Rand scharf abknickt, kann helfen.',
+  'error.Operation.Meow.Net.NoSides': 'Ein gewähltes Netz braucht eine Grenze aus vier Seiten mit klaren Ecken.',
+  'error.Operation.Meow.Net.OffPiece':
+    'Das gewählte Netz bleibt bis zu {n0} mm von {objects} entfernt. Ein höherer Grad oder mehr Abschnitte können helfen.',
+  'error.Operation.Meow.Net.Folds':
+    'Das gewählte Netz faltet sich über sich selbst. Mehr Abschnitte oder eine geringere Stetigkeit können helfen.',
+  'error.Operation.Meow.Net.NotFitted': 'Das gewählte Netz ließ sich nicht an die Füllung anpassen.',
   'error.Operation.Freeform.NoChart.Pole':
     '{o0} lässt sich nicht als ein Netz neu aufbauen: Ihre Fläche hat einen Pol darauf.',
   'error.Operation.Freeform.NoChart.Wraps':
@@ -3046,6 +3058,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'continuity.fail': 'Nicht erfüllt',
   'continuity.corner': 'Ecke',
   'continuity.open': 'Offen',
+  'continuity.beside': 'Zwei offene Kanten verschiedener Flächenkörper, gegeneinander geprüft',
   'measure.hint': 'Eine oder zwei Flächen, Kanten oder Eckpunkte auswählen.',
   'measure.pending': 'Wird gemessen…',
   'measure.pair': 'Zwischen beiden',

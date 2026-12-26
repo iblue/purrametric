@@ -15,14 +15,16 @@ use pm_protocol::feature::{
     FreeformEdgeSpec, FreeformEntrySpec, FreeformFaceView, FreeformFrame, FreeformLayerSpec, FreeformStrokeSpec,
     FreeformTargetPart, FreeformTargetSpec, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart,
     HollowSide, InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec,
-    ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OutlinePointView, Overflow,
+    ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, NetSpace, OutlinePointView, Overflow,
     ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick,
     PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
     RebuildMethod, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread,
     ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
-use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
+use pm_protocol::measure::{
+    ContinuityLevel, ContinuityScope, ContinuityStatus, ContinuityTolerancesView, MassPropertiesView,
+};
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{
@@ -8076,6 +8078,11 @@ fn a_sketch_reports_the_pieces_of_its_curves_and_a_fill_takes_them_through_the_f
         guides: Vec::new(),
         strength: 0.5,
         fairing: Fairing::MeowNurbs,
+        // A net of the user's own, which the file keeps as well.
+        net: Some(NetSpace {
+            degree: [3, 5],
+            spans: [1, 2],
+        }),
     };
     let (built, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -8173,6 +8180,7 @@ fn a_point_held_on_a_converted_edge_cuts_it_into_pieces_a_fill_takes_through_the
         guides: Vec::new(),
         strength: 0.5,
         fairing: Fairing::MeowNurbs,
+        net: None,
     };
     let (built, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -8438,6 +8446,7 @@ fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
         guides: vec![upright],
         strength,
         fairing: Fairing::MeowNurbs,
+        net: None,
     };
 
     // The rim and an edge between two walls branch at its top, and the operation says so; a strength above 1 fails
@@ -8527,6 +8536,7 @@ fn a_fill_by_the_thin_plate_keeps_its_fairing_through_the_file_and_takes_no_guid
         guides,
         strength: 0.5,
         fairing: Fairing::ThinPlate,
+        net: None,
     };
     let (guided, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
@@ -15319,6 +15329,33 @@ fn a_freeform_brings_an_edge_to_another_sheet_sums_its_strokes_and_survives_the_
         panic!("a file")
     };
     assert_eq!(again, content, "the file reads back as it was written");
+
+    // The sheets share no edge: the check of the whole part finds the edge beside the wall's and judges it as one.
+    let ReplyBody::Continuity { continuity } = fresh.send(RequestBody::Continuity {
+        view: ViewKind::Main,
+        scope: ContinuityScope::Whole,
+        required: ContinuityLevel::G1,
+        tolerances: ContinuityTolerancesView {
+            gap: 0.01,
+            angle: 0.1_f64.to_radians(),
+            curvature: 0.05,
+            rate: 0.1,
+        },
+        segments: 16,
+    }) else {
+        panic!("a continuity")
+    };
+    let beside: Vec<_> = continuity.edges.iter().filter(|e| e.beside.is_some()).collect();
+    assert_eq!(beside.len(), 1, "{:?}", continuity.edges);
+    let joint = beside[0];
+    assert_eq!(joint.faces.len(), 2);
+    assert_eq!(
+        joint.status,
+        Some(ContinuityStatus::Ok),
+        "{:?} {:?}",
+        joint.max,
+        joint.worst
+    );
 }
 
 #[test]

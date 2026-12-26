@@ -398,6 +398,11 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         strength: f64,
         /// What the fill is faired by.
         fairing: Fairing,
+        /// The net the fill lies on, U along the first piece, for a boundary of four sides: what it misses of a
+        /// continuity is a warning. Left out for the net the fill is solved on, which meets every continuity.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        net: Option<NetSpace>,
     },
     /// Faces rebuilt as B-spline nets of a chosen degree and number of spans, their control points moved, every held
     /// edge kept with its continuity to the face beside it. No object is created; without edits it is what Rebuild
@@ -2130,7 +2135,7 @@ pub struct FreeformFaceView {
     /// where it has neither.
     pub layer: Option<FreeformLayerSpec>,
     /// The degree and spans of the net the face had before; none where its surface is no net.
-    pub own: Option<FreeformSpaceView>,
+    pub own: Option<NetSpace>,
     /// The largest distance of the new surface from the face before, in millimetres.
     pub deviation: f64,
     /// The point of the new surface where it is.
@@ -2144,7 +2149,7 @@ pub struct FreeformFaceView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct FreeformSpaceView {
+pub struct NetSpace {
     /// The degree along U and V.
     pub degree: [u32; 2],
     /// The spans along U and V.
@@ -2172,7 +2177,7 @@ pub struct FreeformJointView {
 #[ts(export)]
 pub struct LightestNetView {
     /// The degree and spans of the net.
-    pub space: FreeformSpaceView,
+    pub space: NetSpace,
     /// The edge along which U runs, by which the two directions are told apart.
     pub direction: NameId,
     /// Its largest distance from the face, in millimetres.
@@ -2860,9 +2865,12 @@ mod tests {
                 guides: Vec::new(),
                 strength: 0.5,
                 fairing,
+                net: None,
             };
             let json = serde_json::to_string(&spec).expect("a spec serializes");
             assert!(json.contains(&format!(r#""fairing":"{wire}""#)), "{json}");
+            // A fill on the net it is solved on says nothing about a net, as one written before nets could be chosen.
+            assert!(!json.contains("net"), "{json}");
             let back: FeatureSpec = serde_json::from_str(&json).expect("a spec deserializes");
             assert_eq!(back, spec);
         }

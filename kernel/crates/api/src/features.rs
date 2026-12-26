@@ -20,9 +20,9 @@ use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ControlMarkerView, CurveFitView, CurvePreviewView, DeviationView,
     DirectionMarkerView, EditCurveView, EndCondition, ExtendEnd, ExtrudeExtent, FeatureSpec, FilletPreviewView,
-    FreeformEdgeView, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformJointView, FreeformSpaceView,
-    FreeformStrokeSpec, FreeformView, InstanceIndex, InstanceMarkerView, LightestNetView, LoftConnectorView,
-    LoftConnectorsView, MoveTargetView, OutlinePointView, ParameterGeometryView, ParameterView, PlaneChoice,
+    FreeformEdgeView, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformJointView, FreeformStrokeSpec,
+    FreeformView, InstanceIndex, InstanceMarkerView, LightestNetView, LoftConnectorView, LoftConnectorsView,
+    MoveTargetView, NetSpace as WireNetSpace, OutlinePointView, ParameterGeometryView, ParameterView, PlaneChoice,
     PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, SeedParameterView, SketchResult, SpringView, SurfaceOrigin,
     TransformPlacement, Vary,
 };
@@ -1032,8 +1032,8 @@ pub fn freeform_preview_view(part: &Part, edit: &FeatureEdit, names: &mut NameTa
 }
 
 /// The degree and spans of a net of a Freeform on the wire.
-fn space_view(space: NetSpace) -> FreeformSpaceView {
-    FreeformSpaceView {
+pub(crate) fn space_view(space: NetSpace) -> WireNetSpace {
+    WireNetSpace {
         degree: space.degree.map(wire_net),
         spans: space.spans.map(wire_net),
     }

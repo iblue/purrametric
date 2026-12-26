@@ -298,7 +298,7 @@ struct Resolved {
 
 /// Checks the space of a net or of an entry: degrees from 1 to [`MAX_NURBS_DEGREE`], spans from 1 to
 /// [`FREEFORM_MAX_SPANS`], one span at a degree up to [`FREEFORM_ONE_SPAN_DEGREE`].
-fn check_space(space: NetSpace) -> Result<(), ParameterError> {
+pub(crate) fn check_space(space: NetSpace) -> Result<(), ParameterError> {
     for (degree, spans) in space.degree.into_iter().zip(space.spans) {
         if !(1..=MAX_NURBS_DEGREE).contains(&degree) {
             return Err(ParameterError::DegreeOutOfRange { value: degree });
@@ -674,7 +674,7 @@ impl FreeformFeature {
             let target = match &condition.target {
                 Some(target) => Some(JointTarget {
                     edge: one_edge(ctx, next())?,
-                    part: target.part,
+                    part: Some(target.part),
                 }),
                 None => None,
             };

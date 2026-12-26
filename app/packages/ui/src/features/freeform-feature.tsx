@@ -52,9 +52,6 @@ import {
   type Entry,
   evening,
   FREEFORM_CORNERS,
-  FREEFORM_MAX_SPANS,
-  FREEFORM_MIN_DEGREE,
-  FREEFORM_ONE_SPAN_DEGREE,
   freeformComplete,
   freeformNumbers,
   type FreeformReport,
@@ -82,11 +79,10 @@ import {
   withStroke,
 } from './freeform';
 import { PAGE_FREEFORM_TOOLS } from './freeform-tools';
+import { type NetSize, NetSizeFields } from './net-space';
 import { DEFAULT_PLANE_CHOICE, optionalPlaneChoiceField, planeChoiceField } from './plane-choice';
 
-/** The codes of the errors that concern the net and the entries. */
-const DEGREE_FAILURE = 'Parameter.DegreeOutOfRange';
-const SPANS_FAILURES: ReadonlySet<string> = new Set(['Parameter.SpansOutOfRange', 'Parameter.SpansBelowCubic']);
+/** The codes of the errors that concern the falloff of an entry and the softness. */
 const RADIUS_FAILURE = 'Parameter.RadiusOutOfRange';
 const SOFTNESS_FAILURE = 'Parameter.SoftnessOutOfRange';
 
@@ -365,6 +361,11 @@ export function edgeTags(
   });
 }
 
+/** The size of a net as the parameters hold it. */
+function wireSize({ degree, spans }: NetSize): Pick<FreeformSpec, 'degree' | 'spans'> {
+  return { degree: [degree[0], degree[1]], spans: [spans[0], spans[1]] };
+}
+
 /** Properties of a section of the page. */
 interface SectionProps {
   readonly spec: FreeformSpec;
@@ -452,7 +453,9 @@ function ShapeSection({ spec, change }: Omit<SectionProps, 'failure'>) {
   return (
     <Section title="freeform.shape" icon="freeform">
       <div className="pm-selhint">
-        {picked === 0 ? t('freeform.shapeHint') : t('freeform.pickedHint', { n0: picked })}
+        {picked === 0
+          ? t('freeform.shapeHint')
+          : t(picked === 1 ? 'freeform.pickedHint.one' : 'freeform.pickedHint', { n0: picked })}
       </div>
       <ChoiceField
         label="freeform.along"
@@ -470,11 +473,13 @@ function ShapeSection({ spec, change }: Omit<SectionProps, 'failure'>) {
         change={(falloff) => set({ falloff })}
       />
       <SelectionBox field={SYMMETRIC} spec={spec} change={change} />
-      <div className="pm-label">{t('freeform.even')}</div>
-      <div className="pm-buttons">
-        {EVENINGS.map(({ part, label, tip }) => (
-          <ToolButton key={part} label={label} tip={tip} disabled={report === null} run={() => even(part)} />
-        ))}
+      <div className="pm-selwrap">
+        <div className="pm-label">{t('freeform.even')}</div>
+        <div className="pm-buttons">
+          {EVENINGS.map(({ part, label, tip }) => (
+            <ToolButton key={part} label={label} tip={tip} disabled={report === null} run={() => even(part)} />
+          ))}
+        </div>
       </div>
       <div className="pm-buttons">
         <ToolButton
@@ -558,40 +563,13 @@ function LightestNet({ spec, change }: Omit<SectionProps, 'failure'>) {
 function NetRows({ spec, failure, change }: SectionProps) {
   const t = useTranslate();
   const report = useAppState(freeformReportOf);
-  const set = (axis: 0 | 1, part: 'degree' | 'spans', value: number) => {
-    const next: [number, number] = [spec[part][0], spec[part][1]];
-    next[axis] = value;
-    change({ ...spec, [part]: next });
-  };
-  const spansInvalid = failure !== null && SPANS_FAILURES.has(failure);
   const face = report?.faces.length === 1 ? report.faces[0] : undefined;
   const own = face?.own ?? null;
   const isOwn = own !== null && own.degree.join() === spec.degree.join() && own.spans.join() === spec.spans.join();
   const turned = face === undefined ? null : turnedDirection(face);
   return (
     <Section title="freeform.net" icon="freeform">
-      {([0, 1] as const).map((axis) => (
-        <WholeNumberField
-          key={`degree${axis}`}
-          label={axis === 0 ? 'freeform.degreeU' : 'freeform.degreeV'}
-          value={spec.degree[axis]}
-          min={FREEFORM_MIN_DEGREE}
-          max={MAX_SPLINE_DEGREE}
-          change={(value) => set(axis, 'degree', value)}
-          invalid={failure === DEGREE_FAILURE}
-        />
-      ))}
-      {([0, 1] as const).map((axis) => (
-        <WholeNumberField
-          key={`spans${axis}`}
-          label={axis === 0 ? 'freeform.spansU' : 'freeform.spansV'}
-          value={spec.spans[axis]}
-          min={1}
-          max={spec.degree[axis] <= FREEFORM_ONE_SPAN_DEGREE ? 1 : FREEFORM_MAX_SPANS}
-          change={(value) => set(axis, 'spans', value)}
-          invalid={spansInvalid}
-        />
-      ))}
+      <NetSizeFields size={spec} failure={failure} change={(size) => change({ ...spec, ...wireSize(size) })} />
       {own !== null && !isOwn && own.degree.every((degree) => degree <= MAX_SPLINE_DEGREE) && (
         <div className="pm-buttons">
           <ToolButton

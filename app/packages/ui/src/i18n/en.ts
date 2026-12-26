@@ -1302,6 +1302,11 @@ export const en = {
   'meowNurbs.fairing.thinPlate': 'Thin plate',
   'meowNurbs.fairingHint':
     'meowNURBS spreads the curvature evenly and meets the continuity order by order. The thin plate bends least, as the fill of the earlier application did, closes a ring with profiles from rim to rim and takes no guide curves.',
+  'meowNurbs.net': 'Net',
+  'meowNurbs.net.solved': 'As fine as needed',
+  'meowNurbs.net.chosen': 'Chosen',
+  'meowNurbs.netHint':
+    'A chosen net gives a light patch between four sides to shape on with Freeform. U runs along the first edge. What it misses of a continuity is a warning.',
   'freeform.rebuildFace': 'Rebuild Face',
   'freeform.section': 'Freeform',
   'freeform.faces': 'Faces',
@@ -1338,6 +1343,7 @@ export const en = {
   'freeform.shape': 'Shape',
   'freeform.shapeHint':
     'Drag a point of the net along the normal of the face. Click a line for its row, draw a box from beside the net, Shift for fine.',
+  'freeform.pickedHint.one': 'One control point picked. Drag it, or an arrow; Escape lets it go.',
   'freeform.pickedHint': '{n0} control points picked. Drag one, or an arrow; Escape lets them go.',
   'freeform.along': 'Move along',
   'freeform.even': 'Even out',
@@ -2547,6 +2553,11 @@ export const en = {
   'error.Operation.Meow.Invalid': 'The fill is not a valid face.',
   'error.Operation.Meow.OffEdges':
     'The fill cannot follow its boundary closely enough (it would lie farther from its edges than the model allows). A lower continuity at the edges where the boundary bends sharply can help.',
+  'error.Operation.Meow.Net.NoSides': 'A chosen net needs a boundary of four sides with clear corners.',
+  'error.Operation.Meow.Net.OffPiece':
+    'The chosen net stays up to {n0} mm away from {objects}. A higher degree or more spans can help.',
+  'error.Operation.Meow.Net.Folds': 'The chosen net folds over itself. More spans or a lower continuity can help.',
+  'error.Operation.Meow.Net.NotFitted': 'The chosen net could not be fitted to the fill.',
   'error.Operation.Freeform.NoChart.Pole': '{o0} cannot be rebuilt as one net: its surface has a pole on it.',
   'error.Operation.Freeform.NoChart.Wraps': '{o0} cannot be rebuilt as one net: it wraps around its surface.',
   'error.Operation.Freeform.NoChart.OutsideSurface':
@@ -2904,6 +2915,7 @@ export const en = {
   'continuity.fail': 'Failed',
   'continuity.corner': 'Corner',
   'continuity.open': 'Open',
+  'continuity.beside': 'Two open edges of different sheets, checked against each other',
   'measure.hint': 'Select one or two faces, edges or vertices.',
   'measure.pending': 'Measuring…',
   'measure.pair': 'Between both',

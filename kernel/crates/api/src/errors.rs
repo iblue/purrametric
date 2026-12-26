@@ -33,8 +33,8 @@ use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
     BandError, BlendError, BlendUnsupported, BooleanError, ExtendError, FreeformError, ImportError, KnitError,
-    LoftError, MeowError, NoChartReason, OffsetFacesError, PatchError, PipeCutError, PlanarError, ProfileError,
-    RebuildError, SkinError, SweepEnd, SweepError, TargetReason, ThickenError, Undecided,
+    LoftError, MeowError, NetFailure, NoChartReason, OffsetFacesError, PatchError, PipeCutError, PlanarError,
+    ProfileError, RebuildError, SkinError, SweepEnd, SweepError, TargetReason, ThickenError, Undecided,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::subd::SubdErrorView;
@@ -1094,8 +1094,20 @@ impl Coded for OperationFailure {
                     }
                 }
             }
+            OperationError::Meow(MeowError::Net(failure)) => {
+                data.segment("Meow").segment("Net").segment(match failure {
+                    NetFailure::NoSides => "NoSides",
+                    NetFailure::OffPiece { .. } => "OffPiece",
+                    NetFailure::Folds => "Folds",
+                    NetFailure::NotFitted => "NotFitted",
+                });
+                if let NetFailure::OffPiece { gap, .. } = failure {
+                    data.number(*gap);
+                }
+            }
             OperationError::Meow(error) => {
                 data.segment("Meow").segment(match error {
+                    MeowError::Net(_) => unreachable!("the arm before takes the nets"),
                     MeowError::NotClosed(_) => "NotClosed",
                     MeowError::NotAChain(_) => "NotAChain",
                     MeowError::TooManyChains => "TooManyChains",

@@ -78,13 +78,12 @@ import { useViewSelector, ViewSelectorTag } from './ViewSelector';
 import { forgetCamera, restoredSketchOpened } from '../view-memory';
 import { useEvaluateDisplay } from '../evaluate/use-evaluate-display';
 
+/** The inputs keys are typed into: every one but a check box, which only the space bar presses. */
+const TYPED = 'input:not([type="checkbox"]), textarea, select, [contenteditable]:not([contenteditable="false"])';
+
 /** Whether a key event belongs to a text field, where keys are typed and are no commands. */
 function typing(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]') !==
-      null
-  );
+  return target instanceof Element && target.closest(`${TYPED}, [role="textbox"]`) !== null;
 }
 
 /** What the modifiers held during an event of the pointer or a key say to a pointer input. */
@@ -543,7 +542,7 @@ function useKeyboard(controllers: Controllers) {
         ((event.key === SPACE_KEY || event.key === ENTER_KEY) && event.repeat) ||
         ((event.key === SPACE_KEY || event.key === ENTER_KEY) &&
           event.target instanceof Element &&
-          event.target.closest('button, a[href], summary, [role="button"], dialog, [role="dialog"]') !== null)
+          event.target.closest('button, input, a[href], summary, [role="button"], dialog, [role="dialog"]') !== null)
       ) {
         return;
       }

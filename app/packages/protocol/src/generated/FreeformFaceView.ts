@@ -2,8 +2,8 @@
 import type { FreeformEdgeView } from "./FreeformEdgeView";
 import type { FreeformEntryView } from "./FreeformEntryView";
 import type { FreeformLayerSpec } from "./FreeformLayerSpec";
-import type { FreeformSpaceView } from "./FreeformSpaceView";
 import type { NameId } from "./NameId";
+import type { NetSpace } from "./NetSpace";
 
 /**
  * The net of a face a Freeform rebuilt.
@@ -53,7 +53,7 @@ layer: FreeformLayerSpec | null,
 /**
  * The degree and spans of the net the face had before; none where its surface is no net.
  */
-own: FreeformSpaceView | null, 
+own: NetSpace | null, 
 /**
  * The largest distance of the new surface from the face before, in millimetres.
  */

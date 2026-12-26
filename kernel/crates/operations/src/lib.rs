@@ -94,7 +94,10 @@ pub use loft::{
     GuideInfluence, LoftAlignment, LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint,
     SheetConnection, SheetGuide,
 };
-pub use meownurbs::{MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
+pub use meownurbs::{
+    Faired, MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource, MissedPiece, NetFailure,
+    NetFill,
+};
 pub use patch::PatchError;
 pub use pipe_cut::{PipeCutError, PipeCutRim, PipeCutSource};
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
@@ -112,7 +115,7 @@ pub use thicken::{ThickenCell, ThickenError, Thickened};
 use std::fmt::Debug;
 
 use pm_errors::{Bug, BugKind};
-use pm_geometric_algorithms::Draft;
+use pm_geometric_algorithms::{Draft, NetSpace};
 use pm_geometry::{Line, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{Transform, Vec2, Vec3};
@@ -316,6 +319,32 @@ pub trait OperationsWorld {
         pieces: &[MeowPiece],
         name: impl FnMut(MeowCell<'_>) -> Name,
     ) -> Result<BodyId, MeowError>;
+
+    /// The light patch: the fill of [`OperationsWorld::meow_fill`] or [`OperationsWorld::thin_plate_fill`] (`faired`) on
+    /// a net of the chosen space `net` in place of the fine one the fill is solved on. The rows of the net along the
+    /// boundary continue the faces beside with the continuity asked for as far as the net allows, its other control
+    /// points lie nearest to the fill. U runs along the first piece; the Edges keep the Curves of the pieces.
+    ///
+    /// # Returns
+    /// The sheet and the pieces whose continuity the net misses, with how far: a miss is no failure.
+    ///
+    /// # Preconditions
+    /// At least one piece; every edge is an edge of the world; the degrees and spans of `net` make a net
+    /// ([`NetSpace`]).
+    ///
+    /// # Errors
+    /// [`MeowError`], [`MeowError::Net`] where the boundary has no four sides, the net stays farther from a piece than an
+    /// Edge may lie from its Face, or folds. The world is unchanged after an error.
+    ///
+    /// # Cost
+    /// The fill and one rebuild of its Face ([`OperationsWorld::freeform`]).
+    fn net_fill(
+        &mut self,
+        pieces: &[MeowPiece],
+        faired: Faired<'_>,
+        net: NetSpace,
+        name: impl FnMut(MeowCell<'_>) -> Name,
+    ) -> Result<NetFill, MeowError>;
 
     /// The bodies of the surface of a cage: one per component of `complex`, a solid where the component is closed and
     /// a sheet where it has a boundary; returns them in the order of the components.
@@ -3454,7 +3483,7 @@ impl OperationsWorld for World {
         strength: f64,
         name: impl FnMut(MeowCell<'_>) -> Name,
     ) -> Result<BodyId, MeowError> {
-        meownurbs::fill(self, pieces, meownurbs::Faired::MeowNurbs { guides, strength }, name)
+        meownurbs::fill(self, pieces, Faired::MeowNurbs { guides, strength }, None, name).map(|fill| fill.body)
     }
 
     fn thin_plate_fill(
@@ -3462,7 +3491,17 @@ impl OperationsWorld for World {
         pieces: &[MeowPiece],
         name: impl FnMut(MeowCell<'_>) -> Name,
     ) -> Result<BodyId, MeowError> {
-        meownurbs::fill(self, pieces, meownurbs::Faired::ThinPlate, name)
+        meownurbs::fill(self, pieces, Faired::ThinPlate, None, name).map(|fill| fill.body)
+    }
+
+    fn net_fill(
+        &mut self,
+        pieces: &[MeowPiece],
+        faired: Faired<'_>,
+        net: NetSpace,
+        name: impl FnMut(MeowCell<'_>) -> Name,
+    ) -> Result<NetFill, MeowError> {
+        meownurbs::fill(self, pieces, faired, Some(net), name)
     }
 
     fn subd_bodies(&mut self, complex: &Complex, name: impl FnMut(SubdCell) -> Name) -> Vec<BodyId> {

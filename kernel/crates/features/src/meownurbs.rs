@@ -16,16 +16,19 @@
 use std::cmp::Ordering;
 
 use pm_expression::NumberKind;
-use pm_geometric_algorithms::Fairing;
+use pm_geometric_algorithms::{Fairing, NetSpace};
 use pm_geometry::Continuity;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, compare_exact};
 use pm_operations::prelude::*;
-use pm_operations::{BoundaryCurve, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
+use pm_operations::{
+    BoundaryCurve, Faired, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource, MissedPiece, NetFailure,
+};
 use pm_sketch::SketchError;
 
-use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::error::{FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::freeform::check_space;
 use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need};
@@ -48,7 +51,7 @@ holds_references!(MeowBoundary { piece });
 /// A meowNURBS fill through chosen edges and curves.
 ///
 /// Invariant: at least one piece of the boundary. Established by [`MeowNurbsFeature::new`]. That the strength lies in
-/// 0 to 1, and that a fill by the thin plate has no guides, is checked when it regenerates.
+/// 0 to 1, that a fill by the thin plate has no guides, and the space of a chosen net is checked when it regenerates.
 ///
 /// # Cost
 /// The header, the strength, the fairing, a pointer and a level per piece and a pointer per guide: about 60 bytes plus
@@ -60,6 +63,7 @@ pub struct MeowNurbsFeature {
     guides: Vec<Reference>,
     strength: f64,
     fairing: Fairing,
+    net: Option<NetSpace>,
 }
 
 feature_accessors!(
@@ -118,7 +122,35 @@ impl MeowNurbsFeature {
             guides,
             strength,
             fairing: Fairing::MeowNurbs,
+            net: None,
         }
+    }
+
+    /// The same feature on a net of the space `net`, or without one on the net the fill is solved on.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Continuity;
+    /// use pm_geometric_algorithms::NetSpace;
+    /// use pm_features::{MeowBoundary, MeowNurbsFeature};
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let name = Name::numbered(None, Token::MeowNurbs, 1);
+    /// let edge = Reference::restore(EntityKind::Edge, Name::numbered(None, Token::Line, 1));
+    /// let piece = MeowBoundary { piece: edge, continuity: Continuity::G1 };
+    /// let net = NetSpace { degree: [5, 3], spans: [1, 1] };
+    /// let meow = MeowNurbsFeature::new(name, vec![piece], Vec::new(), 0.5);
+    /// assert_eq!(meow.net(), None);
+    /// assert_eq!(meow.with_net(Some(net)).net(), Some(net));
+    /// ```
+    pub fn with_net(mut self, net: Option<NetSpace>) -> MeowNurbsFeature {
+        self.net = net;
+        self
+    }
+
+    /// The degree and spans of the net the fill lies on, U along the first piece; none for the net it is solved on.
+    pub fn net(&self) -> Option<NetSpace> {
+        self.net
     }
 
     /// The same feature faired by `fairing`.
@@ -171,20 +203,22 @@ impl MeowNurbsFeature {
 
     /// Regenerates the feature:
     ///
-    /// 1. **Checking** the strength: 0 to 1, a number; a fill by the thin plate has no guides.
+    /// 1. **Checking** the strength: 0 to 1, a number; a fill by the thin plate has no guides; the space of a chosen net
+    ///    as that of a Freeform.
     /// 2. **The boundary:** every piece resolved with [`Need::Many`] to curves of sketches, edges and pieces of
     ///    either, double hits removed (the first keeps its continuity). An edge becomes [`MeowSource::Edge`] over its
     ///    range and a piece of one over the range of the piece, a curve of a sketch its whole entity in space and a
     ///    piece of one the curve over its range ([`MeowSource::Curve`] named after the entity or the piece, at the
     ///    linear resolution).
     /// 3. **The guides:** every reference resolved the same way, each hit its curve between its ends.
-    /// 4. **The fill** ([`OperationsWorld::meow_fill`], by the thin plate [`OperationsWorld::thin_plate_fill`]): a
-    ///    sheet `Body()` of one face `Face(sources of its boundary)`; every edge is `Copy(source)`.
+    /// 4. **The fill** ([`OperationsWorld::meow_fill`], by the thin plate [`OperationsWorld::thin_plate_fill`], on a
+    ///    chosen net [`OperationsWorld::net_fill`]): a sheet `Body()` of one face `Face(sources of its boundary)`; every
+    ///    edge is `Copy(source)`. What a chosen net misses is a warning per piece.
     /// 5. **Naming** at the end of the feature, as for every feature: the vertices.
     ///
     /// # Errors
     /// [`ParameterError::StrengthOutOfRange`] for a strength outside 0 to 1; [`ParameterError::GuidesWithThinPlate`]
-    /// for guides of a fill by the thin plate; [`FeatureError::Reference`] for a
+    /// for guides of a fill by the thin plate; those of the space of a chosen net; [`FeatureError::Reference`] for a
     /// reference that does not resolve; [`FeatureError::Sketch`] for a point entity in the boundary
     /// ([`SketchError::WrongEntityKind`]) and for an entity without a valid curve; [`ParameterError::GuideNotCurve`]
     /// for a point entity as a guide; [`FeatureError::Operation`] with the error of the operation
@@ -202,6 +236,9 @@ impl MeowNurbsFeature {
         }
         if self.fairing == Fairing::ThinPlate && !self.guides.is_empty() {
             return Err(FeatureError::Parameter(ParameterError::GuidesWithThinPlate));
+        }
+        if let Some(net) = self.net {
+            check_space(net).map_err(FeatureError::Parameter)?;
         }
         let mut hits: Vec<(Located, Continuity)> = Vec::new();
         for (index, piece) in self.boundary.iter().enumerate() {
@@ -280,17 +317,24 @@ impl MeowNurbsFeature {
             MeowCell::Face(sources) => creator.created(Token::Face, sources.to_vec()),
             MeowCell::Edge(source) => creator.created(Token::Copy, vec![source.clone()]),
         };
-        let fairing = self.fairing;
-        ctx.operation(OperationKind::MeowFill, |world| match fairing {
-            Fairing::MeowNurbs => world.meow_fill(&pieces, &guides, strength, name),
-            Fairing::ThinPlate => world.thin_plate_fill(&pieces, name),
-        })
-        .map(|_| ())
-        .map_err(|error| {
+        let faired = match self.fairing {
+            Fairing::MeowNurbs => Faired::MeowNurbs {
+                guides: &guides,
+                strength,
+            },
+            Fairing::ThinPlate => Faired::ThinPlate,
+        };
+        let filled = ctx.operation(OperationKind::MeowFill, |world| match (self.net, self.fairing) {
+            (Some(net), _) => world.net_fill(&pieces, faired, net, name).map(|fill| fill.missed),
+            (None, Fairing::MeowNurbs) => world.meow_fill(&pieces, &guides, strength, name).map(|_| Vec::new()),
+            (None, Fairing::ThinPlate) => world.thin_plate_fill(&pieces, name).map(|_| Vec::new()),
+        });
+        let missed = filled.map_err(|error| {
             let objects = match &error {
                 MeowError::NotClosed(source) => vec![source.clone()],
                 MeowError::NotAChain(sources) => sources.clone(),
-                MeowError::TooManyChains | MeowError::Fill(_) => Vec::new(),
+                MeowError::Net(NetFailure::OffPiece { source, .. }) => source.iter().cloned().collect(),
+                MeowError::TooManyChains | MeowError::Fill(_) | MeowError::Net(_) => Vec::new(),
             };
             FeatureError::Operation(OperationFailure {
                 operation: OperationKind::MeowFill,
@@ -298,6 +342,19 @@ impl MeowNurbsFeature {
                 objects,
                 position: None,
             })
-        })
+        })?;
+        for MissedPiece {
+            source,
+            order,
+            measured,
+        } in missed
+        {
+            ctx.warn(FeatureWarning::ContinuityMissed {
+                edge: source,
+                order,
+                measured,
+            });
+        }
+        Ok(())
     }
 }

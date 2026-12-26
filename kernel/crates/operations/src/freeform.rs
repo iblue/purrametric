@@ -21,10 +21,11 @@
 //! - an open Edge with a target ([`EdgeJoint::target`]) to the Face at the target Edge, over the whole of it or the
 //!   part beside the Edge ([`TargetPart`]). The ends that lie nearer to each other come together, and the target is
 //!   seen from the side that continues the rebuilt Face. A target with two Faces gives the one whose continuation runs
-//!   more nearly into the rebuilt Face, the one with the lower ID where both do alike;
+//!   more nearly into the rebuilt Face, the one with the lower ID where both do alike. An Edge that lies on its target
+//!   already (no part, [`JointTarget::part`]) stays there;
 //! - a free Edge, which must be open ([`FreeformError::FreeOnSharedEdge`]), to nothing.
 //!
-//! The curve of an Edge that is free or has a target becomes the curve of its PCurve on the new Surface, and a Vertex
+//! The curve of an Edge that is free or comes to a target becomes the curve of its PCurve on the new Surface, and a Vertex
 //! where only such Edges meet moves onto the new Surface. The tolerance of every other held Edge becomes its gap, that
 //! of a Vertex at one covers the ends there.
 //!
@@ -103,8 +104,9 @@ pub enum TargetPart {
 pub struct JointTarget {
     /// The Edge, on no rebuilt Face.
     pub edge: EdgeId,
-    /// The part of it.
-    pub part: TargetPart,
+    /// The part of it; none where the Edge of the side lies on it already, on the same Curve in the same parameters: it
+    /// keeps its Curve then, and the Face beside the target is what it is held to.
+    pub part: Option<TargetPart>,
 }
 
 /// How the rows of a net at an Edge differ from those the Face gives them ([`FreeformJoint`]). Without meaning on a free
@@ -321,8 +323,10 @@ pub struct FreeformEdge {
     pub default: Option<Continuity>,
     /// The condition used (none: free).
     pub used: Option<Continuity>,
-    /// The Edge it is brought to.
+    /// The Edge it is brought to or lies on.
     pub target: Option<EdgeId>,
+    /// Whether it goes with the new Surface instead of staying where it is: a free one, and one brought to a target.
+    pub follows: bool,
     /// The side of the net it lies along, 0 to 3 as in [`SidesMap`]: from it the held rows count inward. None for a free
     /// trim of a rectangular net.
     pub side: Option<usize>,
@@ -331,13 +335,6 @@ pub struct FreeformEdge {
     /// The first order of the condition `joint` misses by the kernel's tolerance of continuity
     /// ([`JointMismatch::missed`]) with its mismatch, G0 where a target is farther than [`MAX_LOCAL_TOL`].
     pub missed: Option<(Continuity, f64)>,
-}
-
-impl FreeformEdge {
-    /// Whether the Edge goes with the new Surface instead of staying where it is.
-    fn follows(&self) -> bool {
-        self.used.is_none() || self.target.is_some()
-    }
 }
 
 /// What a Freeform did to one Face.
@@ -511,6 +508,7 @@ fn boundary_piece<'a>(
         default,
         used,
         target: brought.map(|target| target.edge),
+        follows: used.is_none() || brought.is_some_and(|target| target.part.is_some()),
         side: None,
         joint: None,
         missed: None,
@@ -595,11 +593,15 @@ fn target_lane<'a>(
     let apart = |[from, to]: [f64; 2]| ends[0].dist(curve.eval(from)) + ends[1].dist(curve.eval(to));
     let tol = edge.tolerance() + beside.tolerance();
     let range = match target.part {
-        TargetPart::Whole => match compare_with_tolerance(apart([t0, t1]), apart([t1, t0]), tol) {
+        None => match lane.direction() {
+            Direction::Along => [edge.t0(), edge.t1()],
+            Direction::Against => [edge.t1(), edge.t0()],
+        },
+        Some(TargetPart::Whole) => match compare_with_tolerance(apart([t0, t1]), apart([t1, t0]), tol) {
             Comparison::Less | Comparison::Within => [t0, t1],
             Comparison::Greater => [t1, t0],
         },
-        TargetPart::Beside => ends.map(nearest),
+        Some(TargetPart::Beside) => ends.map(nearest),
     };
     let rising = match compare_parameters(range[0], range[1]) {
         Comparison::Less => true,
@@ -979,12 +981,24 @@ fn apply(world: &mut World, plan: &Plan) {
     for (planned, condition) in plan.lanes.iter().zip(&plan.report.edges) {
         let carried = planned.carried.clone();
         world.lane_mut(planned.lane).set_pcurve(carried.clone());
-        if condition.follows() {
+        if condition.follows {
             let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), carried)));
             let mut edge = world.edge_mut(condition.edge);
             edge.set_curve(curve);
             edge.set_tol(0.0);
         }
+    }
+}
+
+/// The tolerance of a held Edge that keeps its Curve from its gap to the new Surfaces.
+fn accept_gap(world: &mut World, edge: EdgeId) -> Result<(), FreeformError> {
+    let gap = world.edge(edge).deviation();
+    match compare_with_tolerance(gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
+        Comparison::Less => {
+            world.edge_mut(edge).set_tol(gap);
+            Ok(())
+        }
+        Comparison::Within | Comparison::Greater => Err(FreeformError::EdgeOff { edge, gap }),
     }
 }
 
@@ -1000,6 +1014,9 @@ fn accept_edges(world: &mut World, plans: &mut [Plan]) -> Result<(), FreeformErr
             };
             let segments = plan.segments[planned.axis];
             if let Some(target) = planned.target {
+                if !condition.follows {
+                    accept_gap(world, edge)?;
+                }
                 let joint = world.lane(planned.lane).joint_mismatch_to(world.lane(target), segments);
                 condition.missed = match compare_with_tolerance(joint.gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
                     Comparison::Less | Comparison::Within => joint.missed(order, world.edge(edge).tolerance()),
@@ -1011,11 +1028,7 @@ fn accept_edges(world: &mut World, plans: &mut [Plan]) -> Result<(), FreeformErr
             let joint = match joints.get(&edge) {
                 Some(joint) => *joint,
                 None => {
-                    let gap = world.edge(edge).deviation();
-                    match compare_with_tolerance(gap, MAX_LOCAL_TOL, LINEAR_RESOLUTION) {
-                        Comparison::Less => world.edge_mut(edge).set_tol(gap),
-                        Comparison::Within | Comparison::Greater => return Err(FreeformError::EdgeOff { edge, gap }),
-                    }
+                    accept_gap(world, edge)?;
                     let shared = world.edge(edge).lanes().count() > 1;
                     if shared {
                         world.edge_mut(edge).set_smooth(false);
@@ -1040,7 +1053,7 @@ fn accept_edges(world: &mut World, plans: &mut [Plan]) -> Result<(), FreeformErr
 fn settle_vertices(world: &mut World, plans: &[Plan]) -> Result<(), FreeformError> {
     let free: BTreeSet<EdgeId> = plans
         .iter()
-        .flat_map(|plan| plan.report.edges.iter().filter(|e| e.follows()).map(|e| e.edge))
+        .flat_map(|plan| plan.report.edges.iter().filter(|e| e.follows).map(|e| e.edge))
         .collect();
     let mut moved: BTreeMap<VertexId, Vec3> = BTreeMap::new();
     let mut held: BTreeSet<VertexId> = BTreeSet::new();
@@ -1208,7 +1221,7 @@ fn largest_gap(world: &World, plan: &Plan) -> f64 {
         .lanes
         .iter()
         .zip(&plan.report.edges)
-        .filter(|(_, edge)| !edge.follows());
+        .filter(|(_, edge)| !edge.follows);
     let gaps = staying.flat_map(|(planned, condition)| {
         let edge = world.edge(condition.edge);
         part_bounds(edge.t0(), edge.t1(), plan.segments[planned.axis]).map(move |t| {

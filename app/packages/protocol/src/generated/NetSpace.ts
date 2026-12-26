@@ -3,7 +3,7 @@
 /**
  * The degree and the number of spans of a net per direction.
  */
-export type FreeformSpaceView = { 
+export type NetSpace = { 
 /**
  * The degree along U and V.
  */

@@ -64,6 +64,7 @@ use pm_subd::SubdFaces;
 
 use crate::errors::Refusal;
 use crate::evaluate::{kernel_level, level_view};
+use crate::features::space_view;
 
 /// How a form names the objects of a feature, for writing it.
 pub(crate) trait WriteObjects {
@@ -598,6 +599,7 @@ pub(crate) fn feature_spec<O: WriteObjects>(feature: &Feature, to: &mut O) -> Fe
             guides: f.guides().iter().map(|r| to.reference(r)).collect(),
             strength: f.strength(),
             fairing: wire_fairing(f.fairing()),
+            net: f.net().map(space_view),
         },
         Feature::Freeform(f) => {
             let p = f.parameters();
@@ -2618,6 +2620,7 @@ pub(crate) fn feature_of<O: ReadObjects>(
             guides,
             strength,
             fairing,
+            net,
         } => {
             if boundary.is_empty() {
                 return Err(Refusal::BadRequest(
@@ -2638,7 +2641,9 @@ pub(crate) fn feature_of<O: ReadObjects>(
                 .map(|id| read.reference(id))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Feature::MeowNurbs(
-                MeowNurbsFeature::new(name, boundary, guides, *strength).with_fairing(kernel_fairing(*fairing)),
+                MeowNurbsFeature::new(name, boundary, guides, *strength)
+                    .with_fairing(kernel_fairing(*fairing))
+                    .with_net(net.map(|net| kernel_space(&net.degree, &net.spans))),
             ))
         }
         FeatureSpec::Freeform {

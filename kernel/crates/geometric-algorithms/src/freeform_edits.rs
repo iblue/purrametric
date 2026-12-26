@@ -426,7 +426,8 @@ pub fn freeform_edited(
 }
 
 /// Adds the layer and the strokes to `total`, and gives the displacements of the one layer of the current space they
-/// add up to: those of the layer, and those of the strokes at the control points no held Edge binds.
+/// add up to: those of the layer, and those of the strokes at the control points no held Edge binds. A layer of the current
+/// space keeps its numbers exactly where no stroke adds to them.
 fn with_layer(
     base: &NurbsSurface,
     knots: &[Arc<KnotVector>; 2],
@@ -437,6 +438,11 @@ fn with_layer(
 ) -> Result<Vec<Vec3>, FreeformEditError> {
     let first_stroke = edits.entries.len();
     let frames = freeform_frames(base, knots);
+    // The displacements of a field in the axes of the Surface at the control points.
+    let in_axes = |field: &[Vec3]| -> Vec<Vec3> {
+        let along = |(d, [u, v, n]): (&Vec3, &[Vec3; 3])| Vec3::new(d.dot(*u), d.dot(*v), d.dot(*n));
+        field.iter().zip(&frames).map(along).collect()
+    };
     let mut own = vec![Vec3::ZERO; total.len()];
     if let Some(layer) = edits.layer {
         let space = layer.space.knots().map_err(|error| FreeformEditError::Space {
@@ -455,20 +461,17 @@ fn with_layer(
                 .map(|([u, v, n], d)| *u * d.x + *v * d.y + *n * d.z)
                 .collect()
         };
-        let field = match space == *knots {
-            true => in_world(&frames),
+        let (field, displacements) = match space == *knots {
+            true => (in_world(&frames), layer.displacements.clone()),
             false => {
-                in_space(
-                    knots,
-                    layer.space,
-                    in_world(&freeform_frames(base, &space)),
-                    first_stroke,
-                )?
-                .0
+                let moved = in_world(&freeform_frames(base, &space));
+                let field = in_space(knots, layer.space, moved, first_stroke)?.0;
+                let displacements = in_axes(&field);
+                (field, displacements)
             }
         };
         add_free(total, &field);
-        own = field;
+        own = displacements;
     }
     for (k, stroke) in edits.strokes.iter().enumerate() {
         let field = match stroke {
@@ -508,13 +511,9 @@ fn with_layer(
             }
         };
         add_free(total, &field);
-        add_free(&mut own, &field);
+        add_free(&mut own, &in_axes(&field));
     }
-    Ok(own
-        .iter()
-        .zip(&frames)
-        .map(|(d, [u, v, n])| Vec3::new(d.dot(*u), d.dot(*v), d.dot(*n)))
-        .collect())
+    Ok(own)
 }
 
 /// The field of the displacements `own` of the control points of `space` in the space of `knots`, and whether it was

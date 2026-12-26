@@ -38,6 +38,7 @@ import type { MeowPieceSpec } from "./MeowPieceSpec";
 import type { Motion } from "./Motion";
 import type { MotionAxes } from "./MotionAxes";
 import type { NameId } from "./NameId";
+import type { NetSpace } from "./NetSpace";
 import type { Overflow } from "./Overflow";
 import type { PlaneChoice } from "./PlaneChoice";
 import type { PlaneDefinition } from "./PlaneDefinition";
@@ -559,7 +560,12 @@ strength: number,
 /**
  * What the fill is faired by.
  */
-fairing: Fairing, } | { "type": "freeform", 
+fairing: Fairing, 
+/**
+ * The net the fill lies on, U along the first piece, for a boundary of four sides: what it misses of a
+ * continuity is a warning. Left out for the net the fill is solved on, which meets every continuity.
+ */
+net?: NetSpace, } | { "type": "freeform", 
 /**
  * The faces, each rebuilt on its own; at least one. Empty while a draft awaits them.
  */

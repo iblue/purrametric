@@ -1,13 +1,15 @@
 //! Tests of the meowNURBS fill as an operation: a tangent cap on a tube that knits to it, a planar boundary that is a
 //! planar face, a boundary off every plane from curves, an open chain closed by a line, a closed curve without a
 //! period, the band between two circles one above the other, and the failures of the chains; by the thin plate the
-//! ruled band between two circles and the dome on a tube.
+//! ruled band between two circles and the dome on a tube; on a chosen net a patch that a light net holds exactly, what a
+//! net misses, and the boundaries and nets that give none.
 
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_analysis::ContinuityTolerances;
 use pm_analysis::prelude::*;
+use pm_geometric_algorithms::NetSpace;
 use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame, KnotVector, Line, NurbsCurve, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, cos, sin};
@@ -16,7 +18,7 @@ use pm_topology::{BodyId, BodyKind, CheckScope, EdgeId, World};
 
 use crate::boolean_tests::tube;
 use crate::prelude::*;
-use crate::{BoundaryCurve, MeowCell, MeowError, MeowPiece, MeowSource};
+use crate::{BoundaryCurve, Faired, MeowCell, MeowError, MeowPiece, MeowSource, NetFailure, NetFill};
 
 /// Names the cells of a fill after their kind.
 fn named(cell: MeowCell<'_>) -> Name {
@@ -217,6 +219,116 @@ fn a_boundary_off_every_plane_is_filled_through_its_curves() {
         "off its edges by {}",
         face.largest_edge_tolerance()
     );
+}
+
+/// The fill of `pieces` by meowNURBS without guides on a net of `degree` with one span per direction.
+fn on_net(world: &mut World, pieces: &[MeowPiece], degree: [usize; 2]) -> Result<NetFill, MeowError> {
+    let faired = Faired::MeowNurbs {
+        guides: &[],
+        strength: 0.0,
+    };
+    world.net_fill(pieces, faired, NetSpace { degree, spans: [1, 1] }, named)
+}
+
+/// The cubic with the control points `points` as a piece of a sketch, named by n.
+fn cubic(points: [Vec3; 4], n: u32) -> MeowPiece {
+    MeowPiece {
+        source: MeowSource::Curve(BoundaryCurve {
+            curve: Curve::Nurbs(Arc::new(NurbsCurve::bezier(points.to_vec()).expect("a cubic"))),
+            t0: 0.0,
+            t1: 1.0,
+            tol: LINEAR_RESOLUTION,
+            source: Name::numbered(None, Token::Line, n),
+        }),
+        continuity: Continuity::G0,
+    }
+}
+
+#[test]
+fn a_light_net_joins_two_sheets_tangent_and_keeps_its_boundary() {
+    // From the edge x = 10 of the square at height 5 to the edge x = 20 of one at height 8, along cubics that leave both
+    // squares tangent: the cubic swept straight across meets every condition, and the net 3 × 1 holds it exactly.
+    let mut world = World::new();
+    let low = square_sheet(&mut world);
+    let p = |x: f64, y: f64| Vec3::new(x, y, 8.0);
+    let corners = [p(20.0, 0.0), p(30.0, 0.0), p(30.0, 10.0), p(20.0, 10.0)];
+    let lines: Vec<MeowPiece> = (0..4)
+        .map(|k| line(corners[k], corners[(k + 1) % 4], k as u32 + 1))
+        .collect();
+    let high = world.meow_fill(&lines, &[], 0.0, named).expect("a face");
+    let side = |y: f64, n| {
+        let at = |x, z| Vec3::new(x, y, z);
+        cubic([at(10.0, 5.0), at(13.0, 5.0), at(17.0, 8.0), at(20.0, 8.0)], n)
+    };
+    let (from, to) = (
+        edge_near(&world, low, Vec3::new(10.0, 5.0, 5.0)),
+        edge_near(&world, high, Vec3::new(20.0, 5.0, 8.0)),
+    );
+    let pieces = [
+        side(0.0, 5),
+        whole(&world, from, Continuity::G1),
+        side(10.0, 6),
+        whole(&world, to, Continuity::G1),
+    ];
+    let NetFill { body, missed } = on_net(&mut world, &pieces, [3, 1]).expect("a patch");
+    assert_eq!(missed, []);
+    let face = world.body(body).faces().next().expect("a face");
+    let Surface::Nurbs(net) = face.surface() else {
+        panic!("a net")
+    };
+    assert_eq!(NetSpace::of(face.surface()).expect("a net").degree, [3, 1]);
+    // The middle of the cubic, at height 6.5, straight across.
+    let middle = net.eval(0.5, 0.5);
+    assert!(middle.dist(Vec3::new(15.0, 5.0, 6.5)) < 1e-6, "{middle:?}");
+    assert!(
+        face.largest_edge_tolerance() < 1e-5,
+        "{}",
+        face.largest_edge_tolerance()
+    );
+    // The Edges keep the curves they were made of.
+    let kept = world
+        .body(body)
+        .edges()
+        .filter(|e| e.curve() == world.edge(from).curve())
+        .count();
+    assert_eq!(kept, 1);
+}
+
+#[test]
+fn a_net_too_light_for_its_boundary_fails_with_the_piece_and_leaves_nothing() {
+    let mut world = World::new();
+    let at = |x: f64, z: f64| Vec3::new(x, 0.0, z);
+    let pieces = [
+        cubic([at(0.0, 0.0), at(3.0, 6.0), at(7.0, -6.0), at(10.0, 0.0)], 1),
+        line(at(10.0, 0.0), Vec3::new(10.0, 10.0, 2.0), 2),
+        line(Vec3::new(10.0, 10.0, 2.0), Vec3::new(0.0, 10.0, 0.0), 3),
+        line(Vec3::new(0.0, 10.0, 0.0), at(0.0, 0.0), 4),
+    ];
+    let bodies = world.bodies().live();
+    let error = on_net(&mut world, &pieces, [1, 1]).expect_err("a line is no wave");
+    let MeowError::Net(NetFailure::OffPiece { source, gap }) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(source, Some(Name::numbered(None, Token::Line, 1)));
+    // The wave rises to about 1.7 mm off its chord.
+    assert!((1.0..3.0).contains(&gap), "{gap}");
+    assert_eq!(world.bodies().live(), bodies);
+    assert!(on_net(&mut world, &pieces, [3, 1]).is_ok());
+}
+
+#[test]
+fn a_boundary_without_four_sides_has_no_net() {
+    let mut world = World::new();
+    let corners = [Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::new(4.0, 8.0, 1.0)];
+    let pieces: Vec<MeowPiece> = (0..3)
+        .map(|k| line(corners[k], corners[(k + 1) % 3], k as u32 + 1))
+        .collect();
+    let bodies = world.bodies().live();
+    assert_eq!(
+        on_net(&mut world, &pieces, [3, 3]),
+        Err(MeowError::Net(NetFailure::NoSides))
+    );
+    assert_eq!(world.bodies().live(), bodies);
 }
 
 /// The half disc above the x axis, closed along its diameter.

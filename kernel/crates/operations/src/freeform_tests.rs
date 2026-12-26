@@ -585,7 +585,7 @@ fn beside(world: &mut World, y: (f64, f64), facing: Facing) -> (FaceId, EdgeId, 
 /// A joint to all or a part of `edge`.
 fn to(edge: EdgeId, part: TargetPart) -> EdgeJoint {
     EdgeJoint {
-        target: Some(JointTarget { edge, part }),
+        target: Some(JointTarget { edge, part: Some(part) }),
         ..EdgeJoint::NONE
     }
 }

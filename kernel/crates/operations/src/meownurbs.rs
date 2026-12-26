@@ -14,8 +14,14 @@
 //! | 5 Direction | every chain runs against the lane of its first edge that bounds one face (the fill continues it) |
 //! | 6 Plane | a planar chain whose faces beside the plane keeps the continuity of, without guides, is a planar face |
 //! | 7 The fill | the surface by meowNURBS or the thin plate, then per piece its curve on the surface, and the sheet |
+//! | 8 The net | with a chosen net, the surface rebuilt as that net, held to the pieces with their continuity |
 //!
-//! The world is changed only at step 6 or 7, and a fill that is no valid face is removed again.
+//! With a chosen net step 6 is left out, as the face is to lie on the net. The fill of step 7 meets the boundary as well
+//! as a fine net can and is the fairest there is; the chosen net is the one nearest to it whose rows along the boundary
+//! continue the faces beside ([`crate::freeform`]), with U along the first piece. Four pieces meet at its corners; of
+//! another number of pieces the corners of the loop part the sides.
+//!
+//! The world is changed only from step 6 on, and a fill that is no valid face or has no such net is removed again.
 //!
 //! This module is a port of an earlier implementation, to be brought to the rules of this kernel.
 
@@ -28,11 +34,12 @@
 )]
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFailure, MeowSource as SolverSource,
+    FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFailure, MeowSource as SolverSource, NetSpace,
 };
 use pm_geometry::Continuity;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceEval};
@@ -45,6 +52,7 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec,
 
 use crate::align::aligned;
 use crate::chains::{Chained, Corners, PieceEnd};
+use crate::freeform::{EdgeJoint, FreeformError, FreeformSpec, JointTarget, freeform};
 use crate::planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide, planar_faces};
 
 /// The strength of the guides where none is given: about half of the way to a guide that runs along the middle of
@@ -120,6 +128,46 @@ pub enum MeowError {
     TooManyChains,
     /// The surface could not be built.
     Fill(MeowFailure),
+    /// The fill has no net of the space chosen for it.
+    Net(NetFailure),
+}
+
+/// Why a fill has no net of the space chosen for it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NetFailure {
+    /// The boundary has no four sides between which a net lies.
+    NoSides,
+    /// The net stays farther from the piece of the source than an edge may lie from its face.
+    OffPiece {
+        /// The source of the piece; none at a joint of two.
+        source: Option<Name>,
+        /// How far, in mm.
+        gap: f64,
+    },
+    /// The net folds over itself.
+    Folds,
+    /// The fit does not converge, or the face beside a piece has no curvature to continue.
+    NotFitted,
+}
+
+/// A fill on a net of a chosen space ([`crate::OperationsWorld::net_fill`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NetFill {
+    /// The sheet.
+    pub body: BodyId,
+    /// The pieces whose continuity the net misses by the tolerance of the kernel, in the order of the pieces.
+    pub missed: Vec<MissedPiece>,
+}
+
+/// How far a net misses the continuity asked for along a piece.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MissedPiece {
+    /// The source of the piece.
+    pub source: Name,
+    /// The first level missed.
+    pub order: Continuity,
+    /// The mismatch there: an angle in radians, a curvature in 1/mm, a rate of curvature in 1/mm².
+    pub measured: f64,
 }
 
 /// Boundary edges between two of a fill's edges belong to its chain when together they are shorter than this share
@@ -205,7 +253,7 @@ type Chain = Vec<(usize, bool)>;
 /// How a fill is faired: by meowNURBS, drawn toward its guides by their strength, or by the thin plate, which takes
 /// no guides.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Faired<'a> {
+pub enum Faired<'a> {
     /// meowNURBS ([`crate::OperationsWorld::meow_fill`]).
     MeowNurbs {
         /// The curves the fill is drawn toward.
@@ -217,13 +265,15 @@ pub(crate) enum Faired<'a> {
     ThinPlate,
 }
 
-/// See [`crate::OperationsWorld::meow_fill`] and [`crate::OperationsWorld::thin_plate_fill`].
+/// See [`crate::OperationsWorld::meow_fill`], [`crate::OperationsWorld::thin_plate_fill`] and
+/// [`crate::OperationsWorld::net_fill`], which gives `net`.
 pub(crate) fn fill(
     world: &mut World,
     pieces: &[MeowPiece],
     faired: Faired<'_>,
+    net: Option<NetSpace>,
     mut name: impl FnMut(MeowCell<'_>) -> Name,
-) -> Result<BodyId, MeowError> {
+) -> Result<NetFill, MeowError> {
     assert!(!pieces.is_empty(), "a fill is bounded by at least one piece");
     let (guides, strength): (&[MeowGuide], f64) = match faired {
         Faired::MeowNurbs { guides, strength } => (guides, strength),
@@ -250,11 +300,15 @@ pub(crate) fn fill(
         curves: &guides,
         strength,
     };
-    if chains.len() == 1
+    if net.is_none()
+        && chains.len() == 1
         && !guided.any()
         && let Some(sheet) = planar(world, &parts, &chains[0], &mut name)?
     {
-        return Ok(sheet);
+        return Ok(NetFill {
+            body: sheet,
+            missed: Vec::new(),
+        });
     }
     // The solver's source: one edge per part, with its face beside.
     let mut faces: Vec<FaceId> = Vec::new();
@@ -314,7 +368,89 @@ pub(crate) fn fill(
         Faired::ThinPlate => pm_geometric_algorithms::thin_plate_fill(&src, &loops),
     }
     .map_err(MeowError::Fill)?;
-    built(world, &parts, &chains, fill, &mut name)
+    let built = built(world, &parts, &chains, fill, &mut name)?;
+    let missed = match net {
+        None => Vec::new(),
+        Some(space) => as_net(world, &parts, &built, space).inspect_err(|_| world.remove_body(built.body))?,
+    };
+    Ok(NetFill {
+        body: built.body,
+        missed,
+    })
+}
+
+/// The sheet of a fill.
+struct Built {
+    body: BodyId,
+    /// Its Edge per part.
+    edges: Vec<EdgeId>,
+}
+
+/// Step 8: the Face of the sheet rebuilt as a net of `space`, held to `parts` where its Edges lie. Returns the parts whose
+/// continuity the net misses. The sheet stays half rebuilt after an error.
+fn as_net(world: &mut World, parts: &[Part], built: &Built, space: NetSpace) -> Result<Vec<MissedPiece>, MeowError> {
+    let face = world.body(built.body).faces().next().expect("a fill has a face").id();
+    let starts: Vec<VertexId> = world
+        .face(face)
+        .lanes()
+        .filter_map(|lane| lane.start_vertex().map(|vertex| vertex.id()))
+        .collect();
+    let mut spec = FreeformSpec {
+        direction: Some(built.edges[0]),
+        corners: starts.try_into().ok(),
+        ..FreeformSpec::new(vec![face], space)
+    };
+    for (part, &edge) in parts.iter().zip(&built.edges) {
+        let beside = part.edge.filter(|_| part.lane.is_some());
+        let order = beside.map_or(Continuity::G0, |_| part.continuity);
+        spec.conditions.insert(edge, Some(order));
+        let target = beside.map(|edge| JointTarget { edge, part: None });
+        spec.joints.insert(
+            edge,
+            EdgeJoint {
+                target,
+                ..EdgeJoint::NONE
+            },
+        );
+    }
+    let source = |edge: EdgeId| {
+        built
+            .edges
+            .iter()
+            .position(|&e| e == edge)
+            .map(|at| parts[at].source.clone())
+    };
+    let report = freeform(world, &spec).map_err(|error| {
+        MeowError::Net(match error {
+            FreeformError::NoChart { .. }
+            | FreeformError::DirectionNotOnFace { .. }
+            | FreeformError::DirectionAmbiguous { .. }
+            | FreeformError::CornersNotOnFace { .. } => NetFailure::NoSides,
+            FreeformError::EdgeOff { edge, gap } => NetFailure::OffPiece {
+                source: source(edge),
+                gap,
+            },
+            FreeformError::Folds { .. } | FreeformError::LayerFolds { .. } | FreeformError::Crosses { .. } => {
+                NetFailure::Folds
+            }
+            FreeformError::NoCommonTangentPlane { .. }
+            | FreeformError::NoTarget { .. }
+            | FreeformError::TargetRefused { .. }
+            | FreeformError::FreeOnSharedEdge { .. }
+            | FreeformError::NotSymmetric { .. }
+            | FreeformError::NotConverged { .. } => NetFailure::NotFitted,
+        })
+    })?;
+    let edges = report.faces.iter().flat_map(|face| &face.edges);
+    let missed: BTreeMap<EdgeId, (Continuity, f64)> = edges.filter_map(|e| Some((e.edge, e.missed?))).collect();
+    let of_part = |(part, edge): (&Part, &EdgeId)| {
+        missed.get(edge).map(|&(order, measured)| MissedPiece {
+            source: part.source.clone(),
+            order,
+            measured,
+        })
+    };
+    Ok(parts.iter().zip(&built.edges).filter_map(of_part).collect())
 }
 
 /// The part of a piece.
@@ -788,7 +924,7 @@ fn built(
     chains: &[Chain],
     fill: pm_geometric_algorithms::MeowFill,
     name: &mut impl FnMut(MeowCell<'_>) -> Name,
-) -> Result<BodyId, MeowError> {
+) -> Result<Built, MeowError> {
     let surface = Surface::Nurbs(std::sync::Arc::new(fill.surface));
     let mut gap = GAP_MARGIN * fill.deviation;
     // the curves on the fill, per part
@@ -835,6 +971,7 @@ fn built(
     let body = world.add_body(BodyKind::Sheet, name(MeowCell::Body));
     let shell = world.add_shell(body);
     let mut specs = Vec::with_capacity(chains.len());
+    let mut edges: Vec<Option<EdgeId>> = vec![None; parts.len()];
     for chain in chains {
         let n = chain.len();
         // the vertex at the start of each part of the chain, none for one part that closes on itself without one
@@ -865,6 +1002,7 @@ fn built(
                 Some(tol),
                 Some(name(MeowCell::Edge(&p.source))),
             );
+            edges[part] = Some(edge);
             let lane = LaneSpec {
                 edge,
                 direction: if forward { Direction::Along } else { Direction::Against },
@@ -881,5 +1019,9 @@ fn built(
         world.remove_body(body);
         return Err(MeowError::Fill(MeowFailure::Invalid));
     }
-    Ok(body)
+    let edges = edges
+        .into_iter()
+        .map(|edge| edge.expect("every part lies in one chain"))
+        .collect();
+    Ok(Built { body, edges })
 }

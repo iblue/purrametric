@@ -77,6 +77,7 @@ import {
   withContinuity,
   withFairing,
   withPieceContinuity,
+  withNet,
 } from './meownurbs-feature';
 import { newPlanarSurface } from './planar-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
@@ -2870,6 +2871,12 @@ describe('the meowNURBS feature', () => {
       fairing: DEFAULT_FAIRING,
     });
     expect(newMeowNurbs(stateWithFaces([1, 6])).boundary).toEqual([]);
+  });
+
+  it('is solved on its own net until one is chosen, and again once the choice is taken back', () => {
+    const chosen = withNet(meow, { degree: [3, 5], spans: [1, 2] });
+    expect(chosen).toEqual({ ...meow, net: { degree: [3, 5], spans: [1, 2] } });
+    expect(withNet(chosen, null)).toEqual(meow);
   });
 
   it('drops the guides when faired by the thin plate, which takes none, and keeps them by meowNURBS', () => {

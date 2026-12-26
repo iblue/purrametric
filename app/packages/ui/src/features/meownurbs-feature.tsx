@@ -2,7 +2,8 @@
 // points where other curves cut them, filled with the fairest NURBS surface, a surface body of its own. Each piece of the boundary has its own continuity with the face beside it (G0 to
 // G3), set in a list on the page, one row per piece, or for all pieces at once, or by a click on the tag with its
 // continuity at the middle of the piece in the 3D view; optional guide curves draw the fill toward them by a strength.
-// The fill is faired by meowNURBS or by the thin plate of the earlier application, which takes no guides.
+// The fill is faired by meowNURBS or by the thin plate of the earlier application, which takes no guides. It lies on the
+// net it is solved on, or between four sides on one of a chosen degree and number of spans, a light patch to shape on.
 // Which pieces join into a loop, which face lies beside a piece, whether a continuity can hold there and where the
 // middle of a piece lies the kernel decides.
 import type { ContinuityLevel, Fairing, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
@@ -25,6 +26,7 @@ import {
   type SelectionField,
   type SpecOf,
 } from './feature-module';
+import { DEFAULT_NET_SIZE, type NetSize, NetSizeFields } from './net-space';
 
 type MeowSpec = SpecOf<'meowNurbs'>;
 
@@ -41,6 +43,15 @@ export const DEFAULT_FAIRING: Fairing = 'meowNurbs';
 const FAIRING_OPTIONS: readonly { readonly value: Fairing; readonly label: MessageKey }[] = [
   { value: 'meowNurbs', label: 'meowNurbs.fairing.meowNurbs' },
   { value: 'thinPlate', label: 'meowNurbs.fairing.thinPlate' },
+];
+
+/** Whether the fill lies on the net it is solved on, or on one the user chooses. */
+type NetChoice = 'solved' | 'chosen';
+
+/** The choices of the net, as the page offers them. */
+const NET_OPTIONS: readonly { readonly value: NetChoice; readonly label: MessageKey }[] = [
+  { value: 'solved', label: 'meowNurbs.net.solved' },
+  { value: 'chosen', label: 'meowNurbs.net.chosen' },
 ];
 
 /** The code of the error of a strength outside 0 to 1. */
@@ -144,6 +155,22 @@ export function withPieceContinuity(spec: MeowSpec, piece: NameId, continuity: C
  */
 export function withFairing(spec: MeowSpec, fairing: Fairing): MeowSpec {
   return { ...spec, fairing, guides: fairing === 'thinPlate' ? [] : spec.guides };
+}
+
+/**
+ * The parameters on a net of `size`, or for none on the net the fill is solved on.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withNet(spec: MeowSpec, size: NetSize | null): MeowSpec {
+  const { net: _, ...others } = spec;
+  return size === null
+    ? others
+    : {
+        ...others,
+        net: { degree: [size.degree[0], size.degree[1]], spans: [size.spans[0], size.spans[1]] },
+      };
 }
 
 /**
@@ -303,6 +330,18 @@ function MeowNurbsPage({ spec, failure, change }: FeaturePageProps<'meowNurbs'>)
         ))}
         <div className="pm-note">{t('meowNurbs.continuityHint')}</div>
         <div className="pm-note">{t('meowNurbs.tagsHint')}</div>
+      </Section>
+      <Section title="meowNurbs.net">
+        <ChoiceField<NetChoice>
+          label="meowNurbs.net"
+          value={spec.net === undefined ? 'solved' : 'chosen'}
+          options={NET_OPTIONS}
+          change={(choice) => change(withNet(spec, choice === 'chosen' ? DEFAULT_NET_SIZE : null))}
+        />
+        {spec.net !== undefined && (
+          <NetSizeFields size={spec.net} failure={failure} change={(size) => change(withNet(spec, size))} />
+        )}
+        <div className="pm-note">{t('meowNurbs.netHint')}</div>
       </Section>
       {spec.fairing === 'meowNurbs' && (
         <Section title="meowNurbs.guides">
