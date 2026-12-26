@@ -14,8 +14,8 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    BallCurve, BallSize, BlendSection, Circle, Curve, CurveEval, EdgeChord, Ellipse, Frame, KnotVector, Law, Line,
-    NurbsSurface, PCurveEval, Plane, SupportSide, Surface, SurfaceEval,
+    BallCurve, BallSize, BlendSection, Circle, Curve, CurveEval, DomainLimit, EdgeChord, Ellipse, Frame, KnotVector,
+    Law, Line, NurbsCurve, NurbsSurface, PCurveEval, Plane, SupportSide, Surface, SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -3742,12 +3742,30 @@ fn the_blends_of_two_crossing_columns_meet_where_their_contact_curves_cross_unti
     }
 }
 
+/// Gives the straight `edge` the same line as a curve that is defined only between its vertices, as the data of an
+/// intersection are.
+fn end_at_its_vertices(world: &mut World, edge: EdgeId) {
+    let e = world.edge(edge);
+    let (t0, t1) = (e.t0(), e.t1());
+    let points: [Vec3; 6] = std::array::from_fn(|k| e.curve().eval(t0 + (t1 - t0) * k as f64 / 5.0));
+    let data = NurbsCurve::from_c2_quintics(&[t0, t1], &[points], None).expect("a line");
+    let curve = Curve::Nurbs(Arc::new(data.bounded([DomainLimit::EndOfData; 2])));
+    world.edge_mut(edge).set_curve(curve);
+}
+
 #[test]
 fn the_blends_of_a_pointed_notch_meet_beyond_its_tip_and_run_out_over_the_far_rim_of_a_bridge_thinner_than_that() {
     // A plate over [−20, 20] × [−10, back] with a notch from the side at y = −10, whose tip is the origin. The contact
     // curves of the blends along its two sides cross 1 / sin(opening / 2) widths beyond the tip. Over a bridge thinner
-    // than that they leave the top across its far rim, and the bands cut each other down to that rim.
-    for degrees in [20.0_f64, 50.0, 90.0] {
+    // than that they leave the top across its far rim, and the bands cut each other down to that rim. All that lies
+    // beyond the ends of both edges, where the curve of an edge need not be defined.
+    for (degrees, defined_beyond) in [
+        (20.0_f64, true),
+        (20.0, false),
+        (50.0, true),
+        (50.0, false),
+        (90.0, true),
+    ] {
         let (sin, cos) = sin_cos(degrees.to_radians() / 2.0);
         let foot = 10.0 * sin / cos;
         for back in [0.5, 1.5, 6.0] {
@@ -3766,6 +3784,9 @@ fn the_blends_of_a_pointed_notch_meet_beyond_its_tip_and_run_out_over_the_far_ri
                 name_all(&mut world);
                 let sides =
                     [-1.0, 1.0].map(|s| edge_between(&world, body, Vec3::ZERO, Vec3::new(s * foot, -10.0, 0.0)));
+                if !defined_beyond {
+                    sides.map(|edge| end_at_its_vertices(&mut world, edge));
+                }
                 // Both sides moved outwards by d take a strip each and what lies between them beyond the tip, which
                 // the far rim cuts off.
                 let lost = |d: f64| {

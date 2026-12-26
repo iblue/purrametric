@@ -5834,12 +5834,10 @@ fn trace_guided(
         for ((i, k), place) in pair.into_iter().zip(places) {
             let (id, extension) = (edges[i].1, &mut extensions[i][k]);
             let edge = world.edge(id);
-            let (t, beyond) = if k == 0 {
-                (edge.t0(), edge.t0() - place)
-            } else {
-                (edge.t1(), edge.t1() + place)
-            };
-            let way = edge.curve().eval(t).dist(edge.curve().eval(beyond));
+            let t = if k == 0 { edge.t0() } else { edge.t1() };
+            // The length from the speed at the end: beyond it the curve of an edge may not be defined (a branch of an
+            // intersection curve ends at its reach).
+            let way = place * edge.curve().derivative(t).length();
             extension.mitre = place;
             extension.reach = larger_exact(
                 extension.reach,
