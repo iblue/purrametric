@@ -714,7 +714,7 @@ flip: boolean,
  */
 propagate: boolean, } | { "type": "splitLine", 
 /**
- * The Surface Sketch. None while a draft awaits it.
+ * The sketch, on Faces or in a plane. None while a draft awaits it.
  */
 sketch: NameId | null, } | { "type": "subd", 
 /**

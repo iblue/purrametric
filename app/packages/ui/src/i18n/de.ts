@@ -331,7 +331,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.deleteFace':
     'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche, oder die Flächen ringsum schließen das Loch.',
   'tip.deleteBody': 'Körper aus dem Teil entfernen, Volumenkörper oder Flächen.',
-  'tip.splitLine': 'Die Flächen einer Flächenskizze entlang ihrer Kurven in die Stücke teilen, die ihre Bereiche sind.',
+  'tip.splitLine': 'Flächen entlang der Kurven einer Skizze teilen, die auf ihnen liegt.',
   'tip.extendSurface':
     'Flächenkörper an Randkanten verlängern: entlang ihrer Fläche oder durch neue Flächen neben den Kanten, ' +
     'linear oder weich.',
@@ -1143,8 +1143,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'import.file': 'STEP-Datei',
   'import.chooseFileHint': 'Eine andere STEP-Datei wählen: der Import liest seine Körper aus ihr.',
   'splitLine.section': 'Skizze, an der geteilt wird',
-  'splitLine.sketch': 'Flächenskizze',
-  'splitLine.sketchHint': 'Eine Flächenskizze im Baum wählen, oder eine ihrer Kurven oder Bereiche.',
+  'splitLine.sketch': 'Skizze',
+  'splitLine.sketchHint':
+    'Eine Skizze im Baum wählen, oder eine ihrer Kurven oder Bereiche. Eine ebene Skizze teilt jede Fläche in ihrer Ebene, eine Flächenskizze ihre eigenen Flächen.',
   'transform.bodiesSection': 'Zu bewegende Körper',
   'transform.bodies': 'Körper',
   'transform.bodiesHint': 'Eine Fläche jedes Körpers wählen, der bewegt wird.',
@@ -2146,7 +2147,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{objects} falten sich beim Abwickeln über sich selbst: Sie sind zu stark gekrümmt. Weniger oder flachere Flächen wählen.',
   'error.Parameter.FlatteningFails': 'Die Flächen ließen sich bei {o0} nicht abwickeln: ein Fehler des Kernels.',
   'error.Parameter.NothingSplit':
-    'Keine Kurve von {o0} teilt eine Fläche. Einen geschlossenen Zug zeichnen oder zwei Kanten verbinden. Auch ein kleiner Spalt verhindert die Teilung. Den Endpunkt mit „Punkt auf Kurve“ auf den Rand legen.',
+    'Keine Kurve von {o0} teilt eine Fläche. Die Flächen müssen in der Ebene der Skizze liegen oder die der Flächenskizze sein. Einen geschlossenen Zug zeichnen oder zwei Kanten verbinden. Auch ein kleiner Spalt verhindert die Teilung. Den Endpunkt mit „Punkt auf Kurve“ auf den Rand legen.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
   'error.Parameter.NoEdges': 'Mindestens eine Kante wählen.',
   'error.Parameter.NoRimFaces': 'Die Randflächen wählen, auf denen das Band liegt.',

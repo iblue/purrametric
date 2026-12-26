@@ -432,7 +432,7 @@ The name holds the bounds the region has on the sketch's own Faces. A feature af
 
 | Use | Takes | Result |
 |---|---|---|
-| **Split Line** (new feature) | a Surface Sketch | its Faces in the Body as they are, split as the sketch's regions split them (section 11, and below); the new Edges are named after the entities they come from. Fails with `NothingSplit` if no curve splits a Face. |
+| **Split Line** (new feature) | a Surface Sketch | its Faces in the Body as they are, split as the sketch's regions split them (section 11, and below); the new Edges are named after the entities they come from. Fails with `NothingSplit` if no curve splits a Face. A sketch in a plane splits the Faces in its plane ([surface-features.md](surface-features.md)). |
 | **Extrude** | regions of a Surface Sketch, a depth d > 0, Reverse, the results of every extrude | The pieces of the Faces as they are under the regions (below), offset by d along the normals of the Faces (offset Surfaces of their Surfaces) and joined to the pieces by side faces along the normals: the solid Thicken builds from the pieces as a sheet, the same construction rather than a second one. Without Reverse it goes the way the Faces face, with Reverse into the material. The result is as for every extrude: Add raises the regions (emboss), Remove sinks them (deboss), and New body and Intersect are also offered. The options that need a plane (draft, a direction, ends at objects, the offset start) are not offered. Fails with the errors of Thicken (`Collapses` where d reaches a radius of curvature on the concave side) and of the Boolean. |
 | Sheet Extrude | entities of one Surface Sketch | Whole images in contour order, extruded together along one direction. For a profile in no plane the default direction is the normal at the sketch origin. See [Surface features](surface-features.md). |
 | sweep path, loft guide | entities | their images: chains of exact Curves where section 8 gives them; `LeavesFaces` |
@@ -559,7 +559,7 @@ For every point, the kernel sends its place on the Faces and its place in the fl
 | `OverlapsItself` | a curve that bounds a region lies over itself on the Faces, going around them more than once (section 7); names it; an edit that would make it so is refused | it runs around the Faces and on along its own start; make it shorter than once around |
 | `LeavesFaces` | per entity, naming it | as for errors of entities |
 | `NotOnFaces` | Convert of a source that does not lie on the Faces | the source does not lie on the Faces |
-| `NothingSplit` | Split Line: no curve splits a Face | no curve of the sketch splits a Face |
+| `NothingSplit` | Split Line: no curve splits a Face, or no Face lies in the plane of the sketch | no curve of the sketch splits a Face |
 | `SketchOnFaces` | a Transform Sketch, a mirror or a pattern would move the sketch off its Faces (section 12); names the sketch | the sketch lies on its Faces and does not move with a copy |
 | the errors of Thicken and of the Boolean | Extrude of a Surface Sketch | theirs |
 

@@ -524,10 +524,11 @@ pub enum FeatureSpec<R = NameId, N = NameId> {
         /// Whether the faces joined to those chosen along smooth edges are drafted as well.
         propagate: bool,
     },
-    /// The Faces of a Surface Sketch split along its curves, as the regions of the sketch split them; the new Edges are
-    /// named after the entities lying on them.
+    /// Faces split along the curves of a sketch that lies on them: the Faces of a Surface Sketch, as its regions split
+    /// them, or every planar Face in the plane of a sketch, along the curves that separate two sides of it. The new
+    /// Edges are named after the entities lying on them.
     SplitLine {
-        /// The Surface Sketch. None while a draft awaits it.
+        /// The sketch, on Faces or in a plane. None while a draft awaits it.
         sketch: Option<R>,
     },
     /// The bodies of the surface of a control cage: a solid where the cage closes, a sheet where it has a boundary. The

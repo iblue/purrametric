@@ -489,6 +489,34 @@ Pipe Cut also turns a solid into sheets: it removes everything of the faces with
 
 Both pages open with the preview "Full": they only take away, a ghost over the input would have nothing to show. The option "Delete and Patch" closes the hole again with the faces around it; its rule and cases are in [delete-and-patch.md](delete-and-patch.md). Not built is "Delete and Fill" (a new face over the hole).
 
+### Split Line
+
+A feature that splits Faces along the curves of a sketch that lies on them. Nothing moves: the shape of the bodies stays, and a Face becomes several, each of which can be chosen on its own (to delete half of it, to draft or move it).
+
+| Sketch | Faces it splits |
+|---|---|
+| a Surface Sketch, or a copy on Faces | its Faces, as its regions split them ([surface-sketch.md](surface-sketch.md), section 12) |
+| a sketch in a plane | every planar Face of the bodies that lies in the plane of the sketch, whichever way it faces |
+| a 3D sketch | none: refused as a reference of the wrong kind |
+
+**Rule for a sketch in a plane:** a curve splits a Face where the Face has two different pieces on its two sides.
+
+| Curve, on a Face in the plane of the sketch | What it splits |
+|---|---|
+| from Edge to Edge, or from an Edge to another curve that splits | the Face |
+| longer than the Face | the Face; what lies beyond it splits nothing |
+| closed, inside the Face | the Face, into what lies inside and what lies around it |
+| with an end inside the Face that no other curve goes on from | nothing beyond its last meeting with a curve that splits; no slit is left |
+| along an Edge | nothing: the Face ends there |
+| across several Faces of the plane | each of them, and the Edge between them where the curve crosses it |
+| construction geometry | nothing |
+
+Where no curve splits a Face, and where no Face lies in the plane, the feature fails with `NothingSplit` naming the sketch. The new Edges are named after the curves lying on them; the pieces of the Faces, and of the Edges a curve ends on, are named as the pieces of every feature.
+
+A sketch splits the Faces in its plane without the user choosing them: the plane says which they are, and a Face the user does not want split is kept by a curve that ends at its Edge.
+
+Not built: a sketch projected along its normal onto Faces that do not lie in its plane, and a choice of Faces.
+
 ### Trim Surface
 
 A feature of its own, only on the tab "Surfaces". It builds nothing new: the pieces keep the names of their faces, and the tool stays as it is.

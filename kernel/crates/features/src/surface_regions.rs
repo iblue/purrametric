@@ -90,7 +90,8 @@
 //! different regions, or under a region and under none: it finds them on a copy of the World, then imprints only the
 //! pieces of those Edges into the World it is given, so that only their ends split the Edges of the Faces and no slit
 //! is left where a curve bounds nothing. An Edge made since the sketch splits nothing, nor does an image between two
-//! Faces under no region; the boundary of the Faces of the sketch splits a Face that extends beyond it.
+//! Faces under no region; the boundary of the Faces of the sketch splits a Face that extends beyond it. A sketch in a
+//! plane splits the Faces that lie in its plane, with the same steps ([`in_plane`]).
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -119,6 +120,9 @@ use crate::error::{FeatureError, ParameterError};
 use crate::reference::Located;
 use crate::state::State;
 use crate::surface_placement::{FacesPiece, SurfacePlacement, patches_of};
+
+mod in_plane;
+pub(crate) use in_plane::split_in_plane;
 
 /// The owner of the Vertices of the Faces among the points grouped into the vertices of the imprint: two of them in one
 /// group are a detail of the Faces below the minimum size.
@@ -552,38 +556,7 @@ impl PiecesUnderRegions {
             patches,
             ..
         } = under;
-        let kept: Vec<Piece> = pieces
-            .into_iter()
-            .zip(&imprint.edge_of_piece)
-            .filter(|(_, edge)| edge.is_some_and(|e| splits[e]))
-            .map(|(piece, _)| piece)
-            .collect();
-        if kept.is_empty() {
-            return Ok(Vec::new());
-        }
-        let split = Imprint::new(world, input, &patches, &arrangement, &kept)?;
-        Ok(split
-            .new_edges
-            .iter()
-            .map(|n| {
-                let mut names: Vec<Name> = n
-                    .carriers
-                    .iter()
-                    .map(|c| arrangement.curves[c.curve].name.clone())
-                    .collect();
-                if names.is_empty() {
-                    // The boundary of the Faces of the sketch, which the imprint named after the Edge of its join.
-                    let name = world
-                        .edge(n.edge)
-                        .name()
-                        .expect("a new Edge of the boundary is named after its join");
-                    names.push(name.clone());
-                }
-                names.sort();
-                names.dedup();
-                (n.edge, names)
-            })
-            .collect())
+        imprint.repeated(world, input, &patches, &arrangement, pieces, &splits)
     }
 
     /// The copy of the World the pieces are imprinted into, which holds the Faces under the regions.
@@ -1253,6 +1226,33 @@ fn cut_by_faces(
 ) -> Result<Vec<FlatPiece>, FeatureError> {
     let surface = &placement.flattening().patches()[piece.patch].surface;
     let image = PieceCurve::new(piece, surface);
+    let mut found = Vec::new();
+    for (f, patch) in patches.patches.iter().enumerate() {
+        if patch.surface == *surface {
+            found.extend(cut_by_face(input.face(patches.faces[f]), f, piece, &image, closed)?);
+        }
+    }
+    sort_along(&mut found);
+    Ok(found)
+}
+
+/// The pieces of `piece`, whose Curve is `image`, on the Face `face` with the index `f` among the patches, on whose
+/// Surface it lies ([`cut_places`]): each keeps the curve in the parameter plane of `piece`, ends on the lanes it
+/// crosses and lies on the lane it runs along. For `closed` and for a piece whose curves repeat over its range see
+/// [`cut_by_faces`].
+///
+/// # Errors
+/// [`ParameterError::FlatteningFails`] naming the Face where the Curve cannot be cut by its boundary.
+///
+/// # Cost
+/// That of [`cut_places`].
+fn cut_by_face(
+    face: FaceRef<'_>,
+    f: usize,
+    piece: &FlatPiece,
+    image: &PieceCurve,
+    closed: bool,
+) -> Result<Vec<FlatPiece>, FeatureError> {
     let (range, forward) = image.range(piece);
     let ends = match (image.repeats(piece), closed) {
         (false, _) => RangeEnds::Apart,
@@ -1265,38 +1265,38 @@ fn cut_by_faces(
         Some(_) => piece.range.1,
         None => (place.t - image.offset) / image.rate,
     };
-    let mut found = Vec::new();
-    for (f, patch) in patches.patches.iter().enumerate() {
-        if patch.surface != *surface {
-            continue;
-        }
-        let face = input.face(patches.faces[f]);
-        let on_patch = |lane: LanePos| (f, lane.r#loop, lane.index);
-        let crossing = |place: &CutPlace| {
-            place.on.map(|(lane, t)| FlatCrossing {
-                lane: on_patch(lane),
-                t,
-            })
-        };
-        for (from, to, along) in cut_places(face, &image, range, ends)? {
+    let on_patch = |lane: LanePos| (f, lane.r#loop, lane.index);
+    let crossing = |place: &CutPlace| {
+        place.on.map(|(lane, t)| FlatCrossing {
+            lane: on_patch(lane),
+            t,
+        })
+    };
+    let places = cut_places(face, image, range, ends)?;
+    Ok(places
+        .into_iter()
+        .map(|(from, to, along)| {
             let (a, b) = if forward { (from, to) } else { (to, from) };
-            found.push(FlatPiece {
+            FlatPiece {
                 range: (s_at(&a), s_at(&b)),
                 patch: f,
                 ends: [crossing(&a), crossing(&b)],
                 lies_on: along.map(on_patch),
                 ..piece.clone()
-            });
-        }
-    }
-    found.sort_by(|a, b| {
+            }
+        })
+        .collect())
+}
+
+/// Sorts pieces of one curve of the flat along it, those of several Faces among each other.
+fn sort_along(pieces: &mut [FlatPiece]) {
+    pieces.sort_by(|a, b| {
         compare_exact(
             a.range.0,
             b.range.0,
             "starts of pieces of one curve, sorted exactly: a tolerance would not be transitive",
         )
     });
-    Ok(found)
 }
 
 /// The stretches of the Curve of `image` over `range` that lie on `face`, whose Surface it lies on, ascending: those
@@ -1700,6 +1700,67 @@ impl Imprint {
             join_pieces,
             patch_faces,
         })
+    }
+
+    /// Imprints of the pieces `pieces`, imprinted as `self` into a copy of `world`, those once more into `world` whose
+    /// new Edge `kept` holds, one flag per new Edge of `self`: only their ends split the Edges of the Faces, and a
+    /// curve that separates nothing leaves no slit.
+    ///
+    /// # Returns
+    /// The new Edges of `world`, each with the names it is named after, sorted and each once: the entities lying on it,
+    /// or for the boundary of the Faces of a Surface Sketch along a join, which no entity lies on, the name of the Edge
+    /// of that join; none where no Edge is kept, and `world` as it was.
+    ///
+    /// # Preconditions
+    /// `self` is the imprint of `pieces` with these `input`, `patches` and `arrangement` ([`Imprint::new`]); `world` is
+    /// `input`, or an unchanged copy of it.
+    ///
+    /// # Errors
+    /// Those of [`Imprint::new`].
+    ///
+    /// # Cost
+    /// That of [`Imprint::new`] for the pieces kept.
+    fn repeated(
+        &self,
+        world: &mut World,
+        input: &World,
+        patches: &Patches<'_>,
+        arrangement: &Arrangement,
+        pieces: Vec<Piece>,
+        kept: &[bool],
+    ) -> Result<Vec<(EdgeId, Vec<Name>)>, FeatureError> {
+        let pieces: Vec<Piece> = pieces
+            .into_iter()
+            .zip(&self.edge_of_piece)
+            .filter(|(_, edge)| edge.is_some_and(|e| kept[e]))
+            .map(|(piece, _)| piece)
+            .collect();
+        if pieces.is_empty() {
+            return Ok(Vec::new());
+        }
+        let imprint = Imprint::new(world, input, patches, arrangement, &pieces)?;
+        Ok(imprint
+            .new_edges
+            .iter()
+            .map(|n| {
+                let mut names: Vec<Name> = n
+                    .carriers
+                    .iter()
+                    .map(|c| arrangement.curves[c.curve].name.clone())
+                    .collect();
+                if names.is_empty() {
+                    // The boundary of the Faces of the sketch, which the imprint named after the Edge of its join.
+                    let name = world
+                        .edge(n.edge)
+                        .name()
+                        .expect("a new Edge of the boundary is named after its join");
+                    names.push(name.clone());
+                }
+                names.sort();
+                names.dedup();
+                (n.edge, names)
+            })
+            .collect())
     }
 }
 
