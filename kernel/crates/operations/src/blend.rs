@@ -554,9 +554,6 @@ pub enum BlendError {
     /// them: both contact curves come to them, and they cut the band everywhere between. A flat face there would stand in
     /// front of them, and no construction leads the blend as far as they are.
     WallBeyondEnd(VertexId, FaceId),
-    /// The blend would end in a flat face at the vertex, and whether faces of the body close it around that end instead
-    /// could not be determined: a cut with the body failed, or no cross section stands at the vertex.
-    UntoldEnd(VertexId),
     /// The corner face at the vertex cannot be built: a blend there would end beyond the far end of its edge.
     CornerFailed(VertexId),
     /// The contact curve of the blend along the edge overflows the other edge, and the options allow no resolution.
@@ -643,10 +640,7 @@ impl BlendError {
         self.is_unsewn()
             || matches!(
                 self,
-                Self::NoCap(_)
-                    | Self::WallBeyondEnd(..)
-                    | Self::UntoldEnd(_)
-                    | Self::NoSection(_, SectionStop { rejection: Some(_), .. })
+                Self::NoCap(_) | Self::WallBeyondEnd(..) | Self::NoSection(_, SectionStop { rejection: Some(_), .. })
             )
     }
 
@@ -688,7 +682,6 @@ impl BlendError {
                     | BlendError::NoSection(..)
                     | BlendError::NoCap(_)
                     | BlendError::WallBeyondEnd(..)
-                    | BlendError::UntoldEnd(_)
                     | BlendError::CornerFailed(_)
                     | BlendError::Overflow(..)
                     | BlendError::CannotExtend(..)
@@ -720,10 +713,7 @@ fn step_failed(world: &World, step: &'static str, e: &BlendError) {
                 edges.push(*x);
                 points.extend(e.place_on_edge(world));
             }
-            BlendError::ChainConflict(v)
-            | BlendError::NoCap(v)
-            | BlendError::UntoldEnd(v)
-            | BlendError::CornerFailed(v) => vertices.push(*v),
+            BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => vertices.push(*v),
             BlendError::WallBeyondEnd(v, f) => {
                 vertices.push(*v);
                 faces.push(*f);
@@ -1606,12 +1596,63 @@ impl Round {
     }
 }
 
+/// What the rounds of a blend have made of the Body so far.
+///
+/// Invariant: every Face in it is one of the World as the last step left it. Established by [`Built::add`] and
+/// [`Built::add_corners`].
+#[derive(Default)]
+struct Built {
+    /// The Faces of the blend that are left, in the order of the rounds and of the pieces in each.
+    faces: Vec<FaceId>,
+    /// The flat end Faces among them that stand in front of a wall, each with the failure that names it
+    /// ([`Sewn::wrong_ends`]).
+    wrong_ends: Vec<(FaceId, BlendError)>,
+    /// Every split of an Edge of the input, in the order in which they happened.
+    splits: Vec<EdgePieces>,
+    /// Per round, the pieces its imprint split the Faces of the Body into, by which a closed corner finds its Faces.
+    support_pieces: Vec<BTreeMap<FaceId, Vec<FaceId>>>,
+}
+
+impl Built {
+    /// Adds what the next round has sewn, which has left `world`. A Face of the rounds before stays with the pieces of
+    /// it that this round has left.
+    ///
+    /// # Cost
+    /// O(Faces of the blend · log of the supports of the round).
+    fn add(&mut self, world: &World, sewn: Sewn) {
+        let left = |face: FaceId| {
+            let pieces = sewn.supports.get(&face).cloned().unwrap_or_else(|| vec![face]);
+            pieces.into_iter().filter(|&f| world.faces().try_get(f).is_some())
+        };
+        self.faces = self.faces.iter().copied().flat_map(left).chain(sewn.faces).collect();
+        self.wrong_ends = std::mem::take(&mut self.wrong_ends)
+            .into_iter()
+            .flat_map(|(face, refusal)| left(face).map(move |piece| (piece, refusal.clone())))
+            .chain(sewn.wrong_ends)
+            .collect();
+        self.splits.extend(sewn.splits);
+        self.support_pieces.push(sewn.supports);
+    }
+
+    /// Adds the `corner_faces`, which cut the Faces of the rounds and have left `world`.
+    ///
+    /// # Cost
+    /// O(Faces of the blend).
+    fn add_corners(&mut self, world: &World, corner_faces: Vec<FaceId>) {
+        let is_left = |face: FaceId| world.faces().try_get(face).is_some();
+        self.faces.extend(corner_faces);
+        self.faces.retain(|&face| is_left(face));
+        self.wrong_ends.retain(|&(face, _)| is_left(face));
+    }
+}
+
 /// Phases B to D of the rounds of a blend, in their order. Where the sewing of the first round fails,
 /// `on_common_surface` receives [`Traced::separable_chains`] of its sheet; `met` notes what the passes of phase B
 /// met ([`phase_b`]).
 ///
 /// # Errors
-/// Those of [`blend`].
+/// Those of [`blend`]. [`BlendError::WallBeyondEnd`] where a flat end Face in front of a wall is left in the finished
+/// Body, or was left when a later step failed: what comes after a wrong Face says less than that Face.
 #[allow(
     clippy::too_many_arguments,
     reason = "the inputs of the blend, its rounds, and what a failure tells them"
@@ -1651,42 +1692,67 @@ fn run_rounds(
     let first = phase_c(world, &rounds[0].chains, &traced, names).inspect_err(|_| {
         *on_common_surface = traced.separable_chains();
     })?;
-    let mut faces = first.faces;
+    let mut built = Built::default();
+    built.add(world, first);
+    let finished = finish_rounds(
+        world,
+        body,
+        specs,
+        (&rounds, &chamfer_corners),
+        input,
+        name,
+        met,
+        &mut built,
+    );
+    match built.wrong_ends.into_iter().next() {
+        Some((_, refusal)) => Err(refusal),
+        None => finished.map(|()| BlendResult { faces: built.faces }),
+    }
+}
+
+/// The later ones of `rounds` on what the first has `built`, the closed corners of the chamfers, and the checks of the
+/// whole result. `built` holds what the last step has left that succeeded.
+///
+/// # Errors
+/// Those of [`blend`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the inputs of the blend, its rounds, and what they have built"
+)]
+fn finish_rounds(
+    world: &mut World,
+    body: BodyId,
+    specs: &[BlendChainSpec],
+    (rounds, chamfer_corners): (&[Round], &[chamfer_corner::ChamferCorner]),
+    input: &World,
+    name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
+    met: &Met,
+    built: &mut Built,
+) -> Result<(), BlendError> {
     check(input, world, body)?;
-    let mut splits = first.splits;
-    // Per round, the pieces its imprint split the faces of the body into, by which a closed corner finds its faces.
-    let mut support_pieces = vec![first.supports];
     for (i, round) in rounds.iter().enumerate().skip(1) {
-        let lineage = Lineage::new(input, world, &splits);
+        let lineage = Lineage::new(input, world, &built.splits);
         let later: Vec<EdgeId> = later_edges(&rounds[i + 1..])
             .into_iter()
             .flat_map(|e| lineage.pieces(world, e))
             .collect();
         let sewn = second_round(world, body, specs, (round, &later), &lineage, name, met)?;
-        let mut kept = Vec::with_capacity(faces.len() + sewn.faces.len());
-        for f in faces {
-            let pieces = sewn.supports.get(&f).cloned().unwrap_or_else(|| vec![f]);
-            kept.extend(pieces.into_iter().filter(|&p| world.faces().try_get(p).is_some()));
-        }
-        kept.extend(sewn.faces);
-        faces = kept;
-        splits.extend(sewn.splits);
-        support_pieces.push(sewn.supports);
+        built.add(world, sewn);
+        check(input, world, body)?;
     }
-    let pieces = (&support_pieces[..], &faces[..]);
-    let corner_faces = chamfer_corner::cut_corners(world, body, &chamfer_corners, pieces, &mut |_: &World, cell| {
+    let pieces = (&built.support_pieces[..], &built.faces[..]);
+    let corner_faces = chamfer_corner::cut_corners(world, body, chamfer_corners, pieces, &mut |_: &World, cell| {
         name(input, cell).unwrap_or_else(|| crate::unnamed(cell))
     })?;
     if !corner_faces.is_empty() {
-        faces.extend(corner_faces);
-        faces.retain(|&f| world.faces().try_get(f).is_some());
+        built.add_corners(world, corner_faces);
         check(input, world, body)?;
     }
     // A face of the blend whose sharp rims cross bounds no region: two faces of the body reach each other in its band
     // without an edge between them. A property of the result once every round is sewn: a round may leave a rim
     // that the next one takes away.
     let first = rounds[0].chains[0].edges[0];
-    match crossed_rims(world, &faces) {
+    match crossed_rims(world, &built.faces) {
         Ok(None) => {}
         Ok(Some(crossing)) => return Err(BlendError::Unclosed(crossing, None)),
         Err((beyond, why)) => {
@@ -1697,8 +1763,7 @@ fn run_rounds(
             ));
         }
     }
-    passes_through_nothing(world, body, input)?;
-    Ok(BlendResult { faces })
+    passes_through_nothing(world, body, input)
 }
 
 /// The name `name` gives the piece of a blend that is `cell` of `world`.
@@ -1836,13 +1901,14 @@ fn phase_b(
     })
 }
 
-/// Phase C of a round. A sheet traced only after a retry fails with what made the retry necessary, whatever its sewing
-/// says; the retries by arrangement (`BlendError::is_unsewn`) then do not run.
+/// Phase C of a round. A sheet with an end Face in front of a wall fails with that wall, and one traced only after a
+/// retry with what made the retry necessary, whatever its sewing says ([`Traced::known_failure`]); the retries by
+/// arrangement (`BlendError::is_unsewn`) then do not run.
 fn phase_c(world: &mut World, chains: &[Chain], traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
     Trace::span(Span::BlendSew, Module::Operations, || {
         stitch::boundary(world, chains, traced, names)
             .and_then(stitch::Boundary::sew)
-            .map_err(|failure| traced.first_rejection.clone().unwrap_or(failure))
+            .map_err(|failure| traced.known_failure().unwrap_or(failure))
     })
 }
 
@@ -2057,6 +2123,7 @@ fn second_round(
     if chains.is_empty() {
         return Ok(Sewn {
             faces: Vec::new(),
+            wrong_ends: Vec::new(),
             splits: defined,
             supports: BTreeMap::new(),
         });
@@ -2076,7 +2143,9 @@ fn second_round(
     }
     let mut sewn = phase_c(world, &chains, &traced, names).map_err(|error| lineage.error(error, &chains))?;
     sewn.splits.splice(0..0, defined);
-    check(&lineage.input, world, body)?;
+    for (_, refusal) in &mut sewn.wrong_ends {
+        *refusal = lineage.error(refusal.clone(), &chains);
+    }
     Ok(sewn)
 }
 
@@ -2240,7 +2309,6 @@ impl Lineage {
             BlendError::AngleMisses(x, t) => BlendError::AngleMisses(e(x), t),
             BlendError::NoCap(x) => BlendError::NoCap(v(x)),
             BlendError::WallBeyondEnd(x, f) => BlendError::WallBeyondEnd(v(x), f),
-            BlendError::UntoldEnd(x) => BlendError::UntoldEnd(v(x)),
             BlendError::CornerFailed(x) => BlendError::CornerFailed(v(x)),
             BlendError::Overflow(x, y) => BlendError::Overflow(e(x), e(y)),
             BlendError::TakesAnotherEdge(x, y) => BlendError::TakesAnotherEdge(e(x), e(y)),
@@ -2346,6 +2414,47 @@ fn check(input: &World, world: &mut World, body: BodyId) -> Result<(), BlendErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A block with its Faces, and a Face that its World does not hold.
+    fn block_and_a_face_that_is_gone() -> (World, BodyId, Vec<FaceId>, FaceId) {
+        let mut world = World::new();
+        let size = Vec3::new(10.0, 10.0, 10.0);
+        let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, size);
+        let faces = world.body(body).faces().map(|f| f.id()).collect();
+        let mut larger = world.clone();
+        let other = crate::boolean_tests::block(&mut larger, 2, size, size * 2.0);
+        let gone = larger.body(other).faces().next().expect("a block has Faces").id();
+        (world, body, faces, gone)
+    }
+
+    #[test]
+    fn a_wrong_end_counts_as_long_as_a_piece_of_it_is_left() {
+        let (world, body, f, gone) = block_and_a_face_that_is_gone();
+        let v = world.body(body).vertices().next().expect("a block has corners").id();
+        let refusal = |wall: FaceId| BlendError::WallBeyondEnd(v, wall);
+        let sewn = |faces: &[FaceId], wrong: &[FaceId], supports: BTreeMap<FaceId, Vec<FaceId>>| Sewn {
+            faces: faces.to_vec(),
+            wrong_ends: wrong.iter().map(|&end| (end, refusal(end))).collect(),
+            splits: Vec::new(),
+            supports,
+        };
+        let mut built = Built::default();
+        built.add(&world, sewn(&f[..3], &f[1..3], BTreeMap::new()));
+        assert_eq!(built.faces, f[..3]);
+        assert_eq!(built.wrong_ends, [(f[1], refusal(f[1])), (f[2], refusal(f[2]))]);
+        // The next round cuts the first of both ends in two, and takes the second one away.
+        let pieces = BTreeMap::from([(f[1], vec![f[1], f[4]]), (f[2], vec![gone])]);
+        built.add(&world, sewn(&f[3..4], &[], pieces));
+        assert_eq!(built.faces, [f[0], f[1], f[4], f[3]]);
+        assert_eq!(built.wrong_ends, [(f[1], refusal(f[1])), (f[4], refusal(f[1]))]);
+        assert_eq!(built.support_pieces.len(), 2);
+        // The Face of a corner that takes nothing away leaves both, and one that takes everything leaves none.
+        built.add_corners(&world, vec![f[5]]);
+        assert_eq!(built.faces, [f[0], f[1], f[4], f[3], f[5]]);
+        assert_eq!(built.wrong_ends.len(), 2);
+        built.add_corners(&World::new(), Vec::new());
+        assert!(built.faces.is_empty() && built.wrong_ends.is_empty());
+    }
 
     #[test]
     fn strips_of_different_convexity_in_a_round_of_one_fail_instead_of_being_a_bug() {

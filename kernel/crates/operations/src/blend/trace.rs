@@ -2188,6 +2188,17 @@ impl Traced {
         p.checked_sub(self.sheet.pieces.len() - self.end_faces.len())
             .map(|e| &self.end_faces[e])
     }
+
+    /// The failure of the round if this sheet cannot be sewn, where one says more than that of the sewing: an end Face
+    /// that stands in front of a wall ([`EndFace::refusal`]), before the first rejection of the trace
+    /// ([`Self::first_rejection`]).
+    ///
+    /// # Cost
+    /// O(end Faces).
+    pub fn known_failure(&self) -> Option<BlendError> {
+        let refused = self.end_faces.iter().find_map(EndFace::refusal);
+        refused.or_else(|| self.first_rejection.clone())
+    }
 }
 
 impl SphereCorner {
@@ -2218,6 +2229,19 @@ pub(super) struct EndFace {
     pub piece: usize,
     /// How this end Face meets the Body.
     pub attachment: EndAttachment,
+    /// The wall in front of which it stands: the Vertex of its section, and a Face of those that close the band around
+    /// that Vertex ([`Builder::wall_beyond`]). It is wrong there in a finished Body. The sheet may hold it all the same:
+    /// the sewing cuts it away with what lies behind a wall that crosses the band before it, and a later round of the
+    /// same blend can take it.
+    pub wall_beyond: Option<(VertexId, FaceId)>,
+}
+
+impl EndFace {
+    /// The failure of a blend whose finished Body holds this end Face, where a wall lies beyond it.
+    pub fn refusal(&self) -> Option<BlendError> {
+        self.wall_beyond
+            .map(|(vertex, wall)| BlendError::WallBeyondEnd(vertex, wall))
+    }
 }
 
 /// The uses of the old boundary assigned to an end Face, before splitting the sheet Curves.
@@ -4993,10 +5017,8 @@ impl ChordOut {
 /// # Errors
 /// [`BlendError::NoSection`], a geometric limit on a closed chain where the supports alone prove one ([`reported`]);
 /// [`BlendError::NoCap`] where a contact curve does not leave its support within the extension beyond the end of its
-/// chain; [`BlendError::CannotExtend`] where a blend surface ends before the extension; [`BlendError::WallBeyondEnd`]
-/// and [`BlendError::UntoldEnd`] for a flat end face that would stand in front of faces that close the band, or may do so
-/// ([`Builder::check_flat_end`]); [`BlendError::Overflow`] where the options allow no resolution of an overflow;
-/// [`BlendError::IntersectionFailed`] where a crossing fails;
+/// chain; [`BlendError::CannotExtend`] where a blend surface ends before the extension; [`BlendError::Overflow`] where
+/// the options allow no resolution of an overflow; [`BlendError::IntersectionFailed`] where a crossing fails;
 /// [`BlendError::Unsupported`] for what this path does not resolve (see the module).
 ///
 /// # Cost
@@ -5047,8 +5069,6 @@ pub(super) fn trace(
                     first.unwrap_or(BlendError::Overflow(edge, crossed)),
                 ));
             }
-            // The band is built, and what its flat end stands in front of is an answer of its own.
-            Err(failure @ (BlendError::WallBeyondEnd(..) | BlendError::UntoldEnd(_))) => return Err(failure),
             // A sheet reaching farther or a notch is one more try: its failure says less than the first.
             Err(failure) => return Err(reported(world, chains, first.unwrap_or(failure))),
         }
@@ -5853,25 +5873,33 @@ fn trace_guided(
     }
     let mut end_faces = Vec::with_capacity(sections.len() + cap_sections.len() + flats.len());
     for (&(i, k), section) in &sections {
-        if section.grows == [None, None] {
-            builder.check_flat_end(&traced, (i, k), section.vertex)?;
-        }
+        let v = section.vertex;
+        let is_flat = section.grows == [None, None];
+        let wall = is_flat.then(|| builder.wall_beyond(&traced, (i, k), v)).flatten();
         pieces.push(builder.end_face(&traced[i], section, joints[&(i, k)])?);
         end_faces.push(EndFace {
             piece: i,
             attachment: EndAttachment::Section(section.grows),
+            wall_beyond: wall.map(|wall| (v, wall)),
         });
     }
     for section in cap_sections {
         let i = section.piece;
         let (face, attachment) = builder.wall_section(&traced[i], section)?;
         pieces.push(face);
-        end_faces.push(EndFace { piece: i, attachment });
+        end_faces.push(EndFace {
+            piece: i,
+            attachment,
+            wall_beyond: None,
+        });
     }
     for (flat, cross, i) in flats {
         pieces.push(builder.flat_end_face(&flat, cross)?);
-        let attachment = EndAttachment::Section([None; 2]);
-        end_faces.push(EndFace { piece: i, attachment });
+        end_faces.push(EndFace {
+            piece: i,
+            attachment: EndAttachment::Section([None; 2]),
+            wall_beyond: None,
+        });
     }
     let sheet = Sheet {
         pieces,

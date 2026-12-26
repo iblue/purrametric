@@ -411,6 +411,9 @@ struct Region {
 pub(super) struct Sewn {
     /// The new faces, in the order of the pieces.
     pub faces: Vec<FaceId>,
+    /// The flat end Faces among them that stand in front of a wall, each with the failure that names it
+    /// ([`super::trace::EndFace::refusal`]).
+    pub wrong_ends: Vec<(FaceId, BlendError)>,
     /// Every split of an edge, in the order the splits happened ([`pieces_of`] follows them); an edge none of whose
     /// pieces is left was lost with a strip or in the wedge.
     pub splits: Vec<EdgePieces>,
@@ -1905,7 +1908,9 @@ impl Boundary<'_> {
                 )],
             )
         });
+        let refusal = |&(piece, face): &(usize, FaceId)| Some((face, traced.end_face(piece)?.refusal()?));
         Ok(Sewn {
+            wrong_ends: faces.iter().filter_map(refusal).collect(),
             faces: faces.into_iter().map(|(_, f)| f).collect(),
             splits: split_pieces,
             supports: support_pieces,

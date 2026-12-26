@@ -1331,9 +1331,6 @@ impl Coded for BlendError {
             BlendError::WallBeyondEnd(..) => {
                 data.segment("WallBeyondEnd");
             }
-            BlendError::UntoldEnd(_) => {
-                data.segment("UntoldEnd");
-            }
             BlendError::CornerFailed(_) => {
                 data.segment("CornerFailed");
             }

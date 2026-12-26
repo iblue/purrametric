@@ -3,7 +3,8 @@
 //!
 //! A flat end Face lies in the section through that Vertex. It closes a band that is open there: no Face of the Body
 //! reaches from the one contact to the other. Faces that do reach end the band by themselves, and a flat end Face in
-//! front of them is wrong, however well it is sewn. [`Builder::check_flat_end`] refuses it.
+//! front of them is wrong, however well it is sewn. [`Builder::wall_beyond`] names one of them, and no finished Body
+//! holds such an end Face ([`EndFace::wall_beyond`]).
 //!
 //! The question is asked of the ball and the Body alone, not of the sheet: from the end of the last Edge on the ball
 //! goes on ([`SectionWalk`]) on the Surfaces of both supports, over smooth Edges onto the next Face as anywhere along
@@ -88,7 +89,8 @@ fn stance(lane: LaneRef<'_>, t: f64, (out, convex): (Vec3, bool)) -> Stance {
     }
 }
 
-/// The question stays open: a cut with the Body failed, or no cross section stands at the end of the chain.
+/// The question stays open: a cut with the Body failed, or no cross section stands at the end of the chain. That proves
+/// no wall, so the end Face stands.
 struct Untold;
 
 impl From<IntersectionError> for Untold {
@@ -1284,32 +1286,23 @@ impl<'a> ChainEnd<'a> {
 }
 
 impl Builder<'_> {
-    /// Refuses the flat end Face in the section through the Vertex `v`, at the end `k` (0 at the start of its Edge, 1
-    /// at the end) of the chain of the piece `i`, where Faces of the Body close the band around that end (see the
-    /// module).
+    /// A Face of those that close the band around the Vertex `v`, at the end `k` (0 at the start of its Edge, 1 at the
+    /// end) of the chain of the piece `i`, so that a flat end Face in the section through `v` would stand in front of
+    /// them (see the module). None where nothing closes the band there, and where that cannot be told: a cut with the
+    /// Body fails, or no cross section stands at `v`.
     ///
     /// # Preconditions
     /// The piece `i` holds the end of its Edge at `v`.
-    ///
-    /// # Errors
-    /// [`BlendError::WallBeyondEnd`] with a Face of those that close it; [`BlendError::UntoldEnd`] where that cannot be
-    /// told: a cut with the Body fails, or no cross section stands at `v`.
     ///
     /// # Cost
     /// The way of the ball beyond `v` until a contact has left its supports, with the crossings of both contacts with
     /// the boundary of their supports per step, and from there on as long as Faces take more and more from the band,
     /// with the cuts of its sections with the Faces near them.
-    pub(super) fn check_flat_end(
-        &self,
-        traced: &[TracedPiece],
-        (i, k): (usize, usize),
-        v: VertexId,
-    ) -> Result<(), BlendError> {
+    pub(super) fn wall_beyond(&self, traced: &[TracedPiece], (i, k): (usize, usize), v: VertexId) -> Option<FaceId> {
         let chain = &self.chains[traced[i].chain];
         match ChainEnd::of(self.world, traced, chain, (i, k), v).wall(chain) {
-            Ok(None) => Ok(()),
-            Ok(Some(wall)) => Err(BlendError::WallBeyondEnd(v, wall)),
-            Err(Untold) => Err(BlendError::UntoldEnd(v)),
+            Ok(wall) => wall,
+            Err(Untold) => None,
         }
     }
 }

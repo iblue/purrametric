@@ -90,7 +90,7 @@ struct Uncovered {
 }
 
 /// Blend failures for which a walkthrough or an explanation must be present.
-const BLEND_CODES: [&str; 37] = [
+const BLEND_CODES: [&str; 36] = [
     "Operation.Blend.LaminarEdge",
     "Operation.Blend.SlitEdge",
     "Operation.Blend.SmoothEdge",
@@ -103,7 +103,6 @@ const BLEND_CODES: [&str; 37] = [
     "Operation.Blend.AngleMisses",
     "Operation.Blend.NoCap",
     "Operation.Blend.WallBeyondEnd",
-    "Operation.Blend.UntoldEnd",
     "Operation.Blend.CornerFailed",
     "Operation.Blend.Overflow",
     "Operation.Blend.CannotExtend",

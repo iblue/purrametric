@@ -293,10 +293,9 @@ pub(crate) fn blend_failure(world: &World, failure: BlendFailure) -> FeatureErro
         | BlendError::CourseWithoutLength(e) => (vec![world.edge_name(*e)], None),
         // The feature names a control by its place.
         BlendError::ControlOffRun(_) | BlendError::ControlsCoincide(..) => (Vec::new(), None),
-        BlendError::ChainConflict(v)
-        | BlendError::NoCap(v)
-        | BlendError::UntoldEnd(v)
-        | BlendError::CornerFailed(v) => (vec![world.vertex_name(*v)], None),
+        BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => {
+            (vec![world.vertex_name(*v)], None)
+        }
         BlendError::WallBeyondEnd(v, f) => (vec![world.vertex_name(*v), world.face_name(*f)], None),
         BlendError::NoSection(e, _) | BlendError::CannotRunOut(e, _) | BlendError::AngleMisses(e, _) => {
             let edge = world.edge_name(*e);

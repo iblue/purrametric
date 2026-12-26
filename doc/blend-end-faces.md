@@ -4,7 +4,7 @@ A chain of blended Edges ends at a Vertex where it does not go on: the selection
 
 ## Goal
 
-A flat end Face stands only where the band is open: where no Face of the Body, nor several of them together, reach from the one contact to the other. In front of Faces that do reach, a flat end is wrong, however well it is sewn. Between it and those Faces a rest of what the blend has to take away stays (at a concave Edge: a gap that it has to fill). Such a blend is refused, and the refusal names the Vertex and a Face of those that close the band.
+A flat end Face stands only where the band is open: where no Face of the Body, nor several of them together, reach from the one contact to the other. In front of Faces that do reach, a flat end is wrong, however well it is sewn. Between it and those Faces a rest of what the blend has to take away stays (at a concave Edge: a gap that it has to fill). A blend whose finished Body holds such a Face is refused, and the refusal names the Vertex and a Face of those that close the band.
 
 ## Principle
 
@@ -14,9 +14,11 @@ A flat end Face stands only where the band is open: where no Face of the Body, n
 |---|---|
 | Nothing ends the band. | Stands. |
 | A Face ends the band, or several do together. | Refused with `WallBeyondEnd`: the Vertex and a Face of those that end it. |
-| Not to be told: a cut with the Body fails, or no cross section stands at the Vertex. | Refused with `UntoldEnd`: the Vertex. |
+| Not to be told: a cut with the Body fails, or no cross section stands at the Vertex. | Stands. A question without an answer proves nothing against it. |
 
 Every flat end Face of a round or a chamfer is asked at one [place](../kernel/crates/operations/src/blend/trace/wall_ahead.rs), whichever step of the search has made it.
+
+**Only what is left in the finished Body is refused.** The question is asked while the sheet of the blend is laid out, before it is sewn into the Body. The sheet can hold a flat end Face that the Body never gets: the sewing cuts it away with everything that lies behind a wall which crosses the band before it, and where convex and concave Edges are blended one after the other, the later blend can take the end of the earlier one. So the answer stays with the end Face and decides only once the whole blend is built. A blend that fails after such a Face was laid out is refused with `WallBeyondEnd` as well: that Face is wrong for a known reason, and what fails after it can be a consequence.
 
 ## What ends a band
 

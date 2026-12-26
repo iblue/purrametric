@@ -452,10 +452,6 @@ error = "Operation.Blend.CourseWithoutLength"
 reason = "Needs an edge with a course whose arc length the quadrature cannot reach within its tolerance: the curves of the edges are smooth over their ranges, and no model has one that is not."
 
 [[uncovered]]
-error = "Operation.Blend.UntoldEnd"
-reason = "Needs an open end at which no cross section of the blend stands on the Surfaces of both supports, or a cut of a section with the Body that fails. The band has a section at its end wherever it was built up to there, and no model in the parts reaches it."
-
-[[uncovered]]
 error = "Operation.Blend.ConsumesBody"
 reason = "Needs rounds whose regions all lose their boundary, or a choice of regions that fails. The rims of a cylinder as high as wide now close around a ball, and no model in the parts reaches it."
 

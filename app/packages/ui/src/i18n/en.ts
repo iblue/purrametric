@@ -2298,7 +2298,6 @@ export const en = {
   'error.Operation.Blend.NoCap': 'The round or chamfer cannot be closed at {o0}.',
   'error.Operation.Blend.WallBeyondEnd':
     'At {o0} the round or chamfer has to end at {o1}, but it cannot be joined to it there.',
-  'error.Operation.Blend.UntoldEnd': 'Could not determine how the round or chamfer ends at {o0}.',
   'error.Operation.Blend.CornerFailed': 'The corner at {o0} could not be built.',
   'error.Operation.Blend.IntersectionFailed': 'An intersection of the round or chamfer failed.',
   'error.Operation.Blend.WrongMaterial':

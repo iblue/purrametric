@@ -70,7 +70,7 @@ fn band_on(
 }
 
 /// The Face that ends the blend of `edge` in `section` around its end at `p`, whether the kernel closes it there with
-/// Faces of the Body or refuses a flat Face in front of them; none where a flat Face may stand there.
+/// Faces of the Body or lays out a flat Face in front of them; none where a flat Face may stand there.
 fn wall_at(world: &World, (body, edge): (BodyId, EdgeId), section: &BlendSection, p: Vec3) -> Option<FaceId> {
     let (chains, traced) = band_on(world, (body, edge), section);
     let end = world
@@ -80,10 +80,6 @@ fn wall_at(world: &World, (body, edge): (BodyId, EdgeId), section: &BlendSection
         .expect("an end of the Edge")
         .id();
     match traced {
-        Err(BlendError::WallBeyondEnd(v, wall)) => {
-            assert_eq!(v, end, "the other end of the Edge is closed by the Body");
-            Some(wall)
-        }
         Ok(Tracing::Traced(traced)) => {
             let k = usize::from(world.edge(edge).end().is_some_and(|v| v.id() == end));
             let holds = |p: &super::TracedPiece| {
@@ -401,6 +397,37 @@ fn pin_in_a_wide_bore(world: &mut World) -> (BodyId, EdgeId, [Vec3; 2]) {
     let y = sqrt(100.0 - x * x);
     let ends = [Vec3::new(x, -y, 10.0), Vec3::new(x, y, 10.0)];
     (body, edge_between(world, body, ends[0], ends[1]), ends)
+}
+
+#[test]
+fn a_flat_end_face_keeps_the_wall_beyond_it() {
+    // The band of the round is laid out with its flat end Faces, and each of them names the bore: only a finished Body
+    // that holds one is refused. The sheet of a round that nothing ends names none.
+    let mut world = World::new();
+    let (body, arc, ends) = pin_in_a_wide_bore(&mut world);
+    let bore = face_at(&world, body, Vec3::new(11.04, 0.0, 8.0));
+    let round = BlendSection::circular(Law::Constant(1.0));
+    let Ok(Tracing::Traced(traced)) = band_on(&world, (body, arc), &round).1 else {
+        panic!("the band has a section at both ends");
+    };
+    assert_eq!(traced.end_faces.len(), 2);
+    for end in &traced.end_faces {
+        let (v, wall) = end.wall_beyond.expect("the bore ends the band");
+        assert_eq!(wall, bore);
+        let p = world.vertex(v).point();
+        assert!(ends.iter().any(|x| x.coincides(p, LINEAR_RESOLUTION)), "{p:?}");
+        assert_eq!(end.refusal(), Some(BlendError::WallBeyondEnd(v, bore)));
+    }
+    assert_eq!(traced.known_failure(), traced.end_faces[0].refusal());
+
+    let mut world = World::new();
+    let (body, edge) = step_on_the_top(&mut world, 20.0);
+    let Ok(Tracing::Traced(traced)) = band_on(&world, (body, edge), &round).1 else {
+        panic!("the band has a section at its end");
+    };
+    assert!(!traced.end_faces.is_empty());
+    assert!(traced.end_faces.iter().all(|end| end.refusal().is_none()));
+    assert_eq!(traced.known_failure(), None);
 }
 
 #[test]
