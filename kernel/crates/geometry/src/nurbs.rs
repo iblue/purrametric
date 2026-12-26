@@ -3033,7 +3033,7 @@ impl<P> fmt::Display for Nurbs<P> {
 mod tests {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 
-    use pm_numerics::{SplitMix64, cos, sin};
+    use pm_numerics::{SplitMix64, cos, sin, sin_cos};
 
     use super::*;
     use crate::pieces::{Pieces, SplineEnds};
@@ -4340,6 +4340,34 @@ mod tests {
             NurbsCurve::new(k, line, vec![1.0, -1.0, 1.0, 1.0]),
             Err(NurbsError::Weight(1))
         );
+    }
+
+    #[test]
+    fn a_curve_that_turns_back_on_a_line_is_refused_however_it_lies_and_wherever_it_turns() {
+        // Control values along the line: out and back with the turn at a half, where a halving of the span meets it, at
+        // a third and at a quarter; and out alone, once with the last steps a hundred thousand times shorter.
+        let turned = [
+            vec![0.0, 7.0, 6.0, 5.0, 4.0],
+            vec![0.0, 1.0, 0.0],
+            vec![0.0, 1.0, -1.0],
+            vec![0.0, 1.0, -2.0],
+        ];
+        let onwards = [vec![0.0, 1.0, 2.0, 3.0, 4.0], vec![0.0, 1.0, 1.00001, 1.00002]];
+        for k in 0..200 {
+            let (sin, cos) = sin_cos(TAU * f64::from(k) / 200.0);
+            let along = Vec3::new(cos, sin, 0.3 * sin).normalized().expect("not zero");
+            let from = Vec3::new(37.0 * sin, -52.0, 11.0 * cos);
+            let on = |values: &[f64]| NurbsCurve::bezier(values.iter().map(|&s| from + along * (11.67 * s)).collect());
+            for values in &turned {
+                assert!(
+                    matches!(on(values), Err(NurbsError::Singular(_))),
+                    "{values:?} along {along:?}"
+                );
+            }
+            for values in &onwards {
+                assert!(on(values).is_ok(), "{values:?} along {along:?}");
+            }
+        }
     }
 
     #[test]
