@@ -244,7 +244,8 @@ struct Screened {
 
 /// The search of [`BlendSurface::nearest`] for one point: the point in the world and in the space of the definition,
 /// the region, the accuracy and the best candidate so far; for [`BlendSurface::within`] the distance `cap` the search
-/// only decides against.
+/// only decides against. The search runs in the space of the definition: the accuracy, the distance of the candidate
+/// and the cap are lengths there.
 struct Search<'b> {
     blend: &'b BlendSurface,
     p: Vec3,
@@ -316,7 +317,7 @@ impl BlendSurface {
             p,
             q: self.placement.inverse().apply_point(p),
             region: self.held_region(region),
-            accuracy,
+            accuracy: self.length_in_definition(accuracy),
             best: None,
             cap: None,
         };
@@ -353,9 +354,9 @@ impl BlendSurface {
             p,
             q: self.placement.inverse().apply_point(p),
             region: self.held_region(region),
-            accuracy,
+            accuracy: self.length_in_definition(accuracy),
             best: None,
-            cap: Some(distance),
+            cap: Some(self.length_in_definition(distance)),
         };
         search.scan();
         if search.best.is_none() {
@@ -780,7 +781,9 @@ impl Search<'_> {
         if !self.station(at.x).free {
             return;
         }
-        if let Ok(uv) = foot(self.blend, self.p, at, self.region, self.accuracy) {
+        // The foot is sought on the surface in the world.
+        let accuracy = self.blend.length_in_world(self.accuracy);
+        if let Ok(uv) = foot(self.blend, self.p, at, self.region, accuracy) {
             let d = self.q.dist(self.blend.local_circle(uv.x).at(uv.y));
             self.consider(uv, d);
         }

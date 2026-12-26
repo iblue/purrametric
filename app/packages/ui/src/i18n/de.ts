@@ -2480,8 +2480,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Kanten von {o0} würden aneinander vorbeilaufen: Die Dicke ist zu groß für die Fläche.',
   'error.Operation.Thicken.Unclosed': 'Die Flächen um {o0} schließen die Lücke nicht, die sie hinterlässt.',
   'error.Operation.Thicken.SidesDoNotClose': 'Die Seitenflächen schließen sich bei {o0} nicht mit einer geraden Kante.',
-  'error.Operation.Image.Surface':
-    'Die Fläche von {o0} lässt sich nicht skalieren: Für Verrundungen und Fasen ist das Skalieren noch nicht verfügbar.',
+  'error.Operation.Image.Surface': 'Die Fläche von {o0} lässt sich nicht skalieren.',
   'error.Operation.Image.Curve': 'Die Kurve von {o0} lässt sich nicht skalieren.',
   'error.Operation.Image.Tolerance': 'Skaliert wächst die Toleranz von {o0} über die Grenze des Modells.',
   'error.Operation.Thicken.SideFails': 'Die Seitenfläche entlang {o0} ließ sich nicht bauen.',
