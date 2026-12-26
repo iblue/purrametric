@@ -1,9 +1,9 @@
-//! The offset of what a derivation yields (Offset Entities): chains of lines, arcs and fixed Curves moved by a
-//! distance, with its corners closed again, and every circle grown or shrunk.
+//! The offset of what a derivation yields (Offset Entities): chains of curves moved by a distance, with its corners
+//! closed again, and every circle grown or shrunk.
 //!
-//! **Chains.** Lines, arcs and fixed Curves that share an end point form chains; a chain ends where its end belongs to
-//! one entity or to more than two, and a chain whose last entity ends where its first starts is closed. A face converted
-//! before yields its loops as closed chains. A closed fixed Curve is a chain on its own.
+//! **Chains.** Curves that share an end point form chains; a chain ends where its end belongs to one entity or to more
+//! than two, and a chain whose last entity ends where its first starts is closed. A face converted before yields its
+//! loops as closed chains. A closed curve that is no circle is a chain on its own.
 //!
 //! **Side.** A positive distance moves a closed chain outward, away from the area it encloses (to the right of a chain
 //! that runs counterclockwise). It moves an open chain away from the first of the areas (faces and regions) the chain
@@ -15,14 +15,13 @@
 //!
 //! **Pieces and corners.** A chain is moved as a chain of curves in the plane of the sketch
 //! ([`GeometricAlgorithmsChain::offset_in`] with round joins): a line moves along its normal, an arc keeps its centre
-//! and changes its radius. A fixed Curve stays fixed, with a fit of its parallel where necessary.
-//! Where two neighbours meet at an angle, their offsets part on the outside of the corner and
+//! and changes its radius. The parallel of every other curve, of an ellipse, a conic, a spline or a fixed Curve, is
+//! none of its kind, and becomes a fixed Curve, a fit where it has no closed form. Where two neighbours meet at an angle, their offsets part on the outside of the corner and
 //! are joined by an arc around the corner with the distance as radius, named `Corner` after the two entities, as
 //! offsets do in common sketchers; on its inside they are cut back to their crossing nearest the corner, which takes
 //! the place of the corner. Neighbours that meet tangentially need neither. An arc whose radius would not stay above
-//! the linear resolution, a piece cut back to nothing, neighbours whose offsets cross nowhere and a chain that runs
-//! back at a corner cannot be offset; nor can an ellipse or a spline, whose offsets are neither ellipses nor splines
-//! through points.
+//! the linear resolution, a curve moved to its centre of curvature or past it, a piece cut back to nothing, neighbours
+//! whose offsets cross nowhere and a chain that runs back at a corner cannot be offset; nor can a text.
 //!
 //! **Keys.** An offset entity keeps the key of its entity; a corner point that stays one point keeps the key of the
 //! corner, and so does the free end of a chain. Where one point becomes several, the ends of the pieces are keyed `End`
@@ -45,7 +44,7 @@ use pm_numerics::{
 
 use crate::area_sense;
 use crate::curve::{beyond_resolution, placed_curve};
-use crate::derivation::{Derived, DerivedKey};
+use crate::derivation::{Derived, DerivedEntity, DerivedKey};
 use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, FixedCurveEntity, LineEntity};
 use crate::error::SketchError;
 
@@ -90,7 +89,7 @@ struct Piece {
     reversed: bool,
 }
 
-/// A chain of lines and arcs.
+/// A chain of curves.
 #[derive(Clone, Debug)]
 struct Chain {
     pieces: Vec<Piece>,
@@ -134,9 +133,9 @@ impl JoinKeys {
 }
 
 impl Derived {
-    /// The offset of this yield by `distance`, as chains of lines, arcs and fixed Curves moved to the
-    /// side the sign chooses, their corners closed by arcs or cut back, its circles grown or shrunk. Points that no
-    /// entity uses, and point entities, are left out.
+    /// The offset of this yield by `distance`, as chains of its curves moved to the side the sign chooses, their
+    /// corners closed by arcs or cut back, its circles grown or shrunk. Points that no entity uses, and point entities,
+    /// are left out.
     ///
     /// # Parameters
     /// - `distance`: how far, with the side as its sign (see the module).
@@ -152,9 +151,8 @@ impl Derived {
     ///
     /// # Errors
     /// [`SketchError::NotOffsettable`] with the source of an entity whose offset degenerates: an arc or a circle whose
-    /// radius would not stay above the linear resolution, a line cut back to nothing, or neighbours whose offsets
-    /// cross nowhere, or a fixed Curve that cannot be moved regularly. An ellipse entity, a spline entity or
-    /// text also gives this error.
+    /// radius would not stay above the linear resolution, a line cut back to nothing, neighbours whose offsets cross
+    /// nowhere, or another curve that cannot be moved regularly. A text also gives this error.
     ///
     /// # Cost
     /// O(entities · (points + `beside`)) for the chains, the keys and the areas, an intersection per inner corner, a
@@ -190,17 +188,8 @@ impl Derived {
             "an offset has a finite distance not zero"
         );
         let mut out = Derived::default();
-        if let Some(e) = self.entities.iter().find(|e| {
-            matches!(
-                e.geometry,
-                EntityGeometry::Ellipse(_)
-                    | EntityGeometry::EllipticalArc(_)
-                    | EntityGeometry::Conic(_)
-                    | EntityGeometry::InterpolatingSpline(_)
-                    | EntityGeometry::ControlPointSpline(_)
-                    | EntityGeometry::Text(_)
-            )
-        }) {
+        let is_text = |e: &&DerivedEntity| matches!(e.geometry, EntityGeometry::Text(_));
+        if let Some(e) = self.entities.iter().find(is_text) {
             return Err(SketchError::NotOffsettable(source_of(&e.key)));
         }
         for e in &self.entities {
@@ -350,19 +339,24 @@ impl Derived {
 
     /// The endpoint indices of an entity that participates in a chain through shared points.
     fn ends_of(&self, entity: usize) -> Option<(usize, usize)> {
+        self.entities[entity].geometry.ends()
+    }
+
+    /// Whether the entity is a closed curve that is a chain on its own: every one but a circle, which stays one.
+    fn is_chain_alone(&self, entity: usize) -> bool {
         match &self.entities[entity].geometry {
-            EntityGeometry::Line(l) => Some((l.start, l.end)),
-            EntityGeometry::Arc(a) => Some((a.start, a.end)),
-            EntityGeometry::FixedCurve(f) => f.ends.map(|[a, b]| (a, b)),
-            EntityGeometry::Point(_)
-            | EntityGeometry::Circle(_)
-            | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::Conic(_)
+            EntityGeometry::Ellipse(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
+            | EntityGeometry::FixedCurve(_) => self.ends_of(entity).is_none(),
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Conic(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedPlane(_) => None,
+            | EntityGeometry::FixedPlane(_) => false,
         }
     }
 
@@ -447,9 +441,7 @@ impl Derived {
             }
         }
         for e in 0..self.entities.len() {
-            if let EntityGeometry::FixedCurve(f) = &self.entities[e].geometry
-                && f.ends.is_none()
-            {
+            if self.is_chain_alone(e) {
                 chains.push(Chain {
                     pieces: vec![Piece {
                         entity: e,
@@ -600,10 +592,8 @@ impl Derived {
             };
             let start = out.point(start_key, m.start);
             let end = out.point(end_key, m.end);
-            if matches!(
-                self.entities[chain.pieces[i].entity].geometry,
-                EntityGeometry::FixedCurve(_)
-            ) {
+            let source = &self.entities[chain.pieces[i].entity].geometry;
+            if !matches!(source, EntityGeometry::Line(_) | EntityGeometry::Arc(_)) {
                 let ends = if m.piece.reversed { [end, start] } else { [start, end] };
                 out.entity(key_of(i).clone(), fixed(Some(ends)));
                 continue;
@@ -689,10 +679,15 @@ fn source_of(key: &DerivedKey) -> Name {
 mod tests {
     use std::f64::consts::FRAC_1_SQRT_2 as HALF_SQRT2;
 
-    use pm_geometry::CurveEval;
+    use pm_geometry::{CubicEnds, CurveEval};
 
     use super::*;
     use crate::entity::EntityGeometry as G;
+    use crate::entity::{
+        ConicEntity, ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, InterpolatingSplineEntity,
+    };
+    use crate::test_support::sample_text;
+    use crate::text::TextEntity;
 
     /// A name of an object of the model, made up for the tests.
     fn model(number: u32) -> Name {
@@ -1349,16 +1344,199 @@ mod tests {
         }
     }
 
+    /// How far a parallel may lie from its distance: no farther than two places that count as one.
+    const FITTED: f64 = LINEAR_RESOLUTION;
+
+    /// Places along the curve of an entity of a yield, its ends among them.
+    fn along(d: &Derived, entity: usize) -> Vec<Vec3> {
+        const PARTS: usize = 40;
+        let placed = placed_curve(&d.entities[entity].geometry.map(|&k| d.at(k)));
+        let placed = placed.ok().flatten().expect("a curve");
+        let places = pm_numerics::part_bounds(placed.t0, placed.t1, PARTS);
+        places.map(|t| placed.curve.eval(t)).collect()
+    }
+
+    /// Asserts that the entity of the offset lies at the distance `by` from the curve of the entity of `source`.
+    fn assert_parallel(source: &Derived, of: usize, offset: &Derived, entity: usize, by: f64) {
+        let placed = placed_curve(&source.entities[of].geometry.map(|&k| source.at(k)));
+        let placed = placed.ok().flatten().expect("a curve");
+        for place in along(offset, entity) {
+            let (_, distance) = placed.curve.project(place, placed.t0, placed.t1);
+            assert!(
+                (distance - by.abs()).abs() < FITTED,
+                "{distance} at {place:?}, not {by}"
+            );
+        }
+    }
+
+    /// One entity of every kind that has a parallel of no kind of its own, on points of its own.
+    fn curves() -> Vec<(&'static str, Derived)> {
+        type Build = fn(&mut dyn FnMut(f64, f64) -> usize) -> G<usize>;
+        let builds: [(&str, Build); 7] = [
+            ("ellipse", |at| {
+                let (center, major, minor) = (at(0.0, 0.0), at(8.0, 0.0), at(0.0, 5.0));
+                G::Ellipse(EllipseEntity { center, major, minor })
+            }),
+            ("elliptical arc", |at| {
+                let (center, major, minor) = (at(0.0, 0.0), at(8.0, 0.0), at(0.0, 5.0));
+                let mid = at(8.0 * HALF_SQRT2, 5.0 * HALF_SQRT2);
+                G::EllipticalArc(EllipticalArcEntity {
+                    center,
+                    major,
+                    minor,
+                    start: major,
+                    mid,
+                    end: minor,
+                })
+            }),
+            ("conic", |at| {
+                let (start, end, apex) = (at(0.0, 0.0), at(20.0, 0.0), at(10.0, 10.0));
+                let shoulder = at(10.0, 4.0);
+                G::Conic(ConicEntity {
+                    start,
+                    end,
+                    apex,
+                    shoulder,
+                })
+            }),
+            ("spline", |at| {
+                G::InterpolatingSpline(InterpolatingSplineEntity {
+                    points: vec![at(0.0, 0.0), at(10.0, 6.0), at(22.0, 3.0), at(35.0, 12.0)],
+                    ends: CubicEnds::Open([None, None]),
+                    nodes: None,
+                })
+            }),
+            ("closed spline", |at| {
+                G::InterpolatingSpline(InterpolatingSplineEntity {
+                    points: vec![at(20.0, 0.0), at(0.0, 15.0), at(-20.0, 0.0), at(0.0, -15.0)],
+                    ends: CubicEnds::Closed,
+                    nodes: None,
+                })
+            }),
+            ("control points", |at| {
+                G::ControlPointSpline(ControlPointSplineEntity {
+                    points: vec![at(0.0, 0.0), at(10.0, 12.0), at(20.0, 12.0), at(30.0, 0.0)],
+                    degree: 3,
+                    closed: false,
+                    knots: None,
+                })
+            }),
+            ("closed control points", |at| {
+                G::ControlPointSpline(ControlPointSplineEntity {
+                    points: vec![at(20.0, 0.0), at(0.0, 20.0), at(-20.0, 0.0), at(0.0, -20.0)],
+                    degree: 3,
+                    closed: true,
+                    knots: None,
+                })
+            }),
+        ];
+        let built = builds.into_iter().map(|(name, build)| {
+            let (mut d, mut number) = (Derived::default(), 0);
+            let geometry = build(&mut |x, y| {
+                number += 1;
+                d.point(key(number), Vec3::new(x, y, 0.0))
+            });
+            d.entity(key(100), geometry);
+            (name, d)
+        });
+        built.collect()
+    }
+
     #[test]
-    fn an_ellipse_cannot_be_offset() {
+    fn a_curve_of_every_kind_has_a_parallel_on_both_sides() {
+        for (name, source) in curves() {
+            for by in [1.0, -1.0] {
+                let offset = source
+                    .offset(by, &[])
+                    .unwrap_or_else(|e| panic!("{name} by {by}: {e:?}"));
+                let [entity] = &offset.entities[..] else {
+                    panic!("{name}: one curve gives one parallel")
+                };
+                assert_eq!(entity.key, key(100), "{name}");
+                let G::FixedCurve(parallel) = &entity.geometry else {
+                    panic!("{name}: the parallel is a fixed curve")
+                };
+                assert_parallel(&source, 0, &offset, 0, by);
+                // Its ends are those of the source, moved, under their keys; a closed curve has none.
+                let ends = source.ends_of(0);
+                assert_eq!(parallel.ends.is_some(), ends.is_some(), "{name}");
+                assert_eq!(offset.points.len(), if ends.is_some() { 2 } else { 0 }, "{name}");
+                for end in ends.into_iter().flat_map(|(a, b)| [a, b]) {
+                    let moved = position(&offset, &source.points[end].key);
+                    assert!((moved.dist(source.at(end)) - 1.0).abs() < FITTED, "{name}: an end");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_closed_curve_of_every_kind_grows_by_a_positive_distance() {
+        for (name, source) in curves().into_iter().filter(|(_, d)| d.ends_of(0).is_none()) {
+            let reach = |d: &Derived| along(d, 0).into_iter().map(Vec3::length).fold(0.0, f64::max);
+            let grown = |by: f64| reach(&source.offset(by, &[]).expect("offsets")) - reach(&source);
+            assert!((grown(1.0) - 1.0).abs() < 1e-3, "{name}: {}", grown(1.0));
+            assert!((grown(-1.0) + 1.0).abs() < 1e-3, "{name}: {}", grown(-1.0));
+        }
+    }
+
+    #[test]
+    fn a_curve_moved_past_its_centre_of_curvature_cannot_be_offset() {
+        // The ellipse of the semi-axes 8 and 5 turns with the radius 25/8 at the ends of the longer one.
+        let (_, ellipse) = curves().swap_remove(0);
+        assert!(ellipse.offset(-3.0, &[]).is_ok());
+        assert_eq!(ellipse.offset(-3.2, &[]), Err(SketchError::NotOffsettable(model(100))));
+        assert!(ellipse.offset(3.2, &[]).is_ok());
+    }
+
+    #[test]
+    fn a_chain_of_curves_of_several_kinds_stays_a_chain() {
+        // A line, a spline that goes on from it at a corner, and a conic that goes on from that.
         let mut d = Derived::default();
-        let center = d.point(key(1), Vec3::ZERO);
-        let major = d.point(key(2), Vec3::new(4.0, 0.0, 0.0));
-        let minor = d.point(key(3), Vec3::new(0.0, 2.0, 0.0));
+        let mut at = |n, x: f64, y: f64| d.point(key(n), Vec3::new(x, y, 0.0));
+        let (a, b, c) = (at(1, -20.0, 0.0), at(2, 0.0, 0.0), at(3, 10.0, 8.0));
+        let (e, apex, shoulder) = (at(4, 14.0, 26.0), at(5, 16.0, 16.0), at(6, 14.0, 16.5));
+        d.entity(key(11), G::Line(LineEntity { start: a, end: b }));
         d.entity(
-            key(10),
-            G::Ellipse(crate::entity::EllipseEntity { center, major, minor }),
+            key(12),
+            G::InterpolatingSpline(InterpolatingSplineEntity {
+                points: vec![b, c],
+                ends: CubicEnds::Open([None, None]),
+                nodes: None,
+            }),
         );
+        d.entity(
+            key(13),
+            G::Conic(ConicEntity {
+                start: c,
+                end: e,
+                apex,
+                shoulder,
+            }),
+        );
+        // To the left, the inner side of both corners: cut back at them, each at one point.
+        let inner = d.offset(1.0, &[]).expect("offsets");
+        assert_eq!((inner.entities.len(), inner.points.len()), (3, 4));
+        // To the right each corner gets an arc.
+        let outer = d.offset(-1.0, &[]).expect("offsets");
+        let is_arc = |e: &&DerivedEntity| matches!(e.geometry, G::Arc(_));
+        assert_eq!(
+            (outer.entities.len(), outer.entities.iter().filter(is_arc).count()),
+            (5, 2)
+        );
+        for (offset, by) in [(&inner, 1.0), (&outer, -1.0)] {
+            for (entity, _) in offset.entities.iter().enumerate().filter(|(_, e)| !is_arc(e)) {
+                let of = d.entities.iter().position(|s| s.key == offset.entities[entity].key);
+                assert_parallel(&d, of.expect("the source"), offset, entity, by);
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_cannot_be_offset() {
+        let mut d = Derived::default();
+        let (origin, top) = (d.point(key(1), Vec3::ZERO), d.point(key(2), Vec3::Y * 5.0));
+        let content = sample_text("A");
+        d.entity(key(10), G::Text(TextEntity { origin, top, content }));
         assert_eq!(d.offset(1.0, &[]), Err(SketchError::NotOffsettable(model(10))));
     }
 }
