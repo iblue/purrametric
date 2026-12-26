@@ -1,0 +1,17 @@
+description = "Bug report 2026-12-26-193454: Fillet 2 (r = 9) along the bottom rim of a Loft from two crossing circles to a rectangle failed with Operation.Blend.NoCap at a corner where the circles cross. The outline of the bottom turns back there by 112 degrees, and the walls lean outwards: the contact curves of both blends cross 2.0 and 2.2 widths of their strips beyond the corner, just farther than their sheets reached. The reporter expected it to build; it builds now."
+
+# The volume by the sizes below, which built before: a polynomial through the volumes at r = 8.3, 8.4 … 8.9 gives
+# 672475.062750 at 9. The round takes 3748.98 of 676224.04, less than the tolerance of the volume, so a flat end at one
+# of the two corners would show only in the counts: the Loft has 8 Faces, and each of its six bottom Edges adds one. The
+# counts of Edges and Vertices are those the kernel computed (24 − 36 + 14 = 2).
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 0
+volume = 672475.0627518728
+area = 49447.09529022111
+centroid = [-1.3260700283069327, -0.0023228413113649472, 30.033619020974385]

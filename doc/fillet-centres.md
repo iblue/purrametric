@@ -354,6 +354,25 @@ A crease can be locally smooth for the ball where one contact reaches it. The su
 
 A unique meeting and the whole cut have to fit on the participating pieces. An unresolved crossing or a cut spanning a change of support cannot close a piece by itself. Only after every cap passes validation can the [tracer](../kernel/crates/operations/src/blend/trace.rs) discard the parts beyond a mitre. Otherwise the complete extensions remain available for the sheet intersection.
 
+### A mitre that begins beyond the Vertex
+
+Where the outline of the common Face turns back at the Vertex (the tip of a notch, the neck between two columns that run into each other), both contact Curves go on past the Vertex inside that Face and cross there. The result is what the two runs take together, so the mitre begins at that crossing however far away it lies, and an end Face at the Vertex would leave material that the other run takes.
+
+For straight Edges whose outline opens by φ and strips of the widths a and b, the crossing lies (b + a · cos φ) / sin φ beyond the Vertex on the Edge of a, for equal widths a / tan(φ / 2): one width at a square notch, 2 at 53°, 5.7 at 20°. On Edges that bend towards the inside of the Face it lies farther. The contact circles on the top of two columns of the radius 10, whose axes stand 16 apart, cross 1.5 widths beyond the corners for a round of 1, measured along them, 2.1 widths for one of 1.9, and at a round of 2 they only touch, 2.6 widths beyond: the neck between the corners closes.
+
+No tangent plane at the Vertex tells this place on a bent Edge, so the [search](../kernel/crates/operations/src/blend/trace/mitre_reach.rs) follows both contact Curves. The sheets are built first, as at any end, and their own contact Curves are intersected: that finds the crossing where it lies on both, for the intersection of two Curves. Only where it does not, the contact Curves are followed beyond the sheets, over twice the length each time, at most to the farthest corner of the supports. A sheet that ends less than a quarter of a width past the crossing is then built again, as far as the table says: the intersection of both sheets has to be followed through that place, and the crease runs from it back towards the Vertex. So the usual corners, whose outline turns by up to 120°, keep the sheets they have.
+
+| The contact Curves on the common Face | The sheets reach | The end |
+|---|---|---|
+| Cross before the Vertex on both Edges, or the runs continue each other there | As at an end of a run on its own | The cap search, else an end Face |
+| Cross beyond the Vertex | As at an end of a run on its own where that holds the crossing with a quarter of a width beyond it, otherwise one width of the wider strip past it | The mitre from the crossing, also where the contact Curves have left the Face before it and the bands cut each other only below its far rim |
+| Run past each other as far as the Face goes: the strips take the whole neck between them | As at an end of a run on its own | A run of one Edge closes around as a ring where the rest of the rim of its support lies in its strip or carries the other run. Otherwise `NoCap` at the Vertex |
+| Cannot be followed as far as they would cross: a blend has no cross section any more | As far as the blend goes | `NoCap` or `CannotExtend` at the Vertex |
+
+The third row builds the rounds of two columns whose neck has closed: two rings that cut each other in one crease from corner to corner. It refuses a ring beside two straight runs (a column at the side of a block, once the contact circle no longer reaches the contact line of the side) and runs of several Edges whose first and last band meet across the neck: there bands of runs that share no Vertex would have to meet behind the ring.
+
+Three closed forms check the volume in the [tests](../kernel/crates/operations/src/blend_tests.rs). With A(d) the area of the top whose rim has moved inwards by d, a round of radius r along the whole rim takes the integral of (A(0) − A(r − r · sin t)) · r · sin t over a quarter turn, a chamfer that of A(0) − A(d). A(d) is the union of two discs for the columns, the plate less a wider notch for a notch, and the block with a smaller disc before it for the column at its side.
+
 ## Closing a round at a tangent end
 
 When the supports become tangent at an Edge end, the section solve loses rank. The arc on their tangent planes measures the opening as the radius times the angle. Locate the station where that arc reaches the Edge tolerance by bisection from the neighbouring open section.
