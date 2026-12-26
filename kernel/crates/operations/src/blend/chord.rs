@@ -758,7 +758,9 @@ mod tests {
         for (sharp, caught) in [(false, true), (true, false)] {
             let mut world = World::new();
             let edge = slope_beside_a_side(&mut world, 1.0, sharp);
-            let on_the_side = side_of(&world, edge, looks_up);
+            // A chamfer is given by the sides of its chain seen from outside, on a convex edge the exchanged ones of its
+            // supports.
+            let on_the_side = side_of(&world, edge, looks_up).other();
             let section = Arc::new(BlendSection::EdgeChord(at_degrees(on_the_side, 0.5, 35.0)));
             let body = world
                 .edge(edge)

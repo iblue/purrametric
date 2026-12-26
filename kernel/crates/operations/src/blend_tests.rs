@@ -6841,6 +6841,49 @@ fn a_fold_on_an_arc_whose_face_ends_before_the_axis_is_no_limit_of_the_size() {
 }
 
 #[test]
+fn a_length_beyond_the_apex_of_a_cone_is_a_limit_of_the_size_only_where_the_rim_bounds_the_cone_alone() {
+    // A rod of radius 3 with a tip 4 high, along which the apex is 5 away from the rim. Cut off half way up, the tip ends
+    // at a flat top 2.5 away from the rim, which ends a chamfer that is longer than that.
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    for (tip, whole) in [(vec![p(0.0, 14.0)], true), (vec![p(1.5, 12.0), p(0.0, 12.0)], false)] {
+        let mut world = World::new();
+        let mut corners = vec![p(0.0, 0.0), p(3.0, 0.0), p(3.0, 10.0)];
+        corners.extend(tip);
+        let body = turned(&mut world, &corners, 2.0 * PI);
+        let rim = world
+            .body(body)
+            .edges()
+            .find(|e| e.is_ring() && (e.middle().y - 10.0).abs() < 1e-9)
+            .expect("the rim between the rod and its tip");
+        // The lane along the rim has its face on the left of it, seen from outside.
+        let tip_on_the_left = rim
+            .lanes()
+            .any(|lane| lane.direction() == Direction::Along && matches!(lane.face().surface(), Surface::Cone(_)));
+        let rim = rim.id();
+        for (length, fits) in [(2.0, true), (4.9, true), (5.1, false), (20.0, false)] {
+            let lengths = if tip_on_the_left { [length, 1.0] } else { [1.0, length] };
+            let result = blend_sections(
+                &mut world.clone(),
+                body,
+                &[(
+                    vec![rim],
+                    Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths))),
+                )],
+                BlendOptions::default(),
+            );
+            match result {
+                Ok(_) => assert!(fits, "{length}, whole {whole}"),
+                Err(BlendError::NoSection(edge, stop)) => {
+                    assert!(!fits && edge == rim, "{length}, whole {whole}: {stop:?}");
+                    assert_eq!(stop.rejection.is_none(), whole, "{length}: {stop:?}");
+                }
+                Err(other) => panic!("{length}, whole {whole}: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
 fn a_fold_inside_an_arc_that_ends_at_sharp_corners_is_no_limit_of_the_size() {
     // The arc of the segment of an ellipse is its whole chain. It is curved with the radius 12²/20 = 7.2 at the middle
     // and less towards its ends: the point 7.5 inwards of the edge runs backwards around the middle and forward again
