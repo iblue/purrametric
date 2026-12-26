@@ -961,6 +961,57 @@ fn a_seed_of_two_patterns_is_cut_where_its_instance_in_the_later_one_begins() {
 }
 
 #[test]
+fn a_seed_is_cut_where_its_instance_ends_in_a_pattern_that_repeats_an_image_of_it_too() {
+    // A line repeated to the right, and both of these repeated back along it by half of its length: the instance of the
+    // line ends at its middle, at the image of the end that the upper half keeps.
+    let mut s = empty();
+    let ends = [(0.0, 0.0), (0.0, 20.0)].map(|(x, y)| point(&mut s, x, y));
+    let seed = line(&mut s, ends[0], ends[1]);
+    let (once, first) = repeated(&s, &[seed], row(10.0, 2));
+    let beside = instance(&once, seed, (2, 1)).expect("the one beside");
+    let mut downwards = direction(10.0, 2);
+    let StepSpec::New(step) = &mut downwards.step else {
+        panic!("a new step")
+    };
+    (step.along, step.reverse) = (Some(named(&once.entity(seed).name)), true);
+    let along = PatternSpec::Linear {
+        first: downwards,
+        second: None,
+    };
+    let (both, second) = repeated(&once, &[seed, beside], along);
+    for (pick, left) in [(5.0, [10.0, 20.0]), (15.0, [0.0, 10.0])] {
+        let after = edited(
+            &both,
+            SketchEdit::Trim {
+                entity: named(&both.entity(seed).name),
+                pick: Vec3::new(0.0, pick, 0.0),
+            },
+        );
+        let [piece] = after.pattern(first).seeds[..] else {
+            panic!("one piece is left")
+        };
+        let of = |id: EntityId| {
+            let segment = after.entity(id).geometry.line();
+            [segment.start, segment.end].map(|p| at(&after, p))
+        };
+        assert!(of(piece)[0].coincides(Vec2::new(0.0, left[0]), SOLVED), "{pick}");
+        assert!(of(piece)[1].coincides(Vec2::new(0.0, left[1]), SOLVED), "{pick}");
+        assert_eq!(after.pattern(second).seeds.len(), 2, "{pick}");
+        for (pattern, way) in [(first, Vec2::new(10.0, 0.0)), (second, Vec2::new(0.0, -10.0))] {
+            for (id, e) in after.entities() {
+                let Some(copy) = e.instance.filter(|copy| copy.pattern == pattern) else {
+                    continue;
+                };
+                for (there, here) in of(id).into_iter().zip(of(copy.of)) {
+                    assert!(there.coincides(here + way, SOLVED), "{pick}: {there:?} from {here:?}");
+                }
+            }
+        }
+        assert_eq!(read_again(&after).content(), after.content());
+    }
+}
+
+#[test]
 fn in_a_row_that_runs_on_the_chain_ends_one_beyond_the_last() {
     let mut s = empty();
     let p = [(0.0, 5.0), (4.0, 9.0), (10.0, 5.0)].map(|(x, y)| point(&mut s, x, y));
