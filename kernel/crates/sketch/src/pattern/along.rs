@@ -517,6 +517,13 @@ impl PlacedPath {
         let mut swept = vec![Swept::default(); change.count()];
         for span in change.spans(&self.curve, lo, hi).windows(2) {
             let (a, b) = (span[0], span[1]);
+            if equal_exact(
+                &a,
+                &b,
+                "an instance where the way begins has none behind it: nothing is swept there",
+            ) {
+                continue;
+            }
             let by_place = |t: f64| {
                 let Some(tangent) = Tangent::of(self, t) else {
                     return [[f64::NAN; 6]; N];
@@ -958,6 +965,19 @@ mod tests {
             for reach in REACHES {
                 for (reverse, turned) in [(false, false), (false, true), (true, false), (true, true)] {
                     assert_derivatives_are_differences(&path, &path.along(reach, reverse, turned), H, NEAR);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_instance_where_the_pattern_begins_on_the_path_goes_with_that_place() {
+        // No way lies between them, and around a closed curve none but whole rounds.
+        for path in paths() {
+            for rounds in [0.0, 1.0, 2.0] {
+                for (reverse, turned) in [(false, false), (false, true), (true, false), (true, true)] {
+                    let along = path.along(Reach::Share(rounds), reverse, turned);
+                    assert_derivatives_are_differences(&path, &along, 1e-4, 5e-6);
                 }
             }
         }
