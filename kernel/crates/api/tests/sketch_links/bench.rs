@@ -362,11 +362,16 @@ impl Bench {
 
     /// The part of a file.
     pub fn opened(content: &str) -> Bench {
-        let part = open_part(content, &NoFonts, Arc::new(Loud));
-        Bench {
-            part: part.unwrap_or_else(|e| panic!("the file opens: {e:?}")),
+        Bench::open(content).unwrap_or_else(|e| panic!("the file opens: {e:?}"))
+    }
+
+    /// The part of a file, or why it is no part.
+    pub fn open(content: &str) -> Result<Bench, Refused> {
+        let part = open_part(content, &NoFonts, Arc::new(Loud)).map_err(Box::new)?;
+        Ok(Bench {
+            part,
             names: NameTable::new(),
-        }
+        })
     }
 
     /// The part saved to a file and opened again.

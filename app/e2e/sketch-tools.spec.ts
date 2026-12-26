@@ -13,6 +13,7 @@ import {
   clickAt,
   constraintTypes,
   drawnKinds,
+  enter,
   expectAt,
   lines,
   measureView,
@@ -617,6 +618,39 @@ test('the end of a line is put in the middle of a spline of an earlier sketch, w
   expect(gap).toBeLessThan(ON_SHOWN_CURVE);
   expect(whole).toBeGreaterThan(60);
   expect(Math.abs(2 * before - whole)).toBeLessThan(ON_SHOWN_CURVE);
+});
+
+test('the offset of a spline of an earlier sketch follows it until it is extended, and is a spline then', async ({
+  page,
+  kernel,
+}) => {
+  const { spline, toPage } = await sketchOverSpline(page, appUrl(kernel));
+  // Below the start of the spline, which comes up from there.
+  await addLine(page, [-60, -5], [10, -5]);
+  await choose(page, 'tool.select');
+  await addObjectToSelection(page, spline);
+  await choose(page, 'offsetEntities');
+  await enter(page, 'Distance (mm)', 3);
+  await page.locator('.pm-ok').click();
+  await expect.poll(() => drawnKinds(page)).toEqual(['line', 'fixedCurve']);
+  const following = () =>
+    page.evaluate(() => window.purrametric?.store.getState().sketch?.derivations.map(({ kind }) => kind.type));
+  expect(await following()).toEqual(['offset']);
+  const parallel = (await openSketchView(page)).entities.find(({ geometry }) => geometry.type === 'fixedCurve');
+  if (!parallel) {
+    throw new Error('the offset has a curve');
+  }
+  await choose(page, 'tool.extend');
+  await clickAt(page, toPage, await alongShown(page, parallel.name, 0.2));
+  await clickAt(page, toPage, [-15, -5]);
+  await expect.poll(following).toEqual([]);
+  expect(await failedRequests(page)).toEqual([]);
+  expect((await snapshot(page)).notices).toEqual([]);
+  // The spline of the user ends on the line, and its shape is theirs to change.
+  const { entities, points } = await openSketchView(page);
+  const own = entities.find(({ geometry }) => geometry.type === 'controlPointSpline')?.geometry;
+  const start = own?.type === 'controlPointSpline' ? own.points[0] : undefined;
+  expect(points.find(({ name }) => name === start)?.position[1]).toBeCloseTo(-5, 6);
 });
 
 test('a spline whose end is put on a spline of an earlier sketch is made tangent to it there', async ({

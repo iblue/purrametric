@@ -129,9 +129,9 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::WrongEntityKind`] with an entity that keeps the point from being a corner: one that is no Line,
     /// Arc or conic or does not end there, or a third; with the point if fewer than two segments end there.
-    /// [`SketchError::Derived`] before that with an entity on the point that is of a derivation or on another turn: it
-    /// follows the model, and no tool cuts it. [`SketchError::Degenerate`] with the point if the segments go straight
-    /// on or reverse there or lie in no common plane, and with a segment that has no curve.
+    /// [`SketchError::Derived`] before that with an entity on the point that is of a derivation, but an offset, or on
+    /// another turn: it follows the model, and no tool cuts it. [`SketchError::Degenerate`] with the point if the
+    /// segments go straight on or reverse there or lie in no common plane, and with a segment that has no curve.
     ///
     /// # Cost
     /// O(n log n) in the point references, to find the partner of a separate end.
@@ -374,8 +374,8 @@ impl Sketch {
         Ok(())
     }
 
-    /// The two segments that end at the point, ascending by ID, none of a derivation or on another turn. Any further
-    /// use but that of construction geometry ([`Sketch::segments_among`]) excludes a corner.
+    /// The two segments that end at the point, ascending by ID, none of a derivation but an offset or on another turn.
+    /// Any further use but that of construction geometry ([`Sketch::segments_among`]) excludes a corner.
     ///
     /// # Errors
     /// Those of [`Sketch::corner_at`] for what is on the point.
@@ -383,7 +383,7 @@ impl Sketch {
         let entities = self.segments_among(self.entities_on_point(point));
         for &e in &entities {
             let entity = self.entity(e);
-            if entity.is_taken() || entity.copy.is_some() {
+            if (entity.is_taken() && self.offset_of(e).is_none()) || entity.copy.is_some() {
                 self.refuse_derived(e)?;
             }
         }

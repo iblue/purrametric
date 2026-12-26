@@ -81,8 +81,11 @@ pub enum SketchOp {
         /// The point that goes.
         remove: SketchRef,
     },
-    /// Split a curve with two ends into two pieces. Creates the pieces in the order along it, then its new points, the
-    /// one between the pieces first if it is new, then its new constraints.
+    /// Split a curve with two ends into two pieces. A curve of an offset is made one of the user first, by this and by
+    /// every other edit of its extent or its shape: the parallel of a freeform curve becomes a spline by control
+    /// points, whose points and legs are not among what the edit reports, but for `ConvertSpline`. Creates the pieces
+    /// in the order along it, then its new points, the one between the pieces first if it is new, then its new
+    /// constraints.
     Split {
         /// The entity.
         entity: SketchRef,
@@ -215,7 +218,8 @@ pub enum SketchOp {
         entity: SketchRef,
     },
     /// Make a spline through points one by control points of the same curve, or a cubic one by control points whose
-    /// inner knots are simple one through points. Creates its new points, then its new legs.
+    /// inner knots are simple one through points; the parallel of a freeform curve in an offset one by control points
+    /// of the user. Creates its new points, then its new legs.
     ConvertSpline {
         /// The spline.
         entity: SketchRef,
