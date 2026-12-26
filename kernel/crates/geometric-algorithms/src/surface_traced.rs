@@ -11536,6 +11536,70 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_plane_beside_the_axis_cuts_a_loft_below_and_above_the_height_at_which_its_ring_is_a_segment() {
+        // Between an ellipse of 31 by 26.35 and a circle of radius 15.5, 62 above it, the half width of the rings along y
+        // falls by 0.175 per unit of height. Carried on beyond the circle it is 4.5 at z = 124.857, nothing at 150.571 and
+        // 4.5 again, with the ring turned over, at 176.286. The plane 4.5 beside the axis cuts the loft in a curve that
+        // comes from below, turns at the first of these heights and goes back, and in one from above that turns at the last.
+        use pm_geometry::{Circle, Ellipse, LoftBlend, LoftSection, LoftSurface, SectionMap};
+        let (major, minor, radius, top, beside) = (31.0, 26.35, 15.5, 62.0, 4.5);
+        let whole = |curve: Curve| {
+            LoftSection::new(
+                curve,
+                SectionMap::Affine {
+                    t_start: 0.0,
+                    t_end: TAU,
+                },
+            )
+        };
+        let foot = Curve::Ellipse(Ellipse::new(frame(Vec3::ZERO, Vec3::Z), major, minor));
+        let ring = Curve::Circle(Circle::new(frame(Vec3::Z * top, Vec3::Z), radius));
+        let loft = Surface::Loft(Arc::new(LoftSurface::new(
+            vec![whole(foot), whole(ring)],
+            LoftBlend::new(&[0.0, top]),
+        )));
+        // The heights up to which the plane is asked, about three times that of the loft beyond either end.
+        let (low, high) = (-186.26736002790372, 248.26736002790372);
+        let narrowing = (minor - radius) / top;
+        let turns = [(minor - beside) / narrowing, (minor + beside) / narrowing];
+        let reach = high - top;
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-1.0, low), Vec2::new(0.0, high)),
+            uv_b: Box2::new(Vec2::new(-high, -high), Vec2::new(high, high)),
+            space: Box3::new(Vec3::new(-major, -minor, 0.0), Vec3::new(major, minor, top)).expanded(reach),
+        };
+        for side in [Vec3::Y, -Vec3::Y] {
+            let plane = Surface::Plane(Plane::new(
+                Frame::new(side * beside, side, Vec3::X).expect("not parallel"),
+            ));
+            let x = loft
+                .intersect(&plane, &region, &Hints::default(), TOL)
+                .expect("a curve below and one above");
+            assert!(x.uncertain.is_empty(), "{side:?}: {:?}", x.uncertain);
+            on_both(&loft, &plane, &x);
+            let mut heights: Vec<(f64, f64)> = x
+                .branches
+                .iter()
+                .map(|branch| {
+                    let space = branch.curve.bounding_box(branch.t0, branch.t1);
+                    (space.min.z, space.max.z)
+                })
+                .collect();
+            heights.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let [below, above] = heights[..] else {
+                panic!("{side:?}: {heights:?}");
+            };
+            let expected = [(low, turns[0]), (turns[1], high)];
+            for ((from, to), (low, high)) in [below, above].into_iter().zip(expected) {
+                assert!(
+                    (from - low).abs() < 0.1 && (to - high).abs() < 0.1,
+                    "{side:?}: {heights:?}"
+                );
+            }
+        }
+    }
+
     /// Two lofts from one circle of radius 40 at a height of 96 to two circles of radius 16.5 and 19.4 on the ground,
     /// 20 to either side of the axis of the first (the numbers of a part whose two lofts could not be united), with
     /// the common circle as the branch the caller knows. The sections of each loft are mapped onto each other with a

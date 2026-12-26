@@ -27,13 +27,12 @@ use crate::surface_distance::OntoSurface;
 /// make as many more nodes as the ratio. Depends on nothing else.
 const SPLIT_ASPECT: f64 = 2.0;
 
-/// The ratio of the lengths of the sides of a node up to which the speeds at its middle are taken for them where they
-/// have no bounds: 64. Where the middle shows one side as shorter than it is by up to that ratio, the node is halved
-/// across the other one at most log₂ 64 = 6 times too often before the quarters set in. Beyond it a side may have no
-/// length at the middle and still be the longer one: where a ring of a surface has shrunk to a segment, |S_u| vanishes
-/// at the ends of the segment, and a node about such an end would be halved along v without end. Depends on nothing
-/// else; a long, narrow surface passes it only in the first levels of its tree.
-const TRUSTED_ASPECT: f64 = 64.0;
+/// How many times longer a node may be than the lengths of both its sides together, as the speeds at its middle give
+/// them, for these to be taken where the sides have no bounds: 64. No two points of a node are farther apart than its
+/// sides are long together, so beyond that the middle does not tell them: where a ring of a surface has shrunk to a
+/// segment, |S_u| vanishes at the ends of the segment, and a node about such an end would be halved along v without end.
+/// Up to it a node is halved across the wrong direction at most log₂ 64 = 6 times too often. Depends on nothing else.
+const TRUSTED_SHORTFALL: f64 = 64.0;
 
 /// The share of the diagonal of the box of a node up to which the deviation δ of its patch from the surface may grow
 /// before the node is split rather than made a leaf (see [`NodeBounds::is_coarse`]). The rims of a leaf are intersected
@@ -866,13 +865,13 @@ impl<'s> Tree<'s> {
                     .bounds(i)
                     .derivatives
                     .filter(|b| b.is_finite())
-                    .unwrap_or_else(|| self.sampled_speeds(piece)),
-                Some(_) | None => self.sampled_speeds(piece),
+                    .unwrap_or_else(|| self.sampled_speeds(i)),
+                Some(_) | None => self.sampled_speeds(i),
             }
         } else {
             match self.bounds(i).derivatives {
                 Some(b) if b.is_finite() => b,
-                _ => self.sampled_speeds(piece),
+                _ => self.sampled_speeds(i),
             }
         };
         let (lu, lv) = (rates.x * size.x, rates.y * size.y);
@@ -951,29 +950,28 @@ impl<'s> Tree<'s> {
         first..first + count
     }
 
-    /// The speeds |S_u| and |S_v| by which the lengths of the sides of `piece` are measured where they have no bounds:
-    /// those at its middle, and where these make one side more than [`TRUSTED_ASPECT`] times as long as the other the
-    /// largest at the middle and at the middles of its quarters.
+    /// The speeds |S_u| and |S_v| by which the lengths of the sides of the node `i` are measured where they have no
+    /// bounds: those at the middle of its piece, and where the node ([`NodeBounds::size`]) is more than
+    /// [`TRUSTED_SHORTFALL`] times as long as both lengths together the largest at the middle and at the middles of the
+    /// quarters.
     ///
     /// # Cost
     /// An evaluation of the first derivatives, four more beyond that ratio.
-    fn sampled_speeds(&self, piece: Box2) -> Vec2 {
+    fn sampled_speeds(&self, i: usize) -> Vec2 {
+        let piece = self.nodes[i].piece;
         let speeds = |m: Vec2| {
             let d = self.surface.derivatives(m.x, m.y, 1);
             Vec2::new(d.at(1, 0).length(), d.at(0, 1).length())
         };
         let middle = speeds(piece.center());
         let size = piece.max - piece.min;
-        let (lu, lv) = (middle.x * size.x, middle.y * size.y);
-        let trusted = |long: f64, short: f64| {
-            compare_exact(
-                long,
-                TRUSTED_ASPECT * short,
-                "lengths of the sides of a node against the ratio up to which its middle tells them, a bound of the \
-                 search: the bound is the decision",
-            ) != Ordering::Greater
-        };
-        if trusted(lu, lv) && trusted(lv, lu) {
+        let trusted = compare_exact(
+            self.bounds(i).size(),
+            TRUSTED_SHORTFALL * (middle.x * size.x + middle.y * size.y),
+            "the size of a node against the lengths of its sides by its middle, a bound of the search: the bound is the \
+             decision",
+        ) != Ordering::Greater;
+        if trusted {
             return middle;
         }
         piece
@@ -1058,8 +1056,8 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{
-        ChainPiece, Circle, Curve, CurveChain, Frame, GuidedLoftSurface, KnotVector, Line, LoftAnchor, LoftBlend,
-        LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsSurface, Plane, SectionMap,
+        ChainPiece, Circle, Curve, CurveChain, Ellipse, Frame, GuidedLoftSurface, KnotVector, Line, LoftAnchor,
+        LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsSurface, Plane, SectionMap,
     };
     use pm_numerics::{LINEAR_RESOLUTION, Vec3, is_sliver};
 
@@ -1420,6 +1418,40 @@ mod tests {
                 assert_eq!((piece.min.x, piece.max.x), (0.0, 2.0));
                 tree.with_patch(k);
                 assert!(tree.approximation(k).is_some(), "{piece:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_node_over_a_ring_that_has_shrunk_to_a_segment_is_halved_along_the_ring() {
+        // Between an ellipse of 31 by 26.35 and a circle of radius 15.5, 62 above it, and on beyond the circle the rings
+        // shrink, along y down to nothing at a height of 150.57. There the ring runs along the segment from x = −6.64 to
+        // 6.64 and back. Its middle is an end of that segment, where |S_u| vanishes together with the height of the
+        // node, so that by its middle the node seems no longer around the ring than it is high.
+        let whole = |curve: Curve| {
+            LoftSection::new(
+                curve,
+                SectionMap::Affine {
+                    t_start: 0.0,
+                    t_end: std::f64::consts::TAU,
+                },
+            )
+        };
+        let frame = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+        let (minor, radius, top) = (26.35, 15.5, 62.0);
+        let foot = whole(Curve::Ellipse(Ellipse::new(frame(0.0), 31.0, minor)));
+        let ring = whole(Curve::Circle(Circle::new(frame(top), radius)));
+        let blend = LoftBlend::new(&[0.0, top]);
+        let s = Surface::Loft(Arc::new(LoftSurface::new(vec![foot, ring], blend)));
+        let shrunk = top * minor / (minor - radius);
+        for height in [1e-2, 1e-6, 1e-12] {
+            let range = Box2::new(Vec2::new(-1.0, shrunk - height), Vec2::new(0.0, shrunk + height / 4.0));
+            for mut tree in [Tree::patched(&s, range), Tree::patched_in_quarters(&s, range)] {
+                let children = tree.children(Tree::ROOT);
+                let halves = pieces(&tree, children);
+                assert_eq!(halves.len(), 2, "{height}: {halves:?}");
+                assert_eq!((halves[0].min, halves[1].max), (range.min, range.max));
+                assert_eq!((halves[0].max.x, halves[1].min.x), (-0.5, -0.5), "{height}: {halves:?}");
             }
         }
     }
