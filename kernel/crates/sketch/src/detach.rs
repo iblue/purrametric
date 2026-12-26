@@ -30,6 +30,7 @@ use crate::entity::{EntityGeometry, FixedCurveEntity, TurnCopy};
 use crate::id::{EntityId, SketchPointId};
 use crate::linked::Followed;
 use crate::place::KeptTurns;
+use crate::released::ReleasedEntity;
 use crate::sketch::{Sketch, SketchSpace};
 
 /// What a copy of a sketch does not keep of its source as it is ([`Sketch::copy_content`]), by the names of the
@@ -283,6 +284,14 @@ impl SketchContent {
                 .iter()
                 .map(|d| ContentDerivation {
                     name: name(&d.name),
+                    released: d
+                        .released
+                        .iter()
+                        .map(|r| ReleasedEntity {
+                            name: name(&r.name),
+                            place: r.place,
+                        })
+                        .collect(),
                     ..d.clone()
                 })
                 .collect(),
@@ -369,6 +378,7 @@ impl SketchContent {
             sources: Vec::new(),
             construction: false,
             held: false,
+            released: Vec::new(),
         });
         self.faces = Some(ContentFaces {
             turns: KeptTurns::Known(turns),

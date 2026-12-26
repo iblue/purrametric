@@ -69,6 +69,8 @@ In the translator: `points` are the fit points, the first and the last as ends (
 | closed spline | open spline according to principle 2, also across the start | 2 | no (no ends) |
 | point, text | – (`WrongEntityKind`) | – | – |
 
+- **What cuts:** every other curve of the sketch, also construction geometry, but not the legs of the spline itself, its handles and its control polygon. A spline crosses its polygon wherever it turns the other way, and nobody means that place.
+- **The parallel of a freeform curve** in an offset is no spline until it is edited; then it becomes one by control points and is cut as one ([sketch-outside.md](sketch-outside.md#what-the-user-takes-over-from-an-offset)).
 - **Point at the cut:** if it lies within the linear resolution on a fit point, on an end of the cutting entity or on the point of the other cut of the same operation (self-crossing), that point is taken, otherwise a new one, which the cutting entity holds if it takes `PointOnCurve`. The two ends of a single loop stay two points at the same location. Two pieces of a spline share it as a common end.
 - **Dragging afterwards:** where a solve moves the points, the parameters go with them, and the given derivatives stay as they are (principle 4). Two pieces stay tangent at their common point, because both have the same derivative.
 - **Deleting a fit point of a piece:** its parameter goes with it; after an end the remaining ones run from 0 to 1 again, and the derivative at the other end is scaled with them.

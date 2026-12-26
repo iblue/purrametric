@@ -206,3 +206,77 @@ fn a_piece_that_stands_still_is_refused_as_singular() {
     let data = SplineData::new(2, vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0], false, points, Vec::new());
     assert!(matches!(data.chain(), Err(NurbsError::Singular(_))));
 }
+
+/// A cubic of nine points in space on even knots, open or periodic.
+fn wavy(periodic: bool) -> SplineData {
+    let n = 9;
+    let points = (0..n).map(|i| {
+        let (y, x) = pm_numerics::sin_cos(f64::from(i) * 0.7);
+        Vec3::new(f64::from(i) + x, 2.0 * y, 0.3 * x * y)
+    });
+    let spans = if periodic { n } else { n - 3 };
+    let inner = (0..=spans).map(|i| f64::from(i) / f64::from(spans));
+    let knots: Vec<f64> = match periodic {
+        true => inner.collect(),
+        false => [0.0; 3].into_iter().chain(inner).chain([1.0; 3]).collect(),
+    };
+    SplineData::new(3, knots, periodic, points.collect(), Vec::new())
+}
+
+#[test]
+fn data_pass_through_places_by_the_least_move_of_their_control_points() {
+    for periodic in [false, true] {
+        let data = wavy(periodic);
+        let places = [
+            (0.31, Vec3::new(0.1, -0.2, 0.05)),
+            (0.36, Vec3::new(0.0, 0.1, 0.0)),
+            (0.8, Vec3::ZERO),
+        ]
+        .map(|(t, by)| (t, data.eval(t) + by));
+        let through = data.through(&places, 2).expect("points enough");
+        for (t, place) in places {
+            assert!(through.eval(t).dist(place) < 1e-14, "periodic {periodic}, at {t}");
+        }
+        let moves = |other: &SplineData| -> Vec<Vec3> {
+            data.points().iter().zip(other.points()).map(|(&a, &b)| b - a).collect()
+        };
+        let least = moves(&through);
+        let held = least.iter().filter(|m| **m == Vec3::ZERO).count();
+        assert!(periodic || (held >= 4 && [0, 1, 7, 8].iter().all(|&i| least[i] == Vec3::ZERO)));
+        // The curve moves by no more than the farthest control point.
+        let farthest = least.iter().map(|m| m.length()).fold(0.0, f64::max);
+        for k in 0..=200 {
+            let t = f64::from(k) / 200.0;
+            assert!(data.eval(t).dist(through.eval(t)) <= farthest + 1e-14);
+        }
+        // Any other way there is longer: the least one is perpendicular to every move that leaves the places alone.
+        let other = data.points().iter().enumerate();
+        let other = other.map(|(i, &p)| {
+            if periodic || (2..7).contains(&i) {
+                p + Vec3::new(0.01, 0.02, 0.0)
+            } else {
+                p
+            }
+        });
+        let other = data.with_points(other.collect(), Vec::new()).expect("weights");
+        let other = moves(&other.through(&places, 2).expect("points enough"));
+        let along: f64 = least.iter().zip(&other).map(|(&m, &o)| m.dot(o - m)).sum();
+        assert!(along.abs() < 1e-14, "periodic {periodic}: {along}");
+    }
+}
+
+#[test]
+fn data_pass_through_no_places_as_they_are_and_not_through_too_many() {
+    let data = wavy(false);
+    assert_eq!(data.through(&[], 2), Ok(data.clone()));
+    let at = |t: f64| (t, data.eval(t));
+    // Two places at one parameter, one at a held end, and six where five points may move.
+    let refused: [Vec<(f64, Vec3)>; 3] = [
+        vec![at(0.5), at(0.5)],
+        vec![at(0.0)],
+        (1..=6).map(|k| at(f64::from(k) / 7.0)).collect(),
+    ];
+    for places in refused {
+        assert!(data.through(&places, 2).is_err(), "{places:?}");
+    }
+}

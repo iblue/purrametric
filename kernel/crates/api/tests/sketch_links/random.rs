@@ -1025,6 +1025,14 @@ impl Hand {
         let curve = s.entity_curve(id).ok()??;
         let pick = curve.curve.eval(self.random.between(curve.t0, curve.t1)).into();
         let entity = play.bench().n(&name);
+        let geometry = &s.entity(id).geometry;
+        let is_freeform = geometry.is_spline() || matches!(geometry, EntityGeometry::FixedCurve(_));
+        if is_freeform && self.once_in(2) {
+            return Some(match self.once_in(2) {
+                true => SketchOp::ConvertSpline { entity },
+                false => SketchOp::InsertSplinePoint { entity, position: pick },
+            });
+        }
         Some(match self.once_in(2) {
             true => SketchOp::Trim { entity, pick },
             false => SketchOp::Split {

@@ -36,6 +36,7 @@ import {
   LINE_1,
   MODEL,
   MODEL_LOOKUP,
+  PARALLEL,
   RATIO,
   RATIO_SKETCH,
   ROUND_LOOKUP,
@@ -45,6 +46,7 @@ import {
   TOOL_CONTEXT,
   SPATIAL_SKETCH,
   TEST_OUTSIDE,
+  withFreeformOf,
 } from './sketch.fixture';
 import { type WorkPlane, workPlaneAt } from './space';
 import type { SketchHit, Snap, SnapTarget } from './snap';
@@ -1892,6 +1894,31 @@ describe('SELECT_TOOL', () => {
     // A ratio has no unit of length and is above 0.
     expect(dimensionBatch(effect.draft, '2 mm')).toBeNull();
     expect(dimensionBatch(effect.draft, '0')).toBeNull();
+  });
+
+  it('take the curves of an offset, which become ones of the user, and leave those of another derivation', () => {
+    const tools = [
+      instantiate(TRIM_TOOL),
+      instantiate(SPLIT_TOOL),
+      instantiate(INSERT_SPLINE_POINT_TOOL),
+      instantiate(EXTEND_TOOL),
+    ];
+    const preferred = (type: 'offset' | 'convert') => {
+      const lookup = lookupSketch(withFreeformOf(type));
+      return tools.map((tool) => {
+        const prefers = tool.prefers({ ...context(), lookup });
+        return [PARALLEL, 4].filter((object) => prefers?.(object) === true);
+      });
+    };
+    expect(preferred('offset')).toEqual([[PARALLEL, 4], [PARALLEL, 4], [PARALLEL], [PARALLEL, 4]]);
+    expect(preferred('convert')).toEqual([[], [], [], []]);
+  });
+
+  it('extends a freeform curve of an offset at the end nearer to the click', () => {
+    const tools = { ...context(), lookup: lookupSketch(withFreeformOf('offset')) };
+    const on = event('down', free(9, 5.5), { kind: 'curve', name: PARALLEL, turn: 0, position: [9, 5.5, 0] });
+    const { effects } = run(EXTEND_TOOL, [on, event('down', free(5, 5), curve(6))], tools);
+    expect(batch(effects)).toEqual([{ type: 'extend', entity: name(PARALLEL), end: name(5), target: name(6) }]);
   });
 
   it('edits the distance of an offset on its page on a double click on one of its entities, and nothing else', () => {

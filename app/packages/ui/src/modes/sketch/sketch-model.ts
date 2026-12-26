@@ -154,6 +154,21 @@ export function isFixed(name: NameId, lookup: SketchLookup): boolean {
 }
 
 /**
+ * Whether an edit of its extent or its shape can change an entity: one of the user, and one of an offset, which follows
+ * the model until then and which the kernel makes one of the user with the edit. Not one of another derivation, which
+ * is the image of its source.
+ *
+ * # Cost
+ * O(1).
+ */
+export function isEditable(name: NameId, lookup: SketchLookup): boolean {
+  const entity = lookup.entity(name);
+  return (
+    entity !== null && (entity.derivation === null || lookup.derivation(entity.derivation)?.kind.type === 'offset')
+  );
+}
+
+/**
  * Whether a name is a plane a point or a line of a 3D sketch can be put on: a fixed plane of the sketch (a plane of its
  * frame, or one taken from the model), a construction plane or a face with a plane as its surface of the model before
  * the sketch (the kernel takes its plane into the sketch).
@@ -447,21 +462,24 @@ export function cornerCurves(point: NameId, lookup: SketchLookup): readonly [Nam
   );
   const drawn = all.filter(({ construction }) => !construction);
   const on = drawn.length === 2 ? drawn : all;
-  const theirs = on.length > 2 ? on.find(followsTheModel) : undefined;
+  const theirs = on.length > 2 ? on.find((entity) => followsTheModel(entity, lookup)) : undefined;
   const [first, second] = theirs ? [theirs, ...on.filter((entity) => entity !== theirs)] : on;
   const meet = on.every(({ geometry }) => curveEnds(geometry)?.some((end) => ends.includes(end)) === true);
   return first && second && (on.length === 2 || theirs) && meet ? [first.name, second.name] : null;
 }
 
-/** Whether an entity is not the user's to change: it was taken from the model, or is a copy on another turn. */
-function followsTheModel({ derivation, copy }: Revived<SketchEntityView>): boolean {
-  return derivation !== null || copy !== null;
+/**
+ * Whether an entity is not the user's to change: it is the image of something of the model (see `isEditable`), or a
+ * copy on another turn.
+ */
+function followsTheModel({ name, copy }: Revived<SketchEntityView>, lookup: SketchLookup): boolean {
+  return !isEditable(name, lookup) || copy !== null;
 }
 
 /**
  * Whether a tool can cut two curves back from their corner (see `cornerCurves`): each is a line, an arc or a conic, and
- * neither was taken from the model or is a copy on another turn. The kernel checks the angle and the lengths on
- * preview.
+ * neither is the image of something of the model or a copy on another turn. The kernel checks the angle and the lengths
+ * on preview.
  *
  * # Cost
  * O(1).
@@ -469,7 +487,7 @@ function followsTheModel({ derivation, copy }: Revived<SketchEntityView>): boole
 export function canBeCutBack(curves: readonly NameId[], lookup: SketchLookup): boolean {
   return curves.every((name) => {
     const entity = lookup.entity(name);
-    return entity !== null && SEGMENTS.has(entity.geometry.type) && !followsTheModel(entity);
+    return entity !== null && SEGMENTS.has(entity.geometry.type) && !followsTheModel(entity, lookup);
   });
 }
 
@@ -551,6 +569,14 @@ export function isSpline(geometry: ViewGeometry): boolean {
 }
 
 /**
+ * Whether an entity is a freeform curve: a spline, or a fixed curve, which becomes a spline by control points where the
+ * user changes it (see `isEditable`).
+ */
+export function isFreeform(geometry: ViewGeometry): boolean {
+  return isSpline(geometry) || geometry.type === 'fixedCurve';
+}
+
+/**
  * Whether an entity lets go of points that are deleted, as the kernel decides it for `removePoint`: a spline does as
  * long as enough fit points are left to go on through, and always of its handles, without which its ends are natural;
  * a spline by control points as long as enough of them are left (its degree drops where they are too few for it); a
@@ -584,7 +610,10 @@ export function letsGoOf(points: ReadonlySet<NameId>, geometry: ViewGeometry): b
   }
 }
 
-/** Whether an entity is of a kind that can be extended beyond its ends: a line, an arc or an open spline. */
+/**
+ * Whether an entity is of a kind that can be extended beyond its ends: a line, an arc, an open spline or an open fixed
+ * curve, which becomes one (see `isEditable` for which of them can be changed).
+ */
 export function isExtendable(geometry: ViewGeometry): boolean {
   switch (geometry.type) {
     case 'line':
@@ -592,6 +621,7 @@ export function isExtendable(geometry: ViewGeometry): boolean {
       return true;
     case 'interpolatingSpline':
     case 'controlPointSpline':
+    case 'fixedCurve':
       return hasTwoEnds(geometry);
     case 'point':
     case 'circle':
@@ -599,7 +629,6 @@ export function isExtendable(geometry: ViewGeometry): boolean {
     case 'ellipticalArc':
     case 'conic':
     case 'text':
-    case 'fixedCurve':
     case 'fixedPlane':
       return false;
   }
@@ -707,9 +736,9 @@ function pointsBetweenEnds(geometry: ViewGeometry): readonly NameId[] {
 }
 
 /**
- * The curves of the user with two ends a point of the sketch lies on between them, as far as the sketch says so: those a
+ * The curves with two ends a point of the sketch lies on between them, as far as the sketch says so: those a
  * `PointOnCurve` or a `Midpoint` keeps it on, the arc it is the middle of, the conic it is the shoulder of, and the
- * spline it is a fit point of; each once. Not those of a derivation, which are not cut.
+ * spline it is a fit point of; each once. Only those that can be cut (see `isEditable`).
  *
  * # Cost
  * O(entities with their points + constraints).
@@ -728,7 +757,7 @@ export function piecesThrough(point: NameId, lookup: SketchLookup): readonly Nam
   }
   return [...pieces].filter((name) => {
     const entity = lookup.entity(name);
-    return entity !== null && entity.derivation === null && hasTwoEnds(entity.geometry);
+    return entity !== null && isEditable(name, lookup) && hasTwoEnds(entity.geometry);
   });
 }
 

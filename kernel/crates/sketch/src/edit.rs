@@ -110,7 +110,9 @@ impl<P> SplitPlace<P> {
 /// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); `Chamfer`
 /// the line, its two ends and its constraints (see [`SketchEdit::Chamfer`]); `Mirror` the
 /// images, each followed by its legs, then their new points, then the constraints; `AddPattern` the pattern and its
-/// steps (see [`SketchEdit::AddPattern`]), `SetPattern` its new steps; the others nothing.
+/// steps (see [`SketchEdit::AddPattern`]), `SetPattern` its new steps; the others nothing. The points and the legs of
+/// the spline that the parallel of a freeform curve becomes with an edit ([`crate::released`]) are named by
+/// `ConvertSpline` alone.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchEdit {
     /// A new point; in a planar sketch its z is discarded.
@@ -222,7 +224,8 @@ pub enum SketchEdit {
         entity: SketchRef,
     },
     /// Make a spline through points one by control points of the same curve, or the other way round
-    /// ([`Sketch::convert_spline`]). Creates its new points, then its new legs.
+    /// ([`Sketch::convert_spline`]), or the parallel of a freeform curve in an offset one by control points of the user
+    /// ([`crate::released`]). Creates its new points, then its new legs.
     ConvertSpline {
         /// The spline.
         entity: SketchRef,
@@ -655,7 +658,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] for a closed curve (it has no ends to split between), a point entity or a text;
-    /// [`SketchError::Derived`] for an entity of a derivation;
+    /// [`SketchError::Derived`] for an entity of a derivation but an offset, of which it becomes one of the user
+    /// ([`crate::released`]);
     /// [`SketchError::NotOnEntity`] if the point lies farther than the linear resolution from the entity;
     /// [`SketchError::Degenerate`] if it lies, or the nearest point, at an end; those of the solve.
     ///
@@ -699,7 +703,9 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] for a point entity or a text; [`SketchError::Derived`] for an entity of a
-    /// derivation; [`SketchError::NoIntersection`] if nothing cuts a curve with ends between them, or a closed one in two places; [`SketchError::IntersectionFailed`]; those of the solve.
+    /// derivation but an offset, of which it becomes one of the user ([`crate::released`]);
+    /// [`SketchError::NoIntersection`] if nothing cuts a curve with ends between them, or a closed one in two places;
+    /// [`SketchError::IntersectionFailed`]; those of the solve.
     pub fn trim(&self, entity: &Name, pick: Vec3) -> Result<Sketch, SketchError> {
         self.single_without_names(SketchEdit::Trim {
             entity: SketchRef::Name(entity.clone()),
@@ -715,8 +721,9 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] if the entity is none of these or the target no curve;
-    /// [`SketchError::Derived`] for an entity of a derivation, or for a line or an arc with the end if that is a point of
-    /// one; [`SketchError::Origin`] if that end is the origin; [`SketchError::NotOnEntity`] if `end` is no end of the
+    /// [`SketchError::Derived`] for an entity of a derivation but an offset, of which it becomes one of the user
+    /// ([`crate::released`]), or for a line or an arc with the end if that is a point of another one;
+    /// [`SketchError::Origin`] if that end is the origin; [`SketchError::NotOnEntity`] if `end` is no end of the
     /// entity; [`SketchError::NoIntersection`] if the extension meets the target nowhere; those of the solve.
     pub fn extend(&self, entity: &Name, end: &Name, target: &Name) -> Result<Sketch, SketchError> {
         self.single_without_names(SketchEdit::Extend {
@@ -1104,7 +1111,7 @@ impl Sketch {
                 // A spline goes on from its end, which stays where it is; the end of any other entity moves.
                 let end = if geometry.is_spline() {
                     end
-                } else if self.point(end).instance.is_some() && geometry.ends_at(&end) {
+                } else if (self.point(end).instance.is_some() || self.is_of_offset(end)) && geometry.ends_at(&end) {
                     self.detach_end(e, end)
                 } else {
                     self.refuse_held(end)?;
@@ -1140,16 +1147,25 @@ impl Sketch {
             SketchEdit::InsertSplinePoint { entity: e, near } => {
                 let e = entity(self, e)?;
                 self.refuse_instance(e)?;
+                self.own_entity(e)?;
+                self.refuse_derived(e)?;
                 self.insert_spline_point(e, *near)
             }
             SketchEdit::RaiseSplineDegree { entity: e } => {
                 let e = entity(self, e)?;
                 self.refuse_instance(e)?;
+                self.own_entity(e)?;
+                self.refuse_derived(e)?;
                 self.raise_spline_degree(e)
             }
             SketchEdit::ConvertSpline { entity: e } => {
                 let e = entity(self, e)?;
                 self.refuse_instance(e)?;
+                if let (Some(_), EntityGeometry::FixedCurve(_)) = (self.offset_of(e), &self.entity(e).geometry) {
+                    // A parallel is no spline yet: taken over it is one by control points.
+                    return self.own_offset_entity(e);
+                }
+                self.refuse_derived(e)?;
                 self.convert_spline(e)
             }
             SketchEdit::Bridge { ends } => {
