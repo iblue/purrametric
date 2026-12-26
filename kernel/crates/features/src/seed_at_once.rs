@@ -18,7 +18,8 @@
 //!    object say which copy divided it and what lay around them then.
 //! 6. **Nothing fails:** which copy fails is told by making them one after the other.
 
-use pm_numerics::{BoxTree, MAX_LOCAL_TOL, Transform};
+use pm_numerics::{BoxTree, Comparison, MAX_LOCAL_TOL, Transform, Vec3, compare_with_tolerance, largest_exact};
+use pm_oriented_geometry::prelude::*;
 use pm_topology::BodyId;
 #[cfg(any(test, feature = "verify-special-cases"))]
 use {
@@ -27,7 +28,7 @@ use {
     pm_analysis::prelude::*,
     pm_errors::{Bug, BugKind},
     pm_naming::Name,
-    pm_numerics::{Comparison, LINEAR_RESOLUTION, SolveError, compare_with_tolerance},
+    pm_numerics::{LINEAR_RESOLUTION, SolveError},
     pm_topology::{BodyKind, BodyRef},
     pm_trace::Module,
 };
@@ -71,6 +72,25 @@ impl<'c> BuiltCopy<'c> {
         let (state, tools) = building.into_tools();
         Some(BuiltCopy { instance, state, tools })
     }
+
+    /// The largest p · `d` over the points p of the tools.
+    ///
+    /// # Preconditions
+    /// `d` has length 1; the copy has tools.
+    ///
+    /// # Cost
+    /// The extent of every face of the tools along `d`.
+    fn reach_along(&self, d: Vec3) -> f64 {
+        let faces = self
+            .tools
+            .iter()
+            .flat_map(|&tool| self.state.world().body(tool).faces());
+        largest_exact(
+            faces.map(|face| face.extent_along(d).1),
+            f64::NEG_INFINITY,
+            "the largest of the extents of the faces of a tool",
+        )
+    }
 }
 
 /// The state of `ctx` with the copies `copies` of `seed` made in one operation, as they are one after the other, their
@@ -85,7 +105,7 @@ impl<'c> BuiltCopy<'c> {
 ///
 /// # Cost
 /// Per copy its tools and their copy; one boolean per body of the scope with all tools and one check, twice where a
-/// copy removes nothing; O(tools · log tools) to tell that they lie apart.
+/// copy removes nothing; to tell that the tools lie apart a box per face of each and O(tools · log tools).
 pub(crate) fn copies_at_once(
     ctx: &Regeneration<'_>,
     seed: &Feature,
@@ -132,18 +152,29 @@ pub(crate) fn copies_at_once(
 }
 
 /// Whether the tools of any two of `copies` lie apart by more than two tolerances: their boxes, each grown by the
-/// largest tolerance, do not meet.
+/// largest tolerance, do not meet, or if they do, the tools do not reach each other along the line between the middles
+/// of the boxes. Side by side in a direction oblique to the axes round holes lie apart, their boxes do not.
 ///
 /// # Cost
-/// A box per face of every tool, O(n log n) for the n copies.
+/// A box per face of every tool, O(n log n) for the n copies; per pair whose boxes meet the extents of the faces of its
+/// tools along the line.
 fn lie_apart(copies: &[BuiltCopy<'_>]) -> bool {
+    let copies: Vec<&BuiltCopy<'_>> = copies.iter().filter(|copy| !copy.tools.is_empty()).collect();
     let boxes = copies
         .iter()
-        .filter(|copy| !copy.tools.is_empty())
         .map(|copy| bodies_box(&copy.state, &copy.tools, &Transform::IDENTITY).expanded(MAX_LOCAL_TOL))
         .collect();
     let tree = BoxTree::new(boxes);
-    (0..tree.len()).all(|i| tree.query(tree.bounds_of(i)) == [i])
+    (0..tree.len()).all(|i| {
+        let mut near = tree.query(tree.bounds_of(i)).into_iter().filter(|&j| j > i);
+        near.all(|j| {
+            let between = tree.bounds_of(j).center() - tree.bounds_of(i).center();
+            between.normalized().is_some_and(|line| {
+                let gap = -copies[i].reach_along(line) - copies[j].reach_along(-line);
+                compare_with_tolerance(gap, 0.0, 2.0 * MAX_LOCAL_TOL) == Comparison::Greater
+            })
+        })
+    })
 }
 
 /// What one operation with the tools of several copies gave ([`applied`]).

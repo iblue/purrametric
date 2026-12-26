@@ -14,8 +14,9 @@ use crate::seed_at_once::copies_at_once;
 use crate::seed_tests::{along_x, hole, name_at, pattern, solids};
 use crate::tests::{block, body_reference, circle, extrude_into, rectangle, sketch_on};
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, FeatureWarning, Part,
-    PatternFeature, PatternLayout, PlaneChoice, Seed, State, ToolOperation, Variation, VariedNumber, Vary,
+    AngularSpacing, AxisChoice, BaseAxis, BasePlane, CircularDirection, EndCondition, ExtrudeExtent, Feature,
+    FeatureError, FeatureParameter, FeatureWarning, Part, PatternFeature, PatternLayout, PlaneChoice, Seed, State,
+    ToolOperation, Variation, VariedNumber, Vary,
 };
 
 /// The copies of the pattern `pattern`, as the last feature of `part` would make them, in one operation.
@@ -75,6 +76,31 @@ fn holes_apart_from_each_other_are_cut_in_one_operation() {
     let left = solids(&state);
     assert_eq!(left.len(), 1);
     let expected = 20.0 * 10.0 * 5.0 - 4.0 * PI * 5.0;
+    assert!((left[0].0 - expected).abs() < 1e-3, "{} for {expected}", left[0].0);
+}
+
+#[test]
+fn holes_side_by_side_oblique_to_the_axes_are_cut_in_one_operation() {
+    // The hole of diameter 2 at (3, 5) and two copies towards the X axis on the circle about Z, 2.1 from one middle to
+    // the next: along the line between two of them they lie apart, their boxes in space overlap.
+    let mut part = block().part;
+    let seed = hole(&mut part);
+    let radius = 34.0_f64.sqrt();
+    let row = PatternLayout::Circular {
+        axis: AxisChoice::Base(BaseAxis::Z),
+        flip: true,
+        first: CircularDirection {
+            spacing: AngularSpacing::Instance(2.0 * (2.1 / (2.0 * radius)).asin()),
+            count: 3,
+            increment: 0.0,
+        },
+        second: None,
+    };
+    let row = pattern_of(&mut part, seed, row);
+    let state = at_once(&part, &row).expect("the holes lie apart");
+    let left = solids(&state);
+    assert_eq!(left.len(), 1);
+    let expected = 20.0 * 10.0 * 5.0 - 3.0 * PI * 5.0;
     assert!((left[0].0 - expected).abs() < 1e-3, "{} for {expected}", left[0].0);
 }
 
