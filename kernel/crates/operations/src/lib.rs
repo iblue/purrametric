@@ -616,8 +616,10 @@ pub trait OperationsWorld {
     /// the tolerance, and caps only at the ends of an open path. Everything else as for [`OperationsWorld::extrude`]
     /// and [`OperationsWorld::revolve`], per segment.
     ///
-    /// Not checked: whether segments far apart along the path sweep through each other (a path that comes back across
-    /// itself); the result is then not valid.
+    /// A segment that brings the profile back to itself, or to that of the segment after it, fails
+    /// ([`SweepError::MeetsItself`]). Not checked: whether two segments that do not follow each other sweep through
+    /// each other, nor two on both sides of a corner; the result is then not valid, and its faces, which share no edge,
+    /// cross ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crosses_itself`]).
     ///
     /// # Preconditions
     /// The profile is a sheet of one face on a plane; the path as in [`SweepPath`]; the callback names every face.
@@ -626,11 +628,12 @@ pub trait OperationsWorld {
     /// [`SweepError::UnsupportedPath`] for a segment that is no motion of the profile (see [`SweepError`]);
     /// [`SweepError::PathCorner`] where the path runs back or has a corner next to a segment that is no translation;
     /// [`SweepError::TooShort`] where the mitres of a segment cross within the profile; [`SweepError::Unsupported`] for
-    /// an edge whose copy on a mitre has no exact form; [`SweepError::Reverses`] for a segment that sweeps to
-    /// the other side of the profile; [`SweepError::Folds`] where a point of the profile does not move forward through
-    /// its plane (it reaches the centre of curvature of the path, an oblique profile meets its own side lines, or the
-    /// twist turns it faster than it moves); [`SweepError::TwistDoesNotClose`] for a closed path whose twist with the
-    /// turn its frames gather around it is no whole number of turns; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
+    /// an edge whose copy on a mitre has no exact form; [`SweepError::Reverses`] for a segment that sweeps to the other
+    /// side of the profile; [`SweepError::Folds`] where a point of the profile does not move forward through its plane
+    /// (it reaches the centre of curvature of the path, an oblique profile meets its own side lines, or the twist turns
+    /// it faster than it moves); [`SweepError::MeetsItself`] where the path comes nearer to itself than the profile is
+    /// wide; [`SweepError::TwistDoesNotClose`] for a closed path whose twist with the turn its frames gather around it
+    /// is no whole number of turns; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
     ///
     /// # Cost
     /// O(objects of the profile × segments of the path), see the extrusion per segment.
@@ -3841,6 +3844,8 @@ mod knit_tests;
 mod local_face_tests;
 #[cfg(test)]
 mod local_sweep_tests;
+#[cfg(test)]
+mod long_sweep_tests;
 #[cfg(test)]
 mod meownurbs_tests;
 #[cfg(test)]

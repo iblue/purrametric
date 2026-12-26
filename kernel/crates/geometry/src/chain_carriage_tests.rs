@@ -14,7 +14,7 @@ use crate::knots::KnotVector;
 use crate::line::Line;
 use crate::nurbs::NurbsCurve;
 use crate::surface_curve::SurfaceCurve;
-use crate::sweep_surface::{CarriedCurve, PlaneCrossing};
+use crate::sweep_surface::{CarriedCurve, PlaneCrossing, SweepMotion, Twist};
 use crate::test_support::{rounded_skew_quadrilateral, two_half_circles_and_a_line};
 use crate::{Circle, Curve as C, Line2, PCurve, Sphere, Surface};
 
@@ -405,18 +405,20 @@ fn the_twist_that_closes_a_chain_is_part_of_the_motion_whose_side_of_a_plane_is_
     );
 }
 
-/// Checks the carriage along `curve` over [0, 1]: it takes the tangent along, and run from the other end it undoes
-/// itself, both to within `off`; false where neither way has one.
+/// Checks the carriage along `curve` over [0, 1]: it takes the tangent along, run from the other end it undoes itself,
+/// and one motion along the whole curve carries alike, each to within `off`; false where none of them exists.
 fn is_carried_there_and_back(curve: &Curve, off: f64, case: &str) -> bool {
     let run = |reversed: bool| {
         let chain = CurveChain::new(vec![ChainPiece::new(curve.clone(), 0.0, 1.0, reversed)], false);
         ChainCarriage::new(&chain)
     };
+    let motion = SweepMotion::minimizing(curve.clone(), (0.0, 1.0), 0.0, Twist::Rate(0.0));
     let (there, back) = match (run(false), run(true)) {
         (Ok(there), Ok(back)) => (there, back),
         (there, back) => {
             let refused = [there, back].map(|carriage| carriage.err());
             assert_eq!(refused, [Some(CarriageError::Turnaround { piece: 0 }); 2], "{case}");
+            assert!(motion.is_none(), "{case}");
             return false;
         }
     };
@@ -426,9 +428,14 @@ fn is_carried_there_and_back(curve: &Curve, off: f64, case: &str) -> bool {
         let left = whole.apply_vector(v).dist(v);
         assert!(left < off, "{case}: {left} there and back");
     }
+    let motion = motion.expect("the whole curve has a motion where its parts have one");
     for t in part_bounds(0.0, 1.0, 200) {
         let turned = there.at(0, t).apply_vector(tangent(0.0)).dist(tangent(t));
         assert!(turned < off, "{case} at {t}: {turned} off the tangent");
+        for v in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let apart = there.at(0, t).apply_vector(v).dist(motion.transform(t).apply_vector(v));
+            assert!(apart < off, "{case} at {t}: {apart} off the one motion");
+        }
     }
     true
 }

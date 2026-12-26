@@ -1664,6 +1664,7 @@ pub(crate) fn sweep_failure(
         | SweepError::Reverses(_)
         | SweepError::Folds(_)
         | SweepError::TurnsOverlap(_)
+        | SweepError::MeetsItself(..)
         | SweepError::PathCorner(_) => path_objects(error, path),
     };
     FeatureError::Operation(OperationFailure {
@@ -1703,6 +1704,8 @@ fn path_objects(error: SweepError, path: Option<&[Name]>) -> Vec<Name> {
         | SweepError::Reverses(k)
         | SweepError::Folds(k)
         | SweepError::TurnsOverlap(k) => segment(k).into_iter().collect(),
+        SweepError::MeetsItself(a, b) if a == b => segment(a).into_iter().collect(),
+        SweepError::MeetsItself(a, b) => [a, b].into_iter().filter_map(segment).collect(),
         SweepError::PathCorner(joint) => match path {
             Some(p) => {
                 let after = joint as usize;

@@ -439,7 +439,8 @@ impl TubePlan {
         for &(a, b) in &ranges {
             let motion = match axis {
                 Some(d) => SweepMotion::new(spine.clone(), d, a, Twist::Rate(0.0)),
-                None => SweepMotion::minimizing(spine.clone(), (a, b), a, Twist::Rate(0.0)),
+                None => SweepMotion::minimizing(spine.clone(), (a, b), a, Twist::Rate(0.0))
+                    .expect("one direction serves the tangents of a piece"),
             };
             let profile = match pieces.last() {
                 Some(before) => before.carried,

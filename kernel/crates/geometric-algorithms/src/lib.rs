@@ -89,6 +89,7 @@ mod surface_sweep;
 #[cfg(test)]
 mod surface_test_support;
 mod surface_traced;
+mod swept_path;
 #[cfg(test)]
 mod touching_tests;
 mod traced;
@@ -147,6 +148,7 @@ pub use result::{
 };
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
+pub use swept_path::{PathEnd, RunSections, SweptPath, SweptRun};
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
 pub use triangle_mesh::TriangleMesh;
 pub use triangulation::{Polygon, Sheet, Side, Triangulation, TriangulationError};

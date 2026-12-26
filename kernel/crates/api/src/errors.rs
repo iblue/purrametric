@@ -1134,6 +1134,11 @@ impl Coded for SweepError {
             SweepError::TurnsOverlap(segment) => {
                 data.segment("TurnsOverlap").number(f64::from(*segment));
             }
+            SweepError::MeetsItself(segment, other) => {
+                data.segment("MeetsItself")
+                    .number(f64::from(*segment))
+                    .number(f64::from(*other));
+            }
             SweepError::TwistDoesNotClose => {
                 data.segment("TwistDoesNotClose");
             }

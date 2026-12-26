@@ -260,7 +260,8 @@ pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS
 pub use surface_curve::{ContactBounds, SurfaceCurve, UnverifiedContact, UnverifiedInterval, Winding};
 pub use surface_graph::{GraphHeights, SurfaceGraph};
 pub use sweep_surface::{
-    CarriedCurve, FOLD_HALVINGS, PlaneCrossing, SWEEP_SPAN_ANGLE, SweepMotion, SweepSurface, Twist,
+    CarriedCurve, CarriedProfile, CarriedSections, FOLD_HALVINGS, PlaneCrossing, PlaneSide, SWEEP_SPAN_ANGLE,
+    SectionPlane, SweepMotion, SweepSurface, Twist,
 };
 pub use torus::Torus;
 pub use wave::{Wave, WaveZeros};

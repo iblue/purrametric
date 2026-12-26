@@ -2202,8 +2202,8 @@ export const en = {
     'The surface would run through itself where {o0} and {o1} meet, or lie above each other along the direction ' +
     'closer than the depth. Make the depth smaller, pick another direction, or use curves that do not cross.',
   'error.Operation.Sweep.UnsupportedPath':
-    'The profile cannot be swept along a curve of the path: it may consist of lines, arcs, ellipses and splines ' +
-    'without weights whose tangent turns by less than a right angle, and of helices about the direction of their axis.',
+    'The profile cannot be swept along a curve of the path: it may consist of lines, arcs, ellipses, splines and ' +
+    'helices about the direction of their axis.',
   'error.Operation.Sweep.TangentAlongDirection':
     'The path {o0} runs along the chosen direction at a point, where the direction gives the profile no orientation. ' +
     'Pick another direction, or none.',
@@ -2213,6 +2213,9 @@ export const en = {
   'error.Operation.Sweep.TurnsOverlap':
     'The turns of the profile along the helix would overlap or touch: the profile must stay narrower than the ' +
     'pitch along the axis, and away from the axis.',
+  'error.Operation.Sweep.MeetsItself':
+    'Along {objects} the path comes closer to itself than the profile is wide: the body would touch or run through ' +
+    'itself there. Move the path apart, or make the profile smaller.',
   'error.Operation.Sweep.Folds':
     'The profile would fold over itself along the path: a part of it reaches the centre of curvature of the path, ' +
     'an oblique profile meets its own side lines, or the twist is too fast for the length of the path.',

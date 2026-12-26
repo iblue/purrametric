@@ -2297,9 +2297,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'die Tiefe übereinander liegen. Tiefe verkleinern, eine andere Richtung wählen oder Kurven verwenden, die sich ' +
     'nicht kreuzen.',
   'error.Operation.Sweep.UnsupportedPath':
-    'Entlang einer Kurve des Pfads lässt sich das Profil nicht austragen: Der Pfad darf aus Linien, Bögen, Ellipsen ' +
-    'und Splines ohne Gewichte bestehen, deren Tangente sich um weniger als einen rechten Winkel dreht, und aus ' +
-    'Helixen um die Richtung ihrer Achse.',
+    'Entlang einer Kurve des Pfads lässt sich das Profil nicht austragen: Der Pfad darf aus Linien, Bögen, Ellipsen, ' +
+    'Splines und Helixen um die Richtung ihrer Achse bestehen.',
   'error.Operation.Sweep.TangentAlongDirection':
     'Der Pfad {o0} läuft an einer Stelle entlang der gewählten Richtung, wo sie dem Profil keine Ausrichtung gibt. ' +
     'Eine andere Richtung oder keine wählen.',
@@ -2309,6 +2308,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Sweep.TurnsOverlap':
     'Die Windungen des Profils entlang der Helix würden sich überlappen oder berühren: Das Profil muss entlang der ' +
     'Achse schmaler als die Steigung bleiben und darf die Achse nicht erreichen.',
+  'error.Operation.Sweep.MeetsItself':
+    'Entlang {objects} kommt der Pfad sich selbst näher, als das Profil breit ist: Der Körper würde sich dort ' +
+    'berühren oder durchdringen. Den Pfad auseinanderziehen oder das Profil verkleinern.',
   'error.Operation.Sweep.Folds':
     'Das Profil würde sich entlang des Pfads überschlagen: Ein Teil davon reicht bis zum Krümmungsmittelpunkt des ' +
     'Pfads, ein schräges Profil trifft seine eigenen Seitenlinien, oder die Verdrehung ist für die Länge des Pfads ' +
