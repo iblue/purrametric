@@ -1219,6 +1219,7 @@ export type CreateViewer = (canvases: ViewerCanvases, settings: ViewerSettings) 
 
 export { fillArrowHead, paintOriginAxes, strokeScreenPath } from './marks';
 export * as vec3 from './math/vec3';
+export { type Bounds, boundsExtent, placedBounds, pointsBounds } from './math/bounds';
 export { frameToWorld } from './math/frame';
 export { CLICK_TOLERANCE_PX, staysClick } from './navigation';
 export { CURVE_PICK_RADIUS, EDGE_PICK_RADIUS, IN_FRONT_DEPTH, POINT_PICK_RADIUS } from './pick/picking';

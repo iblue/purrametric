@@ -8,7 +8,7 @@ import type { AssemblyRole, Look, Placement, Pose, ShownAssembly } from '../api'
 import { check, element } from '../bug';
 import { EMPHASIS_NONE, emphasisCode } from '../emphasis';
 import type { Bounds } from '../math/bounds';
-import { BoundsBuilder, boundsCorners } from '../math/bounds';
+import { placedBounds } from '../math/bounds';
 import { frameToWorld } from '../math/frame';
 import { pointAt } from '../math/vec3';
 import { sameValue } from '../same';
@@ -169,20 +169,11 @@ export class AssemblyScene {
    */
   bounds(): Bounds | null {
     if (this.boundsCache === null) {
-      const builder = new BoundsBuilder();
-      for (const { unit, instances } of this.placed()) {
+      const boxes = this.placed().flatMap(({ unit, instances }) => {
         const box = unit.geometry.faceBounds;
-        if (box === null) {
-          continue;
-        }
-        const corners = boundsCorners(box);
-        for (const { pose } of instances) {
-          for (const corner of corners) {
-            builder.addPoint(...frameToWorld(pose, corner));
-          }
-        }
-      }
-      this.boundsCache = { bounds: builder.build() };
+        return box === null ? [] : instances.map(({ pose }) => [box, pose] as const);
+      });
+      this.boundsCache = { bounds: placedBounds(boxes) };
     }
     return this.boundsCache.bounds;
   }

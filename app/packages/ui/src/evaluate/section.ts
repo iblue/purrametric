@@ -2,7 +2,7 @@
 // normal; its offset is given by the user, and starts in the middle of the model's box, which the kernel reports.
 import type { BasePlane, BasePlaneView, BoundsView, Revived } from '@purrametric/protocol';
 import { activeView, type AppState, basePlanesOf } from '@purrametric/store';
-import type { Section, ValueRange } from '@purrametric/viewer/api';
+import { boundsExtent, type Section, type ValueRange } from '@purrametric/viewer/api';
 
 import type { SectionState } from '../ui-store';
 
@@ -29,16 +29,6 @@ export function viewerSection(section: SectionState, planes: readonly Revived<Ba
     : { normal: [x, y, z], offset: section.offset };
 }
 
-/** The part along a normal's component `n` of the end of an interval [`a`, `b`] nearest along it. */
-function near(n: number, a: number, b: number): number {
-  return n * (n >= 0 ? a : b);
-}
-
-/** The part along a normal's component `n` of the end of an interval [`a`, `b`] farthest along it. */
-function far(n: number, a: number, b: number): number {
-  return n * (n >= 0 ? b : a);
-}
-
 /**
  * The extent of the model along a base plane's normal: the kernel's box of the bodies seen along the normal, for the
  * range and the default of the section's offset; none without a body or before the kernel is ready.
@@ -49,17 +39,7 @@ export function sectionExtent(
   plane: BasePlane,
 ): ValueRange | null {
   const base = basePlaneFrame(planes, plane);
-  if (bounds === null || base === null) {
-    return null;
-  }
-  const [nx, ny, nz] = base.frame.z;
-  const [ax, ay, az] = bounds.min;
-  const [bx, by, bz] = bounds.max;
-  // Per axis, the end of the box nearest along the normal and the farthest; their sums are the extent.
-  return {
-    min: near(nx, ax, bx) + near(ny, ay, by) + near(nz, az, bz),
-    max: far(nx, ax, bx) + far(ny, ay, by) + far(nz, az, bz),
-  };
+  return bounds === null || base === null ? null : boundsExtent(bounds, base.frame.z);
 }
 
 /**
