@@ -1,8 +1,9 @@
 // Tests of the Freeform page: how a new Freeform starts from the commands, when it is complete, its numbers, how
 // entries are made, found, changed and removed, the conditions of the edges and the steps of their tags, and its place
 // in the registry.
-import type { FreeformEdgeView, Revived } from '@purrametric/protocol';
-import { createApp, memoryFonts, memoryLibrary, type Mode } from '@purrametric/store';
+import { composeView, EMPTY_VIEW, type FeatureView, type FreeformEdgeView, type Revived } from '@purrametric/protocol';
+import { change, mesh } from '@purrametric/protocol/testing';
+import { addNames, type AppState, createApp, memoryFonts, memoryLibrary, type Mode } from '@purrametric/store';
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -23,12 +24,13 @@ import {
   newFreeform,
   nextCondition,
   reportedEdges,
+  selectedFreeform,
   withComponent,
   withCondition,
   withEntry,
   withoutEntry,
 } from './freeform-feature';
-import { FEATURES, SPEC_NAMES, SPEC_NUMBERS } from './registry';
+import { faceMenu, FEATURES, shapingFeature, SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
 /** An edge of a report with its default and the condition the kernel used. */
 function edge(name: number, used: Revived<FreeformEdgeView>['used']): Revived<FreeformEdgeView> {
@@ -256,10 +258,93 @@ describe('freeformReportOf', () => {
   });
 });
 
+/** A feature of a part as the kernel reports it, regenerated without warnings. */
+const feature = (name: number, spec: Revived<FeatureView>['spec']): Revived<FeatureView> => ({
+  name,
+  spec,
+  suppressed: false,
+  hidden: false,
+  consumedBy: null,
+  drivers: [],
+  status: { type: 'ok' },
+  warnings: [],
+});
+
+describe('the way from a rebuilt face to its net', () => {
+  const [LOFT, FIRST, SECOND, SPLIT] = [19, 20, 21, 22];
+  const spec = newFreeform([7]);
+  /** The face 7 of a loft, rebuilt twice and then split into 7 (which keeps its name) and 8, and the face 9 beside it. */
+  const selecting = (selection: readonly number[], rollback = 4, suppressed = false): AppState => ({
+    ...STATE,
+    names: addNames(new Map(), [
+      { id: 7, body: { type: 'created', creator: LOFT, role: 'Side', sources: [] } },
+      {
+        id: 8,
+        body: {
+          type: 'linked',
+          base: 7,
+          link: {
+            kind: 'Split',
+            feature: SPLIT,
+            evidence: { kind: 'None', names: [], numbers: [] },
+            rank: 1,
+            ambiguous: false,
+          },
+        },
+      },
+    ]),
+    views: {
+      ...STATE.views,
+      Main: composeView(
+        EMPTY_VIEW,
+        change({ faces: [{ ...mesh(7, 1), feature: LOFT }, { ...mesh(8, 1), feature: LOFT }, mesh(9, 1)] }),
+      ),
+    },
+    part: {
+      features: [
+        feature(LOFT, { type: 'subd', faces: 'merged' }),
+        feature(FIRST, spec),
+        { ...feature(SECOND, newFreeform([7, 9])), suppressed },
+        feature(SPLIT, { type: 'subd', faces: 'merged' }),
+      ],
+      rollback,
+      canUndo: false,
+      canRedo: false,
+      variables: [],
+      appearance: { part: null, features: [], faces: [] },
+    },
+    selection,
+  });
+
+  it('is the one feature selected if it is a Freeform, with its parameters', () => {
+    expect(selectedFreeform(selecting([FIRST]))).toEqual({ name: FIRST, spec });
+    for (const selection of [[LOFT], [FIRST, SECOND], [7, 9], []]) {
+      expect([selection, selectedFreeform(selecting(selection))]).toEqual([selection, null]);
+    }
+  });
+
+  it('leads from a face, and from a piece cut from it later, to the last Freeform in effect that rebuilt it', () => {
+    expect([7, 8, 9].map((face) => selectedFreeform(selecting([face]))?.name)).toEqual([SECOND, SECOND, SECOND]);
+    expect(selectedFreeform(selecting([7], 2))?.name).toBe(FIRST);
+    expect(selectedFreeform(selecting([7], 4, true))?.name).toBe(FIRST);
+    expect(selectedFreeform(selecting([7], 1))).toBeNull();
+  });
+
+  it('is what a double click opens, and the menu of the face offers its net before the feature that made the face', () => {
+    expect(shapingFeature(selecting([]), 7)?.name).toBe(SECOND);
+    expect(shapingFeature(selecting([], 1), 7)?.name).toBe(LOFT);
+    expect(shapingFeature(selecting([], 1), 9)).toBeNull();
+    expect(faceMenu(selecting([]), 7)).toEqual(['editNet', 'editFeature']);
+    expect(faceMenu(selecting([], 1), 7)).toEqual(['editFeature']);
+    expect(faceMenu(selecting([]), 9)).toEqual(['editNet']);
+    expect(faceMenu(selecting([], 1), 9)).toEqual([]);
+  });
+});
+
 describe('the registry', () => {
-  it('registers the module with the commands Freeform and Rebuild Face on the Surfaces tab', () => {
+  it('registers the module with the commands Freeform, Rebuild Face and Edit Net on the Surfaces tab', () => {
     expect(FEATURES.freeform).toBe(FREEFORM_FEATURE);
-    expect(FREEFORM_FEATURE.commands.map((c) => c.id)).toEqual(['freeform', 'rebuildFace']);
+    expect(FREEFORM_FEATURE.commands.map((c) => c.id)).toEqual(['freeform', 'rebuildFace', 'editNet']);
     expect(FREEFORM_FEATURE.tabs).toEqual(['surfaces']);
     expect(FREEFORM_FEATURE.defaultPreview(newFreeform([7]))).toBe('full');
   });

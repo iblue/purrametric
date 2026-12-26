@@ -4,7 +4,7 @@
 // pointer into the active one. While one is active the 3D view lets the pointer pick what the field takes, and not the
 // elements of the cage.
 import type { NameId } from '@purrametric/protocol';
-import type { App, AppState } from '@purrametric/store';
+import { type App, type AppState, inputView, viewObjects } from '@purrametric/store';
 import type { PickHit, PickKind } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -13,7 +13,7 @@ import { pickedBody } from '../../features/feature-module';
 import type { UiState } from '../../ui-store';
 import { pointIds } from './tool-parts';
 import { activeTool } from './tool-registry';
-import { type ParameterSpec, sectionsOf, type SubdTool, type Values } from './tool';
+import { defaultValues, type ParameterSpec, sectionsOf, type SubdTool, type Values } from './tool';
 
 /** The id of the field of one section of a list of sections: the id of the parameter and the place of the section. */
 export function sectionFieldId(id: string, index: number): string {
@@ -119,6 +119,33 @@ export function toolFields(tool: SubdTool, values: Values): readonly SpecField<V
 /** The id of the first field of a tool that takes objects, or none: the one a tool starts with active. */
 export function firstFieldId(tool: SubdTool, values: Values): string | null {
   return toolFields(tool, values)[0]?.id ?? null;
+}
+
+/**
+ * The values a tool starts with from the model: its defaults, with the selected objects the first list of objects of the
+ * tool takes in that list, in the order of the selection, as the page of a feature starts with what is selected. The
+ * selection does not say where one section of a loft ends and the next begins, so sections start empty.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(objects of the model + selected names²).
+ */
+export function valuesFromSelection(tool: SubdTool, state: AppState): Values {
+  const values = defaultValues(tool);
+  const list = tool.parameters.find((spec) => spec.kind === 'objects');
+  const field = toolFields(tool, values).find(({ id }) => id === list?.id);
+  if (field === undefined) {
+    return values;
+  }
+  const objects = viewObjects(inputView(state));
+  return state.selection.reduce<Values>((filled, name) => {
+    const object = objects.get(name);
+    const picked = object === undefined ? null : field.pick(filled, { kind: object.kind, name }, state);
+    // A second Face of a Body would take the Body out again.
+    return picked !== null && field.items(picked).length > field.items(filled).length ? picked : filled;
+  }, values);
 }
 
 /** The field of the chosen tool that is active (see `UiState.activeField`), or none. */

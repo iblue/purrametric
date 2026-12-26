@@ -195,6 +195,7 @@ export {
   liesOnFaces,
   markedErrors,
   type PlacedFeature,
+  featureOfObject,
   selectedFeature,
   selectedFeatures,
   shownAnswer,

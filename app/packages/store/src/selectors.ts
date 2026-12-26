@@ -180,8 +180,29 @@ export interface PlacedFeature {
 }
 
 /**
- * The feature and its position for a single selection. With `featureOrFace`, a Face can also identify the
- * feature the kernel attributes it to. A Face without a unique creator gives no feature.
+ * The feature an object of the model stands for, with its position: a feature by its own name, a Face by the feature
+ * the kernel attributes it to. None for any other object, and for a Face without a unique creator.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(features) time and constant space.
+ */
+export function featureOfObject(state: Pick<AppState, 'mode' | 'views' | 'part'>, name: NameId): PlacedFeature | null {
+  return placed(state.part, inputView(state).faces.get(name)?.feature ?? name);
+}
+
+/** The feature `name` of the part with its position, or none if the part has no such feature. */
+function placed(part: AppState['part'], name: NameId): PlacedFeature | null {
+  const index = part?.features.findIndex((feature) => feature.name === name) ?? -1;
+  const feature = part?.features[index];
+  return feature ? { feature, index } : null;
+}
+
+/**
+ * The feature and its position for a single selection. With `featureOrFace`, a Face can also identify the feature it
+ * stands for (see `featureOfObject`).
  *
  * # Preconditions
  * None.
@@ -194,13 +215,10 @@ export function selectedFeature(
   source: 'feature' | 'featureOrFace' = 'feature',
 ): PlacedFeature | null {
   const [name] = state.selection;
-  if (state.selection.length !== 1 || name === undefined || !state.part) {
+  if (state.selection.length !== 1 || name === undefined) {
     return null;
   }
-  const target = source === 'featureOrFace' ? (inputView(state).faces.get(name)?.feature ?? name) : name;
-  const index = state.part.features.findIndex((feature) => feature.name === target);
-  const feature = state.part.features[index];
-  return feature ? { feature, index } : null;
+  return source === 'featureOrFace' ? featureOfObject(state, name) : placed(state.part, name);
 }
 
 /**

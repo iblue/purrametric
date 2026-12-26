@@ -233,6 +233,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.selectAllEntities': 'Alles wählen',
   'tip.selectAllEntities': 'Jedes Element der Skizze wählen.',
   'command.editFeature': 'Feature bearbeiten',
+  'command.editNet': 'Netz bearbeiten',
   'command.editSketch': 'Skizze bearbeiten',
   'command.copySketch': 'Skizze kopieren',
   'command.pasteSketch': 'Skizze einfügen',
@@ -357,6 +358,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Kontrollpunkte einer als NURBS-Fläche neu aufgebauten Fläche verschieben; ihre Kanten behalten ihre Stetigkeit zu den Nachbarflächen.',
   'tip.rebuildFace':
     'Flächen als NURBS-Flächen mit gewähltem Grad und gewählter Zahl von Abschnitten neu aufbauen; Kanten und Stetigkeit bleiben.',
+  'tip.editNet':
+    'Das Netz einer Fläche aus Freiform oder Fläche neu aufbauen wieder öffnen und seine Kontrollpunkte verschieben. Ein Doppelklick auf die Fläche macht dasselbe.',
   'tip.trimSurface': 'Flächenkörper an einem Körper oder einer Ebene trimmen und die Stücke auf einer Seite behalten.',
   'tip.cutWithSurface':
     'Volumenkörper an einer Fläche oder einer Ebene schneiden und den Teil auf einer Seite behalten.',
@@ -1529,8 +1532,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'parameterMark.length': '{value} mm',
 
   'hint.model':
-    'Flächen, Kanten oder Bereiche wählen; einen Befehl wählen. Mittlere Maustaste: drehen, rechte: verschieben, ' +
-    'Rad: zoomen.',
+    'Flächen, Kanten oder Bereiche wählen, dann einen Befehl. Doppelklick auf eine Fläche: Feature bearbeiten. Mittlere Maustaste: drehen, rechte: verschieben, Rad: zoomen.',
   'hint.feature': 'Objekte für das aktive Feld der Seite wählen; OK übernimmt das Feature.',
   'hint.tool.select':
     'Ein Klick wählt (Strg für mehrere), Ziehen bewegt Punkte, ein Doppelklick auf eine Bemaßung ändert sie.',

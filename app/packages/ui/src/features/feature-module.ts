@@ -3,7 +3,7 @@
 // marks to drag, the markers it shows to click, the manipulator whose handles move it, when it can be previewed, its
 // commands, how it is placed on an object of the model and how an existing one opens. The frame knows no single
 // feature, only the registry.
-import type { BasePlane, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
+import type { BasePlane, FeatureParameter, FeatureView, NameId, Revived } from '@purrametric/protocol';
 import {
   inputView,
   type App,
@@ -316,6 +316,16 @@ export interface FeatureModule<K extends FeatureKind> {
    * object in a field of its own.
    */
   readonly fromPicks?: FeatureFromPicks<SpecOf<K>>;
+  /**
+   * What a kind says that gives faces of the input a new surface under their old names, so that the way from such a face
+   * leads to it and not only to the feature that made the face (see `lastReshaping`); absent for every other kind.
+   */
+  readonly reshapes?: {
+    /** The faces a feature with the parameters `spec` reshapes. */
+    faces(spec: SpecOf<K>): readonly NameId[];
+    /** The ids of its commands in the context menu of a face it reshaped. */
+    readonly menu: readonly string[];
+  };
   /** Its lengths or angles that the 3D view shows as marks to drag, or none if it has no such numbers. */
   readonly measures: FeatureMeasures<SpecOf<K>> | null;
   /**
@@ -504,6 +514,32 @@ export function selectedBodies(state: AppState, solid?: boolean): NameId[] {
 export function selectedFaces(state: AppState): NameId[] {
   const { faces } = inputView(state);
   return state.selection.filter((name) => faces.has(name));
+}
+
+/**
+ * The last feature in effect that gave the face `name` its surface under its old name, where `facesOf` says which faces
+ * a feature with given parameters reshapes; none if no feature did. A face cut from another one later has the surface of
+ * that one, so the names it extends count as well.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(features · faces they reshape + links of the name).
+ */
+export function lastReshaping(
+  state: Pick<AppState, 'part' | 'names'>,
+  name: NameId,
+  facesOf: (spec: Spec) => readonly NameId[],
+): Revived<FeatureView> | null {
+  const names = new Set<NameId>();
+  for (let next: NameId | null = name; next !== null && !names.has(next);) {
+    names.add(next);
+    const body = state.names.get(next);
+    next = body?.type === 'linked' ? body.base : null;
+  }
+  const inEffect = state.part?.features.slice(0, state.part.rollback).filter((feature) => !feature.suppressed) ?? [];
+  return inEffect.findLast((feature) => facesOf(feature.spec).some((face) => names.has(face))) ?? null;
 }
 
 /**

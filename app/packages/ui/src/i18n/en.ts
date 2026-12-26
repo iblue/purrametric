@@ -229,6 +229,7 @@ export const en = {
   'command.selectAllEntities': 'Select all',
   'tip.selectAllEntities': 'Select every entity of the sketch.',
   'command.editFeature': 'Edit feature',
+  'command.editNet': 'Edit Net',
   'command.editSketch': 'Edit sketch',
   'command.copySketch': 'Copy sketch',
   'command.pasteSketch': 'Paste sketch',
@@ -342,6 +343,8 @@ export const en = {
     'Move control points of a face rebuilt as a NURBS surface; its edges keep their continuity to the faces beside them.',
   'tip.rebuildFace':
     'Rebuild faces as NURBS surfaces of a chosen degree and number of spans, keeping their edges and their continuity.',
+  'tip.editNet':
+    'Open the net of a face rebuilt by Freeform or Rebuild Face again and move its control points. A double click on the face does the same.',
   'tip.trimSurface': 'Trim surface bodies at a body or a plane and keep the pieces on one side of it.',
   'tip.cutWithSurface': 'Cut solids at a surface or a plane and keep the part on one side of it.',
   'tip.finishSketch': 'Close the sketch; the part is rebuilt with it.',
@@ -1483,7 +1486,8 @@ export const en = {
   'unit.deg': '°',
   'parameterMark.length': '{value} mm',
 
-  'hint.model': 'Pick faces, edges or regions; choose a command. Middle mouse button: rotate, right: pan, wheel: zoom.',
+  'hint.model':
+    'Pick faces, edges or regions, then a command. Double click on a face: edit its feature. Middle mouse button: rotate, right: pan, wheel: zoom.',
   'hint.feature': 'Pick objects for the active field of the page; OK applies the feature.',
   'hint.tool.select': 'Click to select (Ctrl for more), drag points, double-click a dimension to change it.',
   'hint.tool.line':
