@@ -64,6 +64,8 @@ function elementsOfHits(feed: CageFeed, kind: CagePickKind, ids: readonly number
 interface Press {
   readonly at: ScreenPoint;
   readonly toggle: boolean;
+  /** The press on a handle of the manipulator, which a drag starts with; none beside the handles. */
+  readonly handle: PointerInput | null;
   /** The element under the press, which a drag moves; none beside the cage, and where a drag is a rectangle. */
   readonly element: Revived<SubdElement> | null;
   /** The pointer after it left the tolerance of a click: the corner opposite the press of the rectangle. */
@@ -164,18 +166,23 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
     pickable: (): readonly PickKind[] => pickableByTool(app, ui),
 
     pointerDown(input: PointerInput) {
-      if (input.button !== PRIMARY_BUTTON || manipulator.pointerDown(input)) {
+      if (input.button !== PRIMARY_BUTTON) {
+        return;
+      }
+      if (manipulator.takes(input.screen)) {
+        // Without a drag it is a click on what lies under the handle.
+        press = { at: input.screen, toggle: input.toggle, handle: input, element: null, rectangle: null };
         return;
       }
       const hit = pickedByField(input.screen);
       if (hit !== null && pickIntoTool(app, ui, hit)) {
         return;
       }
-      press = { at: input.screen, toggle: input.toggle, element: draggableAt(input), rectangle: null };
+      press = { at: input.screen, toggle: input.toggle, handle: null, element: draggableAt(input), rectangle: null };
     },
 
     pointerMove(input: PointerInput) {
-      if (manipulator.pointerMove(input)) {
+      if (press === null && manipulator.pointerMove(input)) {
         hover([]);
         return;
       }
@@ -183,7 +190,11 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
         if (press.rectangle === null && staysClick(press.at, input.screen)) {
           return;
         }
-        if (press.element !== null) {
+        if (press.handle !== null) {
+          manipulator.pointerDown(press.handle);
+          press = null;
+          manipulator.pointerMove(input);
+        } else if (press.element !== null) {
           const { element, at } = press;
           press = null;
           hover([]);
@@ -229,7 +240,7 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
       }
       const element = elementAt(pressed.at);
       if (element === null) {
-        if (!pressed.toggle) {
+        if (!pressed.toggle && pressed.handle === null) {
           app.actions.setSubdSelection([]);
         }
         return;
@@ -282,6 +293,10 @@ export function subdController(dependencies: ControllerDependencies): ModeContro
         return false;
       }
       if (manipulator.cancel()) {
+        return true;
+      }
+      if (press?.handle != null) {
+        press = null;
         return true;
       }
       const open = app.store.getState().subd;

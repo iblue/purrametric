@@ -978,7 +978,7 @@ The frame of the mode knows no single tool. A tool with all it needs and `previe
 
 | The press is on | A drag | A click |
 |---|---|---|
-| a handle | moves, turns or scales by that handle in the axes shown; with Alt it extrudes the selected faces or boundary edges first, in the same step | nothing |
+| a handle | moves, turns or scales by that handle in the axes shown; with Alt it extrudes the selected faces or boundary edges first, in the same step | selects the element under the handle; beside the cage nothing |
 | an element of the cage | moves the selection along the mean normal of the surface there, whatever the space; an element that is not selected becomes the selection first | selects the element |
 | an element, with the toggle modifier | is the box selection, which extends the selection | toggles the element |
 | empty space | is the box selection | clears the selection |

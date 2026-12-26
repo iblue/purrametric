@@ -4,6 +4,7 @@ import { settle } from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
 
 import type { PointerInput } from '../controller';
+import { HANDLE_LENGTH_PX } from '../manipulator';
 import { DEFAULT_HANDLE_SETTINGS } from './handle-settings';
 import { defaultValues } from './tool';
 import { toolById } from './tool-registry';
@@ -194,6 +195,63 @@ describe('a press on an element that becomes a drag', () => {
     await settle();
     expect(viewer.boxes).toHaveLength(2);
     expect(context.transport.requestsOf('editSubd')).toHaveLength(0);
+  });
+});
+
+/** On the shaft of the arrow along x at the vertex 1, which stands at the origin. */
+const ON_ARROW = 0.75 * HANDLE_LENGTH_PX;
+
+/** The first vertex selected, with its handle in the axes of the world, and an edge under the arrow. */
+async function withHandle() {
+  const context = await started();
+  context.ui.setState({ handleSettings: { ...DEFAULT_HANDLE_SETTINGS, space: 'world' } });
+  context.kernel.leaves = [vertex(1)];
+  context.app.actions.setSubdSelection([vertex(1)]);
+  context.viewer.cageHit = { kind: 'cageEdge', id: 0, point: [60, 0, 0] };
+  return context;
+}
+
+describe('a press on a handle', () => {
+  it('is a drag of the handle once it leaves the place of a click', async () => {
+    const context = await withHandle();
+    const { controller, transport } = context;
+    controller.pointerDown(at(ON_ARROW, 0));
+    controller.pointerMove(at(ON_ARROW + 20, 0));
+    controller.pointerUp(at(ON_ARROW + 20, 0));
+    await settle();
+    expect(transport.requestsOf('editSubd').map(({ ops }) => ops[0])).toMatchObject([
+      { type: 'transform', motion: { type: 'translation', offset: [20, 0, 0] } },
+    ]);
+  });
+
+  it('without a drag selects what lies under the handle, and beside the cage leaves the selection', async () => {
+    const context = await withHandle();
+    const { controller, viewer, transport } = context;
+    const click = () => {
+      controller.pointerDown(at(ON_ARROW, 0));
+      controller.pointerMove(at(ON_ARROW + 1, 0));
+      controller.pointerUp(at(ON_ARROW + 1, 0));
+    };
+    viewer.cageHit = null;
+    click();
+    expect(selected(context)).toEqual([['vertex', 1]]);
+    viewer.cageHit = { kind: 'cageEdge', id: 0, point: [60, 0, 0] };
+    click();
+    expect(selected(context)).toEqual([['edge', 1]]);
+    await settle();
+    expect(transport.requestsOf('previewSubd')).toHaveLength(0);
+  });
+
+  it('is given up by Escape before it is a drag', async () => {
+    const context = await withHandle();
+    const { controller, transport } = context;
+    controller.pointerDown(at(ON_ARROW, 0));
+    expect(controller.keyDown({ key: 'Escape' })).toBe(true);
+    controller.pointerMove(at(ON_ARROW + 20, 0));
+    controller.pointerUp(at(ON_ARROW + 20, 0));
+    await settle();
+    expect(transport.requestsOf('editSubd')).toHaveLength(0);
+    expect(selected(context)).toEqual([['vertex', 1]]);
   });
 });
 
