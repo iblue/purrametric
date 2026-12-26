@@ -2876,7 +2876,9 @@ pub trait OperationsWorld {
     /// [`ExtendError::TargetNotReached`] where a section does not reach the plane ahead of its edge;
     /// [`ExtendError::CornerNotBuilt`] at a vertex where chosen edges meet as the table says;
     /// [`ExtendError::NotConverged`] where a surface or the leg of a soft section cannot be found;
-    /// [`ExtendError::CrossesItself`] where a new face is no valid face ([`pm_analysis::AnalysisWorld::check_faces`]).
+    /// [`ExtendError::CrossesItself`] where the sections of an edge that turns reach the axis it turns about or lead
+    /// beyond it, so that the new face would fold back (a hole of radius 5 extended inwards by more than 5), and where
+    /// a new face is no valid face ([`pm_analysis::AnalysisWorld::check_faces`]).
     /// The world is unchanged after an error.
     ///
     /// # Cost

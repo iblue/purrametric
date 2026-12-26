@@ -516,6 +516,11 @@ impl Box3 {
             && p.z <= self.max.z
     }
 
+    /// True if every point of `other` lies in this box, boundary included. Every box contains the empty box.
+    pub fn contains_box(&self, other: &Box3) -> bool {
+        other.is_empty() || (self.contains(other.min) && self.contains(other.max))
+    }
+
     /// True if the boxes share at least one point.
     pub fn intersects(&self, other: &Box3) -> bool {
         self.min.x <= other.max.x
@@ -1076,6 +1081,16 @@ mod tests {
     #[should_panic(expected = "min <= max")]
     fn inverted_box_is_a_bug() {
         Box3::new(Vec3::X, Vec3::ZERO);
+    }
+
+    #[test]
+    fn a_box_contains_the_boxes_within_it_and_the_empty_one() {
+        let b = Box3::new(Vec3::ZERO, Vec3::new(4.0, 3.0, 2.0));
+        let half = Box3::new(Vec3::ZERO, Vec3::new(4.0, 3.0, 1.0));
+        assert!(b.contains_box(&half) && b.contains_box(&b));
+        assert!(!half.contains_box(&b));
+        assert!(b.contains_box(&Box3::empty()) && Box3::empty().contains_box(&Box3::empty()));
+        assert!(!Box3::empty().contains_box(&b));
     }
 
     #[test]

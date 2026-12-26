@@ -463,7 +463,8 @@ impl SessionState {
     }
 
     /// Closes the open cage: its feature takes the cage the history has (a preview is dropped) and the part regenerates
-    /// as one step of its history. The main view changes at `quality`.
+    /// as one step of its history. The main view changes at `quality`. A cage that is as it was opened leaves the part
+    /// and its history as they are, unless its feature is a draft, which finishing keeps.
     pub(super) fn finish_subd(
         &mut self,
         quality: Option<pm_protocol::model::MeshQualityView>,
@@ -471,6 +472,10 @@ impl SessionState {
     ) -> Result<ReplyBody, Refusal> {
         let quality = mesh_quality(quality)?;
         let open = self.open_cage()?.clone();
+        if open.history.is_as_opened() && !open.draft {
+            self.subd = None;
+            return Ok(SUBD_CLOSED_UNCHANGED);
+        }
         let mut part = with_open_cage(&self.step().part, &open);
         let failure = part.update().err();
         self.push_step(Step { part, failure });
@@ -494,11 +499,7 @@ impl SessionState {
         let open = self.open_cage()?.clone();
         self.subd = None;
         if !open.draft {
-            return Ok(ReplyBody::SubdClosed {
-                part: None,
-                views: Vec::new(),
-                around: None,
-            });
+            return Ok(SUBD_CLOSED_UNCHANGED);
         }
         let feature = self.names.id(&open.feature);
         let step = self.edited(&FeatureEdit::Remove { feature }, RegenerationScope::Part)?;
@@ -511,6 +512,13 @@ impl SessionState {
         })
     }
 }
+
+/// The reply to closing the open cage where the part stays as it is.
+const SUBD_CLOSED_UNCHANGED: ReplyBody = ReplyBody::SubdClosed {
+    part: None,
+    views: Vec::new(),
+    around: None,
+};
 
 /// The expansion of the cage as shown.
 ///

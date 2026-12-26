@@ -41,7 +41,7 @@ const NO_SEED_KINDS: ReadonlySet<string> = new Set(['sketch', 'plane']);
 
 /**
  * The seed a new pattern or mirror starts with: the features selected in the tree that change bodies, if any; else the
- * selected construction planes, if any; else the bodies of the selected faces, or the one body of the part
+ * selected construction planes, if any; else the selected bodies, or the one body of the part
  * (`startingBodies`).
  *
  * # Preconditions

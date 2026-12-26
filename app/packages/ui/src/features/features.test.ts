@@ -1439,7 +1439,19 @@ describe('newSketch', () => {
     expect(newSketch(stateWithFaces([1])).placement).toEqual({ type: 'on', reference: 1 });
     expect(newSketch(stateWithFaces([PLANE])).placement).toEqual({ type: 'on', reference: PLANE });
     expect(newSketch(stateWithFaces([1, 2])).placement).toEqual(DEFAULT_PLANE_CHOICE);
+    // A round face, on which no sketch lies.
+    expect(newSketch(stateWithFaces([2])).placement).toEqual(DEFAULT_PLANE_CHOICE);
     expect(newSketch(stateWithFaces([]), { kind: 'edge', name: 7 }).placement).toEqual(DEFAULT_PLANE_CHOICE);
+  });
+
+  it('takes a planar face for its plane, and no round one', () => {
+    const state = stateWithFaces([]);
+    const spec = newSketch(state);
+    const placement = FEATURES.sketch.fields(spec)[0];
+    expect(placement?.pick(spec, { kind: 'face', name: 1 }, state)).toMatchObject({
+      placement: { type: 'on', reference: 1 },
+    });
+    expect(placement?.pick(spec, { kind: 'face', name: 2 }, state)).toBeNull();
   });
 
   it('can be placed on base planes, the faces the kernel reports as planar and the planes of the view', () => {
@@ -2370,6 +2382,7 @@ describe('the thicken feature', () => {
     const started = newThicken(stateWithFaces([1, 3, 3], true));
     expect(started).toEqual({ ...thicken, thickness: DEFAULT_THICKNESS, side: DEFAULT_THICKEN_SIDE });
     expect(newThicken(stateWithFaces([1], true)).bodies).toEqual([]);
+    expect(newThicken(stateWithFaces([9, 11], true)).bodies).toEqual([11]);
   });
 
   it('is complete with a surface body, stands on the Surfaces tab and shows a ghost over the input', () => {
@@ -2446,6 +2459,11 @@ describe('the hollow feature', () => {
       thickness: DEFAULT_WALL,
       side: DEFAULT_HOLLOW_SIDE,
     });
+  });
+
+  it('hollows the solids selected as such closed, unless a face of them is selected', () => {
+    expect(newHollow(stateWithFaces([9, 11], true))).toMatchObject({ faces: [], bodies: [9] });
+    expect(newHollow(stateWithFaces([9, 1], true))).toMatchObject({ faces: [1], bodies: [] });
   });
 
   it('is complete with a face or a solid, stands on the Features tab and shows a ghost over the input', () => {
@@ -2742,6 +2760,7 @@ describe('the knit feature', () => {
     expect(DEFAULT_KNIT_RESULT).toBe('sheet');
     expect(newKnit(stateWithFaces([1, 3, 3], true))).toEqual({ ...knit, result: 'sheet' });
     expect(newKnit(stateWithFaces([1], true)).bodies).toEqual([]);
+    expect(newKnit(stateWithFaces([9, 11], true)).bodies).toEqual([11]);
   });
 
   it('is complete with a surface body, stands on the Surfaces tab alone and shows the result as a ghost', () => {
@@ -3048,6 +3067,12 @@ describe('the transform feature', () => {
     expect(newTransform(stateWithFaces([])).bodies).toEqual([9]);
   });
 
+  it('starts with the bodies selected as such, as with the bodies of selected faces', () => {
+    expect(newTransform(stateWithFaces([9], true)).bodies).toEqual([9]);
+    expect(newTransform(stateWithFaces([11, 1, 9], true)).bodies).toEqual([11, 9]);
+    expect(newTransform(stateWithFaces([], true)).bodies).toEqual([]);
+  });
+
   it('starts every kind of motion about Z or at the origin', () => {
     const z = { type: 'base', axis: 'Z' };
     expect(newMotion('translate')).toEqual({ type: 'translate', vector: [0, 0, 0] });
@@ -3107,6 +3132,7 @@ const NO_ENVIRONMENT: UiEnvironment = {
   nextFrame: () => () => undefined,
   motion: () => 'full',
   onMotionChange: () => () => undefined,
+  onPixelRatioChange: () => () => undefined,
 };
 
 /** A sketch of every kind: in a plane, in space and on Faces. */
@@ -3120,7 +3146,7 @@ describe('the commands of a sketch in the tree', () => {
   it.each(SKETCH_SPECS)(
     'edit, hide and show a sketch of the kind $type, so that one hidden as consumed can be shown again',
     async (spec) => {
-      expect(featureMenu(spec.type)).toEqual(expect.arrayContaining(['editSketch', 'hideSketch', 'showSketch']));
+      expect(featureMenu([spec.type])).toEqual(expect.arrayContaining(['editSketch', 'hideSketch', 'showSketch']));
       const emptyPart = {
         features: [],
         rollback: 0,
@@ -3174,7 +3200,7 @@ describe('the context menu of a feature in the tree', () => {
   it('offers what every feature has and the commands of its own kind, never those of another kind', () => {
     const modules = Object.values(FEATURES);
     for (const module of modules) {
-      const menu = featureMenu(module.kind);
+      const menu = featureMenu([module.kind]);
       expect(menu).toEqual(expect.arrayContaining(['editFeature', 'suppress', 'deleteFeature']));
       expect(menu).toEqual(expect.arrayContaining([...module.treeMenu]));
       const foreign = modules.flatMap((other) => other.treeMenu).filter((entry) => !module.treeMenu.includes(entry));
@@ -3183,7 +3209,7 @@ describe('the context menu of a feature in the tree', () => {
       }
     }
     // A SubD feature: its own command, and nothing of sketches, planes, points or helices.
-    expect(featureMenu('subd')).toEqual([
+    expect(featureMenu(['subd'])).toEqual([
       'editFeature',
       'editSubd',
       'suppress',
@@ -3192,5 +3218,12 @@ describe('the context menu of a feature in the tree', () => {
       'rollbackToEnd',
       'deleteFeature',
     ]);
+  });
+
+  it('offers for several features the commands that all their kinds have', () => {
+    expect(featureMenu(['sketch', 'surfaceSketch'])).toEqual(featureMenu(['sketch']));
+    const every = featureMenu(['extrude']);
+    expect(featureMenu(['sketch', 'extrude'])).toEqual(every);
+    expect(featureMenu(['subd', 'sketch'])).toEqual(every);
   });
 });

@@ -6,10 +6,10 @@ import { useEffect, useState } from 'react';
 
 import { offerFile } from '../commands/command';
 import { DOCUMENT_TEXTS } from '../commands/part-document';
+import { ModalDialog } from '../components/ModalDialog';
 import { useCommandContext } from '../components/use-commands';
 import { useAppState, useUi } from '../context';
 import { formatNumber, type MessageKey } from '../i18n/i18n';
-import { Icon } from '../icons';
 import { bomCsv, itemNumbers, rowPart } from './bom';
 
 /** The structures of a bill of materials, with their labels. */
@@ -64,69 +64,63 @@ export function BomDialog() {
   const numbers = rows == null ? [] : itemNumbers(rows);
   const name = documentName ?? t(DOCUMENT_TEXTS.assembly.unnamed);
   return (
-    <div className="dialog-backdrop">
-      <div className="dialog part-dialog bom-dialog" role="dialog" aria-modal="true" aria-labelledby="bom-title">
-        <h2 id="bom-title" className="dialog-title">
-          <Icon name="bom" />
-          {t('bom.title')}
-        </h2>
-        <fieldset className="dialog-group">
-          <legend className="dialog-legend">{t('bom.structure')}</legend>
-          {STRUCTURES.map((choice) => (
-            <label key={choice.value} className="pm-check">
-              <input type="radio" checked={structure === choice.value} onChange={() => setStructure(choice.value)} />
-              {t(choice.label)}
-            </label>
-          ))}
-        </fieldset>
-        {rows === undefined && <p className="dialog-note">{t('bom.loading')}</p>}
-        {rows?.length === 0 && <p className="dialog-note">{t('bom.empty')}</p>}
-        {rows != null && rows.length > 0 && (
-          <table className="bom-table">
-            <thead>
-              <tr>
-                <th>{t('bom.column.item')}</th>
-                <th>{t('bom.column.part')}</th>
-                <th>{t('bom.column.quantity')}</th>
-                <th>{t('bom.column.volume')}</th>
+    <ModalDialog className="part-dialog bom-dialog" icon="bom" title={t('bom.title')} close={close}>
+      <fieldset className="dialog-group">
+        <legend className="dialog-legend">{t('bom.structure')}</legend>
+        {STRUCTURES.map((choice) => (
+          <label key={choice.value} className="pm-check">
+            <input type="radio" checked={structure === choice.value} onChange={() => setStructure(choice.value)} />
+            {t(choice.label)}
+          </label>
+        ))}
+      </fieldset>
+      {rows === undefined && <p className="dialog-note">{t('bom.loading')}</p>}
+      {rows?.length === 0 && <p className="dialog-note">{t('bom.empty')}</p>}
+      {rows != null && rows.length > 0 && (
+        <table className="bom-table">
+          <thead>
+            <tr>
+              <th>{t('bom.column.item')}</th>
+              <th>{t('bom.column.part')}</th>
+              <th>{t('bom.column.quantity')}</th>
+              <th>{t('bom.column.volume')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, i) => (
+              <tr key={numbers[i]}>
+                <td>{numbers[i]}</td>
+                <td style={{ paddingLeft: `${row.level + 1}em` }}>{rowPart(assembly.view, row, t)}</td>
+                <td className="bom-number">{row.quantity}</td>
+                <td className="bom-number">
+                  {row.volume === null ? t('bom.noVolume') : formatNumber(locale, row.volume)}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, i) => (
-                <tr key={numbers[i]}>
-                  <td>{numbers[i]}</td>
-                  <td style={{ paddingLeft: `${row.level + 1}em` }}>{rowPart(assembly.view, row, t)}</td>
-                  <td className="bom-number">{row.quantity}</td>
-                  <td className="bom-number">
-                    {row.volume === null ? t('bom.noVolume') : formatNumber(locale, row.volume)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        <div className="dialog-buttons">
-          <button
-            type="button"
-            className="dialog-button primary"
-            disabled={rows == null || rows.length === 0}
-            onClick={() => {
-              if (rows != null) {
-                void offerFile(
-                  context,
-                  bomCsv(assembly.view, rows, t, locale),
-                  t('bom.fileName', { name }) + CSV_EXTENSION,
-                );
-              }
-            }}
-          >
-            {t('bom.export')}
-          </button>
-          <button type="button" className="dialog-button" onClick={close}>
-            {t('common.close')}
-          </button>
-        </div>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="dialog-buttons">
+        <button
+          type="button"
+          className="dialog-button primary"
+          disabled={rows == null || rows.length === 0}
+          onClick={() => {
+            if (rows != null) {
+              void offerFile(
+                context,
+                bomCsv(assembly.view, rows, t, locale),
+                t('bom.fileName', { name }) + CSV_EXTENSION,
+              );
+            }
+          }}
+        >
+          {t('bom.export')}
+        </button>
+        <button type="button" className="dialog-button" onClick={close}>
+          {t('common.close')}
+        </button>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

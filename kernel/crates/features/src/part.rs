@@ -231,10 +231,11 @@ impl Part {
 
     /// Replaces the table of variables by `table` and applies its values, in this order:
     ///
-    /// 1. **Rename:** `renames`, pairs of an old and a new name, are applied at once to every driver and every
+    /// 1. **Check the table:** it is evaluated ([`VariableTable::evaluate`]), which refuses a name no expression can
+    ///    hold before any expression takes it.
+    /// 2. **Rename:** `renames`, pairs of an old and a new name, are applied at once to every driver and every
     ///    expression of a dimension ([`pm_expression::Expression::renamed`]), in the features and in the sketches of
     ///    the computed states; no value changes, and a feature changed only so keeps its state.
-    /// 2. **Check the table:** it is evaluated ([`VariableTable::evaluate`]).
     /// 3. **Check deletions:** a variable missing from `table` must be named by no driver or dimension.
     /// 4. **Collect the changes:** every feature, suppressed or not, on either side of the rollback marker, takes the
     ///    values of its drivers and dimensions ([`Feature::driven`]); one whose values do not change is left alone.

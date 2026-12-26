@@ -72,13 +72,14 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "BlendSections": 22,
-        "CurveEvaluations": 49396,
-        "NewtonSolves": 205,
-        "NewtonSteps": 2103,
-        "NotConverged": 80,
-        "Projections": 9,
-        "SurfaceEvaluations": 48742
+        "BlendSections": 121,
+        "Classifications": 65,
+        "CurveEvaluations": 98914,
+        "NewtonSolves": 1123,
+        "NewtonSteps": 4935,
+        "NotConverged": 132,
+        "Projections": 458,
+        "SurfaceEvaluations": 71590
       }
     }
   ]

@@ -15,7 +15,7 @@
 use pm_numerics::{Vec2, equal_exact};
 
 use crate::error::FontError;
-use crate::font::{Font, GlyphContour, GlyphPoint};
+use crate::font::{Font, GlyphContour, GlyphPoint, NOTDEF};
 
 /// The steps per em of the line height: it is a whole number of hundredths of the em, the ascender, descender and
 /// line gap of the font rounded to the nearest, as the text systems the kernel's texts match measure it.
@@ -91,13 +91,14 @@ impl OutlinePiece {
 /// line, x runs along the baseline, y up.
 ///
 /// Invariant: every contour is closed (each piece begins where the one before ends, the first where the last ends) and
-/// has at least one piece. Established by [`Font::outline`].
+/// has at least one piece; `missing` holds no character twice. Established by [`Font::outline`].
 ///
 /// # Cost
-/// 56 bytes per piece and a vector per contour.
+/// 56 bytes per piece and a vector per contour; 4 bytes per missing character.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextOutline {
     contours: Vec<Vec<OutlinePiece>>,
+    missing: Vec<char>,
 }
 
 impl TextOutline {
@@ -114,6 +115,12 @@ impl TextOutline {
     /// The number of pieces.
     pub fn piece_count(&self) -> usize {
         self.contours.iter().map(Vec::len).sum()
+    }
+
+    /// The characters of the text the font has no glyph for, each once, in the order in which they first appear: the
+    /// outline shows `.notdef`, usually a box, in the place of each.
+    pub fn missing(&self) -> &[char] {
+        &self.missing
     }
 }
 
@@ -137,7 +144,8 @@ impl Font {
     /// more than [`MAX_TEXT_PIECES`].
     ///
     /// # Cost
-    /// O(points of the glyphs of the text); the contours are allocated.
+    /// O(points of the glyphs of the text), and O(m) per character the font lacks, m of them different; the contours
+    /// are allocated.
     pub fn outline(&self, text: &str) -> Result<TextOutline, FontError> {
         if let Some(c) = text.chars().find(|&c| is_right_to_left(c)) {
             return Err(FontError::RightToLeft(c));
@@ -145,12 +153,16 @@ impl Font {
         let per_em = f64::from(self.units_per_em());
         let line_height = self.line_height();
         let mut contours = Vec::new();
+        let mut missing = Vec::new();
         let mut left = MAX_TEXT_PIECES;
         for (line, characters) in text.split('\n').enumerate() {
             let baseline = -(line as f64) * line_height;
             let mut pen: u64 = 0;
             for c in characters.chars() {
                 let glyph = self.glyph_of(c)?;
+                if glyph == NOTDEF && !missing.contains(&c) {
+                    missing.push(c);
+                }
                 for contour in self.contours(glyph)? {
                     let x = pen as f64;
                     let pieces: Vec<OutlinePiece> = pieces(&contour)
@@ -165,7 +177,7 @@ impl Font {
                 pen += u64::from(self.advance(glyph)?);
             }
         }
-        Ok(TextOutline { contours })
+        Ok(TextOutline { contours, missing })
     }
 }
 
@@ -354,6 +366,13 @@ mod tests {
         assert_eq!(missing.contours()[0][0].start(), Vec2::new(0.05, 0.0));
         assert!(f.outline("").expect("set").contours().is_empty());
         assert!(f.outline("\n\n").expect("set").contours().is_empty());
+    }
+
+    #[test]
+    fn an_outline_tells_the_characters_the_font_lacks_each_once_in_their_order() {
+        let f = font();
+        assert_eq!(f.outline("zA 本z\n日本").expect("set").missing(), ['z', '本', '日']);
+        assert!(f.outline("A A\n").expect("set").missing().is_empty());
     }
 
     #[test]

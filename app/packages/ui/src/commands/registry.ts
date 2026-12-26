@@ -1,7 +1,7 @@
 // The registry of commands, and the tabs of the command toolbar that list them. Commands act on the state of the
 // application through the store's actions; none talks to the kernel itself.
 import { DOCS_PATH } from '@purrametric/kernel-client/debug-server';
-import type { DerivationKindSpec, FrameView, NameId, Revived } from '@purrametric/protocol';
+import type { DerivationKindSpec, FeatureEdit, FrameView, NameId, Revived } from '@purrametric/protocol';
 import {
   type AppState,
   basePlanesOf,
@@ -13,6 +13,7 @@ import {
   type Op,
   outsideObjects,
   selectedFeature,
+  selectedFeatures,
 } from '@purrametric/store';
 import type { DisplayStyle } from '@purrametric/viewer/api';
 
@@ -59,6 +60,9 @@ import {
   type CommandContext,
   ctrl,
   DELETE_KEY,
+  ENTER_KEY,
+  entriesTaken,
+  ESCAPE_KEY,
   hasSolid,
   inModel,
   key,
@@ -386,6 +390,11 @@ const CONSTRAINT_COMMANDS: readonly Command[] = CONSTRAINT_KINDS.map((kind) =>
   }),
 );
 
+/** The entities of the open sketch, without the copies on other turns of a Surface Sketch, which follow theirs. */
+function drawnEntities({ sketch }: AppState): readonly NameId[] {
+  return (sketch?.entities ?? []).filter(({ copy }) => copy === null).map(({ name }) => name);
+}
+
 /** The operations that delete what can be deleted of the open sketch's selection. */
 function deletable({ state }: CommandContext): readonly Op[] {
   return state.sketch ? deletionOps(state.selection, lookupSketch(state.sketch)) : [];
@@ -642,6 +651,15 @@ const SKETCH_COMMANDS: readonly Command[] = [
     run: (context) => void context.app.actions.editSketch(derivation({ type: 'intersection' }, context)),
   }),
   command({
+    id: 'selectAllEntities',
+    icon: 'select',
+    label: 'command.selectAllEntities',
+    tip: 'tip.selectAllEntities',
+    shortcut: ctrl('a'),
+    enabled: (context) => inSketch(context) && drawnEntities(context.state).length > 0,
+    run: ({ app, state }) => app.actions.select(drawnEntities(state)),
+  }),
+  command({
     id: 'deleteSelection',
     icon: 'trash',
     label: 'command.deleteSelection',
@@ -654,7 +672,8 @@ const SKETCH_COMMANDS: readonly Command[] = [
 
 /**
  * The commands of an open feature page: apply the draft and close the page, or close it without applying. OK needs a
- * complete draft (see `draftComplete`) and the confirmation the page asks for, if it asks one (see `pageConfirmed`).
+ * complete draft (see `draftComplete`), the confirmation the page asks for, if it asks one (see `pageConfirmed`), and
+ * no field with an entry it does not take (see `UiState.untakenEntries`).
  */
 const PAGE_COMMANDS: readonly Command[] = [
   command({
@@ -662,8 +681,12 @@ const PAGE_COMMANDS: readonly Command[] = [
     icon: 'ok',
     label: 'common.ok',
     tip: 'tip.commitFeature',
+    shortcut: key(ENTER_KEY),
     enabled: ({ state, uiState }) =>
-      state.mode.kind === 'editFeature' && draftComplete(state.mode.draft) && pageConfirmed(uiState),
+      state.mode.kind === 'editFeature' &&
+      draftComplete(state.mode.draft) &&
+      pageConfirmed(uiState) &&
+      entriesTaken(uiState),
     run: ({ app }) => void app.actions.commitFeature(),
   }),
   command({
@@ -671,6 +694,7 @@ const PAGE_COMMANDS: readonly Command[] = [
     icon: 'cancel',
     label: 'common.cancel',
     tip: 'tip.cancelFeature',
+    shortcut: key(ESCAPE_KEY),
     enabled: ({ state }) => state.mode.kind === 'editFeature',
     run: ({ app }) => void app.actions.cancelFeature(),
   }),
@@ -688,6 +712,14 @@ const BODY_VISIBILITY = [true, false].map((hidden) =>
     run: ({ app, state }) => app.actions.setBodiesHidden(selectedBodies(state), hidden),
   }),
 );
+
+/** The changes that suppress the selected features, or bring them back, of those that are not so already. */
+function suppressible(context: CommandContext, suppressed: boolean): readonly Revived<FeatureEdit>[] {
+  const features = inModel(context) ? selectedFeatures(context.state) : [];
+  return features
+    .filter((feature) => feature.suppressed !== suppressed)
+    .map(({ name }) => ({ type: 'suppress', feature: name, suppressed }));
+}
 
 const FEATURE_TREE_COMMANDS: readonly Command[] = [
   ...BODY_VISIBILITY,
@@ -709,26 +741,16 @@ const FEATURE_TREE_COMMANDS: readonly Command[] = [
     icon: 'suppress',
     label: 'command.suppress',
     tip: 'tip.suppress',
-    enabled: (context) => inModel(context) && selectedFeature(context.state)?.feature.suppressed === false,
-    run({ app, state }) {
-      const selected = selectedFeature(state);
-      if (selected) {
-        void app.actions.edit({ type: 'suppress', feature: selected.feature.name, suppressed: true });
-      }
-    },
+    enabled: (context) => suppressible(context, true).length > 0,
+    run: (context) => void context.app.actions.editAll(suppressible(context, true)),
   }),
   command({
     id: 'unsuppress',
     icon: 'unsuppress',
     label: 'command.unsuppress',
     tip: 'tip.unsuppress',
-    enabled: (context) => inModel(context) && selectedFeature(context.state)?.feature.suppressed === true,
-    run({ app, state }) {
-      const selected = selectedFeature(state);
-      if (selected) {
-        void app.actions.edit({ type: 'suppress', feature: selected.feature.name, suppressed: false });
-      }
-    },
+    enabled: (context) => suppressible(context, false).length > 0,
+    run: (context) => void context.app.actions.editAll(suppressible(context, false)),
   }),
   command({
     id: 'rollbackHere',
@@ -762,13 +784,9 @@ const FEATURE_TREE_COMMANDS: readonly Command[] = [
     label: 'command.deleteFeature',
     tip: 'tip.deleteFeature',
     shortcut: key(DELETE_KEY),
-    enabled: (context) => inModel(context) && selectedFeature(context.state) !== null,
-    run({ app, state }) {
-      const selected = selectedFeature(state);
-      if (selected) {
-        void app.actions.edit({ type: 'remove', feature: selected.feature.name });
-      }
-    },
+    enabled: (context) => inModel(context) && selectedFeatures(context.state).length > 0,
+    run: ({ app, state }) =>
+      void app.actions.editAll(selectedFeatures(state).map(({ name }) => ({ type: 'remove', feature: name }))),
   }),
 ];
 
@@ -1230,7 +1248,7 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
     panel({
       id: 'sketch',
       label: 'panel.sketch',
-      sections: [['finishSketch', 'tool.select'], ['surfaceSketch']],
+      sections: [['finishSketch', 'tool.select', 'selectAllEntities'], ['surfaceSketch']],
       promoted: ['finishSketch', 'tool.select'],
     }),
     panel({
@@ -1349,16 +1367,18 @@ export const TITLE_COMMANDS: readonly string[] = ['undo', 'redo'];
 export const TITLE_END_COMMANDS: readonly string[] = ['requestLog', 'bugReport'];
 
 /**
- * The commands of the context menu of a feature of the kind `kind` in the tree: those every feature has, and among them
- * those of its own kind only (e.g. Edit Sketch for a sketch, Edit SubD for a SubD), never those of other kinds.
+ * The commands of the context menu of selected features of the kinds `kinds` in the tree: those every feature has, and
+ * among them those that all these kinds have (e.g. Edit Sketch for a sketch, Edit SubD for a SubD), never those of
+ * other kinds. Those that act on one feature only are disabled while several are selected.
  *
  * # Preconditions
- * None.
+ * `kinds` has at least one kind.
  */
-export function featureMenu(kind: FeatureKind): readonly string[] {
+export function featureMenu(kinds: readonly FeatureKind[]): readonly string[] {
+  const [first = [], ...others] = kinds.map((kind) => FEATURES[kind].treeMenu);
   return [
     'editFeature',
-    ...FEATURES[kind].treeMenu,
+    ...first.filter((id) => others.every((menu) => menu.includes(id))),
     'suppress',
     'unsuppress',
     'rollbackHere',

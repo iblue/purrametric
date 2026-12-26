@@ -5,6 +5,12 @@ import type { InstanceIndex, Revived } from '@purrametric/protocol';
 /** The least number of instances along a direction or about an axis: what is repeated itself, no copy. */
 export const MIN_INSTANCES = 1;
 
+/** The code of the error of a pattern with more instances than the kernel makes. */
+export const TOO_MANY_INSTANCES = 'Parameter.TooManyInstances';
+
+/** The codes of the errors of a count: too few instances and too many. */
+export const COUNT_FAILURES: ReadonlySet<string> = new Set(['Parameter.InstanceCountZero', TOO_MANY_INSTANCES]);
+
 /** The spacing of a new pattern in millimetres: a step that shows on a part of usual size. */
 export const DEFAULT_LINEAR_SPACING = 10;
 

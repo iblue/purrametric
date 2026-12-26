@@ -548,23 +548,20 @@ export function selectedSolidEdges(state: AppState): NameId[] {
 }
 
 /**
- * The bodies a new feature that copies bodies starts with (a mirror, a pattern): those of the selected faces, each
- * once, or the one body of the part if no face of a body is selected.
+ * The bodies a new feature that copies bodies starts with (a mirror, a pattern): the selected ones (see
+ * `selectedBodies`), or the one body of the part if none is selected.
  *
  * # Preconditions
  * None.
  *
  * # Cost
- * O(selection) lookups of the body of a face.
+ * As `selectedBodies`.
  */
 export function startingBodies(state: AppState): readonly NameId[] {
-  const view = inputView(state);
-  const selected = state.selection
-    .map((name) => bodyOfFace(view, name))
-    .filter((body): body is NameId => body !== null);
-  const [only] = view.bodies;
-  const bodies = selected.length === 0 && view.bodies.length === 1 && only !== undefined ? [only.name] : selected;
-  return [...new Set(bodies)];
+  const selected = selectedBodies(state);
+  const { bodies } = inputView(state);
+  const [only] = bodies;
+  return selected.length === 0 && bodies.length === 1 && only !== undefined ? [only.name] : selected;
 }
 
 /**

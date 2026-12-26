@@ -1,8 +1,8 @@
 // The thicken feature: surface bodies made solids of a thickness, in front of their faces, behind them or on both
 // sides. The bodies are picked by one of their faces. Where the offsets of the faces meet and how the sides close
 // the kernel decides.
-import type { FeatureParameter, NameId, Revived } from '@purrametric/protocol';
-import { type AppState, bodyOfFace, inputView } from '@purrametric/store';
+import type { FeatureParameter, Revived } from '@purrametric/protocol';
+import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox } from './fields';
@@ -13,6 +13,7 @@ import {
   nameListField,
   ON_SURFACES_TAB,
   openPage,
+  selectedBodies,
   type SpecOf,
 } from './feature-module';
 import { pickedSheet } from './trim-surface-feature';
@@ -51,19 +52,19 @@ function complete(spec: ThickenSpec): boolean {
 }
 
 /**
- * The parameters of a new thicken feature: the surface bodies of the selected faces, each once, thickened by
+ * The parameters of a new thicken feature: the selected surface bodies (see `selectedBodies`), thickened by
  * `DEFAULT_THICKNESS` in front of their faces.
  *
  * # Preconditions
  * None.
  */
 export function newThicken(state: AppState): ThickenSpec {
-  const view = inputView(state);
-  const sheets = new Set(view.bodies.filter((body) => !body.solid).map((body) => body.name));
-  const bodies = state.selection
-    .map((name) => bodyOfFace(view, name))
-    .filter((body): body is NameId => body !== null && sheets.has(body));
-  return { type: 'thicken', bodies: [...new Set(bodies)], thickness: DEFAULT_THICKNESS, side: DEFAULT_THICKEN_SIDE };
+  return {
+    type: 'thicken',
+    bodies: selectedBodies(state, false),
+    thickness: DEFAULT_THICKNESS,
+    side: DEFAULT_THICKEN_SIDE,
+  };
 }
 
 function ThickenPage({ spec, failure, change }: FeaturePageProps<'thicken'>) {

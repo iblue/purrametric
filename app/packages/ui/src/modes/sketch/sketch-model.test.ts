@@ -7,6 +7,7 @@ import {
   constrainedNames,
   controlPointDegree,
   curveEnds,
+  drawnPoints,
   endsWithoutHandle,
   entityPoints,
   framePlaneOf,
@@ -69,6 +70,24 @@ describe('constrainedNames', () => {
       const numeric = Object.values(relation).filter((value) => typeof value === 'number');
       expect(constrainedNames(relation)).toEqual(numeric);
     }
+  });
+});
+
+describe('drawnPoints', () => {
+  it('lists the points and the curves of the sketch in world coordinates, without its origin', () => {
+    const frame = { origin: [100, 0, 0], x: [0, 1, 0], y: [0, 0, 1], z: [1, 0, 0] } as const;
+    const line = TEST_SKETCH.entities.find((entity) => entity.name === LINE_1);
+    if (line === undefined) {
+      throw new Error('the test sketch has its first line');
+    }
+    const origin = TEST_SKETCH.points.filter((point) => point.name === TEST_SKETCH.origin);
+    const far = { ...line, polylines: [new Float32Array([7, 8, 0, 9, 10, 0])] };
+    expect(drawnPoints({ ...TEST_SKETCH, frame, points: origin, entities: [far] })).toEqual([
+      [100, 7, 8],
+      [100, 9, 10],
+    ]);
+    expect(drawnPoints({ ...TEST_SKETCH, frame, points: origin, entities: [] })).toEqual([]);
+    expect(drawnPoints(TEST_SKETCH).length).toBeGreaterThanOrEqual(TEST_SKETCH.points.length - 1);
   });
 });
 

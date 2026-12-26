@@ -5,7 +5,7 @@
 // (a new plane, hide or show it), its distance or angle as a mark to drag in the 3D view, and how it is placed on a
 // plane from the context menu.
 import type { FeatureParameter, PlaneDefinition, PlaneMiddle, Revived } from '@purrametric/protocol';
-import { type AppState, type DraftPick, type DraftPicks, inputView } from '@purrametric/store';
+import type { AppState, DraftPick, DraftPicks } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
 import { useAppState, useTranslate, useUiContext } from '../context';
@@ -42,6 +42,7 @@ import {
   type Choice,
   DEFAULT_PLANE_CHOICE,
   DEFAULT_POINT_CHOICE,
+  isRoundFace,
   pickedChoice,
   pickedPoint,
   planeChoiceField,
@@ -387,12 +388,9 @@ const ANGLE_LINE: SelectionField<'plane'> = {
   vacant: (spec) => ANGLE_AXIS.get(spec) === null,
 };
 
-/** Whether a picked object is a face the kernel reports as not planar, which gives a line, its axis, and no plane. */
-function isRoundFace(hit: PickedObject, state: AppState): boolean {
-  return hit.kind === 'face' && inputView(state).faces.get(hit.name)?.planar === false;
-}
-
-/** What a picked object means as what an angle is measured from; none if it can mean nothing. */
+/**
+ * What a picked object means as what an angle is measured from (a round face its axis); none if it can mean nothing.
+ */
 function pickedFrom(hit: PickedObject, state: AppState): From {
   if (hit.kind === 'face' && isRoundFace(hit, state)) {
     return { type: 'line', line: hit.name };

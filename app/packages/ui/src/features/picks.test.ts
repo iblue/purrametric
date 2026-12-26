@@ -9,7 +9,7 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import { createUiStore, type UiState } from '../ui-store';
 import { fieldAfterPick, openPage, type PickedObject } from './feature-module';
-import { answerPicks, draftComplete, pickableIn, pickIntoDraft } from './pages';
+import { answerPicks, draftComplete, fitsActiveField, pickableIn, pickIntoDraft } from './pages';
 import { draftPicks, eachOnce, pickedObject, picksField, selectedPicks } from './picks';
 import { DEFAULT_PLANE_DISTANCE, newPlane, PLANE_FEATURE } from './plane-feature';
 import { draftBasePlanes, draftNames, SPEC_NAMES, SPEC_NUMBERS } from './registry';
@@ -204,6 +204,8 @@ describe('the page of a new plane', () => {
     expect(pickIntoDraft(app, ui, { kind: 'region', name: 5 })).toBe(false);
     expect(pickIntoDraft(app, ui, { kind: 'feature', name: 5 })).toBe(false);
     expect(draftOf(app).picks?.objects).toEqual([]);
+    expect(fitsActiveField(app, ui, { kind: 'region', name: 5 })).toBe(false);
+    expect(fitsActiveField(app, ui, { kind: 'basePlane', plane: 'Top' })).toBe(true);
   });
 });
 

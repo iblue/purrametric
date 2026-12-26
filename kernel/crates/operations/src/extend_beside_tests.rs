@@ -2,19 +2,20 @@
 //! and differ by the curvature across an edge of a curved one; a ring edge and its band; sections up to a plane; the
 //! side two new faces share where their sections agree; and the failures.
 
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use pm_analysis::prelude::*;
 use pm_geometry::{CurveEval, Cylinder, Frame, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
 use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, CheckScope, EdgeId, Facing, World};
+use pm_topology::{BodyId, CheckScope, Direction, EdgeId, Facing, World};
 
 use crate::boolean_tests::{name_all, tube};
-use crate::extend_tests::{area, at, edge_near, polygon};
+use crate::extend_tests::{arc, area, at, edge_near, polygon};
 use crate::prelude::*;
-use crate::{BesideShape, ExtendError, SectionLength};
+use crate::tests::{segment, sheet};
+use crate::{BesideShape, ExtendError, ProfileLoop, ProfileSegment, SectionLength};
 
 /// The rectangle of 20 by 10 in the ground plane, its upper side split at (10, 10) into two edges along one line.
 const SPLIT_TOP: [(f64, f64); 5] = [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (10.0, 10.0), (0.0, 10.0)];
@@ -173,6 +174,69 @@ fn a_ring_edge_gets_a_band_around() {
             area(&world, body) - before
         );
     }
+}
+
+/// The rectangle of 20 by 10 in the ground plane without the quarter disc of radius 5 about its corner (0, 10), whose
+/// arc begins at the angle `from`.
+fn notched(world: &mut World, from: f64) -> BodyId {
+    let corners = vec![at(0.0, 0.0), at(20.0, 0.0), at(20.0, 10.0), at(5.0, 10.0), at(0.0, 5.0)];
+    let segments = vec![
+        segment(corners[0], corners[1], 1),
+        segment(corners[1], corners[2], 2),
+        segment(corners[2], corners[3], 3),
+        ProfileSegment {
+            direction: Direction::Against,
+            ..arc((0.0, 10.0), 5.0, from, 0.0, 4)
+        },
+        segment(corners[4], corners[0], 5),
+    ];
+    sheet(world, &[ProfileLoop { segments, corners }])
+}
+
+#[test]
+fn a_face_beside_an_arc_runs_towards_its_centre_and_not_up_to_it() {
+    // Beside the arc of a notch of radius 5, by 4: the quarter of the ring between the radii 1 and 5. Up to the centre
+    // the far edge is a point, beyond it the face folds back.
+    for shape in [BesideShape::Linear, BesideShape::Soft] {
+        let on_arc = at(5.0 * FRAC_1_SQRT_2, 10.0 - 5.0 * FRAC_1_SQRT_2);
+        let mut world = World::new();
+        let body = notched(&mut world, -FRAC_PI_2);
+        let before = area(&world, body);
+        beside(&mut world, body, &[on_arc], shape, SectionLength::Distance(4.0)).expect("short of the centre");
+        let added = area(&world, body) - before;
+        assert!(near(added, 24.0 * PI / 4.0), "{shape:?}: {added}");
+        for distance in [5.0, 7.0] {
+            let mut world = World::new();
+            let body = notched(&mut world, -FRAC_PI_2);
+            let arc = edge_near(&world, body, on_arc);
+            let face = world.body(body).faces().next().expect("one face").id();
+            assert_eq!(
+                world.extend_beside(&[arc], shape, &SectionLength::Distance(distance), side_name),
+                Err(ExtendError::CrossesItself(face)),
+                "{shape:?} by {distance}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_arc_that_begins_a_rounding_before_a_quarter_gets_its_face() {
+    // The arc of the notch from 2e-9 before the angle −π/2, a boundary of the spans of its circle, on: the piece of
+    // 1e-8 mm there is no span of the fit of the new face.
+    let mut world = World::new();
+    let body = notched(&mut world, -FRAC_PI_2 - 2e-9);
+    let before = area(&world, body);
+    let on_arc = at(5.0 * FRAC_1_SQRT_2, 10.0 - 5.0 * FRAC_1_SQRT_2);
+    beside(
+        &mut world,
+        body,
+        &[on_arc],
+        BesideShape::Linear,
+        SectionLength::Distance(1.0),
+    )
+    .expect("the ring");
+    let added = area(&world, body) - before;
+    assert!(near(added, 9.0 * PI / 4.0), "{added}");
 }
 
 #[test]

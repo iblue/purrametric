@@ -150,6 +150,31 @@ export function pickIntoDraft(app: App, ui: StoreApi<UiState>, hit: PickedObject
 }
 
 /**
+ * Whether the active field of the open page takes `hit` as a pick (see `pickIntoDraft`), so that the 3D view offers
+ * nothing under the pointer that a click would leave out, e.g. a round face where a plane is asked for.
+ *
+ * # Preconditions
+ * None; without a page or an active field, nothing fits.
+ */
+export function fitsActiveField(app: App, ui: StoreApi<UiState>, hit: PickedObject): boolean {
+  const state = app.store.getState();
+  const { mode } = state;
+  const active = ui.getState().activeField;
+  if (mode.kind !== 'editFeature' || active === null) {
+    return false;
+  }
+  const { picks } = mode.draft;
+  return withFeature(mode.draft.spec, (module, typed) =>
+    picks && active === PICKS_FIELD
+      ? (module.fromPicks?.field.pick(picks.objects, hit, state) ?? null) !== null
+      : (module
+          .fields(typed)
+          .find((candidate) => candidate.id === active)
+          ?.pick(typed, hit, state) ?? null) !== null,
+  );
+}
+
+/**
  * Passes the objects `names` of the kind `kind`, e.g. a chain the kernel found, into the active field of the open page:
  * each the field does not hold yet, as if picked (a pick toggles, so one it holds would leave it). The draft no longer
  * awaits the field then.

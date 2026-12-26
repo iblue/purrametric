@@ -51,6 +51,25 @@ export type Translate = (key: MessageKey, params?: MessageParams) => string;
  */
 export const DISPLAY_FRACTION_DIGITS = 2;
 
+/**
+ * Least significant digits when a number is shown: a value too small for `DISPLAY_FRACTION_DIGITS`, like a depth of
+ * 0.0056 mm, still shows its size.
+ */
+const DISPLAY_SIGNIFICANT_DIGITS = 2;
+
+/**
+ * Below this a number is shown as 0: a tenth of the length at which the kernel takes two points for one, so that a
+ * length it tells apart from zero shows, and the rounding noise of a computed value does not.
+ */
+const DISPLAY_ZERO = 1e-6;
+
+/**
+ * Most digits after the decimal point of a number in a field: a tenth of a micrometre is finer than any length is
+ * entered, so that the field holds what was typed (3.175 mm, not 3.18), and coarser than the kernel's resolution, so
+ * that a solved value like 9.999999 still reads 10.
+ */
+const ENTRY_FRACTION_DIGITS = 4;
+
 /** The pattern of a parameter in a text. */
 const PARAMETER = /\{(\w+)\}/g;
 
@@ -66,14 +85,37 @@ export function isMessageKey(key: string): key is MessageKey {
 
 /** The formatters of a language whose options do not depend on what they format. */
 interface Formats {
-  /** Numbers with at most `DISPLAY_FRACTION_DIGITS` digits after the point. */
+  /** Numbers as `formatNumber` shows them. */
   readonly number: Intl.NumberFormat;
+  /** Numbers as `formatEntry` writes them. */
+  readonly entry: Intl.NumberFormat;
+  /** Numbers as `formatRoundedEntry` writes them. */
+  readonly roundedEntry: Intl.NumberFormat;
   /** The plural form of a count. */
   readonly plural: Intl.PluralRules;
   /** Numbers of turns, with their sign unless zero. */
   readonly turn: Intl.NumberFormat;
   /** Lists joined by the language's words for "and". */
   readonly list: Intl.ListFormat;
+}
+
+/**
+ * The options of a format with at most `fraction` digits after the point, or `DISPLAY_SIGNIFICANT_DIGITS` significant
+ * ones where that is fewer; a negative value that rounds to 0 has no sign.
+ */
+function digitsUpTo(fraction: number): Intl.NumberFormatOptions {
+  return {
+    maximumFractionDigits: fraction,
+    maximumSignificantDigits: DISPLAY_SIGNIFICANT_DIGITS,
+    // Of the two limits the one that keeps more digits holds.
+    roundingPriority: 'morePrecision',
+    signDisplay: 'negative',
+  };
+}
+
+/** `value`, or 0 where it is closer to 0 than `DISPLAY_ZERO`. */
+function withoutNoise(value: number): number {
+  return Math.abs(value) < DISPLAY_ZERO ? 0 : value;
 }
 
 /** The formatters of each language asked for so far. */
@@ -92,7 +134,10 @@ function formatsOf(locale: Locale): Formats {
     return kept;
   }
   const made: Formats = {
-    number: new Intl.NumberFormat(locale, { maximumFractionDigits: DISPLAY_FRACTION_DIGITS }),
+    number: new Intl.NumberFormat(locale, digitsUpTo(DISPLAY_FRACTION_DIGITS)),
+    // A field reads digits and one decimal point or comma, no separators between thousands.
+    entry: new Intl.NumberFormat(locale, { ...digitsUpTo(ENTRY_FRACTION_DIGITS), useGrouping: false }),
+    roundedEntry: new Intl.NumberFormat(locale, { ...digitsUpTo(DISPLAY_FRACTION_DIGITS), useGrouping: false }),
     plural: new Intl.PluralRules(locale),
     turn: new Intl.NumberFormat(locale, { signDisplay: 'exceptZero' }),
     list: new Intl.ListFormat(locale, { type: 'conjunction' }),
@@ -102,13 +147,37 @@ function formatsOf(locale: Locale): Formats {
 }
 
 /**
- * Formats a number for a language with at most `DISPLAY_FRACTION_DIGITS` digits after the point.
+ * Formats a number for a language with at most `DISPLAY_FRACTION_DIGITS` digits after the point, or, where that is
+ * fewer, with `DISPLAY_SIGNIFICANT_DIGITS` significant ones; a value closer to 0 than `DISPLAY_ZERO` as 0.
  *
  * # Preconditions
  * None.
  */
 export function formatNumber(locale: Locale, value: number): string {
-  return formatsOf(locale).number.format(value);
+  return formatsOf(locale).number.format(withoutNoise(value));
+}
+
+/**
+ * Formats a number as the text of a field it is typed in: a plain number the field reads, with at most
+ * `ENTRY_FRACTION_DIGITS` digits after the point, or `DISPLAY_SIGNIFICANT_DIGITS` significant ones where that is
+ * fewer; a value closer to 0 than `DISPLAY_ZERO` as 0.
+ *
+ * # Preconditions
+ * None.
+ */
+export function formatEntry(locale: Locale, value: number): string {
+  return formatsOf(locale).entry.format(withoutNoise(value));
+}
+
+/**
+ * Formats a number no one typed as the text of a field that proposes it, e.g. the length of a line drawn by hand:
+ * with the digits `formatNumber` shows, as a plain number the field reads.
+ *
+ * # Preconditions
+ * None.
+ */
+export function formatRoundedEntry(locale: Locale, value: number): string {
+  return formatsOf(locale).roundedEntry.format(withoutNoise(value));
 }
 
 /** The stem of the keys of a text that has a form for one and a form for every other count (`.one`, `.other`). */

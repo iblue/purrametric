@@ -512,6 +512,11 @@ describe('the page of a mate', () => {
     // An object the meshes of its definition do not show is an object of its component.
     expect(mateReferenceText(document, on([11], 99), t)).toBe(t('asm.onObject', bracket));
     expect(mateReferenceText(document, on([14, 15], null), t)).toBe('Pin<1>');
+    // What lay on a component that is gone.
+    expect(mateReferenceText(document, on([99], BRACKET_FACE), t)).toBe(t('asm.onDeleted'));
+    expect(mateReferenceText(document, { type: 'base', path: [99], base: { type: 'origin' } }, t)).toBe(
+      t('asm.onDeleted'),
+    );
     expect(mateReferenceText(document, { type: 'assembly', base: { type: 'plane', plane: 'Top' } }, t)).toBe(
       t('plane.Top'),
     );

@@ -103,6 +103,7 @@ The name of an instance depends only on its index, not on n or on skipped instan
 | `LengthNotPositive`, `AngleNotPositive` | s ≤ 0, Δ ≤ 0 or θ ≤ 0, also not a finite number |
 | `AngleAboveFullTurn` | θ > 2π (equal spacing) |
 | `InstanceCountZero` | n < 1 |
+| `TooManyInstances { count, limit }` | more than `MAX_INSTANCES` = 10,000 instances in all, the seed and the skipped ones included, by the numbers or by the spacing up to a reference |
 | `DirectionsParallel` | two directions of a linear pattern parallel |
 | `SkipSeed` | the seed is in Instances to Skip |
 | `GeometryVaried` | a Geometry pattern varies numbers of its seed features (section 9) |
@@ -139,6 +140,19 @@ The last four rows can be patterned only together with the feature that creates 
 **Failure:** if a seed feature fails in an instance for a reason other than lack of effect (section 4), the pattern fails with the error of the feature, the feature and the index of the instance (`FeatureError::Instance`, code `Instance.<code of the feature>`; for the mirror `Image.<…>` without index). Whether two instances coincide is decided by the rule from section 4 with the box of the objects the seed features created.
 
 **Names:** an object that a seed feature creates in instance I is called `P · Copy(x, I)`, where x is the name it carries in the seed: the same rule as for bodies (section 6). So a fillet on the edge of an instance references `Copy(…, I)`, and the name survives when n grows.
+
+**The instances of one cut in one operation** (`pm-features`, `seed_at_once.rs`). Instance after instance costs a Boolean and a check of the whole Body each, so the n-th hole costs the n − 1 before it again. Where the instances have nothing to do with each other, the tools of all of them are built first, each in the state before the pattern, and taken from the bodies of the scope in one Boolean, followed by one check. The result is that of the rule above: the same bodies, names, warnings and cosmetic threads. It holds under these conditions; if one of them fails, the instances are made one after the other:
+
+| Condition | Reason |
+|---|---|
+| one seed feature | a second one may refer to what the instance of the first one made |
+| it removes material | what is added makes the bodies larger, and an end through all of them reaches farther for the next instance |
+| the tools of any two instances lie apart by more than two tolerances (their boxes) | no tool meets what another one made; one that ends at a wall another instance cut away runs on to that wall here, into the tool of that instance |
+| as many bodies are left as there were | once an instance has cut a body of the scope in two, its name in the scope is that of the pieces |
+| no objects of one name had to be told apart | the names of the pieces of an object say which instance divided it and what lay around them then |
+| nothing fails | which instance fails is told by making them one after the other |
+
+An instance whose tools remove nothing is left out with its warning, and the others are cut again without it. In the tests, and in the comparison run of the special cases, every pattern made in one operation is compared with its instances made one after the other.
 
 ### 9. Geometry pattern
 
@@ -185,7 +199,7 @@ Instead of Spacing and instances, a reference determines where the last instance
 - **Reference:** a vertex or point of a sketch (point q), a planar face or construction plane (plane through q with normal m).
 - **Length:** L = distance from the seed point p to the reference along d. Point: L = (q − p) · d. Plane: L = ((q − p) · m) / (d · m); d parallel to the plane (|d · m| · extent of a plane ≤ linear resolution) is `ReferenceParallel`. The last instance lies at L − o (Reverse offset: L + o); o ≥ 0, otherwise `DistanceNegative`.
 - **Seed point:** the center of the box of the seed (the same point as for markers and coinciding instances) or a selected vertex or point of a sketch (Selected reference). One rule for all kinds of seeds (bodies, features, planes) instead of three centroids.
-- **Spacing given:** n = ⌊(L − o) / s⌋ + 1, an instance exactly at L − o (within the linear resolution) counts; more instances than a counter holds: `TooManyInstances`. **Number given:** s = (L − o) / (n − 1).
+- **Spacing given:** n = ⌊(L − o) / s⌋ + 1, an instance exactly at L − o (within the linear resolution) counts; more than `MAX_INSTANCES`: `TooManyInstances`. **Number given:** s = (L − o) / (n − 1).
 - L − o ≤ linear resolution (reference behind or at the seed) is `ReferenceBehind`.
 
 UI: per direction the choice "spacing and number" / "up to reference"; the reference is awaited until it is selected (like an end Up to vertex for the extrude).
@@ -240,7 +254,7 @@ Component patterns of an assembly place their instances by the same motions: `Pa
 ## Costs
 
 - **Bodies:** per instance and body one copy, O(objects of the body), plus O(faces of the World) for finding. With k bodies and N instances O(k · N · objects). The motions are data (one `Transform` per instance), no allocation per object. The check for coinciding instances sorts the images of the center of the box by x and compares only instances whose centers lie within the linear resolution in x: O(N log N) plus 8 points per compared pair.
-- **Features:** N times the regeneration of the seed features, with their Booleans. The moved sketch is a new frame, not a copy of the geometry.
+- **Features:** N times the regeneration of the seed features, with their Booleans. The moved sketch is a new frame, not a copy of the geometry. The instances of one cut that lie apart: N times the tools of the seed feature, one Boolean with all of them and one check (section 8), a second one where an instance removes nothing.
 - **Geometry pattern:** per seed feature that builds tools its tools built once more in its own input (the feature without its operation; a seed of a nested pattern once for the whole pattern), and per nested pattern its instances placed in its own input; per contribution and instance a copy of each tool, O(objects of the tool) plus O(faces of the World), and one operation per seed feature with all its copies, the scope resolved once per copy; per feature regenerated again and copy its regeneration. The part hands every feature the inputs of the features before it (a state each, clone O(1)), so that the tools are built in their own input.
 - **Vary sketch, dimension increments:** additionally one solve of the sketch per instance.
 

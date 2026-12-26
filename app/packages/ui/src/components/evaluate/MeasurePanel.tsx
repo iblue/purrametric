@@ -233,15 +233,21 @@ export function MeasurePanel() {
   const mode = useAppState((state) => state.mode);
   const view = useAppState((state) => state.views.Main);
   const selection = useAppState((state) => state.selection);
-  // The last two faces, edges or vertices selected: a third selected drops the oldest.
-  const objects = useMemo(() => {
+  // The last two faces, edges or vertices selected.
+  const [dropped, objects] = useMemo(() => {
     const known = viewObjects(view);
     const topology = selection.filter((name) => {
       const kind = known.get(name)?.kind;
       return kind === 'face' || kind === 'edge' || kind === 'vertex';
     });
-    return topology.slice(-MEASURED_OBJECTS);
+    return [topology.slice(0, -MEASURED_OBJECTS), topology.slice(-MEASURED_OBJECTS)];
   }, [view, selection]);
+  // A third one selected drops the oldest from the selection too, so that the view shows as selected what is measured.
+  useEffect(() => {
+    if (dropped.length > 0) {
+      app.actions.select(selection.filter((name) => !dropped.includes(name)));
+    }
+  }, [app, dropped, selection]);
   const key = objects.join(',');
   const query = useMemo((): EvaluationQuery<'measure'> | null => {
     return !ready || part === null || key === ''

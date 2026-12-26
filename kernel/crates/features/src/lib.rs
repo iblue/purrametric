@@ -79,6 +79,7 @@ mod regeneration;
 mod revolve;
 mod rib;
 mod seed;
+mod seed_at_once;
 mod sketch_feature;
 mod split_line;
 mod state;
@@ -142,8 +143,8 @@ pub use offset_surface::OffsetSurfaceFeature;
 pub use parameter::{Coordinate, FeatureParameter, OfTwo, ParameterGeometry, ParameterLocation};
 pub use part::{Part, ReorderError};
 pub use pattern::{
-    AngularSpacing, CircularDirection, CircularSecond, InstanceMarker, LinearDirection, ModifiedInstance,
-    PatternFeature, PatternLayout, Reach, SEED, UpTo, UpToGiven, Variation, Vary,
+    AngularSpacing, CircularDirection, CircularSecond, InstanceMarker, LinearDirection, MAX_INSTANCES,
+    ModifiedInstance, PatternFeature, PatternLayout, Reach, SEED, UpTo, UpToGiven, Variation, Vary,
 };
 pub use pipe_cut::PipeCutFeature;
 pub use planar_surface::PlanarSurfaceFeature;
@@ -264,6 +265,8 @@ mod point_tests;
 mod project_curve_tests;
 #[cfg(test)]
 mod rib_tests;
+#[cfg(test)]
+mod seed_at_once_tests;
 #[cfg(test)]
 mod seed_tests;
 #[cfg(test)]

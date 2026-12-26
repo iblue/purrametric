@@ -6,7 +6,8 @@
 // the squares of the manipulator, in the axes of the move acting on it: dragging one changes the components of the
 // move's offset along its axes by the travel of the pointer, as the manipulator measures it on the screen; dragging a
 // knob moves its control point in the plane of the two axes the view sees broadest. A drag changes the last active
-// move acting on the point, or a new move in the axes of the world that the press appends. Every component a drag
+// move acting on the point, or a new move in the axes of the world that its first step appends; a press alone changes
+// nothing. Every component a drag
 // changes lands on the steps of a length; the kernel builds the curve. The control point under the pointer, by its
 // knob or its manipulator here or by the rows of a move on the page, is the hovered one of the UI: its knob and the
 // rows of the moves acting on it light up together.
@@ -123,8 +124,10 @@ export function frameAt(found: PageControlPoints, point: number): ManipulatorFra
 
 /** What a drag holds: which move and which control point, with the drag of its offset. */
 export interface ControlDrag extends OffsetDrag {
-  /** The index of the move. */
-  readonly move: number;
+  /** The index of the move, none while the drag has not changed the offset of a new move yet. */
+  readonly move: number | null;
+  /** The move as the drag took hold of it: that of the draft, or a new one. */
+  readonly held: Move;
   /** The control point. */
   readonly point: number;
 }
@@ -233,7 +236,8 @@ export function paintControlPoints(
  * one hovered on the page emphasized too. A press on a knob selects its control point, which then carries the
  * manipulator, and starts a drag of the point in the plane of `knobPlane`; a press on an arrow or a square of the
  * manipulator a drag along its axes. Both change the last active move acting on the point (see `moveOf`), or a new
- * move of the point in the axes of the world, which the press appends to the draft. Every step changes the draft (see
+ * move of the point in the axes of the world, which the first step that moves the point appends to the draft: a press
+ * alone changes nothing. Every step changes the draft (see
  * `draggedOffset`) until the button is released or the pointer leaves the view; the drag tells the store while it
  * lasts (`setDragging`), which previews coarse meanwhile. The overlay is drawn again whenever the draft changes; the
  * selection ends with the page.
@@ -269,22 +273,17 @@ export function controlPointsController({ app, ui, viewer }: HandlesDependencies
       viewer.requestPaint();
     }
   };
-  /** Starts a drag of `handle`: of the move acting on its control point, appended to the draft if there is none. */
+  /** Starts a drag of `handle`: of the move acting on its control point, of a new one if there is none. */
   const startDrag = (found: PageControlPoints, handle: ControlHandle, grab: ScreenPoint): ControlDrag | null => {
     const { spec, report } = found;
     const frame = frameAt(found, handle.point);
     if (frame === null) {
       return null;
     }
-    let k = moveOf(spec, report, handle.point);
-    let move = k === null ? undefined : spec.moves[k];
-    if (k === null || move === undefined) {
-      move = newMoveOf(report, handle.point);
-      k = spec.moves.length;
-      changeDraft(app, { ...spec, moves: [...spec.moves, move] });
-    }
+    const move = moveOf(spec, report, handle.point);
+    const held = (move === null ? undefined : spec.moves[move]) ?? newMoveOf(report, handle.point);
     const dragged = handle.kind === 'knob' ? knobPlane(project, frame) : handle.handle;
-    return { move: k, point: handle.point, handle: dragged, frame, grab, offset: move.offset };
+    return { move, held, point: handle.point, handle: dragged, frame, grab, offset: held.offset };
   };
   const unsubscribe = app.store.subscribe((state, previous) => {
     if (state.mode !== previous.mode) {
@@ -330,14 +329,19 @@ export function controlPointsController({ app, ui, viewer }: HandlesDependencies
       }
       const { mode } = app.store.getState();
       const spec = mode.kind === 'editFeature' && mode.draft.spec.type === 'editCurve' ? mode.draft.spec : null;
-      const move = spec?.moves[drag.move];
+      const move = drag.move === null ? drag.held : spec?.moves[drag.move];
       const offset = draggedOffset(project, drag, input.screen);
       if (spec === null || move === undefined || offset === null) {
         return true;
       }
       const moved = changedComponents(drag.handle).reduce((next, c) => withComponent(next, c, offset[c]), move);
       if (moved.offset.some((value, c) => value !== move.offset[c])) {
-        changeDraft(app, withMove(spec, drag.move, moved));
+        if (drag.move === null) {
+          drag = { ...drag, move: spec.moves.length };
+          changeDraft(app, { ...spec, moves: [...spec.moves, moved] });
+        } else {
+          changeDraft(app, withMove(spec, drag.move, moved));
+        }
       }
       return true;
     },

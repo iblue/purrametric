@@ -37,7 +37,7 @@ mod sign;
 use std::f64::consts::TAU;
 
 use pm_geometry::{CurveEval, PCurve, PCurveEval, SidePiece, Surface, SurfaceEval, representative_from};
-use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, part_bound};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, larger_exact, part_bound, smaller_exact};
 use pm_topology::{
     Direction, EdgeRef, FaceId, FaceRef, Facing, GenusError, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World,
 };
@@ -259,6 +259,18 @@ pub trait OrientedFaceRef {
     /// # Cost
     /// O(lanes of the face) for the range, O(1) for the box of an analytic surface.
     fn space_box(self) -> Box3;
+
+    /// The least and the largest p · `d` over the points p of the face: those of its edges, where its surface is
+    /// nowhere perpendicular to `d` and so has no extremum inside its loops; otherwise those of its surface over its
+    /// box, which enclose them (exact for a plane perpendicular to `d`). Closer than the box of the face seen along
+    /// `d` ([`OrientedFaceRef::space_box`]), whose corners lie beyond the face.
+    ///
+    /// # Preconditions
+    /// `d` has length 1; the face has a loop, or a surface that is bounded over its box.
+    ///
+    /// # Cost
+    /// A normal cone of the surface and per edge the extent of its curve; otherwise one extent of the surface.
+    fn extent_along(self, d: Vec3) -> (f64, f64);
 }
 
 /// The extension of [`LoopRef`].
@@ -599,6 +611,26 @@ impl OrientedFaceRef for FaceRef<'_> {
 
     fn space_box(self) -> Box3 {
         self.surface().bounding_box(self.uv_box())
+    }
+
+    fn extent_along(self, d: Vec3) -> (f64, f64) {
+        let (surface, region) = (self.surface(), self.uv_box());
+        let cone = surface.normal_cone(region);
+        if self.lanes().next().is_none() || cone.contains(d) || cone.contains(-d) {
+            return surface.extent_along(region, d);
+        }
+        self.lanes()
+            .map(|lane| {
+                let edge = lane.edge();
+                edge.curve().extent_along(edge.t0(), edge.t1(), d)
+            })
+            .reduce(|a, b| {
+                (
+                    smaller_exact(a.0, b.0, "the least of the extents of the edges of one face"),
+                    larger_exact(a.1, b.1, "the largest of the extents of the edges of one face"),
+                )
+            })
+            .expect("the face has a lane")
     }
 }
 

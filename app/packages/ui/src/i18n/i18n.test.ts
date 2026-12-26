@@ -1,6 +1,7 @@
 import { PROTOCOL_VERSION, SUBD_ERROR_CODES, SUBD_FEATURE_CODES, SUBD_PARAMETERS } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
+import { plainNumber } from '../features/expression';
 import {
   errorMessage,
   noticeMessage,
@@ -12,7 +13,9 @@ import {
 import {
   DEFAULT_LOCALE,
   DICTIONARIES,
+  formatEntry,
   formatNumber,
+  formatRoundedEntry,
   formatMeasures,
   formatTime,
   formatTurn,
@@ -573,7 +576,33 @@ describe('translate', () => {
 
   it('rounds to the shown digits', () => {
     expect(formatNumber('en', 9.999999)).toBe('10');
+    expect(formatNumber('en', 1234.567)).toBe('1,234.57');
     expect(formatNumber('de', 1.234)).toBe('1,23');
+  });
+
+  it('shows the size of a value too small for two digits after the point, and noise as 0', () => {
+    expect(formatNumber('en', 0.0006)).toBe('0.0006');
+    expect(formatNumber('de', 0.005_63)).toBe('0,0056');
+    expect(formatNumber('en', 0.000_000_9)).toBe('0');
+  });
+
+  it('writes a number into a field as the field reads it, with the digits it was typed with', () => {
+    for (const locale of LOCALES) {
+      for (const value of [1234.5, 3.175, -0.0006, 0, 9.999999, 1e6]) {
+        const read = plainNumber(formatEntry(locale, value));
+        expect(read).toBeCloseTo(value, 4);
+        expect(plainNumber(formatRoundedEntry(locale, value))).not.toBeNull();
+      }
+    }
+    expect(formatEntry('de', 1234.5)).toBe('1234,5');
+    expect(formatEntry('en', 9.999999)).toBe('10');
+    expect(formatRoundedEntry('en', 1234.567)).toBe('1234.57');
+  });
+
+  it('shows a negative value that rounds to 0 without a sign, and any other with it', () => {
+    expect(formatNumber('en', -0.000_000_4)).toBe('0');
+    expect(formatNumber('en', -0)).toBe('0');
+    expect(formatNumber('en', -0.01)).toBe('-0.01');
   });
 
   it('formats each language as its own once the other one formatted', () => {
@@ -805,6 +834,25 @@ function against(locale: Locale, count: number): string {
   return messageText(errorMessage(locale, { code: 'Sketch.Against', objects, numbers: [], position: null }, nameOf));
 }
 
+describe('the texts of errors', () => {
+  it('say the kind of an object only by its label, which begins with it', () => {
+    const twice = {
+      en: /\b(?:edge|face|vertex) \{o\d\}/i,
+      de: /\b(?:Kante|Fläche|Eckpunkt) \{o\d\}/,
+    };
+    for (const locale of LOCALES) {
+      const found = Object.entries(DICTIONARIES[locale]).filter(([, text]) => twice[locale].test(text));
+      expect(found).toEqual([]);
+    }
+  });
+
+  it('are there for all that measuring and an appearance are refused for', () => {
+    const codes = ['Area', 'MassProperties', 'Length', 'Crossings', 'Curvature'].map((code) => `Measure.${code}`);
+    codes.push(...['Material', 'Color', 'Roughness', 'Layer', 'ToolDiameter', 'Scale'].map((code) => `Look.${code}`));
+    expect(codes.filter((code) => !isMessageKey(`error.${code}`))).toEqual([]);
+  });
+});
+
 describe('errorMessage', () => {
   it('says in which instance and seed feature an error of a copy arose, then words the error itself', () => {
     const error = {
@@ -852,13 +900,28 @@ describe('errorMessage', () => {
     expect(objects).toEqual([object(4), object(5), object(3)]);
   });
 
+  it('tells objects of one label apart by numbers, each a piece of its own', () => {
+    const error = { code: 'Parameter.NoOverlap', objects: [3, 4, 5, 6], numbers: [], position: null };
+    const message = errorMessage('en', error, (name) => (name === 5 ? 'Top face of Box 1' : 'Blend face of Fillet 1'));
+    expect(messageText(message)).toBe(
+      'Blend face of Fillet 1 (1), (2), (3), and Top face of Box 1 have no volume in common.',
+    );
+    expect(message.flatMap((part) => (part.kind === 'object' ? [part.name] : []))).toEqual([3, 4, 6, 5]);
+  });
+
   it('keeps the objects of the error inside the text of an internal error', () => {
     const error = { code: 'Operation.Blend.Unclosed', objects: [7], numbers: [], position: null };
     const message = requestErrorMessage('en', { type: 'internal', error }, nameOf);
     expect(message.filter((part) => part.kind === 'object')).toEqual([object(7)]);
-    expect(messageText(message)).toBe(
-      translate('en', 'requestError.internal', { error: messageText(errorMessage('en', error, nameOf)) }),
-    );
+    // Once, and not within another text that says the same.
+    expect(message).toEqual(errorMessage('en', error, nameOf));
+  });
+
+  it('says a refused angle in degrees, as it is entered', () => {
+    const angle = { code: 'Parameter.AngleOutOfRange', objects: [], numbers: [(200 * Math.PI) / 180], position: null };
+    for (const locale of LOCALES) {
+      expect(messageText(errorMessage(locale, angle, nameOf))).toContain('200°).');
+    }
   });
 
   it('names the objects after the first as the rest', () => {
@@ -905,8 +968,8 @@ describe('errorMessage', () => {
     expect(messageText(requestErrorMessage('en', { type: 'unsupported', code: 'Evaluate.View' }, nameOf))).toBe(
       DICTIONARIES.en['requestError.unsupported'].replace('{code}', 'Evaluate.View'),
     );
-    expect(messageText(requestErrorMessage('de', { type: 'wrongState', code: 'SketchOpen' }, nameOf))).toBe(
-      DICTIONARIES.de['requestError.wrongState'].replace('{code}', 'SketchOpen'),
+    expect(messageText(requestErrorMessage('de', { type: 'wrongState', code: 'ViewHeld' }, nameOf))).toBe(
+      DICTIONARIES.de['requestError.wrongState'].replace('{code}', 'ViewHeld'),
     );
     expect(messageText(requestErrorMessage('de', { type: 'sessionLost' }, nameOf))).toBe(
       DICTIONARIES.de['requestError.sessionLost'],
@@ -950,6 +1013,10 @@ describe('errorMessage', () => {
     expect(messageText(requestErrorMessage('de', { type: 'wrongState', code: 'SketchPlaced' }, nameOf))).toBe(
       DICTIONARIES.de['wrongState.SketchPlaced'],
     );
+    // The states a user can meet are told without the name of their code.
+    for (const code of ['InputComputed', 'SketchOpen', 'SketchClosed', 'SurfaceSketchOpen', 'CanUndo', 'CanRedo']) {
+      expect(messageText(requestErrorMessage('en', { type: 'wrongState', code }, nameOf))).not.toContain(code);
+    }
   });
 
   it('writes a handshake of another protocol version with both versions', () => {
@@ -1019,13 +1086,16 @@ describe('subdErrorMessage', () => {
 
   it('words an operation that failed with its elements, in both languages', () => {
     const error = { code: 'Cage.NotBoundary', elements: [edge], names: [], numbers: [] };
-    expect(messageText(subdErrorMessage('en', error))).toBe('The edge edge 7 is not on the boundary of the cage.');
-    expect(messageText(subdErrorMessage('de', error))).toContain('Kante 7');
+    expect(messageText(subdErrorMessage('en', error))).toBe('The edge 7 is not on the boundary of the cage.');
+    expect(messageText(subdErrorMessage('de', error))).toBe('Die Kante 7 liegt nicht am Rand des Käfigs.');
   });
 
   it('names the image of an element that is not the first', () => {
-    const error = { code: 'Cage.NoRing', elements: [image], names: [], numbers: [] };
-    expect(messageText(subdErrorMessage('en', error))).toContain('face 12, image 2');
+    const named = { code: 'Cage.RingCrossesItself', elements: [image], names: [], numbers: [] };
+    expect(messageText(subdErrorMessage('en', named))).toBe('The ring through the face 12, image 2 crosses itself.');
+    // A text that does not say the kind gets it with the element.
+    const any = { ...named, code: 'Cage.UnknownElement' };
+    expect(messageText(subdErrorMessage('en', any))).toBe('The cage has no element face 12, image 2.');
   });
 
   it('says which parameter an operation is about by the third segment of the code', () => {

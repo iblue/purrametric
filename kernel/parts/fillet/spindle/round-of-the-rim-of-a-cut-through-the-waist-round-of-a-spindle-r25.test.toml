@@ -1,8 +1,8 @@
-description = "Bug report 2026-10-30-003819 at its radius r = 25: the spindle of two spheres on Right (radius 71.801 about the origin and 78.127 about (−105.697, 36.516), united), the circle where they meet rounded with r = 84 (Fillet 11), cut by a quadrilateral on Right extruded symmetric 150 and removed; the rim of the cut rounded with r = 25 (Fillet 12). When reported, the fillet aborted after 5 s as a bug; then it built, but one of its bodies failed the quadrature of its area. Its band folds over itself (a swallowtail): along one edge of the rim the factor 1 − r·κ·cos θ by which a point of the band moves forward with its cross section falls from 0.30 to 0.011 and changes sign between two knots of the fit, at u = −4.29 (−0.033), where the path of the centre of the ball is curved more tightly than the radius reaches towards its centre of curvature. The round fails as too big; at r = 24 it builds (the test of that radius)."
+description = "Bug report 2026-10-30-003819 at its radius r = 25: the spindle of two spheres on Right (radius 71.801 about the origin and 78.127 about (−105.697, 36.516), united), the circle where they meet rounded with r = 84 (Fillet 11), cut by a quadrilateral on Right extruded symmetric 150 and removed; the rim of the cut rounded with r = 25 (Fillet 12). When reported, the fillet aborted after 5 s as a bug; then it built, but one of its bodies failed the quadrature of its area. Its band folds over itself (a swallowtail): along one edge of the rim the factor 1 − r·κ·cos θ by which a point of the band moves forward with its cross section falls from 0.30 to 0.011 and changes sign between two knots of the fit, at u = −4.29 (−0.033), where the path of the centre of the ball is curved more tightly than the radius reaches towards its centre of curvature. Along the rest of the rim the band goes forward, so the round is refused as a fold, which says nothing of its size; at r = 24 it builds (the test of that radius)."
 
 [fails]
 feature = "Fillet 12"
-error = "Operation.Blend.TooBig"
+error = "Operation.Blend.Unsupported.Fold"
 
 [budget.time_ms]
 "Fillet 11" = 50

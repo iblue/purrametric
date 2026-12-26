@@ -1,0 +1,60 @@
+blend.A | chain of 8 edges, convex, cross section None
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 3.0, y: 3.0, z: 10.0 }, x: Vec3 { x: -1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: -1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=3, plane; EdgeChord(Lengths([1.9285714285714286, 4.5]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | cone r=3 half angle=1.1659045405098132
+fold.facing | normal Vec3 { x: -0.3939192985791677, y: 0.0, z: 0.9191450300180579 }, towards the edge Vec3 { x: -0.39391929857916774, y: 0.0, z: 0.919145030018058 }: reversed false
+fold.symmetry | Translation(Vec3 { x: 1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; EdgeChord(Lengths([1.9285714285714286, 4.5]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | plane
+fold.facing | normal Vec3 { x: 0.0, y: -0.39391929857916774, z: 0.919145030018058 }, towards the edge Vec3 { x: 0.0, y: -0.39391929857916774, z: 0.919145030018058 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 17.0, y: 3.0, z: 10.0 }, x: Vec3 { x: 0.0, y: -1.0, z: 0.0 }, y: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, z: Vec3 { x: -0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=3, plane; EdgeChord(Lengths([1.9285714285714286, 4.5]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | cone r=3 half angle=1.1659045405098132
+fold.facing | normal Vec3 { x: 0.0, y: -0.3939192985791677, z: 0.9191450300180579 }, towards the edge Vec3 { x: 0.0, y: -0.39391929857916774, z: 0.919145030018058 }: reversed false
+fold.symmetry | Translation(Vec3 { x: 0.0, y: 1.0, z: 0.0 }), both supports keep their shape: plane, plane; EdgeChord(Lengths([1.9285714285714286, 4.5]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | plane
+fold.facing | normal Vec3 { x: 0.39391929857916774, y: -0.0, z: 0.919145030018058 }, towards the edge Vec3 { x: 0.39391929857916774, y: -0.0, z: 0.919145030018058 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 17.0, y: 7.0, z: 10.0 }, x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=3, plane; EdgeChord(Lengths([1.9285714285714286, 4.5]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | cone r=3 half angle=1.1659045405098132
+fold.facing | normal Vec3 { x: 0.3939192985791677, y: 0.0, z: 0.9191450300180579 }, towards the edge Vec3 { x: 0.39391929857916774, y: 0.0, z: 0.919145030018058 }: reversed false
+fold.symmetry | Translation(Vec3 { x: -1.0, y: 0.0, z: 0.0 }), both supports keep their shape: plane, plane; EdgeChord(Lengths([1.9285714285714286, 4.5]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | plane
+fold.facing | normal Vec3 { x: 0.0, y: 0.39391929857916774, z: 0.919145030018058 }, towards the edge Vec3 { x: 0.0, y: 0.39391929857916774, z: 0.919145030018058 }: reversed false
+fold.symmetry | Rotation(Frame { origin: Vec3 { x: 3.0, y: 7.0, z: 10.0 }, x: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, y: Vec3 { x: -1.0, y: 0.0, z: 0.0 }, z: Vec3 { x: 0.0, y: -0.0, z: 1.0 }, mirrored: false }), both supports keep their shape: cylinder r=3, plane; EdgeChord(Lengths([1.9285714285714286, 4.5]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | cone r=3 half angle=1.1659045405098132
+fold.facing | normal Vec3 { x: 0.0, y: 0.3939192985791677, z: 0.9191450300180579 }, towards the edge Vec3 { x: 0.0, y: 0.39391929857916774, z: 0.919145030018058 }: reversed false
+fold.symmetry | Translation(Vec3 { x: 0.0, y: -1.0, z: 0.0 }), both supports keep their shape: plane, plane; EdgeChord(Lengths([1.9285714285714286, 4.5]))
+fold.chord | a contact point on each support, measured from the edge
+fold.surface | plane
+fold.facing | normal Vec3 { x: -0.39391929857916774, y: 0.0, z: 0.919145030018058 }, towards the edge Vec3 { x: -0.39391929857916774, y: 0.0, z: 0.919145030018058 }: reversed false
+blend.B1 | cone r=3 half angle=1.1659045405098132: normal_reversed false, radius 4.5, width 4.5000
+blend.B1 | plane: normal_reversed false, radius 4.5, width 4.5000
+blend.B1 | cone r=3 half angle=1.1659045405098132: normal_reversed false, radius 4.5, width 4.5000
+blend.B1 | plane: normal_reversed false, radius 4.5, width 4.5000
+blend.B1 | cone r=3 half angle=1.1659045405098132: normal_reversed false, radius 4.5, width 4.5000
+blend.B1 | plane: normal_reversed false, radius 4.5, width 4.5000
+blend.B1 | cone r=3 half angle=1.1659045405098132: normal_reversed false, radius 4.5, width 4.5000
+blend.B1 | plane: normal_reversed false, radius 4.5, width 4.5000
+blend.B4 | edge over [0.000, 1.571], piece over [0.000, 1.571]; edge over [0.000, 14.000], piece over [0.000, 14.000]; edge over [0.000, 1.571], piece over [0.000, 1.571]; edge over [0.000, 4.000], piece over [0.000, 4.000]; edge over [0.000, 1.571], piece over [0.000, 1.571]; edge over [0.000, 14.000], piece over [0.000, 14.000]; edge over [0.000, 1.571], piece over [0.000, 1.571]; edge over [0.000, 4.000], piece over [0.000, 4.000]
+blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 1 side 0 on FaceId(4): [Entering, Leaving]; piece 1 side 1 on FaceId(2): []; piece 2 side 0 on FaceId(5): [Entering, Leaving]; piece 3 side 0 on FaceId(6): [Entering, Leaving]; piece 3 side 1 on FaceId(2): []; piece 4 side 0 on FaceId(7): [Entering, Leaving]; piece 5 side 0 on FaceId(8): [Entering, Leaving]; piece 5 side 1 on FaceId(2): []; piece 6 side 0 on FaceId(9): [Entering, Leaving]; piece 7 side 0 on FaceId(10): [Entering, Leaving]; piece 7 side 1 on FaceId(2): []
+blend.B6 | 8 pieces, 36 curves, 24 corners, supports [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(7), FaceId(8), FaceId(9), FaceId(10)]
+blend.C1 | 24 corners became vertices, 8 edges of the body split at them, 36 curves became edges
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction]
+ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction]
+blend.C2 | 4 cuts: piece 1 x Piece(3), piece 1 x Piece(7), piece 3 x Piece(5), piece 5 x Piece(7); 40 points
+blend.C3 | 40 points in 24 groups
+blend.C4 | 9 strips: [FaceId(2), FaceId(41), FaceId(42), FaceId(43), FaceId(44), FaceId(45), FaceId(46), FaceId(47), FaceId(48)]
+blend.C5 | rerouted {}, lost {FaceId(2), FaceId(41), FaceId(42), FaceId(43), FaceId(44), FaceId(45), FaceId(46), FaceId(47), FaceId(48)}
+blend.C6 | 16 regions, 8 kept
+blend.C7 | 8 new faces
+blend.D | check_topology: 0 errors

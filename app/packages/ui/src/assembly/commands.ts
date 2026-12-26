@@ -24,7 +24,17 @@ import {
 
 import type { StoreApi } from 'zustand/vanilla';
 
-import { type Command, command, type CommandContext, DELETE_KEY, key, SEPARATOR } from '../commands/command';
+import {
+  type Command,
+  command,
+  type CommandContext,
+  DELETE_KEY,
+  ENTER_KEY,
+  entriesTaken,
+  ESCAPE_KEY,
+  key,
+  SEPARATOR,
+} from '../commands/command';
 import { type CommandPanel, panel } from '../commands/panel';
 import { firstFreeName } from '../free-name';
 import type { UiState } from '../ui-store';
@@ -32,6 +42,7 @@ import { newInterferencePage } from './interference';
 import { definitionText, occurrenceText } from './labels';
 import { mateDraft, matePage, newMate } from './mate-draft';
 import {
+  cancelAssemblyPage,
   closeAssemblyPage,
   newCircularPattern,
   newLinearPattern,
@@ -230,7 +241,7 @@ async function deleteSelection({ app, state }: CommandContext, withMates: boolea
  * Opens the page of the pattern, the mirror, the mate or the exploded view `name` of the assembly; whether it is one.
  *
  * # Preconditions
- * As `AppActions.setAssemblyPage`.
+ * As `AppActions.openAssemblyPage`.
  */
 export function openObjectPage(app: App, ui: StoreApi<UiState>, view: Revived<AssemblyView>, name: NameId): boolean {
   const mate = view.mates.find((candidate) => candidate.name === name);
@@ -286,7 +297,7 @@ async function suppressMates({ app, state }: CommandContext, suppressed: boolean
   }
 }
 
-/** Adds an exploded view, shows it and opens its page. */
+/** Adds an exploded view, shows it and opens its page, whose Cancel takes the view back. */
 async function addExplodedView({ app, ui }: CommandContext): Promise<void> {
   if (!(await app.actions.assemblyRequest({ type: 'addExplodedView', quality: null }))) {
     return;
@@ -296,7 +307,7 @@ async function addExplodedView({ app, ui }: CommandContext): Promise<void> {
     return;
   }
   await app.actions.assemblyRequest({ type: 'showExploded', view: added.name, quality: null });
-  openAssemblyPage(app, ui, { kind: 'explode', view: added.name, moved: [] });
+  openAssemblyPage(app, ui, { kind: 'explode', view: added.name, moved: [] }, 1);
 }
 
 /** Opens the part of the one selected component in place of the assembly, after the user agreed. */
@@ -667,7 +678,9 @@ export const ASSEMBLY_COMMANDS: readonly Command[] = [
     icon: 'ok',
     label: 'common.ok',
     tip: 'tip.applyAssemblyPage',
-    enabled: ({ state }) => state.mode.kind === 'assembly' && pageComplete(state.mode.page),
+    shortcut: key(ENTER_KEY),
+    enabled: ({ state, uiState }) =>
+      state.mode.kind === 'assembly' && pageComplete(state.mode.page) && entriesTaken(uiState),
     run: (context) => void applyPage(context),
   }),
   command({
@@ -675,8 +688,9 @@ export const ASSEMBLY_COMMANDS: readonly Command[] = [
     icon: 'cancel',
     label: 'common.cancel',
     tip: 'tip.closeAssemblyPage',
+    shortcut: key(ESCAPE_KEY),
     enabled: onAssemblyPage,
-    run: ({ app, ui }) => closeAssemblyPage(app, ui),
+    run: ({ app, ui }) => void cancelAssemblyPage(app, ui),
   }),
 ];
 

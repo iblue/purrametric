@@ -4,7 +4,7 @@
 //! sphere of a ball that stands still on a closed edge turned about its own axis where the path of its centres is a
 //! point ([`Blended::standing`]), otherwise a fitted [`BlendSurface`] or a curvature strip with its two spring PCurves.
 
-use crate::{BlendDefinition, CurvatureStrip, SectionStop};
+use crate::{BlendDefinition, CurvatureStrip, SectionRejection, SectionStop};
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
@@ -1927,10 +1927,10 @@ pub struct ContactPoint {
 /// the contact point of `side`, the band lies on the far side of the axis and folds over itself.
 ///
 /// Invariant: `v` lies strictly between the contact places of the blend; `position` lies on the axis, the point of the
-/// surface at `v` for every u. Established by [`Blended::apex`].
+/// surface at `v` for every u; `beyond` is greater than [`ON_AXIS`]. Established by [`Blended::apex`].
 ///
 /// # Cost
-/// 40 bytes, `Copy`.
+/// 48 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BandApex {
     /// The side whose contact point lies beyond the axis.
@@ -1939,6 +1939,8 @@ pub struct BandApex {
     pub v: f64,
     /// The point on the axis.
     pub position: Vec3,
+    /// How far that contact point lies from the axis: the radius of the circle on which it runs backwards.
+    pub beyond: f64,
 }
 
 /// The curve along which a blend touches a support, with its curves on both surfaces, all in the parameter of the
@@ -2174,6 +2176,31 @@ impl Section2 {
         }
     }
 
+    /// How long the way along the support from its point `from` in the direction `along` to its point `to` is, a
+    /// measure that orders the points of one support: a length on a line, below 0 where `to` lies behind; on a circle
+    /// the angle up to a full turn.
+    ///
+    /// # Preconditions
+    /// Both points lie on the support, and `along` is its direction at `from`.
+    fn way(self, from: Vec2, along: Vec2, to: Vec2) -> f64 {
+        match self {
+            Section2::Line { .. } => (to - from).dot(along),
+            Section2::Circle { centre, .. } => {
+                let (start, end) = (from - centre, to - centre);
+                let turn = atan2(start.cross(end), start.dot(end));
+                let turn = match compare_exact(
+                    start.cross(along),
+                    0.0,
+                    "the sense in which a circle is followed: the radius times ±1, far from zero",
+                ) {
+                    Ordering::Greater => turn,
+                    Ordering::Less | Ordering::Equal => -turn,
+                };
+                unroll(turn, PI, TAU)
+            }
+        }
+    }
+
     /// The point of the support nearest to `q`; empty at the centre of a circle, where every point is.
     fn foot(self, q: Vec2) -> Option<Vec2> {
         match self {
@@ -2190,6 +2217,21 @@ enum ChordOrigin {
     Offsets,
     /// They are measured from the point of the edge ([`BlendSection::EdgeChord`]).
     Edge(EdgeChord),
+}
+
+impl ChordOrigin {
+    /// The stop at t0 where the surfaces of two supports, which keep their shape along the edge, hold no chord. A
+    /// centre belongs to the two surfaces, so for one it is a limit. Contact points measured from the edge lie on the
+    /// body, which can go on from a support into another face: what the two surfaces hold leaves the chord open.
+    ///
+    /// # Parameters
+    /// - `ends_at_axis`: the support that ends at the axis of the edge before its contact point, where one does.
+    fn missing(self, t0: f64, ends_at_axis: Option<SupportSide>) -> SectionStop {
+        match self {
+            ChordOrigin::Offsets => SectionStop::limit(t0),
+            ChordOrigin::Edge(_) => SectionStop::unresolved(t0, SectionRejection::Supports { ends_at_axis }),
+        }
+    }
 }
 
 /// The cross section of a chamfer at t0, as far as it does not depend on the motion along the edge: its contact points
@@ -2528,8 +2570,9 @@ impl FoldCut {
 
     /// The cross section of a chamfer measured from the edge ([`EdgeChord`]), whose unit tangent at t0 is `tangent`.
     /// The contact point of a given length is the point of its support at that length from the point of the edge, on
-    /// the side to which the support runs from it; the contact point beside an angle is the first point in which the
-    /// chord from the other one at that angle meets its support.
+    /// the side to which the support runs from it; the contact point beside an angle is the first point on the way over
+    /// its support from the edge in which the chord from the other one at that angle meets it. A chord from beyond the
+    /// far end of a round face meets the circle there before it comes to that point.
     ///
     /// # Returns
     /// Empty where a support does not reach its length, where the chord does not meet the other support, or where it
@@ -2544,9 +2587,13 @@ impl FoldCut {
             let (support, sign) = self.supports[side.index()];
             support.normal_at(q).map(|n| n * sign)
         };
-        let at_length = |side: SupportSide, length: f64| {
+        // The direction in which a support runs from the edge.
+        let runs = |side: SupportSide| {
             let along = side.quarter_turn(self.plane.vector(normal(side, edge_point)?), tangent);
-            let along = self.plane.direction(along);
+            Some(self.plane.direction(along))
+        };
+        let at_length = |side: SupportSide, length: f64| {
+            let along = runs(side)?;
             let around = Section2::Circle {
                 centre: edge_point,
                 radius: length,
@@ -2582,17 +2629,18 @@ impl FoldCut {
                     c: normal_of_chord.dot(given),
                 };
                 let (support, _) = self.supports[side.other().index()];
+                let from_the_edge = runs(side.other())?;
                 let ahead = |p: Vec2| (p - given).dot(along);
                 let other = support
                     .meet(line)
                     .into_iter()
                     .filter(|&p| classify(ahead(p), LINEAR_RESOLUTION) == Comparison::Greater)
-                    .min_by(|p, q| {
+                    .min_by(|&p, &q| {
                         compare_exact(
-                            ahead(*p),
-                            ahead(*q),
-                            "the points in which a chord meets a support, the first of which is its contact point; on \
-                             a tie, where it touches the support, either is it",
+                            support.way(edge_point, from_the_edge, p),
+                            support.way(edge_point, from_the_edge, q),
+                            "the points in which a chord meets a support, the first of which on the way from the edge \
+                             is its contact point; on a tie, where it touches the support, either is it",
                         )
                     })?;
                 let steepness = support.normal_at(other)?.dot(along).abs();
@@ -2886,7 +2934,9 @@ impl Surface {
                 (text.to_string(), values)
             });
             let Some(cross) = cross else {
-                return no_section;
+                return Ok(Err(BlendSurfaceError::NoSection(
+                    ChordOrigin::Edge(chord).missing(t0, None),
+                )));
             };
             let supports = [left_surface, right_surface];
             return Ok(Surface::fold_chord(&cross, supports, cut.e_point, t0, t1));
@@ -3044,19 +3094,6 @@ impl Surface {
                 if !off_axis(left_point) || !off_axis(right_point) {
                     return Err(NotFolded::ContactOffItsSide);
                 }
-                // On a lemon a contact point beyond the axis by no more than the minimum size runs backwards on a
-                // circle below it: the swallowtail of the band, from its apex to where the blends beside it cross,
-                // lies within that circle, a detail below the minimum size that no trim resolves (the corners of the
-                // trim fall into one). No section, as for every centre beyond the axis before the lemon folded.
-                let barely_beyond = |p: Vec3| {
-                    classify(
-                        plane.direction(p - frame.origin()).x,
-                        MIN_FEATURE_FACTOR * LINEAR_RESOLUTION,
-                    ) == Comparison::Within
-                };
-                if beyond_axis && (barely_beyond(left_point) || barely_beyond(right_point)) {
-                    return no_section;
-                }
                 let s2 = plane.direction(shoulder);
                 let beta = atan2(s2.y, s2.x);
                 let axis_frame = Frame::new(frame.origin() + frame.z() * h, frame.z(), frame.x())
@@ -3134,16 +3171,23 @@ impl Surface {
     /// contact points is symmetric and independent of how the supports open. Whether X_ρ or X_h is zero is decided by
     /// the rule for directions: over the band of length ℓ it departs from the axis or the radial direction by at most
     /// the linear resolution; the contact points then lie within half the linear resolution of the surface. A contact
-    /// point within [`ON_AXIS`] of the axis lies on it: the cone has its apex there, the pole of the contact curve, and
-    /// a contact point beyond the axis has no section, since a chord does not fold over the axis as a lemon does.
+    /// point within [`ON_AXIS`] of the axis lies on it: the cone has its apex there, the pole of the contact curve.
+    ///
+    /// Where the edge is more tightly curved than a contact point is far, that point lies beyond the axis, on a plane
+    /// across it or on a sphere, whose traces go on there. The chord crosses the axis in the apex of its cone, and the
+    /// band folds beyond it ([`Blended::apex`]). M may then lie on the axis or beyond it, so the frame of the cone lies
+    /// at the height of the other contact point Q in place of M, with ρ(Q) as the radius, and v on the surface counts
+    /// from there: ε·(v − v_Q). The range of v ends at the apex.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] at t0 where the centre of two offsets is not decided: moving a direction of a
     /// support by the angular resolution would move the centre by more than the linear resolution (a blade of material,
     /// where the offsets run almost parallel and meet far off), the chord runs through the centre or, measured from the
-    /// edge, through the edge, a contact point lies beyond the edge, off its support, or beyond the axis.
-    /// [`BlendSurfaceError::TooNarrow`] where the contact points lie closer than [`MIN_CHORD_WIDTH`], also exactly on
-    /// each other.
+    /// edge, through the edge, a contact point lies beyond the edge, off its support, or beyond the axis on a support
+    /// that ends there: a limit for two offsets, unresolved for a chord measured from the edge
+    /// ([`ChordOrigin::missing`]). [`BlendSurfaceError::TooNarrow`] where the contact points lie closer than
+    /// [`MIN_CHORD_WIDTH`], also exactly on each other. [`BlendSurfaceError::Unsupported`] where a chord beyond the
+    /// axis has no apex: both contact points lie there, or the chord crosses the axis at a right angle.
     ///
     /// # Cost
     /// O(1), a few dozen floating-point operations and the surface, no fit.
@@ -3154,13 +3198,22 @@ impl Surface {
         t0: f64,
         t1: f64,
     ) -> Result<Blended, BlendSurfaceError> {
-        let no_section = Err(BlendSurfaceError::NoSection(SectionStop::limit(t0)));
+        let no_section = Err(BlendSurfaceError::NoSection(cross.origin.missing(t0, None)));
         let [mut cl, mut cr] = cross.feet;
-        // About an axis a contact point on it is a pole, and beyond it there is no section.
+        // About an axis a contact point on it is a pole. A contact point lies beyond it where the edge is more tightly
+        // curved than that point is far: the plane of the cross section goes on there, and with it the line or the
+        // circle in which it cuts a plane or a sphere; every other support ends at the axis.
+        let mut beyond = [false; 2];
         if let Symmetry::Rotation(_) = cross.symmetry {
-            for foot in [&mut cl, &mut cr] {
+            for (side, foot) in [(SupportSide::Left, &mut cl), (SupportSide::Right, &mut cr)] {
+                let k = side.index();
                 match classify(foot.x, ON_AXIS) {
-                    Comparison::Less => return no_section,
+                    Comparison::Less if matches!(supports[k], Surface::Plane(_) | Surface::Sphere(_)) => {
+                        beyond[k] = true;
+                    }
+                    Comparison::Less => {
+                        return Err(BlendSurfaceError::NoSection(cross.origin.missing(t0, Some(side))));
+                    }
                     Comparison::Within => foot.x = 0.0,
                     Comparison::Greater => {}
                 }
@@ -3251,8 +3304,17 @@ impl Surface {
                 (Surface::Plane(Plane::new(frame)), PlaceMap::Same)
             }
             Symmetry::Rotation(frame) => {
-                let (rho, h) = (middle.x, middle.y);
-                // Both contact points on the axis: a chord along it, no surface.
+                // The point of the chord whose circle the surface is given by, and its place v: the middle, or, since
+                // the middle may lie beyond the axis with one contact point, the other contact point. A chord wholly
+                // beyond the axis has no part that turns about it on the side of the edge.
+                let (at, place) = match beyond {
+                    [false, false] => (middle, 0.0),
+                    [false, true] => (cl, -half),
+                    [true, false] => (cr, half),
+                    [true, true] => return Err(BlendSurfaceError::Unsupported),
+                };
+                let (rho, h) = (at.x, at.y);
+                // The chord lies on the axis: no surface.
                 if classify(rho, ON_AXIS) != Comparison::Greater {
                     return no_section;
                 }
@@ -3280,6 +3342,10 @@ impl Surface {
                     };
                 };
                 if x.is_parallel_within(Vec2::X, width, LINEAR_RESOLUTION) {
+                    // A flat band crosses the axis in its own plane, without an apex.
+                    if beyond.contains(&true) {
+                        return Err(BlendSurfaceError::Unsupported);
+                    }
                     let across = sign(x.x);
                     along = frame.radial(t0) * across;
                     shoulder = frame.z() * sign(away.y);
@@ -3302,11 +3368,11 @@ impl Surface {
                     let epsilon = sign(x.x);
                     let eta = sign(epsilon * x.y);
                     let cone = Cone::new(axis_frame(frame.z() * eta), rho, atan2(x.x.abs(), x.y.abs()));
-                    stop_at(epsilon * cone.apex_v(), x.x);
+                    stop_at(place + epsilon * cone.apex_v(), x.x);
                     let map = PlaceMap::Scaled {
                         along: eta,
                         across: epsilon,
-                        shift: 0.0,
+                        shift: -epsilon * place,
                     };
                     (Surface::Cone(cone), map)
                 }
@@ -3743,7 +3809,12 @@ impl Blended {
         Trace::step(Module::Geometry, "fold.surface", || {
             (self.surface.to_string(), self.drawn_band(t0, t1))
         });
-        let s = self.on_surface(t0, 0.0);
+        // The middle of a chord whose band crosses its axis may lie beyond it, where its cone ends.
+        let at = match (&self.shape, self.apex()) {
+            (CrossShape::Chord { .. }, Some(apex)) => self.contact_ref[apex.side.other().index()].v,
+            _ => 0.0,
+        };
+        let s = self.on_surface(t0, at);
         self.normal_reversed = compare_exact(
             self.surface.normal(s.x, s.y).dot(self.shoulder),
             0.0,
@@ -4218,13 +4289,12 @@ impl Blended {
     /// O(1).
     pub fn folded_band_folds(&self, u0: f64) -> Option<f64> {
         assert!(self.symmetry.is_some(), "the closed form of a folded blend");
-        // A chord, a conic and a curvature-continuous curve fold only where they stay off the axis, so their bands
-        // never fold over it.
-        if let CrossShape::Chord { .. } | CrossShape::Conic { .. } | CrossShape::Curvature { .. } = self.shape {
-            return None;
-        }
         let (major, minor) = match (&self.surface, self.symmetry) {
             (_, Some(Symmetry::Translation(_)) | None) => return None,
+            // A chord crosses the axis in one point or stays off it.
+            _ if matches!(self.shape, CrossShape::Chord { .. }) => return self.apex().map(|_| u0),
+            // A conic and a curvature-continuous curve fold only where they stay off the axis.
+            _ if !matches!(self.shape, CrossShape::Arc { .. }) => return None,
             (Surface::Torus(t), Some(Symmetry::Rotation(_))) => (t.major(), t.minor()),
             (Surface::Sphere(s), Some(Symmetry::Rotation(_))) => (0.0, s.radius()),
             (other, Some(Symmetry::Rotation(_))) => {
@@ -4236,8 +4306,8 @@ impl Blended {
         // the axis but at a touch in a point, its pole, so that the one at the reference tells for every u.
         let (v_left, v_right) = self.contact_places();
         let reach = Wave::new(major, minor, 0.0).range(v_left + self.beta, v_right + self.beta);
-        // Within the linear resolution of the axis the band touches it in a pole, no fold.
-        match classify(reach.lo(), LINEAR_RESOLUTION) {
+        // On the axis the band touches it in a pole, no fold.
+        match classify(reach.lo(), ON_AXIS) {
             Comparison::Less => Some(u0),
             Comparison::Within | Comparison::Greater => None,
         }
@@ -5239,40 +5309,85 @@ impl Blended {
     }
 
     /// Where the band of a blend folded about an axis crosses the axis once, between a contact point on the near side
-    /// of the axis and one on the far side: the round of a convex arc of radius ρ with a ball of radius r > ρ, whose
-    /// centre lies r − ρ beyond the axis, so that the contact curve on the support across the arc runs backwards (a
-    /// lemon torus about the axis, or a sphere about a point on it). The band from the near contact point up to the
-    /// axis is the part that does not fold; there every cross section meets the axis in one point, the pole of the
-    /// surface, which bounds its domain. Empty where the band does not cross the axis, touches it only in a pole
-    /// ([`Blended::touch`] in a point), or lies beyond it at both contact points.
+    /// of the axis and one on the far side: the blend of an arc of radius ρ whose contact on the support across the arc
+    /// lies farther from it than ρ, so that its contact curve there runs backwards. A round with a ball of radius r > ρ,
+    /// whose centre lies r − ρ beyond the axis, is a lemon torus about it, or a sphere about a point on it; a chamfer
+    /// is a cone. The band from the near contact point up to the axis is the part that does not fold; there every
+    /// cross section meets the axis in one point, the pole of the surface, which bounds its domain. Empty where the
+    /// band does not cross the axis, touches it only in a pole ([`Blended::touch`] in a point), or lies beyond it at
+    /// both contact points.
     ///
     /// The place where the operation trims a band that folds (`Blended::band_folds`) so that the blends
     /// beside it in its chain meet each other.
     ///
     /// # Returns
-    /// The side beyond the axis, the place v of the crossing and the point on the axis.
+    /// The side beyond the axis, the place v of the crossing, the point on the axis, and how far beyond it the contact
+    /// point of that side lies.
     ///
     /// # Cost
     /// O(1): two evaluations of the radius along the cross section and one arc cosine.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{
+    ///     BlendSection, BlendStart, BlendSupport, Circle, Curve, Cylinder, EdgeChord, Frame, NormalSide, Plane, Surface,
+    /// };
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The rim at the top of a rod of radius 3, chamfered 1 down its wall and 4 far on its top.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let wall = Surface::Cylinder(Cylinder::new(frame, 3.0));
+    /// let top = Surface::Plane(Plane::new(frame));
+    /// let rim = Curve::Circle(Circle::new(frame, 3.0));
+    /// let on = |s: &Surface| s.uv_of(Vec3::X * 3.0, pm_numerics::Vec2::ZERO).expect("the rim lies on both");
+    /// let cone = Surface::folded_blend(
+    ///     &BlendSupport::Surface(wall.clone(), NormalSide::Negative),
+    ///     &BlendSupport::Surface(top.clone(), NormalSide::Negative),
+    ///     &Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 4.0]))),
+    ///     &rim,
+    ///     (0.0, 1.0),
+    ///     true,
+    ///     BlendStart::Edge([on(&wall), on(&top)]),
+    ///     None,
+    /// )
+    /// .expect("a circle about the axis of both folds")
+    /// .expect("both supports reach");
+    /// // The chord falls by 1 over 4, so 3 from the edge it meets the axis at 3/4 of its fall.
+    /// let apex = cone.apex().expect("the top contact lies 1 beyond the axis");
+    /// assert!(apex.position.dist(Vec3::Z * -0.25) < 1e-12);
+    /// assert!((apex.beyond - 1.0).abs() < 1e-12);
+    /// ```
     pub fn apex(&self) -> Option<BandApex> {
-        let (major, minor) = match (&self.surface, self.symmetry) {
-            (Surface::Torus(t), Some(Symmetry::Rotation(_))) => (t.major(), t.minor()),
-            (Surface::Sphere(s), Some(Symmetry::Rotation(_))) => (0.0, s.radius()),
-            _ => return None,
+        let Some(Symmetry::Rotation(_)) = self.symmetry else {
+            return None;
         };
         // The distance from the axis along the cross section, signed: negative beyond it. The cross section at the
         // reference tells for every u, also off a common axis ([`Blended::folded_band_folds`]).
-        let radial = Wave::new(major, minor, 0.0);
         let (v_left, v_right) = self.contact_places();
-        let beyond = [v_left, v_right].map(|v| classify(radial.at(v + self.beta), LINEAR_RESOLUTION));
-        let side = match beyond {
-            [Comparison::Less, Comparison::Greater] => SupportSide::Left,
-            [Comparison::Greater, Comparison::Less] => SupportSide::Right,
+        let wave = match &self.surface {
+            Surface::Torus(t) => Wave::new(t.major(), t.minor(), 0.0),
+            Surface::Sphere(s) => Wave::new(0.0, s.radius(), 0.0),
+            Surface::Cone(cone) => {
+                let radii = [v_left, v_right].map(|v| cone.radius_at(self.on_surface(self.t_ref, v).y));
+                let (side, beyond) = Self::side_beyond_axis(radii)?;
+                let PlaceMap::Scaled { across, shift, .. } = self.map else {
+                    unreachable!("a chord about an axis lies on its cone scaled, got {:?}", self.map)
+                };
+                return Some(BandApex {
+                    side,
+                    v: across * (cone.apex_v() - shift),
+                    position: cone.apex(),
+                    beyond,
+                });
+            }
             _ => return None,
         };
-        // One contact place beyond the linear resolution on either side of the axis: the radius crosses zero twice per
-        // turn, once inside the band, whose arc is shorter than a turn.
-        let WaveZeros::Two(first, second) = radial.zeros(LINEAR_RESOLUTION) else {
+        let (side, beyond) = Self::side_beyond_axis([v_left, v_right].map(|v| wave.at(v + self.beta)))?;
+        // One contact place on either side of the axis: the radius crosses zero twice per turn, once inside the band,
+        // whose arc is shorter than a turn.
+        let WaveZeros::Two(first, second) = wave.zeros(ON_AXIS) else {
             return None;
         };
         let middle = (v_left + v_right) / 2.0;
@@ -5283,14 +5398,12 @@ impl Blended {
                 compare_exact(
                     v_left,
                     v,
-                    "a zero of the radius against the contact places, which lie off the axis by more than the linear \
-                     resolution",
+                    "a zero of the radius against the contact places, which lie off the axis",
                 ) == Ordering::Less
                     && compare_exact(
                         v,
                         v_right,
-                        "a zero of the radius against the contact places, which lie off the axis by more than the \
-                         linear resolution",
+                        "a zero of the radius against the contact places, which lie off the axis",
                     ) == Ordering::Less
             })?;
         let s = self.on_surface(self.t_ref, v);
@@ -5298,7 +5411,24 @@ impl Blended {
             side,
             v,
             position: self.surface.eval(s.x, s.y),
+            beyond,
         })
+    }
+
+    /// The side whose contact point lies beyond the axis while the other lies on the side of the edge, and how far
+    /// beyond, for the signed distances `radii` of the left and the right one from the axis. Empty where none or both
+    /// lie beyond it, or one lies on it.
+    ///
+    /// # Cost
+    /// O(1).
+    fn side_beyond_axis(radii: [f64; 2]) -> Option<(SupportSide, f64)> {
+        // A contact point on the axis lies there to the rounding, every other one farther off than [`ON_AXIS`], as the
+        // folding decides: half of it tells them apart.
+        match radii.map(|radius| classify(radius, ON_AXIS / 2.0)) {
+            [Comparison::Less, Comparison::Greater] => Some((SupportSide::Left, -radii[0])),
+            [Comparison::Greater, Comparison::Less] => Some((SupportSide::Right, -radii[1])),
+            _ => None,
+        }
     }
 
     /// The parameter u of the cross section through `p`, the inverse of the blend along u: the plane of the cross
@@ -6287,6 +6417,13 @@ mod tests {
         Surface::fold(left, right, &section, edge, 0.0, 1.0, None, None).expect("the edge and its supports fold")
     }
 
+    /// The failure of [`fold_from_edge`] where the supports hold no such chord: it leaves the chord open, which other
+    /// faces of the body may hold.
+    fn missing(ends_at_axis: Option<SupportSide>) -> Result<Blended, BlendSurfaceError> {
+        let rejection = SectionRejection::Supports { ends_at_axis };
+        Err(BlendSurfaceError::NoSection(SectionStop::unresolved(0.0, rejection)))
+    }
+
     /// What a chamfer measured from its edge promises, asked of the contact points at places along the edge: each lies
     /// on its support and in the plane across the edge. Returns their distances from the point of the edge and the
     /// angles of the triangle of the three points in them, those of the last place; every place gives the same.
@@ -6469,10 +6606,7 @@ mod tests {
             for degrees in [20.0, 12.0f64] {
                 let (supports, edge) = wedge(degrees.to_radians());
                 assert!(chord.lengths_at(degrees.to_radians()).is_none());
-                assert_eq!(
-                    fold_from_edge(&supports, &edge, chord),
-                    Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0)))
-                );
+                assert_eq!(fold_from_edge(&supports, &edge, chord), missing(None));
             }
         }
     }
@@ -6534,8 +6668,43 @@ mod tests {
         // No point of the cylinder lies farther from the edge than its diameter.
         assert_eq!(
             fold_from_edge(&supports, &edge, EdgeChord::Lengths([1.0, 20.5])),
-            Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0)))
+            missing(None)
         );
+    }
+
+    #[test]
+    fn a_chord_from_beyond_a_round_face_meets_it_where_the_way_from_the_edge_comes_first() {
+        // A rod of radius 4 about z out of which a bore of radius 6.5 about a parallel axis takes a bite. Their circles
+        // meet in two edges, 4.11 apart, so a contact point 4.5 from the one on the bore lies beyond the other, outside
+        // the rod: a chord from there passes the rod next to that other edge first and leaves it again on the way from
+        // the edge, at the contact point.
+        let (rod, bore) = (Vec3::ZERO, Vec3::new(-9.6, 0.0, 0.0));
+        let cylinder = |axis: Vec3, radius: f64| {
+            let frame = Frame::new(axis, Vec3::Z, Vec3::X).expect("a frame");
+            Surface::Cylinder(Cylinder::new(frame, radius))
+        };
+        let x = (4.0 * 4.0 - 6.5 * 6.5 + 9.6 * 9.6) / (2.0 * -9.6);
+        let upper = Vec3::new(x, sqrt(16.0 - x * x), 0.0);
+        assert!((2.0 * upper.y - 4.11).abs() < 0.01);
+        // Along the edge, seen from within the rod, the bore lies on the left and the wall of the rod on the right.
+        let supports = [
+            support(&cylinder(bore, 6.5), NormalSide::Positive),
+            support(&cylinder(rod, 4.0), NormalSide::Negative),
+        ];
+        let edge = Curve::Line(Line::new(upper, Vec3::Z));
+        for (length, degrees) in [(4.5, 30.0f64), (4.5, 10.0), (3.0, 30.0)] {
+            let chord = EdgeChord::LengthAngle {
+                side: SupportSide::Left,
+                length,
+                angle: degrees.to_radians(),
+            };
+            let folded = fold_from_edge(&supports, &edge, chord).expect("the chord meets the wall of the rod");
+            let (lengths, angles) = measured_from_edge(&folded, &supports, &edge);
+            assert!((lengths[0] - length).abs() < 1e-9 && (angles[0] - degrees.to_radians()).abs() < 1e-9);
+            // The other contact point lies above the edge, on the side to which the wall of the rod runs from it.
+            let contact = folded.folded_contact_at(SupportSide::Right, 0.0);
+            assert!(contact.y > upper.y, "{length} at {degrees}: {contact:?}");
+        }
     }
 
     #[test]
@@ -6552,7 +6721,7 @@ mod tests {
         let edge = Curve::Line(Line::new(Vec3::Z, Vec3::X));
         let of = |on_rod| fold_from_edge(&supports, &edge, EdgeChord::Lengths([0.5, on_rod]));
         assert!(of(1.5).is_ok());
-        assert_eq!(of(1.9), Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0))));
+        assert_eq!(of(1.9), missing(None));
     }
 
     #[test]
@@ -6564,13 +6733,130 @@ mod tests {
         assert!(matches!(chord.surface, Surface::Cone(_)));
         let (found, _) = measured_from_edge(&chord, &supports, &rim);
         assert!((found[0] - 1.0).abs() < 1e-9 && (found[1] - 2.0).abs() < 1e-9);
-        // The top reaches as far as the axis and no farther.
+        // As far as the axis on the top: the cone has its apex there, and the band ends in it without a fold.
         let to_axis = fold_from_edge(&supports, &rim, EdgeChord::Lengths([1.0, 5.0])).expect("the pole of a cone");
         assert_eq!(
             to_axis.touch(SupportSide::Right),
             Some(Touch::Point(Vec3::new(0.0, 0.0, 3.0)))
         );
-        assert!(fold_from_edge(&supports, &rim, EdgeChord::Lengths([1.0, 5.5])).is_err());
+        assert_eq!((to_axis.apex(), to_axis.folded_band_folds(0.0)), (None, None));
+    }
+
+    #[test]
+    fn a_chord_beyond_the_axis_of_its_rim_is_a_cone_whose_band_folds_from_its_apex_on() {
+        // The rim of a rod of radius 5, 1 down its mantle and farther than 5 on its top: the contact point there lies
+        // beyond the axis, the middle of the chord on this side of it (5.5), on it (10) and beyond it (14). Along the
+        // circle the top lies on the right, against it on the left.
+        let radius = 5.0;
+        let (mantle, top, rim) = rod(radius);
+        let back = Curve::Circle(Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, 3.0), -Vec3::Z, Vec3::X).expect("a frame"),
+            radius,
+        ));
+        for on_top in [5.5, 10.0, 14.0] {
+            for (edge, side) in [(&rim, SupportSide::Right), (&back, SupportSide::Left)] {
+                let (surfaces, lengths) = match side {
+                    SupportSide::Right => ([&mantle, &top], [1.0, on_top]),
+                    SupportSide::Left => ([&top, &mantle], [on_top, 1.0]),
+                };
+                let supports = surfaces.map(|surface| support(surface, NormalSide::Negative));
+                let chord = fold_from_edge(&supports, edge, EdgeChord::Lengths(lengths)).expect("the top goes on");
+                assert!(matches!(chord.surface, Surface::Cone(_)));
+                let (found, _) = measured_from_edge(&chord, &supports, edge);
+                assert!((found[0] - lengths[0]).abs() < 1e-9 && (found[1] - lengths[1]).abs() < 1e-9);
+                // The chord rises by 1 over `on_top`, by 5 / `on_top` of it as far as the axis.
+                let apex = chord.apex().expect("the chord crosses the axis once");
+                let tip = Vec3::new(0.0, 0.0, 2.0 + radius / on_top);
+                assert_eq!(apex.side, side);
+                assert!(apex.position.dist(tip) < 1e-12, "{:?}", apex.position);
+                assert!((apex.beyond - (on_top - radius)).abs() < 1e-12);
+                assert_eq!(chord.folded_band_folds(0.7), Some(0.7));
+                // The places on the surface are those of the chord from the contact point on the mantle to the apex,
+                // with one normal along it, away from the material left.
+                let near = side.other();
+                let v_near = chord.contact_ref[near.index()].v;
+                let (lo, hi) = chord.section_range();
+                assert!(lo <= v_near && v_near <= hi && lo <= apex.v && apex.v <= hi);
+                for u in [0.0, 1.0, 4.0] {
+                    let from = chord.folded_contact_at(near, u);
+                    let facing = chord.on_surface(u, v_near);
+                    let normal = chord.surface.normal(facing.x, facing.y);
+                    for share in [0.0, 0.25, 0.9, 1.0] {
+                        let at = chord.on_surface(u, v_near + (apex.v - v_near) * share);
+                        let p = chord.surface.eval(at.x, at.y);
+                        assert!(
+                            p.dist(from + (tip - from) * share) < 1e-12,
+                            "{share} of the way at {u}: {p:?}"
+                        );
+                        assert!(chord.surface.normal(at.x, at.y).dist(normal) < 1e-12);
+                    }
+                    let outward = if chord.normal_reversed { -normal } else { normal };
+                    assert!(outward.dot(edge.eval(u) - from) > 0.0, "towards the edge");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_chord_wholly_beyond_the_axis_and_one_across_it_have_no_apex_and_are_not_supported() {
+        // A cap of a sphere of radius 5 around its pole, the edge at half a radian from it.
+        let (radius, at_edge) = (5.0, 0.5);
+        let sphere = Surface::Sphere(Sphere::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            radius,
+        ));
+        let on_sphere = |angle: f64| Vec3::new(sin(angle), 0.0, cos(angle)) * radius;
+        let edge_point = on_sphere(at_edge);
+        let edge = Curve::Circle(Circle::new(
+            Frame::new(Vec3::Z * edge_point.z, Vec3::Z, Vec3::X).expect("a frame"),
+            edge_point.x,
+        ));
+        // The disk that closes the cap below, on the left along the circle, the cap on the right: both contact points
+        // lie 0.1 beyond the axis and more.
+        let disk = plane(Vec3::Z * edge_point.z, -Vec3::Z);
+        let below = [&disk, &sphere].map(|surface| support(surface, NormalSide::Negative));
+        let far = edge_point.x + 0.1;
+        assert_eq!(
+            fold_from_edge(&below, &edge, EdgeChord::Lengths([far, far])),
+            Err(BlendSurfaceError::Unsupported)
+        );
+        // The rod that stands on the cap within the circle: a contact point on its wall as high as the one on the cap
+        // 0.2 beyond the pole.
+        let rod = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            edge_point.x,
+        ));
+        let above = [
+            support(&sphere, NormalSide::Positive),
+            support(&rod, NormalSide::Negative),
+        ];
+        let beyond = on_sphere(-0.2);
+        let lengths = [beyond.dist(edge_point), beyond.z - edge_point.z];
+        assert_eq!(
+            fold_from_edge(&above, &edge, EdgeChord::Lengths(lengths)),
+            Err(BlendSurfaceError::Unsupported)
+        );
+        // A little higher on the wall the chord is a cone, whose apex lies on the axis within the rod.
+        let higher = [lengths[0], lengths[1] + 0.3];
+        let chord = fold_from_edge(&above, &edge, EdgeChord::Lengths(higher)).expect("the cap goes on over its pole");
+        let apex = chord.apex().expect("the chord crosses the axis once");
+        assert_eq!(apex.side, SupportSide::Left);
+        assert!((apex.beyond - radius * sin(0.2)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_support_that_ends_at_the_axis_before_its_length_leaves_no_chord() {
+        // The rim of a cone of radius 3 and height 4 on a rod: 5 from the rim to the tip.
+        let (mantle, _, rim) = rod(3.0);
+        let cone = Surface::Cone(Cone::new(
+            Frame::new(Vec3::Z * 3.0, -Vec3::Z, Vec3::X).expect("a frame"),
+            3.0,
+            pm_numerics::atan2(3.0, 4.0),
+        ));
+        let supports = [&mantle, &cone].map(|surface| support(surface, NormalSide::Negative));
+        let of = |on_cone: f64| fold_from_edge(&supports, &rim, EdgeChord::Lengths([1.0, on_cone]));
+        assert!(of(4.5).is_ok());
+        assert_eq!(of(5.5), missing(Some(SupportSide::Right)));
     }
 
     #[test]

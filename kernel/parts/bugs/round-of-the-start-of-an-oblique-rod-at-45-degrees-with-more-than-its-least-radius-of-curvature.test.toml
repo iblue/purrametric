@@ -1,9 +1,9 @@
 # The profile circle of radius 7.5 stays horizontal along the straight path from (0, 0, 0) to (40, 0, 40): volume 7.5^2 pi 40 = 7068.583471; area 2 · 7.5^2 pi plus the perimeter 40.519316 of the section across the path, the ellipse of the half axes 7.5 and 7.5 cos 45 degrees, times the length 40 sqrt 2 of the path, 2645.547847; the centroid in the middle of the path. 3 Faces, 2 Edges, no Vertex.
-description = "A rod whose profile circle of radius 7.5 the Sweep carries along a straight path at 45 degrees from its normal, rounded at the rim of its start instead of its end. The section of the wall across the path is an ellipse with the half axes 7.5 and 7.5 cos 45 degrees, whose least radius of curvature, 7.5 cos^2 45 = 3.75, lies across the plane of the path. Along the rim of the start the cap and the wall come in the other order than along that of the end, and which support is the left one does not decide the outcome. No ball of 3.751 fits inside the wall, so the Fillet is refused as too big, as at the end of the rod. It was refused as an unresolved section."
+description = "A rod whose profile circle of radius 7.5 the Sweep carries along a straight path at 45 degrees from its normal, rounded at the rim of its start instead of its end. The section of the wall across the path is an ellipse with the half axes 7.5 and 7.5 cos 45 degrees, whose least radius of curvature, 7.5 cos^2 45 = 3.75, lies across the plane of the path. Along the rim of the start the cap and the wall come in the other order than along that of the end, and which support is the left one does not decide the outcome. A ball of 3.751 crosses the wall there and fits along its flat sides, as every ball up to the half axis of 5.303 does, so the Fillet is refused as a fold and not as too big, as at the end of the rod. It was refused as an unresolved section."
 
 [fails]
 feature = "Fillet 1"
-error = "Operation.Blend.TooBig"
+error = "Operation.Blend.Unsupported.Fold"
 
 [[bodies]]
 name = "Sweep 1 · Body()"

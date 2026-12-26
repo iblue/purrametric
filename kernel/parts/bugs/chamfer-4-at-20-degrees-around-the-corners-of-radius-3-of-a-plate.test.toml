@@ -1,0 +1,14 @@
+description = "The rim of a plate 20 by 10 by 10 with corners of radius 3, chamfered 4 on the top at 20 degrees to it, 1.4559 down the walls. On the top the chamfer is wider than the corners are round: the cones of the corners end in an apex on their axes below the top, and the planes of the straight Edges meet in four sharp Edges from there to the top."
+# By slices: at the height z below the top the slice is the outline moved inwards by d = 4 (1 - z / 1.4559), whose
+# corners are sharp where d is above 3. 1787.5322 is left of 1922.7433.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 40
+vertices = 24
+genus = 0
+volume = 1787.53215721951
+area = 863.9892760208
+centroid = [10.0, 5.0, 4.660180540592827]

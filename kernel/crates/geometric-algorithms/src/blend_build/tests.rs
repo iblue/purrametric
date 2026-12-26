@@ -4,14 +4,14 @@
 use pm_geometry::SectionStop;
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::*;
 use pm_numerics::*;
 use pm_trace::{Counter, CounterSet, Trace, TraceLevel, monotonic_clock};
 
-use super::{BLEND_MARCH_HALVINGS, Build, SupportPoint, nearest_solution};
+use super::{BLEND_MARCH_HALVINGS, Build, Room, SupportPoint, nearest_solution};
 use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
 use crate::prelude::*;
 use pm_geometry::test_support::blend_fixtures::{
@@ -3335,7 +3335,7 @@ pub(super) fn tangent_sections(
 
 /// A rolling band between two cylinders with skew axes. Changing the ball radius leaves
 /// the spine fixed and moves the contacts along the cylinders.
-fn eccentric_tubes(radius: f64) -> BlendSurface {
+pub(super) fn eccentric_tubes(radius: f64) -> BlendSurface {
     // The spine has x² + y² = 6² and (y − 1.95)² + z² = 8². It comes closest to the
     // equator of the second cylinder at y = −6, z = √(8² − 7.95²). There the radius of
     // curvature is 6z/8, below one, and symmetry pairs stations on opposite sides of x = 0.
@@ -3383,6 +3383,88 @@ fn the_nearest_fold_of_a_band_is_sought_from_either_end() {
     assert!(folds.len() > 1, "the band folds over a stretch: {folds:?}");
     assert_eq!(b.band_folds(0.0, TAU), folds.first().copied());
     assert_eq!(b.band_folds(TAU, 0.0), folds.last().copied());
+}
+
+/// The half axes of the section of the rod of [`chamfered_rod`]. Its rim is curved with the radius b² / a = 8.33 at the
+/// ends of the long axis and a² / b = 14.4 at those of the short one.
+const ROD: [f64; 2] = [12.0, 10.0];
+
+/// The chamfer around the rim of an elliptic rod whose top is the plane z = 0, 1 down its wall and `on_top` on its top.
+/// Along the rim the wall lies on the left and the top on the right.
+pub(super) fn chamfered_rod(on_top: f64) -> BlendSurface {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let rim = Curve::Ellipse(Ellipse::new(frame, ROD[0], ROD[1]));
+    let wall = Surface::Extrusion(Arc::new(ExtrusionSurface::new(rim.clone(), Vec3::Z)));
+    BlendSurface::new(
+        BlendSupport::Surface(wall, NormalSide::Negative),
+        BlendSupport::Surface(plane(Vec3::ZERO, Vec3::Z), NormalSide::Negative),
+        Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, on_top]))),
+        rim.clone(),
+        0.0,
+        TAU,
+        BlendStart::Edge([Vec2::ZERO, Vec2::new(ROD[0], 0.0)]),
+    )
+    .expect("a cross section everywhere")
+}
+
+#[test]
+fn a_contact_point_runs_back_throughout_only_where_it_goes_forward_nowhere() {
+    // The point at the distance d from the rim on the top runs back where the radius of curvature is less than d.
+    let radius = |t: f64| {
+        let (sin, cos) = sin_cos(t);
+        let tangent = Vec2::new(ROD[0] * sin, ROD[1] * cos).length();
+        tangent * tangent * tangent / (ROD[0] * ROD[1])
+    };
+    let on_top = 9.0;
+    let b = chamfered_rod(on_top);
+    let knots = b.knots(0.0, FRAC_PI_2);
+    let back = |i: usize| radius(knots[i]) < on_top;
+    let last = (0..knots.len()).take_while(|&i| back(i)).last().expect("at the tip");
+    assert!(
+        0 < last && last + 1 < knots.len(),
+        "to the knot {last} of {}",
+        knots.len()
+    );
+    let throughout = |side, to: usize| b.contact_runs_back_throughout(side, 0.0, knots[to]);
+    assert!(throughout(SupportSide::Right, last));
+    for to in [last + 1, knots.len() - 1] {
+        assert!(!throughout(SupportSide::Right, to), "up to the knot {to}");
+    }
+    // The contact point on the wall goes around the rod below the rim, forward everywhere.
+    assert!(!throughout(SupportSide::Left, last));
+    // Beyond the largest radius of curvature the point runs back all around, just before it nowhere but at the ends of
+    // the short axis forward, between the knots as well.
+    for (on_top, all_around) in [(14.41, true), (20.0, true), (14.39, false), (7.0, false)] {
+        let b = chamfered_rod(on_top);
+        let throughout = b.contact_runs_back_throughout(SupportSide::Right, 0.0, TAU);
+        assert_eq!(throughout, all_around, "{on_top}");
+    }
+    // A band that folds inside only: both contact points go forward.
+    let b = eccentric_tubes(1.0);
+    let folded = b.band_folds(0.0, TAU).expect("around the station at the front");
+    let next = b.knots(folded, TAU)[1];
+    for side in [SupportSide::Left, SupportSide::Right] {
+        assert!(!b.contact_runs_back_throughout(side, folded, next), "{side:?}");
+    }
+}
+
+#[test]
+fn two_runs_have_room_where_one_has_and_none_only_where_both_are_told() {
+    use Room::{Nowhere, Somewhere, Untold};
+    for (one, other, both) in [
+        (Somewhere, Somewhere, Somewhere),
+        (Somewhere, Nowhere, Somewhere),
+        (Somewhere, Untold, Somewhere),
+        (Nowhere, Nowhere, Nowhere),
+        (Nowhere, Untold, Untold),
+        (Untold, Untold, Untold),
+    ] {
+        assert_eq!(
+            (one.with(other), other.with(one)),
+            (both, both),
+            "{one:?} with {other:?}"
+        );
+    }
 }
 
 #[test]

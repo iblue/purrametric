@@ -1,7 +1,7 @@
 //! Tests of the oriented quantities on the mantle of a cylinder, once `Outward` and once `Inward`, of planned loops
 //! against created ones, and of the layout of faces on periodic surfaces.
 
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use std::sync::Arc;
 
@@ -250,6 +250,15 @@ fn the_normal_of_a_lane_is_that_of_its_face_at_the_point_of_the_lane() {
     }
 }
 
+/// The whole sphere of radius 1 about the origin, a face without a loop.
+fn ball(world: &mut World) -> FaceId {
+    let body = world.add_body(BodyKind::Solid, Name::numbered(None, Token::Extrude, 3));
+    let shell = world.add_shell(body);
+    let sphere = Surface::Sphere(Sphere::new(frame(0.0), 1.0));
+    let name = Name::numbered(None, Token::Extrude, 4);
+    world.add_face(shell, sphere, Facing::Outward, name, None, vec![])
+}
+
 #[test]
 fn the_box_in_the_parameter_plane() {
     let mut world = World::new();
@@ -257,17 +266,7 @@ fn the_box_in_the_parameter_plane() {
     let b = world.face(face).uv_box();
     assert!(b.min.x.abs() < EPS && (b.max.x - TAU).abs() < EPS);
     assert!(b.min.y.abs() < EPS && (b.max.y - 1.0).abs() < EPS);
-    let body = world.add_body(BodyKind::Solid, Name::numbered(None, Token::Extrude, 3));
-    let shell = world.add_shell(body);
-    let sphere = Surface::Sphere(Sphere::new(frame(0.0), 1.0));
-    let ball = world.add_face(
-        shell,
-        sphere,
-        Facing::Outward,
-        Name::numbered(None, Token::Extrude, 4),
-        None,
-        vec![],
-    );
+    let ball = ball(&mut world);
     assert_eq!(
         world.face(ball).uv_box(),
         Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2)),
@@ -289,6 +288,41 @@ fn the_box_in_space_is_the_box_of_the_surface_over_the_box_in_the_parameter_plan
         // The mantle of radius 2 from z = 0 to 1, whichever way it faces.
         assert!(b.min.dist(Vec3::new(-2.0, -2.0, 0.0)) < EPS && b.max.dist(Vec3::new(2.0, 2.0, 1.0)) < EPS);
     }
+}
+
+#[test]
+fn a_face_reaches_along_a_direction_as_far_as_its_points_do() {
+    let mut world = World::new();
+    let (mantle, _) = mantle(&mut world, Facing::Outward, Direction::Along);
+    let disc = disc(&mut world, Facing::Outward, Direction::Along);
+    let oblique = Vec3::new(1.0, 1.0, 0.0) * FRAC_1_SQRT_2;
+    let is = |(lo, hi): (f64, f64), low: f64, high: f64| (lo - low).abs() < EPS && (hi - high).abs() < EPS;
+    // Across the axis both reach their radius (2 and 3) in every direction, where the corners of the box of the disc
+    // reach 3 · √2.
+    for d in [Vec3::X, Vec3::Y, oblique, -oblique] {
+        assert!(is(world.face(mantle).extent_along(d), -2.0, 2.0), "{d:?}");
+        assert!(is(world.face(disc).extent_along(d), -3.0, 3.0), "{d:?}");
+    }
+    assert!(world.face(disc).space_box().extent_along(oblique).1 > 4.2);
+    // Along the axis the mantle reaches from rim to rim, and the disc nowhere.
+    assert!(is(world.face(mantle).extent_along(Vec3::Z), 0.0, 1.0));
+    let (lo, hi) = world.face(disc).extent_along(Vec3::Z);
+    assert!((hi - lo).abs() < EPS);
+    // Tilted by 45° the mantle reaches from the bottom rim to the top one.
+    let tilted = (Vec3::X + Vec3::Z) * FRAC_1_SQRT_2;
+    assert!(is(
+        world.face(mantle).extent_along(tilted),
+        -2.0 * FRAC_1_SQRT_2,
+        3.0 * FRAC_1_SQRT_2
+    ));
+}
+
+#[test]
+fn a_face_without_a_loop_reaches_as_far_as_its_surface() {
+    let mut world = World::new();
+    let ball = ball(&mut world);
+    let (lo, hi) = world.face(ball).extent_along(Vec3::new(0.6, 0.0, 0.8));
+    assert!((lo + 1.0).abs() < EPS && (hi - 1.0).abs() < EPS, "{lo} {hi}");
 }
 
 #[test]

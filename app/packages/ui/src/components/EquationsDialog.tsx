@@ -23,8 +23,8 @@ import {
   messageText,
   translateMessage,
 } from '../i18n/i18n';
-import { Icon } from '../icons';
 import { MessageText } from './MessageText';
+import { ModalDialog } from './ModalDialog';
 
 /** A row of the dialog: a variable as the user edits it. */
 export interface EquationRow {
@@ -191,126 +191,111 @@ function EquationsTable({ rows, setRows }: EquationsTableProps) {
     });
   };
   return (
-    <div className="dialog-backdrop">
-      <form
-        className="dialog equations-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="equations-title"
-        onSubmit={(event) => {
-          event.preventDefault();
-          ok();
-        }}
-      >
-        <h2 id="equations-title" className="dialog-title">
-          <Icon name="equations" />
-          {t('equations.title')}
-        </h2>
-        <p className="dialog-hint">{t('equations.note')}</p>
-        {rows.length === 0 ? (
-          <p className="dialog-hint">{t('equations.empty')}</p>
-        ) : (
-          <table className="equations-table">
-            <thead>
-              <tr>
-                <th>{t('equations.name')}</th>
-                <th>{t('equations.expression')}</th>
-                <th>{t('equations.value')}</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, index) => {
-                const result = evaluated?.rows[index] ?? null;
-                const error =
-                  result?.type === 'error'
-                    ? messageText(errorMessage(locale, result.error, nameLabel, evaluated?.expressions[index] ?? null))
-                    : null;
-                const name = row.name === '' ? String(index + 1) : row.name;
-                return (
-                  <tr key={row.key} className={error === null ? undefined : 'invalid'}>
-                    <td>
-                      <input
-                        className="dialog-input"
-                        aria-label={t('equations.name')}
-                        value={row.name}
-                        onChange={(event) => change(index, { name: event.target.value })}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        className="dialog-input"
-                        aria-label={t('equations.expression')}
-                        value={row.expression}
-                        onChange={(event) => change(index, { expression: event.target.value })}
-                      />
-                    </td>
-                    <td className={error === null ? 'equations-value' : 'equations-error'}>
-                      {error ?? (result === null ? '' : valueText(locale, t, result))}
-                    </td>
-                    <td className="equations-actions">
-                      <button
-                        type="button"
-                        title={t('equations.moveUp', { name })}
-                        aria-label={t('equations.moveUp', { name })}
-                        disabled={index === 0}
-                        onClick={() => setRows(moved(rows, index, -1))}
-                      >
-                        {t('equations.upSymbol')}
-                      </button>
-                      <button
-                        type="button"
-                        title={t('equations.moveDown', { name })}
-                        aria-label={t('equations.moveDown', { name })}
-                        disabled={index === rows.length - 1}
-                        onClick={() => setRows(moved(rows, index, 1))}
-                      >
-                        {t('equations.downSymbol')}
-                      </button>
-                      <button
-                        type="button"
-                        title={t('equations.remove', { name })}
-                        aria-label={t('equations.remove', { name })}
-                        onClick={() => {
-                          setRefused(null);
-                          setRows(rows.filter((_, at) => at !== index));
-                        }}
-                      >
-                        {t('pm.removeSymbol')}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-        <div className="dialog-buttons equations-add">
-          <button
-            type="button"
-            className="dialog-button"
-            onClick={() => {
-              const key = rows.reduce((largest, row) => Math.max(largest, row.key + 1), 0);
-              setRows([...rows, { key, name: freeName(rows), expression: NEW_EXPRESSION, original: null }]);
-            }}
-          >
-            {t('equations.add')}
-          </button>
-        </div>
-        {refused !== null && (
-          <p className="dialog-error" role="alert">
-            <MessageText message={refusalMessage(locale, refused, nameLabel)} />
-          </p>
-        )}
-        <div className="dialog-buttons">
-          <button type="submit" className="dialog-button primary" disabled={!valid || working}>
-            {t('common.ok')}
-          </button>
-          <button type="button" className="dialog-button" onClick={close}>
-            {t('common.cancel')}
-          </button>
-        </div>
-      </form>
-    </div>
+    <ModalDialog className="equations-dialog" icon="equations" title={t('equations.title')} close={close} submit={ok}>
+      <p className="dialog-hint">{t('equations.note')}</p>
+      {rows.length === 0 ? (
+        <p className="dialog-hint">{t('equations.empty')}</p>
+      ) : (
+        <table className="equations-table">
+          <thead>
+            <tr>
+              <th>{t('equations.name')}</th>
+              <th>{t('equations.expression')}</th>
+              <th>{t('equations.value')}</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => {
+              const result = evaluated?.rows[index] ?? null;
+              const error =
+                result?.type === 'error'
+                  ? messageText(errorMessage(locale, result.error, nameLabel, evaluated?.expressions[index] ?? null))
+                  : null;
+              const name = row.name === '' ? String(index + 1) : row.name;
+              return (
+                <tr key={row.key} className={error === null ? undefined : 'invalid'}>
+                  <td>
+                    <input
+                      className="dialog-input"
+                      aria-label={t('equations.name')}
+                      value={row.name}
+                      onChange={(event) => change(index, { name: event.target.value })}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="dialog-input"
+                      aria-label={t('equations.expression')}
+                      value={row.expression}
+                      onChange={(event) => change(index, { expression: event.target.value })}
+                    />
+                  </td>
+                  <td className={error === null ? 'equations-value' : 'equations-error'}>
+                    {error ?? (result === null ? '' : valueText(locale, t, result))}
+                  </td>
+                  <td className="equations-actions">
+                    <button
+                      type="button"
+                      title={t('equations.moveUp', { name })}
+                      aria-label={t('equations.moveUp', { name })}
+                      disabled={index === 0}
+                      onClick={() => setRows(moved(rows, index, -1))}
+                    >
+                      {t('equations.upSymbol')}
+                    </button>
+                    <button
+                      type="button"
+                      title={t('equations.moveDown', { name })}
+                      aria-label={t('equations.moveDown', { name })}
+                      disabled={index === rows.length - 1}
+                      onClick={() => setRows(moved(rows, index, 1))}
+                    >
+                      {t('equations.downSymbol')}
+                    </button>
+                    <button
+                      type="button"
+                      title={t('equations.remove', { name })}
+                      aria-label={t('equations.remove', { name })}
+                      onClick={() => {
+                        setRefused(null);
+                        setRows(rows.filter((_, at) => at !== index));
+                      }}
+                    >
+                      {t('pm.removeSymbol')}
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <div className="dialog-buttons equations-add">
+        <button
+          type="button"
+          className="dialog-button"
+          onClick={() => {
+            const key = rows.reduce((largest, row) => Math.max(largest, row.key + 1), 0);
+            setRows([...rows, { key, name: freeName(rows), expression: NEW_EXPRESSION, original: null }]);
+          }}
+        >
+          {t('equations.add')}
+        </button>
+      </div>
+      {refused !== null && (
+        <p className="dialog-error" role="alert">
+          <MessageText message={refusalMessage(locale, refused, nameLabel)} />
+        </p>
+      )}
+      <div className="dialog-buttons">
+        <button type="submit" className="dialog-button primary" disabled={!valid || working}>
+          {t('common.ok')}
+        </button>
+        <button type="button" className="dialog-button" onClick={close}>
+          {t('common.cancel')}
+        </button>
+      </div>
+    </ModalDialog>
   );
 }

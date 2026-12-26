@@ -27,6 +27,25 @@ use crate::wave::Wave;
 /// hemisphere need from it, and few enough that one try per direction and point stays a handful of products.
 const POLE_AXIS_DIRECTIONS: usize = 12;
 
+/// The range of d · S over `region` for the map S(u, v) = o + (R + ρ·cos v)·r(u) + ρ·sin v·z of a torus with the major
+/// radius R = `major` and the minor radius ρ = `minor`, and of a sphere of radius ρ with R = 0. Exact up to rounding:
+/// d · S = d · o + (R + ρ·cos v)·a(u) + ρ·sin v·(d · z), with a(u) = d · r(u) over the range of u ([`Wave::range`]). It
+/// is linear in a for every v, so its extremes lie at the two ends of that range, and for each of them it is a wave in
+/// v. The box would say little: the extent of a small piece along a direction near its normal is second order in its
+/// size, that of its box first order.
+///
+/// # Cost
+/// Four scalar products and three ranges of a wave, O(1).
+pub(crate) fn latitude_extent(frame: &Frame, major: f64, minor: f64, region: Box2, d: Vec3) -> (f64, f64) {
+    let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
+    let radial = Wave::new(0.0, d.dot(frame.x()), d.dot(frame.y())).range(u0, u1);
+    let height = minor * d.dot(frame.z());
+    let at = |a: f64| Wave::new(major * a, minor * a, height).range(v0, v1);
+    let range = at(radial.lo()).union(at(radial.hi()));
+    let base = d.dot(frame.origin());
+    (base + range.lo(), base + range.hi())
+}
+
 /// The half angle of the normal cone of the map (u, v) → cos v·r(u) + sin v·z over `region`, which sphere and torus
 /// share: by the triangle inequality from the middle of the region, at most (v1 − v0) / 2 + (u1 − u0) / 2 · max |cos v|
 /// over [v0, v1], grown by the angular resolution. Fills a gap: the maximum of |cos v|, not of cos v, because on the
@@ -331,6 +350,14 @@ impl SurfaceEval for Sphere {
             }
         }
         box3(ranges)
+    }
+
+    /// Exact up to rounding ([`latitude_extent`] without a major radius).
+    ///
+    /// # Cost
+    /// O(1).
+    fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {
+        latitude_extent(&self.frame, 0.0, self.radius, region, d)
     }
 
     /// Axis the normal at the middle of `region`, half angle (v1 − v0) / 2 + (u1 − u0) / 2 · max |cos v|.
@@ -717,6 +744,22 @@ mod tests {
     fn derivatives_match_differences() {
         check_surface_derivatives(&sphere(), 0.8, -0.4);
         check_surface_derivatives(&sphere(), 5.0, 1.2);
+    }
+
+    #[test]
+    fn the_extent_along_a_direction_is_that_of_the_points_and_of_the_whole_sphere_its_radius() {
+        for (low, high) in [
+            ((0.3, -1.2), (0.35, -1.15)),
+            ((-1.0, 0.5), (2.5, 1.4)),
+            ((0.0, -FRAC_PI_2), (TAU, 0.3)),
+        ] {
+            check_extent_along(&sphere(), Box2::new(Vec2::new(low.0, low.1), Vec2::new(high.0, high.1)));
+        }
+        let whole = Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2));
+        let d = Vec3::new(0.6, -0.48, 0.64);
+        let (lo, hi) = sphere().extent_along(whole, d);
+        let middle = sphere().frame().origin().dot(d);
+        assert!((lo - middle + sphere().radius()).abs() < 1e-12 && (hi - middle - sphere().radius()).abs() < 1e-12);
     }
 
     #[test]

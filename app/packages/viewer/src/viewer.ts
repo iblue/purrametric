@@ -243,7 +243,8 @@ class ViewerImpl implements Viewer {
   private viewport: Viewport = { width: 1, height: 1 };
   private pixelRatio = 1;
   private pickable: ReadonlySet<PickKind> = new Set(ALL_PICK_KINDS);
-  private readonly painters = new Set<OverlayPainter>();
+  /** The painters of the overlay, each with the points up to which it draws something of the document. */
+  private readonly painters = new Map<OverlayPainter, () => readonly Vec3[]>();
   private readonly pixelListeners = new Set<(pixel: number) => void>();
   /** The size of a pixel the listeners were told last; none before the first frame. */
   private toldPixel: number | null = null;
@@ -258,6 +259,8 @@ class ViewerImpl implements Viewer {
   private drawRequested = false;
   /** Whether something the view shows changed since the overlay was painted, so that the next frame paints it. */
   private paintRequested = false;
+  /** Whether the browser took the graphics context away: nothing is drawn from then on. */
+  private contextLost = false;
 
   /**
    * Creates the viewer on its canvases.
@@ -278,7 +281,20 @@ class ViewerImpl implements Viewer {
     this.overlay = overlay;
     this.renderer = new Renderer(this.gl, settings.rendering);
     this.planeBuffers = new PlaneBuffers(this.gl);
+    canvases.model.addEventListener('webglcontextlost', this.onContextLost);
     this.resize();
+  }
+
+  /** Stops the drawing, and asks the browser to give the context back, which it does only on request. */
+  private readonly onContextLost = (event: Event): void => {
+    event.preventDefault();
+    this.contextLost = true;
+  };
+
+  onContextRestored(listener: () => void): () => void {
+    const { model } = this.canvases;
+    model.addEventListener('webglcontextrestored', listener);
+    return () => model.removeEventListener('webglcontextrestored', listener);
   }
 
   setModelViews(views: ModelViews): void {
@@ -639,12 +655,12 @@ class ViewerImpl implements Viewer {
     }
   }
 
-  addOverlay(painter: OverlayPainter): () => void {
+  addOverlay(painter: OverlayPainter, reach: () => readonly Vec3[] = () => []): () => void {
     // A painter added twice is drawn twice: wrap it, so that each registration has its own identity.
     const registration: OverlayPainter = (overlay) => {
       painter(overlay);
     };
-    this.painters.add(registration);
+    this.painters.set(registration, reach);
     this.requestPaint();
     return () => {
       this.painters.delete(registration);
@@ -653,7 +669,7 @@ class ViewerImpl implements Viewer {
   }
 
   showStandardView(view: StandardView): void {
-    this.animateTo(fitPose(standardOrientation(view), this.scene.fitPoints(), this.viewport));
+    this.animateTo(fitPose(standardOrientation(view), this.fitPoints(), this.viewport));
   }
 
   showViewSelector(pointed: (view: StandardView | null) => void): ViewSelector {
@@ -691,11 +707,16 @@ class ViewerImpl implements Viewer {
   }
 
   lookAt(frame: Revived<FrameView>): void {
-    this.animateTo(fitPose(frameOrientation(frame), this.scene.fitPoints(), this.viewport));
+    this.animateTo(fitPose(frameOrientation(frame), this.fitPoints(), this.viewport));
+  }
+
+  /** The points a fit shows now: those of the scene and those the painters of the overlay reach. */
+  private fitPoints(): readonly Vec3[] {
+    return this.scene.fitPoints([...this.painters.values()].flatMap((reach) => reach()));
   }
 
   fit(): void {
-    this.animateTo(fitPose(this.currentPose().orientation, this.scene.fitPoints(), this.viewport));
+    this.animateTo(fitPose(this.currentPose().orientation, this.fitPoints(), this.viewport));
   }
 
   camera(): CameraState {
@@ -819,6 +840,7 @@ class ViewerImpl implements Viewer {
       cancelAnimationFrame(this.frameRequest);
       this.frameRequest = null;
     }
+    this.canvases.model.removeEventListener('webglcontextlost', this.onContextLost);
     this.navigation?.dispose();
     this.navigation = null;
     this.selector = null;
@@ -886,7 +908,7 @@ class ViewerImpl implements Viewer {
 
   /** The cube of the view selector around what a fit shows now. */
   private selectorCube(): SelectorCube {
-    return new SelectorCube(this.scene.fitPoints());
+    return new SelectorCube(this.fitPoints());
   }
 
   /** The faces of the view selector on the screen for a pose, farthest first. */
@@ -1048,9 +1070,13 @@ class ViewerImpl implements Viewer {
    * if something it shows changed or the model was drawn, and asks for the next frame while a draw, a transition or
    * anything else waits. A draw of the model waits while the GPU has not finished the frames it was given (see
    * `Renderer.acceptsFrame`) unless `urgent`: the changes that come meanwhile share the draw that follows. The overlay
-   * does not wait: what the UI hits is painted there and must not wait for a GPU that is behind.
+   * does not wait: what the UI hits is painted there and must not wait for a GPU that is behind. Without its graphics
+   * context the view does nothing.
    */
   private advanceFrame(urgent = false): void {
+    if (this.contextLost) {
+      return;
+    }
     this.tellPixelSize();
     if (this.renderer.advance()) {
       this.drawRequested = true;
@@ -1182,7 +1208,7 @@ class ViewerImpl implements Viewer {
         errorMarkers: this.errorMarkers,
         selector: selector === null ? null : { faces: selectorFaces, highlighted: selector.highlighted },
       },
-      this.painters,
+      this.painters.keys(),
     );
     // Told last, with the overlay painted: what the UI does about it may ask the viewer for anything.
     if (selector !== null && selector.highlighted !== pointedBefore) {

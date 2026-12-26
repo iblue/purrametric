@@ -10,6 +10,8 @@ import {
   numberKind,
   plainNumber,
   plainWireValue,
+  rangeRefusal,
+  type ValueRange,
   RADIANS_PER_DEGREE,
   RIGHT_ANGLE,
   unitOfKind,
@@ -85,6 +87,38 @@ describe('plainNumber', () => {
 });
 
 describe('withinRange', () => {
+  const RANGES: readonly ValueRange[] = [
+    'positive',
+    'nonNegative',
+    'any',
+    'acute',
+    'belowHalfTurn',
+    'upToHalfTurn',
+    'belowFullTurn',
+    'share',
+    'fraction',
+    'shareBelowWhole',
+  ];
+
+  it('takes no infinite value and none that is no number, in any range', () => {
+    for (const range of RANGES) {
+      for (const value of [Infinity, -Infinity, NaN]) {
+        expect(withinRange(range, value)).toBe(false);
+      }
+    }
+    expect(plainWireValue('9'.repeat(400), 'density', 'positive')).toBeNull();
+  });
+
+  it('is said with the ends of the range that are finite', () => {
+    expect(rangeRefusal('any').key).toBe('entry.number');
+    expect(rangeRefusal('positive')).toMatchObject({ key: 'entry.above', low: 0 });
+    expect(rangeRefusal('nonNegative')).toMatchObject({ key: 'entry.from', low: 0 });
+    expect(rangeRefusal('acute')).toEqual({ key: 'entry.aboveBelow', low: 0, high: RIGHT_ANGLE });
+    expect(rangeRefusal('upToHalfTurn')).toEqual({ key: 'entry.aboveTo', low: 0, high: HALF_TURN });
+    expect(rangeRefusal('share')).toEqual({ key: 'entry.fromTo', low: 0, high: 1 });
+    expect(rangeRefusal('shareBelowWhole')).toEqual({ key: 'entry.fromBelow', low: 0, high: 1 });
+  });
+
   it('takes an acute angle and angles below a half or a full turn only strictly between their ends', () => {
     expect(withinRange('acute', RIGHT_ANGLE / 2)).toBe(true);
     expect(withinRange('acute', RIGHT_ANGLE)).toBe(false);

@@ -561,4 +561,48 @@ describe('an assembly in the viewer', () => {
     const hit = at === null ? null : viewer.pick(at);
     expect(hit?.kind).toBe('placement');
   });
+
+  it('draws nothing once the graphics context is lost, asks for it back and tells when it comes', () => {
+    const { viewer, fake, model } = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full' });
+    let restored = 0;
+    const stop = viewer.onContextRestored(() => restored++);
+    runUntilRest();
+    const lost = new Event('webglcontextlost', { cancelable: true });
+    model.dispatchEvent(lost);
+    expect(lost.defaultPrevented).toBe(true);
+    const calls = fake.calls.length;
+    viewer.setAssembly(shown([100, 0, 0], null));
+    viewer.fit();
+    runUntilRest();
+    model.clientWidth = 500;
+    viewer.resize();
+    expect(fake.calls).toHaveLength(calls);
+    expect(restored).toBe(0);
+    model.dispatchEvent(new Event('webglcontextrestored'));
+    expect(restored).toBe(1);
+    stop();
+    viewer.dispose();
+    model.dispatchEvent(new Event('webglcontextrestored'));
+    expect(restored).toBe(1);
+    const afterwards = new Event('webglcontextlost', { cancelable: true });
+    model.dispatchEvent(afterwards);
+    expect(afterwards.defaultPrevented).toBe(false);
+  });
+
+  it('fits the camera to what a painter of the overlay reaches, as long as it is there', () => {
+    const { viewer } = viewerOnFakes(undefined, { motion: 'reduced', rendering: 'full' });
+    const remove = viewer.addOverlay(
+      () => {},
+      () => [
+        [1000, 0, 0],
+        [3000, 0, 0],
+      ],
+    );
+    viewer.showStandardView('top');
+    expect(viewer.camera().target[0]).toBeCloseTo(2000);
+    expect(viewer.camera().height).toBeGreaterThan(1000);
+    remove();
+    viewer.fit();
+    expect(viewer.camera().target[0]).toBeCloseTo(0);
+  });
 });

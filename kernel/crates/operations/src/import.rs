@@ -204,6 +204,12 @@ pub enum ImportError {
         /// The measured deviation.
         deviation: f64,
     },
+    /// The description reaches out of the model space ([`pm_numerics::MODEL_EXTENT`]), e.g. since its file states its
+    /// lengths in the wrong unit.
+    OutsideModel {
+        /// The largest coordinate found, by its absolute value.
+        coordinate: f64,
+    },
 }
 
 /// The largest distance of the curve of an edge in a file from the intersection of the surfaces of its two faces at
@@ -258,6 +264,7 @@ pub(crate) fn import_bodies(
 ) -> Result<Vec<BodyId>, ImportError> {
     Trace::span(Span::Import, Module::Operations, || {
         check_faces(spec)?;
+        check_extent(spec)?;
         let bound = larger_exact(
             world.tolerance_bound(),
             MAX_IMPORT_TOL,
@@ -909,6 +916,41 @@ fn natural_range(curve: &Curve) -> Option<(f64, f64)> {
     }
 }
 
+/// Fails for a description with a vertex outside the model space, or with a face that is the whole of a closed surface
+/// that reaches out of it. An edge or a face can reach a little farther than its vertices, up to about the size of the
+/// model, which the margin of [`pm_numerics::MODEL_EXTENT`] takes.
+///
+/// # Preconditions
+/// The description passed [`check_faces`]: a face without loops lies on a surface that closes by itself.
+///
+/// # Errors
+/// [`ImportError::OutsideModel`] with the coordinate that lies farthest out.
+///
+/// # Cost
+/// O(vertices + faces).
+fn check_extent(spec: &BoundarySpec) -> Result<(), ImportError> {
+    let whole = |face: &&BoundaryFace| face.loops.is_empty();
+    let bounds = spec
+        .faces()
+        .filter(whole)
+        .map(|face| {
+            let surface = &face.surface;
+            surface.bounding_box(surface.principal_region(Box2::unbounded()))
+        })
+        .fold(Box3::from_points(spec.vertices.iter().copied()), |all, one| {
+            all.union(&one)
+        });
+    if Box3::model_space().contains_box(&bounds) {
+        return Ok(());
+    }
+    let coordinate = larger_exact(
+        bounds.min.max_norm(),
+        bounds.max.max_norm(),
+        "the farthest coordinates of the two corners of one box, of which the larger is told",
+    );
+    Err(ImportError::OutsideModel { coordinate })
+}
+
 /// Fails for a face on a surface without the fitting of curves in its parameter plane, for a face that runs through an
 /// edge twice in the same direction (or more than twice: no boundary of a face runs so), for a face without loops on a
 /// surface that does not close by itself ([`Surface::closes_by_itself`]) and for a point of a face off its surface;
@@ -987,7 +1029,7 @@ mod tests {
 
     use pm_geometry::{Circle, Cylinder, Frame, Line, Plane, Sphere};
     use pm_naming::Token;
-    use pm_numerics::MIN_FEATURE_FACTOR;
+    use pm_numerics::{MIN_FEATURE_FACTOR, MODEL_EXTENT};
     use pm_oriented_geometry::prelude::*;
 
     use super::*;
@@ -2254,6 +2296,28 @@ mod tests {
         );
         let plane = world.import_bodies(&spec(Surface::Plane(Plane::new(frame)), Vec::new()), named);
         assert_eq!(plane, Err(ImportError::Unbounded(0)));
+        // A sphere that reaches out of the model space, which no vertex tells.
+        let huge = Surface::Sphere(Sphere::new(frame, 2.0 * MODEL_EXTENT));
+        let outside = world.import_bodies(&spec(huge, Vec::new()), named);
+        assert!(
+            matches!(outside, Err(ImportError::OutsideModel { coordinate }) if (coordinate - 1e6).abs() < 1.0),
+            "{outside:?}"
+        );
+    }
+
+    #[test]
+    fn a_description_whose_vertices_lie_outside_the_model_space_is_refused_with_its_largest_coordinate() {
+        let mut world = World::new();
+        let mut spec = block(Vec3::new(2.0, 3.0, MODEL_EXTENT));
+        assert!(world.import_bodies(&spec, named).is_ok(), "up to the bound itself");
+        spec = block(Vec3::new(2.0, 3.0, 4.0 * MODEL_EXTENT));
+        let refused = world.import_bodies(&spec, named).err();
+        assert_eq!(
+            refused,
+            Some(ImportError::OutsideModel {
+                coordinate: 4.0 * MODEL_EXTENT
+            })
+        );
     }
 
     #[test]

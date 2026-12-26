@@ -75,6 +75,17 @@ function textOp(name: NameId, text: string, font: string): Op {
     : { type: 'setText', entity: named(name), text, font };
 }
 
+/**
+ * The characters as a message lists them: one that shows nothing by itself (a space, a mark of control) by its code.
+ */
+function shownCharacters(characters: string): string {
+  return Array.from(characters, (character) =>
+    /[\p{Z}\p{C}]/u.test(character)
+      ? `U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}`
+      : character,
+  ).join(' ');
+}
+
 /** What is typed into the string of a text: the string before and after, and the font of the text. */
 interface Typing {
   readonly before: string;
@@ -102,6 +113,7 @@ function applyTyped(app: App, ui: StoreApi<UiState>, name: NameId, taken: Typing
  * Used by one component per text, which is created anew for another one (by its `key`).
  */
 export function SelectedTextFields({ text }: { readonly text: TextView }) {
+  const t = useTranslate();
   const { app, ui } = useUiContext();
   const edited = useUi((state) => state.editedText === text.name);
   const { text: string, font } = text.geometry;
@@ -161,6 +173,11 @@ export function SelectedTextFields({ text }: { readonly text: TextView }) {
         value={font}
         change={(chosen) => editInTurn(app, ui, [textOp(text.name, take()?.typed ?? string, chosen)])}
       />
+      {text.missingCharacters !== undefined && (
+        <p className="pm-note" role="status">
+          {t('sketch.textMissing', { characters: shownCharacters(text.missingCharacters) })}
+        </p>
+      )}
     </>
   );
 }

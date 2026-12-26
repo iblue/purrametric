@@ -7,6 +7,7 @@ import {
   type AutosaveStorage,
   type BusyState,
   changedPart,
+  changesDocument,
   type ClientEvent,
   documentKind,
   type EarlierFiles,
@@ -225,6 +226,13 @@ export interface AppState {
    */
   readonly partNumber: number;
   /**
+   * The number of the document the session holds: it counts up whenever a document takes the place of what was held (a
+   * new or an opened one, the kept one when the application starts, an empty one instead of a kept one that did not
+   * open), and stays while the session that holds it is replaced. A flow that awaited tells by it whether the document
+   * it worked on is still held.
+   */
+  readonly documentNumber: number;
+  /**
    * The assembly the session holds, none while it holds a part. While a part of it is edited in context, `part` and
    * the views are that part's, in the frame of the occurrence it is edited from, the frame the assembly's poses are in.
    */
@@ -408,7 +416,7 @@ export interface AppActions {
   /**
    * Connects to the kernel and opens the autosaved part, or a new one if nothing was saved or the autosaved part does
    * not open (then the user is told, and `unopened` holds it). Calling it again while it runs or after it succeeded
-   * returns the same promise; after the kernel was unreachable it tries again.
+   * returns the same promise; after the kernel was unreachable it tries again, and opens the part again that was open.
    */
   start(): Promise<void>;
   /** Cancels the running request, if the transport can, and the locating of a file of the earlier application. */
@@ -561,6 +569,11 @@ export interface AppActions {
   removeStored(name: string): Promise<boolean>;
   /** Applies a change of the feature list. Resolves whether the kernel applied it. */
   edit(edit: Revived<FeatureEdit>): Promise<boolean>;
+  /**
+   * Applies changes of the feature list in order as one step of the history. Resolves whether the kernel applied them:
+   * all or none. Sends nothing and resolves false for no change.
+   */
+  editAll(edits: readonly Revived<FeatureEdit>[]): Promise<boolean>;
   undo(): Promise<void>;
   redo(): Promise<void>;
   /**
@@ -666,7 +679,8 @@ export interface AppActions {
   tryDraft(spec: Spec, preview: boolean, awaiting?: readonly string[]): void;
   /**
    * Applies the draft and closes the page; a new sketch, planar or 3D, opens for editing. Resolves whether it was
-   * applied.
+   * applied. A call for the same page before the kernel has answered the one before applies nothing more and resolves
+   * as that one, so that the two clicks of a double click make one feature.
    *
    * # Errors
    * Resolves false without a request while the draft awaits a field, and when the kernel refused the draft.
@@ -675,17 +689,27 @@ export interface AppActions {
   /** Closes the page without applying the draft. */
   cancelFeature(): Promise<void>;
   /**
-   * Opens a page of the assembly, or puts another state of the open one in its place.
+   * Opens a page of the assembly. `steps` counts the steps of the history made for the page before it opens (e.g. the
+   * exploded view whose steps it adds), by default none; every change made while it is open adds one.
    *
    * # Preconditions
    * The session holds an assembly that is not edited in context, and the mode is the model or a page of the assembly.
    */
+  openAssemblyPage(page: AssemblyPage, steps?: number): void;
+  /**
+   * Puts another state of the open page of the assembly in its place.
+   *
+   * # Preconditions
+   * A page of the assembly is open.
+   */
   setAssemblyPage(page: AssemblyPage): void;
   /**
    * Closes the open page of the assembly, if one is open: the mode returns to the model, and the assembly shows its own
-   * poses again in place of a preview's.
+   * poses again in place of a preview's. What was changed on it stays.
    */
   closeAssemblyPage(): void;
+  /** Closes the open page of the assembly, if one is open, and takes the steps back that were made for it and on it. */
+  cancelAssemblyPage(): Promise<void>;
   /** Opens the sketch of a sketch feature for editing. */
   openSketch(feature: NameId): Promise<boolean>;
   /** Applies a batch of operations to the open sketch, as one step of its history. */
@@ -925,6 +949,7 @@ const INITIAL_STATE: AppState = {
   unopened: null,
   document: UNNAMED,
   partNumber: 0,
+  documentNumber: 0,
   assembly: null,
   fonts: [],
 };
@@ -981,6 +1006,17 @@ function withQuality(
 }
 
 /**
+ * Whether the kernel refused `body` because the content to open is none it reads: what the application asks for with
+ * a document is right by itself, so that only the content can be wrong.
+ */
+function isUnreadContent(body: Revived<RequestBody>, error: Revived<RequestError>): boolean {
+  return (
+    error.type === 'badRequest' &&
+    (body.type === 'openPart' || (body.type === 'assembly' && body.request.type === 'openAssembly'))
+  );
+}
+
+/**
  * Creates the store and its kernel client.
  *
  * # Preconditions
@@ -993,6 +1029,11 @@ export function createApp(dependencies: AppDependencies): App {
   let located = 0;
   /** Counts the drafts, so that the answer to the preview of an older draft is not shown on a newer page. */
   let draftNumber = 0;
+  /**
+   * What the page of the number `page` (see `featurePageNumber`) sends to the kernel now, or none (see
+   * `commitFeature`).
+   */
+  let committing: { readonly page: number; readonly applied: Promise<boolean> } | null = null;
   let featurePageNumber = 0;
   /** The size of a CSS pixel on the model in mm, as the UI last told it; none before the viewer measured one. */
   let pixel: number | null = null;
@@ -1007,15 +1048,21 @@ export function createApp(dependencies: AppDependencies): App {
   let previewedCoarse = false;
   /** The pending refresh of the views once the size of a pixel rested, if one is pending. */
   let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The running or finished start, so that starting twice (e.g. by a component mounted twice) connects once. */
-  let starting: Promise<void> | null = null;
-  /**
-   * Counts the replacements of the part (new, opened, empty instead of a kept part that did not open), so that a flow
-   * of the library that awaited does not give its document to a part that replaced the one it worked on.
-   */
-  let replacements = 0;
+  /** The last start, so that starting twice (e.g. by a component mounted twice) connects once. */
+  let lastStart: Promise<void> | null = null;
+  /** Whether the last start still runs. */
+  let starts = false;
   /** Counts the part as another one in `AppState.partNumber`. */
   const nextPart = () => store.setState({ partNumber: store.getState().partNumber + 1 });
+  /** Takes `document` as the document the session holds now, in place of the one before; every Body of it is shown. */
+  const takeDocument = (document: PartDocument) => {
+    nextPart();
+    store.setState(({ documentNumber }) => ({
+      document,
+      documentNumber: documentNumber + 1,
+      hiddenBodies: new Set(),
+    }));
+  };
   /** The flows of the library that change the document, one after the other, each on the document the last left. */
   let libraryTurn: Promise<unknown> = Promise.resolve();
 
@@ -1149,7 +1196,8 @@ export function createApp(dependencies: AppDependencies): App {
         notify('error', { kind: 'unreachable' });
         break;
       case 'sessionLost':
-        heldAtLoss = heldNow();
+        // What was held when the part was last open, where the session that restores it is lost as well.
+        heldAtLoss ??= heldNow();
         resetSession();
         notify('error', { kind: 'sessionLost', cause: event.cause });
         break;
@@ -1165,17 +1213,18 @@ export function createApp(dependencies: AppDependencies): App {
         } else {
           store.setState({ assembly: null });
         }
-        // The kept part opened again is the part it was; an empty part instead of a kept one that did not open is not.
-        if (event.unopened !== null) {
-          replacements += 1;
-          nextPart();
+        const held = heldAtLoss;
+        heldAtLoss = null;
+        // The kept part opened again after a loss is the part it was; an empty part instead of one that did not open is
+        // not, nor is the first one of the application.
+        const document = labelledDocument(event.label);
+        if (event.unopened !== null || held === null) {
+          takeDocument(document);
         }
-        store.setState({ unopened: event.unopened, document: labelledDocument(event.label) });
+        store.setState({ unopened: event.unopened, document });
         if (event.unopened !== null) {
           notify('error', { kind: 'autosaveUnopened' });
         }
-        const held = heldAtLoss;
-        heldAtLoss = null;
         if (held !== null) {
           void actions.restore(held);
         }
@@ -1327,6 +1376,9 @@ export function createApp(dependencies: AppDependencies): App {
     };
   };
 
+  /** The answer to the last change of the assembly, which a Cancel waits for so that it counts it. */
+  let lastAssemblyChange: Promise<boolean> = Promise.resolve(true);
+
   /**
    * Sends a request and applies the views of its reply, whatever the caller does with it: the kernel's next view is
    * a change against this one. Reports an unanswered request to the user, a refused one unless `reportRefusal` is
@@ -1344,7 +1396,7 @@ export function createApp(dependencies: AppDependencies): App {
       followInspection(body.type, outcome.body);
       reportTranslation(outcome.body);
     } else if (outcome.kind === 'failed' && reportRefusal) {
-      notify('error', refusalNotice(outcome.error));
+      notify('error', isUnreadContent(body, outcome.error) ? { kind: 'notOpened' } : refusalNotice(outcome.error));
     } else if (outcome.kind === 'unavailable') {
       notify('error', { kind: 'unavailable' });
     }
@@ -1460,9 +1512,7 @@ export function createApp(dependencies: AppDependencies): App {
         : { type: 'openPart', content, quality };
     if (await sendPartChange(body, { label: documentLabel(document) })) {
       shown = quality;
-      replacements += 1;
-      nextPart();
-      store.setState({ document, hiddenBodies: new Set() });
+      takeDocument(document);
       toModel();
       notify('info', { kind: 'opened' });
     }
@@ -1847,9 +1897,17 @@ export function createApp(dependencies: AppDependencies): App {
     refreshTimer = setTimeout(() => void refresh(), REFRESH_DELAY_MS);
   };
 
-  /** Connects and opens the autosaved part, or a new one; the part arrives as the client's `restored`. */
+  /**
+   * Connects and opens the autosaved part, or a new one; the part arrives as the client's `restored`. Where a part was
+   * open when the kernel could not be reached any more, it is opened again.
+   */
   const connect = async () => {
+    const { part, assembly } = store.getState();
     store.setState({ connection: { status: 'connecting' } });
+    if (part !== null || assembly !== null) {
+      await client.reconnect();
+      return;
+    }
     // The kept part may have texts, so the session gets the fonts first. They are read before the connection is ready:
     // what the user sends then comes after the kept part, which would replace a part they opened before it.
     store.setState({ fonts: await dependencies.fonts.list() });
@@ -1861,15 +1919,39 @@ export function createApp(dependencies: AppDependencies): App {
     reportNewFailures(null, store.getState().part);
   };
 
+  /** Applies the draft and closes its page (see `AppActions.commitFeature`). */
+  const commitDraft = async (): Promise<boolean> => {
+    const draft = currentDraft();
+    if (!draft || !isDecided(draft)) {
+      return false;
+    }
+    draftNumber++;
+    await endPreview(draft);
+    const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft), quality: shown });
+    if (!applied) {
+      setDraft({ ...draft, preview: { status: 'none' } });
+      return false;
+    }
+    toModel();
+    const { part } = store.getState();
+    const created = draft.target === null && part !== null ? insertedFeature(part) : null;
+    const sketch = ['sketch', 'spatialSketch', 'surfaceSketch'].includes(draft.spec.type);
+    if (sketch && created !== null) {
+      await openSketch(created.name);
+    }
+    return true;
+  };
+
   const actions: AppActions = {
     start() {
-      starting ??= connect().finally(() => {
-        // After a failed attempt the user may try again; after a successful one the session is open.
-        if (store.getState().connection.status === 'unreachable') {
-          starting = null;
-        }
-      });
-      return starting;
+      // A start that ended holds as long as the kernel can be reached.
+      if (lastStart === null || (!starts && store.getState().connection.status === 'unreachable')) {
+        starts = true;
+        lastStart = connect().finally(() => {
+          starts = false;
+        });
+      }
+      return lastStart;
     },
 
     cancel() {
@@ -1905,9 +1987,7 @@ export function createApp(dependencies: AppDependencies): App {
       const quality = viewQuality();
       if (await sendPartChange({ type: 'newPart', quality }, { label: documentLabel(UNNAMED) })) {
         shown = quality;
-        replacements += 1;
-        nextPart();
-        store.setState({ document: UNNAMED, hiddenBodies: new Set() });
+        takeDocument(UNNAMED);
         toModel();
       }
     },
@@ -1917,9 +1997,7 @@ export function createApp(dependencies: AppDependencies): App {
       const body: Revived<RequestBody> = { type: 'assembly', request: { type: 'newAssembly', label, quality } };
       if (await sendPartChange(body, { label: documentLabel(UNNAMED) })) {
         shown = quality;
-        replacements += 1;
-        nextPart();
-        store.setState({ document: UNNAMED, hiddenBodies: new Set() });
+        takeDocument(UNNAMED);
         toModel();
       }
     },
@@ -1934,8 +2012,16 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     async assemblyRequest(request) {
-      const outcome = await send({ type: 'assembly', request: withQuality(request, shown) });
-      return outcome.kind === 'ok';
+      const body = { type: 'assembly', request: withQuality(request, shown) } as const;
+      const changed = send(body).then((outcome) => {
+        const { mode } = store.getState();
+        if (outcome.kind === 'ok' && mode.kind === 'assembly' && changesDocument(body, outcome.body)) {
+          store.setState({ mode: { ...mode, steps: mode.steps + 1 } });
+        }
+        return outcome.kind === 'ok';
+      });
+      lastAssemblyChange = changed;
+      return changed;
     },
 
     async placeRequest(request, purpose) {
@@ -2025,9 +2111,8 @@ export function createApp(dependencies: AppDependencies): App {
     storePart(name, replace) {
       assertPartName(name);
       return inTurn(async (): Promise<StoreResult> => {
-        const { document } = store.getState();
+        const { document, documentNumber } = store.getState();
         const own = document.stored && document.name === name;
-        const replaced = replacements;
         const content = await actions.saveDocument();
         if (content === null) {
           return 'failed';
@@ -2040,7 +2125,7 @@ export function createApp(dependencies: AppDependencies): App {
             notify('error', { kind: 'libraryFailed', operation: 'write' });
             return result;
           case 'stored':
-            if (replacements === replaced) {
+            if (store.getState().documentNumber === documentNumber) {
               setDocument({ name, stored: true });
             }
             notify('info', { kind: 'stored', name });
@@ -2052,7 +2137,7 @@ export function createApp(dependencies: AppDependencies): App {
     rename(name, replace) {
       assertPartName(name);
       return inTurn(async () => {
-        const { document } = store.getState();
+        const { document, documentNumber } = store.getState();
         if (document.name === name) {
           return 'renamed';
         }
@@ -2060,7 +2145,6 @@ export function createApp(dependencies: AppDependencies): App {
           setDocument({ name, stored: false });
           return 'renamed';
         }
-        const replaced = replacements;
         const result = await dependencies.library.rename(document.name, name, replace);
         switch (result) {
           case 'taken':
@@ -2071,7 +2155,7 @@ export function createApp(dependencies: AppDependencies): App {
           case 'renamed':
           case 'missing':
             // A part whose entry is gone (e.g. removed in another tab) is no longer stored.
-            if (replacements === replaced) {
+            if (store.getState().documentNumber === documentNumber) {
               setDocument({ name, stored: result === 'renamed' });
             }
             return 'renamed';
@@ -2113,6 +2197,14 @@ export function createApp(dependencies: AppDependencies): App {
 
     edit(edit) {
       return sendPartChange({ type: 'edit', edit, quality: shown });
+    },
+
+    async editAll(edits) {
+      const [first, ...others] = edits;
+      if (first === undefined) {
+        return false;
+      }
+      return actions.edit(others.length === 0 ? first : { type: 'several', edits: [first, ...others] });
     },
 
     async undo() {
@@ -2292,34 +2384,34 @@ export function createApp(dependencies: AppDependencies): App {
       store.setState({ selection: renamed.selection });
     },
 
-    async commitFeature() {
-      const draft = currentDraft();
-      if (!draft || !isDecided(draft)) {
-        return false;
+    commitFeature() {
+      if (committing?.page !== featurePageNumber) {
+        const sent = { page: featurePageNumber, applied: commitDraft() };
+        committing = sent;
+        const done = () => {
+          if (committing === sent) {
+            committing = null;
+          }
+        };
+        sent.applied.then(done, done);
       }
-      draftNumber++;
-      await endPreview(draft);
-      const applied = await sendPartChange({ type: 'edit', edit: draftEdit(draft), quality: shown });
-      if (!applied) {
-        setDraft({ ...draft, preview: { status: 'none' } });
-        return false;
-      }
-      toModel();
-      const { part } = store.getState();
-      const created = draft.target === null && part !== null ? insertedFeature(part) : null;
-      const sketch = ['sketch', 'spatialSketch', 'surfaceSketch'].includes(draft.spec.type);
-      if (sketch && created !== null) {
-        await openSketch(created.name);
-      }
-      return true;
+      return committing.applied;
     },
 
-    setAssemblyPage(page) {
+    openAssemblyPage(page, steps = 0) {
       const { assembly, mode } = store.getState();
       if (assembly === null || assembly.view.editing !== null || (mode.kind !== 'model' && mode.kind !== 'assembly')) {
         throw new Error('a page of the assembly opens on an assembly that is the model, from the model or a page');
       }
-      store.setState({ mode: { kind: 'assembly', page } });
+      store.setState({ mode: { kind: 'assembly', page, steps } });
+    },
+
+    setAssemblyPage(page) {
+      const { mode } = store.getState();
+      if (mode.kind !== 'assembly') {
+        throw new Error('only an open page of the assembly takes another state');
+      }
+      store.setState({ mode: { ...mode, page } });
     },
 
     closeAssemblyPage() {
@@ -2327,6 +2419,16 @@ export function createApp(dependencies: AppDependencies): App {
       if (mode.kind === 'assembly') {
         store.setState({ mode: MODEL_MODE, assembly: assembly === null ? null : withPlaced(assembly, null) });
       }
+    },
+
+    async cancelAssemblyPage() {
+      // A change the kernel has not answered yet (a component just let go) belongs to the page as well.
+      await lastAssemblyChange;
+      const { mode } = store.getState();
+      const steps = mode.kind === 'assembly' ? mode.steps : 0;
+      actions.closeAssemblyPage();
+      // The kernel answers in the order asked, so nothing the user does next comes in between.
+      await Promise.all(Array.from({ length: steps }, () => actions.undo()));
     },
 
     async cancelFeature() {

@@ -1550,12 +1550,32 @@ pub(crate) fn rounded_block(world: &mut World) -> BodyId {
 /// The rectangle from (0, 0) to (20, 10) with corners rounded by 3, extruded `height` up from z = `z` into a solid
 /// named after `n`, its objects named.
 fn rounded_prism(world: &mut World, n: u32, z: f64, height: f64) -> BodyId {
+    prism_with_corners(world, n, (z, height), (3.0, 3.0), |frame| {
+        Curve::Circle(Circle::new(frame, 3.0))
+    })
+}
+
+/// The block (0, 0, 0)–(20, 10, 10) whose upright edges are quarters of ellipses with the semi-axes `rx` along x and
+/// `ry` along y, `rx` ≥ `ry`: most tightly curved where they meet the short walls, with the radius `ry`²/`rx`.
+fn block_with_elliptical_corners(world: &mut World, (rx, ry): (f64, f64)) -> BodyId {
+    prism_with_corners(world, 1, (0.0, 10.0), (rx, ry), |frame| {
+        Curve::Ellipse(Ellipse::new(frame, rx, ry))
+    })
+}
+
+/// The rectangle from (0, 0) to (20, 10) whose corners are quarters of `round`, a closed curve of the semi-axes `rx`
+/// along x and `ry` along y about the origin of the frame it is given, extruded `height` up from z = `z` into a solid
+/// named after `n`, its objects named.
+fn prism_with_corners(
+    world: &mut World,
+    n: u32,
+    (z, height): (f64, f64),
+    (rx, ry): (f64, f64),
+    round: impl Fn(Frame) -> Curve,
+) -> BodyId {
     let p = |x: f64, y: f64| Vec3::new(x, y, z);
     let arc = |cx: f64, cy: f64, t0: f64, n: u32| ProfileSegment {
-        curve: Curve::Circle(Circle::new(
-            Frame::new(p(cx, cy), Vec3::Z, Vec3::X).expect("not parallel"),
-            3.0,
-        )),
+        curve: round(Frame::new(p(cx, cy), Vec3::Z, Vec3::X).expect("not parallel")),
         t0,
         t1: t0 + PI / 2.0,
         direction: Direction::Along,
@@ -1563,24 +1583,24 @@ fn rounded_prism(world: &mut World, n: u32, z: f64, height: f64) -> BodyId {
     };
     let loops = [ProfileLoop {
         segments: vec![
-            segment(p(3.0, 0.0), p(17.0, 0.0), 1),
-            arc(17.0, 3.0, -PI / 2.0, 2),
-            segment(p(20.0, 3.0), p(20.0, 7.0), 3),
-            arc(17.0, 7.0, 0.0, 4),
-            segment(p(17.0, 10.0), p(3.0, 10.0), 5),
-            arc(3.0, 7.0, PI / 2.0, 6),
-            segment(p(0.0, 7.0), p(0.0, 3.0), 7),
-            arc(3.0, 3.0, PI, 8),
+            segment(p(rx, 0.0), p(20.0 - rx, 0.0), 1),
+            arc(20.0 - rx, ry, -PI / 2.0, 2),
+            segment(p(20.0, ry), p(20.0, 10.0 - ry), 3),
+            arc(20.0 - rx, 10.0 - ry, 0.0, 4),
+            segment(p(20.0 - rx, 10.0), p(rx, 10.0), 5),
+            arc(rx, 10.0 - ry, PI / 2.0, 6),
+            segment(p(0.0, 10.0 - ry), p(0.0, ry), 7),
+            arc(rx, ry, PI, 8),
         ],
         corners: vec![
-            p(3.0, 0.0),
-            p(17.0, 0.0),
-            p(20.0, 3.0),
-            p(20.0, 7.0),
-            p(17.0, 10.0),
-            p(3.0, 10.0),
-            p(0.0, 7.0),
-            p(0.0, 3.0),
+            p(rx, 0.0),
+            p(20.0 - rx, 0.0),
+            p(20.0, ry),
+            p(20.0, 10.0 - ry),
+            p(20.0 - rx, 10.0),
+            p(rx, 10.0),
+            p(0.0, 10.0 - ry),
+            p(0.0, ry),
         ],
     }];
     let body = extruded(world, n, z, &loops, height);
@@ -6570,12 +6590,314 @@ fn a_rim_chamfered_with_the_radius_of_its_arcs_ends_in_apices_on_the_top() {
     assert_eq!(result.faces.len(), 8);
     let lost = w * w / 2.0 * 36.0 + ring_of_triangle(3.0, w, w, true);
     assert_valid_with_volume(&mut world, body, rounded_block_volume() - lost);
-    // Wider than the arcs, a contact point lies beyond their axis.
+}
+
+/// The volume that a chamfer all around the rim of [`rounded_block`] takes off, `on_top` far on the top and `on_wall`
+/// down the wall, from its slices: at the height z below the top the slice is the rounded rectangle inset by
+/// d = `on_top`·(1 − z/`on_wall`), as in [`inset_volume`], with the area (20 − 2d)·(10 − 2d) − (4 − π)·max(3 − d, 0)².
+/// With s = 1 − z/`on_wall` as the variable the parts are polynomials.
+fn slices_of_a_chamfer(on_top: f64, on_wall: f64) -> f64 {
+    let corner = 3.0;
+    let outline = 200.0 - (4.0 - PI) * corner * corner;
+    // ∫ (20 − 2as)·(10 − 2as) ds over [0, 1].
+    let rectangle = 200.0 - 30.0 * on_top + 4.0 * on_top * on_top / 3.0;
+    // ∫ (3 − as)² ds over [0, S] where as reaches 3 (or 1).
+    let end = f64::min(1.0, corner / on_top);
+    let left = corner - on_top * end;
+    let corners = (corner * corner * corner - left * left * left) / (3.0 * on_top);
+    on_wall * (outline - rectangle + (4.0 - PI) * corners)
+}
+
+/// The rim of [`rounded_block`] chamfered all around, `on_top` far on the top and `on_wall` down the wall, both
+/// measured from the edge.
+fn rim_of_a_rounded_block_chamfered(on_top: f64, on_wall: f64) -> Result<(World, BodyId, usize), BlendError> {
     let mut world = World::new();
     let body = rounded_block(&mut world);
     let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
-    let error = chamfer(&mut world, body, vec![edge], 4.0, 4.0).expect_err("no second nappe");
-    assert!(matches!(error, BlendError::NoSection(..)), "{error:?}");
+    // Along +x the top lies on the left.
+    let along_x = world.edge(edge).curve().derivative(world.edge(edge).t0()).x > 0.0;
+    let lengths = if along_x { [on_top, on_wall] } else { [on_wall, on_top] };
+    let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths)));
+    let result = blend_sections(&mut world, body, &[(vec![edge], section)], BlendOptions::default())?;
+    Ok((world, body, result.faces.len()))
+}
+
+#[test]
+fn a_rim_chamfered_wider_than_its_corner_arcs_trims_their_bands_at_the_apex() {
+    // The arcs of radius 3 at the corners with more than 3 on the top: their cones run up to an apex below the top, and
+    // the planes of the straight edges beside them meet each other in a mitre from there to the crossing of their
+    // contact lines on the top. Checked against the inset slices, the general case, below, at and above the radius.
+    let mut before = 0.0;
+    for (on_top, on_wall) in [
+        (2.0, 1.5),
+        (2.99, 1.5),
+        (3.0, 1.5),
+        (3.01, 1.5),
+        (3.5, 1.5),
+        (4.0, 1.5),
+        (4.9, 1.5),
+    ] {
+        let (mut world, body, faces) = rim_of_a_rounded_block_chamfered(on_top, on_wall)
+            .unwrap_or_else(|e| panic!("{on_top} by {on_wall}: {e:?}"));
+        assert_eq!(faces, 8, "{on_top} by {on_wall}: one piece per edge of the rim");
+        if on_top > 3.0 {
+            let apex = Vec3::new(3.0, 3.0, 10.0 - on_wall * (1.0 - 3.0 / on_top));
+            let crossing = Vec3::new(on_top, on_top, 10.0);
+            let mitre = edge_between(&world, body, apex, crossing);
+            assert!(
+                !world.edge(mitre).is_smooth(),
+                "{on_top} by {on_wall}: the mitre is sharp"
+            );
+        }
+        let lost = slices_of_a_chamfer(on_top, on_wall);
+        assert!(lost > before, "{on_top} by {on_wall}: a larger chamfer takes more");
+        before = lost;
+        assert_valid_with_volume(&mut world, body, rounded_block_volume() - lost);
+    }
+    for (on_top, on_wall) in [(4.0, 4.0), (3.5, 6.0), (4.0, 0.5)] {
+        let (mut world, body, _) = rim_of_a_rounded_block_chamfered(on_top, on_wall)
+            .unwrap_or_else(|e| panic!("{on_top} by {on_wall}: {e:?}"));
+        assert_valid_with_volume(
+            &mut world,
+            body,
+            rounded_block_volume() - slices_of_a_chamfer(on_top, on_wall),
+        );
+    }
+}
+
+#[test]
+fn a_blend_wider_than_its_corner_arcs_by_less_than_the_least_size_is_refused_as_a_fold() {
+    // On an arc of radius 3 the contact point on the top runs backwards on a circle as large as the blend is wider than
+    // 3. Below the least size of a feature its corners fall into one: no trim, and no limit of the size either, since
+    // a blend a little wider is built again.
+    let ball = |r: f64| BlendSection::circular(Law::Constant(r));
+    let chamfer = |on_top: f64| BlendSection::EdgeChord(EdgeChord::Lengths([on_top, 1.5]));
+    let mut world = World::new();
+    let body = rounded_block(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
+    let least = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+    for (beyond, trimmed) in [(0.5 * least, false), (2.0 * least, true)] {
+        for section in [ball(3.0 + beyond), chamfer(3.0 + beyond)] {
+            let mut world = world.clone();
+            let name = format!("{section:?}");
+            let result = blend_sections(
+                &mut world,
+                body,
+                &[(vec![edge], Arc::new(section))],
+                BlendOptions::default(),
+            );
+            match result {
+                Ok(_) => assert!(trimmed, "{name}"),
+                Err(BlendError::Unsupported(BlendUnsupported::Fold(arc))) => {
+                    assert!(!trimmed, "{name}");
+                    assert!(matches!(world.edge(arc).curve(), Curve::Circle(_)), "{name}");
+                }
+                Err(other) => panic!("{name}: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_fold_at_an_arc_that_is_no_circle_is_no_proof_that_the_blend_is_too_large() {
+    // The corners are quarters of ellipses, curved with the radius 1 where they meet the short walls. A blend wider than
+    // that folds there, and the chain goes on at both ends of the arc: the blends beside it would close it, so nothing
+    // is proven of the size.
+    let sections = [(0.9, true), (1.5, false)].into_iter().flat_map(|(size, fits)| {
+        [
+            (BlendSection::circular(Law::Constant(size)), fits),
+            (BlendSection::EdgeChord(EdgeChord::Lengths([size, size])), fits),
+        ]
+    });
+    for (section, fits) in sections {
+        let mut world = World::new();
+        let body = block_with_elliptical_corners(&mut world, (4.0, 2.0));
+        let edge = edge_between(&world, body, Vec3::new(4.0, 0.0, 10.0), Vec3::new(16.0, 0.0, 10.0));
+        let name = format!("{section:?}");
+        let result = blend_sections(
+            &mut world,
+            body,
+            &[(vec![edge], Arc::new(section))],
+            BlendOptions::default(),
+        );
+        match result {
+            Ok(result) => assert!(fits && result.faces.len() == 8, "{name}: {} faces", result.faces.len()),
+            Err(BlendError::Unsupported(BlendUnsupported::Fold(arc))) => {
+                assert!(!fits, "{name} fits");
+                assert!(matches!(world.edge(arc).curve(), Curve::Ellipse(_)), "{name}");
+            }
+            Err(other) => panic!("{name}: {other:?}"),
+        }
+    }
+}
+
+/// What a blend of an edge is refused with, or that it is built.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Refusal {
+    None,
+    Fold,
+    Limit,
+}
+
+/// What the blend of `edge` with `section` alone is refused with, in a copy of `world`.
+fn refusal_of(world: &World, body: BodyId, edge: EdgeId, section: BlendSection) -> Refusal {
+    let mut world = world.clone();
+    let name = format!("{section:?}");
+    match blend_sections(
+        &mut world,
+        body,
+        &[(vec![edge], Arc::new(section))],
+        BlendOptions::default(),
+    ) {
+        Ok(_) => Refusal::None,
+        Err(BlendError::Unsupported(BlendUnsupported::Fold(folded))) if folded == edge => Refusal::Fold,
+        Err(BlendError::NoSection(limited, stop)) if limited == edge && stop.rejection.is_none() => Refusal::Limit,
+        Err(other) => panic!("{name}: {other:?}"),
+    }
+}
+
+/// The chamfer of `on_top` on the left of an edge, 1 on its right.
+fn chamfer_on_top(on_top: f64) -> BlendSection {
+    BlendSection::EdgeChord(EdgeChord::Lengths([on_top, 1.0]))
+}
+
+#[test]
+fn a_fold_is_a_limit_of_the_size_only_where_it_takes_a_face_whole() {
+    // The rim of an elliptic rod is curved with radii between 10²/12 = 8.33 at its tips and 12²/10 = 14.4 along its
+    // flat sides. A chamfer runs backwards where the point it reaches on the top is farther than the radius: between
+    // the two it still goes forward along the flat sides, beyond 14.4 nowhere. A ball between 8.33 and 10 rolls along
+    // the flat sides only, and one larger than 10 crosses the opposite side from everywhere.
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let outline = [ProfileLoop {
+        segments: vec![ProfileSegment {
+            curve: Curve::Ellipse(Ellipse::new(frame, 12.0, 10.0)),
+            t0: 0.0,
+            t1: 2.0 * PI,
+            direction: Direction::Along,
+            name: Name::numbered(None, Token::Circle, 1),
+        }],
+        corners: vec![],
+    }];
+    let rod = extruded(&mut world, 1, 0.0, &outline, 20.0);
+    name_all(&mut world);
+    let rim = world
+        .body(rod)
+        .edges()
+        .find(|e| e.is_ring() && e.middle().z > 10.0)
+        .expect("the upper rim")
+        .id();
+    let ball = |r: f64| BlendSection::circular(Law::Constant(r));
+    for (section, refused) in [
+        (chamfer_on_top(7.0), Refusal::None),
+        (chamfer_on_top(9.0), Refusal::Fold),
+        // Forward only so close to the middles of the flat sides that no knot of the band need lie there.
+        (chamfer_on_top(14.39), Refusal::Fold),
+        (chamfer_on_top(14.41), Refusal::Limit),
+        (chamfer_on_top(20.0), Refusal::Limit),
+        (ball(7.0), Refusal::None),
+        (ball(9.0), Refusal::Fold),
+        (ball(9.99), Refusal::Fold),
+        (ball(10.01), Refusal::Limit),
+        (ball(20.0), Refusal::Limit),
+        // So far beyond the rod that its contacts lie beside the rim from a part of it only.
+        (ball(150.0), Refusal::Limit),
+    ] {
+        let name = format!("{section:?}");
+        assert_eq!(refusal_of(&world, rod, rim, section), refused, "{name}");
+    }
+    // The wall of a bore along the axis ends every cross section before it comes to its contact point on the top.
+    let bore = column(&mut world, 2, 0.0, 0.0, 7.0, -1.0, 22.0);
+    world.boolean(rod, &[bore], BoolOp::Subtract).expect("a bore");
+    for section in [chamfer_on_top(14.41), chamfer_on_top(20.0), ball(10.01), ball(20.0)] {
+        let name = format!("{section:?}");
+        assert_eq!(refusal_of(&world, rod, rim, section), Refusal::Fold, "{name}");
+    }
+}
+
+#[test]
+fn a_fold_on_an_arc_whose_face_ends_before_the_axis_is_no_limit_of_the_size() {
+    // A pocket of radius 1.5 at the corner of a block, its axis beside the block: of its floor 0.8 at most is left
+    // between the arc of its wall and the corner. A chamfer of 3 on the floor runs backwards there everywhere, beyond
+    // the outline of the block, which ends it.
+    let mut world = World::new();
+    let body = prism(&mut world, &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]);
+    let pocket = column(&mut world, 2, -0.5, -0.5, 1.5, 5.0, 6.0);
+    world.boolean(body, &[pocket], BoolOp::Subtract).expect("a pocket");
+    name_all(&mut world);
+    let arc = world
+        .body(body)
+        .edges()
+        .find(|e| matches!(e.curve(), Curve::Circle(_)) && (e.middle().z - 5.0).abs() < 1e-9)
+        .expect("the arc around the floor")
+        .id();
+    let mut refused = [[3.0, 1.0], [1.0, 3.0]].map(|lengths| {
+        let chamfer = BlendSection::EdgeChord(EdgeChord::Lengths(lengths));
+        refusal_of(&world, body, arc, chamfer)
+    });
+    // On one side of the arc lies the wall, up which 3 are as good as 1.
+    refused.sort_by_key(|&refusal| refusal == Refusal::Fold);
+    assert_eq!(refused, [Refusal::None, Refusal::Fold]);
+}
+
+#[test]
+fn a_length_beyond_the_apex_of_a_cone_is_a_limit_of_the_size_only_where_the_rim_bounds_the_cone_alone() {
+    // A rod of radius 3 with a tip 4 high, along which the apex is 5 away from the rim. Cut off half way up, the tip ends
+    // at a flat top 2.5 away from the rim, which ends a chamfer that is longer than that.
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    for (tip, whole) in [(vec![p(0.0, 14.0)], true), (vec![p(1.5, 12.0), p(0.0, 12.0)], false)] {
+        let mut world = World::new();
+        let mut corners = vec![p(0.0, 0.0), p(3.0, 0.0), p(3.0, 10.0)];
+        corners.extend(tip);
+        let body = turned(&mut world, &corners, 2.0 * PI);
+        let rim = world
+            .body(body)
+            .edges()
+            .find(|e| e.is_ring() && (e.middle().y - 10.0).abs() < 1e-9)
+            .expect("the rim between the rod and its tip");
+        // The lane along the rim has its face on the left of it, seen from outside.
+        let tip_on_the_left = rim
+            .lanes()
+            .any(|lane| lane.direction() == Direction::Along && matches!(lane.face().surface(), Surface::Cone(_)));
+        let rim = rim.id();
+        for (length, fits) in [(2.0, true), (4.9, true), (5.1, false), (20.0, false)] {
+            let lengths = if tip_on_the_left { [length, 1.0] } else { [1.0, length] };
+            let result = blend_sections(
+                &mut world.clone(),
+                body,
+                &[(
+                    vec![rim],
+                    Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths(lengths))),
+                )],
+                BlendOptions::default(),
+            );
+            match result {
+                Ok(_) => assert!(fits, "{length}, whole {whole}"),
+                Err(BlendError::NoSection(edge, stop)) => {
+                    assert!(!fits && edge == rim, "{length}, whole {whole}: {stop:?}");
+                    assert_eq!(stop.rejection.is_none(), whole, "{length}: {stop:?}");
+                }
+                Err(other) => panic!("{length}, whole {whole}: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_fold_inside_an_arc_that_ends_at_sharp_corners_is_no_limit_of_the_size() {
+    // The arc of the segment of an ellipse is its whole chain. It is curved with the radius 12²/20 = 7.2 at the middle
+    // and less towards its ends: the point 7.5 inwards of the edge runs backwards around the middle and forward again
+    // before both ends. The arc runs against the clock seen from above, the top on its left.
+    let mut world = World::new();
+    let body = ellipse_segment(&mut world, 10.0);
+    let rim = world
+        .body(body)
+        .edges()
+        .find(|e| matches!(e.curve(), Curve::Ellipse(_)) && e.middle().z > 5.0)
+        .expect("the upper rim of the arc")
+        .id();
+    assert_eq!(refusal_of(&world, body, rim, chamfer_on_top(6.5)), Refusal::None);
+    assert_eq!(refusal_of(&world, body, rim, chamfer_on_top(7.5)), Refusal::Fold);
 }
 
 /// A prism 10 high whose top rim runs from (0, 0) to (10, 0) and goes on from there at the angle `phi`, 10 long: the
@@ -6736,49 +7058,27 @@ fn a_chamfer_whose_contact_runs_onto_an_older_round_is_not_supported_yet() {
 }
 
 #[test]
-fn a_chamfer_measured_from_its_edge_goes_around_a_smaller_round_in_its_way() {
-    // The upper front edge of a cube has a round of 1, the vertical edge beside it gets a chamfer of 3 by 2: longer than
-    // the round, over which the chain goes on. The body is that of the opposite order.
-    let edge_along = |world: &World, body: BodyId, line: &dyn Fn(Vec3) -> f64| {
-        let on_the_line = |p: Vec3| line(p) < 1e-9;
-        let of_the_body = world.body(body).edges();
-        let on_it = |e: &EdgeRef<'_>| on_the_line(e.curve().eval(e.t0())) && on_the_line(e.curve().eval(e.t1()));
-        of_the_body
-            .filter(on_it)
-            .map(|e| e.id())
-            .next()
-            .expect("an edge on the line")
-    };
-    let chamfered = |world: &mut World, body: BodyId| {
-        let edge = edge_along(world, body, &|p| p.x.abs() + p.y.abs());
-        let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([3.0, 2.0])));
-        blend_sections(world, body, &[(vec![edge], section)], BlendOptions::default()).expect("the chamfer");
-        name_all(world);
-    };
-    let rounded = |world: &mut World, body: BodyId| {
-        let edge = edge_along(world, body, &|p| p.y.abs() + (p.z - 10.0).abs());
-        fillet(world, body, &[(vec![edge], 1.0)]).expect("the round");
-        name_all(world);
-    };
-    let volumes = [true, false].map(|round_first| {
-        let mut world = World::new();
-        let body = cube(&mut world);
-        name_all(&mut world);
-        if round_first {
-            rounded(&mut world, body);
-            chamfered(&mut world, body);
-        } else {
-            chamfered(&mut world, body);
-            rounded(&mut world, body);
-        }
-        assert_eq!(world.deep_check(Some(body)), vec![]);
-        world
-            .body(body)
-            .mass_properties(VOLUME_TARGET)
-            .expect("converges")
-            .volume
-    });
-    assert!((volumes[0] - volumes[1]).abs() < 1e-6, "{volumes:?}");
+fn a_chamfer_measured_from_its_edge_goes_on_around_a_round_smaller_than_it() {
+    // The upper front edge of a cube has a round of 1. The vertical edge that ends at it gets a chamfer of 3 on the side
+    // x = 0 by 2 on the front, and its chain goes on over the arc of the round and along the upper edge of that side.
+    // Behind the arc the contact lines of both straight edges cross on the side, and their chamfers meet in an edge from
+    // there to the apex of the arc.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let upper = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    fillet(&mut world, body, &[(vec![upper], 1.0)]).expect("the round");
+    name_all(&mut world);
+    let vertical = edge_between(&world, body, Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 9.0));
+    let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([3.0, 2.0])));
+    let chamfered =
+        blend_sections(&mut world, body, &[(vec![vertical], section)], BlendOptions::default()).expect("the chamfer");
+    assert_eq!(chamfered.faces.len(), 3);
+    // At the depth x behind the side the slice of the cube keeps d = 3 · (1 − x / 2) off both edges. Its corner of the
+    // radius 1 leaves out c = 1 − π/4 of the square, and c · (1 − d)² of what is left where d < 1. Over x from 0 to 2,
+    // so 2/3 of the integral over d from 0 to 3, the chamfer takes away 100 − c − (10 − d)² + c · max(1 − d, 0)².
+    let c = spandrel(1.0);
+    let lost = 2.0 / 3.0 * (90.0 - 9.0 - 3.0 * c + c / 3.0);
+    assert_valid_with_volume(&mut world, body, 1000.0 - 10.0 * c - lost);
 }
 
 #[test]

@@ -193,24 +193,36 @@ export function firstField(page: AssemblyPage): string | null {
 }
 
 /**
- * Opens a page of the assembly with its first field active.
+ * Opens a page of the assembly with its first field active; `steps` counts the steps of the history made for it, which
+ * its Cancel takes back with those made on it.
  *
  * # Preconditions
- * As `AppActions.setAssemblyPage`.
+ * As `AppActions.openAssemblyPage`.
  */
-export function openAssemblyPage(app: App, ui: StoreApi<UiState>, page: AssemblyPage): void {
-  app.actions.setAssemblyPage(page);
+export function openAssemblyPage(app: App, ui: StoreApi<UiState>, page: AssemblyPage, steps = 0): void {
+  app.actions.openAssemblyPage(page, steps);
   ui.setState({ activeField: firstField(page), placing: null });
 }
 
 /**
- * Closes the open page of the assembly, and with it what it showed in the 3D view.
+ * Closes the open page of the assembly, and with it what it showed in the 3D view; what was changed on it stays.
  *
  * # Preconditions
  * None.
  */
 export function closeAssemblyPage(app: App, ui: StoreApi<UiState>): void {
   app.actions.closeAssemblyPage();
+  ui.setState({ activeField: null, placing: null });
+}
+
+/**
+ * Closes the open page of the assembly like `closeAssemblyPage`, and takes back what was changed for it and on it.
+ *
+ * # Preconditions
+ * None.
+ */
+export async function cancelAssemblyPage(app: App, ui: StoreApi<UiState>): Promise<void> {
+  await app.actions.cancelAssemblyPage();
   ui.setState({ activeField: null, placing: null });
 }
 

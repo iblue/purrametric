@@ -196,6 +196,7 @@ export {
   markedErrors,
   type PlacedFeature,
   selectedFeature,
+  selectedFeatures,
   shownAnswer,
   type SketchStatus,
   sketchHolds,

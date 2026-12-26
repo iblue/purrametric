@@ -712,6 +712,50 @@ pub fn fit_breaks(spans: &[f64], longer: impl Fn(usize, usize) -> bool) -> Vec<u
     breaks
 }
 
+/// The breaks a fit starts from ([`fit_breaks`]), a piece measured by the exact points at its ends and its middle: it
+/// is longer than the accuracy where, at one of the `N` places across it (one for a curve, several across a surface),
+/// the point at its end or at its middle deviates from the one at its start by more than the accuracy. A point that
+/// cannot be found keeps the break.
+///
+/// # Parameters
+/// - `given`: per break the exact points across, empty where there is none.
+/// - `exact`: the same at a parameter between two breaks.
+/// - `deviation`: how far the second point lies from the first at the parameter of the first, as the fit measures.
+///
+/// # Returns
+/// The indices in `breaks` of the breaks kept, ascending, with the first and the last.
+///
+/// # Preconditions
+/// `breaks` ascends and holds at least two parameters, `given` one entry for each.
+///
+/// # Cost
+/// `exact` up to twice per inner break; one allocation.
+fn breaks_apart<P: Copy, const N: usize>(
+    breaks: &[f64],
+    given: &[[Option<P>; N]],
+    exact: impl Fn(f64) -> [Option<P>; N],
+    deviation: impl Fn(f64, P, P) -> f64,
+) -> Vec<usize> {
+    assert_eq!(breaks.len(), given.len(), "the exact points of every break");
+    let beyond = |a: f64, from: &[Option<P>; N], to: &[Option<P>; N]| {
+        from.iter().zip(to).any(|(from, to)| match (from, to) {
+            (Some(from), Some(to)) => {
+                compare_exact(
+                    deviation(a, *to, *from),
+                    FIT_ACCURACY,
+                    "a deviation against the accuracy of the fit, which is the decision: a piece within it holds \
+                     nothing the fit could tell apart from the span beside it",
+                ) == Ordering::Greater
+            }
+            _ => true,
+        })
+    };
+    fit_breaks(breaks, |i, j| {
+        let (a, b) = (breaks[i], breaks[j]);
+        beyond(a, &given[i], &given[j]) || beyond(a, &given[i], &exact((a + b) / 2.0))
+    })
+}
+
 /// How the control points of a fit hang on its knots.
 #[derive(Clone, Copy, Debug)]
 enum Layout<P> {
@@ -752,9 +796,7 @@ fn refine<P: FitPoint>(
             "a fit needs ascending breaks, got {breaks:?}"
         );
         Trace::count(pm_trace::Counter::Fits, 1);
-        // The start without a break that bounds a piece within the accuracy ([`fit_breaks`]), measured as the fit
-        // measures: a piece is longer where the exact point at its end or at its middle deviates from the one at its
-        // start by more than the accuracy. A middle that cannot be found keeps the break.
+        // The start without a break that bounds a piece within the accuracy, measured as the fit measures.
         let given: Vec<P> = match batch {
             Some(many) => {
                 let points = many(&breaks)?;
@@ -763,18 +805,8 @@ fn refine<P: FitPoint>(
             }
             None => breaks.iter().map(|&t| exact(t)).collect::<Result<_, _>>()?,
         };
-        let beyond = |a: f64, at: P, from: P| {
-            compare_exact(
-                deviation(a, at, from),
-                FIT_ACCURACY,
-                "a deviation against the accuracy of the fit, which is the decision: a piece within it holds nothing \
-                 the fit could tell apart from the span beside it",
-            ) == Ordering::Greater
-        };
-        let kept = fit_breaks(&breaks, |i, j| {
-            let (a, b) = (breaks[i], breaks[j]);
-            beyond(a, given[j], given[i]) || exact((a + b) / 2.0).map_or(true, |middle| beyond(a, middle, given[i]))
-        });
+        let known: Vec<[Option<P>; 1]> = given.iter().map(|&p| [Some(p)]).collect();
+        let kept = breaks_apart(&breaks, &known, |t| [exact(t).ok()], &deviation);
         let breaks: Vec<f64> = kept.iter().map(|&i| breaks[i]).collect();
         let last = breaks.len() - 1;
         let mut places = Places {
@@ -1277,6 +1309,23 @@ fn laid_direction(ts: &[f64], closed: bool) -> Result<Option<Laid<Vec3>>, SolveE
     }
 }
 
+/// The breaks a fit of a surface over the spans `breaks` starts from along one direction, `exact` its points at a
+/// parameter along it at the places across ([`breaks_apart`]).
+///
+/// # Preconditions
+/// `breaks` ascends and holds at least two parameters.
+///
+/// # Cost
+/// Nothing without an inner break; otherwise `exact` once per break and up to twice per inner one.
+fn surface_breaks<const N: usize>(breaks: Vec<f64>, exact: impl Fn(f64) -> [Option<Vec3>; N]) -> Vec<f64> {
+    if breaks.len() == 2 {
+        return breaks;
+    }
+    let given: Vec<[Option<Vec3>; N]> = breaks.iter().map(|&t| exact(t)).collect();
+    let kept = breaks_apart(&breaks, &given, &exact, |_, a, b| a.dist(b));
+    kept.into_iter().map(|i| breaks[i]).collect()
+}
+
 impl NurbsSurface {
     /// The bicubic B-spline surface of a fit to `exact` over the rectangle of `u_breaks` × `v_breaks`, with clamped or
     /// (per direction where `closed`) periodic knots: start knots at the breaks, refined until the surface deviates
@@ -1292,6 +1341,10 @@ impl NurbsSurface {
     /// places, along v where the columns deviate from the rows fitted between theirs. The fit deviates by at most the
     /// sum of both (the basis functions in u sum to 1), so one of them misses half the accuracy, or both are halved.
     /// The knots are simple, so that the surface is C2 as every NURBS of the kernel ([`KnotVector`]).
+    ///
+    /// Every break becomes a knot, however near it lies to the next: a caller sets two close together where the surface
+    /// turns sharply between them. Breaks from the spans of what is fitted over a range that may end anywhere beside a
+    /// boundary of them go to [`NurbsSurface::fit_over_spans`].
     ///
     /// # Parameters
     /// - `u_breaks`: where the fit starts its knots in u, e.g. the spans of the surface; their range is the range of
@@ -1554,6 +1607,56 @@ impl NurbsSurface {
                 });
             }
         })
+    }
+
+    /// The surface of [`NurbsSurface::fit`] over the spans of what is fitted, from a range that may end anywhere beside
+    /// a boundary of them: a break that bounds a piece within the accuracy, at both sides of the rectangle and in the
+    /// middle between them, is left out and the piece joins the span beside it ([`fit_breaks`]), as in a fit of a
+    /// curve. On a piece of no length no refinement converges.
+    ///
+    /// # Parameters
+    /// - `u_spans`: the boundaries of the spans in u, the first and the last the ends of the range.
+    /// - `v_spans`: the same in v.
+    /// - `closed`, `exact`: as in [`NurbsSurface::fit`].
+    ///
+    /// # Returns
+    /// As [`NurbsSurface::fit`].
+    ///
+    /// # Preconditions
+    /// Those of [`NurbsSurface::fit`], with the spans as the breaks.
+    ///
+    /// # Errors
+    /// Those of [`NurbsSurface::fit`].
+    ///
+    /// # Cost
+    /// That of [`NurbsSurface::fit`]; before it, in a direction with inner boundaries, `exact` three times per boundary
+    /// and up to six times per inner one.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{NurbsSurface, SurfaceEval};
+    /// use pm_numerics::{FIT_ACCURACY, Vec3};
+    /// // The range begins a rounding before a boundary of the spans.
+    /// let tube = |u: f64, v: f64| Ok(Vec3::new(pm_numerics::cos(u), pm_numerics::sin(u), v));
+    /// let (fitted, deviation) =
+    ///     NurbsSurface::fit_over_spans(vec![0.0, 1e-12, 1.0], vec![0.0, 1.0], [false; 2], tube).expect("smooth");
+    /// assert!(deviation <= FIT_ACCURACY);
+    /// assert!(fitted.eval(0.5, 0.5).dist(tube(0.5, 0.5).expect("everywhere")) <= 2.0 * FIT_ACCURACY);
+    /// ```
+    pub fn fit_over_spans(
+        u_spans: Vec<f64>,
+        v_spans: Vec<f64>,
+        closed: [bool; 2],
+        exact: impl Fn(f64, f64) -> Result<Vec3, SolveError>,
+    ) -> Result<(NurbsSurface, f64), SolveError> {
+        let across = |spans: &[f64]| {
+            let (lo, hi) = (spans[0], spans[spans.len() - 1]);
+            [lo, (lo + hi) / 2.0, hi]
+        };
+        let (over_u, over_v) = (across(&u_spans), across(&v_spans));
+        let u_breaks = surface_breaks(u_spans, |u| over_v.map(|v| exact(u, v).ok()));
+        let v_breaks = surface_breaks(v_spans, |v| over_u.map(|u| exact(u, v).ok()));
+        NurbsSurface::fit(u_breaks, v_breaks, closed, exact)
     }
 }
 
@@ -2372,6 +2475,34 @@ mod tests {
         assert!(measured < 1e-12, "{measured}");
         assert_eq!(fitted.u_knots().count(), FIT_DEGREE + 1, "no knot was added");
         assert!(fitted.eval(0.37, 0.81).dist(cubic(0.37, 0.81)) < 1e-12);
+    }
+
+    #[test]
+    fn a_surface_fit_over_spans_leaves_out_a_boundary_within_the_accuracy_of_another() {
+        // Half a ring between two ellipses whose range starts a piece before a boundary of its spans. The piece joins
+        // the span beside it where it is shorter than the accuracy and stays a span of its own where it is longer; the
+        // fit meets the accuracy in both cases, along u and, with the directions exchanged, along v.
+        let ring = |t: f64, s: f64| Ok(Vec3::new((1.2 - s) * cos(t), 1.1 * (1.0 - s) * sin(t), 0.0));
+        let half = std::f64::consts::PI;
+        for (piece, stays) in [(1e-12, false), (1e-9, false), (0.1 * FIT_ACCURACY, false), (1e-3, true)] {
+            let breaks = vec![0.0, piece, half / 2.0, half];
+            let (along_u, error) =
+                NurbsSurface::fit_over_spans(breaks.clone(), vec![0.0, 0.5], [false; 2], ring).expect("a regular ring");
+            assert!(error <= FIT_ACCURACY, "{error} for {piece}");
+            assert_eq!(along_u.u_knots().knots().contains(&piece), stays, "{piece}");
+            let (along_v, error) = NurbsSurface::fit_over_spans(vec![0.0, 0.5], breaks, [false; 2], |s, t| ring(t, s))
+                .expect("a regular ring");
+            assert!(error <= FIT_ACCURACY, "{error} for {piece}");
+            assert_eq!(along_v.v_knots().knots().contains(&piece), stays, "{piece}");
+            assert!(along_u.eval(1.0, 0.2).dist(ring(1.0, 0.2).expect("everywhere")) <= 2.0 * FIT_ACCURACY);
+        }
+        // The fit itself keeps every break it is given: a caller sets two close together on purpose.
+        let piece = 0.1 * FIT_ACCURACY;
+        let (kept, _) = NurbsSurface::fit(vec![0.0, piece, 1.0], vec![0.0, 0.5], [false; 2], |u, v| {
+            Ok(Vec3::new(u, v, 0.0))
+        })
+        .expect("a plane");
+        assert!(kept.u_knots().knots().contains(&piece));
     }
 
     #[test]

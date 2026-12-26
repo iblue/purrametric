@@ -4,6 +4,7 @@ import type { FeatureDraft, PreviewMode } from '@purrametric/store';
 import { shownAnswer } from '@purrametric/store';
 
 import { commandAction, ErrorBox, PageHeader } from '../components/PageHeader';
+import { PageKeys } from '../components/PageKeys';
 import { useCommandContext } from '../components/use-commands';
 import { useAppState, useNameLabel, useNameText, useTranslate, useUi } from '../context';
 import { changeDraft } from '../features/pages';
@@ -60,13 +61,15 @@ function DraftPage({ draft, confirmation }: { readonly draft: FeatureDraft; read
   const context = useCommandContext();
   const { app } = context;
   const error = useDraftError(draft);
+  const ok = commandAction(context, confirmation.ok);
+  const cancel = commandAction(context, confirmation.cancel);
   return withFeature(draft.spec, (module, spec) => (
-    <>
+    <PageKeys enter={() => ok.enabled && ok.run()} escape={cancel.run}>
       <PageHeader
         icon={module.icon}
         title={draft.target === null ? t(module.label) : nameText(draft.target)}
-        ok={commandAction(context, confirmation.ok)}
-        cancel={commandAction(context, confirmation.cancel)}
+        ok={ok}
+        cancel={cancel}
       />
       {module.previewModes && (
         <div className="pm-preview">
@@ -85,6 +88,6 @@ function DraftPage({ draft, confirmation }: { readonly draft: FeatureDraft; read
         failure={draftFailure(draft)}
         change={(next, awaiting) => changeDraft(app, next, awaiting)}
       />
-    </>
+    </PageKeys>
   ));
 }

@@ -60,7 +60,11 @@ feature: NameId,
 /**
  * Whether its sketch or plane is hidden afterwards.
  */
-hidden: boolean, } | { "type": "setAppearance", 
+hidden: boolean, } | { "type": "several", 
+/**
+ * The changes, in order; at least one.
+ */
+edits: Array<FeatureEdit>, } | { "type": "setAppearance", 
 /**
  * What the look is set for.
  */

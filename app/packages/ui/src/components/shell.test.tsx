@@ -277,6 +277,23 @@ describe('Shell', () => {
     await waitFor(() => expect(viewer.constructionPlanesShown).toBe(true));
   });
 
+  it('opens every sketch selecting and drawing real geometry, whatever the one before was left with', async () => {
+    const { app } = renderShell();
+    const settings = () => [
+      barCommand(t('tool.circle')).getAttribute('aria-pressed'),
+      barCommand(t('command.construction')).getAttribute('aria-pressed'),
+    ];
+    fireEvent.doubleClick(await row(feature('Sketch', 1)));
+    await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+    fireEvent.click(barCommand(t('tool.circle')));
+    fireEvent.click(barCommand(t('command.construction')));
+    expect(settings()).toEqual(['true', 'true']);
+    await act(() => app.actions.finishSketch());
+    await act(() => app.actions.openSketch(10));
+    await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+    expect(settings()).toEqual(['false', 'false']);
+  });
+
   it('starts a sketch on a base plane double-clicked in the tree', async () => {
     const { app } = renderShell();
     await row(feature('Sketch', 1));
@@ -298,6 +315,29 @@ describe('Shell', () => {
         { type: 'edit', edit: { type: 'suppress', feature: 11, suppressed: true }, quality: null },
       ]),
     );
+  });
+
+  it('acts with the menu of one of several selected features on all of them, in one step', async () => {
+    const { app, transport } = renderShell();
+    const [sketch, extrude] = [await row(feature('Sketch', 1)), await row(feature('Extrude', 1))];
+    fireEvent.click(sketch);
+    fireEvent.click(extrude, { ctrlKey: true });
+    expect(app.store.getState().selection).toEqual([10, 11]);
+    fireEvent.contextMenu(extrude);
+    expect(app.store.getState().selection).toEqual([10, 11]);
+    // Edit takes one feature.
+    expect(screen.getByRole('menuitem', { name: t('command.editFeature') }).getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(screen.getByRole('menuitem', { name: t('command.deleteFeature') }));
+    const removals = [10, 11].map((name) => ({ type: 'remove', feature: name }));
+    await waitFor(() =>
+      expect(transport.requestsOf('edit')).toEqual([
+        { type: 'edit', edit: { type: 'several', edits: removals }, quality: null },
+      ]),
+    );
+    // The menu of another row acts on that row.
+    app.actions.select([11]);
+    fireEvent.contextMenu(await row(feature('Sketch', 1)));
+    expect(app.store.getState().selection).toEqual([10]);
   });
 
   it('starts a 3D sketch from the menu of the panel of sketches on the Features tab', async () => {
@@ -331,6 +371,28 @@ describe('Shell', () => {
       `${window.innerWidth - size.width - MENU_MARGIN}px`,
       `${window.innerHeight - size.height - MENU_MARGIN}px`,
     ]);
+    // A window made smaller takes the open menu along.
+    const { innerWidth } = window;
+    window.innerWidth = 600;
+    fireEvent(window, new Event('resize'));
+    expect(menuPlace()?.style.left).toBe(`${600 - size.width - MENU_MARGIN}px`);
+    window.innerWidth = innerWidth;
+    measured.mockRestore();
+  });
+
+  it('keeps the menu of a panel under its button when the window changes its size', async () => {
+    let left = 500;
+    const measured = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => {
+      return new DOMRect(left, 10, 80, 20);
+    });
+    const { container } = renderShell();
+    await row(feature('Extrude', 1));
+    const button = container.querySelector('[aria-haspopup="menu"]');
+    fireEvent.click(button ?? document.body);
+    expect(menuPlace()?.style.left).toBe('500px');
+    left = 300;
+    fireEvent(window, new Event('resize'));
+    expect(menuPlace()?.style.left).toBe('300px');
     measured.mockRestore();
   });
 
@@ -1149,6 +1211,37 @@ describe('The part as a document', () => {
     expect(within(reopened).getByText('Gear').closest('li')?.textContent).not.toContain(t('library.current'));
   });
 
+  it('creates the view again when the graphics context comes back, with the model and the camera it had', async () => {
+    const viewer = new ViewerDouble();
+    renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    await waitFor(() => expect(viewer.views.at(-1)?.Main.bodies.length).toBeGreaterThan(0));
+    const views = viewer.views.at(-1);
+    viewer.cameraState = { orientation: [0, 0, 0, 1], target: [5, 5, 5], height: 9 };
+    viewer.views.length = 0;
+    viewer.calls.length = 0;
+    act(() => viewer.restoreContext());
+    expect(viewer.calls).toContain('dispose');
+    expect(viewer.calls).toContain('enableNavigation');
+    expect(viewer.calls).not.toContain('showStandardView isometric');
+    expect(viewer.cameraState).toEqual({ orientation: [0, 0, 0, 1], target: [5, 5, 5], height: 9 });
+    expect(viewer.views.at(-1)).toEqual(views);
+  });
+
+  it('shows an opened and a new part as a whole, and leaves the view where it is while the part changes', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    const shown = () => viewer.calls.filter((call) => call === 'showStandardView isometric').length;
+    const before = shown();
+    await act(async () => app.actions.undo());
+    expect(shown()).toBe(before);
+    await act(async () => app.actions.openPart('bracket', 'Bracket'));
+    await waitFor(() => expect(shown()).toBe(before + 1));
+    await act(async () => app.actions.newPart());
+    await waitFor(() => expect(shown()).toBe(before + 2));
+  });
+
   it('opens a file from the library, named after the file, and says so when the file cannot be read', async () => {
     const { environment, transport } = renderShell();
     await row(feature('Sketch', 1));
@@ -1278,6 +1371,15 @@ describe('Viewport', () => {
     act(() => environment.setMotion('full'));
     await waitFor(() => expect(viewer.motion).toBe('full'));
     expect(container.querySelector('.app')?.getAttribute('data-motion')).toBe('full');
+  });
+
+  it('sizes the view anew on a screen with another scale', async () => {
+    const viewer = new ViewerDouble();
+    const { environment } = renderShell({ viewer });
+    await screen.findByText(`${t('token.Extrude')} 1`);
+    const before = viewer.calls.filter((call) => call === 'resize').length;
+    act(() => environment.changePixelRatio());
+    expect(viewer.calls.filter((call) => call === 'resize')).toHaveLength(before + 1);
   });
 
   it('shows the view selector from its HUD button, until a click on one of its faces or beside them', async () => {
@@ -2090,9 +2192,15 @@ describe('Viewport', () => {
     const angle = screen.getByRole('textbox', { name: t('chamfer.angle') });
     fireEvent.change(angle, { target: { value: '90' } });
     expect(angle.getAttribute('aria-invalid')).toBe('true');
+    expect(angle.title).toBe(t('entry.aboveBelow', { low: '0°', high: '90°' }));
     expect(measure()).toEqual({ type: 'offsetAngle', width: 1, angle: DEFAULT_CHAMFER_ANGLE, flip: true });
+    // The draft still holds the angle from before, which the field no longer shows: OK waits.
+    const oks = () => screen.getAllByRole<HTMLButtonElement>('button', { name: t('common.ok') });
+    expect(oks().every((button) => button.disabled)).toBe(true);
     fireEvent.change(angle, { target: { value: '30' } });
     expect(angle.getAttribute('aria-invalid')).toBe('false');
+    expect(angle.title).toBe('');
+    expect(oks().every((button) => !button.disabled)).toBe(true);
     expect(measure()).toMatchObject({ type: 'offsetAngle', flip: true });
   });
 
