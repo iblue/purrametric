@@ -101,18 +101,17 @@ impl<P> SplitPlace<P> {
 }
 
 /// One edit of a batch. Each creates names, in this order: `AddPoint`, `AddEntity` and `AddConstraint` their object;
-/// `AddDerivation` the derivation, then its entities and its points in the order of what it yields; `Split` and `Trim`
-/// the pieces in the order along the entity, then the new points, then the new constraints (of a split at the nearest
-/// point the first new point is the one between the [`SPLIT_PIECES`] pieces); `AddShape` its entities, then its new
-/// points, then its constraints; `Extend` for a spline its new points and its new legs, then the constraint that keeps
-/// the new end on the target, if the target takes one, then for an arc whose middle something else holds its new middle
-/// and the constraint of the old one on the circle, if it stays;
-/// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); `Chamfer`
-/// the line, its two ends and its constraints (see [`SketchEdit::Chamfer`]); `Mirror` the
-/// images, each followed by its legs, then their new points, then the constraints; `AddPattern` the pattern and its
-/// steps (see [`SketchEdit::AddPattern`]), `SetPattern` its new steps; the others nothing. The points and the legs of
-/// the spline that the parallel of a freeform curve becomes with an edit ([`crate::released`]) are named by
-/// `ConvertSpline` alone.
+/// `AddDerivation` and `OffsetEntities` the derivation, then its entities and its points in the order of what it
+/// yields; `Split` and `Trim` the pieces in the order along the entity, then the new points, then the new constraints
+/// (of a split at the nearest point the first new point is the one between the [`SPLIT_PIECES`] pieces); `AddShape` its
+/// entities, then its new points, then its constraints; `Extend` for a spline its new points and its new legs, then the
+/// constraint that keeps the new end on the target, if the target takes one, then for an arc whose middle something
+/// else holds its new middle and the constraint of the old one on the circle, if it stays; `Fillet` the arc, its
+/// centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); `Chamfer` the line, its two ends
+/// and its constraints (see [`SketchEdit::Chamfer`]); `Mirror` the images, each followed by its legs, then their new
+/// points, then the constraints; `AddPattern` the pattern and its steps (see [`SketchEdit::AddPattern`]), `SetPattern`
+/// its new steps; the others nothing. The points and the legs of the spline that the parallel of a freeform curve
+/// becomes with an edit ([`crate::released`]) are named by `ConvertSpline` alone.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchEdit {
     /// A new point; in a planar sketch its z is discarded.
@@ -370,6 +369,27 @@ pub enum SketchEdit {
         /// What it yields, with the invariants of [`Derived`].
         derived: Derived,
     },
+    /// A new offset of entities of this sketch (see [`crate::own_offset`]): it follows them in every solve. A positive
+    /// distance moves a closed chain outward and an open one to the left of its first entity's direction, a negative
+    /// one to the other side. Fills a gap: the user offsets what is drawn in the open sketch. Refused with
+    /// [`SketchError::NotOffsettable`] for an entity without a parallel at that distance.
+    OffsetEntities {
+        /// How far, with the side as its sign: finite and not zero.
+        distance: f64,
+        /// The entities, at least one; the first of a chain gives it its direction.
+        entities: Vec<SketchRef>,
+        /// Whether what it yields is construction geometry.
+        construction: bool,
+    },
+    /// Change the distance of an offset of entities of this sketch; one of objects outside is changed with
+    /// [`SketchEdit::SetDerivationKind`] and refused here with [`SketchError::WrongEntityKind`]. What it still yields
+    /// keeps its name and the constraints on it.
+    SetOffsetDistance {
+        /// The derivation.
+        derivation: SketchRef,
+        /// How far, with the side as its sign: finite and not zero.
+        distance: f64,
+    },
     /// Delete a derivation with its entities and the constraints on them; a point of it the user still uses becomes
     /// a point of the user.
     RemoveDerivation {
@@ -475,11 +495,13 @@ impl Sketch {
     /// The working copy with `edits` in it, not solved, and per edit the names of what it created.
     ///
     /// # Errors
-    /// The first error of an edit (see the single methods).
+    /// The first error of an edit (see the single methods); [`SketchError::OffsetOfItself`]
+    /// ([`Sketch::offsets_in_order`]).
     ///
     /// # Cost
     /// The edits, each O(1) to O(entities + constraints), and after one that takes a pattern away that of
-    /// [`Sketch::settle_patterns`].
+    /// [`Sketch::settle_patterns`]; with a changed distance of an offset, one solve
+    /// ([`Sketch::with_offsets_moved_alone`]).
     fn applied(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let mut work = self.clone();
         let mut created: Vec<Vec<Name>> = Vec::with_capacity(edits.len());
@@ -492,6 +514,7 @@ impl Sketch {
                 work.settle_patterns()?;
             }
         }
+        work.offsets_in_order()?;
         work.release_relations();
         let moved = work.moved_since(self);
         work.lay_out_steps(self);
@@ -501,7 +524,7 @@ impl Sketch {
         }
         work.settle_copies()?;
         work.lay_out_followers(&moved, self);
-        Ok((work, created))
+        Ok((work.with_offsets_moved_alone(self), created))
     }
 
     /// The sketch solved with other values of its dimensions, for a regeneration, e.g. of an instance of a pattern that
@@ -1291,6 +1314,20 @@ impl Sketch {
                 }
                 self.add_derivation(*kind, sources.clone(), *construction, derived)
             }
+            SketchEdit::OffsetEntities {
+                distance,
+                entities,
+                construction,
+            } => {
+                self.refuse_spatial(None)?;
+                let entities = self.resolve_sources(entities, created)?;
+                self.offset_entities(*distance, &entities, *construction)
+            }
+            SketchEdit::SetOffsetDistance { derivation, distance } => {
+                let id = self.followed_derivation(derivation, created)?;
+                self.set_offset_distance(id, *distance)?;
+                Ok(Vec::new())
+            }
             SketchEdit::RemoveDerivation { derivation } => {
                 let id = self.derivation_id(&self.reference(derivation, created)?)?;
                 if self.boundary() == Some(id) {
@@ -1621,6 +1658,7 @@ impl Sketch {
             (None, None) => self.entity(id).geometry.leg_pairs(),
         };
         self.delete_legs(id, &legs);
+        self.let_go_of_offsets(id);
         for c in self.constraints_on_entity(id) {
             self.delete_constraint(c);
         }

@@ -354,9 +354,9 @@ export const en = {
     'Take the points where the selected edges, the edges of the selected faces and the selected curves of earlier ' +
     'sketches cross the plane of the sketch into it.',
   'tip.offsetEntities':
-    'Take the selected faces and edges of the model into the sketch moved sideways by a distance: outward of a ' +
-    'closed chain, to the left of an open one; a negative distance moves the other way. A curve of it follows the ' +
-    'model until you trim, extend or reshape it.',
+    'Move the selected curves sideways by a distance as new curves: those of the sketch, or faces and edges of the ' +
+    'model. Outward of a closed chain, to the left of an open one; a negative distance moves the other way. A curve ' +
+    'of it follows what it is made of until you trim, extend or reshape it.',
   'tip.silhouetteEntities':
     'Take the outline of the selected curved faces, seen along the normal of the sketch, into it, e.g. the sides of ' +
     'a shaft to dimension to.',
@@ -2586,8 +2586,8 @@ export const en = {
     'The model no longer yields {objects}, but the sketch still uses them. Remove what uses them or choose the ' +
     'geometry again.',
   'error.Sketch.NotOffsettable':
-    'The offset of {o0} degenerates: an arc would vanish, or neighbours no longer meet. Choose a smaller distance or ' +
-    'the other side.',
+    'The offset of {o0} degenerates: it would fold where the curve bends more tightly than the distance, cross ' +
+    'itself, or no longer meet its neighbours; points and text have none. Choose a smaller distance or the other side.',
   'error.Sketch.WallTooThick':
     'The wall is too thick for {o0}: its offset would vanish or turn inside out. Choose a smaller thickness or the ' +
     'other side.',
@@ -2635,6 +2635,8 @@ export const en = {
     '{o0} cannot be repeated: a curve taken from the model as it is, is not defined by points of the sketch. Take it out of the selection.',
   'error.Sketch.InstanceCount': 'A pattern has from 1 to {n1} instances ({n0} asked for).',
   'error.Sketch.SkipSeed': 'What a pattern repeats cannot be skipped, only its instances.',
+  'error.Sketch.OffsetOfItself':
+    '{o0} would follow itself: a curve it is made of ends on it. Leave the ends of that curve off the offset.',
   'error.Sketch.PatternOfItself':
     '{o0} belongs to the pattern itself or depends on it, so the pattern cannot follow it. Choose something else.',
   'error.Sketch.FollowsSeed': '{o0} is an instance of a pattern and follows its original. Change the original.',

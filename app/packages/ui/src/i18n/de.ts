@@ -370,9 +370,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Punkte, an denen die gewählten Kanten, die Kanten der gewählten Flächen und die gewählten Kurven früherer ' +
     'Skizzen die Ebene der Skizze durchstoßen, in die Skizze übernehmen.',
   'tip.offsetEntities':
-    'Die gewählten Flächen und Kanten des Modells um einen Abstand seitlich versetzt in die Skizze übernehmen: nach ' +
-    'außen bei einer geschlossenen Kette, nach links bei einer offenen; ein negativer Abstand versetzt zur anderen ' +
-    'Seite. Eine Kurve davon folgt dem Modell, bis sie getrimmt, verlängert oder umgeformt wird.',
+    'Die gewählten Kurven um einen Abstand seitlich versetzt als neue Kurven anlegen: Kurven der Skizze oder Flächen ' +
+    'und Kanten des Modells. Nach außen bei einer geschlossenen Kette, nach links bei einer offenen; ein negativer ' +
+    'Abstand versetzt zur anderen Seite. Eine Kurve davon folgt dem, woraus sie entstanden ist, bis sie getrimmt, ' +
+    'verlängert oder umgeformt wird.',
   'tip.silhouetteEntities':
     'Den Umriss der gewählten gekrümmten Flächen, entlang der Normalen der Skizze gesehen, in die Skizze übernehmen, ' +
     'z. B. die Seiten einer Welle zum Bemaßen.',
@@ -2714,8 +2715,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.Lost':
     'Das Modell liefert {objects} nicht mehr, die Skizze verwendet sie aber noch. Entfernen, was sie verwendet, oder die Geometrie neu wählen.',
   'error.Sketch.NotOffsettable':
-    'Der Versatz von {o0} entartet: Ein Bogen würde verschwinden, oder Nachbarn treffen sich nicht mehr. Einen ' +
-    'kleineren Abstand oder die andere Seite wählen.',
+    'Der Versatz von {o0} entartet: Er würde sich falten, wo die Kurve enger gekrümmt ist als der Abstand, sich ' +
+    'selbst schneiden oder seine Nachbarn nicht mehr treffen; Punkte und Texte haben keinen. Einen kleineren ' +
+    'Abstand oder die andere Seite wählen.',
   'error.Sketch.WallTooThick':
     'Die Wand ist für {o0} zu dick: Ihr Versatz würde verschwinden oder sich umstülpen. Eine kleinere Dicke oder die ' +
     'andere Seite wählen.',
@@ -2765,6 +2767,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{o0} lässt sich nicht wiederholen: Eine Kurve, die unverändert aus dem Modell stammt, ist nicht durch Punkte der Skizze bestimmt. Das Element aus der Auswahl nehmen.',
   'error.Sketch.InstanceCount': 'Ein Muster hat 1 bis {n1} Instanzen (gewünscht: {n0}).',
   'error.Sketch.SkipSeed': 'Was ein Muster wiederholt, lässt sich nicht überspringen, nur seine Instanzen.',
+  'error.Sketch.OffsetOfItself':
+    '{o0} würde sich selbst folgen: Eine Kurve, aus der der Versatz entstanden ist, endet auf ihm. Die Enden dieser ' +
+    'Kurve nicht auf den Versatz legen.',
   'error.Sketch.PatternOfItself':
     '{o0} gehört zum Muster selbst oder hängt von ihm ab; das Muster kann ihm nicht folgen. Etwas anderes wählen.',
   'error.Sketch.FollowsSeed': '{o0} ist eine Instanz eines Musters und folgt ihrem Original. Das Original ändern.',

@@ -147,6 +147,8 @@ The side of an open chain used to be the left of its first curve in every case, 
 
 A normal per lane of the faces taken, and per curve of an open chain a projection of its middle and its length.
 
+The offset of what is drawn in the sketch itself, and the kinds, joints and refusals of every offset: [sketch-offset.md](sketch-offset.md).
+
 ### What the user takes over from an offset
 
 **Status:** built (2026-12-26), to be signed off.

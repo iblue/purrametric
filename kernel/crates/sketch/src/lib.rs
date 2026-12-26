@@ -63,6 +63,7 @@ mod contours;
 mod copies;
 mod corner;
 mod curve;
+mod curve_change;
 mod curve_on_faces;
 mod cut;
 mod cut_corner;
@@ -90,6 +91,7 @@ mod mirror;
 mod offset;
 mod order;
 mod own_nodes;
+mod own_offset;
 mod path;
 mod pattern;
 mod pieces;
@@ -181,6 +183,8 @@ mod mirror_tests;
 #[cfg(test)]
 mod model_tangency_tests;
 #[cfg(test)]
+mod own_offset_tests;
+#[cfg(test)]
 mod pattern_tests;
 #[cfg(test)]
 mod place_tests;
@@ -226,7 +230,8 @@ pub use contours::SketchContour;
 pub use curve::{EntityCurve, NamedCurve};
 pub use curve_on_faces::CurveOnFaces;
 pub use derivation::{
-    Derivation, DerivationKind, Derived, DerivedAlias, DerivedEntity, DerivedKey, DerivedPoint, OffsetSides, Wholes,
+    Derivation, DerivationKind, Derived, DerivedAlias, DerivedEntity, DerivedKey, DerivedPoint, OffsetSides,
+    OffsetSource, Wholes,
 };
 pub use detach::CopyLoss;
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};

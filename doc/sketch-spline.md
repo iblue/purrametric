@@ -39,7 +39,7 @@ A curve shaped by its control points outside a sketch, rebuilt from Edges, sketc
 | split, trim | pieces with the parameters of the original (see Pieces) | – |
 | extend, open | the same curve and its prolongation, up to the other curve (see Extension) | `NoIntersection` if the prolongation does not meet it |
 | extend, closed | – | `WrongEntityKind` |
-| offset | – | `NotOffsettable` |
+| offset | a fixed curve within the linear resolution of the parallel, which follows the spline ([sketch-offset.md](sketch-offset.md)) | `NotOffsettable` where it would fold or cross itself |
 | own parameters that are not valid (not one per point, not ascending from 0 to 1) or on a closed spline | – | `Degenerate` on insertion |
 | a fit point is deleted, enough remain (open two, closed three) | through the remaining points; a derivative at the deleted end goes with it, the new end is natural | – |
 | a fit point is deleted, too few remain | none: the point is needed for the spline, it goes with it like a line with its end (the UI then does not offer deleting the point) | – |
