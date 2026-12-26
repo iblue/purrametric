@@ -493,11 +493,7 @@ test('a gear between the rims of two pins on one axis takes the lower pin round 
       { at: along([HOLE[0], HOLE[1], HALF_PIN], camera, RADIUS), object: 'edge' },
       { at: along([HOLE[0], HOLE[1], ABOVE[2] + HALF_PIN], camera, RADIUS), object: 'edge' },
     ],
-    values: async () => {
-      const ratio = leftColumn(page).getByRole('textbox', { name: 'Ratio', exact: true });
-      await ratio.fill(String(GEAR_RATIO));
-      await ratio.press('Enter');
-    },
+    values: () => leftColumn(page).getByRole('textbox', { name: 'Ratio', exact: true }).fill(String(GEAR_RATIO)),
   });
   expect((await assemblyOf(page))?.mates).toEqual([
     { kind: 'concentric', status: 'holds' },
