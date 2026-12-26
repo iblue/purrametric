@@ -14,7 +14,7 @@ import {
   type Viewer,
 } from '@purrametric/viewer/api';
 
-import type { FeatureMarker, MarkerLook } from '../features/feature-module';
+import type { FeatureMarker, MarkerLook, TagLook } from '../features/feature-module';
 import { changeDraft } from '../features/pages';
 import { withFeature } from '../features/registry';
 import { type Locale, translate } from '../i18n/i18n';
@@ -33,6 +33,9 @@ type Marker = FeatureMarker<Spec>;
  */
 export const TAG_HIT_PX = 17;
 
+/** The colour of a tag that warns: a dark amber, readable on the light box and apart from the red of an error. */
+const WARNING_COLOR = '#b45309';
+
 /** How far from its point a marker of a look takes the pointer, in CSS pixels. */
 export function markerReach(look: MarkerLook): number {
   switch (look.kind) {
@@ -42,6 +45,14 @@ export function markerReach(look: MarkerLook): number {
     case 'tag':
       return TAG_HIT_PX;
   }
+}
+
+/** The text of a tag in the language `locale`, the texts it holds with it. */
+function tagText(locale: Locale, { text, values = {} }: TagLook): string {
+  const params = Object.entries(values).map(
+    ([name, value]) => [name, typeof value === 'number' ? value : translate(locale, value.key)] as const,
+  );
+  return translate(locale, text, Object.fromEntries<string | number>(params));
 }
 
 /** The largest reach of a marker of any look (see `markerReach`). */
@@ -83,8 +94,8 @@ export function markerAt<S>(
 
 /**
  * Draws a marker: a knob, a ring of the size of a knob, or the text of a tag in the language of the UI in a box centred
- * at its point, outlined when emphasized; in the colour of the marks, emphasized in that of the hover. Nothing for a
- * marker behind the camera.
+ * at its point, outlined when emphasized; in the colour of the marks, a tag that warns in that of a warning, emphasized
+ * in that of the hover. Nothing for a marker behind the camera.
  *
  * # Preconditions
  * None.
@@ -110,8 +121,8 @@ export function paintMarker<S>(
       return;
     case 'tag':
       paintValueLabel(context, at, {
-        text: translate(locale, marker.look.text),
-        color,
+        text: tagText(locale, marker.look),
+        color: marker.look.warns === true && !emphasized ? WARNING_COLOR : color,
         selected: false,
         outlined: emphasized,
       });

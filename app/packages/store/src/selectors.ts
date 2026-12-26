@@ -36,8 +36,8 @@ export function shownAnswer(preview: PreviewState): PreviewAnswer | null {
 }
 
 /**
- * The opaque, pickable view: the visible input before the edited feature in Ghost and None, its immediate result
- * in Full once available. An open sketch uses its input; the model uses the applied part at rollback.
+ * The opaque, pickable view: the visible input before the edited feature in Ghost and None and while the user compares
+ * the two, its immediate result in Full once available. An open sketch uses its input; the model uses the applied part at rollback.
  *
  * # Preconditions
  * None.
@@ -46,6 +46,7 @@ export function activeView(mode: Mode): ViewKind {
   if (
     mode.kind === 'editFeature' &&
     mode.draft.previewMode === 'full' &&
+    mode.draft.compared !== true &&
     shownAnswer(mode.draft.preview)?.status === 'shown'
   ) {
     return 'Preview';

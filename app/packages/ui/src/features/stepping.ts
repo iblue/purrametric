@@ -116,14 +116,23 @@ export function stepped(unit: ExpressionUnit, value: number, steps: number, rang
 }
 
 /**
+ * The whole number of steps of `step` nearest to `value`.
+ *
+ * # Preconditions
+ * `step` is above 0.
+ */
+export function onSteps(value: number, step: number): number {
+  return Math.round(value / step) * step;
+}
+
+/**
  * The value a drag of a mark reaches at `value`: the nearest step, bounded as `bounded` says.
  *
  * # Preconditions
  * None.
  */
 export function snapped(unit: ExpressionUnit, value: number, range: ValueRange): number {
-  const step = VALUE_STEPS[unit];
-  return bounded(unit, Math.round(value / step) * step, range);
+  return bounded(unit, onSteps(value, VALUE_STEPS[unit]), range);
 }
 
 /**

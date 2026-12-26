@@ -134,6 +134,9 @@ function withAngle(extent: Extent, parameter: Revived<FeatureParameter>, angle: 
     case 'moveWeight':
     case 'width':
     case 'moveRadius':
+    case 'softness':
+    case 'tension':
+    case 'fullness':
       return null;
   }
 }
@@ -198,6 +201,9 @@ export const REVOLVE_MEASURES: FeatureMeasures<RevolveSpec> = {
       case 'moveWeight':
       case 'width':
       case 'moveRadius':
+      case 'softness':
+      case 'tension':
+      case 'fullness':
         return null;
     }
   },

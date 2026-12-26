@@ -1,10 +1,10 @@
 // The drag of an offset by the manipulator, shared by the handles that move control points (those of an Edit Curve and
 // those of the net of a Freeform): which handles of the manipulator move a point (the arrows and the squares), the
-// plane a drag of the knob of a point moves it in, and the offset a drag reaches, each component it changes on the
-// steps of a length. Screen work alone: the travel of the pointer along the projected axes; the kernel moves the points.
+// plane a drag of the knob of a point moves it in, and the offset a drag reaches, each component it changes on whole
+// steps. Screen work alone: the travel of the pointer along the projected axes; the kernel moves the points.
 import { screenLength, type ScreenPoint } from '@purrametric/viewer/api';
 
-import { snapped } from '../features/stepping';
+import { onSteps, VALUE_STEPS } from '../features/stepping';
 import {
   AXIS_INDICES,
   type AxisIndex,
@@ -83,14 +83,19 @@ export function changedComponents(handle: Handle): readonly AxisIndex[] {
 
 /**
  * The offset a drag reaches with the pointer at `screen`: each component the handle moves along changed by the travel
- * of the pointer along that axis of the frame from the grab (see `shiftOf`), on the steps of a length (see `snapped`);
- * the other components as they were. None where the manipulator gives no travel (an end of an axis behind the camera,
+ * of the pointer along that axis of the frame from the grab (see `shiftOf`), on whole steps of `step` mm; the other
+ * components as they were. None where the manipulator gives no travel (an end of an axis behind the camera,
  * a plane seen edge on).
  *
  * # Preconditions
- * An arrow of `drag` is one the manipulator shows for its frame: its axis is not seen end on.
+ * An arrow of `drag` is one the manipulator shows for its frame: its axis is not seen end on. `step` is above 0.
  */
-export function draggedOffset(project: Projection, drag: OffsetDrag, screen: ScreenPoint): Offset | null {
+export function draggedOffset(
+  project: Projection,
+  drag: OffsetDrag,
+  screen: ScreenPoint,
+  step: number = VALUE_STEPS.length,
+): Offset | null {
   // Read in the axes of the world, the shift of the frame's axes gives the travel along each of them.
   const travel = shiftOf(project, drag.frame, drag.handle, WORLD_FRAME_AXES, drag.grab, screen);
   if (travel === null) {
@@ -98,7 +103,7 @@ export function draggedOffset(project: Projection, drag: OffsetDrag, screen: Scr
   }
   const offset: [number, number, number] = [drag.offset[0], drag.offset[1], drag.offset[2]];
   for (const c of changedComponents(drag.handle)) {
-    offset[c] = snapped('length', drag.offset[c] + travel[c], 'any');
+    offset[c] = onSteps(drag.offset[c] + travel[c], step);
   }
   return offset;
 }

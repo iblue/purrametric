@@ -13,6 +13,8 @@ export type NoticeMessage =
   | { readonly kind: 'featureFailed'; readonly error: Revived<ErrorView> }
   /** The kernel's session ended; the part is restored from the last autosave. */
   | { readonly kind: 'sessionLost'; readonly cause: SessionLossCause }
+  /** The page took back the last drag or press of a tool, whose result the kernel could not build. */
+  | { readonly kind: 'moveTakenBack'; readonly error: Revived<ErrorView> }
   /** The kernel stopped a request the user cancelled; the part is as it was before the request. */
   | { readonly kind: 'stopped' }
   /** The autosaved part did not open, so the session began with an empty part; the autosave stays until it changes. */

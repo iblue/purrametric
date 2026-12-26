@@ -41,6 +41,7 @@ import {
   EMPTY_VIEWS,
   type InterferenceOptionsView,
   type InterferenceRegionView,
+  type LightestNetView,
   type MateKindCode,
   type MateReferenceView,
   type MeshQualityView,
@@ -81,6 +82,15 @@ import {
   withPlaced,
 } from './assembly';
 
+import {
+  type DraftHistory,
+  type DraftMove,
+  draftAfter,
+  draftBefore,
+  EMPTY_DRAFT_HISTORY,
+  stepRecorder,
+  withStep,
+} from './draft-history';
 import { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
 import {
   type IndexField,
@@ -267,6 +277,8 @@ export interface AppState {
    * them (see `AppActions.meetNeighbour`); empty without an open sketch and outside an edit in context.
    */
   readonly neighbours: readonly Neighbour[];
+  /** The steps of the open page of a feature, which its undo goes back over; empty without one. */
+  readonly draftHistory: DraftHistory;
   /** Messages for the user, oldest first. */
   readonly notices: readonly Notice[];
   readonly requestLog: readonly RequestLogEntry[];
@@ -661,6 +673,17 @@ export interface AppActions {
     variables: readonly Revived<VariableView>[],
     renames: readonly (readonly [string, string])[],
   ): Promise<VariablesOutcome>;
+  /** Shows the input of the open page in place of its preview while `compared`, and the preview again after. */
+  setCompared(compared: boolean): void;
+  /**
+   * The net with the fewest control points that stays within `tolerance` mm of the face at the index `face` of the
+   * Freeform of the open page, with its direction, corners and conditions; none if none of those the kernel tries does,
+   * without the page of a Freeform, and where the kernel refuses to build one, which it reports. Changes nothing.
+   *
+   * # Preconditions
+   * `tolerance` is above 0.
+   */
+  lightestFreeform(face: number, tolerance: number): Promise<Revived<LightestNetView> | null>;
   /** Changes the display mode of the current edit. None drops queued previews locally and sends no request. */
   setPreviewMode(mode: PreviewMode): void;
   /**
@@ -677,6 +700,18 @@ export interface AppActions {
    * flat together: the page keeps those it had.
    */
   tryDraft(spec: Spec, preview: boolean, awaiting?: readonly string[]): void;
+  /**
+   * Puts `spec` in the place of the parameters of the open page where both give the same result, e.g. the sum the kernel
+   * reported in the place of its summands: the preview shown stays, and it is no step of the page.
+   *
+   * # Preconditions
+   * The kernel reported with the preview shown that `spec` gives the same result as the parameters of the draft.
+   */
+  settleDraft(spec: Spec): void;
+  /** Takes the last change of the open page back and previews it; nothing without one. */
+  undoDraft(): void;
+  /** Makes the change of the open page taken back last again and previews it; nothing without one. */
+  redoDraft(): void;
   /**
    * Applies the draft and closes the page; a new sketch, planar or 3D, opens for editing. Resolves whether it was
    * applied. A call for the same page before the kernel has answered the one before applies nothing more and resolves
@@ -945,6 +980,7 @@ const INITIAL_STATE: AppState = {
   mode: MODEL_MODE,
   sketch: null,
   neighbours: [],
+  draftHistory: EMPTY_DRAFT_HISTORY,
   sketchChanges: 0,
   subd: null,
   flat: null,
@@ -1052,6 +1088,8 @@ export function createApp(dependencies: AppDependencies): App {
   let judging = false;
   /** Whether the user drags a value of the open page (see `AppActions.setDragging`). */
   let dragging = false;
+  /** Which changes of the open page begin a step of its history. */
+  const recorder = stepRecorder();
   /** Whether the preview asked for last was coarse, so that the end of the drag asks for it at rest. */
   let previewedCoarse = false;
   /** The pending refresh of the views once the size of a pixel rested, if one is pending. */
@@ -1500,6 +1538,7 @@ export function createApp(dependencies: AppDependencies): App {
       mode: MODEL_MODE,
       sketch: null,
       neighbours: [],
+      draftHistory: EMPTY_DRAFT_HISTORY,
       subd: null,
       flat: null,
       selection: [],
@@ -1742,6 +1781,24 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState({ mode: { kind: 'editFeature', draft } });
   };
 
+  /** Notes in the history of the page that `draft` changes to the parameters `spec`, if that begins a step. */
+  const recordStep = (draft: FeatureDraft, spec: Spec) => {
+    if (recorder.begins(draft.spec, spec, dependencies.now(), dragging)) {
+      store.setState((state) => ({ draftHistory: withStep(state.draftHistory, draft) }));
+    }
+  };
+
+  /** Shows the draft `move` leads to, with its history, and previews it; nothing for none. */
+  const goTo = (move: DraftMove | null) => {
+    if (move === null) {
+      return;
+    }
+    recorder.rest();
+    store.setState({ draftHistory: move.history });
+    setDraft(move.draft);
+    void preview(move.draft, move.draft.previewable);
+  };
+
   /**
    * Changes the draft of the open page and previews it; with `decided`, the kernel decides whether the change stands
    * (see `tryDraft`).
@@ -1756,6 +1813,10 @@ export function createApp(dependencies: AppDependencies): App {
     const draft = currentDraft();
     if (!draft) {
       return;
+    }
+    // The answer to picks belongs to the step of the picks.
+    if (!(draft.picks && draft.picks.offered === null)) {
+      recordStep(draft, spec);
     }
     const expressions = withNumbers(draft.expressions, dependencies.specNumbers(spec));
     const next: FeatureDraft = {
@@ -2268,8 +2329,9 @@ export function createApp(dependencies: AppDependencies): App {
         ...(picks && { picks: { objects: picks, offered: picks.length === 0 ? [] : null } }),
       };
       const page = ++featurePageNumber;
+      recorder.rest();
       setDraft(draft);
-      store.setState({ selection: [], hover: null, hoverReference: false });
+      store.setState({ selection: [], hover: null, hoverReference: false, draftHistory: EMPTY_DRAFT_HISTORY });
       if (target !== null) void readFeatureInput(target, page);
       void preview(draft, wanted);
     },
@@ -2286,6 +2348,22 @@ export function createApp(dependencies: AppDependencies): App {
       }
     },
 
+    setCompared(compared) {
+      const draft = currentDraft();
+      if (draft !== null && (draft.compared ?? false) !== compared) {
+        setDraft({ ...draft, compared });
+      }
+    },
+
+    async lightestFreeform(face, tolerance) {
+      const draft = currentDraft();
+      if (draft === null || draft.spec.type !== 'freeform') {
+        return null;
+      }
+      const outcome = await send({ type: 'lightestFreeform', edit: draftEdit(draft), face, tolerance });
+      return outcome.kind === 'ok' && outcome.body.type === 'lightestFreeform' ? outcome.body.net : null;
+    },
+
     updateDraft(spec, wanted, awaiting, picks) {
       changeDraft(spec, wanted, awaiting, picks, false);
     },
@@ -2294,11 +2372,30 @@ export function createApp(dependencies: AppDependencies): App {
       changeDraft(spec, wanted, awaiting, undefined, true);
     },
 
+    settleDraft(spec) {
+      const draft = currentDraft();
+      if (draft !== null) {
+        recorder.rest();
+        setDraft({ ...draft, spec, accepted: spec });
+      }
+    },
+
+    undoDraft() {
+      const draft = currentDraft();
+      goTo(draft === null ? null : draftBefore(store.getState().draftHistory, draft));
+    },
+
+    redoDraft() {
+      const draft = currentDraft();
+      goTo(draft === null ? null : draftAfter(store.getState().draftHistory, draft));
+    },
+
     setExpression(number, text) {
       const draft = currentDraft();
       if (draft === null) {
         return;
       }
+      recordStep(draft, draft.spec);
       const next = { ...draft, expressions: withExpression(draft.expressions, number, text) };
       setDraft(next);
       void preview(next, next.previewable);
@@ -2731,6 +2828,7 @@ export function createApp(dependencies: AppDependencies): App {
         return;
       }
       dragging = now;
+      recorder.rest();
       const draft = currentDraft();
       if (!now && previewedCoarse && draft !== null && draft.preview.status !== 'none') {
         void preview(draft, true);

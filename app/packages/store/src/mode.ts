@@ -105,6 +105,11 @@ export interface FeatureDraft {
   /** Whether the feature module can preview these parameters, independent of the chosen display mode. */
   readonly previewable: boolean;
   readonly previewMode: PreviewMode;
+  /**
+   * Whether the 3D view shows the input of the feature for a moment in place of the preview, which stays: while the user
+   * holds the button that compares them. Absent for no.
+   */
+  readonly compared?: boolean;
   /** The visible original input used for drawing and picking; Main until the kernel supplies Base. */
   readonly reference: ViewKind;
   readonly preview: PreviewState;

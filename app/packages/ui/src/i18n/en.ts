@@ -176,6 +176,7 @@ export const en = {
   'log.request.continuity': 'Check continuity',
   'log.request.comb': 'Curvature combs',
   'log.request.curvatureMap': 'Curvature map',
+  'log.request.lightestFreeform': 'Find the lightest net',
   'log.request.curvatureAt': 'Curvature at a point',
   'log.request.interference': 'Interference detection',
   'log.request.interferenceRegion': 'Region of a pair of solids',
@@ -339,9 +340,10 @@ export const en = {
   'tip.meowNurbs':
     'Fill a closed boundary of edges and curves of sketches with the fairest NURBS surface, tangent or curvature continuous to the faces beside it.',
   'tip.freeform':
-    'Move control points of a face rebuilt as a NURBS surface; its edges keep their continuity to the faces beside them.',
+    'Shape a face at its control points, soften it or give it a lighter net; its edges keep their continuity to the faces beside them.',
   'tip.rebuildFace':
     'Rebuild faces as NURBS surfaces of a chosen degree and number of spans, keeping their edges and their continuity.',
+  'tip.alignSurface': 'Bring the open edge of a surface to an edge of another sheet, with a chosen continuity.',
   'tip.trimSurface': 'Trim surface bodies at a body or a plane and keep the pieces on one side of it.',
   'tip.cutWithSurface': 'Cut solids at a surface or a plane and keep the part on one side of it.',
   'tip.finishSketch': 'Close the sketch; the part is rebuilt with it.',
@@ -1315,12 +1317,8 @@ export const en = {
   'freeform.edges': 'Edges',
   'freeform.edgesHint': 'Click the tag of an edge to change its continuity. Free is offered on open edges only.',
   'freeform.free': 'Free',
-  'freeform.edits': 'Edits',
-  'freeform.editsHint':
-    'Pick control points of the net (Shift adds, Alt a row, Alt + Shift a column) and drag the arrows.',
-  'freeform.editsOneFace': 'Edits move the control points of one face: pick a single face to edit its net.',
-  'freeform.entry': 'Entry {n0}: {n1} control points',
-  'freeform.frame': 'Frame',
+  'freeform.edits': 'Named moves',
+  'freeform.entry': 'Move {n0}: {n1} control points',
   'freeform.frameWorld': 'World',
   'freeform.frameSurface': 'Surface',
   'freeform.framePlane': 'Plane',
@@ -1331,8 +1329,75 @@ export const en = {
   'freeform.radius': 'Falloff',
   'freeform.symmetric': 'Symmetric to',
   'freeform.enabled': 'Enabled',
-  'freeform.deleteEntry': 'Delete the entry',
+  'freeform.deleteEntry': 'Delete the move',
   'freeform.kept': '{n0} % kept',
+  'freeform.alignCommand': 'Align',
+  'freeform.reopened': 'This Freeform shaped the face before. It goes on here instead of adding a second one.',
+  'freeform.newStep': 'New step',
+  'freeform.newStepTip': 'Leave this Freeform as it is and shape its result in a feature of its own',
+  'freeform.shape': 'Shape',
+  'freeform.shapeHint':
+    'Drag a point of the net along the normal of the face. Click a line for its row, draw a box from beside the net, Shift for fine.',
+  'freeform.pickedHint': '{n0} control points picked. Drag one, or an arrow; Escape lets them go.',
+  'freeform.along': 'Move along',
+  'freeform.even': 'Even out',
+  'freeform.evenFull': 'Both',
+  'freeform.evenFullTip': 'Bring the picked control points, or without any all of them, halfway to an even net',
+  'freeform.evenHeight': 'Height',
+  'freeform.evenHeightTip':
+    'Halfway to an even net along the normal only: takes out waves and leaves the lines where they run',
+  'freeform.evenFlow': 'Flow',
+  'freeform.evenFlowTip':
+    'Halfway to an even net along the face only: spreads the lines and leaves the shape nearly as it is',
+  'freeform.addRows': 'Add rows',
+  'freeform.addRowsTip': 'A finer net of the same shape, for changes in a smaller area',
+  'freeform.nameMove': 'Named move',
+  'freeform.nameMoveTip': 'A move of the picked control points with values of its own on this page',
+  'freeform.compare': 'Compare',
+  'freeform.compareTip': 'Hold to see the faces as they were before this feature',
+  'freeform.removeShaping': 'Remove shaping',
+  'freeform.removeShapingTip': 'Take out everything shaped by hand and keep the net and the edges',
+  'freeform.showNet': 'Show net',
+  'freeform.needles': 'Show deviation',
+  'freeform.deviation': 'Farthest from before',
+  'freeform.farthest': '{n0} mm',
+  'freeform.farthestScaled': '{n0} mm, shown × {n1}',
+  'freeform.moved': 'Moved',
+  'freeform.corners': 'Corners',
+  'freeform.cornersHint':
+    'Optional: pick the four vertices between which the sides of the net run, for a face without four clear corners.',
+  'freeform.softness': 'Softness',
+  'freeform.tolerance': 'Tolerance',
+  'freeform.lightest': 'Lightest net',
+  'freeform.lightestTip': 'Find the net with the fewest control points that stays within the tolerance of the face',
+  'freeform.lightestFound': 'Found: at most {n0} mm from the face.',
+  'freeform.lightestMissing': 'No light net lies within this tolerance.',
+  'freeform.ownNet': "The face's own net",
+  'freeform.ownNetTip': 'Take the degree and the spans the face has now',
+  'freeform.netFixed': 'The direction and the corners stay while the net is shaped by hand.',
+  'freeform.turn': 'Turn U and V',
+  'freeform.turnTip': 'Let U run along the other sides',
+  'freeform.align': 'Bring to another sheet',
+  'freeform.alignHint': 'Optional: pick an open edge of a face, then the edge it is to lie on.',
+  'freeform.target': 'Target edge',
+  'freeform.targetHint': 'Pick the edge of the other sheet.',
+  'freeform.bringTo': 'Bring to an edge',
+  'freeform.bringToTip': 'Bring this open edge to an edge of another sheet',
+  'freeform.targetPart': 'Reaches',
+  'freeform.targetWhole': 'The whole edge',
+  'freeform.targetBeside': 'The part beside it',
+  'freeform.tension': 'Tension',
+  'freeform.fullness': 'Fullness',
+  'freeform.blend': 'Rows that follow',
+  'freeform.edgeLabel': '{n0} · {edge}',
+  'freeform.joint': 'Joint',
+  'freeform.jointSymbol': '⋯',
+  'freeform.tag': '{n0} · {condition}',
+  'freeform.tagMissed': '{n0} · {condition} missed',
+  'freeform.missG0': 'Gap of up to {value} mm',
+  'freeform.missG1': 'Misses G1 by up to {value}°',
+  'freeform.missG2': 'Misses G2 by up to {value} 1/mm',
+  'freeform.missG3': 'Misses G3 by up to {value} 1/mm²',
   'trimSurface.section': 'Trim surface',
   'trimSurface.targets': 'Surfaces to trim',
   'trimSurface.targetsHint': 'Pick a face of each surface body to trim.',
@@ -1472,7 +1537,10 @@ export const en = {
   'parameter.moveOffset': 'Offset of a move',
   'parameter.moveWeight': 'Weight of a move',
   'parameter.width': 'Width',
-  'parameter.moveRadius': 'Falloff of an entry',
+  'parameter.moveRadius': 'Falloff of a move',
+  'parameter.softness': 'Softness of a net',
+  'parameter.tension': 'Tension of a joint',
+  'parameter.fullness': 'Fullness of a joint',
   'pattern.skipSection': 'Instances to skip',
   'pattern.skip': 'Skipped',
   'pattern.skipHint': 'Click the marker of an instance in the view.',
@@ -1704,6 +1772,7 @@ export const en = {
   'log.status.unavailable': 'No kernel',
 
   'notice.stopped': 'Cancelled.',
+  'notice.moveTakenBack': 'The move was taken back. {cause}',
   'notice.cancelled': 'Cancelled. The part was restored from its last saved state.',
   'notice.crashed': 'The kernel stopped with an internal error. The part was restored from its last saved state.',
   'notice.expired': 'The kernel no longer knew the session. The part was restored from its last saved state.',
@@ -1912,6 +1981,12 @@ export const en = {
   'warning.Freeform.EditsBound':
     'Entry {n0} moves nothing: the held edges bind all its control points. Use more spans.',
   'warning.Freeform.EditsReplaced': 'Entry {n0} was made on another net and is applied approximately.',
+  'warning.Freeform.ContinuityMissed.G1':
+    'The net misses G1 at {o0} by up to {a0}°. More spans or a higher degree can help.',
+  'warning.Freeform.ContinuityMissed.G2':
+    'The net misses G2 at {o0} by up to {n0} 1/mm. More spans or a higher degree can help.',
+  'warning.Freeform.ContinuityMissed.G3':
+    'The net misses G3 at {o0} by up to {n0} 1/mm². More spans or a higher degree can help.',
   'warning.Rib.PartlyOpen':
     'Beside the curves {objects}, the bodies do not close off every part of the rib: the open parts are left out.',
   'warning.Sweep.SelfIntersecting':
@@ -1991,6 +2066,12 @@ export const en = {
   'error.Parameter.EditsNeedOneFace': 'Edits move the control points of one face, but {n0} faces are chosen.',
   'error.Parameter.EntryWithoutPoints': 'Entry {n0} moves no control point.',
   'error.Parameter.EntryPointOutside': 'Entry {n0} names the control point ({n1}, {n2}), which its net does not have.',
+  'error.Parameter.SoftnessOutOfRange': 'The softness must not be negative (it is {n0}).',
+  'error.Parameter.CornersNotFour': 'A net has four corners, but {n0} are picked.',
+  'error.Parameter.JointOutOfRange':
+    'The tension of edge condition {n0} must be greater than 0 and its fullness a number (it is {n1}).',
+  'error.Parameter.InvalidLayer': 'The shaping {n0} does not fit its net.',
+  'error.Parameter.InvalidStroke': 'Stroke {n0} cannot be applied.',
   'error.Parameter.LengthUnmeasured': 'The length of {o0} could not be measured.',
   'error.Parameter.NoDirection':
     '{o0} gives no direction. Choose a straight or circular edge, a line or circle of a sketch, a planar or round face, or a plane.',
@@ -2482,8 +2563,6 @@ export const en = {
   'error.Operation.Freeform.NoTarget': 'The face beside {o0} cannot be measured along the edge to keep its continuity.',
   'error.Operation.Freeform.EdgeOff':
     'The net cannot reach {o0}: it lies up to {n0} mm from the edge. More spans or a higher degree can help.',
-  'error.Operation.Freeform.ContinuityMissed':
-    'The net misses G{n0} at {o0} (measured {n1}). More spans or a higher degree can help.',
   'error.Operation.Freeform.BaseFolds':
     'The rebuilt net of {o0} folds over itself. More spans or another direction can help.',
   'error.Operation.Freeform.Folds':
@@ -2492,6 +2571,17 @@ export const en = {
   'error.Operation.Freeform.NotSymmetric':
     'Entry {n0} is mirrored, but the net of {o0} is not symmetric about its plane.',
   'error.Operation.Freeform.NotConverged': 'The net of {o0} did not settle to keep its edges.',
+  'error.Operation.Freeform.TargetRefused.Shared':
+    'An edge can only be brought to {o0} if it is open; this one belongs to two faces.',
+  'error.Operation.Freeform.TargetRefused.OnRebuilt':
+    '{o0} belongs to a face that is rebuilt here and cannot be the target.',
+  'error.Operation.Freeform.TargetRefused.NoFace':
+    '{o0} has no face to keep a continuity to. Choose G0, or an edge of a face.',
+  'error.Operation.Freeform.TargetRefused.NothingBeside':
+    'No part of {o0} lies beside the edge. Let it reach the whole edge.',
+  'error.Operation.Freeform.CornersNotOnFace':
+    'The four corners must be different vertices of the outer boundary of {o0}.',
+  'error.Operation.Freeform.LayerFolds': 'The shaping folds the net of {o0} over itself.',
   'error.Operation.Offset.NothingLeft':
     'Nothing is left of the offset: the distance reaches the centre of curvature of every face. It has to be less than {n0} mm, the radius of {o0}, or go to the other side.',
   'error.Operation.Offset.SurfaceEnds':

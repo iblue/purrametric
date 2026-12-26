@@ -233,8 +233,13 @@ export function shownHandles(project: Projection, frame: ManipulatorFrame, pixel
   return shown;
 }
 
-/** The distance of a point from a segment on the screen. */
-function distanceToSegment(p: ScreenPoint, a: ScreenPoint, b: ScreenPoint): number {
+/**
+ * The distance of a point from a segment on the screen.
+ *
+ * # Preconditions
+ * None.
+ */
+export function distanceToSegment(p: ScreenPoint, a: ScreenPoint, b: ScreenPoint): number {
   const [dx, dy] = [b.x - a.x, b.y - a.y];
   const squared = dx * dx + dy * dy;
   const t = squared === 0 ? 0 : Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / squared));

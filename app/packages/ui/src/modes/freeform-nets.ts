@@ -1,417 +1,560 @@
-// The nets of a Freeform in the 3D view while its page is open. With the preview the kernel reports per rebuilt face
-// its net after the entries, the control points the held edges bind, the frame of the base net at every control point
-// and the axes of the frame of every entry. Every net shows with its rows and columns, a knob at every control point,
-// the bound ones grey. On the net of the one face entries move (a draft with one face), a click on a knob picks its
-// control point, with the modifier that extends a selection it adds or removes one, with Alt the row along U it lies
-// in, with both its column along V. The picked control points carry the arrows and the squares of the manipulator at
-// their middle, in the axes of the entry a drag changes: dragging one changes the components of the entry's offset
-// along its axes by the travel of the pointer, as the manipulator measures it on the screen; dragging a picked knob
-// moves the points in the plane of the two axes the view sees broadest. A drag changes the last enabled entry made on
-// the current net that moves exactly the picked points, or a new entry in the axes of the world that its first step
-// appends; a press alone picks and changes nothing. Every component a drag changes lands on the steps of a length; the
-// kernel builds the net.
-import type { FreeformFaceView, Revived } from '@purrametric/protocol';
-import type { AppState } from '@purrametric/store';
-import {
-  emphasisCssColor,
-  nearestOnScreen,
-  type OverlayContext,
-  type ScreenPoint,
-  strokeScreenPath,
-  type Vec3,
-} from '@purrametric/viewer/api';
+// The handles of the open Freeform page in the 3D view: the nets the kernel reports with the preview, and what a drag of
+// them does. A click on a control point picks it, a click on a line of a net its row, a box drawn from beside the nets
+// what lies in it; with the modifier that extends a selection each adds or takes away. A drag of a picked control point
+// pushes along the normal of the face (in the axes of the world: in the plane the view sees broadest), one of an arrow
+// or a square of the manipulator along its axes; Shift makes it ten times finer. A drag of a diamond slides a control
+// point an edge binds along the derivative across the edge and sets the tension or the fullness of the edge.
+//
+// A drag is one stroke: every step of it changes the draft, from what it was at the press, by the whole way of the
+// pointer, and the kernel builds the net. Once the drag ended and the kernel answered, the layer it reported takes the
+// place of the stroke. Where the kernel cannot build the net, e.g. because it folds, the stroke is taken back.
+import type { ErrorView, Revived } from '@purrametric/protocol';
+import type { AppState, Spec } from '@purrametric/store';
+import type { OverlayContext, ScreenPoint, Vec3 } from '@purrametric/viewer/api';
 
 import {
+  type Component,
+  COMPONENT_AXES,
   type Entry,
-  entryOf,
+  type FaceNet,
+  freeformReportOf,
   type FreeformReport,
   type FreeformSpec,
-  freeformReportOf,
-  type NetPoint,
+  MIN_TENSION,
+  NEUTRAL_TENSION,
   newEntry,
+  settled,
   withComponent,
-  withEntry,
-} from '../features/freeform-feature';
+  withEdge,
+  withStroke,
+} from '../features/freeform';
+import { ESCAPE_KEY } from '../commands/command';
+import { type FreeformTools, PAGE_FREEFORM_TOOLS } from '../features/freeform-tools';
 import { changeDraft } from '../features/pages';
-import { BASE_COLOR } from './control-points';
-import { PRIMARY_BUTTON } from './controller';
+import { onSteps } from '../features/stepping';
+import { formatRoundedEntry, translate } from '../i18n/i18n';
+import { roundStep } from '../round-step';
+import { type PointerInput, PRIMARY_BUTTON } from './controller';
+import { FINE_SHARE, type FinePointer, followFine } from './fine-drag';
+import {
+  boxed,
+  faceIndex,
+  freeOf,
+  netFrame,
+  type NetHit,
+  netHitAt,
+  netPoint,
+  pageNets,
+  type PageNets,
+  pickedAfter,
+  pickedNet,
+  type PickedPoints,
+  type Role,
+  roleOf,
+  sameHit,
+  type SlideKind,
+} from './freeform-net';
+import { paintNeedles, paintNets } from './freeform-paint';
+import { hideHandleValue, showHandleValue } from './handle-value';
 import type { HandlesController, HandlesDependencies } from './handles';
 import {
   type Handle,
-  handleAt as manipulatorHandleAt,
+  handleAt,
   type ManipulatorFrame,
+  moveAlong,
   type Projection,
-  sameHandle as sameManipulatorHandle,
+  sameHandle,
+  screenPerMillimetre,
   shownHandles,
   type Vec,
-  WORLD_FRAME_AXES,
 } from './manipulator';
-import { paintHandles } from './manipulator-paint';
-import { changedComponents, draggedOffset, knobPlane, type OffsetDrag, shifting } from './offset-drag';
-import { KNOB_HIT_PX, MARK_COLOR, MARK_HOVER_COLOR, MARK_LINE_WIDTH, paintKnob } from './knob';
+import { changedComponents, draggedOffset, knobPlane, type Offset, type OffsetDrag, shifting } from './offset-drag';
 
-/** The net of a face as the kernel reports it. */
-export type FaceNet = Revived<FreeformFaceView>;
+/** How far the pointer goes from a press beside the nets before it draws a box, in CSS pixels: past a shaky click. */
+const BOX_FROM_PX = 4;
 
-/** The colour of the knobs of picked control points: that of the selection. */
-export const PICKED_COLOR = emphasisCssColor('selected');
+/** The step of a tension and a fullness a drag sets: a hundredth, which moves a row by less than a pixel mostly. */
+const JOINT_STEP = 0.01;
 
-/** The nets of the open page with the parameters they belong to. */
-export interface PageNets {
-  readonly spec: FreeformSpec;
-  readonly report: FreeformReport;
+/** The axis of the frame of the surface along its outward normal. */
+const NORMAL_AXIS = 2;
+
+/** A drag of the picked control points: what the draft was, and the move it adds to it. */
+interface MoveDrag extends OffsetDrag {
+  readonly kind: 'move';
+  readonly before: FreeformSpec;
+  /** The move, by no offset. */
+  readonly entry: Entry;
+  readonly pointer: FinePointer;
 }
 
-/**
- * The nets of the open Freeform page as the kernel reported them with the preview shown (or the one still in view
- * while the next is pending), with the parameters of the draft.
- *
- * # Preconditions
- * None; without a Freeform's page, a preview or where it fails, none.
- */
-export function pageNets(state: Pick<AppState, 'mode'>): PageNets | null {
+/** A move a drag made, for which the user can type a length. */
+type MadeMove = Pick<MoveDrag, 'entry' | 'before' | 'frame' | 'handle'>;
+
+/** A drag of a control point that slides. */
+interface SlideDrag {
+  readonly kind: 'slide';
+  readonly before: FreeformSpec;
+  readonly role: Extract<Role, { kind: 'slide' }>;
+  /** The value at the press. */
+  readonly from: number;
+  /** What the value grows by per millimetre of the way. */
+  readonly perMillimetre: number;
+  /** The control point with the direction it slides in as its first axis. */
+  readonly frame: ManipulatorFrame;
+  readonly grab: ScreenPoint;
+  readonly pointer: FinePointer;
+}
+
+/** A press beside the nets, which becomes a box once the pointer went `BOX_FROM_PX`. */
+interface BoxDrag {
+  readonly kind: 'box';
+  readonly from: ScreenPoint;
+  readonly to: ScreenPoint;
+  readonly toggle: boolean;
+}
+
+/** What the pointer drags. */
+type NetDrag = MoveDrag | SlideDrag | BoxDrag;
+
+/** What the draft of the open Freeform page is; none without one. */
+function openSpec(state: Pick<AppState, 'mode'>): FreeformSpec | null {
   const { mode } = state;
-  if (mode.kind !== 'editFeature' || mode.draft.spec.type !== 'freeform') {
+  return mode.kind === 'editFeature' && mode.draft.spec.type === 'freeform' ? mode.draft.spec : null;
+}
+
+/**
+ * The error with which the kernel failed or refused the preview of the open page, or none; none while the answer to the
+ * last change is still on its way.
+ */
+function failureOf(state: Pick<AppState, 'mode'>): Revived<ErrorView> | null {
+  const { mode } = state;
+  if (mode.kind !== 'editFeature') {
     return null;
   }
-  const report = freeformReportOf(state);
-  return report === null ? null : { spec: mode.draft.spec, report };
+  const { preview } = mode.draft;
+  if (preview.status === 'refused') {
+    return preview.error.type === 'refused' ? preview.error.error : null;
+  }
+  return preview.status === 'shown' && preview.feature?.status.type === 'failed' ? preview.feature.status.error : null;
+}
+
+/** The difference `a − b`. */
+function between(a: Vec3, b: Vec3): Vec {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+/** The point `way` mm along the axes of `frame` from its origin. */
+function pointAt({ origin, axes: [x, y, z] }: ManipulatorFrame, way: Offset): Vec {
+  const along = (k: Component) => origin[k] + x[k] * way[0] + y[k] * way[1] + z[k] * way[2];
+  return [along(0), along(1), along(2)];
+}
+
+/** The length of a vector. */
+function lengthOf(v: Vec): number {
+  return Math.hypot(v[0], v[1], v[2]);
+}
+
+/** `entry` moved by `offset`. */
+function movedBy(entry: Entry, offset: Offset): Entry {
+  return COMPONENT_AXES.reduce((next, { c }) => withComponent(next, c, offset[c]), entry);
+}
+
+/** A tension or a fullness as a drag or an entry may set it. */
+function heldValue(sets: SlideKind, value: number): number {
+  return sets === 'tension' ? Math.max(value, MIN_TENSION) : value;
+}
+
+/** The parameters with the tension or the fullness of the edges of `role` set to `value`. */
+function withSlide(spec: FreeformSpec, role: SlideDrag['role'], value: number): FreeformSpec {
+  return role.edges.reduce((next, edge) => withEdge(next, edge, { [role.sets]: heldValue(role.sets, value) }), spec);
 }
 
 /**
- * The net whose control points entries move: that of the one face of a draft with one face; none with several.
- *
- * # Preconditions
- * None.
+ * The handle of the manipulator a drag of a picked control point stands for: along the normal in the axes of the
+ * surface, unless it is seen nearly end on; else the plane the view sees broadest.
  */
-export function editableNet(found: PageNets): FaceNet | null {
-  const [face, ...others] = found.report.faces;
-  return found.spec.faces.length === 1 && others.length === 0 ? (face ?? null) : null;
-}
-
-/**
- * The control point of `net` at the index `node` of its nodes, by its row along U and its column along V.
- *
- * # Preconditions
- * `node` is an index of a node of `net`.
- */
-export function netPoint(net: FaceNet, node: number): NetPoint {
-  const across = net.counts[1];
-  return [Math.floor(node / across), node % across];
-}
-
-/**
- * The control points picked after a click on the knob of `node` with `picked` picked before: with Alt (`behind`) the
- * row along U of the node, with Alt and the modifier that extends a selection (`toggle`) its column along V, with the
- * modifier alone `picked` with the node added or removed, else the node alone.
- *
- * # Preconditions
- * `node` is an index of a node of `net`.
- */
-export function pickedAfter(
-  net: FaceNet,
-  picked: readonly number[],
-  node: number,
-  toggle: boolean,
-  behind: boolean,
-): readonly number[] {
-  const [row, column] = netPoint(net, node);
-  if (behind) {
-    return net.nodes.map((_, n) => n).filter((n) => netPoint(net, n)[toggle ? 1 : 0] === (toggle ? column : row));
-  }
-  if (toggle) {
-    return picked.includes(node) ? picked.filter((n) => n !== node) : [...picked, node];
-  }
-  return [node];
-}
-
-/** The middle of the control points `picked` of `net`, after the entries; none for none. */
-function middleOf(net: FaceNet, picked: readonly number[]): Vec | null {
-  const points = picked.flatMap((n) => {
-    const at = net.nodes[n];
-    return at === undefined ? [] : [at];
-  });
-  if (points.length === 0) {
-    return null;
-  }
-  const sum = points.reduce<[number, number, number]>((s, p) => [s[0] + p[0], s[1] + p[1], s[2] + p[2]], [0, 0, 0]);
-  return [sum[0] / points.length, sum[1] / points.length, sum[2] / points.length];
-}
-
-/**
- * The frame of the manipulator at the control points `picked` of `net`: their middle, with the axes of the entry a
- * drag of them changes (see `entryOf`): those of the world, the frame of the base net at the first picked point, or
- * the axes of its plane as the kernel reports them; those of the world without an entry, which a new one takes. None
- * for no picked point.
- *
- * # Preconditions
- * None.
- */
-export function netFrame(found: PageNets, net: FaceNet, picked: readonly number[]): ManipulatorFrame | null {
-  const origin = middleOf(net, picked);
-  if (origin === null) {
-    return null;
-  }
-  const k = entryOf(
-    found.spec,
-    picked.map((n) => netPoint(net, n)),
+function knobHandle(project: Projection, frame: ManipulatorFrame, axes: FreeformTools['frame'], pixel: number): Handle {
+  const normal = shownHandles(project, frame, pixel).find(
+    ({ handle }) => handle.kind === 'move' && handle.axis === NORMAL_AXIS,
   );
-  const entry = k === null ? undefined : found.spec.edits[k];
-  const first = picked[0];
-  switch (entry?.frame.type) {
-    case undefined:
-    case 'world':
-      return { origin, axes: WORLD_FRAME_AXES };
-    case 'surface':
-      return { origin, axes: (first === undefined ? undefined : net.frames[first]) ?? WORLD_FRAME_AXES };
-    case 'plane':
-      return { origin, axes: (k === null ? undefined : net.entries[k]?.axes) ?? WORLD_FRAME_AXES };
-  }
+  return axes === 'surface' && normal !== undefined ? normal.handle : knobPlane(project, frame);
 }
 
-/** A handle under the pointer: a knob of a control point of the editable net, or a handle of the manipulator. */
-export type NetHandle =
-  { readonly kind: 'knob'; readonly node: number } | { readonly kind: 'manipulator'; readonly handle: Handle };
-
-/**
- * The handle under the pointer at `screen`: the knob of a control point of the editable net within `KNOB_HIT_PX` (the
- * nearest of several), else a handle of the manipulator at the picked control points, `pixel` the size of a CSS pixel
- * on the model; none if none.
- *
- * # Preconditions
- * None.
- */
-export function netHandleAt(
-  project: Projection,
-  pixel: number,
+/** The drag of the control point `node` of `net`, which slides as `role` says; none where its direction has no length. */
+function slideOf(
   found: PageNets,
-  picked: readonly number[],
-  screen: ScreenPoint,
-): NetHandle | null {
-  const net = editableNet(found);
-  if (net === null) {
+  net: FaceNet,
+  node: number,
+  role: SlideDrag['role'],
+  grab: ScreenPoint,
+): SlideDrag | null {
+  const [first, second, at] = [net.nodes[role.arm[0]], net.nodes[role.arm[1]], net.nodes[node]];
+  const [edge] = role.edges;
+  if (first === undefined || second === undefined || at === undefined || edge === undefined) {
     return null;
   }
-  const nodes = net.nodes.map((at, node) => ({ at, node }));
-  const knob = nearestOnScreen(nodes, screen, KNOB_HIT_PX, (candidate) => project(candidate.at))?.item;
-  if (knob !== undefined) {
-    return { kind: 'knob', node: knob.node };
+  const arm = between(second, first);
+  const length = lengthOf(arm);
+  if (length === 0) {
+    return null;
   }
-  const frame = netFrame(found, net, picked);
-  const handle = frame === null ? null : manipulatorHandleAt(shifting(shownHandles(project, frame, pixel)), screen);
-  return handle === null ? null : { kind: 'manipulator', handle };
-}
-
-/** Whether two handles are the same; no handle is the same as none. */
-function sameHandle(a: NetHandle | null, b: NetHandle | null): boolean {
-  if (a === null || b === null) {
-    return a === b;
-  }
-  switch (a.kind) {
-    case 'knob':
-      return b.kind === 'knob' && a.node === b.node;
-    case 'manipulator':
-      return b.kind === 'manipulator' && sameManipulatorHandle(a.handle, b.handle);
-  }
-}
-
-/** The `count` points `at` gives for 0 to `count` − 1, without those it has none for. */
-function lineOf(count: number, at: (k: number) => Vec3 | undefined): readonly Vec3[] {
-  return Array.from({ length: count }, (_, k) => at(k)).filter((p): p is Vec3 => p !== undefined);
-}
-
-/** The rows along U and the columns along V of a net, each as its nodes in order. */
-function linesOf(net: FaceNet): readonly (readonly Vec3[])[] {
-  const [along, across] = net.counts;
-  const node = (i: number, j: number) => net.nodes[i * across + j];
-  return [
-    ...Array.from({ length: along }, (_, i) => lineOf(across, (j) => node(i, j))),
-    ...Array.from({ length: across }, (_, j) => lineOf(along, (i) => node(i, j))),
-  ];
+  const asked = found.spec.edges.find((condition) => condition.edge === edge.edge);
+  const from = role.sets === 'tension' ? (asked?.tension ?? NEUTRAL_TENSION) : (asked?.fullness ?? 0);
+  const direction: Vec = [arm[0] / length, arm[1] / length, arm[2] / length];
+  return {
+    kind: 'slide',
+    before: found.spec,
+    role,
+    from,
+    // The arm is as long as the tension times the one the face has; the fullness counts in arms.
+    perMillimetre: (role.sets === 'tension' ? from : 1) / length,
+    frame: { origin: at, axes: [direction, direction, direction] },
+    grab,
+    pointer: followFine(grab),
+  };
 }
 
 /**
- * Draws the nets of the report: the rows and columns of every net with a knob at every control point, the bound ones
- * grey, the picked ones of the editable net in the colour of the selection, the one `hot` in the colour of the hover;
- * and the arrows and squares of the manipulator at the picked points, the handle `hovered` in the colour of the hover,
- * the handle `dragged` as the manipulator shows a drag.
- *
- * # Preconditions
- * None.
- */
-export function paintNets(
-  overlay: OverlayContext,
-  found: PageNets,
-  picked: readonly number[],
-  hot: number | null,
-  hovered: Handle | null,
-  dragged: Handle | null,
-): void {
-  const { context } = overlay;
-  const project = (point: Vec3) => overlay.project(point);
-  const editable = editableNet(found);
-  context.save();
-  context.lineCap = 'round';
-  context.lineJoin = 'round';
-  context.lineWidth = MARK_LINE_WIDTH;
-  context.strokeStyle = MARK_COLOR;
-  for (const net of found.report.faces) {
-    for (const line of linesOf(net)) {
-      strokeScreenPath(context, line.map(project));
-    }
-  }
-  for (const net of found.report.faces) {
-    net.nodes.forEach((at, node) => {
-      const screen = project(at);
-      if (screen === null) {
-        return;
-      }
-      const mine = net === editable;
-      const color =
-        mine && node === hot
-          ? MARK_HOVER_COLOR
-          : mine && picked.includes(node)
-            ? PICKED_COLOR
-            : net.bound[node] === true
-              ? BASE_COLOR
-              : MARK_COLOR;
-      paintKnob(context, screen, color);
-    });
-  }
-  context.restore();
-  const frame = editable === null ? null : netFrame(found, editable, picked);
-  if (frame !== null) {
-    paintHandles(overlay, shifting(shownHandles(project, frame, overlay.pixel)), dragged, hovered);
-  }
-}
-
-/** What a drag holds: which entry, with the drag of its offset. */
-export interface NetDrag extends OffsetDrag {
-  /** The index of the entry, none while the drag has not changed the offset of a new entry yet. */
-  readonly entry: number | null;
-  /** The entry as the drag took hold of it: that of the draft, or a new one. */
-  readonly held: Entry;
-}
-
-/**
- * The nets of the open Freeform page: drawn on the overlay (see `paintNets`), the handle under the pointer emphasized.
- * A press on a knob of the editable net picks control points (see `pickedAfter`); without a modifier it also starts a
- * drag of the picked points (the knob's alone, unless it is picked already) in the plane of `knobPlane`, a press on an
- * arrow or a square of the manipulator a drag along its axes. Both change the entry a drag of the picked points
- * changes (see `entryOf`), or a new entry of them in the axes of the world, which the first step that moves them
- * appends to the draft: a press alone changes nothing. Every step changes the draft (see `draggedOffset`) until the
- * button is released or the pointer leaves the view; the drag tells the store while it lasts (`setDragging`), which
- * previews coarse meanwhile. The picked points end with the page and when the net changes its size.
+ * The nets of the open Freeform page as handles (see the head of the module): drawn on the overlay, what is under the
+ * pointer emphasized. The picked control points and the settings of the drags are those of `UiState.freeform`. The drag
+ * tells the store while it lasts (`setDragging`), which previews coarse meanwhile. How far a drag went stands beside it
+ * as a value that can be typed (see `showHandleValue`), until the draft changes otherwise.
  *
  * # Preconditions
  * None; without a Freeform's page the nets are none and take no input.
  */
-export function freeformNetsController({ app, viewer }: HandlesDependencies): HandlesController {
-  let hovered: NetHandle | null = null;
+export function freeformNetsController({ app, ui, viewer }: HandlesDependencies): HandlesController {
+  let hovered: NetHit | null = null;
+  let hotHandle: Handle | null = null;
   let drag: NetDrag | null = null;
-  let picked: readonly number[] = [];
+  /** The nets the kernel reported last, which a drag goes on with while the kernel cannot build the net. */
+  let last: FreeformReport | null = null;
+  /** The parameters whose value stands beside the handle, or none without one. */
+  let valued: Spec | null = null;
+  /** Whether a stroke ended or was typed whose answer decides whether it stands. */
+  let undecided = false;
   /** The size of a CSS pixel on the model, as the last frame the viewer drew told it. */
   let pixel = 1;
   const stopPixel = viewer.onPixelSize((size) => {
     pixel = size;
   });
   const project: Projection = (point) => viewer.project(point);
-  const current = () => pageNets(app.store.getState());
-  const setHovered = (handle: NetHandle | null) => {
-    if (!sameHandle(handle, hovered)) {
-      hovered = handle;
+  const tools = () => ui.getState().freeform;
+  const setTools = (change: Partial<FreeformTools>) => ui.setState({ freeform: { ...tools(), ...change } });
+
+  /** The nets that take input now: none while they are hidden or the input of the page is shown. */
+  const current = (): PageNets | null => {
+    const { mode } = app.store.getState();
+    const compared = mode.kind === 'editFeature' && mode.draft.compared === true;
+    return compared || !tools().net ? null : pageNets(app.store.getState());
+  };
+  const setHovered = (hit: NetHit | null, handle: Handle | null) => {
+    if (!sameHit(hit, hovered) || !(handle === hotHandle || sameHandle(handle, hotHandle))) {
       viewer.requestPaint();
     }
+    hovered = hit;
+    hotHandle = handle;
   };
-  /** Ends the drag in progress, if one is: the store previews the draft at rest again. */
-  const endDrag = () => {
-    if (drag !== null) {
-      drag = null;
-      app.actions.setDragging(false);
-      viewer.requestPaint();
+  const pick = (picked: PickedPoints | null) => {
+    setTools({ picked });
+    viewer.requestPaint();
+  };
+  /** Changes the parameters of the page as a step of a drag or of a typed value. */
+  const change = (spec: FreeformSpec) => {
+    valued = spec;
+    changeDraft(app, spec);
+  };
+  const dropValue = () => {
+    valued = null;
+    hideHandleValue(ui);
+  };
+
+  /** The frame of the manipulator at the picked control points, or none. */
+  const manipulatorFrame = (report: FreeformReport): ManipulatorFrame | null => {
+    const { picked, frame } = tools();
+    const net = pickedNet(report, picked);
+    return net === null || picked === null ? null : netFrame(net, picked.nodes, frame);
+  };
+
+  /** Shows how far the move `drag` went, or lets the user type it once it ended. */
+  const showMove = (move: MadeMove, offset: Offset, ended: boolean) => {
+    const { entry, before, frame, handle } = move;
+    const [single, second] = changedComponents(handle);
+    if (single === undefined) {
+      return;
     }
+    const value = second === undefined ? offset[single] : lengthOf(offset);
+    const typed = (wanted: number) => {
+      // An arrow moves one component, a square two, whose direction stays.
+      const to = (c: Component) => (second === undefined ? (c === single ? wanted : 0) : offset[c] * (wanted / value));
+      const next: Offset = [to(0), to(1), to(2)];
+      app.actions.undoDraft();
+      undecided = true;
+      change(withStroke(before, { type: 'move', entry: movedBy(entry, next) }));
+      showMove(move, next, true);
+    };
+    showHandleValue(ui, {
+      label: 'freeform.moved',
+      unit: 'length',
+      value,
+      range: second === undefined ? 'any' : 'positive',
+      at: pointAt(frame, offset),
+      apply: ended ? typed : null,
+    });
   };
-  /** Starts a drag of the picked points by `handle`: of the entry that moves them, of a new one if there is none. */
-  const startDrag = (found: PageNets, net: FaceNet, handle: NetHandle, grab: ScreenPoint): NetDrag | null => {
-    const frame = netFrame(found, net, picked);
-    if (frame === null) {
+
+  /** Shows the value the slide `drag` set, or lets the user type it once it ended. */
+  const showSlide = (slide: SlideDrag, value: number, ended: boolean) => {
+    const { sets } = slide.role;
+    showHandleValue(ui, {
+      label: sets === 'tension' ? 'freeform.tension' : 'freeform.fullness',
+      unit: 'factor',
+      value,
+      range: sets === 'tension' ? 'positive' : 'any',
+      at: slide.frame.origin,
+      apply: ended
+        ? (wanted) => {
+            app.actions.undoDraft();
+            undecided = true;
+            change(withSlide(slide.before, slide.role, wanted));
+            showSlide(slide, heldValue(sets, wanted), true);
+          }
+        : null,
+    });
+  };
+
+  /** The drag of the picked control points of `net` by `handle`. */
+  const moveOf = (found: PageNets, net: FaceNet, handle: Handle, grab: ScreenPoint): MoveDrag | null => {
+    const { picked, frame: axes, falloff } = tools();
+    const face = faceIndex(found, net);
+    const frame = picked === null ? null : netFrame(net, picked.nodes, axes);
+    if (picked === null || frame === null || face === null) {
       return null;
     }
-    const { spec } = found;
-    const points = picked.map((n) => netPoint(net, n));
-    const entry = entryOf(spec, points);
-    const held = (entry === null ? undefined : spec.edits[entry]) ?? newEntry(spec, points);
-    const dragged = handle.kind === 'knob' ? knobPlane(project, frame) : handle.handle;
-    return { entry, held, handle: dragged, frame, grab, offset: held.offset };
+    const points = picked.nodes.map((node) => netPoint(net, node));
+    const entry = newEntry(found.spec, face, points, { frame: axes, falloff });
+    return {
+      kind: 'move',
+      before: found.spec,
+      entry,
+      handle,
+      frame,
+      grab,
+      offset: [0, 0, 0],
+      pointer: followFine(grab),
+    };
   };
-  /** The numbers of control points of the editable net when the points were picked. */
-  let counts: readonly number[] | null = null;
+
+  /** Follows the pointer with the drag of a move or a slide. */
+  const follow = (dragged: MoveDrag | SlideDrag, input: PointerInput) => {
+    const at = dragged.pointer.move(input.screen, input.fine);
+    const share = input.fine ? FINE_SHARE : 1;
+    if (dragged.kind === 'move') {
+      const offset = draggedOffset(project, dragged, at, roundStep(pixel * share));
+      if (offset !== null) {
+        const still = offset.every((way) => way === 0);
+        change(
+          still ? dragged.before : withStroke(dragged.before, { type: 'move', entry: movedBy(dragged.entry, offset) }),
+        );
+        reached = { kind: 'move', offset };
+        showMove(dragged, offset, false);
+      }
+      return;
+    }
+    const axis = screenPerMillimetre(project, dragged.frame, 0);
+    if (axis !== null && Math.hypot(axis.x, axis.y) > 0) {
+      const way = moveAlong(axis, dragged.grab, at) * dragged.perMillimetre;
+      const value = heldValue(dragged.role.sets, onSteps(dragged.from + way, JOINT_STEP * share));
+      change(withSlide(dragged.before, dragged.role, value));
+      reached = { kind: 'slide', value };
+      showSlide(dragged, value, false);
+    }
+  };
+  /** Where the drag of a move or a slide got to, none before it moved. */
+  let reached:
+    { readonly kind: 'move'; readonly offset: Offset } | { readonly kind: 'slide'; readonly value: number } | null =
+    null;
+
+  /** Ends the drag in progress, if one is: a stroke waits for its answer, a box picks what lies in it. */
+  const endDrag = () => {
+    const ended = drag;
+    drag = null;
+    if (ended === null) {
+      return;
+    }
+    if (ended.kind === 'box') {
+      const found = current();
+      const far = Math.hypot(ended.to.x - ended.from.x, ended.to.y - ended.from.y) >= BOX_FROM_PX;
+      const inside = far && found !== null ? boxed(project, found.report, ended) : null;
+      const before = tools().picked;
+      if (inside !== null) {
+        pick(pickedAfter(before, inside.face, inside.nodes, ended.toggle));
+      } else if (!ended.toggle) {
+        pick(null);
+      }
+    } else {
+      if (reached !== null) {
+        undecided = true;
+        if (ended.kind === 'move' && reached.kind === 'move') {
+          showMove(ended, reached.offset, true);
+        } else if (ended.kind === 'slide' && reached.kind === 'slide') {
+          showSlide(ended, reached.value, true);
+        }
+      }
+      reached = null;
+      app.actions.setDragging(false);
+    }
+    viewer.requestPaint();
+  };
+
+  /** Puts the reported layers in the place of answered strokes, or takes a stroke back that the kernel cannot build. */
+  const decide = () => {
+    const state = app.store.getState();
+    const spec = openSpec(state);
+    const { mode } = state;
+    const answered =
+      mode.kind === 'editFeature' && (mode.draft.preview.status === 'shown' || mode.draft.preview.status === 'refused');
+    if (drag !== null || spec === null || !answered) {
+      return;
+    }
+    const error = failureOf(state);
+    if (error !== null) {
+      if (undecided) {
+        undecided = false;
+        dropValue();
+        app.actions.undoDraft();
+        app.actions.notify('error', { kind: 'moveTakenBack', error });
+      }
+      return;
+    }
+    undecided = false;
+    const report = freeformReportOf(state);
+    const summed = report === null ? null : settled(spec, report);
+    if (summed !== null) {
+      valued = valued === spec ? summed : valued;
+      app.actions.settleDraft(summed);
+    }
+  };
+
   const unsubscribe = app.store.subscribe((state, previous) => {
-    if (state.mode !== previous.mode) {
-      const found = pageNets(state);
-      const net = found === null ? null : editableNet(found);
-      if (net === null || (counts !== null && net.counts.some((count, axis) => count !== counts?.[axis]))) {
-        picked = [];
+    if (state.mode === previous.mode) {
+      return;
+    }
+    const spec = openSpec(state);
+    if (spec === null) {
+      if (openSpec(previous) !== null) {
+        drag = null;
+        reached = null;
+        undecided = false;
+        last = null;
+        dropValue();
+        setHovered(null, null);
+        setTools(PAGE_FREEFORM_TOOLS);
       }
-      if (found === null) {
-        setHovered(null);
+      return;
+    }
+    // A stroke of a tool of the page, whose answer decides as that of a drag does.
+    const before = openSpec(previous);
+    undecided ||= drag === null && (spec.strokes?.length ?? 0) > (before?.strokes?.length ?? 0);
+    if (spec !== valued && drag === null && ui.getState().handleValue !== null) {
+      dropValue();
+    }
+    const report = freeformReportOf(state);
+    const { picked } = tools();
+    if (report !== null) {
+      const net = pickedNet(report, picked);
+      const was = last?.faces.find((face) => face.face === picked?.face);
+      last = report;
+      if (picked !== null && (net === null || (was !== undefined && was.counts.some((n, k) => n !== net.counts[k])))) {
+        setTools({ picked: null });
       }
-      counts = net?.counts ?? null;
+    }
+    viewer.requestPaint();
+    // Not within the notification of the store, whose other listeners would hear of the later change first.
+    queueMicrotask(decide);
+  });
+  const unsubscribeTools = ui.subscribe((state, previous) => {
+    if (state.freeform !== previous.freeform || state.locale !== previous.locale) {
       viewer.requestPaint();
     }
   });
+
+  /** What of the nets and the manipulator lies under the pointer: a control point goes first, a line last. */
+  const under = (
+    found: PageNets,
+    screen: ScreenPoint,
+  ): { readonly hit: NetHit | null; readonly handle: Handle | null } => {
+    const hit = netHitAt(project, found.report, screen);
+    if (hit?.kind === 'node') {
+      return { hit, handle: null };
+    }
+    const frame = manipulatorFrame(found.report);
+    const handle = frame === null ? null : handleAt(shifting(shownHandles(project, frame, pixel)), screen);
+    return handle === null ? { hit, handle } : { hit: null, handle };
+  };
+
+  /** Whether a press where nothing of the nets lies is for the active field of the page: an object it takes is there. */
+  const forField = (found: PageNets, screen: ScreenPoint): boolean => {
+    const hit = viewer.pick(screen);
+    return hit !== null && !(hit.kind === 'face' && found.spec.faces.includes(hit.name));
+  };
+
+  /** Begins what a press on a control point or a line of a net does. */
+  const pressNet = (found: PageNets, hit: NetHit, input: PointerInput) => {
+    const { net } = hit;
+    const role = hit.kind === 'node' ? roleOf(net, hit.node) : null;
+    if (hit.kind === 'node' && role?.kind === 'slide') {
+      drag = slideOf(found, net, hit.node, role, input.screen);
+      return;
+    }
+    const nodes = hit.kind === 'node' ? [hit.node] : freeOf(net, hit.line.nodes);
+    const { picked } = tools();
+    const already = picked?.face === net.face && nodes.every((node) => picked.nodes.includes(node));
+    if (input.toggle || !already) {
+      pick(pickedAfter(picked, net.face, nodes, input.toggle));
+    }
+    const frame = input.toggle ? null : manipulatorFrame(found.report);
+    drag = frame === null ? null : moveOf(found, net, knobHandle(project, frame, tools().frame, pixel), input.screen);
+  };
+
   return {
     pointerDown(input) {
       const found = current();
-      const net = found === null ? null : editableNet(found);
-      const handle =
-        input.button !== PRIMARY_BUTTON || found === null
-          ? null
-          : netHandleAt(project, pixel, found, picked, input.screen);
-      if (found === null || net === null || handle === null) {
+      if (input.button !== PRIMARY_BUTTON || found === null) {
         return false;
       }
-      if (handle.kind === 'knob') {
-        const extending = input.toggle || input.behind;
-        picked =
-          extending || !picked.includes(handle.node)
-            ? pickedAfter(net, picked, handle.node, input.toggle, input.behind)
-            : picked;
-        if (extending) {
-          viewer.requestPaint();
-          return true;
-        }
+      const { hit, handle } = under(found, input.screen);
+      const net = pickedNet(found.report, tools().picked);
+      if (handle !== null && net !== null) {
+        drag = moveOf(found, net, handle, input.screen);
+      } else if (hit !== null && !(hit.kind === 'line' && forField(found, input.screen))) {
+        pressNet(found, hit, input);
+      } else if (forField(found, input.screen)) {
+        return false;
+      } else {
+        drag = { kind: 'box', from: input.screen, to: input.screen, toggle: input.toggle };
       }
-      drag = startDrag(found, net, handle, input.screen);
-      if (drag !== null) {
+      if (drag !== null && drag.kind !== 'box') {
         app.actions.setDragging(true);
       }
-      setHovered(handle);
+      setHovered(hit, handle);
       viewer.requestPaint();
       return true;
     },
     pointerMove(input) {
       if (drag === null) {
         const found = current();
-        const handle = found === null ? null : netHandleAt(project, pixel, found, picked, input.screen);
-        setHovered(handle);
-        return handle !== null;
+        const { hit, handle } = found === null ? { hit: null, handle: null } : under(found, input.screen);
+        const line = hit?.kind === 'line' && found !== null && forField(found, input.screen);
+        setHovered(line ? null : hit, handle);
+        return handle !== null || (hit !== null && !line);
       }
-      const { mode } = app.store.getState();
-      const spec = mode.kind === 'editFeature' && mode.draft.spec.type === 'freeform' ? mode.draft.spec : null;
-      const entry = drag.entry === null ? drag.held : spec?.edits[drag.entry];
-      const offset = draggedOffset(project, drag, input.screen);
-      if (spec === null || entry === undefined || offset === null) {
-        return true;
-      }
-      const moved = changedComponents(drag.handle).reduce((next, c) => withComponent(next, c, offset[c]), entry);
-      if (moved.offset.some((value, c) => value !== entry.offset[c])) {
-        if (drag.entry === null) {
-          drag = { ...drag, entry: spec.edits.length };
-          changeDraft(app, { ...spec, edits: [...spec.edits, moved] });
-        } else {
-          changeDraft(app, withEntry(spec, drag.entry, moved));
-        }
+      if (drag.kind === 'box') {
+        drag = { ...drag, to: input.screen };
+        viewer.requestPaint();
+      } else if (reached !== null || input.screen.x !== drag.grab.x || input.screen.y !== drag.grab.y) {
+        follow(drag, input);
       }
       return true;
     },
@@ -422,24 +565,54 @@ export function freeformNetsController({ app, viewer }: HandlesDependencies): Ha
     },
     pointerLeave() {
       endDrag();
-      setHovered(null);
+      setHovered(null, null);
     },
     wheel: () => false,
-    paint(overlay) {
-      const found = current();
-      if (found !== null) {
-        const hot = hovered?.kind === 'knob' ? hovered.node : null;
-        const handle = hovered?.kind === 'manipulator' ? hovered.handle : null;
-        paintNets(overlay, found, picked, hot, handle, drag?.handle ?? null);
+    keyDown({ key }) {
+      const given = current() !== null && tools().picked !== null && key === ESCAPE_KEY;
+      if (given) {
+        pick(null);
+      }
+      return given;
+    },
+    paint(overlay: OverlayContext) {
+      const { picked, net, needles, frame } = tools();
+      const { mode } = app.store.getState();
+      const spec = openSpec(app.store.getState());
+      const report = spec === null ? null : (freeformReportOf(app.store.getState()) ?? (drag === null ? null : last));
+      if (report === null || (mode.kind === 'editFeature' && mode.draft.compared === true)) {
+        return;
+      }
+      if (needles) {
+        const { locale } = ui.getState();
+        paintNeedles(overlay, report, (distance, scale) =>
+          translate(locale, scale === 1 ? 'freeform.farthest' : 'freeform.farthestScaled', {
+            n0: formatRoundedEntry(locale, distance),
+            n1: scale,
+          }),
+        );
+      }
+      if (net) {
+        const shaped = pickedNet(report, picked);
+        const at = shaped === null || picked === null ? null : netFrame(shaped, picked.nodes, frame);
+        paintNets(overlay, report, {
+          picked,
+          hovered,
+          manipulator:
+            at === null ? null : { frame: at, hovered: hotHandle, dragged: drag?.kind === 'move' ? drag.handle : null },
+          box: drag?.kind === 'box' ? drag : null,
+        });
       }
     },
     dragging: () => drag !== null,
     hoveredObject: () => null,
     dispose() {
-      endDrag();
-      setHovered(null);
+      drag = null;
+      app.actions.setDragging(false);
+      dropValue();
       stopPixel();
       unsubscribe();
+      unsubscribeTools();
     },
   };
 }

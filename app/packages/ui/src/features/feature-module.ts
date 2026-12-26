@@ -115,8 +115,18 @@ export interface FeatureMeasures<S> {
  * is made, and one that is skipped), or a tag with a short text in a box (e.g. the continuity of a piece of a
  * boundary).
  */
-export type MarkerLook =
-  { readonly kind: 'knob' } | { readonly kind: 'ring' } | { readonly kind: 'tag'; readonly text: MessageKey };
+export type MarkerLook = { readonly kind: 'knob' } | { readonly kind: 'ring' } | TagLook;
+
+/**
+ * The look of a tag: its text with the numbers and the texts (by their keys) it holds, and whether it warns, which it
+ * does in a colour of its own.
+ */
+export interface TagLook {
+  readonly kind: 'tag';
+  readonly text: MessageKey;
+  readonly values?: Readonly<Record<string, number | { readonly key: MessageKey }>>;
+  readonly warns?: boolean;
+}
 
 /**
  * A marker a feature's page shows in the 3D view for the user to click, on parameters of type `S`: where it stands, as

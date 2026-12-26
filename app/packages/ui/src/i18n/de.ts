@@ -178,6 +178,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.continuity': 'Stetigkeit prüfen',
   'log.request.comb': 'Krümmungskämme',
   'log.request.curvatureMap': 'Krümmungskarte',
+  'log.request.lightestFreeform': 'Leichtestes Netz suchen',
   'log.request.curvatureAt': 'Krümmung an einem Punkt',
   'log.request.interference': 'Kollisionsprüfung',
   'log.request.interferenceRegion': 'Bereich eines Paars von Volumenkörpern',
@@ -354,9 +355,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.meowNurbs':
     'Eine geschlossene Grenze aus Kanten und Skizzenkurven mit der glattesten NURBS-Fläche füllen, tangenten- oder krümmungsstetig zu den Nachbarflächen.',
   'tip.freeform':
-    'Kontrollpunkte einer als NURBS-Fläche neu aufgebauten Fläche verschieben; ihre Kanten behalten ihre Stetigkeit zu den Nachbarflächen.',
+    'Eine Fläche an ihren Kontrollpunkten formen, weicher machen oder ihr ein leichteres Netz geben; ihre Kanten behalten ihre Stetigkeit zu den Nachbarflächen.',
   'tip.rebuildFace':
     'Flächen als NURBS-Flächen mit gewähltem Grad und gewählter Zahl von Abschnitten neu aufbauen; Kanten und Stetigkeit bleiben.',
+  'tip.alignSurface':
+    'Die offene Kante einer Fläche mit gewählter Stetigkeit an die Kante eines anderen Flächenkörpers bringen.',
   'tip.trimSurface': 'Flächenkörper an einem Körper oder einer Ebene trimmen und die Stücke auf einer Seite behalten.',
   'tip.cutWithSurface':
     'Volumenkörper an einer Fläche oder einer Ebene schneiden und den Teil auf einer Seite behalten.',
@@ -1341,13 +1344,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.edgesHint':
     'Auf das Etikett einer Kante klicken, um ihre Stetigkeit zu ändern. Frei gibt es nur an offenen Kanten.',
   'freeform.free': 'Frei',
-  'freeform.edits': 'Änderungen',
-  'freeform.editsHint':
-    'Kontrollpunkte des Netzes wählen (Umschalt fügt hinzu, Alt eine Reihe, Alt + Umschalt eine Spalte) und an den Pfeilen ziehen.',
-  'freeform.editsOneFace':
-    'Änderungen verschieben die Kontrollpunkte einer Fläche: Eine einzelne Fläche wählen, um ihr Netz zu ändern.',
-  'freeform.entry': 'Eintrag {n0}: {n1} Kontrollpunkte',
-  'freeform.frame': 'Achsen',
+  'freeform.edits': 'Benannte Bewegungen',
+  'freeform.entry': 'Bewegung {n0}: {n1} Kontrollpunkte',
   'freeform.frameWorld': 'Welt',
   'freeform.frameSurface': 'Fläche',
   'freeform.framePlane': 'Ebene',
@@ -1358,8 +1356,79 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'freeform.radius': 'Abklingen',
   'freeform.symmetric': 'Symmetrisch zu',
   'freeform.enabled': 'Aktiv',
-  'freeform.deleteEntry': 'Eintrag löschen',
+  'freeform.deleteEntry': 'Bewegung löschen',
   'freeform.kept': '{n0} % bleiben',
+  'freeform.alignCommand': 'Ausrichten',
+  'freeform.reopened':
+    'Diese Freiform hat die Fläche schon geformt. Es geht hier weiter, statt eine zweite hinzuzufügen.',
+  'freeform.newStep': 'Neuer Schritt',
+  'freeform.newStepTip': 'Diese Freiform lassen, wie sie ist, und ihr Ergebnis in einem eigenen Feature formen',
+  'freeform.shape': 'Formen',
+  'freeform.shapeHint':
+    'Einen Punkt des Netzes entlang der Flächennormalen ziehen. Klick auf eine Linie wählt ihre Reihe, ein Rahmen beginnt neben dem Netz, Umschalt zieht fein.',
+  'freeform.pickedHint':
+    '{n0} Kontrollpunkte gewählt. An einem davon oder an einem Pfeil ziehen; Escape lässt sie los.',
+  'freeform.along': 'Bewegen entlang',
+  'freeform.even': 'Glätten',
+  'freeform.evenFull': 'Beides',
+  'freeform.evenFullTip':
+    'Die gewählten Kontrollpunkte, ohne Auswahl alle, zur Hälfte auf ein gleichmäßiges Netz bringen',
+  'freeform.evenHeight': 'Höhe',
+  'freeform.evenHeightTip':
+    'Nur entlang der Normalen zur Hälfte auf ein gleichmäßiges Netz: nimmt Wellen heraus und lässt die Linien, wo sie laufen',
+  'freeform.evenFlow': 'Verlauf',
+  'freeform.evenFlowTip':
+    'Nur entlang der Fläche zur Hälfte auf ein gleichmäßiges Netz: verteilt die Linien und lässt die Form fast unverändert',
+  'freeform.addRows': 'Reihen hinzufügen',
+  'freeform.addRowsTip': 'Ein feineres Netz derselben Form, für Änderungen in einem kleineren Bereich',
+  'freeform.nameMove': 'Benannte Bewegung',
+  'freeform.nameMoveTip': 'Eine Bewegung der gewählten Kontrollpunkte mit eigenen Werten auf dieser Seite',
+  'freeform.compare': 'Vergleichen',
+  'freeform.compareTip': 'Gedrückt halten, um die Flächen wie vor diesem Feature zu sehen',
+  'freeform.removeShaping': 'Formung entfernen',
+  'freeform.removeShapingTip': 'Alles von Hand Geformte herausnehmen; das Netz und die Kanten bleiben',
+  'freeform.showNet': 'Netz zeigen',
+  'freeform.needles': 'Abweichung zeigen',
+  'freeform.deviation': 'Größter Abstand zu vorher',
+  'freeform.farthest': '{n0} mm',
+  'freeform.farthestScaled': '{n0} mm, gezeigt × {n1}',
+  'freeform.moved': 'Verschoben',
+  'freeform.corners': 'Ecken',
+  'freeform.cornersHint':
+    'Optional: die vier Eckpunkte wählen, zwischen denen die Seiten des Netzes laufen, für eine Fläche ohne vier klare Ecken.',
+  'freeform.softness': 'Weichheit',
+  'freeform.tolerance': 'Toleranz',
+  'freeform.lightest': 'Leichtestes Netz',
+  'freeform.lightestTip':
+    'Das Netz mit den wenigsten Kontrollpunkten suchen, das innerhalb der Toleranz an der Fläche bleibt',
+  'freeform.lightestFound': 'Gefunden: höchstens {n0} mm von der Fläche.',
+  'freeform.lightestMissing': 'Kein leichtes Netz liegt innerhalb dieser Toleranz.',
+  'freeform.ownNet': 'Eigenes Netz der Fläche',
+  'freeform.ownNetTip': 'Den Grad und die Abschnitte übernehmen, die die Fläche jetzt hat',
+  'freeform.netFixed': 'Richtung und Ecken bleiben, solange das Netz von Hand geformt ist.',
+  'freeform.turn': 'U und V tauschen',
+  'freeform.turnTip': 'U entlang der anderen Seiten laufen lassen',
+  'freeform.align': 'An andere Fläche bringen',
+  'freeform.alignHint': 'Optional: eine offene Kante einer Fläche wählen, dann die Kante, auf der sie liegen soll.',
+  'freeform.target': 'Zielkante',
+  'freeform.targetHint': 'Die Kante des anderen Flächenkörpers wählen.',
+  'freeform.bringTo': 'An eine Kante bringen',
+  'freeform.bringToTip': 'Diese offene Kante an die Kante eines anderen Flächenkörpers bringen',
+  'freeform.targetPart': 'Reicht über',
+  'freeform.targetWhole': 'Die ganze Kante',
+  'freeform.targetBeside': 'Den Teil daneben',
+  'freeform.tension': 'Spannung',
+  'freeform.fullness': 'Fülle',
+  'freeform.blend': 'Reihen, die folgen',
+  'freeform.edgeLabel': '{n0} · {edge}',
+  'freeform.joint': 'Anschluss',
+  'freeform.jointSymbol': '⋯',
+  'freeform.tag': '{n0} · {condition}',
+  'freeform.tagMissed': '{n0} · {condition} verfehlt',
+  'freeform.missG0': 'Lücke von bis zu {value} mm',
+  'freeform.missG1': 'Verfehlt G1 um bis zu {value}°',
+  'freeform.missG2': 'Verfehlt G2 um bis zu {value} 1/mm',
+  'freeform.missG3': 'Verfehlt G3 um bis zu {value} 1/mm²',
   'extendSurface.section': 'Fläche verlängern',
   'extendSurface.edges': 'Zu verlängernde Kanten',
   'extendSurface.edgesHint': 'Randkanten von Flächenkörpern wählen, an denen sie verlängert werden.',
@@ -1517,7 +1586,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'parameter.moveOffset': 'Verschiebung',
   'parameter.moveWeight': 'Gewicht einer Verschiebung',
   'parameter.width': 'Breite',
-  'parameter.moveRadius': 'Abklingen eines Eintrags',
+  'parameter.moveRadius': 'Abklingen einer Bewegung',
+  'parameter.softness': 'Weichheit eines Netzes',
+  'parameter.tension': 'Spannung eines Anschlusses',
+  'parameter.fullness': 'Fülle eines Anschlusses',
   'pattern.skipSection': 'Zu überspringende Instanzen',
   'pattern.skip': 'Übersprungen',
   'pattern.skipHint': 'Klicke den Marker einer Instanz in der Ansicht an.',
@@ -1758,6 +1830,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.status.unavailable': 'Kein Kernel',
 
   'notice.stopped': 'Abgebrochen.',
+  'notice.moveTakenBack': 'Die Bewegung wurde zurückgenommen. {cause}',
   'notice.cancelled': 'Abgebrochen. Das Bauteil wurde aus dem letzten gespeicherten Stand wiederhergestellt.',
   'notice.crashed':
     'Der Kernel ist mit einem internen Fehler abgebrochen. Das Bauteil wurde aus dem letzten gespeicherten Stand ' +
@@ -1977,6 +2050,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.Freeform.EditsBound':
     'Eintrag {n0} verschiebt nichts: Die gehaltenen Kanten binden alle seine Kontrollpunkte. Mehr Abschnitte verwenden.',
   'warning.Freeform.EditsReplaced': 'Eintrag {n0} wurde an einem anderen Netz gemacht und wird angenähert angewendet.',
+  'warning.Freeform.ContinuityMissed.G1':
+    'Das Netz verfehlt G1 an {o0} um bis zu {a0}°. Mehr Abschnitte oder ein höherer Grad können helfen.',
+  'warning.Freeform.ContinuityMissed.G2':
+    'Das Netz verfehlt G2 an {o0} um bis zu {n0} 1/mm. Mehr Abschnitte oder ein höherer Grad können helfen.',
+  'warning.Freeform.ContinuityMissed.G3':
+    'Das Netz verfehlt G3 an {o0} um bis zu {n0} 1/mm². Mehr Abschnitte oder ein höherer Grad können helfen.',
   'warning.Rib.PartlyOpen':
     'Neben den Kurven {objects} schließen die Körper nicht jeden Teil der Rippe ab: Die offenen Teile werden ausgelassen.',
   'warning.Sweep.SelfIntersecting':
@@ -2062,6 +2141,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Änderungen verschieben die Kontrollpunkte einer Fläche, gewählt sind aber {n0} Flächen.',
   'error.Parameter.EntryWithoutPoints': 'Eintrag {n0} verschiebt keinen Kontrollpunkt.',
   'error.Parameter.EntryPointOutside': 'Eintrag {n0} nennt den Kontrollpunkt ({n1}, {n2}), den sein Netz nicht hat.',
+  'error.Parameter.SoftnessOutOfRange': 'Die Weichheit darf nicht negativ sein (sie ist {n0}).',
+  'error.Parameter.CornersNotFour': 'Ein Netz hat vier Ecken, gewählt sind {n0}.',
+  'error.Parameter.JointOutOfRange':
+    'Die Spannung der Kantenbedingung {n0} muss größer als 0 sein und ihre Fülle eine Zahl (es ist {n1}).',
+  'error.Parameter.InvalidLayer': 'Die Formung {n0} passt nicht zu ihrem Netz.',
+  'error.Parameter.InvalidStroke': 'Zug {n0} lässt sich nicht anwenden.',
   'error.Parameter.LengthUnmeasured': 'Die Länge von {o0} konnte nicht gemessen werden.',
   'error.Parameter.NoDirection':
     '{o0} gibt keine Richtung. Eine gerade oder kreisförmige Kante, eine Linie oder einen Kreis einer Skizze, eine ebene oder runde Fläche oder eine Ebene wählen.',
@@ -2602,8 +2687,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Fläche neben {o0} lässt sich entlang der Kante nicht vermessen, um ihre Stetigkeit zu halten.',
   'error.Operation.Freeform.EdgeOff':
     'Das Netz erreicht {o0} nicht: Es liegt bis zu {n0} mm von der Kante entfernt. Mehr Abschnitte oder ein höherer Grad können helfen.',
-  'error.Operation.Freeform.ContinuityMissed':
-    'Das Netz verfehlt G{n0} an {o0} (gemessen {n1}). Mehr Abschnitte oder ein höherer Grad können helfen.',
   'error.Operation.Freeform.BaseFolds':
     'Das neu aufgebaute Netz von {o0} faltet sich über sich selbst. Mehr Abschnitte oder eine andere Richtung können helfen.',
   'error.Operation.Freeform.Folds':
@@ -2613,6 +2696,17 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eintrag {n0} ist gespiegelt, aber das Netz von {o0} ist zu seiner Ebene nicht symmetrisch.',
   'error.Operation.Freeform.NotConverged':
     'Das Netz von {o0} hat sich nicht so eingestellt, dass es seine Kanten hält.',
+  'error.Operation.Freeform.TargetRefused.Shared':
+    'An {o0} lässt sich nur eine offene Kante bringen; diese gehört zu zwei Flächen.',
+  'error.Operation.Freeform.TargetRefused.OnRebuilt':
+    '{o0} gehört zu einer Fläche, die hier neu aufgebaut wird, und kann nicht das Ziel sein.',
+  'error.Operation.Freeform.TargetRefused.NoFace':
+    '{o0} hat keine Fläche, zu der eine Stetigkeit gehalten werden kann. G0 wählen oder die Kante einer Fläche.',
+  'error.Operation.Freeform.TargetRefused.NothingBeside':
+    'Kein Teil von {o0} liegt neben der Kante. Sie über die ganze Kante reichen lassen.',
+  'error.Operation.Freeform.CornersNotOnFace':
+    'Die vier Ecken müssen verschiedene Eckpunkte des äußeren Randes von {o0} sein.',
+  'error.Operation.Freeform.LayerFolds': 'Die Formung faltet das Netz von {o0} über sich selbst.',
   'error.Operation.Offset.NothingLeft':
     'Vom Versatz bleibt nichts übrig: Der Abstand erreicht bei jeder Fläche den Krümmungsmittelpunkt. Er muss kleiner als {n0} mm sein, der Radius von {o0}, oder zur anderen Seite gehen.',
   'error.Operation.Offset.SurfaceEnds':

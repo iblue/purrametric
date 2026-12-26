@@ -121,6 +121,9 @@ export const SWEEP_MEASURES: FeatureMeasures<SweepSpec> = {
       case 'moveWeight':
       case 'width':
       case 'moveRadius':
+      case 'softness':
+      case 'tension':
+      case 'fullness':
         return null;
     }
   },

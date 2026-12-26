@@ -1,30 +1,22 @@
-// The Freeform feature: faces rebuilt as B-spline nets of a degree and a number of spans per direction, each edge kept
-// with its continuity to the face beside it, and the control points of the net of one face moved by entries. The
-// commands Freeform and Rebuild Face both make it: Rebuild Face from every selected face, Freeform from the first. Its
-// page (the faces, the net, the condition of every edge, a row per entry and what the kernel reports), its numbers (the
-// offsets and the falloff of every entry), the tags of the edges in the 3D view that step their conditions, and its
-// commands; the 3D view shows the nets and moves their control points (see `freeformNetsController`). Which edges a
-// face has, which conditions they have by default, which control points the held edges bind and where the nets lie
-// the kernel reports; the page only writes what the user chose.
-import type {
-  ContinuityLevel,
-  FeatureParameter,
-  FreeformEdgeView,
-  FreeformEntrySpec,
-  FreeformFrame,
-  FreeformView,
-  NameId,
-  Revived,
-} from '@purrametric/protocol';
-import { type AppState, inputView, shownAnswer, viewMiddle } from '@purrametric/store';
-import { useEffect, useId } from 'react';
+// The Freeform feature: faces rebuilt as light B-spline nets, softened, joined to what lies beside them or to edges of
+// other sheets, and shaped by hand at their control points. Its commands are Freeform, which opens the Freeform that
+// shapes the picked face already instead of making a second one, Rebuild Face for every selected face, and Align, which
+// brings an open edge to the edge of another sheet. Its page has the faces, the tools of the hand, the net, a row per
+// edge with its joint, and the named moves; its tags in the 3D view step the conditions of the edges and say what they
+// miss. The control points are dragged in the 3D view (see `freeformNetsController`); a drag is no row of the page.
+import type { FreeformEvening, FreeformFrame, FreeformTargetPart, NameId } from '@purrametric/protocol';
+import { type App, type AppState, inputView, viewMiddle } from '@purrametric/store';
+import { useEffect, useId, useState } from 'react';
+import type { StoreApi } from 'zustand/vanilla';
 
 import { command, inModel } from '../commands/command';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
-import { CONTINUITY_LEVELS, CONTINUITY_NAMES } from '../evaluate/settings';
-import { formatNumber, type MessageKey } from '../i18n/i18n';
+import { CONTINUITY_NAMES } from '../evaluate/settings';
+import { formatMeasures, formatNumber, type Locale, type MessageKey, translate } from '../i18n/i18n';
+import { freeOf, pickedNet, netPoint } from '../modes/freeform-net';
 import { MAX_SPLINE_DEGREE } from '../modes/sketch/tools';
-import { PERCENT_PER_SHARE } from './expression';
+import type { UiState } from '../ui-store';
+import { displayValue, PERCENT_PER_SHARE } from './expression';
 import {
   CheckField,
   ChoiceField,
@@ -32,6 +24,8 @@ import {
   MeasureField,
   Section,
   SelectionBox,
+  SliderField,
+  ValueRow,
   WholeNumberField,
 } from './fields';
 import {
@@ -43,60 +37,104 @@ import {
   ON_SURFACES_TAB,
   openPage,
   optionalNameField,
+  selectedEdges,
   type SelectionField,
-  type SpecOf,
 } from './feature-module';
+import {
+  aligned,
+  type Component,
+  COMPONENT_AXES,
+  type Condition,
+  conditionIndex,
+  conditionOf,
+  conditionsOf,
+  type EdgeView,
+  type Entry,
+  evening,
+  FREEFORM_CORNERS,
+  FREEFORM_MAX_SPANS,
+  FREEFORM_MIN_DEGREE,
+  FREEFORM_ONE_SPAN_DEGREE,
+  freeformComplete,
+  freeformNumbers,
+  type FreeformReport,
+  freeformReportOf,
+  type FreeformSpec,
+  isAligned,
+  isShaped,
+  missOf,
+  NEUTRAL_TENSION,
+  newEntry,
+  newFreeform,
+  nextCondition,
+  reportedEdges,
+  shapedBefore,
+  turnedDirection,
+  withComponent,
+  withCondition,
+  withEdge,
+  withEntry,
+  withFaces,
+  withMoreRows,
+  withoutEntry,
+  withoutShaping,
+  withoutTarget,
+  withStroke,
+} from './freeform';
+import { PAGE_FREEFORM_TOOLS } from './freeform-tools';
 import { DEFAULT_PLANE_CHOICE, optionalPlaneChoiceField, planeChoiceField } from './plane-choice';
-
-/** The parameters of a Freeform. */
-export type FreeformSpec = SpecOf<'freeform'>;
-
-/** An entry of a Freeform as the parameters hold it. */
-export type Entry = Revived<FreeformEntrySpec>;
-
-/** What the kernel reports of the nets of a Freeform. */
-export type FreeformReport = Revived<FreeformView>;
-
-/** A control point of a net by its row along U and its column along V. */
-export type NetPoint = readonly [number, number];
-
-/** The degree of the nets of a new Freeform along U and V: 5, as the kernel's default and the earlier application's. */
-export const FREEFORM_DEFAULT_DEGREE = 5;
-
-/** The spans of the nets of a new Freeform along U and V: one, a single Bézier patch. */
-export const FREEFORM_DEFAULT_SPANS = 1;
-
-/** The lowest degree of a net: 1, bilinear. */
-export const FREEFORM_MIN_DEGREE = 1;
-
-/** The most spans of a net along a direction, as the kernel bounds them. */
-export const FREEFORM_MAX_SPANS = 50;
-
-/** The highest degree at which a net has a single span along a direction, as the kernel's knots require. */
-export const FREEFORM_ONE_SPAN_DEGREE = 2;
-
-/** The condition of an edge as the page offers it: free, or a level of continuity. */
-export type Condition = 'free' | ContinuityLevel;
 
 /** The codes of the errors that concern the net and the entries. */
 const DEGREE_FAILURE = 'Parameter.DegreeOutOfRange';
 const SPANS_FAILURES: ReadonlySet<string> = new Set(['Parameter.SpansOutOfRange', 'Parameter.SpansBelowCubic']);
 const RADIUS_FAILURE = 'Parameter.RadiusOutOfRange';
+const SOFTNESS_FAILURE = 'Parameter.SoftnessOutOfRange';
+
+/** The farthest falloff of the slider, in control points: beyond, a move takes the whole of a usual net with it. */
+const MAX_FALLOFF = 6;
+
+/** The step of the falloff, in control points. */
+const FALLOFF_STEP = 0.5;
+
+/**
+ * The share of the way to the even net a press of Even out brings the control points: half, so that a press shows what
+ * it does and a few of them come close to all of it.
+ */
+const EVEN_SHARE = 0.5;
+
+/** The most rows that follow an edge brought to a target. */
+const MAX_BLEND = 8;
 
 /** The frames of an entry, as the page offers them. */
 const FRAMES: readonly ChoiceOption<FreeformFrame['type']>[] = [
-  { value: 'world', label: 'freeform.frameWorld' },
   { value: 'surface', label: 'freeform.frameSurface' },
+  { value: 'world', label: 'freeform.frameWorld' },
   { value: 'plane', label: 'freeform.framePlane' },
 ];
 
-/** The conditions of an edge in the order a click on its tag steps through them. */
-const CONDITIONS: readonly Condition[] = ['free', ...CONTINUITY_LEVELS];
+/** The axes a drag moves along, as the page offers them. */
+const DRAG_FRAMES: readonly ChoiceOption<'surface' | 'world'>[] = [
+  { value: 'surface', label: 'freeform.frameSurface' },
+  { value: 'world', label: 'freeform.frameWorld' },
+];
+
+/** The ways to even a net out, as the page offers them. */
+const EVENINGS: readonly { readonly part: FreeformEvening; readonly label: MessageKey; readonly tip: MessageKey }[] = [
+  { part: 'full', label: 'freeform.evenFull', tip: 'freeform.evenFullTip' },
+  { part: 'height', label: 'freeform.evenHeight', tip: 'freeform.evenHeightTip' },
+  { part: 'flow', label: 'freeform.evenFlow', tip: 'freeform.evenFlowTip' },
+];
+
+/** The parts of a target an edge comes to lie on, as the page offers them. */
+const TARGET_PARTS: readonly ChoiceOption<FreeformTargetPart>[] = [
+  { value: 'whole', label: 'freeform.targetWhole' },
+  { value: 'beside', label: 'freeform.targetBeside' },
+];
 
 /** The name of each condition, as a choice and the tag of an edge show it. */
 const CONDITION_NAMES: Readonly<Record<Condition, MessageKey>> = { free: 'freeform.free', ...CONTINUITY_NAMES };
 
-/** The text of the tag of each condition in the 3D view. */
+/** The text of each condition in the tag of an edge in the 3D view. */
 const TAG_TEXTS: Readonly<Record<Condition, MessageKey>> = {
   free: 'freeform.free',
   G0: 'meowNurbs.tag.G0',
@@ -105,21 +143,26 @@ const TAG_TEXTS: Readonly<Record<Condition, MessageKey>> = {
   G3: 'meowNurbs.tag.G3',
 };
 
-/** The index of a component of an offset: 0 for dx, 1 for dy, 2 for dz. */
-type Component = 0 | 1 | 2;
+/** The texts of what an edge misses, per level: a gap, an angle, a curvature, a rate of the curvature. */
+const MISS_TEXTS = {
+  G0: 'freeform.missG0',
+  G1: 'freeform.missG1',
+  G2: 'freeform.missG2',
+  G3: 'freeform.missG3',
+} as const satisfies Record<string, MessageKey>;
 
-/** The components of an offset with the coordinate that names them on the wire and their labels. */
-const COMPONENTS: readonly { readonly c: Component; readonly axis: 'x' | 'y' | 'z'; readonly label: MessageKey }[] = [
-  { c: 0, axis: 'x', label: 'freeform.offsetX' },
-  { c: 1, axis: 'y', label: 'freeform.offsetY' },
-  { c: 2, axis: 'z', label: 'freeform.offsetZ' },
-];
+/** The labels of the components of an offset. */
+const COMPONENT_LABELS: Readonly<Record<Component, MessageKey>> = {
+  0: 'freeform.offsetX',
+  1: 'freeform.offsetY',
+  2: 'freeform.offsetZ',
+};
 
 /** The field of the faces: faces of solids and of surface bodies, which a pick toggles. */
 const FACES: SelectionField<'freeform'> = nameListField(
   { id: 'faces', label: 'freeform.faces', hint: 'freeform.facesHint', kinds: ['face'] },
   (spec) => spec.faces,
-  (spec, faces) => ({ ...spec, faces }),
+  withFaces,
 );
 
 /** The field of the edge along which U runs, which a new pick replaces; empty for the kernel's choice. */
@@ -128,6 +171,94 @@ const DIRECTION: SelectionField<'freeform'> = optionalNameField(
   (spec) => spec.direction,
   (spec, direction) => ({ ...spec, direction }),
 );
+
+/** The field of the vertices between the sides of the net; the last four picked. */
+const CORNERS: SelectionField<'freeform'> = nameListField(
+  { id: 'corners', label: 'freeform.corners', hint: 'freeform.cornersHint', kinds: ['vertex'] },
+  (spec) => spec.corners ?? [],
+  (spec, corners) => ({ ...spec, corners: corners.slice(-FREEFORM_CORNERS) }),
+);
+
+/** The field of the plane the drags are mirrored about; empty for no mirror. */
+const SYMMETRIC: SelectionField<'freeform'> = optionalPlaneChoiceField(
+  { id: 'symmetric', label: 'freeform.symmetric', hint: 'planeChoice.hint' },
+  (spec) => spec.symmetric ?? null,
+  (spec, symmetric) => {
+    const { symmetric: _, ...others } = spec;
+    return symmetric === null ? others : { ...others, symmetric };
+  },
+);
+
+/** The face of the input that has the edge `edge` alone, so that it can be moved; none for an edge of two faces. */
+function openFaceOf(state: AppState, edge: NameId): NameId | null {
+  const faces = [...inputView(state).faces].filter(([, face]) => face.edges.some((side) => side.edge === edge));
+  const [only, ...others] = faces;
+  return only === undefined || others.length > 0 ? null : only[0];
+}
+
+/** The parameters with the open edge `edge` about to be brought to another one, its face among the faces. */
+function withAligned(spec: FreeformSpec, edge: NameId, face: NameId): FreeformSpec {
+  return aligned(spec.faces.includes(face) ? spec : withFaces(spec, [...spec.faces, face]), edge);
+}
+
+/**
+ * The field of the open edges brought to edges of other sheets. A pick of an open edge puts it in, with its face, and
+ * leaves the next pick to its target; a pick of one that is in takes it out.
+ */
+const ALIGN: SelectionField<'freeform'> = {
+  id: 'align',
+  label: 'freeform.align',
+  hint: 'freeform.alignHint',
+  kinds: ['edge'],
+  items: (spec) => spec.edges.filter(isAligned).map(({ edge }) => ({ kind: 'name', name: edge })),
+  pick(spec, hit, state) {
+    const face = hit.kind === 'edge' ? openFaceOf(state, hit.name) : null;
+    if (hit.kind !== 'edge' || face === null) {
+      return null;
+    }
+    const at = conditionIndex(spec, hit.name);
+    const asked = at === null ? undefined : spec.edges[at];
+    return asked !== undefined && isAligned(asked) ? withoutTarget(spec, hit.name) : withAligned(spec, hit.name, face);
+  },
+  vacant: (spec) => !spec.edges.some(isAligned),
+  remove: (spec, item) => (item.kind === 'name' ? withoutTarget(spec, item.name) : spec),
+  renamed: (spec, rename) => ({ ...spec, edges: spec.edges.map((asked) => ({ ...asked, edge: rename(asked.edge) })) }),
+};
+
+/** The id of the field of the target of the condition `k`. */
+function targetFieldId(k: number): string {
+  return `target${k}`;
+}
+
+/** The field of the edge the edge of condition `k` is brought to, which a new pick replaces. */
+function targetField(k: number): SelectionField<'freeform'> {
+  const target = (spec: FreeformSpec) => spec.edges[k]?.target;
+  return {
+    ...optionalNameField<FreeformSpec>(
+      { id: targetFieldId(k), label: 'freeform.target', hint: 'freeform.targetHint', kinds: ['edge'] },
+      (spec) => target(spec)?.edge ?? null,
+      (spec, edge) => {
+        const asked = spec.edges[k];
+        if (asked === undefined) {
+          return spec;
+        }
+        return edge === null
+          ? withoutTarget(spec, asked.edge)
+          : withEdge(
+              spec,
+              { edge: asked.edge, used: asked.condition },
+              {
+                target: { edge, part: target(spec)?.part ?? 'whole' },
+              },
+            );
+      },
+    ),
+    vacant(spec) {
+      const asked = spec.edges[k];
+      return asked !== undefined && isAligned(asked) && asked.target === undefined;
+    },
+  };
+}
 
 /** The id of the field of the plane of the frame of entry `k`. */
 export function framePlaneFieldId(k: number): string {
@@ -170,25 +301,6 @@ function symmetricField(k: number): SelectionField<'freeform'> {
 }
 
 /**
- * The parameters of a new Freeform of `faces`: nets of `FREEFORM_DEFAULT_DEGREE` with `FREEFORM_DEFAULT_SPANS`, the
- * kernel's direction, every edge at its default, no entries.
- *
- * # Preconditions
- * None.
- */
-export function newFreeform(faces: readonly NameId[]): FreeformSpec {
-  return {
-    type: 'freeform',
-    faces: [...faces],
-    degree: [FREEFORM_DEFAULT_DEGREE, FREEFORM_DEFAULT_DEGREE],
-    spans: [FREEFORM_DEFAULT_SPANS, FREEFORM_DEFAULT_SPANS],
-    direction: null,
-    edges: [],
-    edits: [],
-  };
-}
-
-/**
  * The faces of the input in the selection, in the order selected.
  *
  * # Preconditions
@@ -199,207 +311,22 @@ export function selectedFaces(state: AppState): readonly NameId[] {
   return state.selection.filter((name) => view.faces.has(name));
 }
 
-/**
- * Whether the parameters can make a Freeform as far as the page sees: a face, and one only where entries move control
- * points of its net. Whether the nets can be built and the edges kept is the kernel's decision.
- *
- * # Preconditions
- * None.
- */
-export function freeformComplete({ faces, edits }: FreeformSpec): boolean {
-  return edits.length === 0 ? faces.length > 0 : faces.length === 1;
-}
-
-/**
- * The nets the kernel reported with the preview shown (or the one still in view while the next is pending); none
- * without a page, a preview or a Freeform, and where it fails.
- *
- * # Preconditions
- * None.
- */
-export function freeformReportOf(state: Pick<AppState, 'mode'>): FreeformReport | null {
-  const { mode } = state;
-  const answer = mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview) : null;
-  return answer?.status === 'shown' ? answer.freeform : null;
-}
-
-/**
- * The numbers of a Freeform: per entry the three components of its offset, then its falloff.
- *
- * # Preconditions
- * None.
- */
-export function freeformNumbers(spec: FreeformSpec): readonly Revived<FeatureParameter>[] {
-  return spec.edits.flatMap((_, entry): Revived<FeatureParameter>[] => [
-    ...COMPONENTS.map(({ axis }): Revived<FeatureParameter> => ({ type: 'moveOffset', entry, axis })),
-    { type: 'moveRadius', entry },
-  ]);
-}
-
-/**
- * The parameters with entry `k` replaced by `entry`.
- *
- * # Preconditions
- * `k` is the index of an entry of `spec`.
- */
-export function withEntry(spec: FreeformSpec, k: number, entry: Entry): FreeformSpec {
-  return { ...spec, edits: spec.edits.map((e, i) => (i === k ? entry : e)) };
-}
-
-/**
- * The parameters without entry `k`; the entries after it move up by one.
- *
- * # Preconditions
- * `k` is the index of an entry of `spec`.
- */
-export function withoutEntry(spec: FreeformSpec, k: number): FreeformSpec {
-  return { ...spec, edits: spec.edits.filter((_, i) => i !== k) };
-}
-
-/**
- * The offset of `entry` with its component `c` set to `value`.
- *
- * # Preconditions
- * None.
- */
-export function withComponent(entry: Entry, c: Component, value: number): Entry {
-  const offset: [number, number, number] = [entry.offset[0], entry.offset[1], entry.offset[2]];
-  offset[c] = value;
-  return { ...entry, offset };
-}
-
-/**
- * A new entry of the control points `points` of the current net of `spec`: in the axes of the world, by no offset,
- * without falloff or mirror, enabled.
- *
- * # Preconditions
- * None.
- */
-export function newEntry(spec: FreeformSpec, points: readonly NetPoint[]): Entry {
-  return {
-    degree: [spec.degree[0], spec.degree[1]],
-    spans: [spec.spans[0], spec.spans[1]],
-    points: points.map(([i, j]) => [i, j]),
-    frame: { type: 'world' },
-    offset: [0, 0, 0],
-    radius: 0,
-    symmetric: null,
-    enabled: true,
-  };
-}
-
-/** A control point as a key of a set. */
-function pointKey([i, j]: NetPoint): string {
-  return `${i},${j}`;
-}
-
-/** Whether two lists of control points hold the same ones, in any order. */
-function samePoints(a: readonly NetPoint[], b: readonly NetPoint[]): boolean {
-  const keys = new Set(a.map(pointKey));
-  return a.length === b.length && keys.size === new Set(b.map(pointKey)).size && b.every((p) => keys.has(pointKey(p)));
-}
-
-/**
- * The index of the entry a drag of the control points `points` changes: the last enabled entry made on the current
- * net of `spec` that moves exactly these points; none if there is none, and a drag appends a new one.
- *
- * # Preconditions
- * None.
- */
-export function entryOf(spec: FreeformSpec, points: readonly NetPoint[]): number | null {
-  for (let k = spec.edits.length - 1; k >= 0; k -= 1) {
-    const entry = spec.edits[k];
-    const sameNet =
-      entry !== undefined &&
-      entry.degree[0] === spec.degree[0] &&
-      entry.degree[1] === spec.degree[1] &&
-      entry.spans[0] === spec.spans[0] &&
-      entry.spans[1] === spec.spans[1];
-    if (entry !== undefined && entry.enabled && sameNet && samePoints(entry.points, points)) {
-      return k;
-    }
+/** What `edge` misses as a text, e.g. an angle in degrees; none where it holds or is not measured. */
+function missText(locale: Locale, edge: EdgeView): string | null {
+  const missed = missOf(edge);
+  if (missed === null) {
+    return null;
   }
-  return null;
-}
-
-/** The condition on the wire of a condition of the page. */
-function wireCondition(condition: Condition): ContinuityLevel | null {
-  return condition === 'free' ? null : condition;
-}
-
-/** The condition of the page of a condition on the wire. */
-function pageCondition(condition: ContinuityLevel | null): Condition {
-  return condition ?? 'free';
+  const [level, value] = missed;
+  const [shown = ''] = formatMeasures(locale, [level === 'G1' ? displayValue('angle', value) : value]);
+  return translate(locale, MISS_TEXTS[level], { value: shown });
 }
 
 /**
- * The edges of the rebuilt faces as the kernel reports them, each once, in the order of the faces and their sides.
- *
- * # Preconditions
- * None.
- */
-export function reportedEdges(report: FreeformReport): readonly Revived<FreeformEdgeView>[] {
-  const seen = new Set<NameId>();
-  return report.faces.flatMap((face) =>
-    face.edges.filter((edge) => {
-      const first = !seen.has(edge.edge);
-      seen.add(edge.edge);
-      return first;
-    }),
-  );
-}
-
-/**
- * The condition of edge `edge` of the report: the one the parameters ask for it, else the one the kernel used, its
- * default.
- *
- * # Preconditions
- * None.
- */
-export function conditionOf(spec: FreeformSpec, edge: Revived<FreeformEdgeView>): Condition {
-  const asked = spec.edges.find((e) => e.edge === edge.edge);
-  return pageCondition(asked === undefined ? edge.used : asked.condition);
-}
-
-/**
- * The parameters with edge `edge` asked for `condition`; the other edges stay.
- *
- * # Preconditions
- * None.
- */
-export function withCondition(spec: FreeformSpec, edge: NameId, condition: Condition): FreeformSpec {
-  const asked = { edge, condition: wireCondition(condition) };
-  const others = spec.edges.filter((e) => e.edge !== edge);
-  return { ...spec, edges: [...others, asked] };
-}
-
-/**
- * The conditions an edge may take: free only on an open edge, which the kernel reports by its default free; every
- * level of continuity on every edge.
- *
- * # Preconditions
- * None.
- */
-export function conditionsOf(edge: Revived<FreeformEdgeView>): readonly Condition[] {
-  return edge.default === null ? CONDITIONS : CONTINUITY_LEVELS;
-}
-
-/**
- * The condition after `condition` among those `edge` may take, after the last the first again: what a click on the
- * tag of an edge makes of its condition.
- *
- * # Preconditions
- * None.
- */
-export function nextCondition(edge: Revived<FreeformEdgeView>, condition: Condition): Condition {
-  const options = conditionsOf(edge);
-  return options[(options.indexOf(condition) + 1) % options.length] ?? condition;
-}
-
-/**
- * The tags of the edges of the rebuilt faces in the 3D view: each with its condition, at the middle of the edge in
- * the input of the page as the kernel reports it, standing for the edge; a click on one steps its condition (see
- * `nextCondition`). An edge the input does not show has no tag; none before the kernel reports the nets.
+ * The tags of the edges of the rebuilt faces in the 3D view: each with its number on the page, its condition and what
+ * it misses of it, at the middle of the edge in the input of the page as the kernel reports it, standing for the edge;
+ * a click on one steps its condition (see `nextCondition`). An edge the input does not show has no tag; none before the
+ * kernel reports the nets.
  *
  * # Preconditions
  * None.
@@ -416,7 +343,7 @@ export function edgeTags(
     return [];
   }
   const view = inputView(state);
-  return reportedEdges(report).flatMap((edge) => {
+  return reportedEdges(report).flatMap((edge, k) => {
     const middle = viewMiddle(view, edge.edge);
     const condition = conditionOf(spec, edge);
     return middle === null
@@ -425,63 +352,442 @@ export function edgeTags(
           {
             key: String(edge.edge),
             position: middle,
-            look: { kind: 'tag', text: TAG_TEXTS[condition] },
+            look: {
+              kind: 'tag',
+              text: edge.missed === null ? 'freeform.tag' : 'freeform.tagMissed',
+              values: { n0: k + 1, condition: { key: TAG_TEXTS[condition] } },
+              warns: edge.missed !== null,
+            },
             object: edge.edge,
-            clicked: withCondition(spec, edge.edge, nextCondition(edge, condition)),
+            clicked: withCondition(spec, edge, nextCondition(edge, condition)),
           },
         ];
   });
 }
 
-/** Properties of the row of an edge. */
-interface EdgeRowProps {
+/** Properties of a section of the page. */
+interface SectionProps {
   readonly spec: FreeformSpec;
-  readonly edge: Revived<FreeformEdgeView>;
+  readonly failure: string | null;
   readonly change: (spec: FreeformSpec) => void;
 }
 
+/** A button of the page. */
+interface ToolButtonProps {
+  readonly label: MessageKey;
+  readonly tip: MessageKey;
+  readonly disabled?: boolean;
+  readonly run: () => void;
+}
+
+/** A button that does something to the net at once. */
+function ToolButton({ label, tip, disabled = false, run }: ToolButtonProps) {
+  const t = useTranslate();
+  return (
+    <button type="button" className="pm-btn" title={t(tip)} disabled={disabled} onClick={run}>
+      {t(label)}
+    </button>
+  );
+}
+
+/** The button that shows the input of the page in place of its preview while it is held. */
+function CompareButton() {
+  const t = useTranslate();
+  const { app } = useUiContext();
+  const end = () => app.actions.setCompared(false);
+  // Leaves with the page while held.
+  useEffect(() => () => app.actions.setCompared(false), [app]);
+  return (
+    <button
+      type="button"
+      className="pm-btn"
+      title={t('freeform.compareTip')}
+      onPointerDown={() => app.actions.setCompared(true)}
+      onPointerUp={end}
+      onPointerLeave={end}
+      onPointerCancel={end}
+      onKeyDown={(event) => {
+        if (event.key === ' ' && !event.repeat) {
+          app.actions.setCompared(true);
+        }
+      }}
+      onKeyUp={end}
+      onBlur={end}
+    >
+      {t('freeform.compare')}
+    </button>
+  );
+}
+
 /**
- * An edge of a rebuilt face by its label, with the choice of its condition among those it may take (see
- * `conditionsOf`). Hovering the row emphasizes the edge, and with it its tag in the 3D view; the row is emphasized
- * while the edge is hovered, e.g. by its tag.
+ * The tools of the hand: what is picked, the axes and the falloff of a drag and the plane it is mirrored about, the
+ * tools that act on the picked control points or, without any, on all of a face, and how far the faces went.
  */
-function EdgeRow({ spec, edge, change }: EdgeRowProps) {
+function ShapeSection({ spec, change }: Omit<SectionProps, 'failure'>) {
+  const t = useTranslate();
+  const { ui } = useUiContext();
+  const locale = useUi((state) => state.locale);
+  const tools = useUi((state) => state.freeform);
+  const report = useAppState(freeformReportOf);
+  const set = (next: Partial<UiState['freeform']>) => ui.setState({ freeform: { ...ui.getState().freeform, ...next } });
+  const net = report === null ? null : pickedNet(report, tools.picked);
+  const picked = tools.picked?.nodes.length ?? 0;
+  /** Per face the free control points a tool acts on: the picked ones, or without any all of every face. */
+  const reached = () =>
+    (report?.faces ?? []).flatMap((face, at) => {
+      const nodes = net === null ? face.nodes.map((_, node) => node) : face === net ? (tools.picked?.nodes ?? []) : [];
+      const points = freeOf(face, nodes).map((node) => netPoint(face, node));
+      return points.length === 0 ? [] : [{ at, points }];
+    });
+  const even = (part: FreeformEvening) =>
+    change(reached().reduce((next, { at, points }) => withStroke(next, evening(at, points, part, EVEN_SHARE)), spec));
+  const name = () => {
+    const [moved] = net === null ? [] : reached();
+    if (moved !== undefined) {
+      change({ ...spec, edits: [...spec.edits, newEntry(spec, moved.at, moved.points, tools)] });
+    }
+  };
+  const finer = withMoreRows(spec);
+  const farthest = report === null ? null : Math.max(0, ...report.faces.map((face) => face.deviation));
+  return (
+    <Section title="freeform.shape" icon="freeform">
+      <div className="pm-selhint">
+        {picked === 0 ? t('freeform.shapeHint') : t('freeform.pickedHint', { n0: picked })}
+      </div>
+      <ChoiceField
+        label="freeform.along"
+        value={tools.frame}
+        options={DRAG_FRAMES}
+        change={(frame) => set({ frame })}
+      />
+      <SliderField
+        label="freeform.radius"
+        value={tools.falloff}
+        min={0}
+        max={MAX_FALLOFF}
+        step={FALLOFF_STEP}
+        shown={formatNumber(locale, tools.falloff)}
+        change={(falloff) => set({ falloff })}
+      />
+      <SelectionBox field={SYMMETRIC} spec={spec} change={change} />
+      <div className="pm-label">{t('freeform.even')}</div>
+      <div className="pm-buttons">
+        {EVENINGS.map(({ part, label, tip }) => (
+          <ToolButton key={part} label={label} tip={tip} disabled={report === null} run={() => even(part)} />
+        ))}
+      </div>
+      <div className="pm-buttons">
+        <ToolButton
+          label="freeform.addRows"
+          tip="freeform.addRowsTip"
+          disabled={finer === null}
+          run={() => finer !== null && change(finer)}
+        />
+        <ToolButton label="freeform.nameMove" tip="freeform.nameMoveTip" disabled={net === null} run={name} />
+      </div>
+      <div className="pm-buttons">
+        <CompareButton />
+        <ToolButton
+          label="freeform.removeShaping"
+          tip="freeform.removeShapingTip"
+          disabled={!isShaped(spec)}
+          run={() => change(withoutShaping(spec))}
+        />
+      </div>
+      <CheckField label="freeform.showNet" checked={tools.net} change={(shown) => set({ net: shown })} />
+      <CheckField label="freeform.needles" checked={tools.needles} change={(needles) => set({ needles })} />
+      {farthest !== null && (
+        <ValueRow label="freeform.deviation" value={`${formatMeasures(locale, [farthest]).join('')} ${t('unit.mm')}`} />
+      )}
+    </Section>
+  );
+}
+
+/** The search for the lightest net within a tolerance, and what it found. */
+function LightestNet({ spec, change }: Omit<SectionProps, 'failure'>) {
+  const t = useTranslate();
+  const { app, ui } = useUiContext();
+  const locale = useUi((state) => state.locale);
+  const tolerance = useUi((state) => state.freeform.tolerance);
+  /** The largest distance of the net found last, none before one, `missing` where none lies within the tolerance. */
+  const [found, setFound] = useState<number | 'missing' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const seek = async () => {
+    setBusy(true);
+    const net = await app.actions.lightestFreeform(0, tolerance);
+    setBusy(false);
+    setFound(net?.deviation ?? 'missing');
+    if (net !== null) {
+      const { degree, spans } = net.space;
+      change({ ...spec, degree: [degree[0], degree[1]], spans: [spans[0], spans[1]], direction: net.direction });
+    }
+  };
+  return (
+    <>
+      <MeasureField
+        label="freeform.tolerance"
+        unit="length"
+        range="positive"
+        value={tolerance}
+        change={(value) => ui.setState({ freeform: { ...ui.getState().freeform, tolerance: value } })}
+      />
+      <div className="pm-buttons">
+        <ToolButton
+          label="freeform.lightest"
+          tip="freeform.lightestTip"
+          disabled={busy || spec.faces.length !== 1 || !freeformComplete(spec)}
+          run={() => void seek()}
+        />
+      </div>
+      {found !== null && (
+        <div className="pm-note">
+          {found === 'missing'
+            ? t('freeform.lightestMissing')
+            : t('freeform.lightestFound', { n0: formatMeasures(locale, [found]).join('') })}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * The section of the net: the degree and the spans along U and V, how far it may leave the face to run evenly, the
+ * lightest net, and how it lies on the face. What was shaped by hand holds for the net as it lies, so that this stands
+ * until the shaping is removed.
+ */
+function NetRows({ spec, failure, change }: SectionProps) {
+  const t = useTranslate();
+  const report = useAppState(freeformReportOf);
+  const set = (axis: 0 | 1, part: 'degree' | 'spans', value: number) => {
+    const next: [number, number] = [spec[part][0], spec[part][1]];
+    next[axis] = value;
+    change({ ...spec, [part]: next });
+  };
+  const spansInvalid = failure !== null && SPANS_FAILURES.has(failure);
+  const face = report?.faces.length === 1 ? report.faces[0] : undefined;
+  const own = face?.own ?? null;
+  const isOwn = own !== null && own.degree.join() === spec.degree.join() && own.spans.join() === spec.spans.join();
+  const turned = face === undefined ? null : turnedDirection(face);
+  return (
+    <Section title="freeform.net" icon="freeform">
+      {([0, 1] as const).map((axis) => (
+        <WholeNumberField
+          key={`degree${axis}`}
+          label={axis === 0 ? 'freeform.degreeU' : 'freeform.degreeV'}
+          value={spec.degree[axis]}
+          min={FREEFORM_MIN_DEGREE}
+          max={MAX_SPLINE_DEGREE}
+          change={(value) => set(axis, 'degree', value)}
+          invalid={failure === DEGREE_FAILURE}
+        />
+      ))}
+      {([0, 1] as const).map((axis) => (
+        <WholeNumberField
+          key={`spans${axis}`}
+          label={axis === 0 ? 'freeform.spansU' : 'freeform.spansV'}
+          value={spec.spans[axis]}
+          min={1}
+          max={spec.degree[axis] <= FREEFORM_ONE_SPAN_DEGREE ? 1 : FREEFORM_MAX_SPANS}
+          change={(value) => set(axis, 'spans', value)}
+          invalid={spansInvalid}
+        />
+      ))}
+      {own !== null && !isOwn && own.degree.every((degree) => degree <= MAX_SPLINE_DEGREE) && (
+        <div className="pm-buttons">
+          <ToolButton
+            label="freeform.ownNet"
+            tip="freeform.ownNetTip"
+            run={() => change({ ...spec, degree: [own.degree[0], own.degree[1]], spans: [own.spans[0], own.spans[1]] })}
+          />
+        </div>
+      )}
+      <MeasureField
+        label="freeform.softness"
+        number={{ type: 'softness' }}
+        unit="length"
+        range="nonNegative"
+        value={spec.softness ?? 0}
+        change={(softness) => change({ ...spec, softness })}
+        invalid={failure === SOFTNESS_FAILURE}
+      />
+      <LightestNet spec={spec} change={change} />
+      {isShaped(spec) ? (
+        <div className="pm-note">{t('freeform.netFixed')}</div>
+      ) : (
+        <>
+          <div className="pm-buttons">
+            <ToolButton
+              label="freeform.turn"
+              tip="freeform.turnTip"
+              disabled={turned === null}
+              run={() => change({ ...spec, direction: turned })}
+            />
+          </div>
+          <SelectionBox field={DIRECTION} spec={spec} change={change} />
+          <SelectionBox field={CORNERS} spec={spec} change={change} />
+        </>
+      )}
+    </Section>
+  );
+}
+
+/** Properties of the row of an edge. */
+interface EdgeRowProps {
+  readonly spec: FreeformSpec;
+  readonly edge: EdgeView;
+  /** The number of the edge on the page and in its tag, from 1. */
+  readonly number: number;
+  readonly change: (spec: FreeformSpec) => void;
+}
+
+/** The joint of an edge in full: its target, the tension and the fullness, and the rows that follow it. */
+function JointRows({ spec, edge, change }: Omit<EdgeRowProps, 'number'>) {
+  const { ui } = useUiContext();
+  const k = conditionIndex(spec, edge.edge);
+  const asked = k === null ? undefined : spec.edges[k];
+  const condition = conditionOf(spec, edge);
+  const set = (next: Parameters<typeof withEdge>[2]) => change(withEdge(spec, edge, next));
+  const target = asked?.target;
+  const begin = () => {
+    const next = aligned(spec, edge.edge);
+    ui.setState({ activeField: targetFieldId(conditionIndex(next, edge.edge) ?? 0) });
+    change(next);
+  };
+  return (
+    <div className="pm-selwrap">
+      {edge.default === null &&
+        (k !== null && asked !== undefined && isAligned(asked) ? (
+          <SelectionBox field={targetField(k)} spec={spec} change={change} />
+        ) : (
+          <div className="pm-buttons">
+            <ToolButton label="freeform.bringTo" tip="freeform.bringToTip" run={begin} />
+          </div>
+        ))}
+      {target !== undefined && (
+        <ChoiceField
+          label="freeform.targetPart"
+          value={target.part}
+          options={TARGET_PARTS}
+          change={(part) => set({ target: { ...target, part } })}
+        />
+      )}
+      {condition !== 'free' && condition !== 'G0' && (
+        <MeasureField
+          label="freeform.tension"
+          number={k === null ? undefined : { type: 'tension', condition: k }}
+          unit="factor"
+          range="positive"
+          value={asked?.tension ?? NEUTRAL_TENSION}
+          change={(tension) => set({ tension })}
+        />
+      )}
+      {(condition === 'G2' || condition === 'G3') && (
+        <MeasureField
+          label="freeform.fullness"
+          number={k === null ? undefined : { type: 'fullness', condition: k }}
+          unit="factor"
+          range="any"
+          value={asked?.fullness ?? 0}
+          change={(fullness) => set({ fullness })}
+        />
+      )}
+      {condition !== 'free' && (
+        <WholeNumberField
+          label="freeform.blend"
+          value={asked?.blend ?? 0}
+          min={0}
+          max={MAX_BLEND}
+          change={(blend) => set({ blend })}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * An edge of a rebuilt face by its number and its label, with the choice of its condition among those it may take (see
+ * `conditionsOf`), what it misses of it, and a button that shows its joint in full. Hovering the row emphasizes the
+ * edge, and with it its tag in the 3D view; the row is emphasized while the edge is hovered, e.g. by its tag.
+ */
+function EdgeRow({ spec, edge, number, change }: EdgeRowProps) {
   const t = useTranslate();
   const nameLabel = useNameLabel();
-  const { app } = useUiContext();
+  const { app, ui } = useUiContext();
+  const locale = useUi((state) => state.locale);
+  const open = useUi((state) => state.freeform.edge === edge.edge);
   const hovered = useAppState((state) => state.hover === edge.edge);
   const id = useId();
   const condition = conditionOf(spec, edge);
   const options = conditionsOf(edge);
+  const missed = missText(locale, edge);
+  const toggle = () => ui.setState({ freeform: { ...ui.getState().freeform, edge: open ? null : edge.edge } });
   return (
-    <div
-      className={`pm-row${hovered ? ' hover' : ''}`}
-      onPointerEnter={() => app.actions.setHover(edge.edge, true)}
-      onPointerLeave={() => app.actions.setHover(null)}
-    >
-      <label className="pm-label" htmlFor={id}>
-        {nameLabel(edge.edge)}
-      </label>
-      <span className="pm-field">
-        <select
-          id={id}
-          className="pm-input"
-          value={condition}
-          onChange={(event) => {
-            const chosen = options.find((option) => option === event.target.value);
-            if (chosen !== undefined) {
-              change(withCondition(spec, edge.edge, chosen));
-            }
-          }}
-        >
-          {options.map((option) => (
-            <option key={option} value={option}>
-              {t(CONDITION_NAMES[option])}
-            </option>
-          ))}
-        </select>
-      </span>
-    </div>
+    <>
+      <div
+        className={`pm-row${hovered ? ' hover' : ''}`}
+        onPointerEnter={() => app.actions.setHover(edge.edge, true)}
+        onPointerLeave={() => app.actions.setHover(null)}
+      >
+        <label className="pm-label" htmlFor={id}>
+          {t('freeform.edgeLabel', { n0: number, edge: nameLabel(edge.edge) })}
+        </label>
+        <span className="pm-field">
+          <select
+            id={id}
+            className="pm-input"
+            value={condition}
+            onChange={(event) => {
+              const chosen = options.find((option) => option === event.target.value);
+              if (chosen !== undefined) {
+                change(withCondition(spec, edge, chosen));
+              }
+            }}
+          >
+            {options.map((option) => (
+              <option key={option} value={option}>
+                {t(CONDITION_NAMES[option])}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className={`pm-toggle${open ? ' active' : ''}`}
+            title={t('freeform.joint')}
+            aria-label={t('freeform.joint')}
+            aria-expanded={open}
+            onClick={toggle}
+          >
+            {t('freeform.jointSymbol')}
+          </button>
+        </span>
+      </div>
+      {missed !== null && <div className="pm-note pm-warning">{missed}</div>}
+      {open && <JointRows spec={spec} edge={edge} change={change} />}
+    </>
+  );
+}
+
+/**
+ * The section of the edges: the open edges brought to edges of other sheets, and a row per edge of the rebuilt faces
+ * once the kernel reports them.
+ */
+function EdgeRows({ spec, change }: Omit<SectionProps, 'failure'>) {
+  const t = useTranslate();
+  const { app } = useUiContext();
+  const report = useAppState(freeformReportOf);
+  // The section leaves the page with the hovered edge of a row, which then leaves it without an event.
+  useEffect(() => () => app.actions.setHover(null), [app]);
+  const waiting = spec.edges.findIndex((asked) => isAligned(asked) && asked.target === undefined);
+  return (
+    <Section title="freeform.edges" icon="freeform">
+      <SelectionBox field={ALIGN} spec={spec} change={change} />
+      {waiting >= 0 && <SelectionBox field={targetField(waiting)} spec={spec} change={change} />}
+      {report !== null &&
+        reportedEdges(report).map((edge, k) => (
+          <EdgeRow key={edge.edge} spec={spec} edge={edge} number={k + 1} change={change} />
+        ))}
+      <div className="pm-note">{t('freeform.edgesHint')}</div>
+    </Section>
   );
 }
 
@@ -531,12 +837,12 @@ function EntryRows({ spec, k, entry, kept, failure, change }: EntryRowsProps) {
           {t('pm.removeSymbol')}
         </button>
       </div>
-      <ChoiceField label="freeform.frame" value={entry.frame.type} options={FRAMES} change={frame} />
+      <ChoiceField label="freeform.along" value={entry.frame.type} options={FRAMES} change={frame} />
       {entry.frame.type === 'plane' && <SelectionBox field={framePlaneField(k)} spec={spec} change={change} />}
-      {COMPONENTS.map(({ c, axis, label }) => (
+      {COMPONENT_AXES.map(({ c, axis }) => (
         <MeasureField
           key={axis}
-          label={label}
+          label={COMPONENT_LABELS[c]}
           number={{ type: 'moveOffset', entry: k, axis }}
           unit="length"
           range="any"
@@ -564,89 +870,25 @@ function EntryRows({ spec, k, entry, kept, failure, change }: EntryRowsProps) {
   );
 }
 
-/** Properties of a section of the page. */
-interface SectionProps {
-  readonly spec: FreeformSpec;
-  readonly failure: string | null;
-  readonly change: (spec: FreeformSpec) => void;
+/** The share of the displacement of entry `k` the held edges leave, as the kernel reports it with the entry's face. */
+function keptOf(report: FreeformReport | null, k: number): number | null {
+  for (const face of report?.faces ?? []) {
+    const entry = face.entries[k];
+    if (entry != null) {
+      return entry.kept;
+    }
+  }
+  return null;
 }
 
-/** The section of the net: the degree and the spans along U and V, and the edge along which U runs. */
-function NetRows({ spec, failure, change }: SectionProps) {
-  const set = (axis: 0 | 1, part: 'degree' | 'spans', value: number) => {
-    const next: [number, number] = [spec[part][0], spec[part][1]];
-    next[axis] = value;
-    change({ ...spec, [part]: next });
-  };
-  const spansInvalid = failure !== null && SPANS_FAILURES.has(failure);
-  return (
-    <Section title="freeform.net" icon="freeform">
-      <WholeNumberField
-        label="freeform.degreeU"
-        value={spec.degree[0]}
-        min={FREEFORM_MIN_DEGREE}
-        max={MAX_SPLINE_DEGREE}
-        change={(value) => set(0, 'degree', value)}
-        invalid={failure === DEGREE_FAILURE}
-      />
-      <WholeNumberField
-        label="freeform.degreeV"
-        value={spec.degree[1]}
-        min={FREEFORM_MIN_DEGREE}
-        max={MAX_SPLINE_DEGREE}
-        change={(value) => set(1, 'degree', value)}
-        invalid={failure === DEGREE_FAILURE}
-      />
-      <WholeNumberField
-        label="freeform.spansU"
-        value={spec.spans[0]}
-        min={1}
-        max={spec.degree[0] <= FREEFORM_ONE_SPAN_DEGREE ? 1 : FREEFORM_MAX_SPANS}
-        change={(value) => set(0, 'spans', value)}
-        invalid={spansInvalid}
-      />
-      <WholeNumberField
-        label="freeform.spansV"
-        value={spec.spans[1]}
-        min={1}
-        max={spec.degree[1] <= FREEFORM_ONE_SPAN_DEGREE ? 1 : FREEFORM_MAX_SPANS}
-        change={(value) => set(1, 'spans', value)}
-        invalid={spansInvalid}
-      />
-      <SelectionBox field={DIRECTION} spec={spec} change={change} />
-    </Section>
-  );
-}
-
-/** The section of the edges: a row per edge of the rebuilt faces with its condition, once the kernel reports them. */
-function EdgeRows({ spec, change }: Omit<SectionProps, 'failure'>) {
-  const t = useTranslate();
-  const report = useAppState(freeformReportOf);
-  const edges = report === null ? [] : reportedEdges(report);
-  return (
-    <Section title="freeform.edges" icon="freeform">
-      {edges.map((edge) => (
-        <EdgeRow key={edge.edge} spec={spec} edge={edge} change={change} />
-      ))}
-      <div className="pm-note">{t('freeform.edgesHint')}</div>
-    </Section>
-  );
-}
-
-/**
- * The section of the entries: a row per entry and a hint; with several faces only the hint that entries move the
- * control points of one face.
- */
+/** The section of the named moves: the rows of every entry. Without one the page has no such section. */
 function EntryRowsSection({ spec, failure, change }: SectionProps) {
-  const t = useTranslate();
-  const { app } = useUiContext();
   const report = useAppState(freeformReportOf);
-  const face = report?.faces.length === 1 ? report.faces[0] : undefined;
-  // The section leaves the page with the hovered edge of a row, which then leaves it without an event.
-  useEffect(() => () => app.actions.setHover(null), [app]);
+  if (spec.edits.length === 0) {
+    return null;
+  }
   return (
     <Section title="freeform.edits" icon="freeform">
-      <div className="pm-selhint">{t(spec.faces.length > 1 ? 'freeform.editsOneFace' : 'freeform.editsHint')}</div>
       {spec.edits.map((entry, k) => (
         <EntryRows
           // The entries have no identity but their position, by which the kernel numbers them too.
@@ -655,7 +897,7 @@ function EntryRowsSection({ spec, failure, change }: SectionProps) {
           spec={spec}
           k={k}
           entry={entry}
-          kept={face?.entries[k]?.kept ?? null}
+          kept={keptOf(report, k)}
           failure={failure}
           change={change}
         />
@@ -664,12 +906,33 @@ function EntryRowsSection({ spec, failure, change }: SectionProps) {
   );
 }
 
+/** The note that the page shows the Freeform that shaped the faces before, with the button that makes a new one. */
+function ReopenedNote({ spec }: Pick<SectionProps, 'spec'>) {
+  const t = useTranslate();
+  const { app, ui } = useUiContext();
+  const again = async () => {
+    await app.actions.cancelFeature();
+    openPage(app, ui, FREEFORM_FEATURE, newFreeform(spec.faces), null);
+  };
+  return (
+    <>
+      <div className="pm-note">{t('freeform.reopened')}</div>
+      <div className="pm-buttons">
+        <ToolButton label="freeform.newStep" tip="freeform.newStepTip" run={() => void again()} />
+      </div>
+    </>
+  );
+}
+
 function FreeformPage({ spec, failure, change }: FeaturePageProps<'freeform'>) {
+  const reopened = useUi((state) => state.freeform.reopened);
   return (
     <>
       <Section title="freeform.section" icon="freeform">
+        {reopened && <ReopenedNote spec={spec} />}
         <SelectionBox field={FACES} spec={spec} change={change} />
       </Section>
+      <ShapeSection spec={spec} change={change} />
       <NetRows spec={spec} failure={failure} change={change} />
       <EdgeRows spec={spec} change={change} />
       <EntryRowsSection spec={spec} failure={failure} change={change} />
@@ -678,20 +941,43 @@ function FreeformPage({ spec, failure, change }: FeaturePageProps<'freeform'>) {
 }
 
 /**
- * The selection fields of a Freeform: its faces, the edge along which U runs, and per entry the plane of its frame
- * where it has one and its mirror plane.
+ * The selection fields of a Freeform: its faces, the edges brought to others with the target of each condition, the edge
+ * along which U runs, the corners, the plane drags are mirrored about, and per entry the plane of its frame where it has
+ * one and its mirror plane.
  */
 function freeformFields(spec: FreeformSpec): readonly SelectionField<'freeform'>[] {
   return [
     FACES,
+    ALIGN,
+    ...spec.edges.map((_, k) => targetField(k)),
     DIRECTION,
+    CORNERS,
+    SYMMETRIC,
     ...spec.edits.flatMap((entry, k) =>
       entry.frame.type === 'plane' ? [framePlaneField(k), symmetricField(k)] : [symmetricField(k)],
     ),
   ];
 }
 
-/** The Freeform feature in the registry, with the commands Freeform and Rebuild Face. */
+/**
+ * Opens the page of a Freeform with `active` as the field that takes the picks, or none, so that a click on the face is
+ * for its net.
+ */
+function openShaping(
+  app: App,
+  ui: StoreApi<UiState>,
+  spec: FreeformSpec,
+  target: NameId | null,
+  active: string | null,
+): void {
+  openPage(app, ui, FREEFORM_FEATURE, spec, target);
+  ui.setState((state) => ({
+    activeField: active,
+    freeform: { ...state.freeform, ...PAGE_FREEFORM_TOOLS, reopened: target !== null },
+  }));
+}
+
+/** The Freeform feature in the registry, with the commands Freeform, Rebuild Face and Align. */
 export const FREEFORM_FEATURE: FeatureModule<'freeform'> = {
   kind: 'freeform',
   icon: 'freeform',
@@ -705,7 +991,7 @@ export const FREEFORM_FEATURE: FeatureModule<'freeform'> = {
   focus: (spec) => spec.faces,
   complete: freeformComplete,
   Page: FreeformPage,
-  // The offsets are dragged at the control points of the net in the 3D view, from the kernel's report.
+  // The control points are dragged in the 3D view, from the kernel's report.
   measures: null,
   markers: (state, spec) => edgeTags(state, spec),
   manipulator: null,
@@ -716,8 +1002,18 @@ export const FREEFORM_FEATURE: FeatureModule<'freeform'> = {
       label: 'token.Freeform',
       tip: 'tip.freeform',
       enabled: inModel,
-      run: ({ app, ui, state }) =>
-        openPage(app, ui, FREEFORM_FEATURE, newFreeform(selectedFaces(state).slice(0, 1)), null),
+      run({ app, ui, state }) {
+        const faces = selectedFaces(state);
+        const { part } = state;
+        const before = part === null ? null : shapedBefore(part.features.slice(0, part.rollback), faces);
+        openShaping(
+          app,
+          ui,
+          before?.spec ?? newFreeform(faces),
+          before?.name ?? null,
+          faces.length === 0 ? FACES.id : null,
+        );
+      },
     }),
     command({
       id: 'rebuildFace',
@@ -727,9 +1023,31 @@ export const FREEFORM_FEATURE: FeatureModule<'freeform'> = {
       enabled: inModel,
       run: ({ app, ui, state }) => openPage(app, ui, FREEFORM_FEATURE, newFreeform(selectedFaces(state)), null),
     }),
+    command({
+      id: 'alignSurface',
+      icon: 'alignSurface',
+      label: 'freeform.alignCommand',
+      tip: 'tip.alignSurface',
+      enabled: inModel,
+      run({ app, ui, state }) {
+        // The edge selected first is brought to the one selected second.
+        const [edge, target] = selectedEdges(state);
+        const face = edge === undefined ? null : openFaceOf(state, edge);
+        if (edge === undefined || face === null) {
+          openShaping(app, ui, newFreeform([]), null, ALIGN.id);
+          return;
+        }
+        const begun = withAligned(newFreeform([]), edge, face);
+        const spec =
+          target === undefined
+            ? begun
+            : withEdge(begun, { edge, used: null }, { target: { edge: target, part: 'whole' } });
+        openShaping(app, ui, spec, null, target === undefined ? targetFieldId(0) : null);
+      },
+    }),
   ],
   defaultPreview: fullPreview,
-  toolbar: ['freeform', 'rebuildFace'],
+  toolbar: ['freeform', 'rebuildFace', 'alignSurface'],
   group: 'modify',
   tabs: ON_SURFACES_TAB,
   treeMenu: [],

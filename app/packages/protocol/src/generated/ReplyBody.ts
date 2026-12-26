@@ -23,6 +23,7 @@ import type { FreeformView } from "./FreeformView";
 import type { InContextAround } from "./InContextAround";
 import type { InstanceMarkerView } from "./InstanceMarkerView";
 import type { InterferenceRegionView } from "./InterferenceRegionView";
+import type { LightestNetView } from "./LightestNetView";
 import type { LoftConnectorsView } from "./LoftConnectorsView";
 import type { MassPropertiesView } from "./MassPropertiesView";
 import type { MateKindCode } from "./MateKindCode";
@@ -289,7 +290,11 @@ interference: BodyInterferenceView, } | { "type": "assemblyInterference",
 /**
  * The solids checked and the pairs found.
  */
-interference: AssemblyInterferenceView, } | { "type": "interferenceRegion", 
+interference: AssemblyInterferenceView, } | { "type": "lightestFreeform", 
+/**
+ * The net; none where the finest one the search takes does not stay within the tolerance.
+ */
+net: LightestNetView | null, } | { "type": "interferenceRegion", 
 /**
  * The region and the contacts of the pair.
  */

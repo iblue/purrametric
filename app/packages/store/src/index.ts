@@ -154,6 +154,7 @@ export {
   WORLD_TYPE,
   worldAmong,
 } from './debug-drawing';
+export { type DraftHistory, type DraftStep } from './draft-history';
 export {
   type DraftPick,
   type DraftPicks,

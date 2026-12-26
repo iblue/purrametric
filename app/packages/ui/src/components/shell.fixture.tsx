@@ -634,6 +634,8 @@ export function answer(request: Request): ScriptedAnswer {
       return combAnswer(body.objects);
     case 'curvatureMap':
       return curvatureMapAnswer();
+    case 'lightestFreeform':
+      return { kind: 'ok', body: { type: 'lightestFreeform', net: null } };
     case 'interference':
       return { kind: 'ok', body: { type: 'interference', interference: interferenceOf(body.contacts) } };
     case 'interferenceRegion':

@@ -407,6 +407,7 @@ class FakeKernel {
       case 'interferenceRegion':
       case 'evaluate':
       case 'evaluateVariables':
+      case 'lightestFreeform':
         return { kind: 'failed', error: { type: 'unsupported', code: 'Evaluate' } };
       case 'assembly':
         return { kind: 'failed', error: { type: 'wrongState', code: 'AssemblyOpen' } };

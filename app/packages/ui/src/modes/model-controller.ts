@@ -134,7 +134,8 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
  * A feature's page: a press on the knob of a mark drags its value, the wheel over it steps it (see `marksController`);
  * a press on the knob of a connector of a loft slides it along its section (see `connectorsController`); a press on a
  * control point of an Edit Curve or on an arrow of its axes drags it (see `controlPointsController`); a press on a
- * control point of the net of a Freeform picks it and drags the picked ones (see `freeformNetsController`); a press on
+ * control point or a line of the net of a Freeform picks and drags it, one beside the net draws a box that picks (see
+ * `freeformNetsController`); a press on
  * a marker of the page changes the draft as the marker says, e.g. skips an instance of a pattern (see
  * `markersController`); a press on a handle of the manipulator of a motion drags it (see `manipulatorController`), after
  * the knobs, which are smaller and lie in front of it; elsewhere a click puts the object under the pointer into the
@@ -179,6 +180,7 @@ export function featureController(dependencies: ControllerDependencies): ModeCon
       hover.pointerLeave();
     },
     wheel: (input) => marks.wheel(input),
+    keyDown: (input) => marks.keyDown?.(input) ?? false,
     paint: (overlay) => marks.paint(overlay),
     dispose() {
       marks.dispose();

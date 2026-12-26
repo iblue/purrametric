@@ -169,6 +169,7 @@ export const REQUEST_ROLES: Readonly<Record<RequestBody['type'], RequestRole>> =
   sketchSurroundings: 'display',
   unwrapStage: 'display',
   subdFrame: 'display',
+  lightestFreeform: 'display',
   selectSubd: 'display',
   checkSubd: 'display',
   hello: 'command',

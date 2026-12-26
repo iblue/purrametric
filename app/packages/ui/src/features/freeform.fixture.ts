@@ -1,0 +1,59 @@
+// A net of a Freeform for tests: 6 × 6 control points 10 mm apart in the plane z = 0, i along y and j along x, the
+// control point (i, j) at (10·j, 10·i, 0), with an edge along each side. As the kernel reports it, the edge 11 lies on
+// side 0 (the column 0) and is held with G2, so that three columns are bound; the edge 12 on side 1 (the last row) with
+// G0, which binds that row; the edges 13 on side 2 and 14 on side 3 are open and free.
+import type { ContinuityLevel } from '@purrametric/protocol';
+
+import type { EdgeView, FaceNet, FreeformReport } from './freeform';
+
+/** The control points along each direction of the net. */
+export const NET_SIDE = 6;
+
+/** The distance of neighbouring control points, in mm. */
+export const NET_STEP = 10;
+
+/** The node of the control point (i, j). */
+export function nodeAt(i: number, j: number): number {
+  return i * NET_SIDE + j;
+}
+
+/** An edge on side `side` with its default `used`, held with it. */
+export function edgeView(edge: number, side: number, used: ContinuityLevel | null): EdgeView {
+  return { edge, default: used, used, target: null, side, joint: null, missed: null };
+}
+
+/** The frame of the surface everywhere: along U the world's y, across it against x, the normal up. */
+export const SURFACE_AXES: FaceNet['frames'][number] = [
+  [0, 1, 0],
+  [-1, 0, 0],
+  [0, 0, 1],
+];
+
+/** The nodes of the net, the control point (i, j) raised by `height(i, j)`. */
+export function netNodes(height: (i: number, j: number) => number = () => 0): FaceNet['nodes'] {
+  return Array.from({ length: NET_SIDE * NET_SIDE }, (_, node) => {
+    const [i, j] = [Math.floor(node / NET_SIDE), node % NET_SIDE];
+    return [NET_STEP * j, NET_STEP * i, height(i, j)];
+  });
+}
+
+/** The net of the face 7. */
+export const NET: FaceNet = {
+  face: 7,
+  direction: 11,
+  counts: [NET_SIDE, NET_SIDE],
+  nodes: netNodes(),
+  base: netNodes(),
+  bound: netNodes().map((_, node) => node % NET_SIDE <= 2 || node >= nodeAt(NET_SIDE - 1, 0)),
+  frames: netNodes().map(() => SURFACE_AXES),
+  edges: [edgeView(11, 0, 'G2'), edgeView(12, 1, 'G0'), edgeView(13, 2, null), edgeView(14, 3, null)],
+  entries: [],
+  layer: null,
+  own: null,
+  deviation: 0,
+  deviationAt: [0, 0, 0],
+  needles: [],
+};
+
+/** The report of the one face. */
+export const REPORT: FreeformReport = { faces: [NET] };

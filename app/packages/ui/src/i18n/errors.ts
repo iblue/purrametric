@@ -373,6 +373,8 @@ export function noticeMessage(locale: Locale, message: NoticeMessage, nameOf: Na
     }
     case 'featureFailed':
       return errorMessage(locale, message.error, nameOf);
+    case 'moveTakenBack':
+      return translateMessage(locale, 'notice.moveTakenBack', { cause: errorMessage(locale, message.error, nameOf) });
     case 'sessionLost':
       return translateMessage(locale, `notice.${message.cause}`);
     case 'stopped':

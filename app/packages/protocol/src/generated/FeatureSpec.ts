@@ -21,6 +21,8 @@ import type { FilletSizeKind } from "./FilletSizeKind";
 import type { FilletTransition } from "./FilletTransition";
 import type { FreeformEdgeSpec } from "./FreeformEdgeSpec";
 import type { FreeformEntrySpec } from "./FreeformEntrySpec";
+import type { FreeformLayerSpec } from "./FreeformLayerSpec";
+import type { FreeformStrokeSpec } from "./FreeformStrokeSpec";
 import type { GuideInfluence } from "./GuideInfluence";
 import type { HelixSize } from "./HelixSize";
 import type { HoleEnd } from "./HoleEnd";
@@ -559,7 +561,7 @@ strength: number,
  */
 fairing: Fairing, } | { "type": "freeform", 
 /**
- * The faces, each rebuilt on its own; at least one, exactly one with entries. Empty while a draft awaits them.
+ * The faces, each rebuilt on its own; at least one. Empty while a draft awaits them.
  */
 faces: Array<NameId>, 
 /**
@@ -576,14 +578,35 @@ spans: [number, number],
  */
 direction: NameId | null, 
 /**
+ * The four vertices between the sides of the net, in any order, for a face with more or fewer corners; empty
+ * for the corners the face has.
+ */
+corners?: Array<NameId>, 
+/**
+ * How far the nets may leave the faces to run more evenly, in millimetres; 0 for the nearest nets.
+ */
+softness?: number, 
+/**
  * The conditions asked per edge; the edges not named keep their defaults (free where open, G1 where smooth,
  * G0 otherwise).
  */
 edges: Array<FreeformEdgeSpec>, 
 /**
- * The entries, in the order they apply.
+ * The entries, in the order they apply: moves with numbers of their own.
  */
-edits: Array<FreeformEntrySpec>, } | { "type": "knit", 
+edits: Array<FreeformEntrySpec>, 
+/**
+ * The layers, at most one per face: everything shaped by hand.
+ */
+layers?: Array<FreeformLayerSpec>, 
+/**
+ * The plane the moves among the strokes are mirrored about where they name none; none for no mirror.
+ */
+symmetric?: PlaneChoice, 
+/**
+ * The strokes not yet summed into the layers, in the order they apply.
+ */
+strokes?: Array<FreeformStrokeSpec>, } | { "type": "knit", 
 /**
  * The surface bodies, in the order chosen; at least one. The first gives the result its body and its name.
  */

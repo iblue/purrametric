@@ -379,6 +379,9 @@ function parameterSlot(extent: Extent, parameter: Revived<FeatureParameter>): En
     case 'moveWeight':
     case 'width':
     case 'moveRadius':
+    case 'softness':
+    case 'tension':
+    case 'fullness':
       return null;
   }
 }

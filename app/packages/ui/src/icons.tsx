@@ -1041,6 +1041,12 @@ const BODIES = {
     `<path d="M3.34 12.5L3.34 16.5L12 21.5L20.66 16.5L20.66 12.5L12 17.5Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M12 17.5L12 21.5" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<circle cx="12" cy="4.5" r="2" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A sheet in the accent whose near edge reaches over to the edge of a grey one, the joint drawn heavily.
+  alignSurface:
+    `<path d="M2.5 13L10 9L14 14L6.5 18.5Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M10 9C13 7.4 15.5 5.5 18 3.5L21.5 8.5C19.5 10.6 17 12.4 14 14Z" fill="${ACCENT_LIGHT}" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M10 9L14 14" stroke="${A}" stroke-width="2.4"/>`,
   offsetSurface:
     `<path d="M3.5 17L12 12L20.5 17L12 22Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.5 9L12 4L20.5 9L12 14Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
