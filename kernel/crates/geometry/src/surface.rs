@@ -741,6 +741,64 @@ impl Surface {
         })
     }
 
+    /// The measured place `uv` moved onto the lines across which derivatives of the order `order` or below may jump
+    /// that pass it within `tol` in space: in each parameter the value of the nearest such line, and its own where none
+    /// passes so near. A place known no better than within `tol` lies on such a line as well as beside it, and how the
+    /// surface goes on around it beyond that distance only the sides of the line tell ([`Surface::smooth_sides`]). On a
+    /// pole the parameter that says nothing about the point ([`Surface::pole_axis`]) stays as it is.
+    ///
+    /// # Parameters
+    /// - `uv`: the place, e.g. the foot of a point.
+    /// - `order`: the highest order of the derivatives, at least 1.
+    /// - `tol`: how far from the place a line may pass, a length in space.
+    ///
+    /// # Returns
+    /// The place on the lines.
+    ///
+    /// # Preconditions
+    /// `uv` is a finite place on the surface; `tol` is not negative.
+    ///
+    /// # Cost
+    /// That of [`Surface::grown_range`] and one call to [`Surface::joints_in`]; where a line passes, the test for a
+    /// pole.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{C1_JOINT_ORDER, Circle, Curve, Frame, Surface};
+    /// use pm_geometry::{LoftBlend, LoftSection, LoftSurface, SectionMap};
+    /// use pm_numerics::{Range, Vec2, Vec3};
+    ///
+    /// // A quarter of a cylinder of radius 2 that runs straight on beyond u = 1, where its curvature jumps.
+    /// let quarter = |z: f64| {
+    ///     let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+    ///     let map = SectionMap::Affine { t_start: 0.0, t_end: std::f64::consts::FRAC_PI_2 };
+    ///     LoftSection::new(Curve::Circle(Circle::new(frame, 2.0)), map)
+    /// };
+    /// let loft = LoftSurface::new(vec![quarter(0.0), quarter(1.0)], LoftBlend::new(&[0.0, 1.0]));
+    /// let wall = Surface::Loft(Arc::new(loft.straight_beyond(Range::new(0.0, 1.0))));
+    /// // A foot 3e-9 before the line, measured within 1e-5, lies on it; one 0.03 before it does not.
+    /// let on = |u: f64| wall.on_joints_within(Vec2::new(u, 0.4), C1_JOINT_ORDER, 1e-5);
+    /// assert_eq!(on(1.0 - 1e-9), Vec2::new(1.0, 0.4));
+    /// assert_eq!(on(0.99), Vec2::new(0.99, 0.4));
+    /// ```
+    pub fn on_joints_within(&self, uv: Vec2, order: usize, tol: f64) -> Vec2 {
+        let lines = self.joints_in(self.grown_range(Box2::from_point(uv), tol), order);
+        if lines.is_empty() {
+            return uv;
+        }
+        let free = self.pole_axis(uv, tol);
+        let bound = ParameterAxis::ALL.into_iter().filter(|&axis| free != Some(axis));
+        bound.map(ParameterAxis::index).fold(uv, |place, axis| {
+            let nearest = lines
+                .iter()
+                .filter(|line| line.across() == axis)
+                .min_by_key(|line| total_order_key((line.at - uv.component(axis)).abs()));
+            nearest.map_or(place, |line| place.with_component(axis, line.at))
+        })
+    }
+
     /// The breaks of a fit of the places `exact` gives on the surface ([`Surface::fit_pcurve`]), `breaks` with those at its
     /// kinks: where the places cross a line across which the first derivatives of the surface jump, a curve that is
     /// smooth in space turns or changes its speed in the parameter plane. At the crossing and at a chord of
@@ -2894,6 +2952,7 @@ mod tests {
     use crate::eval::NoRegion;
     use crate::frame::Frame;
     use crate::knots::KnotVector;
+    use crate::singularity::C1_JOINT_ORDER;
     use crate::test_support::Dd;
 
     fn axes() -> Frame {
@@ -3229,14 +3288,19 @@ mod tests {
     /// the resolution at 1.
     const THIN_ACROSS: f64 = 1e-13;
 
+    /// A knot vector of degree 3 over [0, 1] with the simple knots `inner`, across which the third derivatives jump.
+    fn cubic_over(inner: &[f64]) -> Arc<KnotVector> {
+        let knots = [&[0.0; 4], inner, &[1.0; 4]].concat();
+        Arc::new(KnotVector::new(3, knots, false).expect("ascending knots"))
+    }
+
     #[test]
     fn smooth_sides_are_the_incident_cells_of_the_requested_order() {
-        let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).unwrap());
         let points = (0..5)
             .flat_map(|i| (0..5).map(move |j| Vec3::new(i as f64, j as f64, f64::from(i == 2) + f64::from(j == 2))))
             .collect();
         let surface = Surface::Nurbs(Arc::new(
-            NurbsSurface::new(knots.clone(), knots, points, Vec::new()).unwrap(),
+            NurbsSurface::new(cubic_over(&[0.5]), cubic_over(&[0.5]), points, Vec::new()).unwrap(),
         ));
         let crossing = Vec2::new(0.5, 0.5);
         let sides: Vec<_> = surface.smooth_sides(crossing, 3).collect();
@@ -3264,12 +3328,66 @@ mod tests {
     }
 
     #[test]
+    fn a_measured_place_lies_on_the_nearest_line_within_its_tolerance() {
+        // Third derivatives jump across u = 0.5, u = 0.501 and v = 0.5; the surface moves by 3 to 9 per parameter.
+        let points = (0..6)
+            .flat_map(|i| (0..5).map(move |j| Vec3::new(i as f64, j as f64, f64::from(i == 2) + f64::from(j == 2))))
+            .collect();
+        let surface = Surface::Nurbs(Arc::new(
+            NurbsSurface::new(cubic_over(&[0.5, 0.501]), cubic_over(&[0.5]), points, Vec::new()).expect("a surface"),
+        ));
+        let on = |u: f64, v: f64, tol: f64| surface.on_joints_within(Vec2::new(u, v), 3, tol);
+        // As far off as a foot is measured, and almost as far as the tolerance: a tenth of it in the parameter.
+        for off in [3e-11, -3e-11, 1e-9, LINEAR_RESOLUTION / 10.0, -LINEAR_RESOLUTION / 10.0] {
+            assert_eq!(on(0.5 + off, 0.25, LINEAR_RESOLUTION), Vec2::new(0.5, 0.25), "{off}");
+            assert_eq!(
+                on(0.5 + off, 0.5 - off, LINEAR_RESOLUTION),
+                Vec2::new(0.5, 0.5),
+                "{off}"
+            );
+        }
+        // Of two lines within the tolerance the nearer one, on either side.
+        assert_eq!(on(0.5004, 0.25, 1e-1).x, 0.5);
+        assert_eq!(on(0.5006, 0.25, 1e-1).x, 0.501);
+        // Farther away than the tolerance, or without a jump of the order asked for, a place stays.
+        for off in [-LINEAR_RESOLUTION, LINEAR_RESOLUTION] {
+            assert_eq!(on(0.5 + off, 0.4, LINEAR_RESOLUTION), Vec2::new(0.5 + off, 0.4));
+        }
+        let beside = Vec2::new(0.5 + 1e-9, 0.5 - 1e-9);
+        assert_eq!(surface.on_joints_within(beside, 2, LINEAR_RESOLUTION), beside);
+    }
+
+    #[test]
+    fn a_measured_place_on_a_pole_keeps_the_parameter_that_says_nothing_of_it() {
+        // A fan whose side v = 0 is one point; third derivatives jump across u = 0.5, which runs into it, and v = 0.1.
+        let fan = |size: f64| {
+            let points = (0..5)
+                .flat_map(|i| {
+                    (0..5).map(move |j| Vec3::new((i * j) as f64, j as f64, f64::from(i == 2) * j as f64) * size)
+                })
+                .collect();
+            Surface::Nurbs(Arc::new(
+                NurbsSurface::new(cubic_over(&[0.5]), cubic_over(&[0.1]), points, Vec::new()).expect("a surface"),
+            ))
+        };
+        let on = |size: f64, u: f64, v: f64| fan(size).on_joints_within(Vec2::new(u, v), 3, 1e-5);
+        assert_eq!(on(1.0, 0.5 - 1e-9, 1e-9), Vec2::new(0.5 - 1e-9, 1e-9));
+        assert_eq!(on(1.0, 0.5 - 1e-9, 0.6), Vec2::new(0.5, 0.6));
+        // One smaller than the tolerance: the line across the other parameter passes, too.
+        assert_eq!(on(1e-6, 0.4, 0.0), Vec2::new(0.4, 0.1));
+        // Beside the pole of a sphere the tolerance reaches around it over and over.
+        let sphere = Surface::Sphere(Sphere::new(axes(), 50.0));
+        for v in [FRAC_PI_2, FRAC_PI_2 - 1e-14] {
+            let uv = Vec2::new(0.3, v);
+            assert_eq!(sphere.on_joints_within(uv, C1_JOINT_ORDER, 1e-5), uv);
+        }
+    }
+
+    #[test]
     fn the_region_about_a_line_stays_on_one_side_of_a_joint_and_in_the_domain() {
         // A bicubic patch over [0, 1]² with a simple knot at u = 1/2, across which the third derivative in u jumps;
         // heights that change the third derivative there.
-        let cubic_with_knot =
-            Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
-        let cubic = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+        let (cubic_with_knot, cubic) = (cubic_over(&[0.5]), cubic_over(&[]));
         let heights = [0.0, 1.0, -1.0, 2.0, 0.5];
         let points = (0..5)
             .flat_map(|i| (0..4).map(move |j| Vec3::new(i as f64, j as f64, heights[i] * (1.0 + 0.1 * j as f64))))
