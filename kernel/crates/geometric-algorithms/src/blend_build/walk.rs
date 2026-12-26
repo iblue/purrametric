@@ -8,8 +8,10 @@
 //! **Course.** The centre of a ball that touches both supports runs along a curve of its own, whatever planes its
 //! cross sections are taken in, and so does the centre of a chamfer, which lies at its offsets from both. From the end
 //! of the edge on the walk takes them across a straight course, the line through the centre along the way it goes
-//! there, and lays a new one before the way has turned far from it ([`COURSE_STRETCH`]). A size that changes along the
-//! edge goes on by its course over the length walked.
+//! there, and lays a new one before the way has turned far from it ([`COURSE_STRETCH`]).
+//!
+//! **Size.** The ball keeps the size it has at the end of the edge. A course of sizes tells how they change over the
+//! edge and nothing about what comes beyond it: a smooth one, carried on, turns round at its last sample.
 //!
 //! **Beyond an edge a chord is measured from.** Such a chamfer ([`pm_geometry::EdgeChord`]) has no edge there to be
 //! measured from. It goes on with the offsets at which its two contact points at the end of the edge are the feet of
@@ -25,9 +27,9 @@ use std::f64::consts::SQRT_2;
 use std::sync::Arc;
 
 use pm_geometry::{
-    BallCurve, BlendBuild, BlendCourse, BlendDefinition, BlendSection, BlendStart, BlendSupport, BlendSurfaceError,
-    Circle, Curve, CurveEval, Frame, Law, Line, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, SectionRejection,
-    SectionSolution, SectionStop, Segment, SurfaceEval,
+    BallCurve, BlendBuild, BlendDefinition, BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Circle, Curve,
+    CurveEval, Frame, Law, Line, NurbsCurve, NurbsCurve2, PCurve, PCurveEval, SectionRejection, SectionSolution,
+    SectionStop, Segment, SurfaceEval,
 };
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Range, SolveError, Vec2, Vec3, classify, compare_exact, compare_with_tolerance,
@@ -121,13 +123,10 @@ impl WalkDirection {
 pub struct SectionWalk {
     /// The supports as the caller gave them, left and right.
     supports: [BlendSupport; 2],
-    /// The cross section over the edge, a ball or a chamfer by offsets.
+    /// The cross section at the end of the edge, a ball or a chamfer by offsets.
     section: Arc<BlendSection>,
-    /// The range of the edge, over which a size that changes has its course.
-    edge: Range,
     direction: WalkDirection,
-    /// The length over which a new course runs in the parameter: that of the edge where the size changes along it, so
-    /// that it changes on by the same course, and the size where it does not.
+    /// The length over which a new course runs in the parameter: the size at the end of the edge.
     length: f64,
     build: BlendBuild,
     at: SectionSolution,
@@ -427,7 +426,8 @@ impl SectionWalk {
     ///
     /// # Parameters
     /// - `supports`: left and right, as for a [`BlendDefinition`].
-    /// - `section`: the cross section over `range`; of a round only its ball counts.
+    /// - `section`: the cross section over `range`; of a round only its ball counts, and of a course its value at the
+    ///   end.
     /// - `edge`, `range`: the edge.
     /// - `places`: the places of the contact points of the cross section at the end of the edge on both supports.
     ///
@@ -440,7 +440,7 @@ impl SectionWalk {
     /// between supports whose normals are parallel there.
     ///
     /// # Cost
-    /// A solve of the first cross section; for a size that changes the length of the edge.
+    /// A solve of the first cross section.
     pub fn new(
         supports: [BlendSupport; 2],
         section: &Arc<BlendSection>,
@@ -452,17 +452,21 @@ impl SectionWalk {
             supports.iter().all(|s| matches!(s, BlendSupport::Surface(..))),
             "a walk beyond the end of an edge rolls on two surfaces"
         );
-        let [_, end] = direction.ordered([range.lo(), range.hi()]);
-        let size = section.max_size();
-        let (section, course) = match section.as_ref() {
+        let (end, fraction) = match direction {
+            WalkDirection::Down => (range.lo(), 0.0),
+            WalkDirection::Up => (range.hi(), 1.0),
+        };
+        let at_the_end = section.at(fraction);
+        let size = at_the_end.max_size();
+        let (section, course) = match at_the_end {
             BlendSection::Ball { size, .. } => {
                 let round = BlendSection::Ball {
-                    size: size.clone(),
+                    size,
                     curve: BallCurve::Arc,
                 };
                 (Arc::new(round), (edge.clone(), range))
             }
-            BlendSection::Chamfer(..) => (section.clone(), (edge.clone(), range)),
+            BlendSection::Chamfer(..) => (Arc::new(at_the_end), (edge.clone(), range)),
             BlendSection::EdgeChord(_) => {
                 let none = || unsolved(end, SolveError::Singular);
                 let (offsets, centre) = by_offsets(&supports, places).ok_or_else(none)?;
@@ -472,18 +476,10 @@ impl SectionWalk {
             }
         };
         let (build, at) = Self::solved(&supports, &section, &course, (end, places))?;
-        let length = if section.is_constant() {
-            size
-        } else {
-            BlendCourse::of(build.definition(), build.data())
-                .length(range.lo(), range.hi())
-                .map_err(|error| unsolved(end, error))?
-        };
         Ok(SectionWalk {
             supports,
-            edge: range,
             direction,
-            length,
+            length: size,
             laid: false,
             section,
             build,
@@ -625,14 +621,7 @@ impl SectionWalk {
         let heading = self.at.ball_rate.normalized().ok_or(WalkEnd::Stands)?;
         let line = Curve::Line(Line::new(self.at.ball - heading * u, heading));
         let range = Range::spanning(u, self.direction.on(u, self.length));
-        // The share of the length of the edge at the smaller end of the course: 0 and 1 at the ends of the edge.
-        let gone = |end: f64| self.direction.way(end, u) / self.length;
-        let share = match self.direction {
-            WalkDirection::Up => 1.0 + gone(self.edge.hi()),
-            WalkDirection::Down => -1.0 - gone(self.edge.lo()),
-        };
-        let section = BlendSection::restricted(&self.section, share, share + 1.0);
-        let (build, at) = Self::solved(&self.supports, &section, &(line, range), (u, self.places))
+        let (build, at) = Self::solved(&self.supports, &self.section, &(line, range), (u, self.places))
             .map_err(|_| WalkEnd::NoSection(SolveError::NotConverged))?;
         self.build = build;
         self.at = at;
