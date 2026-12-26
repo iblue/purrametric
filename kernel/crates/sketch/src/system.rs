@@ -59,9 +59,9 @@ use pm_geometry::{Curve, CurveEval, PlaneMetric, unroll};
 use crate::before::Before;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{ArcEntity, Entity, EntityGeometry, FixedCurveEntity, RoundEntity};
-use crate::id::{ConstraintId, EntityId, SketchPointId};
+use crate::id::{ConstraintId, EntityId, PatternId, SketchPointId};
 use crate::lengths::Lengths;
-use crate::pattern::InstanceMotion;
+use crate::pattern::{InstanceMotion, InstanceOf, PlacedPaths, Steps};
 use crate::quantity::{
     Across, Axis, Grad, RowRef, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space,
     apex_weight, arc_counterclockwise, binormal_curvature, binormal_curvature_along, binormal_curvature_change,
@@ -655,13 +655,15 @@ impl Equation {
     }
 
     /// Stage 2: writes the residuals and the rows of the Jacobian at `at`, with `curves` the fixed curves, `jets` the
-    /// jets and `motions` the motions of instances of the system.
+    /// jets and `motions` the motions of instances of the system; `placed` keeps the curves these go along from one
+    /// equation to the next.
     fn evaluate(
         &self,
         at: At<'_>,
         curves: &[Arc<Curve>],
         jets: &[Jet],
-        motions: &[InstanceMotion<usize>],
+        motions: &[HeldMotion],
+        placed: &mut PlacedPaths,
         rows: &mut Rows<'_>,
     ) {
         match *self {
@@ -857,7 +859,8 @@ impl Equation {
                 let place = |column: usize| at.point(column).value;
                 let mut rows = rows.vector(at.dimension);
                 rows.by_point(1.0, point, &Mat3::IDENTITY);
-                let moved = motions[motion].moved(place(original), place, |column, derivative| {
+                let HeldMotion { instance, motion } = &motions[motion];
+                let moved = motion.moved(*instance, place(original), place, placed, |column, derivative| {
                     rows.by_point(-1.0, column, &derivative);
                 });
                 rows.by_point(-1.0, original, &moved.by_original);
@@ -1150,8 +1153,17 @@ pub(crate) struct System {
     /// The jets of the conditions of continuity, by the index in their equation: two per condition, apart from the
     /// equations, whose other kinds are far smaller.
     jets: Vec<Jet>,
-    /// The motions of the instances that something holds, by the index in their equation.
-    motions: Vec<InstanceMotion<usize>>,
+    /// The motions to the instances that something holds, by the index in their equations: one for all points of an
+    /// instance.
+    motions: Vec<HeldMotion>,
+}
+
+/// The motion to an instance of which something holds a point.
+struct HeldMotion {
+    /// The pattern, and the steps from its seed to the instance.
+    instance: (PatternId, Steps),
+    /// The motion, by the columns of the points it follows from.
+    motion: InstanceMotion<usize>,
 }
 
 impl System {
@@ -1400,24 +1412,26 @@ impl System {
         }
         // A point of an instance lies at its original moved to the instance, owned by no constraint either.
         let of_steps = sketch.signs_since(before.solved);
+        let mut motion_to: BTreeMap<(PatternId, Steps), usize> = BTreeMap::new();
         for &id in points.keys() {
-            if let Some(motion) = sketch.motion_of_instance(id, &of_steps) {
-                let of = sketch
-                    .point(id)
-                    .instance
-                    .expect("a point with a motion is of an instance")
-                    .of;
+            let Some(InstanceOf { pattern, of, steps }) = sketch.point(id).instance else {
+                continue;
+            };
+            let instance = (pattern, steps);
+            let motion = *motion_to.entry(instance).or_insert_with(|| {
+                let motion = sketch.instance_motion(sketch.pattern(pattern), steps, &of_steps);
                 let motion = motion.map(|p| builder.column(p));
-                builder.motions.push(motion);
-                builder.push(
-                    None,
-                    Equation::InInstance {
-                        point: builder.column(id),
-                        original: builder.column(of),
-                        motion: builder.motions.len() - 1,
-                    },
-                );
-            }
+                builder.motions.push(HeldMotion { instance, motion });
+                builder.motions.len() - 1
+            });
+            builder.push(
+                None,
+                Equation::InInstance {
+                    point: builder.column(id),
+                    original: builder.column(of),
+                    motion,
+                },
+            );
         }
         // The origin stays at (0, 0), owned by no constraint: a constraint that pulls it away is the one in conflict.
         builder.push(
@@ -1677,8 +1691,9 @@ impl System {
             dimension: self.dimension,
             metric: self.metric.as_deref(),
         };
+        let mut placed = PlacedPaths::default();
         for e in equations {
-            e.evaluate(at, &self.curves, &self.jets, &self.motions, &mut rows);
+            e.evaluate(at, &self.curves, &self.jets, &self.motions, &mut placed, &mut rows);
         }
         assert_eq!(rows.written(), count, "every equation writes its rows");
         (residuals, jacobian)
@@ -1708,8 +1723,8 @@ struct Builder<'a> {
     curves: Vec<Arc<Curve>>,
     /// The jets of the equations so far.
     jets: Vec<Jet>,
-    /// The motions of the instances of the equations so far.
-    motions: Vec<InstanceMotion<usize>>,
+    /// The motions to the instances of the equations so far.
+    motions: Vec<HeldMotion>,
 }
 
 impl Builder<'_> {
@@ -2169,7 +2184,15 @@ impl Builder<'_> {
         let mut residuals = Vector::zeros(count);
         let mut jacobian = Matrix::zeros(count, self.start.len());
         let mut rows = Rows::new(&mut residuals, &mut jacobian);
-        unscaled.evaluate(self.starts(), &self.curves, &self.jets, &self.motions, &mut rows);
+        let placed = &mut PlacedPaths::default();
+        unscaled.evaluate(
+            self.starts(),
+            &self.curves,
+            &self.jets,
+            &self.motions,
+            placed,
+            &mut rows,
+        );
         let rounding = (0..count).map(|row| {
             let by_coordinates = (0..self.start.len()).map(|c| (jacobian[(row, c)] * self.start[c]).abs());
             by_coordinates.sum::<f64>() * COORDINATE_ROUNDING * f64::EPSILON

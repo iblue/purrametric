@@ -6,7 +6,7 @@ use pm_font::test_support::SampleFonts;
 use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, CubicEnds, CurveEval, Frame, PlaneMetric};
 use pm_naming::{EntityKind, Locator, Name, Reference, Token};
-use pm_numerics::{Box3, Mat3, Motion2, Transform, Vec2, Vec3, Vector, sqrt};
+use pm_numerics::{Box3, Mat3, Motion2, Transform, Vec2, Vec3, Vector, gauss_legendre, sqrt};
 
 use crate::id::SketchObject;
 
@@ -43,12 +43,24 @@ pub(crate) fn ground() -> Frame {
 /// it with: many small steps along the curve, whose lengths are added up, and a frame carried from one to the next by
 /// two reflections, which take the tangent along and do not turn about it.
 pub(crate) fn motion_along(s: &Sketch, along: &CurveDirection<EntityId>, steps: u32) -> Transform {
+    motion_further_along(s, along, steps, 0.0)
+}
+
+/// [`motion_along`] to the place `further` on from the instance, in mm.
+pub(crate) fn motion_further_along(
+    s: &Sketch,
+    along: &CurveDirection<EntityId>,
+    steps: u32,
+    further: f64,
+) -> Transform {
     /// Steps along the curve: the frame and the length are off by the fourth power of one.
     const PARTS: u32 = 1024;
     /// How far the tangent turns in a step at most, in radians: a step is halved where the curve turns round on a short
     /// way, at most so many times.
     const TURN: f64 = 0.02;
     const HALVINGS: u32 = 24;
+    /// The nodes of the rule for the length of a step.
+    const LENGTH_NODES: usize = 6;
     /// A rest of the way, in mm, too short for the direction of its chord: what rounding leaves where the way ends
     /// between two steps.
     const SLIVER: f64 = 1e-9;
@@ -62,9 +74,13 @@ pub(crate) fn motion_along(s: &Sketch, along: &CurveDirection<EntityId>, steps: 
         let t = t0 + (t1 - t0) * u;
         (use_of.curve.eval(t), use_of.curve.derivative(t) * (t1 - t0))
     };
+    // Where the curve turns round on a very short way the frame turns with every digit of the length, so the lengths are
+    // summed up far more exactly than a place is asked for.
+    let (nodes, weights) = gauss_legendre(LENGTH_NODES);
     let length_between = |u: f64, v: f64| {
-        let [a, b, c] = [u, (u + v) / 2.0, v].map(|u| at(u).1.length());
-        (a + 4.0 * b + c) * (v - u) / 6.0
+        let half = (v - u) / 2.0;
+        let speeds = nodes.iter().map(|node| at(u + half * (1.0 + node)).1.length());
+        speeds.zip(&weights).map(|(speed, weight)| speed * weight).sum::<f64>() * half
     };
     let part = |i: u32| f64::from(i) / f64::from(PARTS);
     let direction = |u: f64| at(u).1.normalized().expect("a tangent");
@@ -82,11 +98,12 @@ pub(crate) fn motion_along(s: &Sketch, along: &CurveDirection<EntityId>, steps: 
     let count = parts.len() - 1;
     let lengths: Vec<f64> = parts.windows(2).map(|w| length_between(w[0], w[1])).collect();
     let whole: f64 = lengths.iter().sum();
-    let mut left = match along.spacing {
+    let way = match along.spacing {
         CurveSpacing::Distance(distance) => f64::from(steps) * distance,
         CurveSpacing::Even if use_of.closed => whole * f64::from(steps) / f64::from(along.count),
         CurveSpacing::Even => whole * f64::from(steps) / f64::from((along.count - 1).max(1)),
     };
+    let mut left = way + further;
     let start = at(0.0).0;
     let (mut place, mut tangent) = (start, at(0.0).1.normalized().expect("a tangent"));
     let mut turned = Transform::IDENTITY;

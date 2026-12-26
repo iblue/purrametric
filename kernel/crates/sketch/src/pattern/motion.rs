@@ -12,9 +12,11 @@
 
 use pm_numerics::{Mat3, Transform, Vec3, sin_cos};
 
+use crate::id::PatternId;
 use crate::quantity::{guarded_inverse, opening, runs_right_handed};
 
-use super::along::Along;
+use super::Steps;
+use super::along::{Along, PlacedPaths};
 
 /// The motion from the seed of a pattern to one of its instances, by the points it follows from; `K` names a point.
 #[derive(Clone, Debug, PartialEq)]
@@ -357,9 +359,20 @@ impl<K: Copy> InstanceMotion<K> {
     /// The point `original` under the motion where its points lie `at`, with its derivative by the original. Those by
     /// the points of the motion go to `each`, one after the other; a point that comes twice has their sum.
     ///
+    /// # Parameters
+    /// - `instance`: the pattern and the steps to the instance the motion leads to, by which a curve is kept.
+    /// - `placed`: the curves the patterns go along, kept from one call to the next.
+    ///
     /// # Cost
     /// O(1), without allocation; along a curve that of [`Along::moved`].
-    pub fn moved(&self, original: Vec3, at: impl Fn(K) -> Vec3 + Copy, mut each: impl FnMut(K, Derivative)) -> Moved {
+    pub fn moved(
+        &self,
+        instance: (PatternId, Steps),
+        original: Vec3,
+        at: impl Fn(K) -> Vec3 + Copy,
+        placed: &mut PlacedPaths,
+        mut each: impl FnMut(K, Derivative),
+    ) -> Moved {
         match self {
             InstanceMotion::Shift { first, second } => {
                 for step in std::iter::once(first).chain(second) {
@@ -398,10 +411,13 @@ impl<K: Copy> InstanceMotion<K> {
                 };
                 turned.moved(original, None, &mut each)
             }
-            InstanceMotion::Along(along) => along.moved(original, at, &mut each).unwrap_or(Moved {
-                place: original,
-                by_original: Mat3::IDENTITY,
-            }),
+            InstanceMotion::Along(along) => {
+                let moved = along.moved(instance, original, at, placed, &mut each);
+                moved.unwrap_or(Moved {
+                    place: original,
+                    by_original: Mat3::IDENTITY,
+                })
+            }
         }
     }
 }
@@ -428,7 +444,11 @@ mod tests {
         at: impl Fn(usize) -> Vec3 + Copy,
     ) -> (Moved, Vec<(usize, Derivative)>) {
         let mut by_points = Vec::new();
-        let moved = motion.moved(p, at, |k, derivative| by_points.push((k, derivative)));
+        let instance = (pm_arena::Arena::<PatternId, ()>::new().insert(()), Steps::to((2, 1)));
+        let mut placed = PlacedPaths::default();
+        let moved = motion.moved(instance, p, at, &mut placed, |k, derivative| {
+            by_points.push((k, derivative))
+        });
         (moved, by_points)
     }
 

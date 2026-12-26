@@ -16,16 +16,18 @@
 //! the curve: its tangent as that of the curve does, and about it by ψ = ∫ δT · (T′ × T), what the way there adds in
 //! space.
 
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
 use pm_geometry::{
-    ChainCarriage, ChainPiece, Curve, CurveChain, CurveEval, InterpolationChange, KnotVector, NodeRule, PointChange,
-    moved_nodes,
+    ChainCarriage, ChainPiece, Curve, CurveChain, CurveEval, InterpolationChange, KnotVector, MAX_NURBS_DEGREE,
+    NodeRule, PointChange, moved_nodes,
 };
 use pm_numerics::{
-    MODEL_SPACING, Mat3, Transform, Vec3, compare_exact, equal_exact, gauss_legendre, part_bounds, sin_cos,
+    MODEL_SPACING, Mat3, PolynomialPlaces, Quadrature, QuadratureTarget, Transform, Vec3, compare_exact, equal_exact,
+    sin_cos,
 };
 
 use crate::curve::{Degenerate, PlacedCurve, placed_curve, spline_nodes};
@@ -119,6 +121,12 @@ impl<K: Copy> Along<K> {
         at: impl Fn(K) -> Vec3,
         placed: &mut PlacedPaths,
     ) -> Option<Transform> {
+        let instance = self.kept(pattern, at, placed).instance(steps, self.reach);
+        Some(instance.carried.as_ref()?.motion)
+    }
+
+    /// The path of `pattern` in `placed`, laid anew where it lies elsewhere there than with its points `at`.
+    fn kept<'a>(&self, pattern: PatternId, at: impl Fn(K) -> Vec3, placed: &'a mut PlacedPaths) -> &'a mut KeptPath {
         let geometry = self.lying(at);
         let lies_there = |kept: &KeptPath| {
             equal_exact(
@@ -129,53 +137,123 @@ impl<K: Copy> Along<K> {
         };
         if !placed.of.get(&pattern).is_some_and(lies_there) {
             let path = PlacedPath::new(&geometry, self.reverse, self.turned).ok();
-            let motions = BTreeMap::new();
             placed.of.insert(
                 pattern,
                 KeptPath {
                     geometry,
                     path,
-                    motions,
+                    lead: OnceCell::new(),
+                    instances: BTreeMap::new(),
                 },
             );
         }
-        let KeptPath { path, motions, .. } = placed.of.get_mut(&pattern).expect("inserted where it was missing");
-        let path = path.as_ref()?;
-        *motions.entry(steps).or_insert_with(|| path.motion(self.reach))
+        placed.of.get_mut(&pattern).expect("inserted where it was missing")
     }
 
-    /// The point `original` under the motion where its points lie `at`, and its derivatives by the points of the curve,
-    /// each given to `each` with its point; none where the points give no curve or one without a length.
+    /// The point `original` under the motion to the instance `steps` away of `pattern` where the points of the curve lie
+    /// `at`, and its derivatives by these, each given to `each` with its point; none where the points give no curve or
+    /// one without a length. The path and the instance are taken from `placed` where they lie there as they do now, and
+    /// kept there.
     ///
     /// # Cost
-    /// That of [`Along::motion`], and O(n) at [`SPAN_NODES`] places per span of a curve of n points.
-    pub fn moved(&self, original: Vec3, at: impl Fn(K) -> Vec3, each: &mut impl FnMut(K, Derivative)) -> Option<Moved> {
-        let geometry = self.lying(at);
-        let path = PlacedPath::new(&geometry, self.reverse, self.turned).ok()?;
-        let carried = path.carried(self.reach)?;
-        let changes = path.changes(&geometry, self.reach, &carried, original)?;
-        for (point, change) in self.path.points().into_iter().zip(changes) {
+    /// O(points of the curve) for a point of an instance asked for before; for another instance that of
+    /// [`PlacedPath::motion`], and O(n) at a few places per span of a curve of n points; for a path that lies elsewhere
+    /// the same once more and that of [`PlacedPath::new`].
+    pub fn moved(
+        &self,
+        (pattern, steps): (PatternId, Steps),
+        original: Vec3,
+        at: impl Fn(K) -> Vec3,
+        placed: &mut PlacedPaths,
+        each: &mut impl FnMut(K, Derivative),
+    ) -> Option<Moved> {
+        let kept = self.kept(pattern, at, placed);
+        kept.instance(steps, self.reach);
+        let path = kept.path.as_ref()?;
+        let instance = &kept.instances[&steps];
+        let carried = instance.carried.as_ref()?;
+        let of_path = || kept.lead.get_or_init(|| path.lead(&kept.geometry)).as_ref();
+        let of_instance = || path.lead_to(of_path()?, self.reach, carried);
+        let lead = instance.lead.get_or_init(of_instance).as_ref()?;
+        let place = carried.motion.apply_point(original);
+        // The way from where the pattern begins on the path to the point, turned along.
+        let arm = Mat3::cross_product(place - lead.base);
+        for (point, by) in self.path.points().into_iter().zip(&lead.by_points) {
+            let change = match by.turned {
+                None => by.shifted,
+                Some(turned) => by.shifted - arm * turned,
+            };
             each(point, change);
         }
         Some(Moved {
-            place: carried.motion.apply_point(original),
+            place,
             by_original: carried.motion.linear(),
         })
     }
 }
 
-/// The paths of the patterns of one sketch as they were laid last, and the motions to their instances: many points are
-/// placed one after the other, and the length of a path is measured once for all of them.
+/// The paths of the patterns of one sketch as they were laid last, and the motions to their instances with what these
+/// change by: many points are placed one after the other, and the length of a path is measured once for all of them.
 #[derive(Default)]
 pub(crate) struct PlacedPaths {
     of: BTreeMap<PatternId, KeptPath>,
 }
 
-/// A path that was laid through `geometry`, none where that gives no curve, with the motions found on it.
+/// A path that was laid through `geometry`, none where that gives no curve, with the instances found on it.
 struct KeptPath {
     geometry: EntityGeometry<Vec3>,
     path: Option<PlacedPath>,
-    motions: BTreeMap<Steps, Option<Transform>>,
+    /// How it changes with its points, once that was asked for; none where the curve has no tangent.
+    lead: OnceCell<Option<PathLead>>,
+    instances: BTreeMap<Steps, KeptInstance>,
+}
+
+impl KeptPath {
+    /// The instance `steps` away, which lies at `reach`.
+    ///
+    /// # Cost
+    /// That of [`PlacedPath::carried`] for one not asked for before.
+    fn instance(&mut self, steps: Steps, reach: Reach) -> &KeptInstance {
+        let path = self.path.as_ref();
+        self.instances.entry(steps).or_insert_with(|| KeptInstance {
+            carried: path.and_then(|path| path.carried(reach)),
+            lead: OnceCell::new(),
+        })
+    }
+}
+
+/// An instance on a kept path; none where it has no place there.
+struct KeptInstance {
+    carried: Option<Carried>,
+    /// How its motion changes with the points of the path, once that was asked for; none where the curve has no
+    /// tangent.
+    lead: OnceCell<Option<InstanceLead>>,
+}
+
+/// How a path changes with its points, as far as that is the same for all its instances.
+struct PathLead {
+    change: PathChange,
+    /// What the whole way adds with each point, signed along the parameter as that to an instance is.
+    whole: Vec<Swept>,
+    /// The tangent where the pattern begins, and how the curve changes there with each point.
+    at_base: Tangent,
+    from_base: Vec<PointChange>,
+}
+
+/// How the motion to an instance changes with the points of its path.
+struct InstanceLead {
+    /// Where the motion takes the place where the pattern begins on the path.
+    base: Vec3,
+    /// By each point, in their order.
+    by_points: Vec<MotionChange>,
+}
+
+/// The change of a motion with a point: p moves by `shifted` − (m(p) − base) × `turned`, both by the coordinates of
+/// that point.
+struct MotionChange {
+    shifted: Mat3,
+    /// The turn; none for a pattern that shifts.
+    turned: Option<Mat3>,
 }
 
 /// The path of a pattern as it lies, with its length measured.
@@ -300,28 +378,34 @@ impl PlacedPath {
         curve.at_length(*t0, *t1, way, MODEL_SPACING).ok()
     }
 
-    /// The derivatives of `original` under the motion of `carried` by the points of `geometry`, in their order; none
-    /// where the curve has no tangent.
-    fn changes(
-        &self,
-        geometry: &EntityGeometry<Vec3>,
-        reach: Reach,
-        carried: &Carried,
-        original: Vec3,
-    ) -> Option<Vec<Derivative>> {
+    /// How the path changes with the points of `geometry`, through which it is laid; none where the curve has no tangent.
+    fn lead(&self, geometry: &EntityGeometry<Vec3>) -> Option<PathLead> {
         let change = PathChange::of(geometry, &self.curve)?;
         let (base, end) = self.ends();
+        Some(PathLead {
+            whole: self.swept(&change, base, end)?,
+            at_base: Tangent::of(self, base)?,
+            from_base: change.at(base),
+            change,
+        })
+    }
+
+    /// How the motion of `carried`, the instance at `reach`, changes with the points of the path, which changes by
+    /// `path` with them; none where the curve has no tangent.
+    fn lead_to(&self, path: &PathLead, reach: Reach, carried: &Carried) -> Option<InstanceLead> {
+        let PathLead {
+            change,
+            whole,
+            at_base,
+            from_base,
+        } = path;
+        let (base, _) = self.ends();
         let sense = self.sense();
-        // The changes of the whole way, signed along the parameter as that to the instance is.
-        let whole = self.swept(&change, base, end)?;
-        let there = self.swept(&change, base, carried.t)?;
-        let at_base = Tangent::of(self, base)?;
+        let there = self.swept(change, base, carried.t)?;
         let at_instance = Tangent::of(self, carried.t)?;
-        let (from_base, to_place) = (change.at(base), change.at(carried.t));
+        let to_place = change.at(carried.t);
         let rotation = carried.motion.linear();
-        // The way from where the pattern begins on the path to the point, turned along.
-        let arm = carried.motion.apply_point(original) - carried.motion.apply_point(self.curve.curve.eval(base));
-        let changes = (0..change.count()).map(|k| {
+        let by_points = (0..change.count()).map(|k| {
             let round = &whole[k];
             let way = there[k].length + round.length * carried.rounds;
             let given = match reach {
@@ -340,17 +424,25 @@ impl PlacedPath {
                 place = place + turned * (sense * carried.beyond) + Mat3::outer_product(at_instance.unit, given - way);
             }
             if self.carriage.is_none() {
-                return place - from_base[k].place;
+                return MotionChange {
+                    shifted: place - from_base[k].place,
+                    turned: None,
+                };
             }
             let twist = there[k].twist + round.twist * carried.rounds;
             let frame = Mat3::cross_product(at_instance.unit) * turned
                 + Mat3::outer_product(at_instance.unit.cross(at_instance.bend), parameter)
                 + Mat3::outer_product(at_instance.unit, twist);
             let frame_at_base = Mat3::cross_product(at_base.unit) * at_base.turned(&from_base[k]);
-            let rotated = frame - rotation * frame_at_base;
-            place - rotation * from_base[k].place - Mat3::cross_product(arm) * rotated
+            MotionChange {
+                shifted: place - rotation * from_base[k].place,
+                turned: Some(frame - rotation * frame_at_base),
+            }
         });
-        Some(changes.collect())
+        Some(InstanceLead {
+            base: carried.motion.apply_point(self.curve.curve.eval(base)),
+            by_points: by_points.collect(),
+        })
     }
 
     /// Whether the instance lies beyond the end of the path.
@@ -365,20 +457,82 @@ impl PlacedPath {
     /// What the way along the curve from its parameter `from` to `to`, which may lie before it, adds with each point of
     /// `change`; none where the curve has no tangent.
     fn swept(&self, change: &PathChange, from: f64, to: f64) -> Option<Vec<Swept>> {
-        let mut swept = vec![Swept::default(); change.count()];
         let forwards = compare_exact(from, to, "two parameters of one curve, in either order") != Ordering::Greater;
         let (lo, hi) = if forwards { (from, to) } else { (to, from) };
-        let (nodes, weights) = &*SPAN_RULE;
+        let mut swept = match change {
+            PathChange::Arc(arc) => self.swept_around(arc, lo, hi),
+            PathChange::Controls { knots, .. } if knots.degree() > CUBIC => {
+                self.swept_through(&*RATE_PLACES, change, lo, hi)
+            }
+            PathChange::Line { .. } | PathChange::Through(_) | PathChange::Controls { .. } | PathChange::Fixed => {
+                self.swept_through(&*CUBIC_PLACES, change, lo, hi)
+            }
+        }?;
+        if !forwards {
+            for swept in &mut swept {
+                (swept.length, swept.twist) = (-swept.length, -swept.twist);
+            }
+        }
+        Some(swept)
+    }
+
+    /// [`PlacedPath::swept`] from `lo` up to `hi` for an arc. Its tangent turns evenly, so what is summed up are waves
+    /// of at most two periods, which one fixed rule over all of it knows to about 1e-11 of themselves.
+    ///
+    /// # Cost
+    /// The tangent and the change at 15 places.
+    fn swept_around(&self, change: &ArcChange, lo: f64, hi: f64) -> Option<Vec<Swept>> {
+        // An arc has a tangent everywhere or nowhere.
+        Tangent::of(self, lo)?;
+        let by_point = |t: f64| {
+            let [length, twist] = Tangent::of(self, t).map_or([Vec3::ZERO; 2], |tangent| tangent.by_rate());
+            change.at(t).map(|moved| {
+                let by_point = moved.rate.transposed();
+                let (length, twist) = (by_point * length, by_point * twist);
+                [length.x, length.y, length.z, twist.x, twist.y, twist.z]
+            })
+        };
+        let sums = Quadrature::kronrod(by_point, lo, hi);
+        let swept = sums.map(|[lx, ly, lz, tx, ty, tz]| Swept {
+            length: Vec3::new(lx, ly, lz),
+            twist: Vec3::new(tx, ty, tz),
+        });
+        Some(swept.to_vec())
+    }
+
+    /// [`PlacedPath::swept`] from `lo` up to `hi` for a curve whose rate changes with its points, over a span, as a
+    /// polynomial of a degree below N: the one through its values at the N `places`. So the integrals of its products
+    /// with the tangent are those of the shares of these values with it, a few for all points together, taken
+    /// adaptively: where the curve turns sharply on a short way, the turn is all there.
+    ///
+    /// # Cost
+    /// Per span the tangent at 7 to 15 places, more where the curve turns sharply, and the change at N places.
+    fn swept_through<const N: usize>(
+        &self,
+        places: &PolynomialPlaces<N>,
+        change: &PathChange,
+        lo: f64,
+        hi: f64,
+    ) -> Option<Vec<Swept>> {
+        let mut swept = vec![Swept::default(); change.count()];
         for span in change.spans(&self.curve, lo, hi).windows(2) {
-            let half = (span[1] - span[0]) / 2.0;
-            for (node, weight) in nodes.iter().zip(weights) {
-                let t = span[0] + half * (1.0 + node);
-                let weight = if forwards { weight * half } else { -(weight * half) };
-                let tangent = Tangent::of(self, t)?;
-                let side = tangent.bend.cross(tangent.unit);
-                for (sum, moved) in swept.iter_mut().zip(change.at(t)) {
-                    sum.length = sum.length + moved.rate.transposed() * tangent.unit * weight;
-                    sum.twist = sum.twist + tangent.turned(&moved).transposed() * side * weight;
+            let (a, b) = (span[0], span[1]);
+            let by_place = |t: f64| {
+                let Some(tangent) = Tangent::of(self, t) else {
+                    return [[f64::NAN; 6]; N];
+                };
+                let [length, twist] = tangent.by_rate();
+                let by_rate = [length.x, length.y, length.z, twist.x, twist.y, twist.z];
+                places.shares(a, b, t).map(|share| by_rate.map(|by| by * share))
+            };
+            let target = QuadratureTarget::relative_or_absolute(CHANGE_SHARE, CHANGE_SHARE * (b - a));
+            let sums = Quadrature::integrate(by_place, a, b, target).ok()?;
+            for (t, [lx, ly, lz, tx, ty, tz]) in places.places(a, b).into_iter().zip(sums) {
+                let (length, twist) = (Vec3::new(lx, ly, lz), Vec3::new(tx, ty, tz));
+                for (swept, moved) in swept.iter_mut().zip(change.at(t)) {
+                    let by_point = moved.rate.transposed();
+                    swept.length = swept.length + by_point * length;
+                    swept.twist = swept.twist + by_point * twist;
                 }
             }
         }
@@ -413,6 +567,12 @@ impl Tangent {
         })
     }
 
+    /// What the change of the rate at the parameter with a point is multiplied with for the change of the length of a
+    /// way per parameter there, and for that of its twist ([`Swept`]).
+    fn by_rate(&self) -> [Vec3; 2] {
+        [self.unit, self.bend.cross(self.unit) * self.inverse_speed]
+    }
+
     /// The change of the unit tangent at the parameter with a point the curve changes by `change` with.
     fn turned(&self, change: &PointChange) -> Mat3 {
         (Mat3::IDENTITY - Mat3::outer_product(self.unit, self.unit)) * change.rate * self.inverse_speed
@@ -428,16 +588,21 @@ struct Swept {
     twist: Vec3,
 }
 
-/// The nodes per span of a curve at which the changes of a way are summed up. They only lead a solve, whose equations
-/// take the exact place; a span is a piece of a cubic or a part of an arc, over which so many nodes give the change of
-/// the length to more digits than a step of a solve needs, also where the speed varies much.
-const SPAN_NODES: usize = 16;
+/// The highest degree of a spline by control points whose rate, of one degree less, is told by [`CUBIC_PLACES`].
+const CUBIC: usize = 4;
 
-/// The parts of an arc that count as a span each: at most a quarter of a turn.
-const ARC_SPANS: usize = 4;
+/// The places per span of a curve at which the change of its rate with its points is taken where it is a polynomial of
+/// the degree 3 at most: as many as that has coefficients. With the nodes of a spline through points its rate changes
+/// as the spline does, of the degree 3.
+static CUBIC_PLACES: LazyLock<PolynomialPlaces<4>> = LazyLock::new(PolynomialPlaces::new);
 
-/// The rule with [`SPAN_NODES`] nodes over [−1, 1].
-static SPAN_RULE: LazyLock<(Vec<f64>, Vec<f64>)> = LazyLock::new(|| gauss_legendre(SPAN_NODES));
+/// Those places for a spline of a higher degree: as many as the rate of one of the highest has coefficients.
+static RATE_PLACES: LazyLock<PolynomialPlaces<MAX_NURBS_DEGREE>> = LazyLock::new(PolynomialPlaces::new);
+
+/// How exactly the change of a way with a point is known, as a share of itself. The changes only lead a solve, whose
+/// equations take the exact place: a step leaves about this share of the residual it takes back, so that two steps are
+/// enough from a millimetre to the target of a solve. A smaller share would cost more places and save no step.
+const CHANGE_SHARE: f64 = 1e-6;
 
 /// How the curve of an entity changes with its points, in their order ([`EntityGeometry::points`]).
 enum PathChange {
@@ -497,13 +662,13 @@ impl PathChange {
         }
     }
 
-    /// The parameters that divide the range from `lo` to `hi` of `placed` into spans over which the curve is smooth.
+    /// The parameters that divide the range from `lo` to `hi` of `placed` into spans over which the curve is smooth and
+    /// which the places of a quadrature do not miss a turn of ([`CurveEval::speed_spans`]).
     fn spans(&self, placed: &PlacedCurve, lo: f64, hi: f64) -> Vec<f64> {
         match self {
-            PathChange::Line { .. } | PathChange::Fixed => vec![lo, hi],
-            PathChange::Arc(_) => part_bounds(lo, hi, ARC_SPANS).collect(),
+            PathChange::Line { .. } | PathChange::Arc(_) | PathChange::Fixed => vec![lo, hi],
             PathChange::Through(_) | PathChange::Controls { .. } => match &placed.curve {
-                Curve::Nurbs(curve) => curve.spans(lo, hi),
+                Curve::Nurbs(curve) => curve.speed_spans(lo, hi),
                 _ => unreachable!("the curve of a spline is a NURBS"),
             },
         }
@@ -614,7 +779,7 @@ impl ArcChange {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_PI_2, PI};
+    use std::f64::consts::FRAC_PI_2;
 
     use pm_geometry::CubicEnds;
 
@@ -737,6 +902,12 @@ mod tests {
         ]
     }
 
+    /// An instance of some pattern, by which its place on a path is kept.
+    fn an_instance() -> (PatternId, Steps) {
+        let pattern = pm_arena::Arena::<PatternId, ()>::new().insert(());
+        (pattern, Steps::to((2, 1)))
+    }
+
     /// The reaches tried on a path: shares, lengths, and one beyond the end, or on around a closed one.
     const REACHES: [Reach; 5] = [
         Reach::Share(0.37),
@@ -746,6 +917,36 @@ mod tests {
         Reach::Length(180.0),
     ];
 
+    /// Checks the derivatives of a point under the motion of `along` against differences of the step `h`, to `near`.
+    fn assert_derivatives_are_differences(path: &Path, along: &Along<usize>, h: f64, near: f64) {
+        let p = Vec3::new(4.0, -3.0, 2.5);
+        let mut by_points: Vec<(usize, Derivative)> = Vec::new();
+        let each = &mut |k, d| by_points.push((k, d));
+        let moved = along
+            .moved(an_instance(), p, |k| path.places[k], &mut PlacedPaths::default(), each)
+            .expect("a curve");
+        let place = |q: Vec3, at: &dyn Fn(usize) -> Vec3| along.motion(at).expect("a curve").apply_point(q);
+        assert!(moved.place.coincides(place(p, &|k| path.places[k]), 1e-12));
+        for (axis, e) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
+            let quotient = |place: &dyn Fn(f64) -> Vec3| (place(h) - place(-h)) * (0.5 / h);
+            let by_p = quotient(&|h| place(p + e * h, &|k| path.places[k]));
+            assert!(moved.by_original.column(axis).coincides(by_p, near));
+            for k in 0..path.places.len() {
+                // The points of an arc stay on its plane and its circle in a solved sketch alone.
+                let by_k = quotient(&|h| place(p, &|i| path.places[i] + if i == k { e * h } else { Vec3::ZERO }));
+                let sum = by_points
+                    .iter()
+                    .filter(|&&(i, _)| i == k)
+                    .fold(Vec3::ZERO, |sum, (_, d)| sum + d.column(axis));
+                assert!(
+                    sum.coincides(by_k, near),
+                    "{}, {along:?}, by point {k} along {axis}: {sum:?} against {by_k:?}",
+                    path.name
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_derivatives_are_those_of_central_differences() {
         /// The step of the differences: their error is of its square times the third derivatives. Off the plane of a
@@ -753,38 +954,36 @@ mod tests {
         const H: f64 = 1e-4;
         /// What the differences leave open: that error, and that of lengths of about 1e-12, which the step divides.
         const NEAR: f64 = 5e-6;
-        let p = Vec3::new(4.0, -3.0, 2.5);
         for path in paths() {
             for reach in REACHES {
                 for (reverse, turned) in [(false, false), (false, true), (true, false), (true, true)] {
-                    let along = path.along(reach, reverse, turned);
-                    let mut by_points: Vec<(usize, Derivative)> = Vec::new();
-                    let moved = along
-                        .moved(p, |k| path.places[k], &mut |k, d| by_points.push((k, d)))
-                        .expect("a curve");
-                    let place = |q: Vec3, at: &dyn Fn(usize) -> Vec3| along.motion(at).expect("a curve").apply_point(q);
-                    assert!(moved.place.coincides(place(p, &|k| path.places[k]), 1e-12));
-                    for (axis, e) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
-                        let quotient = |place: &dyn Fn(f64) -> Vec3| (place(H) - place(-H)) * (0.5 / H);
-                        let by_p = quotient(&|h| place(p + e * h, &|k| path.places[k]));
-                        assert!(moved.by_original.column(axis).coincides(by_p, NEAR));
-                        for k in 0..path.places.len() {
-                            // The points of an arc stay on its plane and its circle in a solved sketch alone.
-                            let by_k =
-                                quotient(&|h| place(p, &|i| path.places[i] + if i == k { e * h } else { Vec3::ZERO }));
-                            let sum = by_points
-                                .iter()
-                                .filter(|&&(i, _)| i == k)
-                                .fold(Vec3::ZERO, |sum, (_, d)| sum + d.column(axis));
-                            assert!(
-                                sum.coincides(by_k, NEAR),
-                                "{} at {reach:?}, reverse {reverse}, turned {turned}, by point {k} along {axis}: \
-                                 {sum:?} against {by_k:?}",
-                                path.name
-                            );
-                        }
-                    }
+                    assert_derivatives_are_differences(&path, &path.along(reach, reverse, turned), H, NEAR);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_derivatives_hold_beyond_a_sharp_bend() {
+        /// As above; the third derivatives by the points are up to the third power of the bend.
+        const H: f64 = 1e-6;
+        const NEAR: f64 = 2e-3;
+        // Half way along, the curve all but stops and goes back beside itself: there it turns by most of a half turn
+        // within a hundredth of its parameter.
+        let sharp = Path {
+            name: "control points with a sharp bend",
+            geometry: controls(4, false),
+            places: vec![
+                Vec3::ZERO,
+                Vec3::new(9.9, 10.0, 2.0),
+                Vec3::new(0.1, 10.0, -1.0),
+                Vec3::new(10.0, 0.0, 3.0),
+            ],
+            laid: None,
+        };
+        for reach in [Reach::Share(0.8), Reach::Share(1.0), Reach::Length(30.0)] {
+            for turned in [false, true] {
+                assert_derivatives_are_differences(&sharp, &sharp.along(reach, false, turned), H, NEAR);
             }
         }
     }
@@ -935,19 +1134,38 @@ mod tests {
         let along = line.along(Reach::Share(0.5), false, true);
         assert_eq!(along.motion(|_| Vec3::X), None);
         let mut given = 0;
-        assert!(along.moved(Vec3::X, |_| Vec3::X, &mut |_, _| given += 1).is_none() && given == 0);
+        let mut placed = PlacedPaths::default();
+        let each = &mut |_, _| given += 1;
+        let moved = along.moved(an_instance(), Vec3::X, |_| Vec3::X, &mut placed, each);
+        assert!(moved.is_none() && given == 0);
     }
 
     #[test]
     fn a_kept_path_is_laid_anew_where_its_points_moved() {
-        let half_turn = arc(PI);
-        let along = half_turn.along(Reach::Share(0.5), false, true);
-        let pattern = pm_arena::Arena::<PatternId, ()>::new().insert(());
-        let mut kept = PlacedPaths::default();
-        for shift in [Vec3::ZERO, Vec3::ZERO, Vec3::new(3.0, 1.0, -2.0)] {
-            let at = |k: usize| half_turn.places[k] + shift;
-            let motion = along.motion_kept((pattern, Steps::to((2, 1))), at, &mut kept);
-            assert_eq!(motion, along.motion(at));
+        // Two points of an instance and one of the next, with the path where it was and elsewhere: what is kept gives
+        // the same as what is laid for one of them alone.
+        let (pattern, steps) = an_instance();
+        let points = [Vec3::new(4.0, -3.0, 2.5), Vec3::new(-1.0, 6.0, 0.5)];
+        for path in paths() {
+            for turned in [false, true] {
+                let mut kept = PlacedPaths::default();
+                for shift in [Vec3::ZERO, Vec3::ZERO, Vec3::new(3.0, 1.0, -2.0)] {
+                    let at = |k: usize| path.places[k] + shift * (1.0 + k as f64);
+                    for (reach, steps) in [(Reach::Share(0.5), steps), (Reach::Share(1.0), Steps::to((3, 1)))] {
+                        let along = path.along(reach, false, turned);
+                        assert_eq!(along.motion_kept((pattern, steps), at, &mut kept), along.motion(at));
+                        for p in points {
+                            let moved = |placed: &mut PlacedPaths| {
+                                let mut by_points: Vec<(usize, Derivative)> = Vec::new();
+                                let each = &mut |k, d| by_points.push((k, d));
+                                let moved = along.moved((pattern, steps), p, at, placed, each).expect("a curve");
+                                (moved.place, moved.by_original, by_points)
+                            };
+                            assert_eq!(moved(&mut kept), moved(&mut PlacedPaths::default()), "{}", path.name);
+                        }
+                    }
+                }
+            }
         }
     }
 }
