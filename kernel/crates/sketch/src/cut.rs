@@ -543,8 +543,10 @@ impl Sketch {
                 end,
             }),
             EntityGeometry::Conic(conic) => {
-                let piece = self.conic_piece(conic, curve, [from, to], created);
-                EntityGeometry::Conic(piece.map_err(|_| SketchError::Degenerate(entity.name.clone()))?)
+                let piece = self.conic_piece(conic, &curve.curve, [from, to].map(|end| (end.t, end.point)));
+                let (piece, names) = piece.map_err(|_| SketchError::Degenerate(entity.name.clone()))?;
+                created.points.extend(names);
+                EntityGeometry::Conic(piece)
             }
             EntityGeometry::InterpolatingSpline(spline) => {
                 let fit = self.fit_points(geometry);
@@ -602,7 +604,8 @@ impl Sketch {
         })
     }
 
-    /// The piece of a conic from `from` to `to` ([`Sketch::piece`]): the same curve over that part. A part of a
+    /// The piece of a conic from `from` to `to`, each a parameter of its curve and the point there ([`Sketch::piece`]),
+    /// with the names of its new points: the same curve over that part. A part of a
     /// rational quadratic of the control points S, A, E is one again, of control points S′, A′, E′ and weights w₀, w₁,
     /// w₂: the conic of the apex A′ and the weight w₁ / √(w₀ w₂). The apex and the shoulder are points of the original
     /// where they lie (within the linear resolution), and new points elsewhere.
@@ -612,28 +615,27 @@ impl Sketch {
     ///
     /// # Preconditions
     /// The curve is that of the conic; `from` lies before `to` on it, as for [`Sketch::piece`].
-    fn conic_piece(
+    pub(crate) fn conic_piece(
         &mut self,
         conic: &ConicEntity<SketchPointId>,
-        curve: &EntityCurve,
-        [from, to]: [PieceEnd; 2],
-        created: &mut Created,
-    ) -> Result<ConicEntity<SketchPointId>, pm_geometry::NurbsError> {
-        let Curve::Nurbs(nurbs) = &curve.curve else {
+        curve: &Curve,
+        [from, to]: [(f64, SketchPointId); 2],
+    ) -> Result<(ConicEntity<SketchPointId>, Vec<Name>), pm_geometry::NurbsError> {
+        let Curve::Nurbs(nurbs) = curve else {
             unreachable!("the curve of a conic is a NURBS curve")
         };
-        let part = nurbs.piece(from.t, to.t)?;
+        let part = nurbs.piece(from.0, to.0)?;
         let rho = ConicArc::rho_of(part.weight(1) / sqrt(part.weight(0) * part.weight(2)));
         let (start, apex, end) = (part.points()[0], part.points()[1], part.points()[2]);
         let middle = (start + end) * 0.5;
         let (points, names) = self.points_at(&[conic.apex, conic.shoulder], &[apex, middle + (apex - middle) * rho]);
-        created.points.extend(names);
-        Ok(ConicEntity {
-            start: from.point,
-            end: to.point,
+        let piece = ConicEntity {
+            start: from.1,
+            end: to.1,
             apex: points[0],
             shoulder: points[1],
-        })
+        };
+        Ok((piece, names))
     }
 
     /// The piece of a spline by control points from `from` to `to` ([`Sketch::piece`]): the same curve over that part
@@ -950,15 +952,17 @@ impl Sketch {
                 pieces: copied,
             });
         }
-        // The pieces of a seed are seeds in its place. Where a relation is on an instance of it, or a later pattern
-        // repeats that, the entities of the pieces there take its place by the same rules, and so on through the
-        // patterns; the other instances follow when the patterns are settled.
-        self.replace_seed(original, &ids);
+        // The pieces of a seed are seeds in its place, and a pattern about an axis or along a curve follows one of its
+        // pieces. Where a relation is on an instance of it, or a later pattern repeats that or lies about it, the
+        // entities of the pieces there take its place by the same rules, and so on through the patterns; the other
+        // instances follow when the patterns are settled.
+        self.replace_in_patterns(original, &ids);
         self.replace_seed_legs(&e.geometry, &ids)?;
         let mut cut = vec![(original, ids.clone())];
         while let Some((seed, seed_pieces)) = cut.pop() {
             for (copy, instance) in self.instances_of_entity(seed) {
-                if self.constraints_on_entity(copy).is_empty() && !self.is_seed(copy) {
+                let is_followed = self.is_seed(copy) || self.is_guide_of_pattern(copy);
+                if self.constraints_on_entity(copy).is_empty() && !is_followed {
                     continue;
                 }
                 let mut repeated = Vec::with_capacity(seed_pieces.len());
@@ -969,7 +973,7 @@ impl Sketch {
                     continue;
                 }
                 let geometry = self.entity(copy).geometry.clone();
-                self.replace_seed(copy, &repeated);
+                self.replace_in_patterns(copy, &repeated);
                 self.replace_seed_legs(&geometry, &repeated)?;
                 let pieces = repeated
                     .iter()

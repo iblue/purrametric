@@ -333,6 +333,26 @@ export function isLeg(entity: Revived<SketchEntityView>, source: Revived<SketchV
   return 'entities' in source ? source.entities.some((curve) => joins(curve.geometry)) : joins(source);
 }
 
+/** What a pair of points is found by, whichever comes first. */
+function pairKey([a, b]: readonly [NameId, NameId]): string {
+  return a < b ? `${a} ${b}` : `${b} ${a}`;
+}
+
+/**
+ * The legs of all curves of a sketch (see {@link isLeg}).
+ *
+ * # Cost
+ * O(entities and their points).
+ */
+export function legsOf(sketch: Revived<SketchView>): ReadonlySet<NameId> {
+  const joined = new Set(sketch.entities.flatMap(({ geometry }) => legPairs(geometry)).map(pairKey));
+  const legs = sketch.entities.filter(
+    ({ geometry, construction }) =>
+      construction && geometry.type === 'line' && joined.has(pairKey([geometry.start, geometry.end])),
+  );
+  return new Set(legs.map(({ name }) => name));
+}
+
 /**
  * The ends of an open spline that have no handle point, as the fit points there: the first, then the last; none for a
  * closed spline.
@@ -385,20 +405,32 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
 }
 
 /**
- * The entities that are the steps of a pattern: a construction line per direction, or the construction arc of its turn.
+ * The entities that are the steps of a pattern: a construction line per direction, or the construction arc of its turn;
+ * none of a pattern along a curve, which has none.
  */
 export function stepsOf({ layout }: Revived<SketchPatternView>): readonly NameId[] {
-  const steps = layout.type === 'linear' ? [layout.first.step, layout.second?.step] : [layout.turn];
-  return steps.flatMap((step) => (step ? [step.entity] : []));
+  const steps = () => {
+    switch (layout.type) {
+      case 'linear':
+        return [layout.first.step, layout.second?.step];
+      case 'circular':
+      case 'circularAboutLine':
+        return [layout.turn];
+      case 'alongCurve':
+        return [];
+    }
+  };
+  return steps().flatMap((step) => (step ? [step.entity] : []));
 }
 
 /**
  * The two curves that meet at a point with an end of each (see `curveEnds`), in the order of the sketch, where nothing
  * else is built on the point; none if there are none or others. Construction geometry on the point counts only where it
- * is one of the two (the diagonals of a rectangle about its centre end at its corners), the step of a pattern never.
- * Two separate ends that lie on each other are one such point as well, where the kernel pairs them (`cornerPartner`).
- * Where more than two meet and some are not the user's (`followsTheModel`), e.g. the boundary of the faces at a corner
- * of theirs, one of those and another one stand for the corner: no tool cuts it back, and the kernel says why.
+ * is one of the two (the diagonals of a rectangle about its centre end at its corners), the step of a pattern and the
+ * leg of a curve (see `legsOf`) never. Two separate ends that lie on each other are one such point as well, where the
+ * kernel pairs them (`cornerPartner`). Where more than two meet and some are not the user's (`followsTheModel`), e.g.
+ * the boundary of the faces at a corner of theirs, one of those and another one stand for the corner: no tool cuts it
+ * back, and the kernel says why.
  *
  * # Cost
  * O(entities with their points).
@@ -406,9 +438,9 @@ export function stepsOf({ layout }: Revived<SketchPatternView>): readonly NameId
 export function cornerCurves(point: NameId, lookup: SketchLookup): readonly [NameId, NameId] | null {
   const partner = lookup.point(point)?.cornerPartner;
   const ends = partner === undefined ? [point] : [point, partner];
-  const steps = new Set(lookup.sketch.patterns.flatMap(stepsOf));
+  const none = new Set([...lookup.sketch.patterns.flatMap(stepsOf), ...legsOf(lookup.sketch)]);
   const all = lookup.sketch.entities.filter(
-    ({ name, geometry }) => !steps.has(name) && entityPoints(geometry).some((own) => ends.includes(own)),
+    ({ name, geometry }) => !none.has(name) && entityPoints(geometry).some((own) => ends.includes(own)),
   );
   const drawn = all.filter(({ construction }) => !construction);
   const on = drawn.length === 2 ? drawn : all;
@@ -424,8 +456,9 @@ function followsTheModel({ derivation, copy }: Revived<SketchEntityView>): boole
 }
 
 /**
- * Whether a tool can cut two curves back from their corner (see `cornerCurves`): both are lines or arcs, and neither
- * was taken from the model or is a copy on another turn. The kernel checks the angle and the lengths on preview.
+ * Whether a tool can cut two curves back from their corner (see `cornerCurves`): each is a line, an arc or a conic, and
+ * neither was taken from the model or is a copy on another turn. The kernel checks the angle and the lengths on
+ * preview.
  *
  * # Cost
  * O(1).
@@ -433,11 +466,12 @@ function followsTheModel({ derivation, copy }: Revived<SketchEntityView>): boole
 export function canBeCutBack(curves: readonly NameId[], lookup: SketchLookup): boolean {
   return curves.every((name) => {
     const entity = lookup.entity(name);
-    return (
-      entity !== null && (entity.geometry.type === 'line' || entity.geometry.type === 'arc') && !followsTheModel(entity)
-    );
+    return entity !== null && SEGMENTS.has(entity.geometry.type) && !followsTheModel(entity);
   });
 }
+
+/** The entity types that can be cut back from a corner. */
+const SEGMENTS: ReadonlySet<string> = new Set(['line', 'arc', 'conic']);
 
 /** The entity types without a curve: a point, a text (whose strokes are no curve of the sketch) and a fixed plane. */
 const WITHOUT_CURVE: ReadonlySet<string> = new Set(['point', 'text', 'fixedPlane']);

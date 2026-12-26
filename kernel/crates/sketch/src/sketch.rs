@@ -17,7 +17,7 @@ use crate::derivation::{Derivation, DerivationKind, Derived};
 use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, LineEntity, SketchPoint, TurnCopy};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, PatternId, SketchObject, SketchPointId};
-use crate::pattern::{InstanceOf, PatternLayout, SketchPattern};
+use crate::pattern::{InstanceOf, PatternAxis, PatternLayout, SketchPattern};
 use crate::place::{FacesLaidFlat, FacesMemory};
 use crate::solve::{Diagnosis, solve};
 
@@ -83,7 +83,7 @@ impl FramePlane {
 /// change and, except `drag`, analyse.
 ///
 /// # Cost
-/// 968 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
+/// 992 bytes inline; on the heap 80 bytes per point, about 150 per entity, 40 per constraint, about 60 per
 /// derivation, about 200 per pattern and an entry of the index per object, in nodes shared between versions.
 #[derive(Clone, Debug)]
 pub struct Sketch {
@@ -930,6 +930,30 @@ impl Sketch {
         self.index.remove(&pattern.name);
     }
 
+    /// Makes the points and the entities of the instances of a pattern ones of the user, where they are and under their
+    /// names: they no longer follow what they repeat.
+    ///
+    /// # Cost
+    /// O(points + entities).
+    pub(crate) fn clear_instances(&mut self, pattern: PatternId) {
+        let points: Vec<SketchPointId> = self
+            .points()
+            .filter(|(_, p)| p.instance.is_some_and(|i| i.pattern == pattern))
+            .map(|(id, _)| id)
+            .collect();
+        for id in points {
+            self.points.get_mut(id).instance = None;
+        }
+        let entities: Vec<EntityId> = self
+            .entities()
+            .filter(|(_, e)| e.instance.is_some_and(|i| i.pattern == pattern))
+            .map(|(id, _)| id)
+            .collect();
+        for id in entities {
+            self.entities.get_mut(id).instance = None;
+        }
+    }
+
     /// Makes the copy point `id` a point of the user where it is: it no longer follows its original on its turn.
     ///
     /// # Preconditions
@@ -1247,17 +1271,17 @@ impl Sketch {
             .filter_map(|(id, p)| Some((id, p.instance.filter(|i| i.of == remove)?)))
             .collect();
         for (image, instance) in images {
-            // The instances of a pattern that is gone go at the next settling.
-            if self.patterns.try_get(instance.pattern).is_some() {
+            // The instances of a pattern that is gone, or that lost what it lies about, go at the next settling.
+            if self.patterns.try_get(instance.pattern).is_some() && self.stands(instance.pattern) {
                 let target = self.point_in_instance(instance.pattern, keep, instance.steps);
                 self.replace_point(target, image);
             }
         }
         for id in self.patterns.iter().map(|(id, _)| id).collect::<Vec<_>>() {
-            if let PatternLayout::Circular { center, .. } = &mut self.patterns.get_mut(id).layout
-                && *center == remove
+            if let PatternLayout::Circular { axis, .. } = &mut self.patterns.get_mut(id).layout
+                && *axis == PatternAxis::Center(remove)
             {
-                *center = keep;
+                *axis = PatternAxis::Center(keep);
             }
         }
         let swap = |p: &SketchPointId| if *p == remove { keep } else { *p };

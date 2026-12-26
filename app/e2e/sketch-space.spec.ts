@@ -28,6 +28,9 @@ const UNDER_POINTER_PX = 1;
 /** How near a place of the solved sketch is to where it is expected, in digits after the point. */
 const DIGITS = 5;
 
+/** How near two places are to each other that are rounded to `DIGITS` themselves: one digit less. */
+const COMPARED_DIGITS = DIGITS - 1;
+
 /** The ways the pointer takes what it holds along: no axis of the frame runs along one of them on the screen. */
 const WAYS: readonly Way[] = [
   { x: 47, y: -31 },
@@ -501,6 +504,14 @@ test('curves of a 3D sketch are trimmed, split and extended at what meets them i
   expect((await snapshot(page)).notices).toEqual([]);
 });
 
+/** Where the lines of the open sketch that are no construction start, in cylinder coordinates about the edge picked. */
+async function ringAboutEdge(page: Page) {
+  return (await startsOfLines(page)).map((at) => {
+    const [x, y] = [at[0] - BLOCK.x, at[1] + BLOCK.y];
+    return { at, radius: Math.hypot(x, y), angle: Math.atan2(y, x), height: at[2] };
+  });
+}
+
 test('a pattern repeats a curve of a 3D sketch along x and up an edge of the block', async ({
   page,
   kernel,
@@ -552,5 +563,109 @@ test('a pattern repeats a curve of a 3D sketch along x and up an edge of the blo
   await viewShown(page);
   await page.screenshot({ path: testInfo.outputPath('made.png') });
   expect(await startsOfLines(page)).toHaveLength(5);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('a circular pattern of a 3D sketch turns about an edge of the block, by an angle, and follows a drag', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  await openSketchOnBlock(page, appUrl(kernel), 'in space');
+  await turnView(page, 70, -60);
+  await draw(page, [
+    pointAt([40, -40, 0]),
+    pointAt([48, -48, 6]),
+    { type: 'addEntity', geometry: { type: 'line', start: created(0), end: created(1) }, construction: false },
+  ]);
+  await choose(page, 'tool.circularPattern');
+  await clickWorld(page, [44, -44, 3]);
+  // No line stands out as the axis: until one is picked there is nothing to make.
+  expect(await startsOfLines(page)).toEqual([[40, -40, 0]]);
+  await expect(page.locator('.pm-ok')).toBeDisabled();
+  await page.getByRole('listbox', { name: 'Axis', exact: true }).click();
+  await clickWorld(page, [BLOCK.x, -BLOCK.y, 7]);
+  // A full turn: from (10, −20) beside the edge through a quarter each.
+  await expect
+    .poll(async () => (await startsOfLines(page)).map((at) => at.join()).toSorted())
+    .toEqual(
+      [
+        [40, -40, 0],
+        [50, -10, 0],
+        [20, 0, 0],
+        [10, -30, 0],
+      ]
+        .map((at) => at.join())
+        .toSorted(),
+    );
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('full-turn.png') });
+
+  // Three of them, 40° from each to the next.
+  await page.getByRole('combobox', { name: 'Spacing', exact: true }).selectOption({ label: 'To the next' });
+  await enter(page, 'Angle', 40);
+  await enter(page, 'Instances', 3);
+  await page.locator('.pm-ok').click();
+  await settled(page);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('angle.png') });
+  expect((await snapshot(page)).notices).toEqual([]);
+  const ring = await ringAboutEdge(page);
+  expect(ring).toHaveLength(3);
+  for (const { radius, height } of ring) {
+    expect(radius).toBeCloseTo(Math.hypot(10, 20), COMPARED_DIGITS);
+    expect(height).toBeCloseTo(0, DIGITS);
+  }
+
+  // What the pointer takes of the third one goes with it, the others follow, the axis and the angle stay.
+  await choose(page, 'tool.select');
+  const [seed, , third] = ring;
+  if (!seed || !third) {
+    throw new Error('the ring has three instances');
+  }
+  const from = await worldToPage(page, third.at);
+  await page.mouse.move(from.x, from.y, { steps: 5 });
+  await page.mouse.down();
+  await movePointer(page, { x: from.x + 40, y: from.y + 25 });
+  await page.mouse.up();
+  await settled(page);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('dragged.png') });
+  const dragged = await ringAboutEdge(page);
+  expect(dragged).toHaveLength(3);
+  const [first, second, last] = dragged;
+  if (!first || !second || !last) {
+    throw new Error('the ring still has three instances');
+  }
+  const held = await worldToPage(page, last.at);
+  expect(Math.hypot(held.x - from.x - 40, held.y - from.y - 25)).toBeLessThan(UNDER_POINTER_PX);
+  for (const [one, next] of [
+    [first, second],
+    [second, last],
+  ] as const) {
+    expect(next.radius).toBeCloseTo(one.radius, COMPARED_DIGITS);
+    expect(next.height).toBeCloseTo(one.height, COMPARED_DIGITS);
+    const turned = (next.angle - one.angle + 2 * Math.PI) % (2 * Math.PI);
+    expect(Math.min(turned, 2 * Math.PI - turned)).toBeCloseTo((40 / 180) * Math.PI, COMPARED_DIGITS);
+  }
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await settled(page);
+  expect(await ringAboutEdge(page)).toEqual(ring);
+
+  // Dissolved, every line is one of its own where it is, and the step is gone.
+  const lines = await startsOfLines(page);
+  await clickWorld(page, third.at);
+  await page.getByRole('button', { name: /^Dissolve the pattern/ }).click();
+  await settled(page);
+  expect(await startsOfLines(page)).toEqual(lines);
+  expect(
+    await page.evaluate(() => {
+      const sketch = window.purrametric?.store.getState().sketch;
+      return {
+        patterns: sketch?.patterns.length,
+        instances: sketch?.entities.filter(({ instance }) => instance !== null).length,
+        arcs: sketch?.entities.filter(({ geometry }) => geometry.type === 'arc').length,
+      };
+    }),
+  ).toEqual({ patterns: 0, instances: 0, arcs: 0 });
   expect((await snapshot(page)).notices).toEqual([]);
 });

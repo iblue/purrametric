@@ -28,6 +28,7 @@ import {
   isExtendable,
   isFixed,
   isLeg,
+  legsOf,
   linesOnLegs,
   isSpline,
   outsideKind,
@@ -534,10 +535,10 @@ export interface FilletState {
 }
 
 /**
- * Rounds the clicked corner of two Lines or Arcs using the radius on the page. The kernel previews the arc at
- * the corner under the pointer, as it defines it, and refuses a corner that takes no arc of that radius. A corner with
- * another curve, e.g. a conic, or with one taken from the model is not marked; a click on it lets the kernel say why it
- * stays.
+ * Rounds the clicked corner of two curves that can be cut back (see `canBeCutBack`) using the radius on the page. The
+ * kernel previews the arc at the corner under the pointer, as it defines it, and refuses a corner that takes no arc of
+ * that radius. A corner with another curve, e.g. a spline, or with one taken from the model is not marked; a click on
+ * it lets the kernel say why it stays.
  */
 export const FILLET_TOOL: SketchTool<FilletState> = {
   id: 'fillet',
@@ -710,8 +711,12 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
       return (name) => name === picked.end || isSource(name, lookup);
     }
     const extendable = changeable(isExtendable, lookup);
+    const legs = legsOf(lookup.sketch);
+    // A leg is extended where it alone is meant, not in the place of its curve, which it runs along at its end.
     // A point several curves end at names none of them: there the curve under the pointer does.
-    return (name) => extendable(name) || pickedEnd({ kind: 'point', name, turn: 0 }, lookup, isExtendable) !== null;
+    return (name) =>
+      (extendable(name) && !legs.has(name)) ||
+      pickedEnd({ kind: 'point', name, turn: 0 }, lookup, isExtendable) !== null;
   },
   revised: (state, lookup) =>
     state.picked && lookup.entity(state.picked.entity) && lookup.point(state.picked.end) ? state : NO_END,

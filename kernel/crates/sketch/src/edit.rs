@@ -25,8 +25,8 @@ use crate::curve::beyond_resolution;
 use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
-use crate::id::{ConstraintId, DerivationId, EntityId, SketchPointId};
-use crate::pattern::PatternSpec;
+use crate::id::{ConstraintId, DerivationId, EntityId, PatternId, SketchPointId};
+use crate::pattern::{PatternExpressions, PatternSpec};
 use crate::shape::Shape;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::solve::{Diagnosis, solve};
@@ -233,13 +233,14 @@ pub enum SketchEdit {
         /// The two ends, each a curve and one of its end points.
         ends: [BridgeEnd<SketchRef, SketchRef>; 2],
     },
-    /// Round the corner of two Lines or Arcs with a tangent Arc of `radius`. Distinct coincident ends of an
+    /// Round the corner of two Lines, Arcs or conics with a tangent Arc of `radius`. Distinct coincident ends of an
     /// unbranched corner merge at the selected Point. The corner stays on the supporting curves.
     /// Creates the Arc, its centre, its start (on the curve with the
     /// smaller ID), its middle and its end, then the two `Tangent`, the two `PointOnCurve` of the corner and the
     /// `Radius`. What was said of a whole segment (`EqualLength`, `Midpoint`) stays true of the sharp one: a Point held
     /// in the middle of a segment adds its relation to the curve. A shortened Arc with a referenced midpoint adds a new
-    /// midpoint and a relation of the original Point to its circle.
+    /// midpoint and a relation of the original Point to its circle. A shortened conic is the part of the same curve
+    /// with a new apex and a new shoulder; its fullness (`Rho`) goes.
     Fillet {
         /// The corner point.
         corner: SketchRef,
@@ -270,15 +271,19 @@ pub enum SketchEdit {
         /// The line; it may be a source as well.
         line: SketchRef,
     },
-    /// Repeat entities along one or two directions or about a point ([`crate::SketchPattern`]). Creates the pattern,
-    /// then per direction the step, its new points (its end; of an arc its middle and its end), its direction and its
+    /// Repeat entities along one or two directions or about an axis ([`crate::SketchPattern`]): in a planar sketch
+    /// about a point, in a spatial one about a line. Creates the pattern, then per direction the step, its new points
+    /// (its end; of an arc its middle and its end, and before them its centre about a line), its direction and its
     /// dimension (of an arc the dimension alone). The instances are there for the next edit, by their names
-    /// ([`Sketch::instance_name`]). Only in a planar sketch.
+    /// ([`Sketch::instance_name`]).
     AddPattern {
         /// The seeds, at least one: entities whose points define them, so no fixed curve. A conic brings its legs.
         seeds: Vec<SketchRef>,
         /// Where the instances lie; every step is new.
         layout: PatternSpec<SketchRef, SketchRef>,
+        /// The expressions that the numbers of the layout follow, whose values they hold; none of a second number the
+        /// layout does not have.
+        expressions: PatternExpressions,
         /// The instances not to make, by their index from 1.
         skipped: Vec<(u32, u32)>,
     },
@@ -291,12 +296,22 @@ pub enum SketchEdit {
         seeds: Vec<SketchRef>,
         /// The layout from now on, with the steps it keeps and new ones.
         layout: PatternSpec<SketchRef, SketchRef>,
+        /// The expressions that the numbers of the layout follow from now on, as for `AddPattern`: a number without one
+        /// stops following any.
+        expressions: PatternExpressions,
         /// The instances not to make from now on, by their index from 1.
         skipped: Vec<(u32, u32)>,
     },
     /// Delete a pattern with its instances and its steps; the seeds stay, and a point of an instance on which an entity
     /// of the user ends becomes a point of the user.
     RemovePattern {
+        /// The pattern.
+        pattern: SketchRef,
+    },
+    /// Make the instances of a pattern entities of the user, where they are and under their names, with everything on
+    /// them, and delete the pattern and its steps, but for a step another pattern needs. Every instance gets the
+    /// relations the seeds have among each other, but not their dimensions. Creates these relations.
+    DissolvePattern {
         /// The pattern.
         pattern: SketchRef,
     },
@@ -392,18 +407,20 @@ impl Sketch {
     ///
     /// # Preconditions
     /// Every [`SketchRef::Created`] refers to an earlier edit of the batch and to an object it created; positions
-    /// are finite; the new kind of a derivation has the token of its
-    /// old one.
+    /// are finite; the new kind of a derivation has the token of its old one; an expression is given only for a number
+    /// of instances the pattern has.
     ///
     /// # Errors
     /// The first error of an edit (see the single methods), or of the solve: [`SketchError::Overconstrained`] with
     /// the contradicting constraints, [`SketchError::Against`] with those of this sketch that a constraint contradicts
-    /// which a tool of the batch made ([`Sketch::told`]), [`SketchError::NotConverged`]. Underdetermined is no error.
+    /// which a tool of the batch made ([`Sketch::told`]), [`SketchError::NotConverged`], also with a new continuity that
+    /// holds in a cusp alone ([`Sketch::new_cusp`]). Underdetermined is no error.
     /// Where an entity that has a size has none with the edits, [`SketchError::Overconstrained`] with the constraints
     /// that hold it at nothing or [`SketchError::Degenerate`] with the entity ([`Sketch::collapsing`]), and so where a
-    /// curve is lost with them, e.g. a spline that would run back on itself. Where a curve of a Surface Sketch comes to
-    /// lie over itself, [`SketchError::OverlapsItself`] ([`Sketch::winding`]). A piece the batch cut off an entity of
-    /// this sketch is not there after a refusal: the error names the entity.
+    /// curve is lost with them, e.g. a spline that would run back on itself. Where a constraint of the edits takes the
+    /// direction of a line without a length, [`SketchError::NoDirection`] ([`Sketch::undirected`]). Where a curve of a
+    /// Surface Sketch comes to lie over itself, [`SketchError::OverlapsItself`] ([`Sketch::winding`]). A piece the
+    /// batch cut off an entity of this sketch is not there after a refusal: the error names the entity.
     ///
     /// # Cost
     /// The edits (each O(1) to O(entities + constraints)), one solve and one QR decomposition of the Jacobian,
@@ -432,10 +449,18 @@ impl Sketch {
     /// [`Sketch::edit`], an error naming the objects of the working copy.
     fn edited(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let (work, created) = self.applied(edits)?;
-        let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts)
-            .map_err(|refusal| self.told(refusal, &work, edits, &created))?;
+        let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts).map_err(|refusal| {
+            self.undirected(&work)
+                .unwrap_or_else(|| self.told(refusal, &work, edits, &created))
+        })?;
         if let Some(refusal) = self.collapsing(&work, &solved, edits, &created) {
             return Err(refusal);
+        }
+        if let Some(refusal) = self.undirected(&solved.sketch) {
+            return Err(refusal);
+        }
+        if let Some(cusp) = solved.sketch.new_cusp(self) {
+            return Err(SketchError::NotConverged(Some(cusp.clone())));
         }
         if let Some(refusal) = self.winding(&solved.sketch) {
             return Err(refusal);
@@ -449,13 +474,19 @@ impl Sketch {
     /// The first error of an edit (see the single methods).
     ///
     /// # Cost
-    /// The edits, each O(1) to O(entities + constraints).
+    /// The edits, each O(1) to O(entities + constraints), and after one that takes a pattern away that of
+    /// [`Sketch::settle_patterns`].
     fn applied(&self, edits: &[SketchEdit]) -> Result<(Sketch, Vec<Vec<Name>>), SketchError> {
         let mut work = self.clone();
         let mut created: Vec<Vec<Name>> = Vec::with_capacity(edits.len());
         for edit in edits {
+            let patterns: Vec<PatternId> = work.patterns().map(|(id, _)| id).collect();
             let names = work.apply(edit, &created)?;
             created.push(names);
+            // The next edit finds no instance of a pattern that is gone.
+            if work.has_lost_one_of(&patterns) {
+                work.settle_patterns()?;
+            }
         }
         work.release_relations();
         let moved = work.moved_since(self);
@@ -465,7 +496,7 @@ impl Sketch {
             work.release_relations();
         }
         work.settle_copies()?;
-        work.carry_images_of(&moved, self);
+        work.lay_out_followers(&moved, self);
         Ok((work, created))
     }
 
@@ -478,7 +509,9 @@ impl Sketch {
     /// - `values`: the dimensions by name, each with its new value.
     ///
     /// # Errors
-    /// Those of [`Sketch::with_values`] and of [`Sketch::solve`].
+    /// Those of [`Sketch::with_values`] and of [`Sketch::solve`]; [`SketchError::Overconstrained`] or
+    /// [`SketchError::NoDirection`] where a line loses its length whose direction a constraint takes
+    /// ([`Sketch::lost_direction`]).
     ///
     /// # Cost
     /// That of [`Sketch::edit`].
@@ -513,7 +546,11 @@ impl Sketch {
             })
             .collect();
         let (work, _) = self.applied(&edits)?;
-        Ok(solve(&work, self.into(), &[], Diagnosis::Conflicts)?.analyzed())
+        let solved = solve(&work, self.into(), &[], Diagnosis::Conflicts)?;
+        match work.lost_direction(self, &solved) {
+            Some(error) => Err(error),
+            None => Ok(solved.analyzed()),
+        }
     }
 
     /// Adds a point and returns its name, e.g. Sketch 1 / Point 7. Its z is discarded.
@@ -548,9 +585,9 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if an entity has not the
-    /// kind the constraint needs (e.g. a circle for `Parallel`; for `CurvatureContinuous` and `G3` two lines or two
-    /// arcs with a common end point; for `Tangent` with a fixed curve a line or an arc with a point on it: an end they
-    /// share, or a point a constraint holds on one of them);
+    /// kind the constraint needs (e.g. a circle for `Parallel`; for `CurvatureContinuous` and `G3` see
+    /// [`GeometricConstraint::CurvatureContinuous`]; for `Tangent` with a fixed curve a line or an arc with a point on
+    /// it: an end they share, or a point a constraint holds on one of them);
     /// [`SketchError::NotOnEntity`] for a `Tangent` or a `Perpendicular` with a spline through points none of whose
     /// ends lies on the other curve; [`SketchError::OutOfRange`] for a value outside the range of the dimension
     /// (see [`Constraint::check_value`]); those of the solve, e.g. [`SketchError::Overconstrained`].
@@ -917,17 +954,12 @@ impl Sketch {
     /// The layout of a pattern on the objects its references denote.
     ///
     /// # Errors
-    /// [`SketchError::PlanarOnly`] for a pattern about a point in a spatial sketch; those of [`Sketch::resolve_point`]
-    /// and [`Sketch::resolve_entity`].
+    /// Those of [`Sketch::resolve_point`] and [`Sketch::resolve_entity`].
     fn resolve_pattern(
         &mut self,
         layout: &PatternSpec<SketchRef, SketchRef>,
         created: &[Vec<Name>],
     ) -> Result<PatternSpec<SketchPointId, EntityId>, SketchError> {
-        match layout {
-            PatternSpec::Linear { .. } => {}
-            PatternSpec::Circular { .. } => self.refuse_spatial(None)?,
-        }
         // Every reference is resolved first, since on another turn its copy is made.
         let (mut points, mut entities) = (Vec::new(), Vec::new());
         layout.try_map(
@@ -1128,26 +1160,36 @@ impl Sketch {
                 let [a, b] = [resolved[0], resolved[1]];
                 self.bridge([a, b])
             }
-            SketchEdit::AddPattern { seeds, layout, skipped } => {
+            SketchEdit::AddPattern {
+                seeds,
+                layout,
+                expressions,
+                skipped,
+            } => {
                 let seeds = self.resolve_sources(seeds, created)?;
                 let layout = self.resolve_pattern(layout, created)?;
-                self.add_pattern(&seeds, &layout, skipped)
+                self.add_pattern(&seeds, &layout, expressions, skipped)
             }
             SketchEdit::SetPattern {
                 pattern,
                 seeds,
                 layout,
+                expressions,
                 skipped,
             } => {
                 let id = self.pattern_id(&self.reference(pattern, created)?)?;
                 let seeds = self.resolve_sources(seeds, created)?;
                 let layout = self.resolve_pattern(layout, created)?;
-                self.set_pattern(id, &seeds, &layout, skipped)
+                self.set_pattern(id, &seeds, &layout, expressions, skipped)
             }
             SketchEdit::RemovePattern { pattern } => {
                 let id = self.pattern_id(&self.reference(pattern, created)?)?;
                 self.remove_pattern(id);
                 Ok(Vec::new())
+            }
+            SketchEdit::DissolvePattern { pattern } => {
+                let id = self.pattern_id(&self.reference(pattern, created)?)?;
+                self.dissolve_pattern(id)
             }
             SketchEdit::SetValue { constraint, value } => {
                 let name = self.reference(constraint, created)?;
@@ -1364,8 +1406,8 @@ impl Sketch {
         }
     }
 
-    /// Refuses an operation that exists only in the plane (a mirror, a pattern about a point, a derivation other than
-    /// Convert, which projects into the plane) in a spatial sketch.
+    /// Refuses an operation that exists only in the plane (a mirror, a derivation other than Convert, which projects
+    /// into the plane) in a spatial sketch.
     ///
     /// # Errors
     /// [`SketchError::PlanarOnly`] with the name of `entity`, if given, in a spatial sketch.
@@ -1719,8 +1761,8 @@ impl Sketch {
 
     /// Whether a relation that the solver formulates at a point of both its curves has that point, its contact:
     ///
-    /// - a tangency, a curvature continuity or a G3 with a spline by control points, and a curvature continuity or a
-    ///   G3 of two lines or two arcs: where the two meet ([`Sketch::meet`]);
+    /// - a curvature continuity, a G3, and a tangency with a spline by control points: where the two meet
+    ///   ([`Sketch::meet`]);
     /// - a tangency of a fixed curve or of a conic with another curve: their common point ([`Sketch::common_point`]);
     /// - a tangency of an arc in a spatial sketch, where one anywhere on it is not formulated: an end the two share.
     ///
@@ -1831,10 +1873,10 @@ impl Sketch {
             EntityGeometry::Arc(_) => Ok(()),
             _ => wrong(e),
         };
-        // The curves that take part in continuity at an end with a spline by control points, whose derivatives there
-        // the solver has: lines, arcs, conics, fixed curves and splines by control points. A spline through points is
-        // none: its derivatives at an end follow from all its points.
-        let with_spline = |e: EntityId| {
+        // The curves that take part in continuity where they meet, as the solver has their derivatives there: lines,
+        // arcs, conics, fixed curves and splines by control points. A spline through points is none: its derivatives
+        // at an end follow from all its points.
+        let continues = |e: EntityId| {
             matches!(
                 kind(e),
                 EntityGeometry::Line(_)
@@ -1849,27 +1891,25 @@ impl Sketch {
             EntityGeometry::Conic(_) => Ok(()),
             _ => wrong(e),
         };
-        // G2 and G3 exist where two lines, two arcs, or a spline by control points and any curve of `with_spline` meet
-        // ([`Sketch::meet`]): a line and an arc can never be curvature continuous, and a circle has no end point.
-        let meet = |a: EntityId, b: EntityId| self.meet(a, b);
+        // G2 and G3 exist where two curves of `continues` meet ([`Sketch::meet`]) of which one can be bent as the other
+        // is there. A line is straight, so it takes another line, or a spline by control points, which can be straight
+        // at its end: an arc and a conic never are. Two fixed curves are as they are. A circle has no end.
         let continuous = |a: EntityId, b: EntityId| {
             let through = |e: &EntityId| matches!(kind(*e), EntityGeometry::InterpolatingSpline(_));
             if let Some(e) = [a, b].into_iter().find(through) {
                 return Err(SketchError::OnlyTangent(self.entity(e).name.clone()));
             }
-            let pair = match (kind(a), kind(b)) {
-                (EntityGeometry::Line(_), EntityGeometry::Line(_))
-                | (EntityGeometry::Arc(_), EntityGeometry::Arc(_)) => true,
-                _ if spline(a) || spline(b) => {
-                    if !with_spline(a) {
-                        return wrong(a);
-                    }
-                    with_spline(b)
-                }
-                (EntityGeometry::Line(_) | EntityGeometry::Arc(_), _) => false,
-                _ => return wrong(a),
-            };
-            if pair && meet(a, b) { Ok(()) } else { wrong(b) }
+            if let Some(e) = [a, b].into_iter().find(|&e| !continues(e)) {
+                return wrong(e);
+            }
+            let is_fixed = |e: EntityId| matches!(kind(e), EntityGeometry::FixedCurve(_));
+            let can_be_straight = |e: EntityId| line(e).is_ok() || spline(e);
+            match (kind(a), kind(b)) {
+                (EntityGeometry::Line(_), _) if !can_be_straight(b) => wrong(b),
+                (_, EntityGeometry::Line(_)) if !can_be_straight(a) => wrong(a),
+                _ if (is_fixed(a) && is_fixed(b)) || !self.meet(a, b) => wrong(b),
+                _ => Ok(()),
+            }
         };
         // A plane, which only a spatial sketch has.
         let plane = |e: EntityId| match kind(e) {
@@ -1922,7 +1962,7 @@ impl Sketch {
                             (kind(f), kind(other)),
                             (EntityGeometry::Conic(_), EntityGeometry::Circle(_))
                         );
-                        if !(with_spline(other) || of_conic) || both_fixed {
+                        if !(continues(other) || of_conic) || both_fixed {
                             return wrong(other);
                         }
                         if !self.has_contact(constraint) {
@@ -1933,7 +1973,8 @@ impl Sketch {
                     curve(curve_a)?;
                     curve(curve_b)?;
                     if !self.has_contact(constraint) {
-                        return Err(SketchError::PlanarOnly(Some(self.entity(curve_b).name.clone())));
+                        let [a, b] = [curve_a, curve_b].map(|curve| self.entity(curve).name.clone());
+                        return Err(SketchError::NoSharedEnd { a, b });
                     }
                     Ok(())
                 }

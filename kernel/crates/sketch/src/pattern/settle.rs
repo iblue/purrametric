@@ -4,8 +4,8 @@
 //! The patterns are settled in the order they were made, each on what the ones before it leave, so that a pattern of
 //! instances finds its seeds as they are now. For each:
 //!
-//! 1. A seed that is gone is no seed any more. A pattern without seeds, or without one of its steps or its centre,
-//!    goes.
+//! 1. A seed that is gone is no seed any more. A pattern without seeds, or without one of its steps, its axis or its
+//!    curve, goes.
 //! 2. Every instance that is not skipped gets one entity per seed: the kind of the seed on the images of its points,
 //!    made where they do not exist yet. One that exists keeps its ID, its name and the relations on it. An entity the
 //!    user took over is not made; the points it stands on are kept where something uses them.
@@ -26,7 +26,9 @@
 //!    with them, unless a point of an instance that stays repeats it: a seed can end on the image of an end of one of
 //!    its own instances, and where that corner is cut, the seed and the instance leave both.
 //!
-//! A pattern whose step, centre or seed would follow from its own instances is refused: it would be placed by itself.
+//! A pattern whose step, axis, curve or seed would follow from its own instances is refused: it would be placed by
+//! itself. So is one along a curve whose seed ends on one of its instances: the image of an image is none there
+//! ([`PatternLayout::adds_up`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,7 +38,10 @@ use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, PatternId, SketchPointId};
 use crate::sketch::Sketch;
 
-use super::{InstanceOf, PatternLayout, Spacing, Steps};
+use super::{InstanceOf, PatternAxis, PatternLayout, PlacedPaths, Spacing, Steps};
+
+/// The entities of the instances of one pattern, by what they repeat.
+pub(super) type EntityImages = BTreeMap<(EntityId, Steps), EntityId>;
 
 /// The points of the instances of one pattern, by what they repeat.
 pub(super) struct Images {
@@ -44,6 +49,8 @@ pub(super) struct Images {
     points: BTreeMap<(SketchPointId, Steps), SketchPointId>,
     /// The ends of the steps that span one instance, each the image of the start of its step.
     ends: Vec<(SketchPointId, (SketchPointId, Steps))>,
+    /// The curve the pattern goes along, kept from one image to the next.
+    paths: PlacedPaths,
 }
 
 impl Images {
@@ -81,15 +88,23 @@ impl Images {
                     ends.push((to, (from, Steps { first: 1, second: 0 })));
                 }
             }
+            PatternLayout::Along(_) => {}
         }
-        Images { pattern, points, ends }
+        Images {
+            pattern,
+            points,
+            ends,
+            paths: PlacedPaths::default(),
+        }
     }
 
     /// What the point repeats, with the steps from it: a point of an instance its original, the end of a step that
-    /// spans one instance its start, every other point itself.
+    /// spans one instance its start, every other point itself; along a curve every point itself, as no point is the
+    /// image of an image there.
     fn original(&self, sketch: &Sketch, point: SketchPointId) -> (SketchPointId, Steps) {
+        let adds_up = sketch.pattern(self.pattern).layout.adds_up();
         match sketch.point(point).instance {
-            Some(instance) if instance.pattern == self.pattern => (instance.of, instance.steps),
+            Some(instance) if instance.pattern == self.pattern && adds_up => (instance.of, instance.steps),
             _ => self
                 .ends
                 .iter()
@@ -98,9 +113,14 @@ impl Images {
         }
     }
 
+    /// The points of the seeds that an instance has an image of, once per image.
+    pub fn originals(&self) -> impl Iterator<Item = SketchPointId> + '_ {
+        self.points.keys().map(|&(of, _)| of)
+    }
+
     /// The image of `point` some `steps` on, if it exists already: the original itself where they lead back to it in a
-    /// full turn.
-    fn existing(
+    /// full turn. Else what the image would repeat.
+    pub fn existing(
         &self,
         sketch: &Sketch,
         point: SketchPointId,
@@ -133,7 +153,8 @@ impl Images {
                 let pattern = &sketch.pattern(self.pattern).name;
                 let name = Sketch::instance_name(pattern, &sketch.point(instance.of).name, instance.steps.index());
                 let at = sketch.point(instance.of).position;
-                let position = sketch.place_in(self.pattern, at, instance.steps);
+                let motion = sketch.motion_to(self.pattern, instance.steps, sketch, &mut self.paths);
+                let position = motion.apply_point(at);
                 let id = sketch.insert_named_point(name, position);
                 sketch.set_point_instance(id, instance);
                 self.points.insert((instance.of, instance.steps), id);
@@ -175,7 +196,7 @@ impl Uses {
         uses.ends
             .extend(sketch.points().filter_map(|(_, p)| p.copy.map(|copy| copy.of)));
         for (_, pattern) in sketch.patterns() {
-            if let PatternLayout::Circular { center, .. } = &pattern.layout {
+            if let Some(PatternAxis::Center(center)) = pattern.layout.axis() {
                 uses.ends.insert(*center);
             }
         }
@@ -199,7 +220,7 @@ impl Sketch {
     /// True if a point, an entity or a pattern was made, went or changed what it stands on.
     ///
     /// # Errors
-    /// [`SketchError::PatternOfItself`] with a pattern whose step, centre or seed follows from its own instances;
+    /// [`SketchError::PatternOfItself`] with a pattern whose step, axis or seed follows from its own instances;
     /// [`SketchError::WrongEntityKind`] if a seed changed its kind and a relation on an instance of it needs the old
     /// one; [`SketchError::NotRepeatable`] with a seed that became a curve its points do not define.
     ///
@@ -233,14 +254,32 @@ impl Sketch {
         Ok(changed)
     }
 
-    /// Whether the pattern has what it repeats and what it follows from: a seed, its steps and its centre.
-    fn stands(&self, id: PatternId) -> bool {
+    /// Whether one of `patterns` is gone or will go when the patterns are settled, as it lost what it repeats or what
+    /// it follows from.
+    ///
+    /// # Cost
+    /// O(seeds of the patterns).
+    pub(crate) fn has_lost_one_of(&self, patterns: &[PatternId]) -> bool {
+        let is_there = |&id: &PatternId| self.patterns_arena().try_get(id).is_some() && self.stands(id);
+        !patterns.iter().all(is_there)
+    }
+
+    /// Whether the pattern has what it repeats and what it follows from: a seed, its steps and its axis or its curve.
+    /// One that has not goes at the next settling, and until then nothing says where its instances lie.
+    ///
+    /// # Preconditions
+    /// The pattern exists.
+    ///
+    /// # Cost
+    /// O(seeds).
+    pub(crate) fn stands(&self, id: PatternId) -> bool {
         let pattern = self.pattern(id);
-        let has_center = match &pattern.layout {
-            PatternLayout::Circular { center, .. } => self.has_point(*center),
-            PatternLayout::Linear { .. } => true,
+        let has_center = match pattern.layout.axis() {
+            Some(PatternAxis::Center(center)) => self.has_point(*center),
+            Some(PatternAxis::Line(_)) | None => true,
         };
         has_center
+            && pattern.layout.guide().is_none_or(|&guide| self.has_entity(guide))
             && pattern.seeds.iter().any(|&seed| self.has_entity(seed))
             && pattern.layout.steps().all(|&step| self.has_entity(step))
     }
@@ -287,13 +326,7 @@ impl Sketch {
             self.refuse_unrepeatable(seed)?;
         }
         let mut images = Images::of(self, id);
-        let mut entities: BTreeMap<(EntityId, Steps), EntityId> = self
-            .entities()
-            .filter_map(|(e, entity)| {
-                let instance = entity.instance.filter(|i| i.pattern == id)?;
-                Some(((instance.of, instance.steps), e))
-            })
-            .collect();
+        let mut entities = self.entities_of_instances(id);
         let had = images.points.len();
         for steps in pattern.made() {
             for &seed in &pattern.seeds {
@@ -356,6 +389,19 @@ impl Sketch {
             changed = true;
         }
         Ok(changed)
+    }
+
+    /// The entities the instances of a pattern have.
+    ///
+    /// # Cost
+    /// O(entities).
+    pub(super) fn entities_of_instances(&self, id: PatternId) -> EntityImages {
+        self.entities()
+            .filter_map(|(e, entity)| {
+                let instance = entity.instance.filter(|i| i.pattern == id)?;
+                Some(((instance.of, instance.steps), e))
+            })
+            .collect()
     }
 
     /// The points that lie on the curve of a seed by the structure of the sketch ([`Sketch::points_on`]): of an entity
@@ -573,9 +619,9 @@ impl Sketch {
             .collect()
     }
 
-    /// Refuses a pattern whose step, centre or seed follows from one of its own instances. A seed may end on an
-    /// instance of a pattern that is settled later and whose original is gone: that point follows from nothing and is
-    /// freed when its pattern is settled.
+    /// Refuses a pattern whose step, axis, curve or seed follows from one of its own instances, and one along a curve
+    /// whose seed ends on one. A seed may end on an instance of a pattern that is settled later and whose original is
+    /// gone: that point follows from nothing and is freed when its pattern is settled.
     ///
     /// # Errors
     /// [`SketchError::PatternOfItself`] with the pattern.
@@ -589,8 +635,12 @@ impl Sketch {
         if pattern
             .seeds
             .iter()
-            .any(|&seed| own(self.entity(seed).instance.map(|i| i.pattern)))
+            .chain(pattern.layout.guide())
+            .any(|&entity| own(self.entity(entity).instance.map(|i| i.pattern)))
         {
+            return circle();
+        }
+        if !pattern.layout.adds_up() && !self.ends_on_instances(&pattern.seeds, id).is_empty() {
             return circle();
         }
         let mut open: Vec<SketchPointId> = self.points_of_steps(id);
@@ -628,7 +678,7 @@ impl Sketch {
         Ok(())
     }
 
-    /// The points the motions of a pattern follow from: the ends of its steps and its centre.
+    /// The points the motions of a pattern follow from: those of its steps and of its axis or its curve.
     fn points_of_steps(&self, id: PatternId) -> Vec<SketchPointId> {
         let layout = &self.pattern(id).layout;
         let mut points: Vec<SketchPointId> = layout
@@ -636,8 +686,8 @@ impl Sketch {
             .filter(|&&step| self.has_entity(step))
             .flat_map(|&step| self.entity(step).geometry.points())
             .collect();
-        if let PatternLayout::Circular { center, .. } = layout {
-            points.push(*center);
+        if layout.guide().is_none_or(|&guide| self.has_entity(guide)) {
+            points.extend(self.points_of_guide(layout));
         }
         points
     }

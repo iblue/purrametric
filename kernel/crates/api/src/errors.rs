@@ -1428,6 +1428,9 @@ impl Coded for SketchError {
             SketchError::Degenerate(name) => {
                 data.segment("Degenerate").objects([name]);
             }
+            SketchError::NoDirection(name) => {
+                data.segment("NoDirection").objects([name]);
+            }
             SketchError::OutOfRange(range) => {
                 data.segment("OutOfRange").segment(match range {
                     ValueRange::NonNegative => "NonNegative",
@@ -1453,6 +1456,9 @@ impl Coded for SketchError {
             }
             SketchError::NotOnEntity { point, entity } => {
                 data.segment("NotOnEntity").objects([point, entity]);
+            }
+            SketchError::NoSharedEnd { a, b } => {
+                data.segment("NoSharedEnd").objects([a, b]);
             }
             SketchError::NoIntersection(name) => {
                 data.segment("NoIntersection").objects([name]);
@@ -1766,10 +1772,10 @@ pub enum Refusal {
     /// that make no chain, a target without a Face beside it. Its code is the code of the error as a feature would report
     /// it ([`FeatureError`]), with the objects at fault.
     Model(FeatureError),
-    /// An expression typed for a number of an edit or for a dimension of the open sketch has no value of the number.
-    /// Its code is `Expression.<variant>`, with the places in the text.
+    /// An expression typed for a number of an edit or for a dimension or a number of instances of the open sketch has
+    /// no value of the number. Its code is `Expression.<variant>`, with the places in the text.
     Expression {
-        /// The number of the feature; none for a dimension.
+        /// The number of the feature; none for a number of the sketch.
         number: Option<KernelParameter>,
         /// Why.
         error: ExpressionError,
@@ -2372,9 +2378,21 @@ impl Coded for DriverRefusal {
                 data.objects([dimension]);
                 error.describe(data);
             }
-            DriverRefusal::OutOfRange { dimension, range } => {
-                data.objects([dimension]);
+            DriverRefusal::OutOfRange { object, range } => {
+                data.objects([object]);
                 SketchError::OutOfRange(*range).describe(data);
+            }
+            DriverRefusal::Pattern { pattern, error } => {
+                data.objects([pattern]);
+                error.describe(data);
+            }
+            &DriverRefusal::InstanceCount {
+                ref pattern,
+                count,
+                limit,
+            } => {
+                data.objects([pattern]);
+                SketchError::InstanceCount { count, limit }.describe(data);
             }
         }
     }

@@ -38,9 +38,9 @@ use std::sync::Arc;
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Antiderivative, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, LowerBound,
-    MODEL_SPACING, Mat3, PARAMETER_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, atan2, binomial, clamp_exact,
-    classify, compare_exact, compare_parameters, compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver,
-    larger_exact, largest_exact, residual_rounding_at, sin_cos, smaller_exact, sqrt, total_order_key,
+    MODEL_SPACING, Mat3, PARAMETER_RESOLUTION, Range, SolveError, Transform, UpperBound, Vec2, Vec3, atan2, binomial,
+    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, cross_of_ranges, equal_exact,
+    is_sliver, larger_exact, largest_exact, residual_rounding_at, sin_cos, smaller_exact, sqrt, total_order_key,
 };
 
 use crate::approximation::{HigherDerivativeBounds, bounds_over_halves};
@@ -281,6 +281,10 @@ trait AlongSpine {
     fn span_at(&self, v: f64) -> (f64, f64);
     /// The boundaries of those spans that meet [a, b], ascending, with a and b.
     fn spans(&self, a: f64, b: f64) -> Vec<f64>;
+    /// The integral over the span [lo, hi] as polynomials, to the target of the function over the span.
+    fn integral(&self, lo: f64, hi: f64) -> Result<Antiderivative, SolveError> {
+        Antiderivative::of(|t| self.at(t), lo, hi, self.target(lo, hi))
+    }
     /// The part of the spine over which the function is integrated; everything unless it says otherwise.
     fn reach(&self) -> Range {
         Range::ALL
@@ -335,12 +339,42 @@ impl AlongSpine for Speed<'_> {
 /// it ([`Binormal::Minimizing`]).
 struct Spin<'a>(&'a SweepMotion);
 
-impl AlongSpine for Spin<'_> {
-    fn at(&self, t: f64) -> f64 {
+impl Spin<'_> {
+    /// How far P′ may lie from the exact one by rounding ([`residual_rounding_at`]) anywhere on [lo, hi], a part of a
+    /// span of the spine. It comes from terms as large as the speed anywhere on the part, whose rounding it keeps also
+    /// where the spine is slow, and from differences of coordinates over the width of the span, whose rounding is all
+    /// that is left of them over a very short one.
+    fn rounding_of_derivative(&self, lo: f64, hi: f64) -> f64 {
+        let spine = &self.0.spine;
+        let fastest = spine.derivative_bound(lo, hi).unwrap_or(0.0);
+        let (from, to) = spine.span_at(lo + (hi - lo) / 2.0);
+        residual_rounding_at(fastest) + residual_rounding_at(spine.eval(lo).length()) / (to - from)
+    }
+
+    /// The rate at `t`, and how far it may lie from the exact one where P′ is known to `rounding`.
+    ///
+    /// The rate is the cosine of the angle between d and T times the rate (P′ × P″) · d / |d × P′|² at which T turns
+    /// about d, at most |P″| / |d × P′|. The rounding e of P′ changes the cosine by e / |P′|, the numerator by
+    /// e · |P″| and the denominator |d × P′|² by 2 · e · |d × P′|: in sum the rate changes by at most
+    /// 4 · e · |P″| / |d × P′|². That is large where the spine is slow because it turns round on a short way, also
+    /// where the rate itself passes 0.
+    fn known_to(&self, t: f64, rounding: f64) -> (f64, f64) {
+        /// The changes above added up, each at most e · |P″| / |d × P′|² but the last, which is twice that.
+        const CHANGES: f64 = 4.0;
         let d = self.0.spine.derivatives(t, 2);
         let (p1, p2, direction) = (d.at(1), d.at(2), self.0.reference.at(t));
         let across = direction.cross(p1);
-        -direction.dot(p1) * p1.cross(p2).dot(direction) / (p1.length() * across.dot(across))
+        let across = across.dot(across);
+        (
+            -direction.dot(p1) * p1.cross(p2).dot(direction) / (p1.length() * across),
+            CHANGES * rounding * p2.length() / across,
+        )
+    }
+}
+
+impl AlongSpine for Spin<'_> {
+    fn at(&self, t: f64) -> f64 {
+        self.known_to(t, 0.0).0
     }
 
     fn over(&self, a: f64, b: f64) -> f64 {
@@ -353,7 +387,8 @@ impl AlongSpine for Spin<'_> {
         if compare_exact(lo, hi, "the ends of a range, empty where they are the same") == Ordering::Equal {
             return 0.0;
         }
-        let integral = Antiderivative::of(|t| self.at(t), lo, hi, self.target(lo, hi))
+        let integral = self
+            .integral(lo, hi)
             .expect("the spine is regular, so the integral of a smooth function of it converges")
             .value(hi);
         match compare_exact(to, from, "the ends of a range, given") {
@@ -397,6 +432,12 @@ impl AlongSpine for Spin<'_> {
             bounds.dedup();
         }
         bounds
+    }
+
+    /// To the target as far as the rate is known where P′ is ([`Spin::rounding_of_derivative`]).
+    fn integral(&self, lo: f64, hi: f64) -> Result<Antiderivative, SolveError> {
+        let rounding = self.rounding_of_derivative(lo, hi);
+        Antiderivative::of_known(|t| self.known_to(t, rounding), lo, hi, self.target(lo, hi))
     }
 
     /// [`SweepMotion::reach`]: beyond it a tangent may be parallel to the direction, where the rate has no bound.
@@ -2561,7 +2602,7 @@ impl SweepMotion {
         }
         let integral = kept.within.get_or_build(total_order_key(lo), || {
             Arc::new(
-                Antiderivative::of(|t| f.at(t), lo, hi, f.target(lo, hi))
+                f.integral(lo, hi)
                     .expect("the spine is regular, so the integral of a smooth function of it converges over a span"),
             )
         });

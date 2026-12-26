@@ -44,8 +44,8 @@ pub const CARRIAGE_CONE_HALF_ANGLE_MAX: f64 = FRAC_PI_4;
 
 /// How many times a part of a piece is halved at most to bring its tangent cone under [`CARRIAGE_CONE_HALF_ANGLE_MAX`]:
 /// 2²⁰ parts of a piece is far beyond a curve whose tangent turns by a few turns. The curves of the kernel are regular, so
-/// their tangent is continuous and narrows under halving; a piece that needs more has no tangent somewhere, which no curve
-/// of the kernel has.
+/// their tangent is continuous and narrows under halving; a piece that needs more turns round within a millionth of its
+/// range, as a spline does that is a cusp but for the linear resolution ([`CarriageError::Turnaround`]).
 const CARRIAGE_HALVINGS_MAX: usize = 20;
 
 /// Why a chain has no carriage.
@@ -54,6 +54,13 @@ pub enum CarriageError {
     /// The curve of the piece has no higher derivatives in closed form (a curve on a surface that is no helix), which
     /// the frame of a sweep needs ([`Curve::has_higher_derivatives`]).
     Unsupported {
+        /// The piece, by its position in the chain.
+        piece: usize,
+    },
+    /// The tangent of the piece turns round on so short a way that no part of it is narrow enough to carry a frame
+    /// ([`CARRIAGE_CONE_HALF_ANGLE_MAX`]): a cusp but for the linear resolution, or a straight line there and back.
+    /// Behind it the frame could stand either way.
+    Turnaround {
         /// The piece, by its position in the chain.
         piece: usize,
     },
@@ -136,7 +143,9 @@ impl ChainCarriage {
     ///   open chain from its start once round.
     ///
     /// # Errors
-    /// [`CarriageError::Unsupported`] for a piece without the higher derivatives of its curve in closed form.
+    /// [`CarriageError::Unsupported`] for a piece without the higher derivatives of its curve in closed form;
+    /// [`CarriageError::Turnaround`] for one in space that is a cusp but for the linear resolution, and for one that
+    /// runs back on itself along a straight line.
     ///
     /// # Cost
     /// A motion per stage; a tangent cone per part tried.
@@ -201,7 +210,7 @@ impl ChainCarriage {
                 );
                 entry = entry.then(&Transform::from_turn_between(p.start(), from, to, None));
             }
-            let mut ascending = parts(p);
+            let mut ascending = parts(p).ok_or(CarriageError::Turnaround { piece })?;
             if p.reversed {
                 ascending.reverse();
             }
@@ -502,14 +511,16 @@ impl ChainCarriage {
 }
 
 /// The parts of the range of a piece, ascending in the parameter of its curve, each narrow enough to be carried by one
-/// motion.
+/// motion: the whole range of a curve in a plane, whose frame turns about the normal of the plane however far. None
+/// where the tangent cone of a part does not narrow within [`CARRIAGE_HALVINGS_MAX`] halvings, also of a curve that is
+/// straight to the linear resolution: one that folds back on itself has no plane in which its tangent turns round.
 ///
-/// # Preconditions
-/// The curve is regular over the range, so that its tangent cone narrows under halving within
-/// [`CARRIAGE_HALVINGS_MAX`] halvings.
-fn parts(p: &ChainPiece) -> Vec<(f64, f64)> {
-    if !matches!(p.curve.plane(LINEAR_RESOLUTION), CurvePlane::Spatial) {
-        return vec![(p.t0, p.t1)];
+/// # Cost
+/// The plane of the curve, and a tangent cone per part tried.
+fn parts(p: &ChainPiece) -> Option<Vec<(f64, f64)>> {
+    let plane = p.curve.plane(LINEAR_RESOLUTION);
+    if let CurvePlane::In(_) = plane {
+        return Some(vec![(p.t0, p.t1)]);
     }
     let mut parts = Vec::new();
     let mut open = vec![(p.t0, p.t1, 0_usize)];
@@ -522,17 +533,19 @@ fn parts(p: &ChainPiece) -> Vec<(f64, f64)> {
         ) == Ordering::Less;
         if narrow {
             parts.push((lo, hi));
+        } else if depth == CARRIAGE_HALVINGS_MAX {
+            return None;
         } else {
-            assert!(
-                depth < CARRIAGE_HALVINGS_MAX,
-                "the tangent cone of a regular curve narrows under halving: [{lo}, {hi}] is still {half}"
-            );
             let middle = lo + (hi - lo) / 2.0;
             open.push((middle, hi, depth + 1));
             open.push((lo, middle, depth + 1));
         }
     }
-    parts
+    match plane {
+        // A straight curve that does not turn round is carried by one motion.
+        CurvePlane::Straight | CurvePlane::In(_) => Some(vec![(p.t0, p.t1)]),
+        CurvePlane::Spatial => Some(parts),
+    }
 }
 
 #[cfg(test)]

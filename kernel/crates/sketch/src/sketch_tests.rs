@@ -161,8 +161,10 @@ fn a_contradicting_dimension_is_reported_and_changes_nothing() {
     let SketchError::Overconstrained(names) = error else {
         panic!("a contradiction is overconstrained, got {error:?}");
     };
-    assert_eq!(names.len(), 1);
-    assert_eq!(names[0].to_text(), "Sketch 1 / Constraint 8");
+    // With what is in its way: the side is horizontal and has a width.
+    let texts: Vec<String> = names.iter().map(Name::to_text).collect();
+    let [across, width] = [&c[8][0], &c[13][0]].map(Name::to_text);
+    assert_eq!(texts, ["Sketch 1 / Constraint 8", &across, &width]);
     assert_eq!(s.constraints().count(), 7);
     // A consistent redundant dimension is no error.
     let redundant = dimension(V::PointPointDistance {

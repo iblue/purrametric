@@ -2,12 +2,12 @@ import { named } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { SELECT_TOOL } from './editing-tools';
-import { existingPattern, newPattern, type PatternDraft, withDirection } from './pattern-draft';
+import { changedPattern, existingPattern, newPattern, type PatternDraft, withDirection } from './pattern-draft';
 import { isPatternTool, openingPattern, patternOnPage, patternTool } from './pattern-tool';
 import { lookupSketch } from './sketch-model';
 import { LINE_1, PATTERN, PATTERN_SKETCH, TEST_LOOKUP, TEST_SKETCH, TOOL_CONTEXT } from './sketch.fixture';
 import type { SketchHit } from './snap';
-import { instantiate, type ToolContext, type ToolEvent, type ToolInput } from './tools';
+import { instantiate, type ToolContext, type ToolEffect, type ToolEvent, type ToolInput } from './tools';
 
 /** The circle of the test sketch. */
 const CIRCLE = 6;
@@ -35,7 +35,7 @@ function open(pattern: PatternDraft, activeField: string | null): ToolContext {
 
 /** What the tool asks for after an event. */
 function effects(event: ToolEvent, context: ToolContext) {
-  return LINEAR.handle(null, event, context).effects;
+  return LINEAR.handle([], event, context).effects;
 }
 
 /** The effects that leave the page with the entity repeated selected. */
@@ -133,6 +133,12 @@ describe('openingPattern', () => {
       editedPattern: PATTERN.name,
       dimension: null,
     });
+    const layout = { type: 'circularAboutLine', axis: LINE_1, count: 3, turn: null } as const;
+    const aboutLine = { ...PATTERN_SKETCH, patterns: [{ ...PATTERN.view, layout }] };
+    expect(openingPattern(PATTERN.name, aboutLine)?.sketchTool).toBe('circularPattern');
+    const path = { type: 'alongCurve', path: LINE_1, count: 3, spacing: { type: 'even' } } as const;
+    const curved = { ...PATTERN.view, layout: { ...path, reverse: false, turned: true } };
+    expect(openingPattern(PATTERN.name, { patterns: [curved] })?.sketchTool).toBe('curvePattern');
     expect(openingPattern(PATTERN.name, TEST_SKETCH)).toBeNull();
   });
 });
@@ -143,11 +149,8 @@ describe('patternOnPage', () => {
     expect(patternOnPage({ sketchTool: 'line', sketchPattern: NEW })).toBeNull();
     expect(patternOnPage({ sketchTool: 'circularPattern', sketchPattern: NEW })).toBeNull();
     expect(patternOnPage({ sketchTool: 'linearPattern', sketchPattern: null })).toBeNull();
-    expect([isPatternTool('linearPattern'), isPatternTool('circularPattern'), isPatternTool('mirror')]).toEqual([
-      true,
-      true,
-      false,
-    ]);
+    const tools = ['linearPattern', 'circularPattern', 'curvePattern', 'mirror'] as const;
+    expect(tools.map(isPatternTool)).toEqual([true, true, true, false]);
   });
 });
 
@@ -172,5 +175,96 @@ describe('a double click with the select tool', () => {
       expect(tool.handle(twice(name), context)).toEqual([{ type: 'editPattern', pattern: PATTERN.name }]);
     }
     expect(tool.handle(twice(CIRCLE), context)).toEqual([]);
+  });
+});
+
+/** A tool of a pattern on its page: what the page holds goes on with every effect, as the controller carries it out. */
+function onPage(kind: 'linear' | 'circular' | 'curve', draft: PatternDraft, activeField: string) {
+  const tool = instantiate(patternTool(kind));
+  let held = draft;
+  const carryOut = (asked: readonly ToolEffect[]) => {
+    for (const effect of asked) {
+      if (effect.type === 'pattern') {
+        held = effect.draft;
+      }
+    }
+  };
+  return {
+    tool,
+    held: () => held,
+    press: (hit: SketchHit | null, instance: ToolInput['instance'] = null) => {
+      carryOut(tool.handle(press(hit, instance), open(held, activeField)));
+    },
+    /** A change on the page itself. */
+    change: (edit: (draft: PatternDraft) => PatternDraft) => {
+      held = edit(held);
+    },
+    undo: () => {
+      carryOut(tool.goBack(open(held, activeField)));
+    },
+  };
+}
+
+describe('an undo on the page of a pattern', () => {
+  it('takes back the entities clicked one by one, and leaves what was changed on the page since', () => {
+    const page = onPage('linear', newPattern('linear', [], TEST_LOOKUP), 'patternSeeds');
+    expect(page.tool.canGoBack()).toBe(false);
+    page.press(curve(CIRCLE));
+    page.press(curve(LINE_1));
+    page.change((draft) => withDirection(draft, 'first', { size: 25 }));
+    page.undo();
+    expect(page.held()).toMatchObject({ seeds: [CIRCLE], layout: { first: { size: 25 } } });
+    // A click that took one out puts it back.
+    page.press(curve(CIRCLE));
+    expect(page.held().seeds).toEqual([]);
+    page.undo();
+    expect(page.held().seeds).toEqual([CIRCLE]);
+    page.undo();
+    expect(page.held().seeds).toEqual([]);
+    expect(page.tool.canGoBack()).toBe(false);
+  });
+
+  it('does not bring back what was taken out on the page since', () => {
+    const page = onPage('linear', NEW, 'patternSeeds');
+    page.press(curve(LINE_1));
+    page.change((draft) => changedPattern(draft, { seeds: [] }));
+    page.undo();
+    expect(page.held().seeds).toEqual([]);
+  });
+
+  it('brings back the line a direction ran along, the centre, and an instance that was skipped', () => {
+    const along = onPage('linear', NEW, 'patternFirst');
+    along.press(curve(LINE_1));
+    expect(along.held().layout).toMatchObject({ first: { along: { name: LINE_1 } } });
+    along.press(null, { first: 2, second: 1 });
+    along.undo();
+    expect(along.held().skipped).toEqual([]);
+    along.undo();
+    expect(along.held().layout).toEqual(NEW.layout);
+    const about = newPattern('circular', [LINE_1], TEST_LOOKUP);
+    const center = onPage('circular', about, 'patternCenter');
+    center.press(curve(CIRCLE));
+    expect(center.held().layout).not.toEqual(about.layout);
+    center.undo();
+    expect(center.held().layout).toEqual(about.layout);
+    const over = newPattern('curve', [CIRCLE], TEST_LOOKUP);
+    const path = onPage('curve', over, 'patternPath');
+    path.press(curve(LINE_1));
+    expect(path.held().layout).toMatchObject({ path: { name: LINE_1 } });
+    path.undo();
+    expect(path.held().layout).toEqual(over.layout);
+  });
+
+  it('forgets a click on what the sketch no longer holds, and all on a pattern that is read again', () => {
+    const { tool, press: click } = onPage('linear', newPattern('linear', [], TEST_LOOKUP), 'patternSeeds');
+    click(curve(CIRCLE));
+    tool.revise(lookupSketch({ ...TEST_SKETCH, entities: [] }));
+    expect(tool.goBack(open(newPattern('linear', [], TEST_LOOKUP), 'patternSeeds'))).toMatchObject([
+      { type: 'pattern', draft: { seeds: [] } },
+    ]);
+    const existing = onPage('linear', EXISTING, 'patternSeeds');
+    existing.press(curve(LINE_1));
+    existing.tool.revise(PATTERN_LOOKUP);
+    expect(existing.tool.canGoBack()).toBe(false);
   });
 });

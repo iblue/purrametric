@@ -18,8 +18,8 @@ use crate::entity::{
 use crate::error::SketchError;
 use crate::id::{EntityId, PatternId, SketchPointId};
 use crate::pattern::{
-    AngularStep, LinearStep, MAX_PATTERN_INSTANCES, PatternAngle, PatternDirection, PatternLayout, PatternSpec,
-    SketchPattern, Spacing, StepSpec, Steps,
+    AngularStep, LinearStep, MAX_PATTERN_INSTANCES, PatternAngle, PatternAxis, PatternDirection, PatternLayout,
+    PatternSpec, SketchPattern, Spacing, StepSpec, Steps,
 };
 use crate::sketch::Sketch;
 use crate::system::System;
@@ -42,7 +42,7 @@ fn direction(distance: f64, count: u32) -> PatternDirection<SketchRef> {
 }
 
 /// A row to the right.
-fn row(distance: f64, count: u32) -> PatternSpec<SketchRef, SketchRef> {
+pub(crate) fn row(distance: f64, count: u32) -> PatternSpec<SketchRef, SketchRef> {
     PatternSpec::Linear {
         first: direction(distance, count),
         second: None,
@@ -50,7 +50,7 @@ fn row(distance: f64, count: u32) -> PatternSpec<SketchRef, SketchRef> {
 }
 
 /// A row to the right that keeps the step it has.
-fn kept_row(count: u32) -> PatternSpec<SketchRef, SketchRef> {
+pub(crate) fn kept_row(count: u32) -> PatternSpec<SketchRef, SketchRef> {
     PatternSpec::Linear {
         first: PatternDirection {
             step: StepSpec::Kept,
@@ -62,9 +62,14 @@ fn kept_row(count: u32) -> PatternSpec<SketchRef, SketchRef> {
 }
 
 /// So many instances about `center`: a full turn, or one every `angle`.
-fn about(s: &Sketch, center: SketchPointId, count: u32, angle: Option<f64>) -> PatternSpec<SketchRef, SketchRef> {
+pub(crate) fn about(
+    s: &Sketch,
+    center: SketchPointId,
+    count: u32,
+    angle: Option<f64>,
+) -> PatternSpec<SketchRef, SketchRef> {
     PatternSpec::Circular {
-        center: named(&s.point(center).name),
+        axis: PatternAxis::Center(named(&s.point(center).name)),
         count,
         turn: angle.map(|angle| PatternAngle {
             step: StepSpec::New(AngularStep { reverse: false, angle }),
@@ -74,10 +79,11 @@ fn about(s: &Sketch, center: SketchPointId, count: u32, angle: Option<f64>) -> P
 }
 
 /// The edit that repeats `seeds`.
-fn add(s: &Sketch, seeds: &[EntityId], layout: PatternSpec<SketchRef, SketchRef>) -> SketchEdit {
+pub(crate) fn add(s: &Sketch, seeds: &[EntityId], layout: PatternSpec<SketchRef, SketchRef>) -> SketchEdit {
     SketchEdit::AddPattern {
         seeds: refs(s, seeds),
         layout,
+        expressions: Default::default(),
         skipped: Vec::new(),
     }
 }
@@ -88,12 +94,16 @@ fn refs(s: &Sketch, entities: &[EntityId]) -> Vec<SketchRef> {
 }
 
 /// The sketch with one edit more.
-fn edited(s: &Sketch, edit: SketchEdit) -> Sketch {
+pub(crate) fn edited(s: &Sketch, edit: SketchEdit) -> Sketch {
     s.edit(&[edit]).expect("the edit applies").0
 }
 
 /// The sketch solved, then with a pattern of `seeds`, and the pattern.
-fn repeated(s: &Sketch, seeds: &[EntityId], layout: PatternSpec<SketchRef, SketchRef>) -> (Sketch, PatternId) {
+pub(crate) fn repeated(
+    s: &Sketch,
+    seeds: &[EntityId],
+    layout: PatternSpec<SketchRef, SketchRef>,
+) -> (Sketch, PatternId) {
     let (s, _) = s.edit(&[]).expect("the sketch solves");
     let after = edited(&s, add(&s, seeds, layout));
     let (id, _) = after.patterns().last().expect("the pattern");
@@ -101,18 +111,19 @@ fn repeated(s: &Sketch, seeds: &[EntityId], layout: PatternSpec<SketchRef, Sketc
 }
 
 /// The edit that changes the only pattern of `s`: the same seeds with another layout and other skipped instances.
-fn change(s: &Sketch, layout: PatternSpec<SketchRef, SketchRef>, skipped: &[(u32, u32)]) -> SketchEdit {
+pub(crate) fn change(s: &Sketch, layout: PatternSpec<SketchRef, SketchRef>, skipped: &[(u32, u32)]) -> SketchEdit {
     let (_, pattern) = s.patterns().next().expect("a pattern");
     SketchEdit::SetPattern {
         pattern: named(&pattern.name),
         seeds: refs(s, &pattern.seeds),
         layout,
+        expressions: Default::default(),
         skipped: skipped.to_vec(),
     }
 }
 
 /// The entity that repeats `seed` in the instance `index` of the only pattern.
-fn instance(s: &Sketch, seed: EntityId, index: (u32, u32)) -> Option<EntityId> {
+pub(crate) fn instance(s: &Sketch, seed: EntityId, index: (u32, u32)) -> Option<EntityId> {
     let steps = Steps::to(index);
     s.entities()
         .find(|(_, e)| e.instance.is_some_and(|i| i.of == seed && i.steps == steps))
@@ -120,7 +131,7 @@ fn instance(s: &Sketch, seed: EntityId, index: (u32, u32)) -> Option<EntityId> {
 }
 
 /// The name of every instance entity, sorted.
-fn instances(s: &Sketch) -> Vec<Name> {
+pub(crate) fn instances(s: &Sketch) -> Vec<Name> {
     let mut names: Vec<Name> = s
         .entities()
         .filter(|(_, e)| e.instance.is_some())
@@ -551,7 +562,7 @@ fn the_rows_of_held_instances_are_the_derivatives() {
         second: Some(direction(9.0, 3)),
     };
     let clockwise = PatternSpec::Circular {
-        center: named(&s.point(center).name),
+        axis: PatternAxis::Center(named(&s.point(center).name)),
         count: 4,
         turn: Some(PatternAngle {
             step: StepSpec::New(AngularStep {
@@ -1307,7 +1318,7 @@ fn what_hangs_on_the_corner_of_an_instance_of_an_instance_stays_and_goes_with_it
     // A column of the second instance, whose third instance has a dimension on its corner.
     let second = seeds.map(|seed| instance(&s, seed, (2, 1)).expect("the second"));
     let column = PatternSpec::Circular {
-        center: named(&s.point(beside).name),
+        axis: PatternAxis::Center(named(&s.point(beside).name)),
         count: 4,
         turn: None,
     };
@@ -1512,6 +1523,7 @@ fn the_corner_of_a_seed_at_a_point_of_an_instance_follows_what_it_repeats_when_i
             pattern: named(&pattern.name),
             seeds: refs(&joined, &[along]),
             layout: kept_row(4),
+            expressions: Default::default(),
             skipped: vec![(2, 1)],
         },
     );
@@ -1827,6 +1839,57 @@ fn extending_an_arc_of_an_instance_leaves_the_seed_as_it_is() {
     assert!(at(&extended, own.start).coincides(on_circle(0.0), SOLVED));
     assert!(at(&extended, own.mid).coincides(on_circle(opening / 2.0), SOLVED));
     assert!(at(&extended, own.end).coincides(on_circle(opening), SOLVED));
+}
+
+#[test]
+fn extending_a_seed_leaves_its_circle_where_an_instance_of_it_was_cut() {
+    // A quarter about the origin from (10, 0) to (0, 10) and the same 40 on, cut in two there, whose second piece ends
+    // where the instance does. The quarter goes on to the wall x = −5, 5 to the left of its centre: to (−5, √75).
+    let mut s = empty();
+    let half = 10.0 * std::f64::consts::FRAC_1_SQRT_2;
+    let points = [(0.0, 0.0), (10.0, 0.0), (half, half), (0.0, 10.0)].map(|(x, y)| point(&mut s, x, y));
+    let seed = arc(&mut s, points[0], points[1], points[2], points[3]);
+    let foot = [point(&mut s, -5.0, 0.0), point(&mut s, -5.0, 20.0)];
+    let wall = line(&mut s, foot[0], foot[1]);
+    let (s, _) = repeated(&s, &[seed], row(40.0, 2));
+    let second = instance(&s, seed, (2, 1)).expect("the second arc");
+    let split = SketchEdit::Split {
+        entity: named(&s.entity(second).name),
+        at: SplitPlace::Nearest(Vec3::new(40.0 + half, half, 0.0)),
+    };
+    let after = edited(&s, split);
+    let name = |e: EntityId| after.entity(e).name.clone();
+    let extended = after
+        .extend(&name(seed), &after.point(points[3]).name, &name(wall))
+        .expect("extends");
+    let opening = FRAC_PI_2 + FRAC_PI_6;
+    let on_circle = |angle: f64| {
+        let (sin, cos) = sin_cos(angle);
+        Vec2::new(10.0 * cos, 10.0 * sin)
+    };
+    let middle = extended.entity(seed).geometry.arc().mid;
+    for (p, angle) in [(points[1], 0.0), (middle, opening / 2.0), (points[3], opening)] {
+        let (is, want) = (at(&extended, p), on_circle(angle));
+        assert!(is.coincides(want, SOLVED), "{is:?} instead of {want:?}");
+    }
+    assert!(at(&extended, points[0]).coincides(Vec2::ZERO, SOLVED), "the centre");
+    for &p in &foot {
+        assert!(at(&extended, p).coincides(at(&after, p), SOLVED), "the wall");
+    }
+    // The piece that ends at the end of the instance goes along with it, its middle halfway.
+    let pieces: Vec<_> = extended
+        .entities()
+        .filter_map(|(_, e)| match &e.geometry {
+            EntityGeometry::Arc(piece) if e.instance.is_none() && piece.center != points[0] => Some(piece),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pieces.len(), 2);
+    let middles = pieces.iter().map(|piece| at(&extended, piece.mid) - Vec2::X * 40.0);
+    let halves = [FRAC_PI_2 / 4.0, (FRAC_PI_2 / 2.0 + opening) / 2.0].map(on_circle);
+    for (is, want) in middles.zip(halves) {
+        assert!(is.coincides(want, SOLVED), "{is:?} instead of {want:?}");
+    }
 }
 
 #[test]
@@ -2230,6 +2293,7 @@ fn a_pattern_of_instances_follows_both() {
         pattern: named(&twice.pattern(first).name),
         seeds: refs(&twice, &[seed]),
         layout: kept_row(2),
+        expressions: Default::default(),
         skipped: Vec::new(),
     };
     let smaller = edited(&twice, smaller);
@@ -2242,6 +2306,7 @@ fn a_pattern_of_instances_follows_both() {
         pattern: named(&twice.pattern(first).name),
         seeds: refs(&twice, &[copy]),
         layout: kept_row(2),
+        expressions: Default::default(),
         skipped: Vec::new(),
     };
     let name = twice.entity(copy).name.clone();
@@ -2346,6 +2411,7 @@ fn what_cannot_be_repeated_is_refused_with_its_reason() {
     let skip_seed = SketchEdit::AddPattern {
         seeds: refs(&s, &[seed]),
         layout: row(10.0, 3),
+        expressions: Default::default(),
         skipped: vec![(1, 1)],
     };
     assert_eq!(s.edit(&[skip_seed]).err(), Some(SketchError::SkipSeed));
@@ -2537,7 +2603,7 @@ fn a_content_with_an_object_that_repeats_itself_or_lies_too_far_from_its_origina
 /// The layout about `center` with the step it has.
 fn about_kept(s: &Sketch, center: SketchPointId, count: u32) -> PatternSpec<SketchRef, SketchRef> {
     PatternSpec::Circular {
-        center: named(&s.point(center).name),
+        axis: PatternAxis::Center(named(&s.point(center).name)),
         count,
         turn: Some(PatternAngle {
             step: StepSpec::Kept,
@@ -2727,7 +2793,7 @@ fn arc_of_step(pattern: &SketchPattern) -> EntityId {
 /// the third, and the pattern.
 fn hung_on_a_turn(s: &Sketch, seed: EntityId) -> (Sketch, PatternId) {
     let layout = PatternSpec::Circular {
-        center: named(&s.point(s.origin()).name),
+        axis: PatternAxis::Center(named(&s.point(s.origin()).name)),
         count: 5,
         turn: Some(PatternAngle {
             step: StepSpec::New(AngularStep {
@@ -2814,7 +2880,7 @@ fn the_instances_about_a_centre_keep_their_sense_where_their_step_loses_the_inst
     let center = s.entity(there((1, 3))).geometry.line().start;
     for reverse in [false, true] {
         let turn = PatternSpec::Circular {
-            center: named(&s.point(center).name),
+            axis: PatternAxis::Center(named(&s.point(center).name)),
             count: 4,
             turn: Some(PatternAngle {
                 step: StepSpec::New(AngularStep { reverse, angle: 2.7 }),
@@ -2855,6 +2921,56 @@ fn the_instances_about_a_centre_keep_their_sense_where_their_step_loses_the_inst
 }
 
 #[test]
+fn another_number_of_instances_leaves_the_seed_where_an_instance_is_the_centre_of_another_pattern() {
+    // More instances over the same length lie closer: the one the other pattern turns about goes, and with it what
+    // turns about it, but nothing the user drew.
+    let mut s = empty();
+    let ends = [(0.0, 0.0), (3.0, 5.0)].map(|(x, y)| point(&mut s, x, y));
+    let seed = line(&mut s, ends[0], ends[1]);
+    let over = |step, count| PatternSpec::Linear {
+        first: PatternDirection {
+            step,
+            spacing: Spacing::Whole,
+            count,
+        },
+        second: None,
+    };
+    let new = StepSpec::New(LinearStep {
+        along: None,
+        reverse: false,
+        distance: 60.0,
+    });
+    let (s, _) = repeated(&s, &[seed], over(new, 3));
+    let center = s
+        .entity(instance(&s, seed, (2, 1)).expect("an instance"))
+        .geometry
+        .line()
+        .end;
+    let about = PatternSpec::Circular {
+        axis: PatternAxis::Center(named(&s.point(center).name)),
+        count: 4,
+        turn: None,
+    };
+    let (s, _) = repeated(&s, &[seed], about);
+    let row = s.patterns().next().expect("the row").1.clone();
+    let after = edited(
+        &s,
+        SketchEdit::SetPattern {
+            pattern: named(&row.name),
+            seeds: vec![named(&s.entity(seed).name)],
+            layout: over(StepSpec::Kept, 5),
+            expressions: Default::default(),
+            skipped: Vec::new(),
+        },
+    );
+    assert!(at(&after, center).coincides(Vec2::new(3.0 + 15.0, 5.0), SOLVED));
+    for (id, point) in s.points().filter(|(_, p)| p.instance.is_none()) {
+        let moved = after.point(id).position.dist(point.position);
+        assert!(moved < SOLVED, "{:?} moved by {moved}", point.name);
+    }
+}
+
+#[test]
 fn the_instances_about_a_centre_keep_their_sense_where_the_start_of_their_step_is_a_new_point() {
     // The arc starts in the last instance of a row, so flat that the start moves by more than the arc is high. The row
     // gets shorter in the same change in which the centre moves.
@@ -2875,7 +2991,7 @@ fn the_instances_about_a_centre_keep_their_sense_where_the_start_of_their_step_i
         constrain(&mut s, Constraint::Value(away));
         let length = s.constraints().last().expect("the distance").1.name.clone();
         let layout = PatternSpec::Circular {
-            center: named(&s.point(center).name),
+            axis: PatternAxis::Center(named(&s.point(center).name)),
             count: 5,
             turn: Some(PatternAngle {
                 step: StepSpec::New(AngularStep {
@@ -2963,7 +3079,7 @@ fn two_lines_from_the_centre_of_an_instance_stay_as_they_were_drawn_when_it_goes
 
 /// A sketch in space with a line from (1, 2, 3) to (4, 2, 7), an arc that goes on from its end in a slanted plane, a
 /// spline through three places and a free line along (1, 2, 2), in this order.
-fn in_space() -> (Sketch, [EntityId; 4]) {
+pub(crate) fn in_space() -> (Sketch, [EntityId; 4]) {
     let s = Sketch::new_spatial(sketch_name(), ground());
     let add = |x: f64, y: f64, z: f64| SketchEdit::AddPoint {
         position: Vec3::new(x, y, z),
@@ -3160,18 +3276,6 @@ fn a_cut_in_space_reaches_every_instance_from_the_seed_and_one_from_an_instance(
 }
 
 #[test]
-fn a_pattern_about_a_point_is_of_the_plane() {
-    let (s, [first, ..]) = in_space();
-    let center = s.origin();
-    let refused = Some(SketchError::PlanarOnly(None));
-    for angle in [None, Some(FRAC_PI_3)] {
-        assert_eq!(s.edit(&[add(&s, &[first], about(&s, center, 3, angle))]).err(), refused);
-    }
-    let (s, _) = repeated(&s, &[first], row(10.0, 3));
-    assert_eq!(s.edit(&[change(&s, about(&s, center, 3, None), &[])]).err(), refused);
-}
-
-#[test]
 fn a_conic_tangent_to_an_instance_of_an_arc_at_its_middle_stays_so_when_the_seed_is_cut() {
     // An arc about the origin over (0, 10) and the same 50 on; a conic starts at the middle of the second one.
     for is_related in [false, true] {
@@ -3232,5 +3336,48 @@ fn a_conic_tangent_to_an_instance_of_an_arc_at_its_middle_stays_so_when_the_seed
             along.dot(out).abs() < SOLVED * out.length() * along.length(),
             "related {is_related}: tangent"
         );
+    }
+}
+
+#[test]
+fn a_cut_after_the_deletion_of_a_step_in_one_batch_goes_through() {
+    // The seed with a relation on its instance is cut once its pattern has lost the step or the centre.
+    for circular in [false, true] {
+        let mut s = empty();
+        let (seed, _) = slanted(&mut s);
+        let center = point(&mut s, -20.0, 0.0);
+        let layout = if circular {
+            about(&s, center, 3, Some(FRAC_PI_3))
+        } else {
+            row(10.0, 3)
+        };
+        let (s, id) = repeated(&s, &[seed], layout);
+        let image = instance(&s, seed, (2, 1)).expect("the second instance");
+        let s = edited(
+            &s,
+            SketchEdit::AddConstraint {
+                constraint: Constraint::Geometric(G::HorizontalLine {
+                    line: named(&s.entity(image).name),
+                }),
+            },
+        );
+        let step = *s.pattern(id).layout.steps().next().expect("the step");
+        let split = SketchEdit::Split {
+            entity: named(&s.entity(seed).name),
+            at: SplitPlace::Nearest(Vec3::new(3.0, 2.0, 0.0)),
+        };
+        let mut gone = vec![SketchEdit::RemoveEntity {
+            entity: named(&s.entity(step).name),
+        }];
+        if circular {
+            gone.push(SketchEdit::RemovePoint {
+                point: named(&s.point(center).name),
+            });
+        }
+        for remove in gone {
+            let (after, _) = s.edit(&[remove, split.clone()]).expect("both edits");
+            assert_eq!(after.patterns().count(), 0);
+            assert!(instances(&after).is_empty());
+        }
     }
 }

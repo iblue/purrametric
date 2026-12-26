@@ -346,8 +346,9 @@ impl Sketch {
     /// [`Sketch::check_constraint`] refuses it; with the spline itself where only the other spline's end lies on it);
     /// [`SketchError::NotOnEntity`] with the end of the spline nearest to the other curve and that curve if no end
     /// lies on it; [`SketchError::Degenerate`] for a curve without a valid curve where it was solved, or a spline whose
-    /// derivative at the end does not reach beyond the linear resolution in a third; [`SketchError::PlanarOnly`] as
-    /// for a line; [`SketchError::NoOtherTurn`] for a copy on another turn of a sketch that no longer goes around.
+    /// derivative at the end does not reach beyond the linear resolution in a third; [`SketchError::NoSharedEnd`] with
+    /// both curves for the tangency with an arc in a spatial sketch at an end of the spline that is none of the arc;
+    /// [`SketchError::NoOtherTurn`] for a copy on another turn of a sketch that no longer goes around.
     ///
     /// # Cost
     /// Per end one projection onto the other curve and O(entities + constraints) lookups.
@@ -404,7 +405,14 @@ impl Sketch {
                 return Err(wrong(self, other));
             }
             let relation = constraint.map(|&p| p, |&e| if e == spline { leg } else { partner });
-            self.check_constraint(&relation)?;
+            self.check_constraint(&relation).map_err(|refused| match refused {
+                // Named by the curves of the relation: the leg goes with the edit that is refused.
+                SketchError::NoSharedEnd { .. } => {
+                    let [a, b] = [a, b].map(|curve| self.entity(curve).name.clone());
+                    SketchError::NoSharedEnd { a, b }
+                }
+                refused => refused,
+            })?;
             let raised = self.start_continuity(&relation);
             relations.push(self.insert_constraint(relation).1);
             made.extend(raised);

@@ -1,9 +1,9 @@
 import { named } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
-import { centerUnder, imageSources, lineUnder } from './picks';
+import { centerUnder, imageSources, lineUnder, pathUnder } from './picks';
 import { lookupSketch } from './sketch-model';
-import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
+import { LINE_1, MODEL, MODEL_LOOKUP, SPATIAL_SKETCH, TEST_LOOKUP, TEST_OUTSIDE, TEST_SKETCH } from './sketch.fixture';
 import type { SketchHit } from './snap';
 import type { ToolInput } from './tools';
 
@@ -78,5 +78,20 @@ describe('centerUnder', () => {
     for (const hit of [curve(LINE_2), curve(MODEL.line), { kind: 'face', name: MODEL.face } as const, null]) {
       expect(centerAt(hit)).toBeNull();
     }
+  });
+});
+
+describe('pathUnder', () => {
+  it('is a curve with a start and an end, or a fixed one, of the sketch or of the model', () => {
+    for (const name of [LINE_1, ARC, MODEL.line, MODEL.arc, MODEL.spline, MODEL.helix]) {
+      expect(pathUnder(curve(name, 1), MODEL_LOOKUP)).toEqual({ name, turn: 1 });
+    }
+    for (const name of [CIRCLE, MODEL.circle, MODEL.ellipse, MODEL.face, MODEL.plane]) {
+      expect(pathUnder(curve(name), MODEL_LOOKUP)).toBeNull();
+    }
+    expect(pathUnder(null, MODEL_LOOKUP)).toBeNull();
+    // A 3D sketch takes a closed circle of the model as a fixed curve, around which a pattern goes.
+    const inSpace = lookupSketch(SPATIAL_SKETCH, TEST_OUTSIDE);
+    expect(pathUnder(curve(MODEL.circle), inSpace)).toEqual({ name: MODEL.circle, turn: 0 });
   });
 });

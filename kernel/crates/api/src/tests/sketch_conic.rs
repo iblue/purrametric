@@ -285,13 +285,14 @@ fn a_conic_is_defined_once_its_corners_are_held_and_its_fullness_has_its_dimensi
         assert!(was.coincides(is, LINEAR_RESOLUTION), "the corners stay: {was:?} {is:?}");
     }
     assert!((fullness(now) - 0.7).abs() < 1e-9);
-    // Held again at another value it contradicts itself: the new dimension is refused, not the one that holds.
+    // Held again at another value it contradicts itself: the new dimension is refused, against the one that holds.
     let (code, objects) = code_of(ui.refused(RequestBody::EditSketch {
         ops: vec![rho(conic, 0.4)],
     }));
     assert_eq!(code, "Sketch.Overconstrained");
-    assert_eq!(objects.len(), 1);
-    assert_ne!(objects, held.created[0]);
+    let (new, against) = objects.split_first().expect("the dimensions at fault");
+    assert_eq!(against, held.created[0]);
+    assert!(!against.contains(new));
 }
 
 #[test]

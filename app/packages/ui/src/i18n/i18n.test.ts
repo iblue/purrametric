@@ -800,6 +800,12 @@ function contradiction(objects: readonly number[]) {
   return { kind: 'requestFailed', error: { type: 'sketch', error }, unmade: [7] } as const;
 }
 
+/** The message of a change that contradicts `count` objects. */
+function against(locale: Locale, count: number): string {
+  const objects = Array.from({ length: count }, (_, i) => i + 1);
+  return messageText(errorMessage(locale, { code: 'Sketch.Against', objects, numbers: [], position: null }, nameOf));
+}
+
 describe('errorMessage', () => {
   it('says in which instance and seed feature an error of a copy arose, then words the error itself', () => {
     const error = {
@@ -916,6 +922,12 @@ describe('errorMessage', () => {
       `The sketch is over constrained: ${nameOf(3)} and the new constraint contradict each other.`,
     );
     expect(messageText(noticeMessage('de', contradiction([7]), nameOf))).toContain('der neue Constraint widerspricht');
+  });
+
+  it('lists six objects at most, the last place for the number of the others', () => {
+    expect(against('en', 6)).toContain('#1, #2, #3, #4, #5, and #6.');
+    expect(against('en', 7)).toContain('#1, #2, #3, #4, #5, and 2 more.');
+    expect(against('de', 12)).toContain('#1, #2, #3, #4, #5 und 7 weitere');
   });
 
   it('writes the notices', () => {

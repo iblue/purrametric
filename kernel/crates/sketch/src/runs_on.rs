@@ -14,12 +14,15 @@ mod start;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveEval;
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec3, classify, compare_with_tolerance, equal_exact};
+use pm_naming::Name;
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_with_tolerance, equal_exact,
+};
 
 use crate::before::Before;
-use crate::constraint::{Constraint, GeometricConstraint as G};
+use crate::constraint::{Constraint, GeometricConstraint as G, SketchConstraint};
 use crate::curve::EntityCurve;
-use crate::id::{EntityId, SketchPointId};
+use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::sketch::{Sketch, SketchSpace};
 
 pub(crate) use start::Turning;
@@ -126,6 +129,31 @@ impl Leaving {
 }
 
 impl Sketch {
+    /// The first constraint of this solution that is to continue a curve in its curvature or in the change of that,
+    /// that `before` does not have, and whose curves turn back into each other in a cusp where they end: the equations
+    /// of the curvature hold there as well, but no curve goes on. A curve related to itself turns back nowhere.
+    ///
+    /// # Cost
+    /// O(constraints), and the curves of the two per such constraint that `before` does not have.
+    pub(crate) fn new_cusp(&self, before: &Sketch) -> Option<&Name> {
+        let turns_back = |&(id, held): &(ConstraintId, &SketchConstraint)| {
+            let curved = held
+                .constraint
+                .smooth_joint()
+                .filter(|&([a, b], order)| order > 1 && a != b);
+            let is_new = before.try_constraint(id).is_none();
+            let leavings = curved.filter(|_| is_new).and_then(|([a, b], _)| {
+                let point = self.common_point(a, b)?;
+                Some([self.leaving(a, point)?, self.leaving(b, point)?])
+            });
+            leavings.is_some_and(|[a, b]| {
+                a.end.and(b.end).is_some()
+                    && a.along.side_within(b.along, 1.0, LINEAR_RESOLUTION) == Comparison::Greater
+            })
+        };
+        self.constraints().find(turns_back).map(|(_, held)| &held.name)
+    }
+
     /// The joint of a constraint, if it holds the directions of two curves at a point on both. Perpendicular curves
     /// have sides in a plane alone.
     fn joint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Option<Joint> {

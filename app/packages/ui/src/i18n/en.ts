@@ -407,7 +407,7 @@ export const en = {
   'tip.tool.insertSplinePoint':
     'Add a point to a spline where it is clicked: a fit point, or one control point more. The spline keeps its shape.',
   'tip.tool.extend': 'Extend a line or an arc at one end up to another curve.',
-  'tip.tool.fillet': 'Round a corner between lines or arcs with a tangent arc.',
+  'tip.tool.fillet': 'Round a corner between lines, arcs or conics with a tangent arc.',
   'tip.tool.chamfer': 'Cut a corner between two lines straight. The distances stay as dimensions.',
   'tip.tool.bridge':
     'Join the ends of two curves by a spline that continues both with a chosen continuity and tension.',
@@ -416,6 +416,8 @@ export const en = {
     'Repeat the selected entities along one or two directions. The spacing stays as a dimension, the number can be changed.',
   'tip.tool.circularPattern':
     'Repeat the selected entities about a point, over the full turn or by an angle. The number can be changed.',
+  'tip.tool.curvePattern':
+    'Repeat the selected entities along a curve, evenly or by a distance, turned with it or not. The number can be changed.',
   'tip.constraint.horizontal': 'Make lines horizontal, or points level.',
   'tip.constraint.vertical': 'Make lines vertical, or points one above the other.',
   'tip.constraint.depth': 'Make lines run along z, or points one behind the other along z (3D sketch).',
@@ -469,6 +471,7 @@ export const en = {
   'tool.mirror': 'Mirror entities',
   'tool.linearPattern': 'Linear Sketch Pattern',
   'tool.circularPattern': 'Circular Sketch Pattern',
+  'tool.curvePattern': 'Sketch Pattern along a Curve',
 
   'constraint.horizontal': 'Horizontal',
   'constraint.vertical': 'Vertical',
@@ -635,8 +638,17 @@ export const en = {
   'sketch.pattern.directionHint.kept': 'That of its construction line, or click another line or a straight edge.',
   'sketch.pattern.center': 'Centre',
   'sketch.pattern.centerHint': 'Click a point, or a circle or an arc for its centre.',
+  'sketch.pattern.axisHint': 'Click a line or a straight edge to turn about.',
+  'sketch.pattern.path': 'Curve',
+  'sketch.pattern.pathHint': 'Click a line, an arc, a spline or an edge to go along.',
+  'sketch.pattern.fromEnd': 'From the end of the curve',
   'sketch.pattern.spacing.step': 'To the next',
   'sketch.pattern.spacing.whole': 'To the last',
+  'sketch.pattern.spacing.even': 'Evenly over the curve',
+  'sketch.pattern.spacing.distance': 'By a distance',
+  'sketch.pattern.orientation': 'Orientation',
+  'sketch.pattern.orientation.turned': 'Turned with the curve',
+  'sketch.pattern.orientation.shifted': 'As the original',
   'sketch.pattern.fullTurn': 'Full turn',
   'sketch.pattern.distance': 'Distance',
   'sketch.pattern.angle': 'Angle',
@@ -672,6 +684,7 @@ export const en = {
     'The link was made while the part was edited as {place}. Edit the part from there to break the link.',
   'sketch.patterns': 'Patterns',
   'sketch.editPattern': 'Edit the pattern',
+  'sketch.dissolvePattern': 'Dissolve the pattern: its instances become entities of their own',
   'sketch.removePattern': 'Delete the pattern with its instances',
   'sketch.constraints': 'Constraints of the selection',
   'sketch.constraintNamed': '{kind} {name}',
@@ -1479,7 +1492,8 @@ export const en = {
     'Click a line, an arc, a conic or an open spline where to split it, or a point to split what it lies on.',
   'hint.tool.insertSplinePoint': 'Click a spline where to add a point.',
   'hint.tool.fillet':
-    'Click a corner where two lines or arcs meet. The original corner stays as a point on both curves.',
+    'Click a corner where two curves meet, each a line, an arc or a conic. ' +
+    'The original corner stays as a point on both curves.',
   'hint.tool.chamfer':
     'Click a corner where two lines meet. The first distance lies on the line nearer to the pointer. The original corner stays as a point on both lines.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
@@ -1490,6 +1504,8 @@ export const en = {
   'hint.tool.linearPattern':
     'Click what the active box takes. Click the marker of an instance to skip it or to bring it back, then press Enter.',
   'hint.tool.circularPattern':
+    'Click what the active box takes. Click the marker of an instance to skip it or to bring it back, then press Enter.',
+  'hint.tool.curvePattern':
     'Click what the active box takes. Click the marker of an instance to skip it or to bring it back, then press Enter.',
 
   'status.coordinates': 'X {x}   Y {y}',
@@ -1824,6 +1840,7 @@ export const en = {
   'token.CutWithSurface': 'Cut with surface',
   'token.LinearPattern': 'Linear pattern',
   'token.CircularPattern': 'Circular pattern',
+  'token.CurvePattern': 'Pattern along a curve',
   'token.Instance': 'Instance',
   'token.Transform': 'Transform',
   'role.Side': 'Side face',
@@ -1846,6 +1863,7 @@ export const en = {
   'evidence.Bounded': 'Bounded by',
   'evidence.Around': 'Around',
 
+  'error.moreObjects': '{count} more',
   'error.unknownCode': 'The kernel reported an error without a text here ({code}).',
   'warning.unknownCode': 'The kernel reported a warning without a text here ({code}).',
   'warning.Pattern.InstanceWithoutEffect': 'Instance ({n0}, {n1}) is not made: there {o0} reaches no body.',
@@ -2174,7 +2192,8 @@ export const en = {
   'error.Operation.Sweep.Unsupported':
     'No surface can be built from {o0} yet: only lines, circles and arcs of circles are drafted, only lines, ' +
     'circles, ellipses and splines without weights are mitred at a corner of the path, and a curve without a ' +
-    'surface of revolution of its own (such as an ellipse) turns only about an axis it does not touch.',
+    'surface of revolution of its own (such as the intersection of two faces) turns only about an axis it does ' +
+    'not touch.',
   'error.Operation.Sweep.DraftCollapses':
     'The draft moves {o0} to nothing before the end. Make the draft angle or the depth smaller.',
   'error.Operation.Sweep.DraftCrosses':
@@ -2500,6 +2519,8 @@ export const en = {
   'error.Sketch.Unknown': 'An object of the sketch does not exist (an error of the application).',
   'error.Sketch.WrongEntityKind': '{o0} is of the wrong kind for this.',
   'error.Sketch.Degenerate': '{o0} would degenerate.',
+  'error.Sketch.NoDirection':
+    '{o0} has no length: both of its ends lie at the same place. Nothing can be measured from it or aligned with it.',
   'error.Sketch.PolygonSides': 'A polygon has {n1} to {n2} sides ({n0} asked for).',
   'error.Sketch.NoShape': 'These clicks determine no shape.',
   'error.Sketch.OutOfRange.NonNegative': 'A distance must not be negative.',
@@ -2510,6 +2531,8 @@ export const en = {
     'A place along a curve and the rho of a conic lie between the ends, above 0 and below 1.',
   'error.Sketch.NotAChain': '{objects} do not form one chain. Choose lines and arcs that follow each other.',
   'error.Sketch.NotOnEntity': '{o0} does not lie on {o1}.',
+  'error.Sketch.NoSharedEnd':
+    '{o0} and {o1} share no end. In a 3D sketch an arc is made tangent only to a curve that begins or ends where it does.',
   'error.Sketch.NoIntersection': '{o0} meets nothing there to be trimmed at or extended to.',
   'error.Sketch.IntersectionFailed':
     'The intersection of {o0} and {o1} failed. Where they run closely along each other, put one onto the other or move them apart.',

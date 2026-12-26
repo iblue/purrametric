@@ -1,11 +1,16 @@
 //! Tests of the features on a conic of a sketch: extruded as a solid, a wall and a surface, swept, also as the path,
-//! lofted, as a planar sheet, as a rib, refused for a revolution, and taken into another sketch. Measured against the
+//! lofted, as a planar sheet, as a rib, revolved and rounded there, and taken into another sketch. Measured against the
 //! rational quadratic of its four points, written here.
+
+use std::f64::consts::TAU;
 
 use pm_geometry::CurveEval;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, atan2};
-use pm_sketch::{DerivationKind, Derived, EntityGeometry, LineEntity, OffsetSides, Shape, Sketch, SketchEdit};
+use pm_sketch::{
+    Constraint, DerivationKind, Derived, EntityGeometry, LineEntity, OffsetSides, Shape, Sketch, SketchEdit, SketchRef,
+    ValueConstraint,
+};
 
 use crate::loft_tests::{above_top, loft_as, parallel_to, reference, sheet_areas, sketch_on};
 use crate::planar_tests::planar;
@@ -13,8 +18,9 @@ use crate::prelude::*;
 use crate::tests::{body_reference, circle, created, extrude_with, face_reference, region_reference, solved_sketch};
 use crate::thin_tests::{inserted, new_part, polygon, solid_volume};
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, Part, PlaneChoice, ProfileResult,
-    RevolveExtent, RevolveFeature, RibFeature, SweepFeature, ThinWall, ToolOperation,
+    BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, Part, PlaneChoice,
+    ProfileResult, RevolveExtent, RevolveFeature, RibFeature, SketchFeature, State, SweepFeature, ThinWall,
+    ToolOperation,
 };
 
 /// The fullnesses of these tests: an arc of an ellipse, a parabola and a hyperbola.
@@ -147,9 +153,14 @@ fn assert_near(value: f64, exact: f64, what: &str) {
     );
 }
 
+/// The state after the last feature of `part`.
+fn last_state(part: &Part) -> &State {
+    part.state_after(part.features().len() - 1).expect("computed")
+}
+
 /// The volume of the solids after the last feature of `part`.
 fn volume(part: &Part) -> f64 {
-    solid_volume(part.state_after(part.features().len() - 1).expect("computed"))
+    solid_volume(last_state(part))
 }
 
 /// A part with the conic closed by its chord on Top, extruded by 4 as a solid.
@@ -327,25 +338,197 @@ fn a_rib_follows_a_conic_between_two_walls() {
     }
 }
 
-#[test]
-fn a_conic_is_not_revolved() {
+/// The half of a vase beside the y axis: a line on the axis (6) from (0, 0) to (0, 9), the foot (7) out to (6, 0), the
+/// conic (3) from there to (4, 9) with its apex at (9, 5), and the brim (8) back to the axis.
+fn vase(rho: f64) -> (Drawn, Vec<SketchEdit>) {
+    let conic = Drawn {
+        start: Vec2::new(6.0, 0.0),
+        end: Vec2::new(4.0, 9.0),
+        apex: Vec2::new(9.0, 5.0),
+        rho,
+    };
+    let mut edits = conic.edits();
+    for y in [0.0, 9.0] {
+        edits.push(SketchEdit::AddPoint {
+            position: Vec3::new(0.0, y, 0.0),
+        });
+    }
+    for (start, end) in [(4, 5), (4, 0), (1, 5)] {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(start),
+                end: created(end),
+            }),
+            construction: false,
+        });
+    }
+    (conic, edits)
+}
+
+/// The half of a bowl beside the y axis: the conic (3) from (0, 0), across the axis, to (6, 8) with its apex at (7, 0),
+/// the brim (5) back to the axis and the line on the axis (6).
+fn bowl(rho: f64) -> Vec<SketchEdit> {
+    let conic = Drawn {
+        start: Vec2::new(0.0, 0.0),
+        end: Vec2::new(6.0, 8.0),
+        apex: Vec2::new(7.0, 0.0),
+        rho,
+    };
+    let mut edits = conic.edits();
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(0.0, 8.0, 0.0),
+    });
+    for (start, end) in [(1, 4), (4, 0)] {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(start),
+                end: created(end),
+            }),
+            construction: false,
+        });
+    }
+    edits
+}
+
+/// Revolves the only region of a sketch on Top about the line of the edit `axis` by `angle` into a new body of a new
+/// part; the part and the index of the sketch.
+fn revolved(edits: &[SketchEdit], axis: usize, angle: f64) -> (Part, usize) {
     let mut part = new_part();
-    let (at, names) = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &arch(0.5).closed());
+    let (at, names) = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), edits);
     let region = region_reference(&part, at, 0);
-    let axis = reference(&part, at, &names[4][0]);
-    let name = part.new_feature_name(Token::Revolve);
+    let axis = reference(&part, at, &names[axis][0]);
     let feature = RevolveFeature::new(
-        name,
+        part.new_feature_name(Token::Revolve),
         vec![region],
         axis,
-        RevolveExtent::OneSide(1.0),
+        RevolveExtent::OneSide(angle),
         false,
         ProfileResult::Solid(ToolOperation::NewBody),
     );
-    let refused = inserted(&mut part, Feature::Revolve(feature));
-    let text = format!("{refused:?}");
-    assert!(matches!(refused, Err(FeatureError::Operation(_))), "{text}");
-    assert!(text.contains("Unsupported"), "{text}");
+    inserted(&mut part, Feature::Revolve(feature)).unwrap_or_else(|e| panic!("it revolves: {e:?}"));
+    (part, at)
+}
+
+/// The names of the Faces of the last state, sorted.
+fn faces(part: &Part) -> Vec<Name> {
+    let world = last_state(part).world();
+    let mut names: Vec<Name> = world.faces().iter().map(|(_, f)| f.name().clone()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_conic_is_revolved_about_its_chord_a_line_beside_it_and_as_a_part_of_a_profile() {
+    // The rings a region sweeps about a line: per area 2π times its distance.
+    for rho in FULLNESSES {
+        for angle in [TAU, 1.0] {
+            let conic = arch(rho);
+            let about = |distance: f64| {
+                conic.extrapolated(|at| {
+                    let rings = at.windows(2).map(|w| {
+                        let (y, x) = ((w[0].y + w[1].y) / 2.0, w[1].x - w[0].x);
+                        x * (y * y / 2.0 + y * distance)
+                    });
+                    angle * rings.sum::<f64>()
+                })
+            };
+            // From the axis to the axis: a pole at both ends.
+            let (part, _) = revolved(&conic.closed(), 4, angle);
+            assert_near(volume(&part), about(0.0), &format!("{rho}, {angle}, about the chord"));
+
+            let mut beside = conic.closed();
+            for x in [0.0, 10.0] {
+                beside.push(SketchEdit::AddPoint {
+                    position: Vec3::new(x, -5.0, 0.0),
+                });
+            }
+            beside.push(SketchEdit::AddEntity {
+                geometry: EntityGeometry::Line(LineEntity {
+                    start: created(5),
+                    end: created(6),
+                }),
+                construction: true,
+            });
+            let (part, _) = revolved(&beside, 7, angle);
+            assert_near(volume(&part), about(5.0), &format!("{rho}, {angle}, beside the chord"));
+
+            let (conic, edits) = vase(rho);
+            let (part, _) = revolved(&edits, 6, angle);
+            let inside = conic.extrapolated(|at| {
+                let discs = at.windows(2).map(|w| {
+                    let (x, y) = ((w[0].x + w[1].x) / 2.0, w[1].y - w[0].y);
+                    y * x * x / 2.0
+                });
+                angle * discs.sum::<f64>()
+            });
+            assert_near(volume(&part), inside, &format!("{rho}, {angle}, a vase"));
+        }
+    }
+}
+
+#[test]
+fn a_revolved_conic_keeps_the_names_of_its_faces_when_it_becomes_fuller() {
+    let (mut part, at) = revolved(&vase(0.4).1, 6, TAU);
+    let before = (faces(&part), volume(&part));
+    let conic = solved_sketch(&part, at)
+        .entities()
+        .find(|(_, e)| matches!(e.geometry, EntityGeometry::Conic(_)))
+        .map(|(_, e)| e.name.clone())
+        .expect("the conic");
+    let rho = Constraint::Value(ValueConstraint::Rho {
+        conic: SketchRef::Name(conic),
+        value: 0.7,
+    });
+    let (fuller, _) = solved_sketch(&part, at)
+        .edit(&[SketchEdit::AddConstraint { constraint: rho }])
+        .expect("the conic takes its fullness");
+    let name = part.features()[at].name().clone();
+    let plane = PlaneChoice::Base(BasePlane::Top);
+    part.replace(at, Feature::Sketch(SketchFeature::new(name, plane, false, fuller)));
+    part.regenerate(at).expect("the revolution follows");
+    assert_eq!(faces(&part), before.0);
+    assert!(volume(&part) > before.1 + 1.0, "{} from {}", volume(&part), before.1);
+}
+
+#[test]
+fn the_round_of_the_rim_of_a_revolved_conic_is_the_turn_of_the_round_in_its_profile() {
+    /// The radius of the round, in mm.
+    const ROUND: f64 = 0.8;
+    for rho in FULLNESSES {
+        // The foot of a vase, the larger of its two rims, and the brim of a bowl, whose conic ends on the axis.
+        for (what, mut edits, rims, corner) in [("a vase", vase(rho).1, 2, 0), ("a bowl", bowl(rho), 1, 1)] {
+            let axis = 6;
+            let (mut part, _) = revolved(&edits, axis, TAU);
+            let state = last_state(&part);
+            let mut found: Vec<(f64, Name)> = state
+                .world()
+                .edges()
+                .iter()
+                .map(|(id, e)| {
+                    let edge = state.world().edge(id);
+                    let at = edge.curve().eval(edge.t0());
+                    (at.x * at.x + at.z * at.z, e.name().expect("named").clone())
+                })
+                .collect();
+            found.sort_by(|a, b| b.0.total_cmp(&a.0));
+            assert_eq!(found.len(), rims, "{what}, {rho}");
+            let set = FilletSet {
+                targets: vec![Reference::new(state, found[0].1.clone()).expect("the rim exists")],
+                size: ROUND,
+                controls: Vec::new(),
+            };
+            let name = part.new_feature_name(Token::Fillet);
+            let fillet = FilletFeature::new(name, vec![set], true);
+            inserted(&mut part, Feature::Fillet(fillet)).unwrap_or_else(|e| panic!("{what}, {rho}: {e:?}"));
+
+            edits.push(SketchEdit::Fillet {
+                corner: created(corner),
+                radius: ROUND,
+            });
+            let (turned, _) = revolved(&edits, axis, TAU);
+            assert_near(volume(&part), volume(&turned), &format!("{what}, {rho}"));
+        }
+    }
 }
 
 /// A sketch on `placement` that derives `sources` by `kind`.

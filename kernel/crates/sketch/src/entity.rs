@@ -446,6 +446,10 @@ impl ConicEntity<Vec3> {
     }
 }
 
+/// The derivative of a spline by its parameter at an end with a handle, in lengths of the way between the two: that of
+/// one cubic Bézier span whose second control point the handle is, its degree.
+pub(crate) const HANDLE_REACH: f64 = 3.0;
+
 /// A spline through fit points: the cubic B-spline through `points` in their order at its parameters, C2 everywhere,
 /// its ends fixed by `ends` (see the curves of the entities). Its parameter runs from 0 at the first point to 1 at the
 /// last, by the centripetal nodes of the points ([`pm_geometry::centripetal_nodes`]) or by nodes of its own: a piece of
@@ -501,7 +505,10 @@ impl InterpolatingSplineEntity<Vec3> {
             CubicEnds::Open([start, end]) => {
                 let first = self.points.first().expect("an open spline has fit points");
                 let last = self.points.last().expect("an open spline has fit points");
-                CubicEnds::Open([start.map(|h| (h - *first) * 3.0), end.map(|h| (*last - h) * 3.0)])
+                CubicEnds::Open([
+                    start.map(|h| (h - *first) * HANDLE_REACH),
+                    end.map(|h| (*last - h) * HANDLE_REACH),
+                ])
             }
             CubicEnds::Closed => CubicEnds::Closed,
         }
@@ -535,7 +542,7 @@ impl InterpolatingSplineEntity<Vec3> {
     /// assert_eq!(at, Vec3::new(-1.0, 0.0, 0.0));
     /// ```
     pub fn handle_place(end: usize, point: Vec3, derivative: Vec3) -> Vec3 {
-        let third = derivative * (1.0 / 3.0);
+        let third = derivative * (1.0 / HANDLE_REACH);
         match end {
             0 => point + third,
             1 => point - third,

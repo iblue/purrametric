@@ -144,7 +144,7 @@ pub const BESIDE: Vec2 = Vec2 { x: 3.0, y: 2.0 };
 pub const DISTANCE: f64 = 7.0;
 
 /// The number of instances of the patterns of the links.
-const INSTANCES: u32 = 4;
+pub const INSTANCES: u32 = 4;
 
 /// The third instance of a pattern in one direction.
 const THIRD: (u32, u32) = (3, 1);
@@ -226,6 +226,7 @@ pub fn repeat_along(seeds: Vec<R>, along: Option<R>, distance: f64) -> SketchOp 
             },
             second: None,
         },
+        expressions: Default::default(),
         skipped: Vec::new(),
     }
 }
@@ -239,6 +240,7 @@ fn repeat_about(seed: R, center: R) -> SketchOp {
             count: INSTANCES,
             turn: None,
         },
+        expressions: Default::default(),
         skipped: Vec::new(),
     }
 }
@@ -246,7 +248,7 @@ fn repeat_about(seed: R, center: R) -> SketchOp {
 impl View<'_> {
     /// The first entity the pattern repeats and the one that repeats it in the third instance, which is found by the
     /// name the first one gives it now.
-    fn seed_and_third(&self) -> [Name; 2] {
+    pub fn seed_and_third(&self) -> [Name; 2] {
         let (_, pattern) = self.sketch.patterns().next().expect("a pattern");
         let seed = self.sketch.entity(pattern.seeds[0]).name.clone();
         let third = Sketch::instance_name(&pattern.name, &seed, THIRD);

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pm_numerics::{
     Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, LowerBound, MODEL_EXTENT, Placement, Quadrature, Range,
-    Roots, SolveError, Transform, UpperBound, Vec3, classify, compare_exact, composed, cos_sin_derivative,
+    Roots, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact, composed, cos_sin_derivative,
     same_parameter, sin, smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
@@ -400,6 +400,10 @@ impl CurveEval for Curve {
 
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
         each!(self, c => c.length(t0, t1))
+    }
+
+    fn speed_spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+        each!(self, c => c.speed_spans(t0, t1))
     }
 
     fn parameter_is_length(&self) -> bool {
@@ -1302,16 +1306,66 @@ impl Curve {
     /// # Errors
     /// As for [`Curve::at_length_share`].
     fn at_length_share_searched(&self, t0: f64, t1: f64, share: f64) -> Result<f64, SolveError> {
-        let target = share * self.length(t0, t1)?;
+        self.at_length_searched(t0, t1, share * self.length(t0, t1)?, LINEAR_RESOLUTION)
+    }
+
+    /// The parameter in [t0, t1] where the arc length from `t0` is `length`: [`Curve::at_length_share`] for whoever
+    /// knows the length of the range already or needs the place more exactly than to the linear resolution. In closed
+    /// form on a line and a circle.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range.
+    /// - `t1`: the end of the range.
+    /// - `length`: the arc length from `t0`.
+    /// - `target`: how far the arc length at the parameter may lie from `length`, unless the parameters there lie
+    ///   closer together than their resolution.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite and in the domain; 0 ≤ `length` ≤ the length over [t0, t1], but for the rounding.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
+    ///
+    /// # Cost
+    /// O(1) on a line and a circle; otherwise one length per step of the root search, a few dozen at most.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::{MODEL_SPACING, Vec3};
+    ///
+    /// // On a circle of the radius 2 the length 1 is half a radian.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let t = circle.at_length(0.25, 3.0, 1.0, MODEL_SPACING).expect("closed form");
+    /// assert!((t - 0.75).abs() < 1e-15);
+    /// ```
+    pub fn at_length(&self, t0: f64, t1: f64, length: f64, target: f64) -> Result<f64, SolveError> {
+        match self {
+            Curve::Line(_) | Curve::Circle(_) => Ok(clamp_exact(
+                t0 + length / self.derivative(t0).length(),
+                t0,
+                t1,
+                "a parameter by its length, at an end of the range beyond it by the rounding",
+            )),
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => self.at_length_searched(t0, t1, length, target),
+        }
+    }
+
+    /// [`Curve::at_length`] by the search for the root, on every type.
+    ///
+    /// # Errors
+    /// As for [`Curve::at_length`].
+    fn at_length_searched(&self, t0: f64, t1: f64, length: f64, target: f64) -> Result<f64, SolveError> {
         let mut failed = None;
         let f = |t: f64| match self.arc_length_from(t0, t, 1) {
-            Ok([s, speed, ..]) => (s - target, speed),
+            Ok([s, speed, ..]) => (s - length, speed),
             Err(error) => {
                 failed = Some(error);
                 (f64::NAN, f64::NAN)
             }
         };
-        let root = Roots::find_in(f, t0, t1, LINEAR_RESOLUTION);
+        let root = Roots::find_in(f, t0, t1, target);
         match failed {
             Some(error) => Err(error),
             None => root,
@@ -1680,7 +1734,7 @@ fn flipped(frame: &Frame) -> Frame {
 mod tests {
     use std::f64::consts::{PI, TAU};
 
-    use pm_numerics::{Quadrature, asin};
+    use pm_numerics::{MODEL_SPACING, Quadrature, asin};
 
     use super::*;
 
@@ -2402,6 +2456,48 @@ mod tests {
                 assert!(
                     (part - share * whole).abs() < LINEAR_RESOLUTION,
                     "{share}: {part} of {whole}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_place_by_its_length_is_as_exact_as_asked_also_where_the_curve_is_slow() {
+        // In its middle the curve turns round on a short way, where it is about a hundred thousand times slower than at
+        // its ends: a step of Newton from there leads nowhere.
+        let height = 1e-3;
+        let turn = NurbsCurve::bezier(vec![
+            Vec3::ZERO,
+            Vec3::new(100.0, 100.0, height),
+            Vec3::new(0.0, 100.0, -height),
+            Vec3::new(100.0, 0.0, 0.0),
+        ]);
+        let turn = Curve::Nurbs(Arc::new(turn.expect("regular")));
+        for (curve, t0, t1) in [(tilted_ellipse(), 0.4, 2.9), (quintic(), 0.1, 0.9), (turn, 0.0, 1.0)] {
+            let whole = curve.length(t0, t1).expect("converges");
+            for share in [0.0, 1e-9, 0.25, 0.499_999_99, 0.5, 0.500_01, 0.8, 1.0] {
+                let t = curve
+                    .at_length(t0, t1, share * whole, MODEL_SPACING)
+                    .expect("converges");
+                assert!((t0..=t1).contains(&t));
+                let part = curve.arc_length_from(t0, t, 0).expect("converges")[0];
+                assert!((part - share * whole).abs() < 2.0 * MODEL_SPACING, "{share}: {part}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_closed_form_of_a_place_by_its_length_is_the_searched_one() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        let line = Curve::Line(Line::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.6, 0.0, 0.8)));
+        for (curve, t0, t1) in [(Curve::Circle(Circle::new(frame, 7.0)), -1.0, 4.5), (line, -3.0, 11.0)] {
+            let whole = curve.length(t0, t1).expect("closed form");
+            for length in [0.0, 1.5, 0.5 * whole, whole] {
+                let closed = curve.at_length(t0, t1, length, MODEL_SPACING).expect("closed form");
+                let searched = curve.at_length_searched(t0, t1, length, MODEL_SPACING);
+                assert!(
+                    (closed - searched.expect("converges")).abs() < MODEL_SPACING,
+                    "{length}"
                 );
             }
         }

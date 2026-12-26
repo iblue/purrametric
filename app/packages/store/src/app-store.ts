@@ -105,7 +105,7 @@ import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNam
 import type { Notice, NoticeMessage } from './notices';
 import type { PartLibrary, StoredPart, StoreResult } from './part-library';
 import { type Neighbour, neighbourAt, outsideObjects } from './outside';
-import { shownAnswer } from './selectors';
+import { shownAnswer, sketchHolds } from './selectors';
 import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
 import { dragQuality, fineQuality } from './mesh-quality';
 import { isTopologyOf, sketchProfile } from './views';
@@ -140,6 +140,9 @@ export const SKETCH_PREVIEW_TAG = 'sketchPreview';
  * waiting, so that a drag sends the newest position only.
  */
 export const SUBD_PREVIEW_TAG = 'subdPreview';
+
+/** The role, in its name, of what a sketch takes an object of the model as: the image of an edge or a vertex. */
+const IMAGE_ROLE = 'Projected';
 
 /** The replace tag of questions about the points to snap to: only the newest question waiting is sent. */
 const SNAP_POINTS_TAG = 'snapPoints';
@@ -1293,9 +1296,18 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
-  /** The notice of a request the kernel refused. */
+  /**
+   * The notice of a request the kernel refused. The image of an object of the model that only the refused batch took
+   * into the open sketch is named by that object: it is what the user chose, and the image is nowhere.
+   */
   const refusalNotice = (error: Revived<RequestError>): NoticeMessage => {
     const { sketch, names } = store.getState();
+    const chosen = (name: NameId): NameId => {
+      const node = names.get(name);
+      const [source, further] = node?.type === 'created' && node.role === IMAGE_ROLE ? node.sources : [];
+      const isImageAlone = sketch !== null && !sketchHolds(sketch, name) && further === undefined;
+      return isImageAlone && source !== undefined ? source : name;
+    };
     const isUnmade = (name: NameId) => {
       const node = names.get(name);
       return (
@@ -1304,10 +1316,14 @@ export function createApp(dependencies: AppDependencies): App {
         sketch?.constraints.every((constraint) => constraint.name !== name) === true
       );
     };
+    if (error.type !== 'sketch') {
+      return { kind: 'requestFailed', error, unmade: [] };
+    }
+    const objects = error.error.objects.map(chosen);
     return {
       kind: 'requestFailed',
-      error,
-      unmade: error.type === 'sketch' ? error.error.objects.filter(isUnmade) : [],
+      error: { ...error, error: { ...error.error, objects } },
+      unmade: objects.filter(isUnmade),
     };
   };
 

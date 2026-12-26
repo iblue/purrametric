@@ -31,10 +31,10 @@ use std::sync::Arc;
 use pm_cache::{Cache, KeyedCache};
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, FIT_ACCURACY, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range,
-    Roots, SolveError, TENTH, Transform, UpperBound, Vec2, Vec3, VectorSpace, binomial, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact, largest_exact,
-    parameter_resolution_at, same_parameter, smaller_exact, sqrt, total_order_key,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, FIT_ACCURACY, InnerProductSpace, LINEAR_RESOLUTION, MODEL_SPACING,
+    Placement, Range, Roots, SolveError, TENTH, Transform, UpperBound, Vec2, Vec3, VectorSpace, binomial, classify,
+    compare_exact, compare_parameters, compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact,
+    largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt, total_order_key,
 };
 
 use crate::analytic_box::{box3, ranges3};
@@ -75,6 +75,12 @@ pub(crate) const TRANSITION_DEGREE: usize = 3;
 /// lies the bound of the regular range, and a NURBS is refused only where it is almost singular on a thousandth of an
 /// interval, where normals and tracing would be badly conditioned anyway. Depends only on the parametrization.
 pub const REGULARITY_MAX_DEPTH: usize = 10;
+
+/// The least cosine of the angle between a step of the polygon of the hull of a part of a curve and the chord of the
+/// part for the part to go one way ([`Nurbs::cut_where_it_turns`]): that of 60°. The tangents of such a part differ by
+/// at most 120°, so it holds no place where the curve turns round. A larger one would cut a quarter of a circle, over
+/// which a quadrature converges as it is; at 0 a tangent might be all but opposite to another.
+const ONE_WAY: f64 = 0.5;
 
 /// The multiplicity of a join of two quintics C2: the degree less the two derivatives that stay continuous beyond the
 /// value, which is what a [`KnotVector`] allows at most.
@@ -1858,6 +1864,72 @@ impl<P: InnerProductSpace> Nurbs<P> {
         })
     }
 
+    /// The boundaries `spans` of parts of the curve and those that halve the parts until each goes one way: every step
+    /// of the polygon of its hull lies within [`ONE_WAY`] of its chord, and with the steps every direction of the
+    /// curve, each a sum of them with non-negative weights. A part whose polygon is no longer than [`MODEL_SPACING`]
+    /// or that is a sliver ([`is_sliver`]) when halved is not halved: at a cusp no part goes one way.
+    ///
+    /// # Parameters
+    /// - `spans`: ascending boundaries of parts, each within a piece of the curve ([`Nurbs::spans`]).
+    /// - `in_space`: per part [a, b] the linear map of the points into the space in which the directions are compared:
+    ///   the points themselves for a curve in space.
+    ///
+    /// # Preconditions
+    /// The boundaries are finite.
+    ///
+    /// # Cost
+    /// Two passes over the hull per part, O(degree²) on a part cut from a piece; about two parts per halving of the
+    /// range beside a place where the curve turns round.
+    pub(crate) fn cut_where_it_turns<M: Fn(P) -> Vec3>(
+        &self,
+        spans: Vec<f64>,
+        in_space: impl Fn(f64, f64) -> M,
+    ) -> Vec<f64> {
+        let goes_one_way = |a: f64, b: f64| {
+            let map = in_space(a, b);
+            let (mut first, mut last, mut polygon) = (None, Vec3::ZERO, 0.0);
+            self.hull_points(a, b, |p| {
+                let p = map(p);
+                polygon += first.map_or(0.0, |_| p.dist(last));
+                first = first.or(Some(p));
+                last = p;
+            });
+            let chord = last - first.unwrap_or(last);
+            let (mut before, mut one_way) = (None, true);
+            self.hull_points(a, b, |p| {
+                let p = map(p);
+                let step = p - before.unwrap_or(p);
+                one_way &= compare_exact(
+                    step.dot(chord),
+                    ONE_WAY * step.length() * chord.length(),
+                    "a choice of the parts of a quadrature, which converges over either",
+                ) != Ordering::Less;
+                before = Some(p);
+            });
+            let short = compare_exact(
+                polygon,
+                MODEL_SPACING,
+                "a choice of the parts of a quadrature, whose target is no smaller",
+            ) != Ordering::Greater;
+            one_way || short
+        };
+        let mut out = Vec::with_capacity(spans.len());
+        out.extend(spans.first());
+        for w in spans.windows(2) {
+            // The parts still to check, the next on top.
+            let mut open = vec![(w[0], w[1])];
+            while let Some((a, b)) = open.pop() {
+                let middle = a + (b - a) / 2.0;
+                if is_sliver(a, middle) || goes_one_way(a, b) {
+                    out.push(b);
+                } else {
+                    open.extend([(middle, b), (a, middle)]);
+                }
+            }
+        }
+        out
+    }
+
     /// A bound of the speed of the curve over [t0, t1] in the seminorm `norm`: the largest
     /// [`Segment::derivative_bound`] of its pieces. A ray to infinity is visited by a piece of it, which bounds it all,
     /// its derivative being constant. A piece within the parameter resolution ([`is_sliver`], where the knots hold it:
@@ -2724,6 +2796,11 @@ impl CurveEval for NurbsCurve {
         self.quadrature_length(t0, t1)
     }
 
+    /// The spans, cut where the curve turns round ([`Nurbs::cut_where_it_turns`]).
+    fn speed_spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+        self.cut_where_it_turns(Nurbs::spans(self, t0, t1), |_, _| |p| p)
+    }
+
     /// Free.
     fn parameter_is_length(&self) -> bool {
         false
@@ -3316,6 +3393,79 @@ mod tests {
         let c = NurbsCurve::new(k, points, Vec::new()).expect("a regular segment");
         let length = CurveEval::length(&c, 0.0, 1e-4).expect("the length converges");
         assert!((length - 1e-4 * d.length()).abs() < 1e-12, "{length}");
+    }
+
+    /// The length of the Bézier curve of degree 2 with these control points in closed form: its derivative runs along a
+    /// straight line, which passes the origin at the distance `past`.
+    fn length_of_parabola([a, b, c]: [Vec3; 3]) -> f64 {
+        let (from, change) = ((b - a) * 2.0, (c - b) * 2.0 - (b - a) * 2.0);
+        let along = change.normalized().expect("a parabola");
+        let past = (from - along * from.dot(along)).length();
+        pm_numerics::hypotenuse_integral(from.dot(along), change.length(), past, 0.0, 1.0)
+    }
+
+    #[test]
+    fn a_curve_that_turns_round_on_a_short_way_has_its_length_and_its_centroid() {
+        // Out to nearly (100, 0, 0) and back, the turn at the parameter 100 / (200 − x): beside the middle of the span,
+        // by less than the distance of the outermost node of a rule from the end of a half, and elsewhere.
+        for x in [0.1, 1.0, 2.2, 5.0, 30.0, -0.1, -2.2] {
+            for width in [1e-3, 1e-2, 1.0] {
+                let points = [Vec3::ZERO, Vec3::new(100.0, width, 0.5 * width), Vec3::new(x, 0.0, 0.0)];
+                let c = NurbsCurve::bezier(points.to_vec()).expect("a regular curve");
+                let exact = length_of_parabola(points);
+                let length = CurveEval::length(&c, 0.0, 1.0).expect("converges");
+                assert!(
+                    (length - exact).abs() < 1e-9,
+                    "x = {x}, {width} wide: {length}, not {exact}"
+                );
+                // The moment as the sum of those of parts that end at the turn.
+                let turn = 100.0 / (200.0 - x);
+                let (whole, moment) = c.length_moment(0.0, 1.0).expect("converges");
+                let parts = [(0.0, turn), (turn, 1.0)].map(|(a, b)| c.length_moment(a, b).expect("converges").1);
+                assert!((whole - exact).abs() < 1e-9);
+                assert!(moment.dist(parts[0] + parts[1]) < 1e-7, "x = {x}, {width} wide");
+            }
+        }
+    }
+
+    #[test]
+    fn a_curve_that_turns_round_twice_within_a_span_has_its_length() {
+        // Along x by control values that go 5 out, `back` back and 40 out again, and evenly aside: the curve turns
+        // where x′ = 0, for the smallest way back twice within the gap between two nodes of a rule.
+        for back in [14.3, 15.0, 20.0, 40.0] {
+            let xs = [0.0, 5.0, 5.0 - back, 45.0 - back];
+            let points = (0..4).map(|i| Vec3::new(xs[i], 0.01 * i as f64, 0.0)).collect();
+            let c = NurbsCurve::bezier(points).expect("a regular curve");
+            // x′ / 3 has the Bernstein coefficients a, b and e: (a − 2b + e) t² + 2 (b − a) t + a.
+            let [a, b, e] = [5.0, -back, 40.0];
+            let (q, p) = (a - 2.0 * b + e, b - a);
+            let root = sqrt(p * p - q * a);
+            // Between the turns nothing lies hidden from a quadrature: the sum of the three parts.
+            let bounds = [0.0, (-p - root) / q, (-p + root) / q, 1.0];
+            let parts = bounds
+                .windows(2)
+                .map(|w| CurveEval::length(&c, w[0], w[1]).expect("converges"));
+            let (length, sum) = (CurveEval::length(&c, 0.0, 1.0).expect("converges"), parts.sum::<f64>());
+            assert!((length - sum).abs() < 1e-9, "{back} back: {length}, not {sum}");
+        }
+    }
+
+    #[test]
+    fn the_parts_of_a_length_are_the_spans_but_where_the_curve_turns_round() {
+        let c = curve();
+        assert_eq!(c.speed_spans(0.3, 3.6), Nurbs::spans(&c, 0.3, 3.6));
+        let quarter = quarter();
+        assert_eq!(quarter.speed_spans(0.0, 1.0), [0.0, 1.0]);
+        // Turned round at 100 / 170: the parts beside it halve towards it, each going one way.
+        let points = vec![Vec3::ZERO, Vec3::new(100.0, 1e-3, 0.0), Vec3::new(30.0, 0.0, 0.0)];
+        let turned = NurbsCurve::bezier(points).expect("a regular curve");
+        let parts = turned.speed_spans(0.0, 1.0);
+        assert!(parts.is_sorted() && (10..60).contains(&parts.len()), "{parts:?}");
+        assert_eq!((parts[0], parts[parts.len() - 1]), (0.0, 1.0));
+        for w in parts.windows(2) {
+            let tangents = [w[0], w[1]].map(|t| turned.derivative(t).normalized().expect("regular"));
+            assert!(tangents[0].dot(tangents[1]) >= -0.5 - 1e-9, "[{}, {}]", w[0], w[1]);
+        }
     }
 
     #[test]

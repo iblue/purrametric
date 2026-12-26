@@ -623,11 +623,19 @@ type FoundCurve = Found &
     | { readonly of: 'model'; readonly picked: ModelTarget }
   );
 
-/** The curve near the pointer that is meant (see `meant`), of the sketch before one of the model; none within reach. */
+/**
+ * The curve near the pointer that is meant (see `meant`), of the sketch before one of the model, and of the sketch any
+ * other before a leg: that touches its curve where the curve ends, and belongs to it. None within reach.
+ */
 function curveMeant(at: ScreenPoint, index: ScreenIndex, picked: ModelTarget | null): FoundCurve | null {
-  const found = nearestCurve(index, at, CURVE_PICK_RADIUS);
+  const nearestOf = (legs: boolean): FoundCurve | null => {
+    const curves = index.curves.filter(({ leg }) => (leg ?? false) === legs);
+    const found = nearestCurve({ ...index, curves }, at, CURVE_PICK_RADIUS);
+    return found && { of: 'sketch', at: found.point, curve: found.curve, position: found.position };
+  };
   return meant<FoundCurve>(at, [
-    found && { of: 'sketch', at: found.point, curve: found.curve, position: found.position },
+    nearestOf(false),
+    nearestOf(true),
     picked?.kind === 'curve' ? { of: 'model', at: picked.seen, picked } : null,
   ]);
 }
@@ -1038,7 +1046,8 @@ type FoundPoint = Found & { readonly name: NameId; readonly turn: number };
 /**
  * What lies under a screen position: a label, else a point, else an axis of the origin (the origin, which a point lying
  * on it would cover), else a curve, else a face or a plane of the model. Of points and of curves the one meant is found
- * as `snap` finds it: the nearest, and of those that cannot be aimed apart one of the sketch before one of the model.
+ * as `snap` finds it: the nearest, and of those that cannot be aimed apart one of the sketch before one of the model,
+ * and a curve before a leg of one.
  * What the click `prefers` goes before what it does not, e.g. what the tool can change: of several points of the sketch
  * that cannot be aimed apart, of several curves in reach, and a curve before a point the click has no use for, as the
  * end of a line for a tool that takes lines, and before an axis of the origin that is drawn on it. Without any in reach

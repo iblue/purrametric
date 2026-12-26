@@ -19,6 +19,7 @@ use pm_numerics::{Vec3, compare_exact};
 
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
+use crate::quantity::Axis;
 
 /// A constraint of a sketch with its name.
 ///
@@ -135,8 +136,9 @@ pub enum GeometricConstraint<P, E> {
         /// The second curve.
         curve_b: E,
     },
-    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: two lines, two arcs,
-    /// or a spline by control points with a line, an arc, a conic, a fixed curve or another one.
+    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: any two of arcs,
+    /// conics, fixed curves and splines by control points but two fixed curves, and a line with another line or with a
+    /// spline by control points, as nothing else can be straight at its end.
     CurvatureContinuous {
         /// The first curve.
         curve_a: E,
@@ -215,6 +217,38 @@ pub enum GeometricConstraint<P, E> {
         /// The point.
         point: P,
     },
+}
+
+/// What a relation holds along an axis of the sketch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OnAxis<P, E> {
+    /// A line parallel to the axis.
+    Line(Axis, E),
+    /// Two points on a parallel to the axis.
+    Points(Axis, [P; 2]),
+}
+
+impl<P, E> OnAxis<P, E> {
+    /// The axis.
+    pub(crate) fn axis(&self) -> Axis {
+        match self {
+            OnAxis::Line(axis, _) | OnAxis::Points(axis, _) => *axis,
+        }
+    }
+}
+
+impl<P, E> From<OnAxis<P, E>> for GeometricConstraint<P, E> {
+    /// The relation that holds it, the inverse of [`Constraint::on_axis`].
+    fn from(on_axis: OnAxis<P, E>) -> GeometricConstraint<P, E> {
+        match on_axis {
+            OnAxis::Line(Axis::X, line) => GeometricConstraint::HorizontalLine { line },
+            OnAxis::Line(Axis::Y, line) => GeometricConstraint::VerticalLine { line },
+            OnAxis::Line(Axis::Z, line) => GeometricConstraint::DepthLine { line },
+            OnAxis::Points(Axis::X, [a, b]) => GeometricConstraint::HorizontalPoints { a, b },
+            OnAxis::Points(Axis::Y, [a, b]) => GeometricConstraint::VerticalPoints { a, b },
+            OnAxis::Points(Axis::Z, [a, b]) => GeometricConstraint::DepthPoints { a, b },
+        }
+    }
 }
 
 /// A dimension: a condition with a value, in mm or rad.
@@ -618,6 +652,90 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
         let mut entities = Vec::new();
         self.map(|_| (), |e| entities.push(e.clone()));
         entities
+    }
+
+    /// What the constraint holds along an axis of the sketch; none of one that says nothing of an axis.
+    pub(crate) fn on_axis(&self) -> Option<OnAxis<P, E>> {
+        use GeometricConstraint as G;
+        let line = |axis, line: &E| Some(OnAxis::Line(axis, line.clone()));
+        let points = |axis, a: &P, b: &P| Some(OnAxis::Points(axis, [a.clone(), b.clone()]));
+        match self {
+            Constraint::Geometric(G::HorizontalLine { line: l }) => line(Axis::X, l),
+            Constraint::Geometric(G::VerticalLine { line: l }) => line(Axis::Y, l),
+            Constraint::Geometric(G::DepthLine { line: l }) => line(Axis::Z, l),
+            Constraint::Geometric(G::HorizontalPoints { a, b }) => points(Axis::X, a, b),
+            Constraint::Geometric(G::VerticalPoints { a, b }) => points(Axis::Y, a, b),
+            Constraint::Geometric(G::DepthPoints { a, b }) => points(Axis::Z, a, b),
+            _ => None,
+        }
+    }
+
+    /// The entities whose direction the constraint takes where they are lines, in the order of its fields: it relates
+    /// something else to the straight line on which they lie, which a line without a length does not have. A constraint
+    /// of the length of a line, of its middle or of its own direction in the sketch is none of these.
+    ///
+    /// # Returns
+    /// The entities, of any kind the constraint takes there: a tangency names its two curves, lines or not.
+    ///
+    /// # Cost
+    /// Two allocations at most.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::{Constraint, GeometricConstraint as G, ValueConstraint as V};
+    ///
+    /// let away: Constraint<u32, char> = Constraint::Value(V::PointLineDistance { point: 1, line: 'L', value: 2.0 });
+    /// assert_eq!(away.directions(), ['L']);
+    /// // The middle of a line without a length lies where its ends do.
+    /// let middle: Constraint<u32, char> = Constraint::Geometric(G::Midpoint { point: 1, curve: 'L' });
+    /// assert!(middle.directions().is_empty());
+    /// ```
+    pub fn directions(&self) -> Vec<E> {
+        use GeometricConstraint as G;
+        use ValueConstraint as V;
+        match self {
+            Constraint::Geometric(
+                G::Parallel { .. }
+                | G::Perpendicular { .. }
+                | G::Collinear { .. }
+                | G::Tangent { .. }
+                | G::CurvatureContinuous { .. }
+                | G::G3 { .. }
+                | G::Symmetric { .. }
+                | G::PointOnCurve { .. },
+            )
+            | Constraint::Value(V::PointLineDistance { .. } | V::LineLineDistance { .. } | V::Angle { .. }) => {
+                self.entities()
+            }
+            Constraint::Geometric(
+                G::HorizontalLine { .. }
+                | G::HorizontalPoints { .. }
+                | G::VerticalLine { .. }
+                | G::VerticalPoints { .. }
+                | G::DepthLine { .. }
+                | G::DepthPoints { .. }
+                | G::PointOnPlane { .. }
+                | G::LineOnPlane { .. }
+                | G::Concentric { .. }
+                | G::EqualLength { .. }
+                | G::EqualDistance { .. }
+                | G::EqualRadius { .. }
+                | G::Midpoint { .. }
+                | G::Fix { .. },
+            )
+            | Constraint::Value(
+                V::PointPointDistance { .. }
+                | V::HorizontalDistance { .. }
+                | V::VerticalDistance { .. }
+                | V::DepthDistance { .. }
+                | V::Radius { .. }
+                | V::Diameter { .. }
+                | V::ArcAngle { .. }
+                | V::Rho { .. }
+                | V::DistanceRatio { .. }
+                | V::CurveFraction { .. },
+            ) => Vec::new(),
+        }
     }
 
     /// The point the constraint holds on the curve of an entity, with the entity: of `PointOnCurve`, of `Midpoint` (the

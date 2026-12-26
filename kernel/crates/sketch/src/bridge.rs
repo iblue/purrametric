@@ -408,22 +408,7 @@ impl Sketch {
         let EntityGeometry::ControlPointSpline(entity) = &self.entity(spline).geometry else {
             unreachable!("the spline of a continuity is one by control points")
         };
-        let Some(other) = self.entity_curve(partner).ok().flatten() else {
-            return Vec::new();
-        };
-        let (t, sense) = match other.start.zip(other.end) {
-            Some((start, _)) if start == joint => (other.t0, 1.0),
-            Some((_, end)) if end == joint => (other.t1, -1.0),
-            _ => {
-                let Some(fraction) = self.fraction_of(joint, partner) else {
-                    return Vec::new();
-                };
-                let t = other.t0 + fraction * (other.t1 - other.t0);
-                // The other curve runs to the side opposite the spline.
-                (t, -sign_of(other.curve.derivative(t).dot(leaving)))
-            }
-        };
-        let Some(jet) = arc_length_jet(&other, t, sense) else {
+        let Some(jet) = self.running_on(partner, joint, leaving) else {
             return Vec::new();
         };
         let knots = entity
@@ -432,7 +417,7 @@ impl Sketch {
         let weights = end_basis(&knots, entity.points[0] == joint);
         // The other end of the spline stays where it is: it is the joint of its own other end.
         let k = order.min(entity.degree).min(entity.points.len().saturating_sub(2));
-        let positions = bent_polygon(self.point(joint).position, continued(jet), legs, &weights, k);
+        let positions = bent_polygon(self.point(joint).position, jet, legs, &weights, k);
         let polygon = self.control_points_from(spline, joint);
         let bent: Vec<SketchPointId> = polygon.into_iter().skip(1).take(k).collect();
         for (&point, position) in bent.iter().zip(positions.into_iter().skip(1)) {
@@ -441,6 +426,29 @@ impl Sketch {
             }
         }
         bent
+    }
+
+    /// The jet at `joint` of a curve that runs on from `partner` there: its tangent, its curvature vector and the change
+    /// of that by the length, as those of `partner` ([`arc_length_jet`]) go on.
+    ///
+    /// # Parameters
+    /// - `leaving`: a direction on the side to which the curve is to leave a partner that does not end at `joint`; one
+    ///   that ends there is run on from.
+    ///
+    /// # Returns
+    /// None where the partner has no curve, or neither ends at `joint` nor has it at a fraction of its range.
+    pub(crate) fn running_on(&self, partner: EntityId, joint: SketchPointId, leaving: Vec3) -> Option<[Vec3; 3]> {
+        let other = self.entity_curve(partner).ok().flatten()?;
+        let (t, sense) = match other.start.zip(other.end) {
+            Some((start, _)) if start == joint => (other.t0, 1.0),
+            Some((_, end)) if end == joint => (other.t1, -1.0),
+            _ => {
+                let t = other.t0 + self.fraction_of(joint, partner)? * (other.t1 - other.t0);
+                // The other curve runs to the side opposite the one that leaves it.
+                (t, -sign_of(other.curve.derivative(t).dot(leaving)))
+            }
+        };
+        arc_length_jet(&other, t, sense).map(continued)
     }
 
     /// The fraction at which a `CurveFraction` holds `point` on `curve`, if one does.

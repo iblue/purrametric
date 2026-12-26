@@ -72,6 +72,7 @@ pub use opening::ExposedSection;
 pub use ridge::BlendRidge;
 pub use run_out::run_out_opening;
 pub use system::BLEND_MARCH_HALVINGS;
+pub(crate) use system::{Refused, aim_of, marched, refusal, way_of};
 pub use walk::{ContactPath, SectionCurve, SectionStep, SectionWalk, WalkDirection, WalkEnd};
 
 #[cfg(test)]

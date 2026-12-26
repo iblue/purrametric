@@ -35,10 +35,11 @@ export function workPlaneAxes(plane: WorkPlane): (typeof PLANE_AXES)[WorkPlane] 
 
 /**
  * The absolute cosine between the view direction and the normal of a work plane below which the plane is seen edge-on
- * and a position on it under the pointer jumps far with every pixel: 0.12 is an angle of about 7° between the plane and
- * the line of sight, where one pixel on the screen is about eight on the plane.
+ * and a position on it under the pointer goes far with every pixel: a third is an angle of about 19° between the plane
+ * and the line of sight, where one pixel on the screen is three on the plane, as far as the kernel lets anything go with
+ * what is dragged. One of the three planes always faces the view more, with a cosine of 1/√3 at least.
  */
-export const EDGE_ON = 0.12;
+export const EDGE_ON = 1 / 3;
 
 /** The unit vector along an axis of the sketch's frame, in its coordinates. */
 export function axisVector(axis: AxisIndex): SketchPosition {

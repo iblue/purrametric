@@ -22,14 +22,14 @@ use std::f64::consts::TAU;
 
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, Comparison, DRAG_WEIGHT, GaussNewton,
-    GaussNewtonResult, LINEAR_RESOLUTION, Matrix, SKETCH_METRIC_TARGET, SolveError, Vec3, Vector, classify,
-    compare_exact, equal_exact,
+    CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, DRAG_WEIGHT, GaussNewton, GaussNewtonResult, LINEAR_RESOLUTION, Matrix,
+    SKETCH_METRIC_TARGET, SolveError, Vec3, Vector, compare_exact, equal_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
 use crate::analysis::{analyze, conflicts, worst};
 use crate::before::Before;
+use crate::conics_put_back::PutBack;
 use crate::constraint::{Constraint, ValueConstraint};
 use crate::curve::arc_normal;
 use crate::cut_corner::CutCorner;
@@ -37,8 +37,7 @@ use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::followed::{contradicts_itself, followed};
 use crate::id::{EntityId, SketchPointId};
-use crate::pattern::PatternLayout;
-use crate::quantity::turn_through;
+use crate::pattern::{LED_WEIGHT, PatternLayout, TurnAxis};
 use crate::runs_on::{Among, Hinge, Turning};
 use crate::shoulder::Shoulders;
 use crate::sight::{Pointer, Sights};
@@ -58,6 +57,8 @@ pub(crate) struct Solved {
     /// Whether it was followed from the start, as the closest solution was none or took an entity to nothing
     /// ([`followed`]).
     is_followed: bool,
+    /// How many entities of the user have no size left in it all the same, by the sizes they lose. Not asked in a drag.
+    vanished: usize,
 }
 
 impl Solved {
@@ -222,6 +223,12 @@ fn least_turned_over(
     let (mut best_start, mut had_gone_along) = (sketch.pulled(drag), false);
     for again in Again::ALL {
         let start = match (again, &best) {
+            (Again::ConicsRunOn, Ok((solved, turned_over)))
+                if turned_over.conics.is_empty() && solved.vanished == 0 =>
+            {
+                None
+            }
+            (Again::ConicsRunOn, _) => sketch.conics_run_on(before),
             // A conic alone hangs on no curve it could be turned with.
             (Again::Turned(turning), _) if hinges.is_empty() && (conics.is_empty() || turning != Turning::Along) => {
                 None
@@ -229,6 +236,9 @@ fn least_turned_over(
             (Again::Turned(turning), _) => sketch.turned(before, &hinges, &conics, turning),
             (_, Err(_)) => None,
             (Again::TurnedBack, Ok((solved, _))) => solved.sketch.turned_back(sketch, before),
+            (Again::ConicsBack(how), Ok((solved, turned_over))) => {
+                solved.sketch.conics_put_back(before, &turned_over.conics, how)
+            }
             (_, Ok((_, turned_over))) if turned_over.corners.is_empty() => None,
             (Again::CutFromItsStart, Ok((solved, turned_over))) => {
                 Some(best_start.cut_anew(before.laid, &solved.sketch, &turned_over.corners))
@@ -279,14 +289,15 @@ impl TurnedOver {
         self.moved.iter().filter(|hinge| hinge.has_flipped).count()
     }
 
-    /// The rank of a solution of which nothing is turned over, and which is the closest to its start.
-    const NOTHING: (usize, usize, bool) = (0, 0, false);
+    /// The rank of a solution of which nothing is turned over or gone, and which is the closest to its start.
+    const NOTHING: (usize, usize, usize, bool) = (0, 0, 0, false);
 
-    /// What `solved` turned over as a rank, a lower one first: the hinges and the corners, then the conics, as one has
-    /// to lie on the other side of its chord where the leg that a hinge holds turned past that; then whether it had to
-    /// be followed, which deforms something on the way.
-    fn rank(&self, solved: &Solved) -> (usize, usize, bool) {
-        (self.flips() + self.corners.len(), self.conics.len(), solved.is_followed)
+    /// What `solved` turned over as a rank, a lower one first: what vanishes in it, which no edit takes; the hinges and
+    /// the corners; then the conics, as one has to lie on the other side of its chord where the leg that a hinge holds
+    /// turned past that; then whether it had to be followed, which deforms something on the way.
+    fn rank(&self, solved: &Solved) -> (usize, usize, usize, bool) {
+        let turned = self.flips() + self.corners.len();
+        (solved.vanished, turned, self.conics.len(), solved.is_followed)
     }
 }
 
@@ -298,6 +309,13 @@ enum Again {
     /// From the best solution so far with what flipped there turned back ([`Sketch::turned_back`]): the lengths the
     /// change asks for hold there already, so that nothing short is overrun by what grows.
     TurnedBack,
+    /// From the stored state with the conics that are to run on from another curve with its curvature bent as they
+    /// then are ([`Sketch::conics_run_on`]), where nothing was found, a conic turned over or something vanished: the
+    /// solve ran past them, or straightened them until they had no curvature that differs.
+    ConicsRunOn,
+    /// From the best solution so far with the conics it turned over put back on their side
+    /// ([`Sketch::conics_put_back`]).
+    ConicsBack(PutBack),
     /// From where the best solution so far was found from, with the corners it turned over cut anew
     /// ([`Sketch::cut_anew`]): the far ends of their segments are where the change found them.
     CutFromItsStart,
@@ -308,14 +326,20 @@ enum Again {
 impl Again {
     /// Every one, in the order they are tried. The corners come last: what hangs on a curve turns along with the
     /// corners in it, and a corner still turned over after that is cut anew where the turned solution has it.
-    const ALL: [Again; 7] = {
+    const ALL: [Again; 8 + PutBack::ALL.len()] = {
         let [on_the_model, along, gave_way, turned_more] = Turning::ALL;
+        let [apex, end, start, mirrored] = PutBack::ALL;
         [
             Again::Turned(on_the_model),
             Again::Turned(along),
             Again::TurnedBack,
             Again::Turned(gave_way),
             Again::Turned(turned_more),
+            Again::ConicsRunOn,
+            Again::ConicsBack(apex),
+            Again::ConicsBack(end),
+            Again::ConicsBack(start),
+            Again::ConicsBack(mirrored),
             Again::CutFromItsStart,
             Again::CutFromTheSolution,
         ]
@@ -338,7 +362,7 @@ fn is_hopeless(sketch: &Sketch, before: Before<'_>) -> bool {
 /// some of it and the rest is where it was, `sketch` itself where all of it has gone along.
 ///
 /// The opening angle of an arc in the plane is measured in the sense in which the arc runs as signs are taken
-/// ([`System::after`]), and the instances of a pattern about a centre lie in the sense of the arc of its step. The
+/// ([`System::after`]), and the instances of a pattern about an axis lie in the sense of the arc of its step. The
 /// solution may have the arc run the other way, as its middle came to lie on the other part of the circle. Then the
 /// sketch is solved with the signs of that solution:
 /// - An opening angle is that of the rest of the circle there ([`Sketch::opening_not_held`]), so the solution does not
@@ -445,6 +469,12 @@ fn solve_at_scale(
         let start = sights.seen(&system.start());
         let mut anchor = start.clone();
         let mut weights = Vector::from_values(vec![1.0; n]);
+        for point in sketch.led_about_lines() {
+            let c = system.point_column(point);
+            for k in 0..system.dimension() {
+                weights[c + k] = LED_WEIGHT;
+            }
+        }
         for pull in drag {
             match *pull {
                 DragPull::Point { point, target, .. } => {
@@ -482,6 +512,7 @@ fn solve_at_scale(
                 system,
                 jacobian,
                 is_followed: false,
+                vanished: 0,
             });
         }
         shoulders.weigh(&system, &anchor, &mut weights);
@@ -565,18 +596,25 @@ fn solve_at_scale(
                 }
             });
         }
-        let mut is_followed = false;
+        let (mut is_followed, mut vanished) = (false, 0);
         if drag.is_empty() {
             let direct = result.as_ref().ok().map(|solution| &solution.x);
             let bounds = (target, CONSTRAINT_RESOLUTION);
-            if let Some(followed) = followed(sketch, was, &system, &weights, &shoulders, direct, bounds) {
-                result = Ok(followed);
+            let found = followed(sketch, was, &system, &weights, &shoulders, direct, bounds);
+            vanished = found.vanished;
+            if let Some(solution) = found.solution {
+                result = Ok(solution);
                 is_followed = true;
             }
         }
         match result {
             Ok(solution) => {
-                solved(sketch, before, system, solution, &pulled).map(|solved| Solved { is_followed, ..solved })
+                let solved = solved(sketch, before, system, solution, &pulled)?;
+                Ok(Solved {
+                    is_followed,
+                    vanished,
+                    ..solved
+                })
             }
             Err(_) => {
                 let (_, residuals, jacobian) = best.expect("the solver evaluates the start before it can fail");
@@ -637,6 +675,7 @@ fn solved(
             system,
             jacobian: solution.jacobian,
             is_followed: false,
+            vanished: 0,
         });
     };
     let system = System::after(&out, (&out).into(), pulled);
@@ -647,6 +686,7 @@ fn solved(
             system,
             jacobian,
             is_followed: false,
+            vanished: 0,
         }),
         false => Err(SketchError::Degenerate(sketch.entity(circle).name.clone())),
     }
@@ -699,12 +739,12 @@ fn written(sketch: &Sketch, before: Before<'_>, system: &System, x: &Vector) -> 
 
 impl Sketch {
     /// The angle by which an arc in the plane turns from its start through its middle to its end, with the sense it
-    /// runs in ([`turn_through`]).
+    /// runs in.
     fn turn_of(&self, arc: EntityId) -> f64 {
         let arc = self.entity(arc).geometry.arc();
-        let at = |p: SketchPointId| self.point(p).position.xy();
-        let [start, middle, end] = [arc.start, arc.mid, arc.end].map(|p| at(p) - at(arc.center));
-        turn_through(start, middle, end)
+        let at = |p: SketchPointId| self.point(p).position;
+        let axis = TurnAxis::Center(arc.center).placed(at);
+        axis.turn_through(at(arc.start), at(arc.mid), at(arc.end))
     }
 
     /// The first opening angle of an arc in the plane that is the one of the rest of the circle: the arc through its
@@ -731,28 +771,20 @@ impl Sketch {
         })
     }
 
-    /// The first step of a pattern about a centre whose arc runs the other way than in `signs`, from where the sense of
+    /// The first step of a pattern about an axis whose arc runs the other way than in `signs`, from where the sense of
     /// its instances was taken ([`Sketch::instance_motion`]).
     ///
     /// # Preconditions
-    /// `signs` has the points of the steps.
+    /// `signs` has the points of the steps and of the axes.
     ///
     /// # Cost
     /// O(patterns).
     fn step_run_back(&self, signs: &Sketch) -> Option<&Name> {
         let steps = self.patterns().filter_map(|(_, pattern)| match &pattern.layout {
             PatternLayout::Circular { turn, .. } => turn.as_ref().map(|turn| turn.step),
-            PatternLayout::Linear { .. } => None,
+            PatternLayout::Linear { .. } | PatternLayout::Along(_) => None,
         });
-        let mut run_back = steps.filter(|&step| {
-            let was_counterclockwise = signs.runs_counterclockwise(self.entity(step).geometry.arc());
-            match classify(self.turn_of(step), ANGULAR_RESOLUTION) {
-                Comparison::Less => was_counterclockwise,
-                Comparison::Greater => !was_counterclockwise,
-                // An arc that opens by nothing runs in neither sense.
-                Comparison::Within => false,
-            }
-        });
+        let mut run_back = steps.filter(|&step| self.runs_back(step, signs));
         run_back.next().map(|step| &self.entity(step).name)
     }
 
@@ -775,10 +807,11 @@ impl Sketch {
     }
 
     /// Solves every constraint from the stored state as the start, the steps of its patterns laid out by their
-    /// dimensions ([`Sketch::lay_out_steps`]), and returns the sketch with the solved coordinates and radii. The
-    /// analysis stays that of the last structural change. The sketch feature solves at every regeneration through
-    /// [`Sketch::with_derived`], which is this solve for a sketch without derivations: because the stored state is the
-    /// start and the solver is deterministic, a sketch solved while it was edited comes out the same.
+    /// dimensions and their instances where these take them ([`Sketch::lay_out_followers`]), and returns the sketch
+    /// with the solved coordinates and radii. The analysis stays that of the last structural change. The sketch feature
+    /// solves at every regeneration through [`Sketch::with_derived`], which is this solve for a sketch without
+    /// derivations: because the stored state is the start and the solver is deterministic, a sketch solved while it was
+    /// edited comes out the same.
     ///
     /// # Errors
     /// [`SketchError::Overconstrained`] if constraints contradict each other, [`SketchError::Degenerate`] with a circle
@@ -789,7 +822,7 @@ impl Sketch {
     /// See the solver: per step O(m²·n + m³) for m equations and n unknowns.
     pub fn solve(&self) -> Result<Sketch, SketchError> {
         let mut laid_out = self.clone();
-        laid_out.lay_out_steps(self);
+        laid_out.lay_out_followers(&BTreeSet::new(), self);
         solve(&laid_out, self.into(), &[], Diagnosis::Conflicts).map(|s| s.sketch)
     }
 

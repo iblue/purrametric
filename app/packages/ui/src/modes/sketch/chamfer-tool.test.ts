@@ -215,6 +215,7 @@ describe('CHAMFER_TOOL', () => {
       name: 90,
       seeds: [LINE_1],
       layout: { type: 'linear', first, second: null },
+      expressions: { first: null, second: null, distance: null },
       skipped: [],
       instances: [],
     } as const;

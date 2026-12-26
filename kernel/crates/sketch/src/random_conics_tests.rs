@@ -1,5 +1,7 @@
 //! Conics drawn at random, cut and put together. What a cut leaves lies on the conic that was cut, and nothing else
-//! moves by it; and a merge of two points leaves every conic as full as it was that nothing asks for another fullness.
+//! moves by it; a merge of two points leaves every conic as full as it was that nothing asks for another fullness; and
+//! a conic runs on from an arc or another conic in its curvature and in the change of that, without going far; and a
+//! corner of a conic with a line, an arc or another conic is rounded without moving any of them.
 //! The conic a piece is measured against is that of the corners and the fullness alone ([`Implicit`]). A case depends
 //! on its number only, so that one that fails is found again.
 
@@ -8,10 +10,14 @@ use std::f64::consts::TAU;
 use pm_geometry::{Curve, CurveEval};
 use pm_numerics::{LINEAR_RESOLUTION, SplitMix64, Vec2, sin_cos};
 
-use crate::conic_tests::{Implicit, by_name, conic, curve_of, fullness, points};
+use crate::conic_fillet_tests::kink;
+use crate::conic_tests::{
+    Implicit, OFF, again, apart_in_curvature, by_name, conic, continues, curve_of, fullness, points, solved,
+};
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::edit::{SketchEdit, SplitPlace};
 use crate::entity::{ConicEntity, EntityGeometry};
+use crate::error::SketchError;
 use crate::id::{EntityId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
 use crate::test_support::{arc, empty, entity, line, named, point};
@@ -21,10 +27,6 @@ const CASES: u64 = 300;
 
 /// The radius of the disc the conics are drawn in, in mm.
 const PAPER: f64 = 60.0;
-
-/// How far a place may be off, in mm: five linear resolutions, because a solve ends within one per equation and a
-/// place measured here depends on a few.
-const OFF: f64 = 5.0 * LINEAR_RESOLUTION;
 
 /// The least height of a triangle over its chord as a share of the chord: a flatter one is as good as straight.
 const FLAT: f64 = 0.1;
@@ -251,4 +253,154 @@ fn a_merge_of_two_points_leaves_a_conic_as_full_as_it_was() {
         }
     }
     assert!(merged > CASES / 3, "only {merged} of {CASES} merges are possible");
+}
+
+/// How far a corner of a conic or an end of an arc may move at most where a conic is to go on from it, as a share of the
+/// size of the paper, but in one case of [`RARE`].
+const NEAR: f64 = 0.5;
+
+/// One case in this many may move farther, or have no solution: a conic goes on from an arc in the change of its
+/// curvature only at a vertex of its own, which can lie far from the end it has.
+const RARE: u64 = 12;
+
+/// A conic from the origin along a direction near +x, and an arc or another conic that comes from the left and ends
+/// there along +x, both bending to the left.
+fn bending_alike(case: u64, hand: &mut Hand) -> (Sketch, EntityId, EntityId) {
+    let mut s = empty();
+    let (sin, cos) = sin_cos(hand.between(-0.4, 0.4));
+    let turned = |x: f64, y: f64| Vec2::new(x * cos - y * sin, x * sin + y * cos);
+    let apex = turned(hand.between(5.0, 30.0), 0.0);
+    let end = turned(hand.between(5.0, 50.0), hand.between(12.0, 40.0));
+    let id = conic(&mut s, Vec2::ZERO, end, apex, hand.between(0.1, 0.9));
+    let joint = points(&s, id).start;
+    let other = if case.is_multiple_of(2) {
+        let (radius, sweep) = (hand.between(10.0, 60.0), hand.between(0.3, 2.5));
+        let at = |angle: f64| {
+            let (sin, cos) = sin_cos(angle);
+            Vec2::new(-sin, 1.0 - cos) * radius
+        };
+        let [center, start, middle] =
+            [Vec2::new(0.0, radius), at(sweep), at(sweep / 2.0)].map(|p| point(&mut s, p.x, p.y));
+        arc(&mut s, center, start, middle, joint)
+    } else {
+        let start = Vec2::new(-hand.between(5.0, 50.0), hand.between(12.0, 40.0));
+        let apex = Vec2::new(-hand.between(5.0, 30.0), 0.0);
+        let shoulder = start * 0.5 + (apex - start * 0.5) * hand.between(0.1, 0.9);
+        let [start, apex, shoulder] = [start, apex, shoulder].map(|p| point(&mut s, p.x, p.y));
+        let other = ConicEntity {
+            start,
+            end: joint,
+            apex,
+            shoulder,
+        };
+        entity(&mut s, EntityGeometry::Conic(other))
+    };
+    (solved(&s), id, other)
+}
+
+#[test]
+fn a_conic_runs_on_in_its_curvature_and_in_the_change_of_it() {
+    let mut rare = [0, 0];
+    for case in 0..CASES {
+        let (before, id, other) = bending_alike(case, &mut Hand::new(case));
+        for (changes, rare) in [false, true].into_iter().zip(&mut rare) {
+            let edit = continues(&before, id, other, changes);
+            let Ok((after, _)) = before.edit(&[edit]) else {
+                *rare += 1;
+                continue;
+            };
+            let off = apart_in_curvature(&after, [id, other], changes).expect("they meet");
+            assert!(off < OFF, "case {case}, {changes}: apart by {off}");
+            let shoulders: Vec<SketchPointId> = conics(&before).iter().map(|&e| points(&before, e).shoulder).collect();
+            let corners = before.points().filter(|(p, _)| !shoulders.contains(p));
+            let moved = corners.map(|(p, was)| after.point(p).position.dist(was.position));
+            if moved.fold(0.0, f64::max) > NEAR * PAPER {
+                *rare += 1;
+            }
+        }
+    }
+    assert_eq!(rare[0], 0, "a curvature is a matter of the fullness");
+    assert!(rare[1] <= CASES / RARE, "{} of {CASES} go far or not at all", rare[1]);
+}
+
+/// The least share of the corners in ten that a round of [`ROUND`] fits into: the curves are longer than it needs, but
+/// for sharp corners and conics that bend into the corner.
+const ROUNDED_IN_TEN: u64 = 7;
+
+/// The largest radius of the rounds, in mm: a twentieth of the paper.
+const ROUND: f64 = PAPER / 20.0;
+
+#[test]
+fn a_round_at_a_corner_with_a_conic_moves_nothing_and_leaves_the_sketch_as_free() {
+    let mut rounded = 0;
+    for case in 0..CASES {
+        let mut hand = Hand::new(case);
+        let mut s = empty();
+        let [start, end, apex] = hand.triangle();
+        let id = conic(&mut s, start, end, apex, hand.between(0.1, 0.9));
+        let c = points(&s, id);
+        let (corner, at) = if case.is_multiple_of(2) {
+            (c.start, start)
+        } else {
+            (c.end, end)
+        };
+        match case % 3 {
+            0 => {
+                let far = hand.place();
+                let far = point(&mut s, far.x, far.y);
+                line(&mut s, corner, far);
+            }
+            1 => {
+                let (radius, turn) = (hand.between(10.0, 40.0), hand.between(0.0, TAU));
+                let on = |angle: f64| {
+                    let (sin, cos) = sin_cos(turn + angle);
+                    Vec2::new(cos, sin) * radius
+                };
+                let center = at - on(0.0);
+                let [center, mid, far] = [center, center + on(0.6), center + on(1.2)].map(|p| point(&mut s, p.x, p.y));
+                arc(&mut s, center, corner, mid, far);
+            }
+            _ => {
+                let [_, far, second] = hand.triangle();
+                let other = conic(&mut s, at, far, second, hand.between(0.1, 0.9));
+                let own = points(&s, other).start;
+                s.merge(corner, own).expect("they lie on each other");
+            }
+        }
+        let Ok((before, _)) = s.edit(&[]) else { continue };
+        let radius = hand.between(0.2, ROUND);
+        let edit = SketchEdit::Fillet {
+            corner: named(&before.point(corner).name),
+            radius,
+        };
+        let (after, created) = match before.edit(&[edit]) {
+            Ok(done) => done,
+            Err(SketchError::Degenerate(_)) => continue,
+            Err(other) => panic!("case {case}: {other:?}"),
+        };
+        rounded += 1;
+        // The middle of an arc goes to the middle of what is left of it; the ends of all curves and the corner stay.
+        for (a, b) in before.entities().filter_map(|(_, e)| e.geometry.ends()) {
+            for p in [a, b].map(|p| before.point(p)) {
+                if let Ok(SketchObject::Point(now)) = after.object(&p.name) {
+                    let moved = after.point(now).position.dist(p.position);
+                    assert!(moved < OFF, "case {case}: {:?} moved by {moved}", p.name);
+                }
+            }
+        }
+        let free = |s: &Sketch| s.analysis().degrees_of_freedom;
+        assert_eq!(free(&after), free(&before), "case {case}");
+        let round = after.entity_id(&created[0][0]).expect("the round");
+        for id in conics(&before) {
+            let now = again(&before, id, &after);
+            let whole = Implicit::of(&before, id);
+            let part = curve_of(&after, now);
+            let off = (0..=PLACES).map(|k| whole.distance(part.eval(f64::from(k) / f64::from(PLACES)).xy()).abs());
+            let off = off.fold(0.0, f64::max);
+            assert!(off < OFF, "case {case}: the rest of a conic lies {off} beside it");
+            let kink = kink(&after, now, round);
+            assert!(kink * ROUND < OFF, "case {case}: a kink of {kink}");
+        }
+    }
+    assert!(rounded > CASES * ROUNDED_IN_TEN / 10, "{rounded} of {CASES} rounded");
 }

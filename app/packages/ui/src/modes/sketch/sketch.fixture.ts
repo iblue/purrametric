@@ -157,6 +157,7 @@ export const PATTERN = {
       first: { step: { entity: PATTERN_NAMES.step, dimension: PATTERN_NAMES.dimension, spacing: 'step' }, count: 3 },
       second: null,
     },
+    expressions: { first: null, second: null, distance: null },
     skipped: [{ first: 3, second: 1 }],
     instances: [
       { index: { first: 2, second: 1 }, position: [35, 0, 0] },

@@ -11,7 +11,8 @@ use crate::constraint::ValueRange;
 /// The error of splines (`InvalidSpline`) comes with the splines by control points.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchError {
-    /// Redundant constraints whose residual does not vanish: they contradict the others. Sorted by name.
+    /// Redundant constraints whose residual does not vanish: they contradict the others. Sorted by name. From `edit`
+    /// those of the sketch they contradict follow, sorted by name as well.
     Overconstrained(Vec<Name>),
     /// `edit`: what a tool made, e.g. the constraint that keeps an extended line on its target, contradicts these
     /// constraints of the sketch before the edit. Sorted by name.
@@ -30,6 +31,9 @@ pub enum SketchError {
     /// no valid curve at its solved position (a length or a radius below the linear resolution, or a curve whose area
     /// or length does not converge).
     Degenerate(Name),
+    /// The constraint takes the direction of this line, and the line has none: its ends lie at one place, e.g. a line
+    /// drawn from the origin to a vertex of the model that lies there.
+    NoDirection(Name),
     /// The value of a dimension lies outside the range of its kind, e.g. an angle between two lines above a half turn,
     /// or is not finite.
     OutOfRange(ValueRange),
@@ -55,6 +59,14 @@ pub enum SketchError {
         point: Name,
         /// The entity.
         entity: Name,
+    },
+    /// The constraint relates the two curves at an end of both, and they share none: the tangency of an arc in a spatial
+    /// sketch, where curves that do not meet have no plane in common to touch in.
+    NoSharedEnd {
+        /// The first curve.
+        a: Name,
+        /// The second curve.
+        b: Name,
     },
     /// `trim` and `extend`: no intersection with another entity or with the target.
     NoIntersection(Name),
@@ -96,12 +108,12 @@ pub enum SketchError {
     /// as its origin.
     Origin,
     /// The entity, shape or operation exists only in a planar sketch, and the sketch is spatial: a circle, an ellipse,
-    /// a conic, a text, a shape other than an arc, a mirror, a pattern about a point, a derivation other than Convert
-    /// and the tangency of an arc anywhere but at an end it shares, which work in the plane. The entity or the one
-    /// operated on, if there is one.
+    /// a conic, a text, a shape other than an arc, a mirror, a pattern about a point (in space it lies about a line) and
+    /// a derivation other than Convert, which work in the plane. The entity or the one operated on, if there is one.
     PlanarOnly(Option<Name>),
-    /// The constraint exists only in a spatial sketch, and the sketch is planar: along the z axis and the distance in
-    /// z, which a planar sketch, whose points have z = 0, has not. The line or the first point it refers to.
+    /// The constraint or the pattern exists only in a spatial sketch, and the sketch is planar: along the z axis and
+    /// the distance in z, which a planar sketch, whose points have z = 0, has not, and a pattern about a line, which
+    /// leads out of the plane. The line or the first point it refers to; of a pattern in a file the pattern.
     SpatialOnly(Name),
     /// Objects a derivation no longer yields (its source changed, e.g. an edge left the face it was converted from)
     /// while constraints or entities of the user still use them, or copies on other turns of a Surface Sketch whose
@@ -184,6 +196,7 @@ impl SketchError {
             E::Unknown(name) => E::Unknown(f(name)),
             E::WrongEntityKind(name) => E::WrongEntityKind(f(name)),
             E::Degenerate(name) => E::Degenerate(f(name)),
+            E::NoDirection(name) => E::NoDirection(f(name)),
             E::WrongQuantity { dimension, found } => E::WrongQuantity {
                 dimension: f(dimension),
                 found,
@@ -192,6 +205,7 @@ impl SketchError {
                 point: f(point),
                 entity: f(entity),
             },
+            E::NoSharedEnd { a, b } => E::NoSharedEnd { a: f(a), b: f(b) },
             E::NoIntersection(name) => E::NoIntersection(f(name)),
             E::IntersectionFailed { a, b } => E::IntersectionFailed { a: f(a), b: f(b) },
             E::Crowded(names) => E::Crowded(all(names)),

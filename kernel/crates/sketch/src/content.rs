@@ -18,7 +18,7 @@ use crate::constraint::Constraint;
 use crate::derivation::{Derivation, DerivationKind};
 use crate::entity::{EntityGeometry, TurnCopy};
 use crate::error::SketchError;
-use crate::pattern::{PatternLayout, Steps};
+use crate::pattern::{PatternExpressions, PatternLayout, Steps};
 use crate::place::{FacesMemory, KeptPlaces, KeptTurns, PointPlace};
 use crate::sketch::{Sketch, SketchSpace};
 
@@ -84,6 +84,8 @@ pub struct ContentPattern {
     pub seeds: Vec<Name>,
     /// Where its instances lie.
     pub layout: PatternLayout<Name, Name>,
+    /// The expressions that its numbers of instances follow.
+    pub expressions: PatternExpressions,
     /// The instances that are not made, ascending.
     pub skipped: Vec<Steps>,
     /// The entities of instances that the user took over, by their seeds.
@@ -228,6 +230,7 @@ impl Sketch {
                         |&point| self.point(point).name.clone(),
                         |&entity| self.entity(entity).name.clone(),
                     ),
+                    expressions: p.expressions.clone(),
                     skipped: p.skipped.iter().copied().collect(),
                     taken: p
                         .taken
@@ -242,10 +245,10 @@ impl Sketch {
     /// The sketch named `name` in `frame` with this content, as stored: built, its relations without contact released
     /// and its copies settled as every edit does, and analysed at the stored positions (the degrees of freedom and the
     /// determined objects from the Jacobian there), without a solve. Fills a gap: a part is opened from a file. The
-    /// stored positions need not meet the dimensions (a driven dimension may have changed since the sketch was
-    /// solved); whether the sketch solves is found where it is solved, when its feature regenerates. The content of a
-    /// solved sketch is a solution, which a solve would keep, so the result equals the sketch the content was taken
-    /// from.
+    /// stored positions need not meet the dimensions, nor the stored instances of a pattern its number (a driven one
+    /// may have changed since the sketch was solved); whether the sketch solves is found where it is solved, when its
+    /// feature regenerates. The content of a solved sketch is a solution, which a solve would keep, so the result
+    /// equals the sketch the content was taken from.
     ///
     /// The points and entities of a derivation keep the place they had when the content was taken; the sketch
     /// feature brings them up to date with the model at its next regeneration.
@@ -405,7 +408,12 @@ impl Sketch {
             sketch.check_constraint(&sketch.constraint(id).constraint)?;
         }
         sketch.release_relations();
-        sketch.settle_patterns()?;
+        if sketch.has_driven_pattern() {
+            // Checked, but kept as stored: a number may have changed since the instances were made.
+            sketch.clone().settle_patterns()?;
+        } else {
+            sketch.settle_patterns()?;
+        }
         sketch.settle_copies()?;
         Ok(sketch)
     }

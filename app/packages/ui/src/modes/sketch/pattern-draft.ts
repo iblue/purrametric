@@ -5,7 +5,9 @@ import type {
   InstanceIndex,
   NameId,
   Revived,
+  SketchCurveSpacing,
   SketchDirectionSpec,
+  SketchPatternExpressions,
   SketchPatternSpec,
   SketchPatternView,
   SketchSpacing,
@@ -23,12 +25,25 @@ import {
   sameInstance,
 } from '../../features/pattern-instances';
 import type { InstanceMark } from './painter';
-import { centerAt, centerUnder, imageSources, isLine, isSource, lineUnder, type PickedCenter } from './picks';
+import {
+  centerAt,
+  centerUnder,
+  imageSources,
+  isLine,
+  isPath,
+  isSource,
+  lineUnder,
+  pathUnder,
+  type PickedCenter,
+} from './picks';
 import { type Seen, type SketchLookup, stepsOf } from './sketch-model';
 import type { ToolInput } from './tools';
 
-/** The two kinds of patterns, each with a tool of its own: along one or two directions, or about a point. */
-export type PatternKind = 'linear' | 'circular';
+/**
+ * The kinds of patterns, each with a tool of its own: along one or two directions, about a point or a line, or along a
+ * curve.
+ */
+export type PatternKind = 'linear' | 'circular' | 'curve';
 
 /** The index of an instance, both numbers counted from 1. */
 type Index = Revived<InstanceIndex>;
@@ -36,7 +51,7 @@ type Index = Revived<InstanceIndex>;
 /** The most instances of a pattern, the seed and the skipped ones included, as the kernel takes them. */
 export const MAX_PATTERN_INSTANCES = 1000;
 
-/** The opening of a new step about a centre where the number of instances gives none: a quarter turn. */
+/** The opening of a new step about an axis where the number of instances gives none: a quarter turn. */
 const DEFAULT_OPENING = FULL_TURN / 4;
 
 /** The step of a pattern that exists: a construction line or arc of the sketch. */
@@ -50,7 +65,7 @@ export interface KeptStep {
 
 /** The step of a direction or of a turn. */
 export interface StepDraft {
-  /** The other way than its line runs, or clockwise; only of a new step. */
+  /** The other way than its line runs, or clockwise, about a line left-handed; only of a new step. */
   readonly reverse: boolean;
   /** Its length in mm, or its opening in radians. */
   readonly size: number;
@@ -68,30 +83,70 @@ export interface DirectionDraft extends StepDraft {
   /** The step there is, which stays while no line is picked; none in a new direction. */
   readonly kept: KeptStep | null;
   readonly count: number;
+  /** The expression of variables the number of instances follows, as typed; none if it follows none. */
+  readonly countExpression: string | null;
 }
 
 /** The step of a circular pattern that is no full turn. */
 export interface TurnDraft extends StepDraft {
-  /** The step there is, which stays while its centre does; none for a new one. */
-  readonly kept: (KeptStep & { readonly center: NameId }) | null;
+  /** The step there is, which stays while what it turns about does; none for a new one. */
+  readonly kept: (KeptStep & { readonly about: NameId }) | null;
 }
+
+/** What the instances of a circular pattern turn about: a point in the plane, a line in a 3D sketch. */
+export type AxisDraft =
+  | {
+      readonly kind: 'center';
+      /** The centre; none after it was taken out, until another is picked. */
+      readonly center: PickedCenter | null;
+      /** Whether the centre is the origin a new pattern starts with, which only stands there until one is picked. */
+      readonly proposed: boolean;
+    }
+  | {
+      readonly kind: 'line';
+      /** The line, as found on its turn; none until one is picked, because no line stands out. */
+      readonly line: Seen | null;
+    };
 
 /** Where the instances lie. */
 export type PatternLayoutDraft =
   | { readonly kind: 'linear'; readonly first: DirectionDraft; readonly second: DirectionDraft | null }
   | {
       readonly kind: 'circular';
-      /** The centre; none after it was taken out, until another is picked. */
-      readonly center: PickedCenter | null;
-      /** Whether the centre is the origin a new pattern starts with, which only stands there until one is picked. */
-      readonly proposed: boolean;
+      readonly axis: AxisDraft;
       readonly count: number;
+      /** The expression of variables the number of instances follows, as typed; none if it follows none. */
+      readonly countExpression: string | null;
       /** The step; none where the pattern divides the full turn. */
       readonly turn: TurnDraft | null;
+    }
+  | {
+      readonly kind: 'curve';
+      /** The curve, as found on its turn; none until one is picked. */
+      readonly path: Seen | null;
+      /** Evenly over the curve, or by a distance along it. */
+      readonly spacing: CurveSpacing;
+      /** The distance along the curve in mm, kept while the instances lie evenly. */
+      readonly size: number;
+      /** The expression of variables the distance follows, as typed; none if it follows none. */
+      readonly sizeExpression: string | null;
+      /** From the end of the curve towards its start. */
+      readonly reverse: boolean;
+      /** Whether the instances turn with the tangent of the curve; else they are shifted. */
+      readonly turned: boolean;
+      readonly count: number;
+      /** The expression of variables the number of instances follows, as typed; none if it follows none. */
+      readonly countExpression: string | null;
     };
+
+/** How far apart the instances along a curve lie: evenly over all of it, or by a distance. */
+export type CurveSpacing = Revived<SketchCurveSpacing>['type'];
 
 /** A circular layout of a pattern. */
 export type CircularDraft = Extract<PatternLayoutDraft, { readonly kind: 'circular' }>;
+
+/** A layout along a curve. */
+export type CurveDraft = Extract<PatternLayoutDraft, { readonly kind: 'curve' }>;
 
 /** A pattern of the open sketch as its page holds it. */
 export interface PatternDraft {
@@ -113,6 +168,61 @@ export function changedPattern(draft: PatternDraft, change: Partial<PatternDraft
   return { ...draft, ...change, changed: true };
 }
 
+/** What a click in the view changed of a pattern: the pattern as the page held it before the click and after it. */
+export interface PatternClick {
+  readonly before: PatternDraft;
+  readonly after: PatternDraft;
+}
+
+/** What is picked now without what a click added to `before` to make it `after`, and with what the click took out. */
+function withoutChange<T>(
+  now: readonly T[],
+  { before, after }: { readonly before: readonly T[]; readonly after: readonly T[] },
+  same: (a: T, b: T) => boolean,
+): readonly T[] {
+  const isIn = (picks: readonly T[], pick: T) => picks.some((other) => same(other, pick));
+  return [
+    ...now.filter((pick) => isIn(before, pick) || !isIn(after, pick)),
+    ...before.filter((pick) => !isIn(after, pick) && !isIn(now, pick)),
+  ];
+}
+
+/**
+ * The draft with a click taken back: what it picked is out, what it took out or replaced is there again. What was
+ * changed on the page since, e.g. a number, stays.
+ *
+ * # Cost
+ * O(picks²).
+ */
+export function withoutClick(draft: PatternDraft, { before, after }: PatternClick): PatternDraft {
+  const { layout } = draft;
+  const seeds = withoutChange(
+    draft.seeds,
+    { before: before.seeds, after: after.seeds },
+    (a: NameId, b: NameId) => a === b,
+  );
+  const skipped = withoutChange(draft.skipped, { before: before.skipped, after: after.skipped }, sameInstance);
+  const direction = (slot: PatternSlot): DirectionDraft | null => {
+    const [now, was, became] = [draft, before, after].map((held) => directionIn(held, slot));
+    return now && was && became && was.along !== became.along ? { ...now, along: was.along } : (now ?? null);
+  };
+  const turnedBack = (): PatternLayoutDraft => {
+    if (layout.kind === 'linear') {
+      return { ...layout, first: direction('first') ?? layout.first, second: direction('second') };
+    }
+    const [was, became] = [before.layout, after.layout];
+    if (layout.kind === 'curve') {
+      return was.kind === 'curve' && became.kind === 'curve' && was.path !== became.path
+        ? { ...layout, path: was.path }
+        : layout;
+    }
+    return was.kind === 'circular' && became.kind === 'circular' && was.axis !== became.axis
+      ? { ...layout, axis: was.axis }
+      : layout;
+  };
+  return changedPattern(draft, { seeds, skipped, layout: turnedBack() });
+}
+
 /** A new direction, horizontal as the first and vertical as the second. */
 const NEW_DIRECTION: DirectionDraft = {
   along: null,
@@ -121,21 +231,50 @@ const NEW_DIRECTION: DirectionDraft = {
   size: DEFAULT_LINEAR_SPACING,
   spacing: 'step',
   count: DEFAULT_LINEAR_COUNT,
+  countExpression: null,
 };
 
 /**
- * A new pattern of the entities `seeds`: along one horizontal direction, or on a full turn about the origin of the
- * sketch.
+ * What a new circular pattern of the sketch turns about: the origin, or in a 3D sketch a line, which the user has to
+ * pick.
+ */
+function newAxis({ origin, sketch }: SketchLookup): AxisDraft {
+  return sketch.space === 'spatial'
+    ? { kind: 'line', line: null }
+    : { kind: 'center', center: centerAt(origin), proposed: true };
+}
+
+/** The layout of a new pattern (see `newPattern`). */
+function newLayout(kind: PatternKind, lookup: SketchLookup): PatternLayoutDraft {
+  switch (kind) {
+    case 'linear':
+      return { kind, first: NEW_DIRECTION, second: null };
+    case 'circular':
+      return { kind, axis: newAxis(lookup), count: DEFAULT_CIRCULAR_COUNT, countExpression: null, turn: null };
+    case 'curve':
+      return {
+        kind,
+        path: null,
+        spacing: 'even',
+        size: DEFAULT_LINEAR_SPACING,
+        sizeExpression: null,
+        reverse: false,
+        turned: true,
+        count: DEFAULT_CIRCULAR_COUNT,
+        countExpression: null,
+      };
+  }
+}
+
+/**
+ * A new pattern of the entities `seeds`: along one horizontal direction, on a full turn about the origin of the sketch,
+ * in a 3D sketch about a line that is still to pick, or evenly over a curve that is still to pick, turned with it.
  *
  * # Preconditions
  * None.
  */
 export function newPattern(kind: PatternKind, seeds: readonly NameId[], lookup: SketchLookup): PatternDraft {
-  const layout: PatternLayoutDraft =
-    kind === 'linear'
-      ? { kind, first: NEW_DIRECTION, second: null }
-      : { kind, center: centerAt(lookup.origin), proposed: true, count: DEFAULT_CIRCULAR_COUNT, turn: null };
-  return { pattern: null, seeds, layout, skipped: [], changed: false };
+  return { pattern: null, seeds, layout: newLayout(kind, lookup), skipped: [], changed: false };
 }
 
 /** The step of a direction or of a turn as the sketch reports it. */
@@ -160,31 +299,60 @@ function keptStep({ dimension, spacing }: StepView, lookup: SketchLookup, size: 
  * `lookup` is that of the sketch that holds the pattern.
  */
 export function existingPattern(view: Revived<SketchPatternView>, lookup: SketchLookup): PatternDraft {
-  const { layout } = view;
-  const direction = ({ step, count }: { readonly step: StepView; readonly count: number }): DirectionDraft => {
+  const { layout, expressions } = view;
+  const direction = (
+    { step, count }: { readonly step: StepView; readonly count: number },
+    countExpression: string | null,
+  ): DirectionDraft => {
     const { dimension, ...held } = keptStep(step, lookup, DEFAULT_LINEAR_SPACING);
-    return { ...held, along: null, kept: { dimension }, count };
+    return { ...held, along: null, kept: { dimension }, count, countExpression };
   };
-  const turn = (step: StepView, center: NameId): TurnDraft => {
-    const { dimension, ...held } = keptStep(step, lookup, DEFAULT_OPENING);
-    return { ...held, kept: { dimension, center } };
+  const circular = (
+    axis: AxisDraft,
+    about: NameId,
+    { count, turn }: { readonly count: number; readonly turn: StepView | null },
+  ): PatternLayoutDraft => {
+    const around = { kind: 'circular', axis, count, countExpression: expressions.first } as const;
+    if (turn === null) {
+      return { ...around, turn };
+    }
+    const { dimension, ...held } = keptStep(turn, lookup, DEFAULT_OPENING);
+    return { ...around, turn: { ...held, kept: { dimension, about } } };
   };
-  return {
-    pattern: view.name,
-    seeds: view.seeds,
-    layout:
-      layout.type === 'linear'
-        ? { kind: 'linear', first: direction(layout.first), second: layout.second && direction(layout.second) }
-        : {
-            kind: 'circular',
-            center: centerAt(layout.center),
-            proposed: false,
-            count: layout.count,
-            turn: layout.turn && turn(layout.turn, layout.center),
-          },
-    skipped: view.skipped,
-    changed: false,
+  const read = (): PatternLayoutDraft => {
+    switch (layout.type) {
+      case 'linear':
+        return {
+          kind: 'linear',
+          first: direction(layout.first, expressions.first),
+          second: layout.second && direction(layout.second, expressions.second),
+        };
+      case 'circular':
+        return circular({ kind: 'center', center: centerAt(layout.center), proposed: false }, layout.center, layout);
+      case 'circularAboutLine':
+        return circular({ kind: 'line', line: { name: layout.axis, turn: 0 } }, layout.axis, layout);
+      case 'alongCurve': {
+        const { path, spacing, reverse, turned: turns, count } = layout;
+        return {
+          kind: 'curve',
+          path: { name: path, turn: 0 },
+          spacing: spacing.type,
+          size: spacing.type === 'distance' ? spacing.distance : DEFAULT_LINEAR_SPACING,
+          sizeExpression: expressions.distance,
+          reverse,
+          turned: turns,
+          count,
+          countExpression: expressions.first,
+        };
+      }
+    }
   };
+  return { pattern: view.name, seeds: view.seeds, layout: read(), skipped: view.skipped, changed: false };
+}
+
+/** The object of the sketch or of the model a circular pattern turns about, as the page lists it; none without one. */
+function axisShown(axis: AxisDraft): NameId | null {
+  return (axis.kind === 'center' ? axis.center?.shown : axis.line?.name) ?? null;
 }
 
 /** The step there is that a direction keeps: while no other direction is picked. */
@@ -192,9 +360,9 @@ export function keptByDirection({ kept, along }: DirectionDraft): KeptStep | nul
   return along === null ? kept : null;
 }
 
-/** The step there is that a circular pattern keeps: while its centre stays. */
-export function keptByTurn({ center, turn }: CircularDraft): KeptStep | null {
-  return turn?.kept && turn.kept.center === center?.shown ? turn.kept : null;
+/** The step there is that a circular pattern keeps: while what it turns about stays. */
+export function keptByTurn({ axis, turn }: CircularDraft): KeptStep | null {
+  return turn?.kept && turn.kept.about === axisShown(axis) ? turn.kept : null;
 }
 
 /** The step with the other spacing, so long that the instances stay where they are: of `count` of them. */
@@ -233,6 +401,11 @@ export function withTurnKind(layout: CircularDraft, kind: TurnKind): CircularDra
   return { ...layout, turn: withSpacing(turn ?? between, kind, count) };
 }
 
+/** What a circular pattern turns about with nothing picked. */
+function withoutAxis({ kind }: AxisDraft): AxisDraft {
+  return kind === 'center' ? { kind, center: null, proposed: false } : { kind, line: null };
+}
+
 /** The operation that gives the dimension of a step there is its number on the page, where the user changed it. */
 function sizeOps(kept: KeptStep | null, { size }: StepDraft): readonly Op[] {
   const dimension = kept?.dimension ?? null;
@@ -255,6 +428,9 @@ function directionSpec(direction: DirectionDraft): Revived<SketchDirectionSpec> 
 
 /** The operations that give the dimensions of the steps that a layout keeps their numbers on the page. */
 function sizesOps(layout: PatternLayoutDraft): readonly Op[] {
+  if (layout.kind === 'curve') {
+    return [];
+  }
   if (layout.kind === 'circular') {
     return layout.turn ? sizeOps(keptByTurn(layout), layout.turn) : [];
   }
@@ -262,30 +438,63 @@ function sizesOps(layout: PatternLayoutDraft): readonly Op[] {
   return [first, ...(second ? [second] : [])].flatMap((direction) => sizeOps(keptByDirection(direction), direction));
 }
 
-/** The layout as an operation takes it; none while it lacks a centre. */
+/** The layout as an operation takes it; none while it lacks a centre or a line to turn about, or a curve. */
 function layoutSpec(layout: PatternLayoutDraft): Revived<SketchPatternSpec> | null {
   if (layout.kind === 'linear') {
     const { first, second } = layout;
     return { type: 'linear', first: directionSpec(first), second: second && directionSpec(second) };
   }
-  const { center, count, turn } = layout;
-  if (center === null) {
-    return null;
+  if (layout.kind === 'curve') {
+    const { path, count, spacing, size, reverse, turned: turns } = layout;
+    return (
+      path && {
+        type: 'alongCurve',
+        path: turned(named(path.name), path.turn),
+        count,
+        spacing: spacing === 'even' ? { type: 'even' } : { type: 'distance', distance: size },
+        reverse,
+        turned: turns,
+      }
+    );
   }
-  return {
-    type: 'circular',
-    center: center.ref,
+  const { axis, count, turn } = layout;
+  const spread: Pick<Extract<Revived<SketchPatternSpec>, { readonly type: 'circular' }>, 'count' | 'turn'> = {
     count,
     turn: turn && {
       step: keptByTurn(layout) ? { type: 'kept' } : { type: 'new', reverse: turn.reverse, angle: turn.size },
       spacing: turn.spacing,
     },
   };
+  if (axis.kind === 'center') {
+    return axis.center && { type: 'circular', center: axis.center.ref, ...spread };
+  }
+  return axis.line && { type: 'circularAboutLine', axis: turned(named(axis.line.name), axis.line.turn), ...spread };
+}
+
+/** The expressions the numbers of a layout follow, as an operation takes them. */
+function expressionsOf(layout: PatternLayoutDraft): SketchPatternExpressions {
+  switch (layout.kind) {
+    case 'linear':
+      return {
+        first: layout.first.countExpression,
+        second: layout.second?.countExpression ?? null,
+        distance: null,
+      };
+    case 'circular':
+      return { first: layout.countExpression, second: null, distance: null };
+    case 'curve':
+      return {
+        first: layout.countExpression,
+        second: null,
+        distance: layout.spacing === 'distance' ? layout.sizeExpression : null,
+      };
+  }
 }
 
 /**
  * The operations that make the pattern as the page holds it, one step of the history: a new one, or the one there is
- * changed, with the numbers of the dimensions of its steps. None while it lacks something: an entity or a centre.
+ * changed, with the numbers of the dimensions of its steps. None while it lacks something: an entity, a centre or a
+ * line to turn about, a curve.
  *
  * # Preconditions
  * None; the kernel checks the numbers.
@@ -298,6 +507,7 @@ export function patternOps(draft: PatternDraft): readonly Op[] | null {
   const what = {
     seeds: draft.seeds.map((name) => named(name)),
     layout,
+    expressions: expressionsOf(draft.layout),
     skipped: draft.skipped.map(({ first, second }) => ({ first, second })),
   };
   return draft.pattern === null
@@ -322,21 +532,36 @@ export function revisedPattern(draft: PatternDraft, lookup: SketchLookup): Patte
   const held = (direction: DirectionDraft): DirectionDraft =>
     direction.along && !there(direction.along.name) ? { ...direction, along: null } : direction;
   const { layout } = draft;
-  return {
-    ...draft,
-    seeds: draft.seeds.filter(there),
-    layout:
-      layout.kind === 'linear'
-        ? { ...layout, first: held(layout.first), second: layout.second && held(layout.second) }
-        : { ...layout, center: layout.center && there(layout.center.shown) ? layout.center : null },
+  const isAxisThere = ({ axis }: CircularDraft) => {
+    const shown = axisShown(axis);
+    return shown === null || there(shown);
   };
+  const revised = (): PatternLayoutDraft => {
+    switch (layout.kind) {
+      case 'linear':
+        return { ...layout, first: held(layout.first), second: layout.second && held(layout.second) };
+      case 'circular':
+        return { ...layout, axis: isAxisThere(layout) ? layout.axis : withoutAxis(layout.axis) };
+      case 'curve':
+        return { ...layout, path: layout.path && there(layout.path.name) ? layout.path : null };
+    }
+  };
+  return { ...draft, seeds: draft.seeds.filter(there), layout: revised() };
 }
 
 /** Everything the user picked for the pattern, to emphasize in the view. */
 export function patternPicks({ seeds, layout }: PatternDraft): readonly NameId[] {
-  const others =
-    layout.kind === 'linear' ? [layout.first.along?.name, layout.second?.along?.name] : [layout.center?.shown];
-  return [...seeds, ...others.filter((name) => name !== undefined)];
+  const others = () => {
+    switch (layout.kind) {
+      case 'linear':
+        return [layout.first.along?.name, layout.second?.along?.name];
+      case 'circular':
+        return [axisShown(layout.axis)];
+      case 'curve':
+        return [layout.path?.name];
+    }
+  };
+  return [...seeds, ...others().filter((name) => name !== undefined && name !== null)];
 }
 
 /**
@@ -474,6 +699,11 @@ export function withCircular(draft: PatternDraft, change: (layout: CircularDraft
   return draft.layout.kind === 'circular' ? changedPattern(draft, { layout: change(draft.layout) }) : draft;
 }
 
+/** The draft with its layout along a curve changed; the draft itself where it is another. */
+export function withCurve(draft: PatternDraft, change: (layout: CurveDraft) => CurveDraft): PatternDraft {
+  return draft.layout.kind === 'curve' ? changedPattern(draft, { layout: change(draft.layout) }) : draft;
+}
+
 /** The field of the line the direction in `slot` runs along; `kept` for the hint of a direction that has a step. */
 function directionField(slot: PatternSlot, kept: boolean): PatternField {
   return {
@@ -498,48 +728,98 @@ function directionField(slot: PatternSlot, kept: boolean): PatternField {
   };
 }
 
+/** What a field of the point or the line that a circular pattern turns about shows, and how it is emptied. */
+const AXIS: Pick<PatternField, 'items' | 'vacant' | 'remove'> = {
+  items({ layout }) {
+    const name = layout.kind === 'circular' ? axisShown(layout.axis) : null;
+    return name === null ? [] : [{ kind: 'name', name }];
+  },
+  vacant: ({ layout }) =>
+    layout.kind === 'circular' &&
+    (axisShown(layout.axis) === null || (layout.axis.kind === 'center' && layout.axis.proposed)),
+  remove: (draft) => withCircular(draft, (layout) => ({ ...layout, axis: withoutAxis(layout.axis) })),
+};
+
 /** The field of the centre of a circular pattern, which a pick replaces. */
 const CENTER: PatternField = {
+  ...AXIS,
   id: 'patternCenter',
   label: 'sketch.pattern.center',
   hint: 'sketch.pattern.centerHint',
-  items: ({ layout }) =>
-    layout.kind === 'circular' && layout.center ? [{ kind: 'name', name: layout.center.shown }] : [],
-  vacant: ({ layout }) => layout.kind === 'circular' && (layout.proposed || layout.center === null),
-  remove: (draft) => withCircular(draft, (layout) => ({ ...layout, center: null })),
   pick(draft, input, lookup) {
     const center = centerUnder(input, lookup);
-    return center && withCircular(draft, (layout) => ({ ...layout, center, proposed: false }));
+    return (
+      center && withCircular(draft, (layout) => ({ ...layout, axis: { kind: 'center', center, proposed: false } }))
+    );
+  },
+};
+
+/** The field of the line a circular pattern of a 3D sketch turns about, which a pick replaces. */
+const LINE: PatternField = {
+  ...AXIS,
+  id: 'patternAxis',
+  label: 'pattern.axis',
+  hint: 'sketch.pattern.axisHint',
+  takes: isLine,
+  pick(draft, { hit }, lookup) {
+    const line = lineUnder(hit, lookup);
+    return line && withCircular(draft, (layout) => ({ ...layout, axis: { kind: 'line', line } }));
+  },
+};
+
+/** The field of the curve a pattern goes along, which a pick replaces. */
+const PATH: PatternField = {
+  id: 'patternPath',
+  label: 'sketch.pattern.path',
+  hint: 'sketch.pattern.pathHint',
+  items: ({ layout }) => (layout.kind === 'curve' && layout.path ? [{ kind: 'name', name: layout.path.name }] : []),
+  vacant: ({ layout }) => layout.kind === 'curve' && layout.path === null,
+  remove: (draft) => withCurve(draft, (layout) => ({ ...layout, path: null })),
+  takes: isPath,
+  pick(draft, { hit }, lookup) {
+    const path = pathUnder(hit, lookup);
+    return path && withCurve(draft, (layout) => ({ ...layout, path }));
   },
 };
 
 /** The fields of the page that take picks. */
 export interface PatternFields {
   readonly seeds: PatternField;
-  /** That of the first direction; none in a circular pattern. */
+  /** That of the first direction; none in a pattern of another kind. */
   readonly first: PatternField | null;
   /** That of the second direction; none while there is none. */
   readonly second: PatternField | null;
-  /** That of the centre; none in a linear pattern. */
-  readonly center: PatternField | null;
+  /**
+   * That of what the instances follow: the centre, or in a 3D sketch the line, a circular pattern turns about, or the
+   * curve one goes along; none in a linear pattern.
+   */
+  readonly guide: PatternField | null;
 }
+
+/** The fields of a pattern whose instances follow what `guide` takes. */
+const following = (guide: PatternField): PatternFields => ({ seeds: SEEDS, first: null, second: null, guide });
 
 /** The fields of the page of a pattern as it is now. */
 export function patternFields({ layout }: PatternDraft): PatternFields {
-  return layout.kind === 'linear'
-    ? {
+  switch (layout.kind) {
+    case 'linear':
+      return {
         seeds: SEEDS,
         first: directionField('first', layout.first.kept !== null),
         second: layout.second && directionField('second', layout.second.kept !== null),
-        center: null,
-      }
-    : { seeds: SEEDS, first: null, second: null, center: CENTER };
+        guide: null,
+      };
+    case 'circular':
+      return following(layout.axis.kind === 'center' ? CENTER : LINE);
+    case 'curve':
+      return following(PATH);
+  }
 }
 
 /** The field with the id `id`, if the page has it now. */
 export function patternField(draft: PatternDraft, id: string | null): PatternField | null {
-  const { seeds, first, second, center } = patternFields(draft);
-  return [seeds, first, second, center].find((field) => field?.id === id) ?? null;
+  const { seeds, first, second, guide } = patternFields(draft);
+  return [seeds, first, second, guide].find((field) => field?.id === id) ?? null;
 }
 
 /**
@@ -547,6 +827,6 @@ export function patternField(draft: PatternDraft, id: string | null): PatternFie
  * says where the instances go.
  */
 export function firstField(draft: PatternDraft): string {
-  const { seeds, first, center } = patternFields(draft);
-  return (draft.seeds.length === 0 ? null : (first ?? center))?.id ?? seeds.id;
+  const { seeds, first, guide } = patternFields(draft);
+  return (draft.seeds.length === 0 ? null : (first ?? guide))?.id ?? seeds.id;
 }
