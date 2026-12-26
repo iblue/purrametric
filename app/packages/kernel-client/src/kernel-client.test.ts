@@ -12,6 +12,7 @@ import type { AutosaveStorage, KeptPart } from './autosave';
 import {
   ASSEMBLY_FORMAT,
   AUTOSAVE_TAG,
+  type BusyState,
   changedPart,
   changesDocument,
   type ClientEvent,
@@ -101,6 +102,11 @@ function setup(
     () => fonts,
   );
   return { transport, events, client, types: () => events.map((event) => event.type).filter((t) => t !== 'log') };
+}
+
+/** What the client last told its listener to be busy with, or null. */
+function busy(events: readonly ClientEvent[]): BusyState | null {
+  return events.findLast((event) => event.type === 'busy')?.busy ?? null;
 }
 
 /** A client whose kept part is open, on a kernel that answers as `script` once `cut` was called. */
@@ -594,6 +600,107 @@ describe('KernelClient', () => {
       sentAt: null,
       detail: 'dropped by cancel',
     });
+  });
+
+  it('gives up a running request that only shows something at once, however long its reply takes', async () => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === 'refresh' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    transport.stopsInPlace = true;
+    transport.stopArrives = false;
+    await client.connect();
+    const running = client.request({ type: 'refresh', quality: { chord: 1, angle: 1 } });
+    const command = client.request({ type: 'undo', quality: null });
+    await settle();
+    expect(client.cancel()).toBe(true);
+    // The reply is still on its way: the request has ended for the user, and the command that waits is what runs now.
+    expect((await running).kind).toBe('cancelled');
+    expect(transport.holding).toBe(true);
+    expect(events.at(-1)).toEqual({ type: 'stopped' });
+    expect(busy(events)).toMatchObject({ type: 'undo', cancellable: true });
+    // The kernel takes one request of a session at a time: the command is sent once the reply is there.
+    expect(transport.requestsOf('undo')).toHaveLength(0);
+    transport.release();
+    expect((await command).kind).toBe('ok');
+    expect(client.log.find((entry) => entry.type === 'refresh')).toMatchObject({
+      status: 'cancelled',
+      detail: 'given up',
+    });
+    expect(events.filter((event) => event.type === 'stopped')).toHaveLength(1);
+    // The part changed, so it is saved; after that nothing is left.
+    await settle();
+    expect(busy(events)).toBeNull();
+  });
+
+  it('tells nothing to wait for after a request was given up, and the next one from when it waits', async () => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === 'refresh' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    transport.stopsInPlace = true;
+    transport.stopArrives = false;
+    await client.connect();
+    void client.request({ type: 'refresh', quality: { chord: 1, angle: 1 } });
+    await settle();
+    expect(client.cancel()).toBe(true);
+    expect(busy(events)).toBeNull();
+    const next = client.request({ type: 'featureInput', feature: 1, quality: null }, { replace: 'input' });
+    expect(busy(events)).toMatchObject({ type: 'featureInput' });
+    expect(client.discardPending('input')).toBe(true);
+    expect((await next).kind).toBe('superseded');
+    expect(busy(events)).toBeNull();
+    transport.release();
+    await settle();
+    expect(busy(events)).toBeNull();
+  });
+
+  it('waits for the reply of a command it stops: the reply decides whether the session changed', async () => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === 'undo' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    transport.stopsInPlace = true;
+    transport.stopArrives = false;
+    await client.connect();
+    const running = client.request({ type: 'undo', quality: null });
+    await settle();
+    expect(client.cancel()).toBe(true);
+    expect(busy(events)).toMatchObject({ type: 'undo' });
+    transport.release();
+    expect((await running).kind).toBe('ok');
+    expect(events).not.toContainEqual({ type: 'stopped' });
+  });
+
+  it('gives up the running request of a tag without a word, and leaves the others', async () => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === 'refresh' ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    transport.stopsInPlace = true;
+    await client.connect();
+    const running = client.request({ type: 'refresh', quality: { chord: 1, angle: 1 } }, { replace: 'shown' });
+    const waiting = client.request({ type: 'featureInput', feature: 1, quality: null });
+    await settle();
+    expect(client.giveUp('other')).toBe(false);
+    expect(client.giveUp('shown')).toBe(true);
+    expect((await running).kind).toBe('cancelled');
+    expect((await waiting).kind).toBe('ok');
+    expect(events).not.toContainEqual({ type: 'stopped' });
+    expect(client.giveUp('shown')).toBe(false);
+  });
+
+  it.each([
+    ['a command', { type: 'undo', quality: null }, true],
+    ['a request whose stop would end the session', { type: 'refresh', quality: { chord: 1, angle: 1 } }, false],
+  ] as const)('does not give up %s', async (_, body, stopsInPlace) => {
+    const { client, transport, events } = setup((request) =>
+      request.body.type === body.type ? { kind: 'hold', answer: answer(request) } : answer(request),
+    );
+    transport.stopsInPlace = stopsInPlace;
+    await client.connect();
+    const running = client.request(body, { replace: 'tag' });
+    await settle();
+    expect(client.giveUp('tag')).toBe(false);
+    transport.release();
+    expect((await running).kind).toBe('ok');
+    expect(events.some((event) => event.type === 'sessionLost')).toBe(false);
   });
 
   it('drops nothing when it cannot cancel', async () => {
