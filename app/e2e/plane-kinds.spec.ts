@@ -134,7 +134,15 @@ test('a plane of every way that takes picks is built from a sketch, the base pla
   await expect(page.getByLabel('Angle')).toHaveValue('90');
   await confirmedPlane(page);
 
-  expect((await settled(page)).features.map((feature) => feature.status)).toEqual(Array(6).fill('ok'));
+  // In the plane two sides that meet lie in together; one side alone lies in many planes.
+  await newPlaneOfKind(page, 'In the plane of curves');
+  await clickView(page, onSide);
+  await expect(page.getByRole('alert')).toBeVisible();
+  await clickView(page, { x: beside.x, y: (beside.y + last.y) / 2 });
+  await expect(page.getByRole('listbox', { name: 'Curves', exact: true }).getByRole('option')).toHaveCount(2);
+  await confirmedPlane(page);
+
+  expect((await settled(page)).features.map((feature) => feature.status)).toEqual(Array(7).fill('ok'));
 });
 
 /** The definition the open page of a plane holds, and the number of objects in its list of picks, none without one. */

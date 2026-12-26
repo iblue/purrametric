@@ -431,7 +431,7 @@ mod tests {
             let nodes = case.nodes();
             let change = InterpolationChange::new(&nodes, &case.points, case.ends(), NodeRule::Centripetal, REACH);
             for t in [0.0, 0.31, 0.5, 1.0] {
-                let zero = Mat3 { values: [0.0; 9] };
+                let zero = Mat3::ZERO;
                 let sum = change
                     .at(t)
                     .iter()

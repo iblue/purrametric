@@ -10445,7 +10445,7 @@ fn the_ways_to_make_a_plane_of_picked_objects_can_be_inserted_as_they_are() {
         let (inserted, _) = part(ui.send(RequestBody::Edit {
             edit: FeatureEdit::Insert {
                 spec: FeatureSpec::Plane {
-                    definition,
+                    definition: definition.clone(),
                     flip: false,
                 },
                 expressions: Vec::new(),
@@ -10742,7 +10742,7 @@ fn a_plane_of_every_kind_is_built_on_a_sketch_and_survives_the_file() {
     ];
     for (at, definition) in definitions.into_iter().enumerate() {
         let spec = FeatureSpec::Plane {
-            definition,
+            definition: definition.clone(),
             flip: false,
         };
         let (inserted, _) = part(ui.send(RequestBody::Edit {

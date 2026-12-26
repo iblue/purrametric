@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, JointKind, Line};
+use pm_geometry::{Curve, CurveEval, CurvePart, CurvesPlane, JointKind, Line, NearestPlane, Plane, Surface};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact,
@@ -16,7 +16,7 @@ use pm_operations::BoundaryCurve;
 use pm_topology::FaceId;
 
 use crate::axis_choice::{AxisChoice, ChosenAxis};
-use crate::error::{FeatureError, ParameterError};
+use crate::error::{FeatureError, FeatureWarning, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
@@ -24,6 +24,11 @@ use crate::plane_choice::{BasePlane, ChosenPlane, PLANE_EXTENT, PlaneChoice, Poi
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 use crate::state::{PlaneEntry, RangedCurve, State};
+
+/// How many times as wide as far off it curves that are not quite flat lie in the plane they come nearest to, at least,
+/// for it to be their plane: below, another plane turned by about a fiftieth of a radian, a degree, comes as near to
+/// them, and they look twisted, not flat. A pure number, for curves of any size.
+const FLAT_SPREAD: f64 = 50.0;
 
 /// How a construction plane is made. Each construction brings its own references and parameters; the same object (a
 /// plane with a name) results from all of them.
@@ -67,6 +72,14 @@ pub enum PlaneDefinition {
         /// The point it passes through.
         point: PointChoice,
     },
+    /// The plane curves lie in together, e.g. of an arc, or of the edges around an opening. Curves that are not quite
+    /// flat give the plane they come nearest to, with a warning that says how far they leave it
+    /// ([`FeatureWarning::PlaneNearCurves`]).
+    OfCurves {
+        /// The curves, at least one: edges, entities of a sketch or construction curves
+        /// ([`PlaneFeature::CURVE_KINDS`]).
+        curves: Vec<Reference>,
+    },
     /// In the middle of objects.
     Middle {
         /// Of what.
@@ -101,6 +114,7 @@ holds_references!(PlaneDefinition:
     PlaneDefinition::ThreePoints { points } => [points],
     PlaneDefinition::NormalToLine { line, point } => [line, point],
     PlaneDefinition::NormalToCurve { curve, point } => [curve, point],
+    PlaneDefinition::OfCurves { curves } => [curves],
     PlaneDefinition::Middle { of } => [of],
     PlaneDefinition::AtAngle { line, from, .. } => [line, from],
     PlaneDefinition::Fixed { .. } => [],
@@ -365,6 +379,40 @@ impl<'c, 'r> PlaneInputs<'c, 'r> {
         Ok((self.ctx.input().curve_pieces(hit)?, hit))
     }
 
+    /// The pieces of the curves of the next `count` references, of the kinds [`PlaneFeature::CURVE_KINDS`], with the
+    /// planes that hold curves by their making, in the order of the curves: of an entity the plane of its sketch, of an
+    /// Edge those of its planar Faces, their normals out of the material. Such a plane tells which side it faces.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`]; [`FeatureError::Sketch`] if an entity gives no curve; [`ParameterError::NoCurve`]
+    /// for an object without a curve, a point entity.
+    fn curves(&mut self, count: usize) -> Result<(Vec<BoundaryCurve>, Vec<Plane>), FeatureError> {
+        let (mut pieces, mut planes) = (Vec::new(), Vec::new());
+        for _ in 0..count {
+            let (chain, hit) = self.chain()?;
+            let input = self.ctx.input();
+            let Some(chain) = chain else {
+                return Err(FeatureError::Parameter(ParameterError::NoCurve {
+                    object: input.name_of(hit),
+                }));
+            };
+            pieces.extend(chain);
+            match hit {
+                Located::SketchEntity(sketch, _) => planes.push(Plane::new(*input.sketch_at(sketch).sketch.frame())),
+                Located::Edge(edge) => {
+                    for lane in input.world().edge(edge).lanes() {
+                        if let Surface::Plane(_) = lane.face().surface() {
+                            let plane = ChosenPlane::of_located(input, Located::Face(lane.face().id()))?;
+                            planes.push(Plane::new(plane.frame(false)));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok((pieces, planes))
+    }
+
     /// The line of a choice, by the one rule of [`AxisChoice::chosen`]: a base axis, a straight edge or line of a
     /// sketch, the axis of a circle, an arc or a face of revolution, the line of a dimension. Its place and reach are
     /// those of the curve where the object is an edge or an entity of a sketch ([`PlaneAxis`]).
@@ -437,6 +485,69 @@ impl<'c, 'r> PlaneInputs<'c, 'r> {
         FeatureError::Parameter(ParameterError::NoAxis {
             object: self.ctx.input().name_of(object),
         })
+    }
+}
+
+/// The plane of the curves `pieces`, with how far they leave it where they are not flat within their tolerances:
+///
+/// | Curves | Plane | Its side |
+/// |---|---|---|
+/// | on one line, also of a plane in `known` | [`ParameterError::PlaneUndetermined`]: every plane through it holds them | |
+/// | in one of `known` | that plane | the side it faces |
+/// | in one plane ([`Plane::of_curves`]) | that plane | that of the nearest base plane |
+/// | in none, [`FLAT_SPREAD`] times as wide as far off the plane they come nearest to ([`Plane::nearest_to_curves`]) | that one, and how far they leave it | that of the nearest base plane |
+/// | in none, farther off it | [`ParameterError::CurvesInNoPlane`] | |
+///
+/// # Preconditions
+/// At least one piece.
+///
+/// # Errors
+/// See the table.
+///
+/// # Cost
+/// Twice that of [`Plane::of_curves`] and, for curves in no plane, that of [`Plane::nearest_to_curves`].
+fn plane_of_curves(pieces: &[BoundaryCurve], known: &[Plane]) -> Result<(ChosenPlane, Option<f64>), FeatureError> {
+    let parts: Vec<CurvePart<'_>> = pieces
+        .iter()
+        .map(|piece| CurvePart {
+            curve: &piece.curve,
+            t0: piece.t0,
+            t1: piece.t1,
+            tol: piece.tol,
+        })
+        .collect();
+    let without_side = |plane: &Plane| {
+        let normal = plane.frame().z();
+        let outward = BasePlane::nearest(normal).normal();
+        let along = match classify(normal.dot(outward), ANGULAR_RESOLUTION) {
+            Comparison::Greater => normal,
+            Comparison::Less => -normal,
+            Comparison::Within => panic!("a direction lies within 55° of the normal of the nearest base plane"),
+        };
+        ChosenPlane::free(plane.frame().origin(), along)
+    };
+    let known = match Plane::of_curves(&parts, known) {
+        CurvesPlane::Known(index) => Some(known[index].frame()),
+        CurvesPlane::In(_) | CurvesPlane::Straight { .. } | CurvesPlane::Off(_) | CurvesPlane::AtTolerance(_) => None,
+    };
+    match (Plane::of_curves(&parts, &[]), known) {
+        (CurvesPlane::Straight { .. }, _) => Err(undetermined()),
+        (_, Some(frame)) => Ok((ChosenPlane::free(frame.origin(), frame.z()), None)),
+        (CurvesPlane::In(plane), None) => Ok((without_side(&plane), None)),
+        (CurvesPlane::Off(_) | CurvesPlane::AtTolerance(_), None) => {
+            let NearestPlane {
+                plane,
+                deviation,
+                width,
+            } = Plane::nearest_to_curves(&parts);
+            match compare_with_tolerance(width, FLAT_SPREAD * deviation, LINEAR_RESOLUTION) {
+                Comparison::Greater => Ok((without_side(&plane), Some(deviation))),
+                Comparison::Less | Comparison::Within => {
+                    Err(FeatureError::Parameter(ParameterError::CurvesInNoPlane { deviation }))
+                }
+            }
+        }
+        (CurvesPlane::Known(_), None) => unreachable!("no plane is known where none is given"),
     }
 }
 
@@ -550,6 +661,7 @@ impl PlaneFeature {
             | PlaneDefinition::ThreePoints { .. }
             | PlaneDefinition::NormalToLine { .. }
             | PlaneDefinition::NormalToCurve { .. }
+            | PlaneDefinition::OfCurves { .. }
             | PlaneDefinition::Middle { .. }
             | PlaneDefinition::Fixed { .. } => Vec::new(),
         }
@@ -621,6 +733,21 @@ impl PlaneFeature {
                     tangent_nearest(inputs.ctx.input(), hit, &pieces, through).ok_or_else(undetermined)?;
                 inputs.around.push(at);
                 Ok(ChosenPlane::free(through, tangent))
+            }
+            PlaneDefinition::OfCurves { curves } => {
+                if curves.is_empty() {
+                    return Err(undetermined());
+                }
+                let (pieces, known) = inputs.curves(curves.len())?;
+                let (plane, deviation) = plane_of_curves(&pieces, &known)?;
+                for piece in &pieces {
+                    let bounds = piece.curve.bounding_box(piece.t0, piece.t1);
+                    inputs.around.extend(bounds.corners());
+                }
+                if let Some(deviation) = deviation {
+                    inputs.ctx.warn(FeatureWarning::PlaneNearCurves { deviation });
+                }
+                Ok(plane)
             }
             PlaneDefinition::Middle { of } => match of {
                 PlaneMiddle::Planes {
@@ -710,6 +837,8 @@ impl PlaneFeature {
     ///    - [`PlaneDefinition::ThreePoints`]: the plane through them, as [`ChosenPlane::through_points`] has it.
     ///    - [`PlaneDefinition::NormalToLine`], [`PlaneDefinition::NormalToCurve`]: the direction of the line or the
     ///      tangent of the curve at the place nearest to the point as the normal, through the point.
+    ///    - [`PlaneDefinition::OfCurves`]: the plane that holds the curves, or, where they are not quite flat, the one
+    ///      they come nearest to with the warning [`FeatureWarning::PlaneNearCurves`] ([`plane_of_curves`]).
     ///    - [`PlaneDefinition::Middle`]: see [`PlaneMiddle`].
     ///    - [`PlaneDefinition::AtAngle`]: the plane at the angle 0 ([`AngleFrom`], [`zero_normal`]) turned about the line,
     ///      against its direction with `reverse`.
@@ -727,12 +856,13 @@ impl PlaneFeature {
     /// # Errors
     /// [`ParameterError::DistanceNegative`]; [`FeatureError::Reference`] with the index of the reference, with
     /// [`crate::ReferenceError::WrongKind`] if it is not of a kind its place takes; [`ParameterError::NotPlanarFace`];
-    /// [`ParameterError::NoAxis`]; [`ParameterError::NoCurve`]; [`FeatureError::Sketch`] if an entity gives no curve;
-    /// [`ParameterError::PlaneUndetermined`].
+    /// [`ParameterError::NoAxis`]; [`ParameterError::NoCurve`]; [`ParameterError::CurvesInNoPlane`];
+    /// [`FeatureError::Sketch`] if an entity gives no curve; [`ParameterError::PlaneUndetermined`].
     ///
     /// # Cost
     /// The resolution of the references and, for a face, a box of it, O(lanes of the face); for a curve a projection
-    /// onto it; O(1) otherwise.
+    /// onto it; for the plane of curves that of [`Plane::of_curves`] and, where they are not flat, a sampling of them;
+    /// O(1) otherwise.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         let mut inputs = PlaneInputs::new(ctx);
         let plane = self.plane(&mut inputs)?;
@@ -790,6 +920,7 @@ impl PlaneFeature {
             | PlaneDefinition::ThreePoints { .. }
             | PlaneDefinition::NormalToLine { .. }
             | PlaneDefinition::NormalToCurve { .. }
+            | PlaneDefinition::OfCurves { .. }
             | PlaneDefinition::Middle { .. }
             | PlaneDefinition::Fixed { .. } => Ok(Vec::new()),
         }

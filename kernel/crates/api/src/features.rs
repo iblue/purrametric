@@ -123,6 +123,7 @@ fn definition_names(definition: &PlaneDefinition) -> Vec<NameId> {
             curve: line,
             point: through,
         } => line.iter().copied().chain(point(through)).collect(),
+        PlaneDefinition::OfCurves { curves } => curves.clone(),
         PlaneDefinition::Middle { of } => match of {
             PlaneMiddle::Planes { first, second, .. } => plane(first).into_iter().chain(plane(second)).collect(),
             PlaneMiddle::Line { line } => line.iter().copied().collect(),

@@ -2649,7 +2649,7 @@ impl Implicit<'_> {
             ) == Ordering::Greater
         };
         match self {
-            Implicit::Plane(_) => return Some(Mat3 { values: [0.0; 9] }),
+            Implicit::Plane(_) => return Some(Mat3::ZERO),
             Implicit::Cone(cone) => {
                 let frame = cone.frame();
                 let (rho, n) = frame.radial_of(frame.local(p));

@@ -966,6 +966,7 @@ export const en = {
   'plane.kind.threePoints': 'Through three points',
   'plane.kind.normalToLine': 'Perpendicular to a line',
   'plane.kind.normalToCurve': 'Perpendicular to a curve',
+  'plane.kind.ofCurves': 'In the plane of curves',
   'plane.kind.middle': 'In the middle',
   'plane.kind.atAngle': 'Through a line at an angle',
   'plane.kind.fixed': 'Fixed, taken in context',
@@ -986,6 +987,8 @@ export const en = {
   'plane.lineHint': 'Pick a straight edge or a line of a sketch, or a circle, an arc or a round face for its axis.',
   'plane.curve': 'Curve',
   'plane.curveHint': 'Pick an edge, a curve of a sketch or a construction curve.',
+  'plane.curves': 'Curves',
+  'plane.curvesHint': 'Pick one or more edges, curves of sketches or construction curves that lie in one plane.',
   'plane.firstPlane': 'First plane',
   'plane.secondPlane': 'Second plane',
   'plane.from': 'Measured from',
@@ -1901,6 +1904,8 @@ export const en = {
   'error.unknownCode': 'The kernel reported an error without a text here ({code}).',
   'warning.unknownCode': 'The kernel reported a warning without a text here ({code}).',
   'warning.Pattern.InstanceWithoutEffect': 'Instance ({n0}, {n1}) is not made: there {o0} reaches no body.',
+  'warning.Plane.CurvesNotFlat':
+    'The picked curves are not quite flat. This is the plane nearest to them; they leave it by up to {n0} mm.',
   'warning.Mirror.ImageWithoutEffect': 'The mirror image is not made: there {o0} reaches no body.',
   'warning.Freeform.ConditionUnused': 'The condition on {o0} is not used: no chosen face has this edge.',
   'warning.Freeform.EditsBound':
@@ -1963,6 +1968,8 @@ export const en = {
   'error.Parameter.ToleranceAboveBound':
     'The tolerance of {n0} mm is larger than an edge can hold ({n1} mm). Close wider gaps in the model itself.',
   'error.Parameter.DistanceNegative': 'The distance must not be negative (it is {n0} mm).',
+  'error.Parameter.CurvesInNoPlane':
+    'The picked curves are not flat: they leave the nearest plane by up to {n0} mm. Pick a point as well for a plane perpendicular to a curve.',
   'error.Parameter.PlaneUndetermined':
     'These references determine no plane, e.g. points on one line, or a line along the normal of the plane the angle is measured from.',
   'error.Parameter.NoAxis': '{o0} has no axis. Choose a straight edge or a line of a sketch, or a circle or an arc.',

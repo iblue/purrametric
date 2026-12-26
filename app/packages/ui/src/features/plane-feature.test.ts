@@ -84,6 +84,7 @@ describe('withPlaneKind', () => {
       ['threePoints', ['point0', 'point1', 'point2']],
       ['normalToLine', ['normalLine', 'normalLinePoint']],
       ['normalToCurve', ['normalCurve', 'normalCurvePoint']],
+      ['ofCurves', ['ofCurves']],
       ['middle', ['middleFirstPlane', 'middleSecondPlane']],
       ['atAngle', ['angleLine', 'angleFrom']],
     ];
@@ -112,6 +113,9 @@ describe('withPlaneKind', () => {
     expect(withPlaneKind({ type: 'normalToCurve', curve: LINE, point: ON_POINT }, 'normalToLine')).toMatchObject({
       line: LINE,
     });
+    expect(withPlaneKind(onLine, 'ofCurves')).toEqual({ type: 'ofCurves', curves: [LINE] });
+    expect(withPlaneKind({ type: 'ofCurves', curves: [LINE, VERTEX] }, 'normalToCurve')).toMatchObject({ curve: LINE });
+    expect(withPlaneKind(OFFSET, 'ofCurves')).toEqual({ type: 'ofCurves', curves: [] });
   });
 
   it('keeps no axis of the world for a line that must be picked', () => {
@@ -134,6 +138,8 @@ describe('planeComplete', () => {
     expect(planeComplete(specOf(withPlaneKind(OFFSET, 'atAngle')))).toBe(false);
     expect(planeComplete(specOf({ type: 'normalToLine', line: LINE, point: DEFAULT_POINT_CHOICE }))).toBe(true);
     expect(planeComplete(specOf({ type: 'normalToCurve', curve: LINE, point: DEFAULT_POINT_CHOICE }))).toBe(true);
+    expect(planeComplete(specOf({ type: 'ofCurves', curves: [] }))).toBe(false);
+    expect(planeComplete(specOf({ type: 'ofCurves', curves: [LINE] }))).toBe(true);
   });
 
   it('waits for different points', () => {
@@ -192,6 +198,18 @@ describe('the fields of a plane', () => {
     expect(chosen && picked(chosen.definition, 'normalCurve', helix)?.definition).toEqual(normal);
     expect(picked(withPlaneKind(OFFSET, 'normalToLine'), 'normalLine', helix)).toBeNull();
     expect(picked({ type: 'middle', of: withMiddleKind('line') }, 'middleLine', helix)).toBeNull();
+  });
+
+  it('take several curves for the plane they lie in, and one out again when it is picked twice', () => {
+    const one = picked(withPlaneKind(OFFSET, 'ofCurves'), 'ofCurves', { kind: 'edge', name: LINE });
+    expect(one?.definition).toEqual({ type: 'ofCurves', curves: [LINE] });
+    const two = one && picked(one.definition, 'ofCurves', { kind: 'curve', name: POINT });
+    expect(two?.definition).toEqual({ type: 'ofCurves', curves: [LINE, POINT] });
+    expect(two && picked(two.definition, 'ofCurves', { kind: 'edge', name: LINE })?.definition).toEqual({
+      type: 'ofCurves',
+      curves: [POINT],
+    });
+    expect(picked(withPlaneKind(OFFSET, 'ofCurves'), 'ofCurves', { kind: 'vertex', name: VERTEX })).toBeNull();
   });
 
   it('take an edge or a curve of a sketch as a line, and only those', () => {
@@ -275,6 +293,10 @@ describe('the fields of a plane', () => {
       [
         { type: 'middle', of: { type: 'line', line: LINE } },
         { type: 'middle', of: { type: 'line', line: LINE + 100 } },
+      ],
+      [
+        { type: 'ofCurves', curves: [LINE, POINT] },
+        { type: 'ofCurves', curves: [LINE + 100, POINT + 100] },
       ],
     ];
     for (const [definition, renamed] of definitions) {

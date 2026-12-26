@@ -27,6 +27,9 @@ pub struct Mat3 {
 }
 
 impl Mat3 {
+    /// The matrix with every entry 0: what a sum of matrices starts at.
+    pub const ZERO: Mat3 = Mat3 { values: [0.0; 9] };
+
     /// The identity.
     pub const IDENTITY: Mat3 = Mat3 {
         values: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],

@@ -731,7 +731,7 @@ struct ArcChange {
 impl ArcChange {
     /// That of `arc`, which opens by `opening`; none for one whose points give no plane.
     fn of(arc: &ArcEntity<Vec3>, opening: f64) -> Option<ArcChange> {
-        const NONE: Mat3 = Mat3 { values: [0.0; 9] };
+        const NONE: Mat3 = Mat3::ZERO;
         let (to_mid, to_end) = (arc.mid - arc.start, arc.end - arc.start);
         let across = to_mid.cross(to_end);
         let normal = across.normalized()?;

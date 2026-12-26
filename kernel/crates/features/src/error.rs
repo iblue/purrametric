@@ -265,6 +265,12 @@ pub enum ParameterError {
     /// passes through, a line along the normal of the plane an angle is measured from, or an angle that is not a
     /// number.
     PlaneUndetermined,
+    /// Construction plane of curves: the curves lie in no plane, and leave the one they come nearest to too far to give
+    /// it (e.g. a helix, two skew arcs).
+    CurvesInNoPlane {
+        /// How far the curves leave the plane they come nearest to, in mm.
+        deviation: f64,
+    },
     /// Construction plane perpendicular to a line or at an angle about it: the object gives no line, being neither
     /// straight nor a circle, an arc or a face of revolution with an axis (e.g. a planar face, which gives only a
     /// normal); in the middle of a line: the object is not straight.
@@ -1100,6 +1106,11 @@ pub enum FeatureWarning {
         tolerance: f64,
         /// The number of control points of the closest fit.
         count: usize,
+    },
+    /// Construction plane of curves: the curves are not quite flat, and the plane is the one they come nearest to.
+    PlaneNearCurves {
+        /// How far the curves leave the plane, in mm.
+        deviation: f64,
     },
     /// Edit Curve: moves made on a base with another number of control points act on the control points nearest to
     /// their shares.

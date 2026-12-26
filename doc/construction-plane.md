@@ -21,11 +21,15 @@ A pair is read in the order plane, line, curve, point, whichever was picked firs
 |---|---|
 | plane | parallel at a distance |
 | straight line | at an angle about it; perpendicular through its middle |
-| circle, arc, Face of revolution | at an angle about its axis |
+| circle, arc | the plane it lies in; at an angle about its axis |
+| Face of revolution | at an angle about its axis |
+| another curve | the plane it lies in, or the one it comes nearest to where it is not quite flat |
 | two planes | in the middle: halfway between parallel ones, bisecting crossing ones (the page offers the other bisector) |
 | plane, line | through the line at an angle from the plane |
 | plane, point | parallel through the point |
 | two lines | through the first and parallel to the second, which is through both where they lie in one plane |
+| two circles or arcs | through the axes of both; the plane they lie in together |
+| other curves together: another kind among them, or more than two | the plane they lie in together, or the one they come nearest to |
 | line, point | perpendicular to the line through the point; through both, if the point lies off the line |
 | circle or arc, point on it | perpendicular to the curve at the point; perpendicular to the axis; through the axis and the point |
 | circle or arc, point off it and off its axis | perpendicular to the axis; perpendicular to the curve at the place nearest to the point; through the axis and the point |
@@ -41,6 +45,19 @@ Left out because they make no plane: two lines on each other, three points on on
 
 **Angles.** The angle 0 is the plane through the line and the point or the second line, so these ways start at 0. From a plane, or from nothing, the angle is free and starts at a right angle.
 
+**The plane of curves.** A curve that lies in a plane tells that plane by itself: an arc, the Edge of an opening, a spline. What counts is what the user sees. A curve drawn on a curved Face runs flat to the eye and still leaves every plane by a few hundredths of a millimetre, a hundred times its tolerance; to refuse it is right by the numbers and of no use. So these cases are told apart:
+
+| The curves | The plane | What the page says |
+|---|---|---|
+| lie on one line | none, also where a sketch or a Face holds them: every plane through the line does | with the way chosen by hand the error `PlaneUndetermined` |
+| lie in one plane within their tolerances (`Plane::of_curves`) | that plane | nothing |
+| lie in none, but at least fifty times as wide as far off the plane they come nearest to (`FLAT_SPREAD`) | the nearest one (`Plane::nearest_to_curves`): least squares over the length of the curves, halfway between the farthest places on both sides | a warning with the largest distance (`FeatureWarning::PlaneNearCurves`) |
+| lie farther off it (a helix, two skew arcs) | none: another plane, clearly turned, would come as near | with the way chosen by hand the error `CurvesInNoPlane` with the distance |
+
+The width is measured across the direction the curves extend along most, because it is what holds the plane against a turn about that direction: a long, almost straight curve is far longer than its distance from any plane through it and still tells none.
+
+The side of the normal: a known plane that holds the curves gives its own (of an entity the plane of its sketch, of an Edge its planar Face, out of the material), so that a sketch on the plane of a rim lies as on the Face; without one the plane faces as the nearest base plane does.
+
 ## The page
 
 | Situation | What the page shows |
@@ -48,6 +65,7 @@ Left out because they make no plane: two lines on each other, three points on on
 | New plane from the toolbar | the list "Picked objects" with the selected objects, the way "Automatic", and below it the way the kernel chose with its distance or angle |
 | Nothing picked | a plane parallel to Top at the default distance, which can be confirmed |
 | The picks make no plane (yet) | the picks and a message; no distance, no preview, OK is disabled |
+| The plane is only the nearest to the picked curves | the preview and a warning that says how far the curves leave it |
 | New plane from the context menu of a face or a plane | the way "Parallel at a distance" from that object |
 | Existing plane | the way it is made, with a field for each object |
 
@@ -67,6 +85,7 @@ The frame of a plane, on which sketches lie, has its origin at the foot of the o
 | through three points, halfway between two | the points |
 | perpendicular to a line | the foot of the line, and the point |
 | perpendicular to a curve | the place on the curve, and the point |
+| of curves | the curves |
 | between two planes | both |
 | perpendicular through the middle of a line | the middle |
 | about a line | the line, and the point or the second line; not a plane the angle is only measured from |
@@ -80,7 +99,7 @@ Neither the frame nor the file format changes: the place is computed at every re
 
 ## Open points
 
-- A plane tangent to a Face, with several solutions on a cylinder, and the plane of a circle or a flat curve. Both would join the table: a Face of revolution with a plane or a point, and a circle alone.
+- A plane tangent to a Face, with several solutions on a cylinder. It would join the table: a Face of revolution with a plane or a point.
 - A plane perpendicular to a curve at a share of its length instead of a point. Today it takes a construction point.
 - A plane perpendicular to a plane through two points.
 - A plane perpendicular to a curve through a point that is equally near to several places of it (the centre of a circle or an ellipse) stands at one of them, which the point does not say; the page can still make it when the user chooses the way by hand.

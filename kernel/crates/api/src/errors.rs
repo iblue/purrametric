@@ -512,6 +512,9 @@ impl Coded for ParameterError {
             ParameterError::PlaneUndetermined => {
                 data.segment("PlaneUndetermined");
             }
+            ParameterError::CurvesInNoPlane { deviation } => {
+                data.segment("CurvesInNoPlane").number(*deviation);
+            }
             ParameterError::NoAxis { object } => {
                 data.segment("NoAxis").objects([object]);
             }
@@ -1629,6 +1632,12 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             code: "Curve.ToleranceNotReached".to_string(),
             objects: Vec::new(),
             numbers: vec![*deviation, *tolerance, index_number(*count)],
+            position: None,
+        },
+        FeatureWarning::PlaneNearCurves { deviation } => ErrorView {
+            code: "Plane.CurvesNotFlat".to_string(),
+            objects: Vec::new(),
+            numbers: vec![*deviation],
             position: None,
         },
         FeatureWarning::MovesMatchedByPlace { moves, count } => ErrorView {
@@ -3380,10 +3389,17 @@ mod tests {
                 "Parameter.EntryPointOutside",
                 vec![1.0, 4.0, 7.0],
             ),
+            (
+                ParameterError::CurvesInNoPlane { deviation: 2.5 },
+                "Parameter.CurvesInNoPlane",
+                vec![2.5],
+            ),
         ] {
             let view = error_view(&FeatureError::Parameter(error), &mut names);
             assert_eq!((view.code.as_str(), view.numbers), (code, numbers));
         }
+        let view = warning_view(&FeatureWarning::PlaneNearCurves { deviation: 0.02 }, &mut names);
+        assert_eq!((view.code.as_str(), view.numbers), ("Plane.CurvesNotFlat", vec![0.02]));
         let view = warning_view(&FeatureWarning::ConditionUnused { edge: face() }, &mut names);
         assert_eq!(
             (view.code.as_str(), view.objects),
