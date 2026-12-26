@@ -19,11 +19,13 @@ import { XRayPanel } from './XRayPanel';
 import { AppearancePanel } from './evaluate/AppearancePanel';
 import { CombPanel } from './evaluate/CombPanel';
 import { ContinuityPanel } from './evaluate/ContinuityPanel';
+import { ContourPanel } from './evaluate/ContourPanel';
 import { CurvaturePanel } from './evaluate/CurvaturePanel';
 import { DraftPanel } from './evaluate/DraftPanel';
 import { InterferencePanel } from './evaluate/InterferencePanel';
 import { MeasurePanel } from './evaluate/MeasurePanel';
 import { SectionPanel } from './evaluate/SectionPanel';
+import { SidesPanel } from './evaluate/SidesPanel';
 import { ZebraPanel } from './evaluate/ZebraPanel';
 import { type EvaluateTool, shownEvaluateTool } from '../ui-store';
 
@@ -36,6 +38,8 @@ const EVALUATE_PANELS: Readonly<Record<EvaluateTool, ComponentType>> = {
   interference: InterferencePanel,
   section: SectionPanel,
   zebra: ZebraPanel,
+  contours: ContourPanel,
+  sides: SidesPanel,
   draftAnalysis: DraftPanel,
   curvature: CurvaturePanel,
   comb: CombPanel,

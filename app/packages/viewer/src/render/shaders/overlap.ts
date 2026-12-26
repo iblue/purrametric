@@ -54,7 +54,8 @@ export const NO_BODIES = [-1, -(BODY_NUMBERS + 1), 0, 0] as const;
  * material, not turned to the viewer), `sag` the sags of the sides of its triangle and `b` its barycentric
  * coordinates. The surface lies 4 (sag.x b.x b.y + sag.y b.y b.z + sag.z b.z b.x) above the triangle along the normal,
  * which is that height over the cosine between normal and line of sight along the line. A flat triangle has no sag:
- * its depth is that of the point, exactly.
+ * its depth is that of the point, exactly. `towardsViewer(normal, sag, b)` is how far the surface lies from the
+ * triangle towards the viewer, in millimetres.
  *
  * The depth of the point is computed from its position, not read from the fragment: that of the fragment holds the
  * polygon offset of its pass, which grows with the slope of its triangle and so differs between two meshes of one
@@ -71,14 +72,23 @@ uniform vec3 uBack;
 uniform float uSagDepth;
 const float SAG_MIN_FACING = ${SAG_MIN_FACING};
 const float SAG_MODEL_ERROR = ${SAG_MODEL_ERROR};
+// The way along the line of sight for a millimetre along the normal.
+float sightPerNormal(vec3 normal) {
+  return 1.0 / max(abs(dot(normal, uBack)), SAG_MIN_FACING);
+}
+// A surface above a triangle that faces the viewer lies in front of it.
+float towardsViewer(vec3 normal, vec3 sag, vec3 b) {
+  float height = 4.0 * (sag.x * b.x * b.y + sag.y * b.y * b.z + sag.z * b.z * b.x);
+  return sign(dot(normal, uBack)) * height * sightPerNormal(normal);
+}
 vec2 surfaceDepth(vec3 world, vec3 normal, vec3 sag, vec3 b) {
   float flatDepth = 0.5 * (uViewProjection * vec4(world, 1.0)).z + 0.5;
-  float facing = dot(normal, uBack);
-  float along = uSagDepth / max(abs(facing), SAG_MIN_FACING);
-  float height = 4.0 * (sag.x * b.x * b.y + sag.y * b.y * b.z + sag.z * b.z * b.x);
   float largest = max(abs(sag.x), max(abs(sag.y), abs(sag.z)));
-  // Towards the viewer the depth falls: a surface above a triangle that faces the viewer lies in front of it.
-  return vec2(flatDepth - sign(facing) * height * along, SAG_MODEL_ERROR * largest * along);
+  // Towards the viewer the depth falls.
+  return vec2(
+    flatDepth - uSagDepth * towardsViewer(normal, sag, b),
+    uSagDepth * SAG_MODEL_ERROR * largest * sightPerNormal(normal)
+  );
 }
 `;
 

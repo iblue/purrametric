@@ -6,7 +6,7 @@ import { check } from '../bug';
 import { CAGE_VERTEX_CORNER, CAGE_VERTEX_FROZEN, CAGE_VERTEX_ON_PLANE } from '../cage-flags';
 import type { EmphasisTable } from '../emphasis';
 import { lerp } from '../math/vec3';
-import { PACKED_COLOR_MAX, rgb } from './materials';
+import { luminance, PACKED_COLOR_MAX, rgb } from './materials';
 
 export type { Rgba } from '../api';
 
@@ -522,9 +522,57 @@ export const GHOST_EDGE: Rgba = [...rgb(0x06756b), 0.9];
 /** The width of the edges of a ghost: that of a plain edge of the model (`EDGE_WIDTHS`), which it stands beside. */
 export const GHOST_EDGE_WIDTH = 1.25;
 
-/** The dark and the light of zebra stripes: near black and near white, the highest contrast that keeps a shading. */
-export const ZEBRA_DARK: Vec3 = [0.07, 0.07, 0.07];
-export const ZEBRA_LIGHT: Vec3 = [0.97, 0.97, 0.97];
+/**
+ * The dark and the light of zebra stripes: near black with the cool cast of the view, and white, the highest contrast
+ * that still lets the dark show a little shading.
+ */
+export const ZEBRA_DARK: Vec3 = [0.05, 0.065, 0.1];
+export const ZEBRA_LIGHT: Vec3 = [1, 1, 1];
+
+/** The dark ink of contour lines, for light faces, packed: a deep blue, softer than black beside the model's edges. */
+export const CONTOUR_INK = 0x12284a;
+
+/** The dark ink of contour lines. */
+export const CONTOUR_DARK_INK: Vec3 = rgb(CONTOUR_INK);
+
+/** The light ink of contour lines, for dark faces: a pale blue, the counterpart of the dark one. */
+export const CONTOUR_LIGHT_INK: Vec3 = rgb(0xdcebff);
+
+/** What the contrast of two colours adds to both luminances: the light a screen reflects (WCAG 2). */
+const CONTRAST_FLARE = 0.05;
+
+/** The contrast of two sRGB colours, from 1 for the same luminance to 21 for black on white (WCAG 2). */
+export function contrast(a: Vec3, b: Vec3): number {
+  const [x, y] = [luminance(a) + CONTRAST_FLARE, luminance(b) + CONTRAST_FLARE];
+  return Math.max(x / y, y / x);
+}
+
+/**
+ * The luminance of a face from which on contour lines take the dark ink: the one on which both inks have the same
+ * contrast, so that the ink taken is always the one that stands out more.
+ */
+export const CONTOUR_INK_LUMINANCE =
+  Math.sqrt((luminance(CONTOUR_DARK_INK) + CONTRAST_FLARE) * (luminance(CONTOUR_LIGHT_INK) + CONTRAST_FLARE)) -
+  CONTRAST_FLARE;
+
+/**
+ * The colours of the bands under contour lines, from the lowest to the highest height: a muted blue, green, sand and
+ * clay, as on a relief map. All are light enough for the dark ink and dark enough to stand out from the background.
+ */
+export const CONTOUR_BANDS: readonly Vec3[] = [rgb(0x6f9bbd), rgb(0x86b3a0), rgb(0xd6c48c), rgb(0xcf9574)];
+
+/** The CSS colours of the bands under contour lines, from the lowest to the highest height, for their legend. */
+export const CONTOUR_BANDS_CSS: readonly string[] = CONTOUR_BANDS.map((c) => cssColor(c));
+
+/**
+ * The colours of the two sides of a face: the front, where its normal points to the viewer, in the cool light grey of
+ * a plain face, the back in a dark plum, apart from it in hue and in lightness and from the colours of emphasis.
+ */
+export const SIDE_FRONT: Vec3 = rgb(0xb9c9d9);
+export const SIDE_BACK: Vec3 = rgb(0x8f5a7a);
+
+/** The CSS colours of the two sides of a face, for their legend. */
+export const SIDE_CSS_COLORS = { front: cssColor(SIDE_FRONT), back: cssColor(SIDE_BACK) } as const;
 
 /** The colours of a draft analysis: drafted towards the pull green, away from it red, in need of draft yellow. */
 export const DRAFT_POSITIVE: Vec3 = [0.25, 0.68, 0.36];
@@ -601,6 +649,12 @@ export const REGION_FILL_CSS = cssColor([REGION_FILL[0][0], REGION_FILL[0][1], R
  * as the analysis's colours are flat and strong.
  */
 export const ANALYSIS_TINT_WEIGHT = 0.45;
+
+/**
+ * How much of the colour of emphasis a face shows in an analysis that is read by its contrast (zebra stripes, contour
+ * lines, the sides of the faces): enough to tell the face, while dark and light stay apart.
+ */
+export const PATTERN_TINT_WEIGHT = 0.2;
 
 /** The opacity of the ghost of a change in an analysis where the model lies in front of it. */
 export const GHOST_ANALYSIS_BEHIND_OPACITY = 0.22;

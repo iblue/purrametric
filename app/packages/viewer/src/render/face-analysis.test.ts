@@ -1,18 +1,29 @@
 import { describe, expect, it } from 'vitest';
 
-import type { FaceAnalysis } from '../api';
+import type { ContourAnalysis, FaceAnalysis, Vec3, ZebraAnalysis } from '../api';
 import { ViewerBug } from '../bug';
 import { fakeGl } from '../testing/fake-gl';
 import { cubeFrame, drawFrame } from '../testing/frames';
 import { near } from '../testing/matchers';
 import { CURVATURE_FLAT_LIMIT, curvaturePosition, curvatureValue } from './curvature';
-import { keepingValues, normalizedAnalysis } from './face-analysis';
+import { contourMeasures } from './contours';
+import { keepingValues, normalizedAnalysis, stripeAxis } from './face-analysis';
+import { luminance } from './materials';
 import {
+  CONTOUR_BANDS,
+  CONTOUR_BANDS_CSS,
+  CONTOUR_DARK_INK,
+  CONTOUR_INK_LUMINANCE,
+  CONTOUR_LIGHT_INK,
+  contrast,
   CURVATURE_RAMP,
   CURVATURE_RAMP_CSS,
   cssColor,
   DRAFT_CSS_COLORS,
   DRAFT_POSITIVE,
+  SIDE_BACK,
+  SIDE_CSS_COLORS,
+  SIDE_FRONT,
   STRAIN_LARGEST,
   STRAIN_NONE,
   STRAIN_RAMP_CSS,
@@ -160,11 +171,133 @@ describe('the colours of the analyses', () => {
   it('gives the legends the colours the shader draws', () => {
     expect(CURVATURE_RAMP_CSS).toEqual(CURVATURE_RAMP.map((c) => cssColor(c)));
     expect(DRAFT_CSS_COLORS.positive).toBe(cssColor(DRAFT_POSITIVE));
+    expect(CONTOUR_BANDS_CSS).toEqual(CONTOUR_BANDS.map((c) => cssColor(c)));
+    expect(SIDE_CSS_COLORS).toEqual({ front: cssColor(SIDE_FRONT), back: cssColor(SIDE_BACK) });
     expect(STRAIN_RAMP_CSS).toEqual([cssColor(STRAIN_NONE), cssColor(STRAIN_LARGEST)]);
   });
 });
 
+/** Contour lines 1 mm apart along z on a box from 2 mm to 6 mm. */
+const CONTOURS: ContourAnalysis = {
+  kind: 'contours',
+  axis: [0, 0, 1],
+  distance: 1,
+  offset: 0,
+  strongEvery: 5,
+  width: 1.25,
+  color: null,
+  banded: true,
+  bounds: { min: [0, 0, 2], max: [10, 10, 6] },
+};
+
+describe('contrast', () => {
+  it('is 1 between equal colours and 21 between black and white, in either order', () => {
+    expect(contrast([0.3, 0.5, 0.7], [0.3, 0.5, 0.7])).toBe(1);
+    expect(contrast([0, 0, 0], [1, 1, 1])).toBeCloseTo(21, 10);
+    expect(contrast([1, 1, 1], [0, 0, 0])).toBeCloseTo(21, 10);
+  });
+});
+
+/** The ink the shader takes on a colour. */
+function inkOn(color: Vec3): Vec3 {
+  return luminance(color) >= CONTOUR_INK_LUMINANCE ? CONTOUR_DARK_INK : CONTOUR_LIGHT_INK;
+}
+
+describe('the colours of contour lines', () => {
+  /** The least contrast of a line to what lies under it: that asked of graphics and large text (WCAG 2). */
+  const READABLE = 3;
+
+  it('stand out from faces of every lightness', () => {
+    for (let step = 0; step <= 20; step += 1) {
+      const grey = [step / 20, step / 20, step / 20] as const;
+      const ink = inkOn(grey);
+      const other = ink === CONTOUR_DARK_INK ? CONTOUR_LIGHT_INK : CONTOUR_DARK_INK;
+      expect(contrast(grey, ink)).toBeGreaterThan(READABLE);
+      expect(contrast(grey, ink)).toBeGreaterThanOrEqual(contrast(grey, other));
+    }
+  });
+
+  it('are the dark ink on every band, which stands out from it', () => {
+    for (const band of CONTOUR_BANDS) {
+      expect(inkOn(band)).toBe(CONTOUR_DARK_INK);
+      expect(contrast(band, CONTOUR_DARK_INK)).toBeGreaterThan(READABLE);
+    }
+  });
+});
+
+describe('contourMeasures', () => {
+  it('gives the bands the heights of the model along the axis, from the offset', () => {
+    const measures = contourMeasures({ ...CONTOURS, offset: 1 }, [1, 0, 0]);
+    expect(measures).toMatchObject({ axis: [0, 0, 1], low: 1, high: 5 });
+  });
+
+  it('measures along the line of sight towards the viewer when asked', () => {
+    expect(contourMeasures({ ...CONTOURS, axis: 'view' }, [1, 0, 0])).toMatchObject({
+      axis: [1, 0, 0],
+      low: 0,
+      high: 10,
+    });
+  });
+
+  it('asks for the more rise the farther the model lies from the origin, and for far less than a line shows', () => {
+    const close = contourMeasures(CONTOURS, [1, 0, 0]).leastRise;
+    const far = contourMeasures({ ...CONTOURS, bounds: { min: [1e4, 0, 2], max: [1.001e4, 10, 6] } }, [1, 0, 0]);
+    expect(close).toBeGreaterThan(0);
+    expect(close).toBeLessThan(1e-4 * CONTOURS.distance);
+    expect(far.leastRise).toBeGreaterThan(100 * close);
+  });
+});
+
+describe('stripeAxis', () => {
+  const zebra: ZebraAnalysis = {
+    kind: 'zebra',
+    mode: 'world',
+    light: [0, 1, 0],
+    stripes: 8,
+    width: 0.5,
+    turned: false,
+  };
+  const front = { right: [1, 0, 0], up: [0, 0, 1], back: [0, -1, 0] } as const;
+  const top = { right: [0, 1, 0], up: [-1, 0, 0], back: [0, 0, 1] } as const;
+
+  it('stays in the world when the view turns, along none of its axes', () => {
+    const axis = stripeAxis(zebra, front);
+    expect(stripeAxis(zebra, top)).toEqual(axis);
+    expect(Math.hypot(...axis)).toBeCloseTo(1, 12);
+    expect(Math.max(...axis.map(Math.abs))).toBeLessThan(0.95);
+    const turned = stripeAxis({ ...zebra, turned: true }, front);
+    expect(turned).toEqual([1, 0, 0]);
+    expect(stripeAxis({ ...zebra, turned: true }, top)).toEqual(turned);
+  });
+
+  it('turns with the view when the stripes stand with it', () => {
+    expect(stripeAxis({ ...zebra, mode: 'view' }, front)).toEqual(front.up);
+    expect(stripeAxis({ ...zebra, mode: 'view' }, top)).toEqual(top.up);
+    expect(stripeAxis({ ...zebra, mode: 'view', turned: true }, top)).toEqual(top.right);
+  });
+
+  it('is the light of isophotes', () => {
+    expect(stripeAxis({ ...zebra, mode: 'isophote', turned: true }, top)).toEqual(zebra.light);
+  });
+});
+
 describe('normalizedAnalysis', () => {
+  it('gives the axis of contour lines unit length, and keeps the line of sight and the sides as they are', () => {
+    const contours = normalizedAnalysis({ ...CONTOURS, axis: [0, 0, 4] });
+    expect(contours.kind === 'contours' ? contours.axis : null).toEqual([0, 0, 1]);
+    const along: FaceAnalysis = { ...CONTOURS, axis: 'view' };
+    expect(normalizedAnalysis(along)).toBe(along);
+    const sides: FaceAnalysis = { kind: 'sides' };
+    expect(normalizedAnalysis(sides)).toBe(sides);
+  });
+
+  it('rejects contour lines without an axis, a distance or a width', () => {
+    expect(() => normalizedAnalysis({ ...CONTOURS, axis: [0, 0, 0] })).toThrow(ViewerBug);
+    expect(() => normalizedAnalysis({ ...CONTOURS, distance: 0 })).toThrow(ViewerBug);
+    expect(() => normalizedAnalysis({ ...CONTOURS, distance: Number.NaN })).toThrow(ViewerBug);
+    expect(() => normalizedAnalysis({ ...CONTOURS, width: 0 })).toThrow(ViewerBug);
+  });
+
   it('gives the directions unit length and keeps the rest', () => {
     const zebra = normalizedAnalysis({
       kind: 'zebra',
@@ -212,6 +345,21 @@ describe('the analyses of a renderer', () => {
     expect(fake.used).toContain(fragment);
     expect(fake.used).not.toContain(SURFACE_FRAGMENT);
   });
+
+  it.each<FaceAnalysis>([CONTOURS, { ...CONTOURS, axis: 'view', color: [1, 0, 0] }, { kind: 'sides' }])(
+    'colours the faces by contour lines and by their sides',
+    (analysis) => {
+      const fake = fakeGl({ parallel: true, complete: () => true });
+      const renderer = new Renderer(fake.gl, 'full');
+      const frame = { ...cubeFrame(fake.gl), analysis };
+      drawFrame(renderer, frame);
+      drawFrame(renderer, frame);
+      fake.used.length = 0;
+      drawFrame(renderer, frame);
+      expect(fake.used).toContain(analysisFragment(analysis.kind));
+      expect(fake.used).not.toContain(SURFACE_FRAGMENT);
+    },
+  );
 
   it('draws the ghost in the analysis, faint behind the model and opaque before it', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });

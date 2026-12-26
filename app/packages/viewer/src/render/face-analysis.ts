@@ -1,9 +1,12 @@
-// The face analyses (zebra stripes, draft analysis, curvature maps, strain tint): the drawing of the faces in an analysis with the
-// variant of its kind, compiled when the analysis is first shown.
-import type { FaceAnalysis, Vec3 } from '../api';
+// The face analyses (zebra stripes, contour lines, the sides of the faces, draft analysis, curvature maps, strain
+// tint): the drawing of the faces in an analysis with the variant of its kind, compiled when the analysis is first
+// shown.
+import type { FaceAnalysis, Vec3, ZebraAnalysis } from '../api';
 import { check } from '../bug';
+import type { CameraBasis } from '../camera/camera';
+import { cameraBasis, pixelSize } from '../camera/camera';
 import { rotationBlock } from '../math/mat4';
-import { length, scale } from '../math/vec3';
+import { length, scale, X_AXIS, ZERO } from '../math/vec3';
 import type { OverlapTextures, OverlapUniforms } from './face-overlap';
 import { bindOverlap, OVERLAP_UNIFORMS, unbindOverlap } from './face-overlap';
 import type { FaceBuffers, ShadingView } from './face-shading';
@@ -12,11 +15,21 @@ import type { Program, ProgramCache } from './gl/program';
 import { ProgramVariants } from './gl/program';
 import { bindTexture } from './gl/resources';
 import type { CornerValueBuffer } from './gpu-buffers';
-import { ANALYSIS_TINT_WEIGHT, CAP_COLOR, DRAFT_NEEDED, DRAFT_NEGATIVE, DRAFT_POSITIVE, FACE_TINT } from './palette';
+import {
+  ANALYSIS_TINT_WEIGHT,
+  CAP_COLOR,
+  DRAFT_NEEDED,
+  DRAFT_NEGATIVE,
+  DRAFT_POSITIVE,
+  FACE_TINT,
+  PATTERN_TINT_WEIGHT,
+} from './palette';
+import { contourMeasures } from './contours';
 import { CURVATURE_QUANTITIES } from './curvature';
+import type { AnalysisKind } from './shaders/analysis';
 import { analysisFragment, analysisVertex, hasCornerValues } from './shaders/analysis';
 import { STRAIN_QUANTITIES } from './strain';
-import { UNIT_SLOT_STATES, unbindTextures } from './texture-units';
+import { UNIT_LOOKS, UNIT_SLOT_STATES, unbindTextures } from './texture-units';
 
 /** A direction of an analysis as a unit vector. */
 function unit(direction: Vec3): Vec3 {
@@ -29,7 +42,8 @@ function unit(direction: Vec3): Vec3 {
  * An analysis with its directions of unit length.
  *
  * # Preconditions
- * The light of zebra stripes and the pull of a draft analysis are finite and not zero.
+ * The light of zebra stripes, the axis of contour lines and the pull of a draft analysis are finite and not zero; the
+ * distance and the width of contour lines are finite and positive.
  *
  * # Errors
  * Throws `ViewerBug` otherwise.
@@ -40,10 +54,49 @@ export function normalizedAnalysis(analysis: FaceAnalysis): FaceAnalysis {
       return { ...analysis, light: unit(analysis.light) };
     case 'draft':
       return { ...analysis, pull: unit(analysis.pull) };
+    case 'contours':
+      check(Number.isFinite(analysis.distance) && analysis.distance > 0, 'contour lines need a distance');
+      check(Number.isFinite(analysis.width) && analysis.width > 0, 'contour lines need a width');
+      return analysis.axis === 'view' ? analysis : { ...analysis, axis: unit(analysis.axis) };
+    case 'sides':
     case 'curvature':
     case 'strain':
       return analysis;
   }
+}
+
+/**
+ * How far the axis of the room of stripes that stands in the world leans from the world's z towards its y, in radians:
+ * about 25°. Seen along its axis, the room shows rings instead of stripes; leaning, it does so in none of the standard
+ * views on a face across an axis of the world.
+ */
+const ROOM_LEAN = 0.43;
+
+/** The axis of the stripes of the room that stands in the world. */
+const ROOM_AXIS: Vec3 = [0, Math.sin(ROOM_LEAN), Math.cos(ROOM_LEAN)];
+
+/**
+ * The unit axis of the stripes of a zebra in world coordinates (a stripe holds the directions of about the same angle
+ * to it), seen by a camera with the axes `basis`: that of the room in the world, that of the room of the viewer, or the
+ * light of isophotes. A turned room has its axis a quarter to the right.
+ *
+ * # Preconditions
+ * The light has unit length (see [`normalizedAnalysis`]).
+ */
+export function stripeAxis(analysis: ZebraAnalysis, basis: CameraBasis): Vec3 {
+  switch (analysis.mode) {
+    case 'world':
+      return analysis.turned ? X_AXIS : ROOM_AXIS;
+    case 'view':
+      return analysis.turned ? basis.right : basis.up;
+    case 'isophote':
+      return analysis.light;
+  }
+}
+
+/** How much of the colour of emphasis a face shows in an analysis of a kind. */
+function tintWeight(kind: FaceAnalysis['kind']): number {
+  return kind === 'zebra' || kind === 'contours' || kind === 'sides' ? PATTERN_TINT_WEIGHT : ANALYSIS_TINT_WEIGHT;
 }
 
 /**
@@ -85,11 +138,22 @@ export type AnalysisUniforms =
   | 'uOpacity'
   | 'uSection'
   | 'uCapColor'
-  | 'uIsophote'
-  | 'uLight'
+  | 'uStripeAxis'
+  | 'uMirrored'
   | 'uStripes'
   | 'uDarkShare'
-  | 'uTurned'
+  | 'uLooks'
+  | 'uAxis'
+  | 'uDistance'
+  | 'uOffset'
+  | 'uStrongEvery'
+  | 'uLineWidth'
+  | 'uPixel'
+  | 'uLeastRise'
+  | 'uInkChosen'
+  | 'uInk'
+  | 'uBanded'
+  | 'uHeights'
   | 'uPull'
   | 'uDraftSine'
   | 'uPositive'
@@ -110,11 +174,22 @@ const ANALYSIS_UNIFORMS: readonly AnalysisUniforms[] = [
   'uOpacity',
   'uSection',
   'uCapColor',
-  'uIsophote',
-  'uLight',
+  'uStripeAxis',
+  'uMirrored',
   'uStripes',
   'uDarkShare',
-  'uTurned',
+  'uLooks',
+  'uAxis',
+  'uDistance',
+  'uOffset',
+  'uStrongEvery',
+  'uLineWidth',
+  'uPixel',
+  'uLeastRise',
+  'uInkChosen',
+  'uInk',
+  'uBanded',
+  'uHeights',
   'uPull',
   'uDraftSine',
   'uPositive',
@@ -127,12 +202,16 @@ const ANALYSIS_UNIFORMS: readonly AnalysisUniforms[] = [
   ...OVERLAP_UNIFORMS,
 ];
 
+/** The kinds of analyses, for the check of a variant's key. */
+const ANALYSIS_KINDS: readonly AnalysisKind[] = ['zebra', 'contours', 'sides', 'draft', 'curvature', 'strain'];
+
 /**
- * The faces drawn in an analysis: their buffers and, for a curvature map or a strain tint, their values per corner;
- * none for faces without them, which an analysis that needs them cannot draw.
+ * The faces drawn in an analysis: their buffers, the look table their slot states refer to and, for a curvature map or
+ * a strain tint, their values per corner; none for faces without them, which an analysis that needs them cannot draw.
  */
 export interface AnalysedFaces {
   readonly buffers: FaceBuffers;
+  readonly looks: WebGLTexture;
   readonly values: CornerValueBuffer | null;
 }
 
@@ -145,8 +224,9 @@ export class FaceAnalysisShading {
     private readonly gl: WebGL2RenderingContext,
     programs: ProgramCache,
   ) {
-    this.variants = new ProgramVariants(programs, (kind) => {
-      check(kind === 'zebra' || kind === 'draft' || kind === 'curvature' || kind === 'strain', `no analysis ${kind}`);
+    this.variants = new ProgramVariants(programs, (key) => {
+      const kind = ANALYSIS_KINDS.find((candidate) => candidate === key);
+      check(kind !== undefined, `no analysis ${key}`);
       return { vertex: analysisVertex(kind), fragment: analysisFragment(kind), uniforms: ANALYSIS_UNIFORMS };
     });
   }
@@ -182,17 +262,35 @@ export class FaceAnalysisShading {
     gl.uniformMatrix4fv(u.uViewProjection, false, view.viewProjection);
     gl.uniformMatrix3fv(u.uViewRotation, false, rotationBlock(view.view));
     gl.uniform3fv(u.uTint, this.tints);
-    gl.uniform1f(u.uTintWeight, ANALYSIS_TINT_WEIGHT);
+    gl.uniform1f(u.uTintWeight, tintWeight(analysis.kind));
     gl.uniform1f(u.uOpacity, opacity);
     gl.uniform4fv(u.uSection, view.section);
     gl.uniform3fv(u.uCapColor, CAP_COLOR);
     switch (analysis.kind) {
       case 'zebra':
-        gl.uniform1i(u.uIsophote, analysis.mode === 'isophote' ? 1 : 0);
-        gl.uniform3fv(u.uLight, analysis.light);
+        gl.uniform3fv(u.uStripeAxis, stripeAxis(analysis, cameraBasis(view.pose)));
+        gl.uniform1i(u.uMirrored, analysis.mode === 'isophote' ? 0 : 1);
         gl.uniform1f(u.uStripes, analysis.stripes);
         gl.uniform1f(u.uDarkShare, analysis.width);
-        gl.uniform1i(u.uTurned, analysis.turned ? 1 : 0);
+        break;
+      case 'contours': {
+        const measures = contourMeasures(analysis, cameraBasis(view.pose).back);
+        // Device pixels per CSS pixel.
+        const ratio = view.width / view.viewport.width;
+        gl.uniform3fv(u.uAxis, measures.axis);
+        gl.uniform1f(u.uDistance, analysis.distance);
+        gl.uniform1f(u.uOffset, analysis.offset);
+        gl.uniform1f(u.uStrongEvery, analysis.strongEvery);
+        gl.uniform1f(u.uLineWidth, analysis.width * ratio);
+        gl.uniform1f(u.uPixel, pixelSize(view.pose, view.viewport) / ratio);
+        gl.uniform1f(u.uLeastRise, measures.leastRise);
+        gl.uniform1i(u.uInkChosen, analysis.color === null ? 0 : 1);
+        gl.uniform3fv(u.uInk, analysis.color ?? ZERO);
+        gl.uniform1i(u.uBanded, analysis.banded ? 1 : 0);
+        gl.uniform2f(u.uHeights, measures.low, measures.high);
+        break;
+      }
+      case 'sides':
         break;
       case 'draft':
         gl.uniform3fv(u.uPull, analysis.pull);
@@ -213,6 +311,8 @@ export class FaceAnalysisShading {
     }
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, faces.buffers.states.texture);
     gl.uniform1i(u.uSlotStates, UNIT_SLOT_STATES);
+    bindTexture(gl, UNIT_LOOKS, gl.TEXTURE_2D, faces.looks);
+    gl.uniform1i(u.uLooks, UNIT_LOOKS);
     bindOverlap(gl, u, view, overlap);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
@@ -224,6 +324,9 @@ export class FaceAnalysisShading {
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
     unbindOverlap(gl);
-    unbindTextures(gl, [[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
+    unbindTextures(gl, [
+      [UNIT_LOOKS, gl.TEXTURE_2D],
+      [UNIT_SLOT_STATES, gl.TEXTURE_2D],
+    ]);
   }
 }

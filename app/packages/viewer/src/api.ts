@@ -342,21 +342,65 @@ export interface Section {
 }
 
 /**
- * Zebra stripes: the reflection of a room of parallel stripes (`reflection`, fixed to the view, so that the stripes
- * flow over the faces as the view turns) or isophotes (`isophote`, fixed to the model: lines of equal angle between the
- * normal and a light direction). A kink of the faces breaks the stripes, a jump of curvature bends them sharply.
+ * What the stripes of a zebra stand still against:
+ *
+ * - `world`: the faces mirror a room of parallel stripes that stands in the world, so that the stripes slide over the
+ *   faces as the view turns.
+ * - `view`: the faces mirror a room that turns with the viewer, so that its stripes always run across the view.
+ * - `isophote`: the stripes are fixed to the model: lines of equal angle between the normal and a light direction.
+ */
+export type ZebraMode = 'world' | 'view' | 'isophote';
+
+/**
+ * Zebra stripes on the faces. A kink of the faces breaks the stripes, a jump of curvature bends them sharply. Their
+ * edges are one pixel wide at every zoom. A mirrored stripe is a set of directions, not of places: a plane, whose
+ * normal is the same everywhere, shows one tone.
  */
 export interface ZebraAnalysis {
   readonly kind: 'zebra';
-  readonly mode: 'reflection' | 'isophote';
+  readonly mode: ZebraMode;
   /** The direction of the light of isophotes, in world coordinates (any length but zero); unused for reflections. */
   readonly light: Vec3;
-  /** The number of stripes over half a turn of the normal, ≥ 1. */
+  /** The number of stripes over half a turn of the mirrored direction, or of the normal for isophotes, ≥ 1. */
   readonly stripes: number;
   /** The share of a stripe that is dark, in (0, 1). */
   readonly width: number;
-  /** Turns the reflected stripes a quarter, from across the view to along it. */
+  /** Turns the mirrored stripes a quarter: upright in the world, or along the view. */
   readonly turned: boolean;
+}
+
+/**
+ * Contour lines: lines of equal height along a direction, of the same width on the screen wherever they run. Where the
+ * lines crowd they become thinner and cover at most half of the surface; a plane across the direction has none.
+ */
+export interface ContourAnalysis {
+  readonly kind: 'contours';
+  /** The direction of the heights in world coordinates (any length but zero), or that towards the viewer. */
+  readonly axis: Vec3 | 'view';
+  /** The distance between two lines, in millimetres. Invariant: finite and positive. */
+  readonly distance: number;
+  /**
+   * The height of a line, in millimetres along the direction from the world origin; the stronger lines count from it.
+   */
+  readonly offset: number;
+  /** Every how many lines one is drawn stronger, twice as wide; 0 for none. */
+  readonly strongEvery: number;
+  /** The width of a line in CSS pixels, positive. */
+  readonly width: number;
+  /** The sRGB colour of the lines; none for a dark or a light ink, whichever stands out from the face. */
+  readonly color: Vec3 | null;
+  /** Whether bands coloured by the height lie under the lines (see `CONTOUR_BANDS_CSS`), else the face's own colour. */
+  readonly banded: boolean;
+  /** The box of the model over whose heights the colours of the bands run; heights beyond it take those of its ends. */
+  readonly bounds: { readonly min: Vec3; readonly max: Vec3 };
+}
+
+/**
+ * The sides of the faces: the front of a face, out of which its normal points, and its back in two colours (see
+ * `SIDE_CSS_COLORS`). A solid shows only fronts.
+ */
+export interface SidesAnalysis {
+  readonly kind: 'sides';
 }
 
 /**
@@ -425,7 +469,8 @@ export interface StrainAnalysis {
 }
 
 /** An analysis that colours the faces, one at a time. */
-export type FaceAnalysis = ZebraAnalysis | DraftAnalysis | CurvatureAnalysis | StrainAnalysis;
+export type FaceAnalysis =
+  ZebraAnalysis | ContourAnalysis | SidesAnalysis | DraftAnalysis | CurvatureAnalysis | StrainAnalysis;
 
 /** How the marks of an analysis are drawn. */
 export interface MarkStyle {
@@ -1018,7 +1063,7 @@ export interface Viewer {
   updateCage(changes: CageChanges): void;
   /**
    * Shows the surface of the cage as meshes (see `SubdSurfaceMesh`) in the looks of faces, or removes it with none.
-   * The analyses zebra and draft colour it as they colour the faces of the model; a curvature map and a strain tint
+   * The analyses colour it as they colour the faces of the model, but for a curvature map and a strain tint: these
    * need values per point that the surface does not have, so it keeps its look there.
    *
    * # Errors
@@ -1245,6 +1290,8 @@ export {
   segmentParameter,
 } from './math/screen';
 export {
+  CONTOUR_BANDS_CSS,
+  CONTOUR_INK,
   CURVATURE_FLAT_CSS,
   CURVATURE_NONE_CSS,
   CURVATURE_RAMP_CSS,
@@ -1255,6 +1302,7 @@ export {
   ORIGIN_COLOR,
   parseCssHexColor,
   REGION_FILL_CSS,
+  SIDE_CSS_COLORS,
   STRAIN_RAMP_CSS,
   strainCssColor,
 } from './render/palette';
@@ -1275,5 +1323,5 @@ export {
   SCALE_RANGE,
   switchLook,
 } from './render/looks';
-export { linearOfPacked, packedOfLinear } from './render/materials';
+export { linearOfPacked, packedOfLinear, rgb as srgbOfPacked } from './render/materials';
 export { DEFAULT_LIGHTING, LIGHTING_RANGES } from './render/lighting';

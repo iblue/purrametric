@@ -1,8 +1,8 @@
 // What the Evaluate tools show in the 3D view beyond their panels: the section, the analysis that colours the faces,
-// and how the part is rendered (its materials, the lighting).
-// Both stay on when their tool closes and also show while a feature's page is open, so they are kept in step with the
-// state here, in the viewport, not in the panels. The curvature map is asked of the kernel for the meshes the view
-// holds, again whenever they change.
+// and how the part is rendered (its materials, the lighting). Both stay on when their tool closes and also show while a
+// feature's page is open, so they are kept in step with the state here, in the viewport, not in the panels. While
+// stripes or lines lie over the faces, the store asks the kernel for finer meshes. The curvature map is asked of the
+// kernel for the meshes the view holds, again whenever they change.
 import type { NameId } from '@purrametric/protocol';
 import { activeView, basePlanesOf, type EvaluationQuery, viewObjects } from '@purrametric/store';
 import type { CurvatureAnalysis, FaceAnalysis, ValueRange, Viewer } from '@purrametric/viewer/api';
@@ -11,6 +11,7 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { useStrainTint } from '../components/use-strain-tint';
 import { useAppState, useUi, useUiContext } from '../context';
+import { contourAnalysis, contourBounds } from './contours';
 import { viewerSection } from './section';
 import { evaluatedView } from './views';
 import type { CurvatureSettings } from './settings';
@@ -85,6 +86,7 @@ function useEvaluatedAnalysis(): FaceAnalysis | null {
   const kind = useUi((state) => state.faceAnalysis);
   const settings = useUi((state) => state.evaluateSettings);
   const map = useAppState((state) => state.evaluations.curvatureMap);
+  const bounds = useAppState(contourBounds);
   useCurvatureMap(kind === 'curvature');
   return useMemo((): FaceAnalysis | null => {
     switch (kind) {
@@ -94,6 +96,10 @@ function useEvaluatedAnalysis(): FaceAnalysis | null {
         const z = settings.zebra;
         return { kind: 'zebra', mode: z.mode, light: z.light, stripes: z.stripes, width: z.width, turned: z.turned };
       }
+      case 'contours':
+        return contourAnalysis(settings.contours, bounds);
+      case 'sides':
+        return { kind: 'sides' };
       case 'draftAnalysis':
         return { kind: 'draft', pull: settings.draft.pull, angle: settings.draft.angle };
       case 'curvature': {
@@ -110,7 +116,7 @@ function useEvaluatedAnalysis(): FaceAnalysis | null {
         return analysis;
       }
     }
-  }, [kind, settings, map]);
+  }, [kind, settings, map, bounds]);
 }
 
 /**
@@ -131,6 +137,11 @@ export function useEvaluateDisplay(viewer: Viewer | null): void {
   useEffect(() => {
     viewer?.setFaceAnalysis(analysis);
   }, [viewer, analysis]);
+  const { app } = useUiContext();
+  const judging = analysis?.kind === 'zebra' || analysis?.kind === 'contours';
+  useEffect(() => {
+    app.actions.setJudging(judging);
+  }, [app, judging]);
   const display = useUi((state) => state.evaluateSettings.display);
   useEffect(() => {
     viewer?.setMaterialsShown(display.materials);

@@ -203,7 +203,7 @@ describe('the panels of the tabs of the command toolbar', () => {
 
   it('groups the Evaluate tab so that the analyses of the surface and the displays stay together', () => {
     expect(COMMAND_TAB_PANELS.evaluate.map((entry) => entry.sections)).toContainEqual([
-      ['zebra', 'draftAnalysis', 'curvature', 'comb', 'continuity'],
+      ['zebra', 'contours', 'sides', 'draftAnalysis', 'curvature', 'comb', 'continuity'],
     ]);
     expect(COMMAND_TAB_PANELS.evaluate.map((entry) => entry.sections)).toContainEqual([['appearance', 'xray']]);
   });

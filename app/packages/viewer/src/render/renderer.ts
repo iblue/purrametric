@@ -559,7 +559,7 @@ export class Renderer {
     if (shaded && active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
       let nearGlass: WebGLTexture | null = null;
       if (analysis !== null && analysisProgram !== null) {
-        const faces = { buffers: active.buffers, values: active.buffers.values };
+        const faces = { buffers: active.buffers, looks: this.faces.looks, values: active.buffers.values };
         const overlap = this.faces.findOverlap(shading, active.buffers);
         this.analysis.draw(analysisProgram, analysis, shading, faces, 1, overlap);
       } else {
@@ -592,21 +592,14 @@ export class Renderer {
     if (frame.ghost !== null) {
       if (analysis !== null && analysisProgram !== null) {
         const ghost = frame.ghost;
+        const faces = { buffers: ghost, looks: this.faces.looks, values: ghost.values };
         this.drawAnalysisGhost(
           ghost,
           () => {
-            this.analysis.draw(analysisProgram, analysis, shading, { buffers: ghost, values: ghost.values }, 1, null);
+            this.analysis.draw(analysisProgram, analysis, shading, faces, 1, null);
           },
           () => {
-            const faint = GHOST_ANALYSIS_BEHIND_OPACITY;
-            this.analysis.draw(
-              analysisProgram,
-              analysis,
-              shading,
-              { buffers: ghost, values: ghost.values },
-              faint,
-              null,
-            );
+            this.analysis.draw(analysisProgram, analysis, shading, faces, GHOST_ANALYSIS_BEHIND_OPACITY, null);
           },
           lines,
         );
@@ -841,9 +834,9 @@ export class Renderer {
   }
 
   /**
-   * The faces of the cage or the pieces of its surface (see `CageBuffers.shaded`), shaded as the faces of the model are,
-   * or in the zebra or draft analysis if one is shown (a curvature map and a strain tint need values per corner that
-   * these faces do not have: they keep their look), with the caps of a section.
+   * The faces of the cage or the pieces of its surface (see `CageBuffers.shaded`), shaded as the faces of the model
+   * are, or in the analysis if one is shown (a curvature map and a strain tint need values per corner that these faces
+   * do not have: they keep their look), with the caps of a section.
    *
    * # Cost
    * As for the faces of the model: three draws (shadow, occlusion, shading), with a section more; the shadow and the
@@ -859,7 +852,8 @@ export class Renderer {
     let nearGlass: WebGLTexture | null = null;
     if (analysis !== null && analysisProgram !== null && !hasCornerValues(analysis.kind)) {
       const overlap = this.faces.findOverlap(shading, set.faces);
-      this.analysis.draw(analysisProgram, analysis, shading, { buffers: set.faces, values: null }, 1, overlap);
+      const faces = { buffers: set.faces, looks: this.faces.looks, values: null };
+      this.analysis.draw(analysisProgram, analysis, shading, faces, 1, overlap);
     } else {
       nearGlass = this.faces.draw(shading, set.faces, set.bounds, lighting);
     }

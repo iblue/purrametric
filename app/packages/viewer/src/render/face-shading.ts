@@ -719,6 +719,11 @@ export class FaceShading {
     }
   }
 
+  /** The look table last given to [`FaceShading.setLooks`], for a pass that reads the colours of the looks. */
+  get looks(): WebGLTexture {
+    return this.lookTexture.texture;
+  }
+
   /**
    * Finds the faces of `buffers` that lie on each other as `view` sees them, every face counted as opaque, for a pass
    * that shades them by `FACE_OVERLAP` without telling glass (an analysis); see [`FaceOverlap.prepare`]. Leaves the

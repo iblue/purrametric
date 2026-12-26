@@ -1,6 +1,8 @@
-// GLSL of the face analyses: zebra stripes (reflected or isophotes), draft analysis, curvature maps and the strain tint, each a variant
-// of one fragment shader compiled when the analysis is first shown. The faces are coloured flatly by the analysis and
+// GLSL of the face analyses: zebra stripes (reflected or isophotes), contour lines, the sides of the faces, draft
+// analysis, curvature maps and the strain tint, each a variant of one fragment shader compiled when the analysis is
+// first shown. The faces are coloured flatly by the analysis and
 // shaded a little by the view, so that the shape stays readable; the section cuts and caps them as it does the shading.
+import type { FaceAnalysis } from '../../api';
 import { EMPHASIS_LEVELS } from '../../emphasis';
 import { CURVATURE_FLAT_LIMIT, CURVATURE_QUANTITIES } from '../curvature';
 import { STRAIN_LEAST_LARGEST, STRAIN_QUANTITIES } from '../strain';
@@ -8,26 +10,26 @@ import {
   CURVATURE_FLAT,
   CURVATURE_NONE,
   CURVATURE_RAMP,
+  SIDE_BACK,
+  SIDE_FRONT,
   STRAIN_LARGEST,
   STRAIN_NONE,
   ZEBRA_DARK,
   ZEBRA_LIGHT,
 } from '../palette';
-import { HEADER, SECTION, SECTION_CAP } from './common';
+import { glslColor, glslRamp, HEADER, SECTION, SECTION_CAP } from './common';
+import { CONTOURS } from './contours';
+import { FORM_SHADE } from './form';
 import { FACE_OVERLAP, SURFACE_DEPTH } from './overlap';
+import { PATTERN_COVER } from './stripes';
 import { faceVertex, QUADRATIC_NORMAL, SURFACE_INPUTS } from './surface';
 
 /** The kinds of face analyses, each a variant of the shader. */
-export type AnalysisKind = 'zebra' | 'draft' | 'curvature' | 'strain';
+export type AnalysisKind = FaceAnalysis['kind'];
 
 /** Whether an analysis colours by values per corner (the curvature map and the strain tint). */
 export function hasCornerValues(kind: AnalysisKind): boolean {
   return kind === 'curvature' || kind === 'strain';
-}
-
-/** A colour as a GLSL constant. */
-function glslColor([r, g, b]: readonly [number, number, number]): string {
-  return `vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)})`;
 }
 
 /** The vertex shader of an analysis: that of the faces, with the values of the corners where it has them. */
@@ -37,34 +39,42 @@ export function analysisVertex(kind: AnalysisKind): string {
 
 /** The colouring of zebra stripes for the normal in world and in view coordinates. */
 const ZEBRA = `
-// Isophotes (fixed to the model, against the light uLight in world coordinates) or the reflection of stripes fixed to
-// the view; the stripes over half a turn of the normal, the dark share of a stripe, turned a quarter.
-uniform bool uIsophote;
-uniform vec3 uLight;
+${PATTERN_COVER}
+${FORM_SHADE}
+// The unit axis of the stripes in world coordinates: a stripe holds the directions of about the same angle to it. The
+// direction is that in which the viewer sees the room mirrored in the face, or the face's normal.
+uniform vec3 uStripeAxis;
+uniform bool uMirrored;
+// The stripes over half a turn of the direction, and the dark share of a stripe.
 uniform float uStripes;
 uniform float uDarkShare;
-uniform bool uTurned;
 const float PI = 3.14159265359;
-// The edges of a stripe are softened over this share of a stripe, less for very narrow stripes or gaps.
-const float STRIPE_EDGE = 0.04;
-const float STRIPE_EDGE_SHARE = 0.25;
 const vec3 STRIPE_DARK = ${glslColor(ZEBRA_DARK)};
 const vec3 STRIPE_LIGHT = ${glslColor(ZEBRA_LIGHT)};
+// The share of the colour that shows where the face turns away from the light: a hint of the form, no more, so that
+// the stripes keep their contrast.
+const float ZEBRA_LEAST_SHADE = 0.78;
 vec3 analysisColor(vec3 world, vec3 n) {
-  float angle;
-  if (uIsophote) {
-    angle = acos(clamp(dot(world, uLight), -1.0, 1.0));
-  } else {
-    vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);
-    float along = uTurned ? r.x : r.y;
-    float across = uTurned ? r.y : r.x;
-    angle = atan(along, length(vec2(across, r.z)));
-  }
-  float t = fract(angle * uStripes / PI);
-  float w = uDarkShare;
-  float e = min(STRIPE_EDGE, STRIPE_EDGE_SHARE * min(w, 1.0 - w));
-  float light = smoothstep(w - e, w + e, t) * (1.0 - smoothstep(1.0 - e, 1.0 + e, t)) + (1.0 - smoothstep(-e, e, t));
-  return mix(STRIPE_DARK, STRIPE_LIGHT, clamp(light, 0.0, 1.0));
+  vec3 seen = uMirrored ? reflect(-uBack, world) : world;
+  // The angle above the plane across the axis; the arctangent keeps its digits near the axis, where the cosine is flat.
+  float angle = atan(dot(seen, uStripeAxis), length(cross(seen, uStripeAxis)));
+  float x = angle * uStripes / PI;
+  // The change over a pixel is taken from the angle, which has no jump, not from the place within a stripe.
+  float light = pulseCover(x, 1.0 - uDarkShare, length(vec2(dFdx(x), dFdy(x))));
+  return mix(STRIPE_DARK, STRIPE_LIGHT, light) * formShade(n, ZEBRA_LEAST_SHADE);
+}
+`;
+
+/** The colouring of the sides of the faces. */
+const SIDES = `
+${FORM_SHADE}
+const vec3 FRONT_SIDE = ${glslColor(SIDE_FRONT)};
+const vec3 BACK_SIDE = ${glslColor(SIDE_BACK)};
+// The share of the colour that shows where the face turns away from the light: enough shade to read the form, and
+// little enough for a shaded front to stay lighter than any back.
+const float SIDES_LEAST_SHADE = 0.68;
+vec3 analysisColor(vec3 world, vec3 n) {
+  return (gl_FrontFacing ? FRONT_SIDE : BACK_SIDE) * formShade(n, SIDES_LEAST_SHADE);
 }
 `;
 
@@ -89,9 +99,6 @@ vec3 analysisColor(vec3 world, vec3 n) {
 }
 `;
 
-/** The colours of the ramp of a curvature map as GLSL constants. */
-const RAMP_STOPS = CURVATURE_RAMP.length;
-
 /** The colouring of a curvature map for the values of the corner and the shaded normal in view coordinates. */
 const CURVATURE = `
 in vec3 vValues;
@@ -104,8 +111,7 @@ const int QUANTITY_MEAN = ${CURVATURE_QUANTITIES.mean};
 const int QUANTITY_MAX = ${CURVATURE_QUANTITIES.max};
 const int QUANTITY_MIN = ${CURVATURE_QUANTITIES.min};
 const int QUANTITY_RADIUS = ${CURVATURE_QUANTITIES.radius};
-const int RAMP_STOPS = ${RAMP_STOPS};
-const vec3 RAMP[RAMP_STOPS] = vec3[RAMP_STOPS](${CURVATURE_RAMP.map(glslColor).join(', ')});
+${glslRamp('ramp', CURVATURE_RAMP)}
 const vec3 FLAT = ${glslColor(CURVATURE_FLAT)};
 const vec3 NONE = ${glslColor(CURVATURE_NONE)};
 // Below this curvature (1/mm) a region is flat and has no radius.
@@ -118,11 +124,6 @@ const float SHADE_EDGE_ON = 0.66;
 const float SHADE_FACING = 0.34;
 const float FLAT_SHADE_EDGE_ON = 0.9;
 const float FLAT_SHADE_FACING = 0.1;
-vec3 ramp(float t) {
-  float s = clamp(t, 0.0, 1.0) * float(RAMP_STOPS - 1);
-  int i = min(int(s), RAMP_STOPS - 2);
-  return mix(RAMP[i], RAMP[i + 1], s - float(i));
-}
 // The position on the ramp: see curvaturePosition, which this mirrors; -1 for a flat region of the radius.
 float rampPosition(float k1, float k2) {
   float lo = uRange.x, hi = uRange.y;
@@ -178,15 +179,22 @@ vec3 analysisColor(vec3 world, vec3 n) {
 /** The colouring of each kind. */
 const COLORING: Readonly<Record<AnalysisKind, string>> = {
   zebra: ZEBRA,
+  contours: CONTOURS,
+  sides: SIDES,
   draft: DRAFT,
   curvature: CURVATURE,
   strain: STRAIN,
 };
 
+/** Whether an analysis reads the face's own normal, out of its front, instead of the one turned to the viewer. */
+function readsOwnNormal(kind: AnalysisKind): boolean {
+  return kind === 'draft' || kind === 'contours';
+}
+
 /**
  * The fragment shader of an analysis: the colour of `analysisColor` for the quadratic normal (flipped on back faces,
- * but for draft, which judges the face's own normal), the tint of emphasis, at the opacity `uOpacity`. Faces of
- * different bodies that lie on each other are shown in stripes of both (see `FACE_OVERLAP`).
+ * but for the analyses that read the face's own), the tint of emphasis, at the opacity `uOpacity`. Faces of different
+ * bodies that lie on each other are shown in stripes of both (see `FACE_OVERLAP`).
  */
 export function analysisFragment(kind: AnalysisKind): string {
   return `${HEADER}
@@ -196,26 +204,26 @@ ${SECTION}
 ${SECTION_CAP}
 ${SURFACE_DEPTH}
 ${FACE_OVERLAP}
+uniform mat3 uViewRotation;
 ${COLORING[kind]}
 const int EMPHASIS_LEVELS = ${EMPHASIS_LEVELS};
 uniform vec3 uTint[EMPHASIS_LEVELS];
 uniform float uTintWeight;
-uniform mat3 uViewRotation;
 uniform float uOpacity;
 out vec4 outColor;
 void main() {
+  vec3 world = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
+  float shown = overlapShare(surfaceDepth(vWorld, world, vSag, vBarycentric), bodyNumber(vFlags));
+  vec3 n = normalize(uViewRotation * world);
+  if (!gl_FrontFacing) n = -n;
+  ${readsOwnNormal(kind) ? '' : 'if (!gl_FrontFacing) world = -world;'}
+  vec3 color = analysisColor(world, n) * shown;
+  // Fragments are discarded after everything that takes derivatives, which are undefined next to a discarded one.
   if (cutAway(vWorld) || hiddenInterior(vFlags)) discard;
   if (isCap(vFlags)) {
     outColor = vec4(uCapColor, uOpacity);
     return;
   }
-  vec3 world = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
-  // Hidden fragments are discarded at the end, after everything that takes derivatives.
-  float shown = overlapShare(surfaceDepth(vWorld, world, vSag, vBarycentric), bodyNumber(vFlags));
-  vec3 n = normalize(uViewRotation * world);
-  if (!gl_FrontFacing) n = -n;
-  ${kind === 'draft' ? '' : 'if (!gl_FrontFacing) world = -world;'}
-  vec3 color = analysisColor(world, n) * shown;
   if (shown == 0.0) discard;
   int e = int(vEmphasis);
   outColor = vec4(mix(color, uTint[e], e == 0 ? 0.0 : uTintWeight), uOpacity);
