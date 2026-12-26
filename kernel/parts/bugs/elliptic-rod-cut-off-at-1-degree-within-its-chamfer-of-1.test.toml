@@ -1,0 +1,13 @@
+description = "An elliptic rod with the semi-axes 12 and 10, 10 high, its rim chamfered by 1, cut off 0.5 below the top by a plane tilted by 1 degree about the short axis. The cut lies between 0.29 and 0.71 below the top and so within the band of the chamfer all around, each of its cross sections at another place."
+# The integral over the ellipse of the lower one of the band and the plane: 3572.254748.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 3572.254747902001
+area = 1391.3021588016015
+centroid = [0.05546972032828519, 0.0000000000000021924182137863558, -5.261297509309383]

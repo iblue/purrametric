@@ -1,0 +1,14 @@
+description = "An elliptic rod with the semi-axes 12 and 10, 10 high, its rim chamfered by 1, cut off level 0.5 below the top. The plane runs all around within the band of the chamfer: it meets every one of its cross sections and neither of its contact curves."
+# 9 of the rod up to the chamfer, and 0.5 of the ellipse moved in by the height above it: 9.5 A - L / 8 + pi / 24 with its area
+# A = 120 pi and its circumference L = 69.257912.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 3572.8892856141215
+area = 1391.3219044110724
+centroid = [-0.0000000000000001673639695446549, 0.0000000000000013657296913458153, -5.260936138562119]
